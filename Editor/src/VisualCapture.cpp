@@ -2,6 +2,7 @@
 #include "EditorLayer.hpp"
 #include <Kite/Application.hpp>
 #include <Kite/ApplicationUI.hpp>
+#include <Kite/ImGuiLayer.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Layer.hpp>
 #include <Kite/Log.hpp>
@@ -160,82 +161,90 @@ uint8_t FloatToUNorm8(float v) {
 bool CaptureTextureRGBA8(RHI::RHITexture* texture, uint32_t& outW, uint32_t& outH,
                          std::vector<uint8_t>& outRgba8, std::string& outStats) {
     using namespace RHI;
-    auto& device = RHIDevice::Get();
-    if (!device.CanSubmit() || !texture || !texture->IsValid() || !texture->GetWidth() || !texture->GetHeight()) return false;
-    if (!device.WaitIdle()) return false;
-    const auto fmt = texture->GetFormat();
-    const uint32_t bpp = (fmt == RHITextureFormat::RGBA16_FLOAT) ? 8u
-                       : (fmt == RHITextureFormat::RGBA8_UNORM || fmt == RHITextureFormat::RGBA8_SRGB || fmt == RHITextureFormat::BGRA8_UNORM) ? 4u : 0u;
-    if (!bpp) return false;
+    if (!texture || !texture->IsValid() || !texture->GetWidth() || !texture->GetHeight()) return false;
+    ImGuiLayer::DrainActiveRenderWorker();
+    bool captured = false;
+    auto run = [&] {
+        auto& device = RHIDevice::Get();
+        if (!device.CanSubmit() || !device.WaitIdle()) return;
+        const auto fmt = texture->GetFormat();
+        const uint32_t bpp = (fmt == RHITextureFormat::RGBA16_FLOAT) ? 8u
+                           : (fmt == RHITextureFormat::RGBA8_UNORM || fmt == RHITextureFormat::RGBA8_SRGB || fmt == RHITextureFormat::BGRA8_UNORM) ? 4u : 0u;
+        if (!bpp) return;
 
-    outW = texture->GetWidth();
-    outH = texture->GetHeight();
-    const auto& limits = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment;
-    auto align = [](uint64_t n, uint32_t a) { return a ? (n + a - 1) / a * a : n; };
-    const uint64_t rowPitch = align(uint64_t(outW) * bpp, limits.uploadBufferTextureRow);
-    const uint64_t slicePitch = align(rowPitch * outH, limits.uploadBufferTextureSlice);
-    if (!rowPitch || !slicePitch || rowPitch > (std::numeric_limits<uint32_t>::max)()) return false;
+        outW = texture->GetWidth();
+        outH = texture->GetHeight();
+        const auto& limits = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment;
+        auto align = [](uint64_t n, uint32_t a) { return a ? (n + a - 1) / a * a : n; };
+        const uint64_t rowPitch = align(uint64_t(outW) * bpp, limits.uploadBufferTextureRow);
+        const uint64_t slicePitch = align(rowPitch * outH, limits.uploadBufferTextureSlice);
+        if (!rowPitch || !slicePitch || rowPitch > (std::numeric_limits<uint32_t>::max)()) return;
 
-    RHIBufferDesc desc; desc.Size = slicePitch; desc.MemoryLocation = RHIMemoryLocation::HostReadback; desc.DebugName = "VisualViewportReadback";
-    RHIBuffer readback; RHICommandBuffer cmd;
-    if (!readback.Init(desc) || !cmd.Init() || !cmd.Begin()) return false;
-    nri::TextureDataLayoutDesc layout{}; layout.rowPitch = static_cast<uint32_t>(rowPitch); layout.slicePitch = slicePitch;
-    nri::TextureRegionDesc region{}; region.width = static_cast<nri::Dim_t>(outW); region.height = static_cast<nri::Dim_t>(outH); region.depth = 1;
-    cmd.TransitionTexture(texture->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
-    cmd.ReadbackTextureToBuffer(*readback.GetNative(), layout, *texture->GetNative(), region);
-    cmd.TransitionTexture(texture->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
-    if (!cmd.End() || !cmd.Submit()) return false;
-    if (!device.WaitForCompletion(device.GetLastSubmittedToken())) return false;
+        RHIBufferDesc desc; desc.Size = slicePitch; desc.MemoryLocation = RHIMemoryLocation::HostReadback; desc.DebugName = "VisualViewportReadback";
+        RHIBuffer readback; RHICommandBuffer cmd;
+        if (!readback.Init(desc) || !cmd.Init() || !cmd.Begin()) return;
+        nri::TextureDataLayoutDesc layout{}; layout.rowPitch = static_cast<uint32_t>(rowPitch); layout.slicePitch = slicePitch;
+        nri::TextureRegionDesc region{}; region.width = static_cast<nri::Dim_t>(outW); region.height = static_cast<nri::Dim_t>(outH); region.depth = 1;
+        cmd.TransitionTexture(texture->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+        cmd.ReadbackTextureToBuffer(*readback.GetNative(), layout, *texture->GetNative(), region);
+        cmd.TransitionTexture(texture->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+        if (!cmd.End() || !cmd.Submit()) return;
+        if (!device.WaitForCompletion(device.GetLastSubmittedToken())) return;
 
-    const auto* mapped = static_cast<const uint8_t*>(readback.Map());
-    if (!mapped) return false;
-    outRgba8.resize(size_t(outW) * outH * 4u);
-    size_t nonFinite = 0, nonBlack = 0;
-    float minVal = std::numeric_limits<float>::max(), maxVal = std::numeric_limits<float>::lowest();
-    double sumLuma = 0.0;
+        const auto* mapped = static_cast<const uint8_t*>(readback.Map());
+        if (!mapped) return;
+        outRgba8.resize(size_t(outW) * outH * 4u);
+        size_t nonFinite = 0, nonBlack = 0;
+        float minVal = std::numeric_limits<float>::max(), maxVal = std::numeric_limits<float>::lowest();
+        double sumLuma = 0.0;
 
-    for (uint32_t y = 0; y < outH; ++y) {
-        const uint8_t* srcRow = mapped + y * rowPitch;
-        uint8_t* dstRow = outRgba8.data() + size_t(y) * outW * 4u;
-        if (fmt == RHITextureFormat::RGBA16_FLOAT) {
-            for (uint32_t x = 0; x < outW; ++x) {
-                const uint16_t* h = reinterpret_cast<const uint16_t*>(srcRow + size_t(x) * 8u);
-                const float r = HalfToFloat(h[0]), g = HalfToFloat(h[1]), b = HalfToFloat(h[2]);
-                if (!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b)) ++nonFinite;
-                else {
-                    minVal = std::min({minVal, r, g, b});
-                    maxVal = std::max({maxVal, r, g, b});
-                    const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                    sumLuma += luma;
-                    if (luma > 1e-4) ++nonBlack;
+        for (uint32_t y = 0; y < outH; ++y) {
+            const uint8_t* srcRow = mapped + y * rowPitch;
+            uint8_t* dstRow = outRgba8.data() + size_t(y) * outW * 4u;
+            if (fmt == RHITextureFormat::RGBA16_FLOAT) {
+                for (uint32_t x = 0; x < outW; ++x) {
+                    const uint16_t* h = reinterpret_cast<const uint16_t*>(srcRow + size_t(x) * 8u);
+                    const float r = HalfToFloat(h[0]), g = HalfToFloat(h[1]), b = HalfToFloat(h[2]);
+                    if (!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b)) ++nonFinite;
+                    else {
+                        minVal = std::min({minVal, r, g, b});
+                        maxVal = std::max({maxVal, r, g, b});
+                        const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                        sumLuma += luma;
+                        if (luma > 1e-4) ++nonBlack;
+                    }
+                    dstRow[x * 4u + 0u] = FloatToUNorm8(r);
+                    dstRow[x * 4u + 1u] = FloatToUNorm8(g);
+                    dstRow[x * 4u + 2u] = FloatToUNorm8(b);
+                    dstRow[x * 4u + 3u] = 255u;
                 }
-                dstRow[x * 4u + 0u] = FloatToUNorm8(r);
-                dstRow[x * 4u + 1u] = FloatToUNorm8(g);
-                dstRow[x * 4u + 2u] = FloatToUNorm8(b);
-                dstRow[x * 4u + 3u] = 255u;
-            }
-        } else {
-            const bool isBGRA = (fmt == RHITextureFormat::BGRA8_UNORM);
-            for (uint32_t x = 0; x < outW; ++x) {
-                const uint8_t r = srcRow[x * 4u + (isBGRA ? 2u : 0u)];
-                const uint8_t g = srcRow[x * 4u + 1u];
-                const uint8_t b = srcRow[x * 4u + (isBGRA ? 0u : 2u)];
-                dstRow[x * 4u + 0u] = r; dstRow[x * 4u + 1u] = g; dstRow[x * 4u + 2u] = b; dstRow[x * 4u + 3u] = 255u;
-                const float rf = r / 255.0f, gf = g / 255.0f, bf = b / 255.0f;
-                minVal = std::min({minVal, rf, gf, bf}); maxVal = std::max({maxVal, rf, gf, bf});
-                const double luma = 0.2126 * rf + 0.7152 * gf + 0.0722 * bf;
-                sumLuma += luma;
-                if (r || g || b) ++nonBlack;
+            } else {
+                const bool isBGRA = (fmt == RHITextureFormat::BGRA8_UNORM);
+                for (uint32_t x = 0; x < outW; ++x) {
+                    const uint8_t r = srcRow[x * 4u + (isBGRA ? 2u : 0u)];
+                    const uint8_t g = srcRow[x * 4u + 1u];
+                    const uint8_t b = srcRow[x * 4u + (isBGRA ? 0u : 2u)];
+                    dstRow[x * 4u + 0u] = r; dstRow[x * 4u + 1u] = g; dstRow[x * 4u + 2u] = b; dstRow[x * 4u + 3u] = 255u;
+                    const float rf = r / 255.0f, gf = g / 255.0f, bf = b / 255.0f;
+                    minVal = std::min({minVal, rf, gf, bf}); maxVal = std::max({maxVal, rf, gf, bf});
+                    const double luma = 0.2126 * rf + 0.7152 * gf + 0.0722 * bf;
+                    sumLuma += luma;
+                    if (r || g || b) ++nonBlack;
+                }
             }
         }
+        readback.Unmap();
+        const double meanLuma = outW && outH ? sumLuma / (double(outW) * outH) : 0.0;
+        std::ostringstream ss;
+        ss << "size=" << outW << "x" << outH << " nonFinite=" << nonFinite << " nonBlack=" << nonBlack
+           << " min=" << minVal << " max=" << maxVal << " meanLuma=" << meanLuma;
+        outStats = ss.str();
+        captured = (nonFinite == 0);
+    };
+    if (!ImGuiLayer::ExecuteOnActiveOwnerThread(run)) {
+        run();
     }
-    readback.Unmap();
-    const double meanLuma = outW && outH ? sumLuma / (double(outW) * outH) : 0.0;
-    std::ostringstream ss;
-    ss << "size=" << outW << "x" << outH << " nonFinite=" << nonFinite << " nonBlack=" << nonBlack
-       << " min=" << minVal << " max=" << maxVal << " meanLuma=" << meanLuma;
-    outStats = ss.str();
-    return nonFinite == 0;
+    return captured;
 }
 
 class VisualCaptureLayer final : public Layer {

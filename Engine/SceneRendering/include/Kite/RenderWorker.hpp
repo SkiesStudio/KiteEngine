@@ -66,6 +66,7 @@ namespace Kite {
         std::string Diagnostic;
         RenderWorkerTimings Timings;
         RenderCpuImage Image;
+        bool DidMainView = false;
     };
 
     // Owns the RenderService/RHIDevice calls on its dedicated thread. The

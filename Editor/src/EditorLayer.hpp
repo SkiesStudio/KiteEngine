@@ -22,6 +22,7 @@
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/RenderService.hpp>
+#include <Kite/RenderWorker.hpp>
 #include <Kite/ViewportDebugDrawSettings.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/Entity.hpp>
@@ -38,6 +39,7 @@
 #include <future>
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <Kite/AssetLinter.hpp>
 #include <Kite/ProjectCooker.hpp>
 #include "RuntimeBuild.hpp"
@@ -77,6 +79,7 @@ public:
     }
     uint64_t GetSuccessfulViewCount() const { return m_SuccessfulViewCount; }
     uint64_t GetFailedViewCount() const { return m_FailedViewCount; }
+    void SyncRenderWorkerCounters();
     void OnAttach() override;
     void OnDetach() override;
     void OnUpdate(Kite::Timestep ts) override;
@@ -168,6 +171,7 @@ private:
     void ClearRHIViewport();
     void SyncProjectScriptEnvironment();
     bool IsCursorLocked() const;
+    std::shared_ptr<const Kite::CanvasRenderPacket> BuildSceneCanvasPacket(const glm::vec2& targetSize);
     void RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RHITexture* rhiTarget);
     void StartPilotingCamera(Kite::Entity entity);
     void StopPilotingCamera();
@@ -180,6 +184,12 @@ private:
                                  const Kite::RenderVolumetricFog* authoredFog,
                                  const Kite::RenderDDGIProbeGrid* authoredDDGI,
                                  float deltaTime);
+    std::optional<Kite::RenderWorkerAuxView> BuildSelectedCameraPiPAuxView(
+        const Kite::SceneRenderSettings& baseSettings,
+        const Kite::RenderVolumetricFog* authoredFog,
+        const Kite::RenderDDGIProbeGrid* authoredDDGI,
+        float deltaTime);
+    void PollAsyncViewportPick();
     void RenderCameraPiPOverlay(const ImVec2& viewportMin, const ImVec2& viewportMax);
     bool ComputeEntitySelectionBounds(Kite::Entity entity, glm::vec3& outCenter, float& outRadius) const;
 
@@ -299,6 +309,8 @@ private:
     bool m_ViewportHovered = false;
     uint64_t m_SuccessfulViewCount = 0;
     uint64_t m_FailedViewCount = 0;
+    uint64_t m_LastSyncedWorkerSuccessViews = 0;
+    uint64_t m_LastSyncedWorkerFailedViews = 0;
     bool m_CursorCaptured = false;
     glm::vec2 m_PreCaptureMousePos{ 0.0f, 0.0f };
 

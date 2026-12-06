@@ -6,6 +6,7 @@ if(NOT KITE_BUILD_EDITOR)
 endif()
 add_library(KiteEditorUI STATIC
     src/ImGuiLayer.cpp
+    src/ImGuiDrawDataSnapshot.cpp
     src/EditorTheme.cpp
     src/EditorIconAtlas.cpp
     src/EditorWidgets.cpp

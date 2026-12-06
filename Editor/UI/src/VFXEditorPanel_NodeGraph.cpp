@@ -216,29 +216,36 @@ namespace Kite {
             return;
         }
 
-        const RHI::RHIPipelineLayout* simLayout = RenderService::Get().GetVFXSimulationPipelineLayout();
-        bool diagnosticsChanged = false;
-        for (const auto& res : results) {
-            if (res.SessionID != 0ull && res.SessionID != m_CompileSessionID) {
-                continue;
-            }
-            const bool accepted = m_GenerationStore.AcceptResult(res, activeEpoch, simLayout, &m_CompileQueue);
-            if (accepted) {
-                const auto ready = m_GenerationStore.GetActiveGeneration(res.AssetUUID, res.EmitterId);
-                if (ready && ready->UsesCustomShader && ready->SpawnPipeline != nullptr &&
-                    ready->UpdateAndCompactPipeline != nullptr) {
-                    RenderService::Get().RegisterVFXCustomGeneration(ready->StructuralHash, ready);
+        const auto acceptAllFn = [&] {
+            const RHI::RHIPipelineLayout* simLayout = RenderService::Get().GetVFXSimulationPipelineLayout();
+            bool diagnosticsChanged = false;
+            for (const auto& res : results) {
+                if (res.SessionID != 0ull && res.SessionID != m_CompileSessionID) {
+                    continue;
                 }
-                for (auto& st : m_EmitterStacks) {
-                    if (st.Id == res.EmitterId && ready) {
-                        st.GpuCustomShaderKey = ready->UsesCustomShader ? ready->StructuralHash : 0ull;
+                const bool accepted = m_GenerationStore.AcceptResult(res, activeEpoch, simLayout, &m_CompileQueue);
+                if (accepted) {
+                    const auto ready = m_GenerationStore.GetActiveGeneration(res.AssetUUID, res.EmitterId);
+                    if (ready && ready->UsesCustomShader && ready->SpawnPipeline != nullptr &&
+                        ready->UpdateAndCompactPipeline != nullptr) {
+                        RenderService::Get().RegisterVFXCustomGeneration(ready->StructuralHash, ready);
+                    }
+                    for (auto& st : m_EmitterStacks) {
+                        if (st.Id == res.EmitterId && ready) {
+                            st.GpuCustomShaderKey = ready->UsesCustomShader ? ready->StructuralHash : 0ull;
+                        }
                     }
                 }
+                diagnosticsChanged = true;
             }
-            diagnosticsChanged = true;
-        }
-        if (diagnosticsChanged) {
-            RecomputeLocalGraphDiagnostics();
+            if (diagnosticsChanged) {
+                RecomputeLocalGraphDiagnostics();
+            }
+        };
+        if (m_ImGuiLayer) {
+            m_ImGuiLayer->ExecuteOnOwnerThread(acceptAllFn);
+        } else {
+            ImGuiLayer::ExecuteOnActiveOwnerThread(acceptAllFn);
         }
     }
 

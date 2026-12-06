@@ -471,88 +471,103 @@ namespace Kite {
     }
 
     bool EditorIconAtlas::UploadCurrentAtlas() {
-        if (!m_Layer || !RHI::RHIDevice::Get().CanCreateResources() || m_CpuAtlas.Pixels.empty()) {
+        if (!m_Layer || m_CpuAtlas.Pixels.empty()) {
             return false;
         }
 
-        auto decoded = std::make_shared<DecodedImage>();
-        decoded->Format = CookedPixelFormat::RGBA8_UNORM;
-        decoded->SourceChannels = 4;
-        decoded->Options.UsageHint = ImageUsageHint::UI;
-        ImageMipData mip{};
-        mip.Width = m_CpuAtlas.Width;
-        mip.Height = m_CpuAtlas.Height;
-        mip.Pixels = m_CpuAtlas.Pixels;
-        decoded->Mips.push_back(std::move(mip));
-
-        ImageSourceData src{};
-        src.SourceKey = "KiteEditorIconAtlas";
-        src.ImportKey = "nanosvg";
-        src.RequestKey = "KiteEditorIconAtlas";
-        src.Revision = ++m_AtlasRevision;
-        src.Image = decoded;
-
-        auto texture = ImageTextureCache::GetNative(src);
-        if (!texture || !texture->IsValid()) {
-            KITE_CORE_WARN("EditorIconAtlas: Failed to upload GPU texture");
-            return false;
-        }
-
-        auto lease = m_Layer->RegisterTexture(*texture);
-        if (!lease.IsValid()) {
-            KITE_CORE_WARN("EditorIconAtlas: Failed to register atlas descriptor lease");
-            return false;
-        }
-
-        m_Texture = std::move(texture);
-        m_TextureLease = std::move(lease);
-
-        for (auto& [name, glyph] : m_DynamicIcons) {
-            if (!glyph.Lease.IsValid()) {
-                UploadDynamicGlyph(name, glyph);
+        bool uploaded = false;
+        m_Layer->ExecuteOnOwnerThread([&] {
+            if (!m_Layer || !RHI::RHIDevice::Get().CanCreateResources()) {
+                return;
             }
-        }
-        return true;
+
+            auto decoded = std::make_shared<DecodedImage>();
+            decoded->Format = CookedPixelFormat::RGBA8_UNORM;
+            decoded->SourceChannels = 4;
+            decoded->Options.UsageHint = ImageUsageHint::UI;
+            ImageMipData mip{};
+            mip.Width = m_CpuAtlas.Width;
+            mip.Height = m_CpuAtlas.Height;
+            mip.Pixels = m_CpuAtlas.Pixels;
+            decoded->Mips.push_back(std::move(mip));
+
+            ImageSourceData src{};
+            src.SourceKey = "KiteEditorIconAtlas";
+            src.ImportKey = "nanosvg";
+            src.RequestKey = "KiteEditorIconAtlas";
+            src.Revision = ++m_AtlasRevision;
+            src.Image = decoded;
+
+            auto texture = ImageTextureCache::GetNative(src);
+            if (!texture || !texture->IsValid()) {
+                KITE_CORE_WARN("EditorIconAtlas: Failed to upload GPU texture");
+                return;
+            }
+
+            auto lease = m_Layer->RegisterTexture(*texture);
+            if (!lease.IsValid()) {
+                KITE_CORE_WARN("EditorIconAtlas: Failed to register atlas descriptor lease");
+                return;
+            }
+
+            m_Texture = std::move(texture);
+            m_TextureLease = std::move(lease);
+
+            for (auto& [name, glyph] : m_DynamicIcons) {
+                if (!glyph.Lease.IsValid()) {
+                    UploadDynamicGlyph(name, glyph);
+                }
+            }
+            uploaded = true;
+        });
+        return uploaded;
     }
 
     bool EditorIconAtlas::UploadDynamicGlyph(const std::string& iconName, DynamicGlyph& glyph) {
-        if (!m_Layer || !m_Layer->IsInitialized() || !RHI::RHIDevice::Get().CanCreateResources() ||
-            glyph.Pixels.empty() || glyph.PixelSize == 0u) {
+        if (!m_Layer || !m_Layer->IsInitialized() || glyph.Pixels.empty() || glyph.PixelSize == 0u) {
             return false;
         }
 
-        auto decoded = std::make_shared<DecodedImage>();
-        decoded->Format = CookedPixelFormat::RGBA8_UNORM;
-        decoded->SourceChannels = 4;
-        decoded->Options.UsageHint = ImageUsageHint::UI;
-        ImageMipData mip{};
-        mip.Width = glyph.PixelSize;
-        mip.Height = glyph.PixelSize;
-        mip.Pixels = glyph.Pixels;
-        decoded->Mips.push_back(std::move(mip));
+        bool uploaded = false;
+        m_Layer->ExecuteOnOwnerThread([&] {
+            if (!m_Layer || !m_Layer->IsInitialized() || !RHI::RHIDevice::Get().CanCreateResources()) {
+                return;
+            }
 
-        ImageSourceData src{};
-        src.SourceKey = "KitePluginIcon/" + iconName;
-        src.ImportKey = "nanosvg";
-        src.RequestKey = src.SourceKey;
-        src.Revision = glyph.Revision;
-        src.Image = decoded;
+            auto decoded = std::make_shared<DecodedImage>();
+            decoded->Format = CookedPixelFormat::RGBA8_UNORM;
+            decoded->SourceChannels = 4;
+            decoded->Options.UsageHint = ImageUsageHint::UI;
+            ImageMipData mip{};
+            mip.Width = glyph.PixelSize;
+            mip.Height = glyph.PixelSize;
+            mip.Pixels = glyph.Pixels;
+            decoded->Mips.push_back(std::move(mip));
 
-        auto texture = ImageTextureCache::GetNative(src);
-        if (!texture || !texture->IsValid()) {
-            KITE_CORE_WARN("EditorIconAtlas: Failed to upload dynamic plugin icon '{0}'", iconName);
-            return false;
-        }
+            ImageSourceData src{};
+            src.SourceKey = "KitePluginIcon/" + iconName;
+            src.ImportKey = "nanosvg";
+            src.RequestKey = src.SourceKey;
+            src.Revision = glyph.Revision;
+            src.Image = decoded;
 
-        auto lease = m_Layer->RegisterTexture(*texture);
-        if (!lease.IsValid()) {
-            KITE_CORE_WARN("EditorIconAtlas: Failed to register lease for plugin icon '{0}'", iconName);
-            return false;
-        }
+            auto texture = ImageTextureCache::GetNative(src);
+            if (!texture || !texture->IsValid()) {
+                KITE_CORE_WARN("EditorIconAtlas: Failed to upload dynamic plugin icon '{0}'", iconName);
+                return;
+            }
 
-        glyph.Texture = std::move(texture);
-        glyph.Lease = std::move(lease);
-        return true;
+            auto lease = m_Layer->RegisterTexture(*texture);
+            if (!lease.IsValid()) {
+                KITE_CORE_WARN("EditorIconAtlas: Failed to register lease for plugin icon '{0}'", iconName);
+                return;
+            }
+
+            glyph.Texture = std::move(texture);
+            glyph.Lease = std::move(lease);
+            uploaded = true;
+        });
+        return uploaded;
     }
 
     bool EditorIconAtlas::RegisterDynamicIconSvg(std::string_view iconName, std::string_view svgContent) {
@@ -572,7 +587,7 @@ namespace Kite {
         glyph.Revision = ++m_AtlasRevision;
 
         const std::string key(iconName);
-        if (m_Layer && m_Layer->IsInitialized() && RHI::RHIDevice::Get().CanCreateResources()) {
+        if (m_Layer && m_Layer->IsInitialized()) {
             UploadDynamicGlyph(key, glyph);
         }
         m_DynamicIcons[key] = std::move(glyph);

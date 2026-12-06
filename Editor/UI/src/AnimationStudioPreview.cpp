@@ -675,9 +675,11 @@ using namespace Kite::AnimationStudioInternal;
                 const auto settings = BuildStudioPreviewSettings(m_HostRenderSettings, m_HasHostRenderSettings, m_MatchSceneRenderPolicy, m_Wireframe);
                 const auto authoredFog = m_PreviewScene ? ExtractVolumetricFog(*m_PreviewScene) : std::nullopt;
                 const auto authoredDDGI = m_PreviewScene ? ExtractDDGIProbeGrid(*m_PreviewScene) : std::nullopt;
-                ConfigureHeadlessPreviewTargets(
-                    m_HeadlessPreviewTargets, m_PreviewWidth, m_PreviewHeight, settings,
-                    authoredFog ? &*authoredFog : nullptr, authoredDDGI ? &*authoredDDGI : nullptr);
+                ImGuiLayer::ExecuteOnActiveOwnerThread([&] {
+                    ConfigureHeadlessPreviewTargets(
+                        m_HeadlessPreviewTargets, m_PreviewWidth, m_PreviewHeight, settings,
+                        authoredFog ? &*authoredFog : nullptr, authoredDDGI ? &*authoredDDGI : nullptr);
+                });
             }
         }
     }
@@ -703,8 +705,10 @@ using namespace Kite::AnimationStudioInternal;
                 }
             } else {
                 const auto settings = BuildStudioPreviewSettings(m_HostRenderSettings, m_HasHostRenderSettings, m_MatchSceneRenderPolicy, m_Wireframe);
-                ConfigureHeadlessPreviewTargets(
-                    m_SourceHeadlessPreviewTargets, m_SourcePreviewWidth, m_SourcePreviewHeight, settings, nullptr, nullptr);
+                ImGuiLayer::ExecuteOnActiveOwnerThread([&] {
+                    ConfigureHeadlessPreviewTargets(
+                        m_SourceHeadlessPreviewTargets, m_SourcePreviewWidth, m_SourcePreviewHeight, settings, nullptr, nullptr);
+                });
             }
         }
     }
@@ -867,7 +871,16 @@ using namespace Kite::AnimationStudioInternal;
             return false;
         }
 
-        m_LastPreviewResult = RenderService::Get().RenderView(*m_PreviewScene, request);
+        m_LastPreviewResult = {};
+        auto renderFn = [&] { m_LastPreviewResult = RenderService::Get().RenderView(*m_PreviewScene, request); };
+        if (m_ImGuiLayer) {
+            if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderFn)) {
+                m_PreviewDiagnostic = "Animation preview owner-thread marshal failed";
+                return false;
+            }
+        } else {
+            ImGuiLayer::ExecuteOnActiveOwnerThread(renderFn);
+        }
         m_PreviewDiagnostic = m_LastPreviewResult.ErrorMessage;
         if (m_LastPreviewResult.Success) {
             ++m_PreviewRenderCount;
@@ -925,7 +938,13 @@ using namespace Kite::AnimationStudioInternal;
             return false;
         }
 
-        m_LastSourcePreviewResult = RenderService::Get().RenderView(*m_SourcePreviewScene, request);
+        m_LastSourcePreviewResult = {};
+        auto renderSourceFn = [&] { m_LastSourcePreviewResult = RenderService::Get().RenderView(*m_SourcePreviewScene, request); };
+        if (m_ImGuiLayer) {
+            if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderSourceFn)) return false;
+        } else {
+            ImGuiLayer::ExecuteOnActiveOwnerThread(renderSourceFn);
+        }
         if (m_LastSourcePreviewResult.Success) {
             ++m_SourcePreviewRenderCount;
         }

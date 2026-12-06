@@ -868,8 +868,19 @@ namespace Kite {
         options.SelectedEntities = &selectedEntities;
         options.ResolveResources = true;
 
-        RenderWorld world = ExtractRenderWorld(*m_PreviewScene, options);
-        RenderResult result = RenderService::Get().RenderView(world, request);
+        RenderResult result{};
+        auto renderFn = [&] {
+            RenderWorld world = ExtractRenderWorld(*m_PreviewScene, options);
+            result = RenderService::Get().RenderView(world, request);
+        };
+        if (m_ImGuiLayer) {
+            if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderFn)) {
+                m_DiagnosticMessage = "Prefab preview owner-thread marshal failed";
+                return;
+            }
+        } else {
+            ImGuiLayer::ExecuteOnActiveOwnerThread(renderFn);
+        }
 
         if (!result.Success || !result.ErrorMessage.empty()) {
             m_DiagnosticMessage = result.ErrorMessage;

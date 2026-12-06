@@ -75,12 +75,20 @@ void EditorLayer::RenderSceneViewportWindow() {
          m_ViewportHeight != static_cast<Kite::u32>(viewportSize.y))) {
         m_ViewportWidth = static_cast<Kite::u32>(viewportSize.x);
         m_ViewportHeight = static_cast<Kite::u32>(viewportSize.y);
+        auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext());
+        if (rc) rc->DrainAndWait(5000u, true);
         if (m_RHIViewport && m_RHIViewport->IsValid()) {
             m_RHIViewport->Resize(m_ViewportWidth, m_ViewportHeight);
             ClearRHIViewport();
         }
         m_CameraController->OnResize(m_ViewportWidth, m_ViewportHeight);
-        Kite::RenderService::Get().SetViewportSize(m_ViewportWidth, m_ViewportHeight);
+        if (rc) {
+            rc->ExecuteOnOwnerThread([w = m_ViewportWidth, h = m_ViewportHeight] {
+                Kite::RenderService::Get().SetViewportSize(w, h);
+            });
+        } else {
+            Kite::RenderService::Get().SetViewportSize(m_ViewportWidth, m_ViewportHeight);
+        }
     }
 
     if (m_RHIViewport && m_RHIViewport->IsValid()) {
@@ -787,7 +795,22 @@ void EditorLayer::RenderSceneViewportWindow() {
 
             if (mouseX >= 0.0f && mouseX < viewportBounds.x && mouseY >= 0.0f && mouseY < viewportBounds.y) {
                 bool handledByGPU = false;
-                if (Kite::RenderService::Get().CanPickEntity()) {
+                auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext());
+                if (rc && rc->IsAsyncWorkerActive() && m_Scene && Kite::RenderService::Get().CanPickEntity()) {
+                    const uint32_t vpW = static_cast<uint32_t>(viewportBounds.x);
+                    const uint32_t vpH = static_cast<uint32_t>(viewportBounds.y);
+                    const uint32_t px = static_cast<uint32_t>(glm::clamp(mouseX, 0.0f, viewportBounds.x - 1.0f));
+                    const uint32_t py = static_cast<uint32_t>(glm::clamp(mouseY, 0.0f, viewportBounds.y - 1.0f));
+                    Kite::SceneExtractionOptions pickOpts;
+                    pickOpts.CameraOverride = &m_CameraController->GetCamera();
+                    pickOpts.UpdateTransforms = false;
+                    pickOpts.FallbackAspectRatio = vpH > 0u ? (static_cast<float>(vpW) / static_cast<float>(vpH)) : (16.0f / 9.0f);
+                    pickOpts.ResolveResources = false;
+                    Kite::RenderWorld pickWorld;
+                    Kite::ExtractRenderWorldInto(*m_Scene, pickWorld, pickOpts);
+                    rc->QueueAsyncPick(std::move(pickWorld), m_CameraController->GetCamera(), vpW, vpH, px, py);
+                    handledByGPU = true;
+                } else if (Kite::RenderService::Get().CanPickEntity()) {
                     uint32_t px = static_cast<uint32_t>(glm::clamp(mouseX, 0.0f, viewportBounds.x - 1.0f));
                     uint32_t py = static_cast<uint32_t>(glm::clamp(mouseY, 0.0f, viewportBounds.y - 1.0f));
                     uint32_t pickedID = Kite::RenderService::Get().PickEntity(

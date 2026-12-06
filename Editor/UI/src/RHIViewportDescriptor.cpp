@@ -47,6 +47,7 @@ namespace Kite {
     bool RHIViewportDescriptor::Init(ImGuiLayer* imguiLayer, const RHIViewportDesc& desc) {
         if (!imguiLayer) return false;
         RHIViewportDescriptor candidate;
+        candidate.m_ImGuiLayer = imguiLayer;
         candidate.m_Registrar = imguiLayer->GetTextureRegistrar();
         if (!candidate.Build(desc)) return false;
         *this = std::move(candidate);
@@ -78,12 +79,25 @@ namespace Kite {
         targets.DDGIGridY = desc.DDGIGridY;
         targets.DDGIGridZ = desc.DDGIGridZ;
         m_Targets = std::make_shared<RHI::RHIViewTargets>();
-        return m_Targets->Configure(targets, nullptr, nullptr, RHI::FroxelHistoryPolicy::AllowStaticFog) &&
-            RegisterWithImGui();
+        bool ok = false;
+        auto run = [&] {
+            ok = m_Targets->Configure(targets, nullptr, nullptr, RHI::FroxelHistoryPolicy::AllowStaticFog) &&
+                 RegisterWithImGui();
+        };
+        if (m_ImGuiLayer) {
+            if (!m_ImGuiLayer->ExecuteOnOwnerThread(run)) return false;
+        } else {
+            run();
+        }
+        return ok;
     }
 
     bool RHIViewportDescriptor::Recreate(const RHIViewportDesc& desc) {
+        if (m_ImGuiLayer) {
+            ImGuiLayer::DrainActiveRenderWorker();
+        }
         RHIViewportDescriptor candidate;
+        candidate.m_ImGuiLayer = m_ImGuiLayer;
         candidate.m_Registrar = m_Registrar;
         if (!candidate.Build(desc)) return false;
         *this = std::move(candidate);
@@ -107,18 +121,23 @@ namespace Kite {
             return false;
         }
 
+        candidate.m_ImGuiLayer = imguiLayer;
         candidate.m_Registrar = imguiLayer->GetTextureRegistrar();
         RHI::RHIViewTargetDesc targets; targets.Width = texture->GetWidth(); targets.Height = texture->GetHeight();
         targets.ColorFormat = texture->GetFormat(); targets.EnableDepth = false; targets.OwnPrimary = false; targets.RenderAuxiliary = false;
         candidate.m_Targets = std::make_shared<RHI::RHIViewTargets>();
-        if (!candidate.m_Targets->Configure(targets, texture)) return false;
         candidate.m_OwnsColorTexture = false;
         candidate.m_Desc.Width = texture->GetWidth();
         candidate.m_Desc.Height = texture->GetHeight();
         candidate.m_Desc.ColorFormat = texture->GetFormat();
         candidate.m_Desc.EnableDepth = false;
 
-        if (!candidate.RegisterWithImGui()) return false;
+        bool ok = false;
+        if (!imguiLayer->ExecuteOnOwnerThread([&] {
+                ok = candidate.m_Targets->Configure(targets, texture) && candidate.RegisterWithImGui();
+            }) || !ok) {
+            return false;
+        }
         *this = std::move(candidate);
         return true;
     }
@@ -159,7 +178,19 @@ namespace Kite {
     }
 
     void RHIViewportDescriptor::Shutdown() {
-        UnregisterFromImGui(); m_Targets.reset(); m_Registrar = {}; m_OwnsColorTexture = true;
+        auto* layer = m_ImGuiLayer;
+        auto cleanup = [&] {
+            UnregisterFromImGui();
+            m_Targets.reset();
+        };
+        if (layer) {
+            if (!layer->ExecuteOnOwnerThread(cleanup)) cleanup();
+        } else {
+            cleanup();
+        }
+        m_ImGuiLayer = nullptr;
+        m_Registrar = {};
+        m_OwnsColorTexture = true;
     }
 
     bool RHIViewportDescriptor::SetRenderOptions(uint8_t samples, bool hdr, bool fxaa, std::optional<uint8_t> requestedHistory,

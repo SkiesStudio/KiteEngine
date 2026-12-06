@@ -3,10 +3,12 @@
 #include <Kite/ApplicationUI.hpp>
 #include <Kite/Window.hpp>
 #include <Kite/GuiTextureLease.hpp>
+#include <Kite/ImGuiDrawDataSnapshot.hpp>
 #include <Kite/RHI/RHIResource.hpp>
 #include <vector>
 #include <functional>
 #include <memory>
+#include <mutex>
 
 struct GLFWwindow;
 struct ID3D12DescriptorHeap;
@@ -64,6 +66,23 @@ namespace Kite {
         std::unique_ptr<ApplicationRenderContext> CreateRenderContext(const Window& window);
         void Render(ID3D12GraphicsCommandList* cmdList);
 
+        // Thread-safe RenderWorker coordination & off-thread snapshot execution
+        using OwnerThreadExecutor = std::function<bool(std::function<void()>)>;
+        void SetOwnerThreadExecutor(OwnerThreadExecutor executor);
+        void SetDrainCallback(std::function<void()> drainCallback);
+        bool ExecuteOnOwnerThread(std::function<void()> task) const;
+        static bool ExecuteOnActiveOwnerThread(std::function<void()> task);
+        static void DrainActiveRenderWorker();
+        bool IsAsyncMode() const;
+        void SetComposedPresentation(bool enabled) { m_ComposedPresentation = enabled; }
+        std::shared_ptr<ImGuiDrawDataSnapshot> TakeLastSnapshot();
+        bool PrepareSnapshotTextures(ImGuiDrawDataSnapshot& snapshot, RHI::RHICommandBuffer* commands);
+        bool RenderSnapshot(ImGuiDrawDataSnapshot& snapshot, RHI::RHICommandBuffer* cmdBuffer, nri::Format colorFormat = nri::Format::RGBA8_UNORM);
+        bool PrepareGuiTextures(RHI::RHICommandBuffer* commands = nullptr);
+        void FinishGuiFrame(bool clearLastSnapshot = true) noexcept;
+        bool RebuildForDpiScale(float dpiScale);
+        float GetCurrentDpiScale() const { return m_CurrentDpiScale; }
+
         void SetDarkThemeColors();
 
         // Modern typography font accessors (UE5 Slate Obsidian)
@@ -111,8 +130,9 @@ namespace Kite {
         void AllocateD3D12Descriptor(void* outCpuHandle, void* outGpuHandle);
         void FreeD3D12Descriptor(void* cpuHandle, void* gpuHandle);
         void FlushDeferredReleases();
-        void FinishGuiFrame() noexcept;
-        bool PrepareGuiTextures(RHI::RHICommandBuffer* commands = nullptr);
+        bool FlushPendingTextureUpdates(const ImDrawData& drawData);
+        bool RenderDrawData(const ImDrawData* drawData, RHI::RHICommandBuffer* cmdBuffer, nri::Format colorFormat);
+        void DrainRenderWorker() const;
 
     private:
 #ifdef _WIN32
@@ -129,6 +149,11 @@ namespace Kite {
         std::shared_ptr<GuiFrameState> m_GuiFrame;
         std::shared_ptr<ImGuiBackendRetirement> m_BackendRetirement;
         RHI::RHIResourceLease m_BackendLease;
+        mutable std::mutex m_ExecutorMutex;
+        OwnerThreadExecutor m_OwnerThreadExecutor;
+        std::function<void()> m_DrainCallback;
+        std::shared_ptr<ImGuiDrawDataSnapshot> m_LastSnapshot;
+        float m_CurrentDpiScale = 1.0f;
 
         // D3D12 Descriptor Heap
         static constexpr uint32_t D3D12DescriptorCapacity = 1024;

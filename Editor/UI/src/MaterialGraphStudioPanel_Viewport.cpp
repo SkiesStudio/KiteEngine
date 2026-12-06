@@ -534,32 +534,38 @@ using namespace Kite::MaterialGraphStudioInternal;
 
         m_PreviewEntity = m_PreviewScene->CreateEntity("StudioPreviewMesh");
         auto& mc = m_PreviewEntity.AddComponent<MeshInstance3D>();
-        switch (m_PreviewMeshType) {
-            case PreviewMeshType::Cube:
-                mc.AssetPath = "builtin://cube";
-                mc.RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
-                break;
-            case PreviewMeshType::Cylinder:
-                mc.AssetPath = "builtin://cylinder";
-                mc.RHIMeshAsset = RHIMeshRegistry::Get().GetCylinder();
-                break;
-            case PreviewMeshType::Plane:
-                mc.AssetPath = "builtin://plane";
-                mc.RHIMeshAsset = RHIMeshRegistry::Get().GetPlane();
-                break;
-            case PreviewMeshType::Custom:
-                if (!m_CustomMeshPath.empty()) {
-                    mc.AssetPath = PathToUtf8(m_CustomMeshPath);
-                    mc.RHIMeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(mc.AssetPath);
+        auto marshalMesh = [&](auto fn) {
+            if (m_ImGuiLayer) m_ImGuiLayer->ExecuteOnOwnerThread(std::move(fn));
+            else ImGuiLayer::ExecuteOnActiveOwnerThread(std::move(fn));
+        };
+        marshalMesh([&] {
+            switch (m_PreviewMeshType) {
+                case PreviewMeshType::Cube:
+                    mc.AssetPath = "builtin://cube";
+                    mc.RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
                     break;
-                }
-                [[fallthrough]];
-            case PreviewMeshType::Sphere:
-            default:
-                mc.AssetPath = "builtin://sphere";
-                mc.RHIMeshAsset = RHIMeshRegistry::Get().GetSphere();
-                break;
-        }
+                case PreviewMeshType::Cylinder:
+                    mc.AssetPath = "builtin://cylinder";
+                    mc.RHIMeshAsset = RHIMeshRegistry::Get().GetCylinder();
+                    break;
+                case PreviewMeshType::Plane:
+                    mc.AssetPath = "builtin://plane";
+                    mc.RHIMeshAsset = RHIMeshRegistry::Get().GetPlane();
+                    break;
+                case PreviewMeshType::Custom:
+                    if (!m_CustomMeshPath.empty()) {
+                        mc.AssetPath = PathToUtf8(m_CustomMeshPath);
+                        mc.RHIMeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(mc.AssetPath);
+                        break;
+                    }
+                    [[fallthrough]];
+                case PreviewMeshType::Sphere:
+                default:
+                    mc.AssetPath = "builtin://sphere";
+                    mc.RHIMeshAsset = RHIMeshRegistry::Get().GetSphere();
+                    break;
+            }
+        });
 
         SyncPreviewMaterialComponent();
 
@@ -615,7 +621,12 @@ using namespace Kite::MaterialGraphStudioInternal;
         const RHI::RHIViewTargetDesc targetDesc = ViewTargetContract::BuildViewTargetDesc(effective, targetInput);
         if (!targets || !targets->IsValid() || targets->GetDesc() != targetDesc) {
             auto candidate = std::make_shared<RHI::RHIViewTargets>();
-            if (!candidate->Configure(targetDesc)) {
+            bool ok = false;
+            auto configFn = [&] { ok = candidate->Configure(targetDesc); };
+            if (!ImGuiLayer::ExecuteOnActiveOwnerThread(configFn)) {
+                ok = candidate->Configure(targetDesc);
+            }
+            if (!ok) {
                 return false;
             }
             targets = std::move(candidate);
@@ -733,7 +744,18 @@ using namespace Kite::MaterialGraphStudioInternal;
             return false;
         }
 
-        m_LastPreviewResult = RenderService::Get().RenderView(*m_PreviewScene, request, m_ActivePreviewGeneration);
+        m_LastPreviewResult = {};
+        auto renderFn = [&] {
+            m_LastPreviewResult = RenderService::Get().RenderView(*m_PreviewScene, request, m_ActivePreviewGeneration);
+        };
+        if (m_ImGuiLayer) {
+            if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderFn)) {
+                m_PreviewDiagnostic = "Studio preview owner-thread marshal failed";
+                return false;
+            }
+        } else {
+            ImGuiLayer::ExecuteOnActiveOwnerThread(renderFn);
+        }
         m_PreviewDiagnostic = m_LastPreviewResult.ErrorMessage;
         if (m_LastPreviewResult.Success) {
             m_PreviewHistoryReset = false;

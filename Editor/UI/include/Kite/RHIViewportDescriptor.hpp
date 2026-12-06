@@ -104,6 +104,7 @@ namespace Kite {
 
     private:
         GuiTextureRegistrar m_Registrar;
+        ImGuiLayer* m_ImGuiLayer = nullptr;
         RHIViewportDesc m_Desc;
 
         std::shared_ptr<RHI::RHIViewTargets> m_Targets;

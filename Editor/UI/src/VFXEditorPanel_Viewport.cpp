@@ -40,7 +40,9 @@ namespace Kite {
         for (auto entity : m_PreviewGrid) {
             if (m_ShowGroundGrid && !entity.HasComponent<MeshInstance3D>()) {
                 auto& mi = entity.AddComponent<MeshInstance3D>();
-                mi.RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
+                auto getCube = [&] { mi.RHIMeshAsset = RHIMeshRegistry::Get().GetCube(); };
+                if (m_ImGuiLayer) m_ImGuiLayer->ExecuteOnOwnerThread(getCube);
+                else ImGuiLayer::ExecuteOnActiveOwnerThread(getCube);
                 mi.AssetPath = "builtin://cube";
             }
             if (!m_ShowGroundGrid && entity.HasComponent<MeshInstance3D>())
@@ -107,7 +109,9 @@ namespace Kite {
             request.ColorTarget = m_RHIViewport->GetColorTexture();
             request.DepthTarget = m_RHIViewport->GetDepthTexture();
             request.ViewTargets = m_RHIViewport->GetTargets();
-            RenderService::Get().RenderView(*m_PreviewScene, request);
+            auto renderFn = [&] { RenderService::Get().RenderView(*m_PreviewScene, request); };
+            if (m_ImGuiLayer) m_ImGuiLayer->ExecuteOnOwnerThread(renderFn);
+            else ImGuiLayer::ExecuteOnActiveOwnerThread(renderFn);
         }
     }
 

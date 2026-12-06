@@ -2,6 +2,7 @@
 
 #ifdef JPH_DEBUG_RENDERER
 #include <Jolt/Renderer/DebugRenderer.h>
+#include <Jolt/Renderer/DebugRendererSimple.h>
 #endif
 
 #include <algorithm>
@@ -84,6 +85,33 @@ namespace Kite {
                 renderer.DrawLine(ToJoltRVec3(prim.From), ToJoltRVec3(prim.To), toJoltColor(prim.Color));
             }
         }
+#endif
+    }
+
+    void PhysicsScene::CollectDebugLines(std::vector<PhysicsDebugLineSegment>& outLines,
+                                         const glm::vec3& cameraPos,
+                                         const PhysicsDrawSettings& settings) {
+        outLines.clear();
+#ifndef JPH_DEBUG_RENDERER
+        (void)cameraPos;
+        (void)settings;
+#else
+        struct LineCollector final : public JPH::DebugRendererSimple {
+            std::vector<PhysicsDebugLineSegment>& Lines;
+            explicit LineCollector(std::vector<PhysicsDebugLineSegment>& out) : Lines(out) {}
+            void DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor) override {
+                if (Lines.size() >= 2000000u) return;
+                const glm::vec3 from(static_cast<float>(inFrom.GetX()), static_cast<float>(inFrom.GetY()), static_cast<float>(inFrom.GetZ()));
+                const glm::vec3 to(static_cast<float>(inTo.GetX()), static_cast<float>(inTo.GetY()), static_cast<float>(inTo.GetZ()));
+                const glm::vec4 color(inColor.r / 255.0f, inColor.g / 255.0f, inColor.b / 255.0f, inColor.a / 255.0f);
+                Lines.push_back(PhysicsDebugLineSegment{from, to, color});
+            }
+            void DrawText3D(JPH::RVec3Arg, const std::string_view&, JPH::ColorArg, float) override {}
+        };
+        LineCollector collector(outLines);
+        collector.SetCameraPos(JPH::RVec3(cameraPos.x, cameraPos.y, cameraPos.z));
+        collector.NextFrame();
+        DrawDebug(collector, settings);
 #endif
     }
 

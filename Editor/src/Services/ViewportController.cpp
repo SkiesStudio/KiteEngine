@@ -260,38 +260,180 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
         KITE_ERROR("Editor view failed: RHI viewport target unavailable");
         return;
     }
-    const auto result = Kite::SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
-    if (m_PhysicsScene) {
-        m_PhysicsScene->TickDebugDraws(ts.GetSeconds());
-    }
-    m_LastMainViewFallbacks = result.Fallbacks;
-    if (!result.Success) {
-        ++m_FailedViewCount;
-        KITE_ERROR("Editor view failed: {0}", result.ErrorMessage);
-    } else {
-        ++m_SuccessfulViewCount;
-        m_LastViewUsedOverride = usingEditorCamera;
-        m_PendingViewCameraCut = false;
 
+    if (auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
+        Kite::RenderWorkerFrame frame;
+        frame.AllowOwnerManagedTargets = true;
+        rc->AcquireRecycledWorld(frame.World);
+
+        auto& director = m_Scene->GetCameraDirector();
+        Kite::ViewRequest mainReq;
+        mainReq.Kind = Kite::RenderViewKind::Main;
+        mainReq.Width = dispatch.Width;
+        mainReq.Height = dispatch.Height;
+        mainReq.Camera = dispatch.MainCameraOverride ? *dispatch.MainCameraOverride : director.GetBlendedCamera();
+        mainReq.Settings = dispatch.BaseSettings;
+        if (!dispatch.MainCameraOverride && director.HasMainPostProcessOverride()) {
+            director.GetMainPostProcessOverrides().ApplyTo(mainReq.Settings);
+        }
+        mainReq.ViewportRect = dispatch.MainCameraOverride ? glm::vec4(0.0f, 0.0f, 1.0f, 1.0f) : director.GetMainViewportRect();
+        mainReq.ClearMode = dispatch.MainCameraOverride ? Kite::ViewClearMode::ClearColorAndDepth : director.GetMainClearMode();
+        mainReq.CullingMask = dispatch.MainCameraOverride ? 0xFFFFFFFFu : director.GetMainCullingMask();
+        mainReq.IsGameplayView = dispatch.IsGameplayView;
+        mainReq.ViewInstanceKey = 0;
+        mainReq.ViewTargets = dispatch.MainViewTargets;
+        mainReq.ColorTarget = dispatch.MainColorTarget;
+        mainReq.DepthTarget = dispatch.MainDepthTarget;
+        mainReq.PhysicsScene = nullptr;
+
+        if (m_PhysicsScene && (mainReq.Settings.ShowPhysicsDebug || mainReq.Settings.DebugDraw.ShowPhysicsDebug)) {
+            std::vector<Kite::PhysicsDebugLineSegment> physLines;
+            m_PhysicsScene->CollectDebugLines(physLines, mainReq.Camera.GetPosition(), mainReq.Settings.PhysicsDrawSettings);
+            extraDebugLines.reserve(extraDebugLines.size() + physLines.size());
+            for (const auto& line : physLines) {
+                extraDebugLines.push_back(Kite::RenderDebugLine{nullptr, line.From, line.To, line.Color});
+            }
+        }
+        if (m_PhysicsScene) {
+            m_PhysicsScene->TickDebugDraws(ts.GetSeconds());
+        }
+        if (!extraDebugLines.empty()) {
+            mainReq.ExtraDebugLines = std::move(extraDebugLines);
+        }
+        mainReq.Name = "MainView";
+        const bool directorCut = director.ConsumeCameraCut();
+        mainReq.CameraCut = dispatch.ForceMainCameraCut || (!dispatch.MainCameraOverride && directorCut);
+        mainReq.TransformsCurrent = dispatch.TransformsCurrent;
+        mainReq.DeltaTime = dispatch.DeltaTime;
+        mainReq.ProfilerFrameIndex = dispatch.ProfilerFrameIndex;
+
+        const auto& targetTextureViews = director.GetTargetTextureViews();
+        if (m_Scene->IsRuntimeSimulationActive() || !targetTextureViews.empty()) {
+            for (const auto& rtView : targetTextureViews) {
+                Kite::RenderWorkerAuxView aux;
+                aux.TargetTextureId = rtView.TargetTextureId;
+                aux.Request.Kind = Kite::RenderViewKind::SecondaryCamera;
+                aux.Request.Width = rtView.TargetTextureWidth;
+                aux.Request.Height = rtView.TargetTextureHeight;
+                aux.Request.Camera = rtView.Camera;
+                aux.Request.Settings = dispatch.BaseSettings;
+                aux.Request.Settings.ShowPhysicsDebug = false;
+                aux.Request.Settings.DebugDraw = Kite::ViewportDebugDrawSettings::Disabled();
+                if (rtView.OverridePostProcess) {
+                    rtView.PostProcess.ApplyTo(aux.Request.Settings);
+                }
+                aux.Request.ViewportRect = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+                aux.Request.ClearMode = rtView.ClearMode;
+                aux.Request.CullingMask = rtView.CullingMask;
+                aux.Request.IsGameplayView = dispatch.IsGameplayView;
+                aux.Request.ViewInstanceKey = static_cast<uint64_t>(rtView.CameraUUID) ^ 0x525443414D000000ull;
+                aux.Request.SkipTargetTextureId = rtView.TargetTextureId;
+                aux.Request.PhysicsScene = nullptr;
+                aux.Request.Name = "RenderTarget:" + rtView.TargetTextureId;
+                aux.Request.CameraCut = dispatch.ForceMainCameraCut;
+                aux.Request.TransformsCurrent = dispatch.TransformsCurrent;
+                aux.Request.DeltaTime = dispatch.DeltaTime;
+                frame.PreMainViews.push_back(std::move(aux));
+            }
+        }
+
+        if (!dispatch.MainCameraOverride) {
+            for (const auto& ov : director.GetViewportOverlayViews()) {
+                Kite::RenderWorkerAuxView aux;
+                aux.Request.Kind = Kite::RenderViewKind::SecondaryCamera;
+                aux.Request.Width = dispatch.Width;
+                aux.Request.Height = dispatch.Height;
+                aux.Request.Camera = ov.Camera;
+                aux.Request.Settings = dispatch.BaseSettings;
+                aux.Request.Settings.ShowPhysicsDebug = false;
+                aux.Request.Settings.DebugDraw = Kite::ViewportDebugDrawSettings::Disabled();
+                if (ov.OverridePostProcess) {
+                    ov.PostProcess.ApplyTo(aux.Request.Settings);
+                }
+                aux.Request.ViewportRect = ov.ViewportRect;
+                aux.Request.ClearMode = ov.ClearMode;
+                aux.Request.CullingMask = ov.CullingMask;
+                aux.Request.IsGameplayView = dispatch.IsGameplayView;
+                aux.Request.ViewInstanceKey = static_cast<uint64_t>(ov.CameraUUID) ^ 0x4F564C5900000000ull;
+                aux.Request.ViewTargets = nullptr;
+                aux.Request.ColorTarget = dispatch.MainColorTarget;
+                aux.Request.DepthTarget = dispatch.MainDepthTarget;
+                aux.Request.PhysicsScene = nullptr;
+                aux.Request.Name = "OverlayCamera";
+                aux.Request.CameraCut = dispatch.ForceMainCameraCut;
+                aux.Request.TransformsCurrent = dispatch.TransformsCurrent;
+                aux.Request.DeltaTime = dispatch.DeltaTime;
+                frame.PostMainViews.push_back(std::move(aux));
+            }
+        }
+
+        if (auto pipAux = BuildSelectedCameraPiPAuxView(
+                renderSettings, authoredFog ? &*authoredFog : nullptr,
+                authoredDDGI ? &*authoredDDGI : nullptr, ts.GetSeconds())) {
+            frame.PostMainViews.push_back(std::move(*pipAux));
+            m_CameraPiPRenderedThisFrame = true;
+        }
+
+        Kite::SceneExtractionOptions extOpts;
+        extOpts.CameraOverride = &mainReq.Camera;
+        extOpts.UpdateTransforms = !mainReq.TransformsCurrent;
+        extOpts.FallbackAspectRatio = viewportAspect;
+        extOpts.CullingMask = mainReq.CullingMask;
+        extOpts.IsGameplayViewOverride = mainReq.IsGameplayView ? std::optional<bool>(true) : std::nullopt;
+        extOpts.SkipTargetTextureId = mainReq.SkipTargetTextureId;
+        extOpts.DebugDraw = mainReq.Settings.DebugDraw;
+        if (mainReq.Settings.ShowPhysicsDebug) {
+            extOpts.DebugDraw.Enabled = true;
+            extOpts.DebugDraw.ShowPhysicsDebug = true;
+        }
+        extOpts.ResolveResources = false;
+        Kite::ExtractRenderWorldInto(*m_Scene, frame.World, extOpts);
+
+        frame.Request = std::move(mainReq);
         if (m_Scene && (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause)) {
             const int32_t measuredFps = static_cast<int32_t>(std::round(1.0f / std::max(ts.GetSeconds(), 1e-4f)));
             m_Scene->GetUIDataContext().Set("Engine.FPS", measuredFps);
         }
 
-        if (m_RHIViewport && m_RHIViewport->IsValid()) {
-            const glm::vec2 targetSize(static_cast<float>(m_RHIViewport->GetWidth()), static_cast<float>(m_RHIViewport->GetHeight()));
-            RenderSceneCanvasUI(targetSize, m_RHIViewport->GetColorTexture());
+        const glm::vec2 targetSize(static_cast<float>(m_RHIViewport->GetWidth()), static_cast<float>(m_RHIViewport->GetHeight()));
+        auto canvasPacket = BuildSceneCanvasPacket(targetSize);
+        rc->StageFrame(std::move(frame), std::move(canvasPacket), m_RHIViewport->GetTargets());
+        m_LastViewUsedOverride = usingEditorCamera;
+        m_PendingViewCameraCut = false;
+    } else {
+        const auto result = Kite::SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
+        if (m_PhysicsScene) {
+            m_PhysicsScene->TickDebugDraws(ts.GetSeconds());
         }
+        m_LastMainViewFallbacks = result.Fallbacks;
+        if (!result.Success) {
+            ++m_FailedViewCount;
+            KITE_ERROR("Editor view failed: {0}", result.ErrorMessage);
+        } else {
+            ++m_SuccessfulViewCount;
+            m_LastViewUsedOverride = usingEditorCamera;
+            m_PendingViewCameraCut = false;
 
-        RenderSelectedCameraPiP(renderSettings, authoredFog ? &*authoredFog : nullptr,
-                                authoredDDGI ? &*authoredDDGI : nullptr, ts.GetSeconds());
+            if (m_Scene && (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause)) {
+                const int32_t measuredFps = static_cast<int32_t>(std::round(1.0f / std::max(ts.GetSeconds(), 1e-4f)));
+                m_Scene->GetUIDataContext().Set("Engine.FPS", measuredFps);
+            }
+
+            if (m_RHIViewport && m_RHIViewport->IsValid()) {
+                const glm::vec2 targetSize(static_cast<float>(m_RHIViewport->GetWidth()), static_cast<float>(m_RHIViewport->GetHeight()));
+                RenderSceneCanvasUI(targetSize, m_RHIViewport->GetColorTexture());
+            }
+
+            RenderSelectedCameraPiP(renderSettings, authoredFog ? &*authoredFog : nullptr,
+                                    authoredDDGI ? &*authoredDDGI : nullptr, ts.GetSeconds());
+        }
     }
     } // !materialWorkspaceActive || SceneState::Play
 
 }
 
-void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RHITexture* rhiTarget) {
-    if (!m_Scene || targetSize.x <= 0.0f || targetSize.y <= 0.0f || !rhiTarget) return;
+std::shared_ptr<const Kite::CanvasRenderPacket> EditorLayer::BuildSceneCanvasPacket(const glm::vec2& targetSize) {
+    if (!m_Scene || targetSize.x <= 0.0f || targetSize.y <= 0.0f) return nullptr;
 
     bool isCanvasEntitySelected = false;
     auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
@@ -303,14 +445,22 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RH
     const bool shouldRenderCanvasUI =
         (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause) ||
         (m_SceneState == SceneState::Edit && (m_ShowUIOverlay || isCanvasEntitySelected || is2D));
-    if (!shouldRenderCanvasUI) return;
+    if (!shouldRenderCanvasUI) return nullptr;
 
     const bool isRuntime = (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause);
     if (!Kite::SceneUISystem::EvaluateAndRender(*m_Scene, m_EditorCanvas, targetSize, 1.0f, isRuntime, !WorkFrozen() && !isRuntime)) {
-        return;
+        return nullptr;
     }
+    return m_EditorCanvas.BuildPacket(false, glm::vec4(0.0f));
+}
 
-    if (!m_EditorCanvas.Submit(rhiTarget, false)) {
+void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RHITexture* rhiTarget) {
+    if (!rhiTarget) return;
+    auto packet = BuildSceneCanvasPacket(targetSize);
+    if (!packet || packet->Batches.empty()) return;
+    Kite::CanvasRenderer renderer;
+    const auto sub = renderer.Submit(*packet, rhiTarget);
+    if (!sub.Success) {
         KITE_ERROR("Editor GPU Canvas2D submission failed");
     }
 }
@@ -1042,39 +1192,46 @@ void EditorLayer::RenderFXPopup() {
 
 void EditorLayer::ClearRHIViewport() {
     if (!m_RHIViewport || !m_RHIViewport->IsValid()) return;
-    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
-    if (!rhiDevice.IsNativeReady()) return;
+    auto runFn = [this] {
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
+        if (!rhiDevice.CanSubmit()) return;
 
-    auto* queue = rhiDevice.GetGraphicsQueue();
-    if (!queue) return;
+        auto* queue = rhiDevice.GetGraphicsQueue();
+        if (!queue) return;
 
-    Kite::RHI::RHICommandBuffer cmd;
-    if (cmd.Init(queue) && cmd.Begin()) {
-        cmd.TransitionTexture(m_RHIViewport->GetColorTexture()->GetNative(),
-                              Kite::RHI::RHIResourceLayout::Undefined,
-                              Kite::RHI::RHIResourceLayout::ColorAttachment);
+        Kite::RHI::RHICommandBuffer cmd;
+        if (cmd.Init(queue) && cmd.Begin()) {
+            cmd.TransitionTexture(m_RHIViewport->GetColorTexture()->GetNative(),
+                                  Kite::RHI::RHIResourceLayout::Undefined,
+                                  Kite::RHI::RHIResourceLayout::ColorAttachment);
 
-        nri::AttachmentDesc colorAttachment = {};
-        colorAttachment.descriptor = m_RHIViewport->GetColorTexture()->GetRTV();
-        colorAttachment.loadOp = nri::LoadOp::CLEAR;
-        colorAttachment.storeOp = nri::StoreOp::STORE;
-        colorAttachment.clearValue.color.f = { 0.12f, 0.14f, 0.18f, 1.0f };
+            nri::AttachmentDesc colorAttachment = {};
+            colorAttachment.descriptor = m_RHIViewport->GetColorTexture()->GetRTV();
+            colorAttachment.loadOp = nri::LoadOp::CLEAR;
+            colorAttachment.storeOp = nri::StoreOp::STORE;
+            colorAttachment.clearValue.color.f = { 0.12f, 0.14f, 0.18f, 1.0f };
 
-        nri::RenderingDesc renderingDesc = {};
-        renderingDesc.colors = &colorAttachment;
-        renderingDesc.colorNum = 1;
+            nri::RenderingDesc renderingDesc = {};
+            renderingDesc.colors = &colorAttachment;
+            renderingDesc.colorNum = 1;
 
-        cmd.BeginRendering(renderingDesc);
-        cmd.EndRendering();
+            cmd.BeginRendering(renderingDesc);
+            cmd.EndRendering();
 
-        cmd.TransitionTexture(m_RHIViewport->GetColorTexture()->GetNative(),
-                              Kite::RHI::RHIResourceLayout::ColorAttachment,
-                              Kite::RHI::RHIResourceLayout::ShaderResource);
+            cmd.TransitionTexture(m_RHIViewport->GetColorTexture()->GetNative(),
+                                  Kite::RHI::RHIResourceLayout::ColorAttachment,
+                                  Kite::RHI::RHIResourceLayout::ShaderResource);
 
-        cmd.End();
-        cmd.Submit(queue);
-        rhiDevice.GetNRICore().QueueWaitIdle(queue);
-        cmd.Shutdown();
+            cmd.End();
+            cmd.Submit(queue);
+            rhiDevice.GetNRICore().QueueWaitIdle(queue);
+            cmd.Shutdown();
+        }
+    };
+    if (auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
+        rc->ExecuteOnOwnerThread(std::move(runFn));
+    } else {
+        runFn();
     }
 }
 
@@ -1308,28 +1465,29 @@ void EditorLayer::SyncPilotedCameraFromController() {
 }
 
 
-void EditorLayer::RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseSettings,
-                                          const Kite::RenderVolumetricFog* authoredFog,
-                                          const Kite::RenderDDGIProbeGrid* authoredDDGI,
-                                          float deltaTime) {
+std::optional<Kite::RenderWorkerAuxView> EditorLayer::BuildSelectedCameraPiPAuxView(
+    const Kite::SceneRenderSettings& baseSettings,
+    const Kite::RenderVolumetricFog* authoredFog,
+    const Kite::RenderDDGIProbeGrid* authoredDDGI,
+    float deltaTime) {
     m_CameraPiPRenderedThisFrame = false;
     m_CameraPiPEntity = {};
     m_CameraPiPLabel.clear();
 
-    if (m_SceneState != SceneState::Edit || !m_Scene) return;
+    if (m_SceneState != SceneState::Edit || !m_Scene) return std::nullopt;
     auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
     if (!selected || !m_Scene->GetRegistry().valid(static_cast<entt::entity>(selected)) ||
         !selected.HasComponent<Kite::CameraComponent>() ||
         !selected.HasComponent<Kite::TransformComponent>() ||
         IsPilotingEntity(selected)) {
-        return;
+        return std::nullopt;
     }
 
     m_CameraPiPEntity = selected;
     m_CameraPiPLabel = selected.GetName();
     const auto& camComp = selected.GetComponent<Kite::CameraComponent>();
     m_CameraPiPAspect = camComp.ResolveAspectRatio(16.0f / 9.0f);
-    if (m_CameraPiPCollapsed) return;
+    if (m_CameraPiPCollapsed) return std::nullopt;
 
     const uint32_t pipW = 320u;
     const uint32_t pipH = static_cast<uint32_t>(std::clamp(std::lround(static_cast<double>(pipW) / std::max(0.25f, m_CameraPiPAspect)), 120l, 320l));
@@ -1357,7 +1515,7 @@ void EditorLayer::RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseS
     req.CullingMask = camComp.CullingMask;
     req.IsGameplayView = true;
     req.SkipTargetTextureId = camComp.TargetTextureId;
-    req.PhysicsScene = m_PhysicsScene.get();
+    req.PhysicsScene = nullptr;
     req.TransformsCurrent = true;
     req.CameraCut = true;
     req.DeltaTime = deltaTime;
@@ -1365,7 +1523,7 @@ void EditorLayer::RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseS
 
     if (m_RHIViewport && m_RHIViewport->IsValid()) {
         auto* imguiLayer = dynamic_cast<Kite::ImGuiLayer*>(Kite::Application::Get().GetUIContext());
-        if (!imguiLayer) return;
+        if (!imguiLayer) return std::nullopt;
         if (!m_CameraPiPRHIViewport) {
             m_CameraPiPRHIViewport = std::make_unique<Kite::RHIViewportDescriptor>();
             Kite::RHIViewportDesc desc;
@@ -1377,23 +1535,35 @@ void EditorLayer::RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseS
             desc.DebugName = "EditorCameraPiP";
             if (!m_CameraPiPRHIViewport->Init(imguiLayer, desc)) {
                 m_CameraPiPRHIViewport.reset();
-                return;
+                return std::nullopt;
             }
         } else if (m_CameraPiPRHIViewport->GetWidth() != pipW || m_CameraPiPRHIViewport->GetHeight() != pipH) {
             m_CameraPiPRHIViewport->Resize(pipW, pipH);
         }
         const bool wantsSSS = Kite::SceneRequiresSubsurfacePass(*m_Scene, pipSettings, 1u);
         if (!m_CameraPiPRHIViewport->SetRenderOptions(pipSettings, authoredFog, authoredDDGI, wantsSSS)) {
-            return;
+            return std::nullopt;
         }
         req.ColorTarget = m_CameraPiPRHIViewport->GetColorTexture();
         req.DepthTarget = m_CameraPiPRHIViewport->GetDepthTexture();
         req.ViewTargets = m_CameraPiPRHIViewport->GetTargets();
     } else {
-        return;
+        return std::nullopt;
     }
 
-    const auto res = Kite::RenderService::Get().RenderView(*m_Scene, req);
+    Kite::RenderWorkerAuxView aux;
+    aux.Request = std::move(req);
+    return aux;
+}
+
+void EditorLayer::RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseSettings,
+                                          const Kite::RenderVolumetricFog* authoredFog,
+                                          const Kite::RenderDDGIProbeGrid* authoredDDGI,
+                                          float deltaTime) {
+    auto aux = BuildSelectedCameraPiPAuxView(baseSettings, authoredFog, authoredDDGI, deltaTime);
+    if (!aux || !m_Scene) return;
+    aux->Request.PhysicsScene = m_PhysicsScene.get();
+    const auto res = Kite::RenderService::Get().RenderView(*m_Scene, aux->Request);
     m_CameraPiPRenderedThisFrame = res.Success;
 }
 

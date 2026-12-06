@@ -178,7 +178,13 @@ namespace Kite {
         if (!imagePath.empty()) {
             const auto source = LoadImageSource(imagePath, {});
             if (!RHI::RHIDevice::Get().IsNativeReady()) return 0;
-            auto texture = ImageTextureCache::GetNative(source);
+            std::shared_ptr<RHI::RHITexture> texture;
+            const auto uploadFn = [&] {
+                if (!RHI::RHIDevice::Get().CanCreateResources()) return;
+                texture = ImageTextureCache::GetNative(source);
+            };
+            if (m_ImGuiLayer) m_ImGuiLayer->ExecuteOnOwnerThread(uploadFn);
+            else ImGuiLayer::ExecuteOnActiveOwnerThread(uploadFn);
             if (!texture) return 0;
             auto old = m_RHIThumbnails.find(key); auto registration = m_GuiThumbnails.find(key);
             if (old != m_RHIThumbnails.end() && old->second == texture && registration != m_GuiThumbnails.end() && registration->second.IsValid()) return registration->second.GetID();
@@ -348,11 +354,22 @@ namespace Kite {
         request.Camera.SetViewMatrix(glm::lookAt(position,glm::vec3(0),glm::vec3(0,1,0)),position);
         const auto cacheKey = PathToUtf8(path.lexically_normal());
         if (!RHI::RHIDevice::Get().IsNativeReady()) return false;
-        auto targets = std::make_shared<RHI::RHIViewTargets>();
-        RHI::RHIViewTargetDesc desc; desc.Width = desc.Height = m_ThumbnailResolution;
-        if (!targets->Configure(desc)) return false;
-        request.ViewTargets = targets;
-        if (!RenderService::Get().RenderView(world,request).Success) return false;
+        std::shared_ptr<RHI::RHIViewTargets> targets;
+        bool renderOk = false;
+        auto renderThumbFn = [&] {
+            if (!RHI::RHIDevice::Get().CanSubmit()) return;
+            targets = std::make_shared<RHI::RHIViewTargets>();
+            RHI::RHIViewTargetDesc desc; desc.Width = desc.Height = m_ThumbnailResolution;
+            if (!targets->Configure(desc)) return;
+            request.ViewTargets = targets;
+            renderOk = RenderService::Get().RenderView(world, request).Success;
+        };
+        if (m_ImGuiLayer) {
+            if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderThumbFn)) return false;
+        } else if (!ImGuiLayer::ExecuteOnActiveOwnerThread(renderThumbFn)) {
+            return false;
+        }
+        if (!renderOk || !targets) return false;
         auto* color = targets->Get(RHI::RHIViewTarget::Color);
         auto lease = m_TextureRegistrar ? m_TextureRegistrar(*color) : GuiTextureLease{};
         if (!lease.IsValid()) return false;

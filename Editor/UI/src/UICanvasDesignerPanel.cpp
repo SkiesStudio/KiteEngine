@@ -649,7 +649,10 @@ namespace Kite {
             }
 
             if (auto* target = m_RHIPreview->GetColorTexture()) {
-                if (m_Canvas.Submit(target, true, glm::vec4(0.0f))) {
+                bool submitted = false;
+                if (m_ImGuiLayer->ExecuteOnOwnerThread([&] {
+                        submitted = m_Canvas.Submit(target, true, glm::vec4(0.0f));
+                    }) && submitted) {
                     const glm::vec2 uv0 = m_RHIPreview->GetUV0();
                     const glm::vec2 uv1 = m_RHIPreview->GetUV1();
                     drawList->AddImage(

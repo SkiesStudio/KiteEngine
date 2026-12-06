@@ -20,6 +20,7 @@
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/Profiler.hpp>
 #include "EditorLayer.hpp"
+#include "EditorRenderContext.hpp"
 #include "VisualCapture.hpp"
 #include <cstdlib>
 #include <exception>
@@ -155,6 +156,7 @@ int EditorMain(int argc, char** argv) {
     bool verifyPluginRecovery = false;
     bool safeMode = false;
     bool autoBuildPlugins = false;
+    bool syncRender = false;
     bool verifyRestartExit = false, verifyRestartFrameFailure = false;
     std::string expectedPluginPlan, restartChannel;
     Kite::PluginRestartSnapshot expectedPluginSnapshot;
@@ -165,6 +167,7 @@ int EditorMain(int argc, char** argv) {
         std::string argument = argv[i];
         if (argument == "--empty-project") emptyProject = true;
         else if (argument == "--safe-mode" || argument == "--recovery") safeMode = true;
+        else if (argument == "--sync-render") syncRender = true;
         else if (argument == "--verify-restart-exit") verifyRestartExit = true;
         else if (argument == "--verify-restart-frame-failure") verifyRestartFrameFailure = true;
         else if (argument.rfind("--expected-plugin-plan=", 0) == 0) expectedPluginPlan = argument.substr(23);
@@ -431,7 +434,8 @@ int EditorMain(int argc, char** argv) {
                     }
                     app->SetUIContext(std::make_unique<Kite::ImGuiLayer>(Kite::ToImGuiBackend(api)));
                     auto* ui = static_cast<Kite::ImGuiLayer*>(app->GetUIContext());
-                    app->SetRenderContext(ui->CreateRenderContext(app->GetWindow()));
+                    const bool enableAsyncRender = !syncRender && Kite::EditorPreferences::LoadUseAsyncRenderThread();
+                    app->SetRenderContext(std::make_unique<Kite::EditorRenderContext>(app->GetWindow(), ui, enableAsyncRender));
                     if (Kite::RHI::ScopedRHIFault::Invoke("ProductUI", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS)
                         throw std::runtime_error("Injected rejection after native UI readiness");
                     editorLayer = std::make_shared<EditorLayer>(startupPath);
@@ -572,6 +576,10 @@ int EditorMain(int argc, char** argv) {
                             Editor->SetProfilerPanelTab(kTabs[std::min<unsigned>(Frames, 4u)]);
                         }
                         if (++Frames == 5) {
+                            if (auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
+                                rc->DrainAndWait(5000u, false);
+                            }
+                            Editor->SyncRenderWorkerCounters();
                             if (Editor->GetFailedViewCount() != 0 || Editor->GetSuccessfulViewCount() == 0)
                                 throw std::runtime_error("Editor startup verification failed: scene views were not rendered successfully");
                             if (RequireDebugDraw) {

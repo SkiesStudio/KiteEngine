@@ -497,6 +497,12 @@ namespace Kite {
         f32 DragCoefficient = 1.0f;
     };
 
+    struct PhysicsDebugLineSegment {
+        glm::vec3 From{ 0.0f };
+        glm::vec3 To{ 0.0f };
+        glm::vec4 Color{ 1.0f };
+    };
+
     class PhysicsScene {
     public:
         KITE_API PhysicsScene(const PhysicsSettings& settings = PhysicsSettings());
@@ -508,6 +514,9 @@ namespace Kite {
 
         // Emit vendor debug primitives into a caller-owned consumer, without graphics dependencies.
         KITE_API void DrawDebug(JPH::DebugRenderer& renderer, const PhysicsDrawSettings& settings = PhysicsDrawSettings());
+        KITE_API void CollectDebugLines(std::vector<PhysicsDebugLineSegment>& outLines,
+                                        const glm::vec3& cameraPos,
+                                        const PhysicsDrawSettings& settings = PhysicsDrawSettings());
 
         KITE_API static bool IsDebugToolsEnabled();
         KITE_API void DrawDebugLine(const glm::vec3& from, const glm::vec3& to,

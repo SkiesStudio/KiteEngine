@@ -52,6 +52,8 @@
 #include <fstream>
 #include <stdexcept>
 #include <array>
+#include <cmath>
+#include <mutex>
 #include <utility>
 #include <unordered_map>
 #include <unordered_set>
@@ -93,7 +95,10 @@ namespace Kite {
         bool NativeRecorded = false;
         const void* PreparedCommands = nullptr;
         RHI::RHIRecordingLease Uses;
+        std::mutex PendingPinsMutex;
+        std::vector<RHI::RHIResourceLease> PendingPins;
         GuiDeferredReleaser RetireOutsideFrame;
+        std::mutex DeferredMutex;
         std::vector<std::function<void()>> Deferred;
     };
     struct GuiTextureRegistration {
@@ -104,8 +109,14 @@ namespace Kite {
             // Invalidation can follow AddImage using an ID cached by a caller.
             // Preserve that registration through the current draw-list boundary,
             // including any intermediate state-preparation queue drain.
-            if (auto frame = Frame.lock(); frame && frame->Active && !frame->Closing)
-                RHI::RHIDevice::Get().GetResources().AppendPin(frame->Uses, Generation);
+            if (auto frame = Frame.lock(); frame && frame->Active && !frame->Closing) {
+                if (RHI::RHIDevice::Get().GetResources().IsOwnerThread()) {
+                    RHI::RHIDevice::Get().GetResources().AppendPin(frame->Uses, Generation);
+                } else {
+                    std::lock_guard<std::mutex> lock(frame->PendingPinsMutex);
+                    frame->PendingPins.push_back(Generation);
+                }
+            }
         }
     };
     bool GuiTextureLease::IsValid() const {
@@ -114,10 +125,16 @@ namespace Kite {
         return frame && !frame->Closing;
     }
     uint64_t GuiTextureLease::GetID() const {
-        if (!RHI::RHIDevice::Get().GetResources().IsOwnerThread()) return 0;
         if (!IsValid()) return 0;
         auto frame = m_Registration->Frame.lock();
-        if (frame->Active && !RHI::RHIDevice::Get().GetResources().AppendPin(frame->Uses, m_Registration->Generation)) return 0;
+        if (frame->Active) {
+            if (RHI::RHIDevice::Get().GetResources().IsOwnerThread()) {
+                if (!RHI::RHIDevice::Get().GetResources().AppendPin(frame->Uses, m_Registration->Generation)) return 0;
+            } else {
+                std::lock_guard<std::mutex> lock(frame->PendingPinsMutex);
+                frame->PendingPins.push_back(m_Registration->Generation);
+            }
+        }
         return m_Registration->ID;
     }
     struct ImGuiDescriptorCallbackState { ImGuiLayer* Owner = nullptr; std::shared_ptr<ImGuiDescriptorArena> Arena; };
@@ -170,6 +187,91 @@ namespace Kite {
         };
         m_ComposedPresentation = true; return result;
     }
+    namespace {
+        std::mutex g_ActiveImGuiLayerMutex;
+        ImGuiLayer* g_ActiveImGuiLayer = nullptr;
+    }
+
+    void ImGuiLayer::SetOwnerThreadExecutor(OwnerThreadExecutor executor) {
+        {
+            std::lock_guard<std::mutex> lock(m_ExecutorMutex);
+            m_OwnerThreadExecutor = std::move(executor);
+        }
+        std::lock_guard<std::mutex> activeLock(g_ActiveImGuiLayerMutex);
+        if (m_Initialized) {
+            g_ActiveImGuiLayer = this;
+        }
+    }
+
+    void ImGuiLayer::SetDrainCallback(std::function<void()> drainCallback) {
+        std::lock_guard<std::mutex> lock(m_ExecutorMutex);
+        m_DrainCallback = std::move(drainCallback);
+    }
+
+    bool ImGuiLayer::IsAsyncMode() const {
+        std::lock_guard<std::mutex> lock(m_ExecutorMutex);
+        return static_cast<bool>(m_OwnerThreadExecutor);
+    }
+
+    bool ImGuiLayer::ExecuteOnOwnerThread(std::function<void()> task) const {
+        if (!task) return true;
+        OwnerThreadExecutor executor;
+        {
+            std::lock_guard<std::mutex> lock(m_ExecutorMutex);
+            executor = m_OwnerThreadExecutor;
+        }
+        if (RHI::RHIDevice::Get().IsOwnerThread() || !executor) {
+            task();
+            return true;
+        }
+        return executor(std::move(task));
+    }
+
+    bool ImGuiLayer::ExecuteOnActiveOwnerThread(std::function<void()> task) {
+        if (!task) return true;
+        if (RHI::RHIDevice::Get().IsOwnerThread()) {
+            task();
+            return true;
+        }
+        OwnerThreadExecutor executor;
+        {
+            std::lock_guard<std::mutex> activeLock(g_ActiveImGuiLayerMutex);
+            if (g_ActiveImGuiLayer) {
+                return g_ActiveImGuiLayer->ExecuteOnOwnerThread(std::move(task));
+            }
+        }
+        return false;
+    }
+
+    void ImGuiLayer::DrainActiveRenderWorker() {
+        std::function<void()> drain;
+        {
+            std::lock_guard<std::mutex> activeLock(g_ActiveImGuiLayerMutex);
+            if (g_ActiveImGuiLayer) {
+                std::lock_guard<std::mutex> lock(g_ActiveImGuiLayer->m_ExecutorMutex);
+                drain = g_ActiveImGuiLayer->m_DrainCallback;
+            }
+        }
+        if (drain && !RHI::RHIDevice::Get().IsOwnerThread()) {
+            drain();
+        }
+    }
+
+    void ImGuiLayer::DrainRenderWorker() const {
+        std::function<void()> drain;
+        {
+            std::lock_guard<std::mutex> lock(m_ExecutorMutex);
+            drain = m_DrainCallback;
+        }
+        if (drain && !RHI::RHIDevice::Get().IsOwnerThread()) {
+            drain();
+        }
+    }
+
+    std::shared_ptr<ImGuiDrawDataSnapshot> ImGuiLayer::TakeLastSnapshot() {
+        return std::move(m_LastSnapshot);
+    }
+
     bool ImGuiLayer::IsOperational() const {
         const auto state = RHI::RHIDevice::Get().GetState();
         return m_Initialized && state != RHI::RHIDeviceState::Lost && state != RHI::RHIDeviceState::Stopping;
@@ -493,6 +595,10 @@ namespace Kite {
                 throw std::runtime_error("UI backend initialization failed; product candidate must be rolled back");
             }
             m_Initialized = true;
+            {
+                std::lock_guard<std::mutex> activeLock(g_ActiveImGuiLayerMutex);
+                g_ActiveImGuiLayer = this;
+            }
             m_BackendRetirement = std::make_shared<ImGuiBackendRetirement>();
             auto retirement = m_BackendRetirement;
             m_BackendLease = RHI::RHIDevice::Get().GetResources().Publish(RHI::RHIResourceKind::UIBackend,
@@ -732,6 +838,14 @@ namespace Kite {
     }
 
     void ImGuiLayer::Shutdown() {
+        {
+            std::lock_guard<std::mutex> activeLock(g_ActiveImGuiLayerMutex);
+            if (g_ActiveImGuiLayer == this) {
+                g_ActiveImGuiLayer = nullptr;
+            }
+        }
+        DrainRenderWorker();
+        m_LastSnapshot.reset();
         EditorIconAtlas::Get().Shutdown();
         m_ComposedPresentation = false;
         if (m_GuiFrame) {
@@ -740,22 +854,42 @@ namespace Kite {
                 ImGui::EndFrame();
             m_GuiFrame->Active = false;
             m_GuiFrame->Uses.Reset();
-            auto deferred = std::move(m_GuiFrame->Deferred); m_GuiFrame->Deferred.clear();
+            {
+                std::lock_guard<std::mutex> pinLock(m_GuiFrame->PendingPinsMutex);
+                m_GuiFrame->PendingPins.clear();
+            }
+            std::vector<std::function<void()>> deferred;
+            {
+                std::lock_guard<std::mutex> defLock(m_GuiFrame->DeferredMutex);
+                deferred = std::move(m_GuiFrame->Deferred);
+                m_GuiFrame->Deferred.clear();
+            }
             for (auto& release : deferred) m_GuiFrame->RetireOutsideFrame(std::move(release));
         }
         if (m_DescriptorArena) m_DescriptorArena->Closing = true;
         if (m_DescriptorCallbacks) m_DescriptorCallbacks->Owner = nullptr;
         auto& device = RHI::RHIDevice::Get();
-        const bool nativeOwner = m_ContextCreated && device.IsNativeReady();
-        const bool drained = !nativeOwner || device.GetState() == RHI::RHIDeviceState::Lost || device.WaitIdle();
-        const bool recorded = m_BackendLease && device.GetResources().IsInUse(m_BackendLease);
+        bool nativeOwner = false;
+        bool drained = true;
+        bool recorded = false;
+        if (m_ContextCreated) {
+            ExecuteOnOwnerThread([&] {
+                nativeOwner = device.IsNativeReady();
+                drained = !nativeOwner || device.GetState() == RHI::RHIDeviceState::Lost || device.WaitIdle();
+                recorded = m_BackendLease && device.GetResources().IsInUse(m_BackendLease);
+            });
+        }
         if (nativeOwner && ((!drained && device.GetState() != RHI::RHIDeviceState::Lost) || recorded)) {
-            if (!drained) device.ObserveResult(nri::Result::FAILURE, "QueueSubmit", "unresolved UI shutdown");
+            if (!drained) {
+                ExecuteOnOwnerThread([&] { device.ObserveResult(nri::Result::FAILURE, "QueueSubmit", "unresolved UI shutdown"); });
+            }
             // The native context and backend objects outlive this layer if a
             // checked drain cannot resolve an ambiguous submission yet.
             auto deferred = std::move(m_DeferredReleases); m_DeferredReleases.clear();
-            device.GetResources().DeferUntilDrain([deferred = std::move(deferred)] {
-                for (auto& release : deferred) release();
+            ExecuteOnOwnerThread([&] {
+                device.GetResources().DeferUntilDrain([deferred = std::move(deferred)] {
+                    for (auto& release : deferred) release();
+                });
             });
             // Detach the main viewport's renderer-owned storage while GLFW
             // removes its hooks. That storage is restored for deferred renderer
@@ -778,7 +912,7 @@ namespace Kite {
                     ImGui::SetCurrentContext(previous == context ? nullptr : previous);
                 };
                 if (m_BackendRetirement) m_BackendRetirement->Cleanup = std::move(cleanup);
-                else device.ReleaseNative(std::move(cleanup));
+                else ExecuteOnOwnerThread([&] { device.ReleaseNative(std::move(cleanup)); });
             }
 #endif
 #if defined(KITE_HAS_VULKAN)
@@ -790,7 +924,7 @@ namespace Kite {
                     ImGui::SetCurrentContext(previous == context ? nullptr : previous);
                 };
                 if (m_BackendRetirement) m_BackendRetirement->Cleanup = std::move(cleanup);
-                else device.ReleaseNative(std::move(cleanup));
+                else ExecuteOnOwnerThread([&] { device.ReleaseNative(std::move(cleanup)); });
             }
 #endif
             ImGui::SetCurrentContext(nullptr);
@@ -802,13 +936,22 @@ namespace Kite {
         FlushDeferredReleases();
         if (!m_ContextCreated) return;
 
-        switch (m_BackendType) {
-            case ImGuiBackendType::Direct3D12:
-                ShutdownD3D12();
-                break;
-            case ImGuiBackendType::Vulkan:
-                ShutdownVulkan();
-                break;
+        auto* context = ImGui::GetCurrentContext();
+        ExecuteOnOwnerThread([&] {
+            auto* previous = ImGui::GetCurrentContext();
+            ImGui::SetCurrentContext(context);
+            switch (m_BackendType) {
+                case ImGuiBackendType::Direct3D12:
+                    ShutdownD3D12();
+                    break;
+                case ImGuiBackendType::Vulkan:
+                    ShutdownVulkan();
+                    break;
+            }
+            ImGui::SetCurrentContext(previous);
+        });
+        if (ImGui::GetIO().BackendPlatformUserData) {
+            ImGui_ImplGlfw_Shutdown();
         }
 
         ImGui::DestroyContext();
@@ -826,9 +969,6 @@ namespace Kite {
         if (m_Initialized && rhiDevice.IsNativeReady()) rhiDevice.WaitIdle();
 
         if (ImGui::GetIO().BackendRendererUserData) ImGui_ImplDX12_Shutdown();
-        if (ImGui::GetIO().BackendPlatformUserData) {
-            ImGui_ImplGlfw_Shutdown();
-        }
 
         if (m_D3D12SrvHeap) {
             m_D3D12SrvHeap->Release();
@@ -842,13 +982,12 @@ namespace Kite {
     void ImGuiLayer::ShutdownVulkan() {
 #if defined(KITE_HAS_VULKAN)
         if (ImGui::GetIO().BackendRendererUserData) ImGui_ImplVulkan_Shutdown();
-        if (ImGui::GetIO().BackendPlatformUserData) ImGui_ImplGlfw_Shutdown();
 #endif
     }
 
     void ImGuiLayer::Begin() {
         if (!m_Initialized) return;
-        if (m_BackendLease && RHI::RHIDevice::Get().GetResources().IsInUse(m_BackendLease)) {
+        if (!IsAsyncMode() && m_BackendLease && RHI::RHIDevice::Get().GetResources().IsInUse(m_BackendLease)) {
             auto& device = RHI::RHIDevice::Get();
             if (!device.WaitIdle() || device.GetResources().IsInUse(m_BackendLease))
                 throw std::runtime_error("Native UI storage is retained by an unsubmitted recording");
@@ -881,10 +1020,69 @@ namespace Kite {
         }
     }
 
+    bool ImGuiLayer::FlushPendingTextureUpdates(const ImDrawData& drawData) {
+        if (!drawData.Textures) return true;
+        bool needsUpdate = false;
+        for (ImTextureData* tex : *drawData.Textures) {
+            if (tex && tex->Status != ImTextureStatus_OK && tex->Status != ImTextureStatus_Destroyed) {
+                needsUpdate = true;
+                break;
+            }
+        }
+        if (!needsUpdate) return true;
+
+        return ExecuteOnOwnerThread([this, textures = drawData.Textures]() {
+            if (!textures) return;
+            for (ImTextureData* tex : *textures) {
+                if (!tex || tex->Status == ImTextureStatus_OK || tex->Status == ImTextureStatus_Destroyed) {
+                    continue;
+                }
+#if defined(KITE_HAS_D3D12)
+                if (m_BackendType == ImGuiBackendType::Direct3D12) {
+                    ImGui_ImplDX12_UpdateTexture(tex);
+                }
+#endif
+#if defined(KITE_HAS_VULKAN)
+                if (m_BackendType == ImGuiBackendType::Vulkan) {
+                    ImGui_ImplVulkan_UpdateTexture(tex);
+                }
+#endif
+            }
+        });
+    }
+
     void ImGuiLayer::End() {
         if (!m_Initialized || !m_GuiFrame || !m_GuiFrame->Active) return;
         if (m_GuiFrame->NativeRecorded) { FinishGuiFrame(); return; }
         UpdateWindowSnapping(); ImGui::Render();
+        if (IsAsyncMode()) {
+            if (!m_ComposedPresentation) {
+                FinishGuiFrame(true);
+                return;
+            }
+            ImDrawData* drawData = ImGui::GetDrawData();
+            if (drawData && drawData->Valid) {
+                (void)FlushPendingTextureUpdates(*drawData);
+                std::vector<RHI::RHIResourceLease> pendingPins;
+                {
+                    std::lock_guard<std::mutex> pinLock(m_GuiFrame->PendingPinsMutex);
+                    pendingPins = std::move(m_GuiFrame->PendingPins);
+                    m_GuiFrame->PendingPins.clear();
+                }
+                std::vector<std::function<void()>> deferred;
+                {
+                    std::lock_guard<std::mutex> defLock(m_GuiFrame->DeferredMutex);
+                    deferred = std::move(m_GuiFrame->Deferred);
+                    m_GuiFrame->Deferred.clear();
+                }
+                auto snapshot = std::make_shared<ImGuiDrawDataSnapshot>();
+                snapshot->Capture(*drawData, std::move(pendingPins), std::move(m_GuiFrame->Uses), std::move(deferred));
+                m_GuiFrame->Uses = {};
+                m_LastSnapshot = std::move(snapshot);
+            }
+            FinishGuiFrame(false);
+            return;
+        }
         if (!m_ComposedPresentation) FinishGuiFrame(); // Explicitly abandoned offscreen draw list.
     }
 
@@ -892,26 +1090,40 @@ namespace Kite {
         GetDeferredReleaser()(std::move(release));
     }
 
-    void ImGuiLayer::FinishGuiFrame() noexcept {
+    void ImGuiLayer::FinishGuiFrame(bool clearLastSnapshot) noexcept {
+        if (clearLastSnapshot) m_LastSnapshot.reset();
         if (!m_GuiFrame || !m_GuiFrame->Active) return;
         m_GuiFrame->Active = false;
         auto uses = std::move(m_GuiFrame->Uses);
         m_GuiFrame->Uses = {};
-        auto deferred = std::move(m_GuiFrame->Deferred); m_GuiFrame->Deferred.clear();
+        {
+            std::lock_guard<std::mutex> pinLock(m_GuiFrame->PendingPinsMutex);
+            m_GuiFrame->PendingPins.clear();
+        }
+        std::vector<std::function<void()>> deferred;
+        {
+            std::lock_guard<std::mutex> defLock(m_GuiFrame->DeferredMutex);
+            deferred = std::move(m_GuiFrame->Deferred);
+            m_GuiFrame->Deferred.clear();
+        }
         for (auto& release : deferred) m_DeferredReleases.push_back(std::move(release));
         uses.Reset();
         try { FlushDeferredReleases(); }
-        catch (...) { RHI::RHIDevice::Get().ObserveResult(nri::Result::FAILURE, "GUIFrameRetirement"); }
+        catch (...) {
+            ExecuteOnOwnerThread([] { RHI::RHIDevice::Get().ObserveResult(nri::Result::FAILURE, "GUIFrameRetirement"); });
+        }
     }
 
     void ImGuiLayer::FlushDeferredReleases() {
         if (m_DeferredReleases.empty() || (m_GuiFrame && m_GuiFrame->Active)) return;
-        auto& device = RHI::RHIDevice::Get();
         auto releases = std::move(m_DeferredReleases); m_DeferredReleases.clear();
-        device.GetResources().DeferUntilDrain([releases = std::move(releases)] {
-            for (auto& release : releases) release();
+        ExecuteOnOwnerThread([releases = std::move(releases)]() mutable {
+            auto& device = RHI::RHIDevice::Get();
+            device.GetResources().DeferUntilDrain([releases = std::move(releases)]() mutable {
+                for (auto& release : releases) release();
+            });
+            if (device.IsNativeReady()) device.WaitIdle();
         });
-        if (device.IsNativeReady()) device.WaitIdle();
     }
 
     uint32_t ImGuiLayer::GetAllocatedDescriptorCount() const {
@@ -920,21 +1132,23 @@ namespace Kite {
 
     GuiTextureLease ImGuiLayer::RegisterTexture(const RHI::RHITexture& texture) {
         GuiTextureLease token;
-        if (!RHI::RHIDevice::Get().CanCreateResources()) return token;
         if (!m_Initialized || !texture.IsValid() || !m_DescriptorArena || m_DescriptorArena->Closing || !m_GuiFrame) return token;
-        if (RHI::ScopedRHIFault::Invoke("RegisterGuiTexture", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS) return token;
-        if (texture.GetHandle().Epoch != m_DescriptorArena->Lifetime.GetHandle().Epoch) return token;
-        uint64_t id = 0;
-        try { id = RegisterTextureDescriptor(texture.GetNativeSRVHandle()); }
-        catch (const std::exception& error) { KITE_CORE_WARN("GUI texture registration failed: {0}", error.what()); return token; }
-        if (!id) return token;
-        auto arena = m_DescriptorArena;
-        auto lease = RHI::RHIDevice::Get().GetResources().Publish(RHI::RHIResourceKind::DescriptorSet,
-            "GUI texture registration", {}, [arena, id] { arena->Free(id); }, {texture.AcquireLease(), arena->Lifetime});
-        if (!lease.IsLive()) { arena->Free(id); return token; }
-        auto registration = std::make_shared<GuiTextureRegistration>();
-        registration->ID = id; registration->Generation = std::move(lease); registration->Frame = m_GuiFrame;
-        token.m_Registration = std::move(registration);
+        ExecuteOnOwnerThread([&] {
+            if (!RHI::RHIDevice::Get().CanCreateResources()) return;
+            if (RHI::ScopedRHIFault::Invoke("RegisterGuiTexture", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS) return;
+            if (texture.GetHandle().Epoch != m_DescriptorArena->Lifetime.GetHandle().Epoch) return;
+            uint64_t id = 0;
+            try { id = RegisterTextureDescriptor(texture.GetNativeSRVHandle()); }
+            catch (const std::exception& error) { KITE_CORE_WARN("GUI texture registration failed: {0}", error.what()); return; }
+            if (!id) return;
+            auto arena = m_DescriptorArena;
+            auto lease = RHI::RHIDevice::Get().GetResources().Publish(RHI::RHIResourceKind::DescriptorSet,
+                "GUI texture registration", {}, [arena, id] { arena->Free(id); }, {texture.AcquireLease(), arena->Lifetime});
+            if (!lease.IsLive()) { arena->Free(id); return; }
+            auto registration = std::make_shared<GuiTextureRegistration>();
+            registration->ID = id; registration->Generation = std::move(lease); registration->Frame = m_GuiFrame;
+            token.m_Registration = std::move(registration);
+        });
         return token;
     }
 
@@ -952,28 +1166,25 @@ namespace Kite {
             RHI::RHIDevice::Get().GetResources().GetDeferredReleaser();
         return [frame, outside](std::function<void()> release) {
             if (!release) return;
-            if (auto state = frame.lock(); state && state->Active && !state->Closing) state->Deferred.push_back(std::move(release));
-            else outside(std::move(release));
+            if (auto state = frame.lock(); state && state->Active && !state->Closing) {
+                std::lock_guard<std::mutex> lock(state->DeferredMutex);
+                state->Deferred.push_back(std::move(release));
+            } else {
+                outside(std::move(release));
+            }
         };
     }
 
-    bool ImGuiLayer::Render(RHI::RHICommandBuffer* cmdBuffer, nri::Format colorFormat) {
-        if (!cmdBuffer || !m_Initialized || !cmdBuffer->IsRecording() || !m_GuiFrame ||
-            !m_GuiFrame->Active || m_GuiFrame->NativeRecorded) return false;
-        if (!ImGui::GetDrawData() || !ImGui::GetDrawData()->Valid) return false;
-        if (m_GuiFrame->PreparedCommands != cmdBuffer->GetNative() && !PrepareGuiTextures()) return false;
-        if (!cmdBuffer->KeepAlive(m_BackendLease)) return false;
-        if (!RHI::RHIDevice::Get().GetResources().RecordUses(cmdBuffer->GetNative(), m_GuiFrame->Uses)) return false;
-        for (auto* texture : RHI::RHIDevice::Get().GetResources().GetPinnedTextures(m_GuiFrame->Uses))
-            cmdBuffer->TransitionTexture(texture, RHI::RHIResourceLayout::ShaderResource, RHI::RHIResourceLayout::ShaderResource);
+    bool ImGuiLayer::RenderDrawData(const ImDrawData* drawData, RHI::RHICommandBuffer* cmdBuffer, nri::Format colorFormat) {
+        if (!drawData || !drawData->Valid || !cmdBuffer || !cmdBuffer->IsRecording()) return false;
 #if defined(KITE_HAS_D3D12)
-        if (m_BackendType == ImGuiBackendType::Direct3D12) {
+        if (m_BackendType == ImGuiBackendType::Direct3D12 && m_D3D12SrvHeap) {
             const auto& core = RHI::RHIDevice::Get().GetNRICore();
             auto* nativeCmd = static_cast<ID3D12GraphicsCommandList*>(core.GetCommandBufferNativeObject(cmdBuffer->GetNative()));
-            if (!nativeCmd) return false;
-            if (colorFormat != nri::Format::RGBA8_UNORM) return false;
-            Render(nativeCmd);
-            m_GuiFrame->NativeRecorded = true;
+            if (!nativeCmd || colorFormat != nri::Format::RGBA8_UNORM) return false;
+            ID3D12DescriptorHeap* heaps[] = { m_D3D12SrvHeap };
+            nativeCmd->SetDescriptorHeaps(1, heaps);
+            ImGui_ImplDX12_RenderDrawData(const_cast<ImDrawData*>(drawData), nativeCmd);
             return true;
         }
 #endif
@@ -990,13 +1201,96 @@ namespace Kite {
                     info.PipelineRenderingCreateInfo.pColorAttachmentFormats = &nativeFormat;
                     ImGui_ImplVulkan_CreateMainPipeline(&info); m_VulkanColorFormat = static_cast<uint32_t>(nativeFormat);
                 }
-                ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), vkCmd);
-                m_GuiFrame->NativeRecorded = true;
+                ImGui_ImplVulkan_RenderDrawData(const_cast<ImDrawData*>(drawData), vkCmd);
                 return true;
             }
         }
 #endif
         return false;
+    }
+
+    bool ImGuiLayer::Render(RHI::RHICommandBuffer* cmdBuffer, nri::Format colorFormat) {
+        if (!cmdBuffer || !m_Initialized || !cmdBuffer->IsRecording() || !m_GuiFrame ||
+            !m_GuiFrame->Active || m_GuiFrame->NativeRecorded) return false;
+        if (!ImGui::GetDrawData() || !ImGui::GetDrawData()->Valid) return false;
+        if (m_GuiFrame->PreparedCommands != cmdBuffer->GetNative() && !PrepareGuiTextures()) return false;
+        if (!cmdBuffer->KeepAlive(m_BackendLease)) return false;
+        if (!RHI::RHIDevice::Get().GetResources().RecordUses(cmdBuffer->GetNative(), m_GuiFrame->Uses)) return false;
+        for (auto* texture : RHI::RHIDevice::Get().GetResources().GetPinnedTextures(m_GuiFrame->Uses))
+            cmdBuffer->TransitionTexture(texture, RHI::RHIResourceLayout::ShaderResource, RHI::RHIResourceLayout::ShaderResource);
+        if (!RenderDrawData(ImGui::GetDrawData(), cmdBuffer, colorFormat)) return false;
+        m_GuiFrame->NativeRecorded = true;
+        return true;
+    }
+
+    bool ImGuiLayer::PrepareSnapshotTextures(ImGuiDrawDataSnapshot& snapshot, RHI::RHICommandBuffer* commands) {
+        if (!m_Initialized || !snapshot.IsValid()) return true;
+        auto& device = RHI::RHIDevice::Get();
+        auto& resources = device.GetResources();
+        if (!snapshot.PendingPins.empty()) {
+            for (const auto& pin : snapshot.PendingPins) {
+                if (pin.IsLive()) {
+                    resources.AppendPin(snapshot.PinnedUses, pin);
+                }
+            }
+            snapshot.PendingPins.clear();
+        }
+        const auto textures = resources.GetPinnedTextures(snapshot.PinnedUses);
+        if (commands && !textures.empty()) {
+            for (auto* texture : textures) {
+                commands->TransitionTexture(texture, RHI::RHIResourceLayout::Undefined, RHI::RHIResourceLayout::ShaderResource);
+            }
+            return commands->IsRecording();
+        }
+        return true;
+    }
+
+    bool ImGuiLayer::RenderSnapshot(ImGuiDrawDataSnapshot& snapshot, RHI::RHICommandBuffer* cmdBuffer, nri::Format colorFormat) {
+        if (!cmdBuffer || !m_Initialized || !cmdBuffer->IsRecording() || !snapshot.IsValid()) return false;
+        if (!cmdBuffer->KeepAlive(m_BackendLease)) return false;
+        auto& resources = RHI::RHIDevice::Get().GetResources();
+        if (!snapshot.PendingPins.empty()) {
+            for (const auto& pin : snapshot.PendingPins) {
+                if (pin.IsLive()) resources.AppendPin(snapshot.PinnedUses, pin);
+            }
+            snapshot.PendingPins.clear();
+        }
+        if (!resources.RecordUses(cmdBuffer->GetNative(), snapshot.PinnedUses)) return false;
+        for (auto* texture : resources.GetPinnedTextures(snapshot.PinnedUses)) {
+            cmdBuffer->TransitionTexture(texture, RHI::RHIResourceLayout::ShaderResource, RHI::RHIResourceLayout::ShaderResource);
+        }
+        if (!RenderDrawData(snapshot.GetDrawData(), cmdBuffer, colorFormat)) return false;
+        if (!snapshot.DeferredReleases.empty()) {
+            auto releases = std::move(snapshot.DeferredReleases);
+            snapshot.DeferredReleases.clear();
+            resources.DeferUntilDrain([releases = std::move(releases)]() mutable {
+                for (auto& release : releases) {
+                    if (release) release();
+                }
+            });
+        }
+        return true;
+    }
+
+    bool ImGuiLayer::RebuildForDpiScale(float dpiScale) {
+        if (!m_Initialized || !m_ContextCreated) return false;
+        const float clampedScale = (dpiScale > 0.5f) ? dpiScale : 1.0f;
+        if (std::abs(clampedScale - m_CurrentDpiScale) < 0.01f) return true;
+
+        DrainRenderWorker();
+        m_LastSnapshot.reset();
+        FlushDeferredReleases();
+
+        ImGuiIO& io = ImGui::GetIO();
+        if (io.Fonts) {
+            io.Fonts->Clear();
+            LoadEditorFonts(io, clampedScale);
+        }
+        SetDarkThemeColors();
+        EditorTheme::ApplyObsidianMetrics(ImGui::GetStyle(), clampedScale);
+        m_CurrentDpiScale = clampedScale;
+        EditorIconAtlas::Get().Initialize(this, clampedScale);
+        return true;
     }
 
     bool ImGuiLayer::PrepareGuiTextures(RHI::RHICommandBuffer* commands) {
@@ -1065,7 +1359,11 @@ namespace Kite {
         if (!id || !m_DescriptorArena) return;
         auto arena = m_DescriptorArena;
         GetDeferredReleaser()([arena, id] { arena->Free(id); });
-        if ((!m_GuiFrame || !m_GuiFrame->Active) && RHI::RHIDevice::Get().IsNativeReady()) RHI::RHIDevice::Get().WaitIdle();
+        if (!m_GuiFrame || !m_GuiFrame->Active) {
+            ExecuteOnOwnerThread([] {
+                if (RHI::RHIDevice::Get().IsNativeReady()) RHI::RHIDevice::Get().WaitIdle();
+            });
+        }
     }
 
     void ImGuiLayer::AllocateD3D12Descriptor(void* cpu, void* gpu) {

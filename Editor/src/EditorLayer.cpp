@@ -6,6 +6,7 @@
 #include <chrono>
 #include <Kite/TextureDescriptor.hpp>
 #include "EditorLayer.hpp"
+#include "EditorRenderContext.hpp"
 #include <Kite/EditorAssetSpawnHelper.hpp>
 #include "RuntimeBuildConfig.hpp"
 #include <Kite/ProjectRenderSettingsSync.hpp>
@@ -115,9 +116,25 @@ void EditorLayer::OnAttach() {
             m_StartupProgressCallback(mapped, stageLabel, {});
         }
     });
-    if (!Kite::RenderService::Get().Init()) throw std::runtime_error("Editor render service initialization failed");
+    bool initOk = false;
+    auto initRenderServiceFn = [&] { initOk = Kite::RenderService::Get().Init(); };
+    if (auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
+        if (!rc->ExecuteOnOwnerThread(initRenderServiceFn)) initOk = false;
+    } else {
+        initRenderServiceFn();
+    }
+    if (!initOk) throw std::runtime_error("Editor render service initialization failed");
 
     reportStartup(0.83f, "Creating editor viewport & panels...", {});
+
+    if (auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
+        m_EditorPreferences.SetAsyncRenderThread(rc->GetUseAsyncRenderThread());
+        m_EditorPreferences.SetAsyncRenderChangedCallback([](bool enabled) {
+            if (auto* ctx = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
+                ctx->SetUseAsyncRenderThread(enabled);
+            }
+        });
+    }
 
 
     // 4. Offscreen RHI Viewport Target (Direct3D 12 / Vulkan)
@@ -469,9 +486,12 @@ void EditorLayer::OnDetach() {
     KITE_INFO("EditorLayer::OnDetach -> [1/14] UnlockCursor");
     UnlockCursor();
 
-    KITE_INFO("EditorLayer::OnDetach -> [2/14] Stop Simulation if active");
+    KITE_INFO("EditorLayer::OnDetach -> [2/14] Stop Simulation & Drain RenderWorker");
     if (m_SceneState != SceneState::Edit) {
         OnSceneStop();
+    }
+    if (auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
+        rc->ReleaseWorkerForTeardown();
     }
     if (m_RuntimeScene) {
         m_RuntimeScene->Clear();
@@ -553,10 +573,17 @@ void EditorLayer::OnDetach() {
 }
 
 void EditorLayer::OnWindowResize(Kite::u32 width, Kite::u32 height) {
+    if (auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
+        rc->DrainAndWait(5000u, true);
+        rc->ExecuteOnOwnerThread([width, height] {
+            Kite::RenderService::Get().SetViewportSize(width, height);
+        });
+    } else {
+        Kite::RenderService::Get().SetViewportSize(width, height);
+    }
     if (m_CameraController) {
         m_CameraController->OnResize(width, height);
     }
-    Kite::RenderService::Get().SetViewportSize(width, height);
 }
 
 void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
@@ -706,7 +733,52 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
 }
 
 
+void EditorLayer::SyncRenderWorkerCounters() {
+    if (auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
+        const uint64_t okCount = rc->GetSuccessfulMainViewCount();
+        if (okCount > m_LastSyncedWorkerSuccessViews) {
+            m_SuccessfulViewCount += (okCount - m_LastSyncedWorkerSuccessViews);
+            m_LastSyncedWorkerSuccessViews = okCount;
+            const auto lastRes = rc->GetLastMainRenderResult();
+            m_LastMainViewFallbacks = lastRes.Fallbacks;
+        }
+        const uint64_t failCount = rc->GetFailedMainViewCount();
+        if (failCount > m_LastSyncedWorkerFailedViews) {
+            const uint64_t delta = failCount - m_LastSyncedWorkerFailedViews;
+            m_FailedViewCount += delta;
+            m_LastSyncedWorkerFailedViews = failCount;
+            const auto lastRes = rc->GetLastMainRenderResult();
+            if (!lastRes.ErrorMessage.empty()) {
+                KITE_ERROR("Editor view failed: {0}", lastRes.ErrorMessage);
+            }
+        }
+    }
+}
+
+void EditorLayer::PollAsyncViewportPick() {
+    auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext());
+    if (!rc) return;
+    Kite::EditorRenderContext::AsyncPickResult pickRes{};
+    while (rc->PollAsyncPickResult(pickRes)) {
+        if (!pickRes.Valid) continue;
+        if (pickRes.EntityId != Kite::RHIObjectPicker::InvalidEntityID && m_Scene &&
+            m_Scene->GetRegistry().valid(static_cast<entt::entity>(pickRes.EntityId))) {
+            Kite::Entity pickedEntity(static_cast<entt::entity>(pickRes.EntityId), m_Scene.get());
+            std::string tag = pickedEntity.HasComponent<Kite::TagComponent>()
+                ? pickedEntity.GetComponent<Kite::TagComponent>().Tag
+                : "Unnamed";
+            KITE_INFO("[GPU PICK] Selected Entity ID: {}, Tag: '{}'", pickRes.EntityId, tag);
+            m_SceneHierarchyPanel.SetSelectedEntity(pickedEntity);
+        } else {
+            KITE_INFO("[GPU PICK] Clicked empty space, clearing selection");
+            m_SceneHierarchyPanel.SetSelectedEntity({});
+        }
+    }
+}
+
 void EditorLayer::OnUpdate(Kite::Timestep ts) {
+    SyncRenderWorkerCounters();
+    PollAsyncViewportPick();
     PollExportWorkers();
     if (m_PluginSession) {
         const bool wasBuilding = m_PluginSession->IsBuilding(); m_PluginSession->Pump();
@@ -753,7 +825,11 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
     m_ShaderHotReloadAccumSeconds += std::max(0.0f, m_LastDeltaTime);
     if (m_ShaderHotReloadAccumSeconds >= 1.0f) {
         m_ShaderHotReloadAccumSeconds = 0.0f;
-        Kite::RenderService::Get().ReloadModifiedShaders();
+        if (auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
+            rc->ExecuteOnOwnerThread([] { Kite::RenderService::Get().ReloadModifiedShaders(); });
+        } else {
+            Kite::RenderService::Get().ReloadModifiedShaders();
+        }
     }
 
     // 0. Update Audio Subsystem

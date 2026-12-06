@@ -589,8 +589,12 @@ using namespace Kite::MaterialGraphStudioInternal;
             return false;
         }
         if (m_Session.FilePath()) {
-            if (RenderService::Get().IsInitialized() && RenderService::Get().IsOwnerThread()) {
-                RenderService::Get().ClearPublishedMaterialGraph(*m_Session.FilePath());
+            if (RenderService::Get().IsInitialized()) {
+                ImGuiLayer::ExecuteOnActiveOwnerThread([path = *m_Session.FilePath()] {
+                    if (RenderService::Get().IsInitialized() && RenderService::Get().IsOwnerThread()) {
+                        RenderService::Get().ClearPublishedMaterialGraph(path);
+                    }
+                });
             }
             if (m_OnPublished) {
                 m_OnPublished(*m_Session.FilePath());
@@ -611,8 +615,12 @@ using namespace Kite::MaterialGraphStudioInternal;
             if (outError) *outError = m_StatusBanner;
             return false;
         }
-        if (RenderService::Get().IsInitialized() && RenderService::Get().IsOwnerThread()) {
-            RenderService::Get().ClearPublishedMaterialGraph(path);
+        if (RenderService::Get().IsInitialized()) {
+            ImGuiLayer::ExecuteOnActiveOwnerThread([path] {
+                if (RenderService::Get().IsInitialized() && RenderService::Get().IsOwnerThread()) {
+                    RenderService::Get().ClearPublishedMaterialGraph(path);
+                }
+            });
         }
         if (m_OnPublished) {
             m_OnPublished(path);
@@ -630,8 +638,12 @@ using namespace Kite::MaterialGraphStudioInternal;
             return false;
         }
         if (m_Session.FilePath()) {
-            if (RenderService::Get().IsInitialized() && RenderService::Get().IsOwnerThread()) {
-                RenderService::Get().ClearPublishedMaterialGraph(*m_Session.FilePath());
+            if (RenderService::Get().IsInitialized()) {
+                ImGuiLayer::ExecuteOnActiveOwnerThread([path = *m_Session.FilePath()] {
+                    if (RenderService::Get().IsInitialized() && RenderService::Get().IsOwnerThread()) {
+                        RenderService::Get().ClearPublishedMaterialGraph(path);
+                    }
+                });
             }
             if (m_OnPublished) {
                 m_OnPublished(*m_Session.FilePath());
@@ -817,8 +829,12 @@ using namespace Kite::MaterialGraphStudioInternal;
         m_StatusBanner = "Applied compiled program (" + std::to_string(m_LastProgram->Graph.Parameters.size()) + " params)";
         m_StatusIsError = false;
         if (m_Session.FilePath()) {
-            if (RenderService::Get().IsInitialized() && RenderService::Get().IsOwnerThread()) {
-                RenderService::Get().PublishMaterialGraph(*m_Session.FilePath(), m_Session.Document());
+            if (RenderService::Get().IsInitialized()) {
+                ImGuiLayer::ExecuteOnActiveOwnerThread([path = *m_Session.FilePath(), doc = m_Session.Document()] {
+                    if (RenderService::Get().IsInitialized() && RenderService::Get().IsOwnerThread()) {
+                        RenderService::Get().PublishMaterialGraph(path, doc);
+                    }
+                });
             }
             if (m_OnPublished) {
                 m_OnPublished(*m_Session.FilePath());

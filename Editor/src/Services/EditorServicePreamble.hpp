@@ -6,6 +6,7 @@
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include "EditorLayer.hpp"
+#include "EditorRenderContext.hpp"
 #include "RuntimeBuildConfig.hpp"
 #include <Kite/ProjectRenderSettingsSync.hpp>
 #include <Kite/Application.hpp>

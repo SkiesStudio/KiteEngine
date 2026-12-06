@@ -941,7 +941,18 @@ namespace Kite {
             return;
         }
 
-        const auto result=RenderService::Get().RenderView(*m_PreviewScene, request);
+        RenderResult result{};
+        auto renderFn = [&] {
+            result = RenderService::Get().RenderView(*m_PreviewScene, request);
+        };
+        if (m_ImGuiLayer) {
+            if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderFn)) {
+                m_RenderDiagnostic = "Asset preview owner-thread marshal failed";
+                return;
+            }
+        } else {
+            ImGuiLayer::ExecuteOnActiveOwnerThread(renderFn);
+        }
         m_LastEffectiveRoute = result.EffectiveRoute;
         m_RenderDiagnostic=result.ErrorMessage;
         if (result.Success) m_PendingHistoryReset = false;

@@ -36,19 +36,47 @@ namespace Kite {
         return true;
     }
 
+    bool EditorPreferences::LoadUseAsyncRenderThread() {
+        const auto path = PreferencesPath();
+        if (path.empty()) return true;
+
+        std::ifstream file(path);
+        std::string line;
+        while (std::getline(file, line)) {
+            if (line == "UseAsyncRenderThread=false") return false;
+            if (line == "UseAsyncRenderThread=true") return true;
+        }
+        return true;
+    }
+
+    void EditorPreferences::Save(const Window& window) {
+        std::string content;
+        content += window.IsVSync() ? "VSync=true\n" : "VSync=false\n";
+        content += m_UseAsyncRenderThread ? "UseAsyncRenderThread=true\n" : "UseAsyncRenderThread=false\n";
+        FileSystem::WriteTextFileAtomically(PreferencesPath(), content, &m_SaveError);
+    }
+
     void EditorPreferences::Draw(Window& window) {
         if (!m_Open) return;
 
-        ImGui::SetNextWindowSize(ImVec2(400.0f, 150.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(420.0f, 180.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Editor Preferences", &m_Open, ImGuiWindowFlags_NoCollapse)) {
             ImGui::SeparatorText("Performance");
             bool vsync = window.IsVSync();
             if (ImGui::Checkbox("Enable VSync", &vsync)) {
                 window.SetVSync(vsync);
-                FileSystem::WriteTextFileAtomically(PreferencesPath(), vsync ? "VSync=true\n" : "VSync=false\n", &m_SaveError);
+                Save(window);
+            }
+            bool useAsync = m_UseAsyncRenderThread;
+            if (ImGui::Checkbox("Use Async Render Thread", &useAsync)) {
+                m_UseAsyncRenderThread = useAsync;
+                if (m_OnAsyncRenderChanged) {
+                    m_OnAsyncRenderChanged(m_UseAsyncRenderThread);
+                }
+                Save(window);
             }
             if (!m_SaveError.empty())
-                ImGui::TextWrapped("VSync changed for this session. Saving the preference failed. %s", m_SaveError.c_str());
+                ImGui::TextWrapped("Preference changed for this session. Saving failed: %s", m_SaveError.c_str());
         }
         ImGui::End();
     }

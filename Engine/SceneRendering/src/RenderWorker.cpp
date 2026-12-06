@@ -53,6 +53,7 @@ namespace Kite {
         void ExecuteWorkerFrame(RenderService& service, RenderWorkerFrame& frame, RenderWorkerResult& result) {
             result.Result = {};
             result.Result.Success = true;
+            result.DidMainView = !frame.SkipMainView;
 
             if (!ExecuteAuxViews(service, frame.World, frame.PreMainViews, result.Result)) {
                 return;
@@ -226,7 +227,7 @@ namespace Kite {
         if (!config.InitializeDevice && config.AdoptExistingDevice) {
             auto& dev = RHI::RHIDevice::Get();
             auto& svc = RenderService::Get();
-            if (!dev.IsInitialized() || !dev.IsOwnerThread() || !svc.IsOwnerThread()) {
+            if (!dev.IsInitialized() || !dev.IsOwnerThread() || (svc.IsInitialized() && !svc.IsOwnerThread())) {
                 return false;
             }
         }
@@ -488,6 +489,7 @@ namespace Kite {
                 ptr->Image.Height = 0;
                 ptr->Image.Rgba8.clear();
                 ptr->Timings = {};
+                ptr->DidMainView = false;
                 return ptr;
             }
             return std::make_unique<RenderWorkerResult>();
@@ -505,6 +507,7 @@ namespace Kite {
                 queued->Result->Image.Height = 0;
                 queued->Result->Image.Rgba8.clear();
                 queued->Result->Timings = {};
+                queued->Result->DidMainView = false;
             }
             if (!queued->Cancelled) {
                 queued->Cancelled = takeResultSlot();
@@ -514,6 +517,7 @@ namespace Kite {
                 queued->Cancelled->Image.Height = 0;
                 queued->Cancelled->Image.Rgba8.clear();
                 queued->Cancelled->Timings = {};
+                queued->Cancelled->DidMainView = false;
             }
             queued->Cancelled->RequestId = frame.RequestId;
             queued->Cancelled->Diagnostic = "render worker cancelled before completion";
@@ -545,6 +549,7 @@ namespace Kite {
             recycled->Image.Height = 0;
             recycled->Image.Rgba8.clear();
             recycled->Timings = {};
+            recycled->DidMainView = false;
             if (m_FreeResults.size() < static_cast<size_t>(m_Config.QueueCapacity) * 2u + 4u) {
                 m_FreeResults.push_back(std::move(recycled));
             }
