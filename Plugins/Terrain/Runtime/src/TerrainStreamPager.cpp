@@ -235,6 +235,26 @@ bool TerrainStreamPager::BuildInMemoryPayload(const NativeTerrain& terrain,
     outPayload.MinY = minY;
     outPayload.MaxY = maxY;
 
+    auto readGlobalH = [&](std::int64_t gx, std::int64_t gz) noexcept -> float {
+        const std::uint32_t cxClamped = static_cast<std::uint32_t>(std::clamp<std::int64_t>(gx, 0, terrain.Width - 1u));
+        const std::uint32_t czClamped = static_cast<std::uint32_t>(std::clamp<std::int64_t>(gz, 0, terrain.Depth - 1u));
+        return terrain.Heights[static_cast<std::size_t>(czClamped) * terrain.Width + cxClamped];
+    };
+    const std::uint32_t endX = std::min(startX + step, terrain.Width - 1u);
+    const std::uint32_t endZ = std::min(startZ + step, terrain.Depth - 1u);
+    outPayload.HaloWest.resize(terrain.ChunkSize);
+    outPayload.HaloEast.resize(terrain.ChunkSize);
+    outPayload.HaloSouth.resize(terrain.ChunkSize);
+    outPayload.HaloNorth.resize(terrain.ChunkSize);
+    for (std::uint32_t i = 0u; i < terrain.ChunkSize; ++i) {
+        const std::int64_t gz = static_cast<std::int64_t>(startZ) + i;
+        const std::int64_t gx = static_cast<std::int64_t>(startX) + i;
+        outPayload.HaloWest[i]  = readGlobalH(static_cast<std::int64_t>(startX) - 1, gz);
+        outPayload.HaloEast[i]  = readGlobalH(static_cast<std::int64_t>(endX) + 1, gz);
+        outPayload.HaloSouth[i] = readGlobalH(gx, static_cast<std::int64_t>(startZ) - 1);
+        outPayload.HaloNorth[i] = readGlobalH(gx, static_cast<std::int64_t>(endZ) + 1);
+    }
+
     const std::uint32_t qSide = terrain.ChunkSize - 1u;
     outPayload.LocalHoles.assign(static_cast<std::size_t>(qSide) * qSide, 0u);
     if (!terrain.HoleQuads.empty()) {
@@ -280,6 +300,7 @@ void TerrainStreamPager::EvictChunk(std::uint32_t chunkIdx,
     if (slot.ProxyId != 0u) {
         TerrainMeshBuilder::DestroySingleChunkProxy(procGeo, owner, terrain.SceneId, slot.ProxyId);
     }
+    terrain.SplatPool.ReleaseSlice(chunkIdx);
     if (chunkIdx < terrain.Chunks.size()) {
         terrain.Chunks[chunkIdx].RenderProxyId = 0u;
     }
@@ -370,9 +391,8 @@ void TerrainStreamPager::TickD(const Kite::SDK::RuntimeServices* services,
             }
 
             if (procGeo) {
-                TerrainMeshBuilder::EnsureMaterialArrays(procGeo, owner, terrain);
                 slot.ProxyId = TerrainMeshBuilder::UploadSingleChunkProxy(
-                    procGeo, owner, terrain, item.Built, slot.ProxyId);
+                    procGeo, owner, terrain, item.Built, slot.ProxyId, &item.Payload, assetIO);
                 if (item.ChunkIndex < terrain.Chunks.size()) {
                     terrain.Chunks[item.ChunkIndex].RenderProxyId = slot.ProxyId;
                 }
@@ -550,10 +570,13 @@ void TerrainStreamPager::TickD(const Kite::SDK::RuntimeServices* services,
 
 void TerrainStreamPager::SyncHlodVisibility(const Kite::SDK::ProceduralGeometryService* procGeo,
                                             std::uint64_t owner,
-                                            const NativeTerrain& terrain) {
+                                            NativeTerrain& terrain) {
     if (!m_Initialized || !m_Config.Enabled) {
         m_Stats.ResidentHlodCount = 0u;
         return;
+    }
+    if (procGeo) {
+        TerrainMeshBuilder::EnsureMaterialArrays(procGeo, owner, terrain);
     }
     const std::uint32_t cxCount = terrain.ChunksX();
     const std::uint32_t czCount = terrain.ChunksZ();

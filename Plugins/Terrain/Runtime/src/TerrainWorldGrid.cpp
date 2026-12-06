@@ -263,6 +263,26 @@ bool TerrainWorldGrid::BuildTileChunkPayload(TerrainTileCoord tileCoord,
     outPayload.MinY = minY;
     outPayload.MaxY = maxY;
 
+    // Populate 1-vertex neighbor halos deterministically using continuous procedural evaluation + neighbor sparse deltas.
+    outPayload.HaloWest.resize(chunkSide);
+    outPayload.HaloEast.resize(chunkSide);
+    outPayload.HaloSouth.resize(chunkSide);
+    outPayload.HaloNorth.resize(chunkSide);
+    const std::int64_t westX = static_cast<std::int64_t>(startX) - 1;
+    const std::int64_t eastX = static_cast<std::int64_t>(endX) + 1;
+    const std::int64_t southZ = static_cast<std::int64_t>(startZ) - 1;
+    const std::int64_t northZ = static_cast<std::int64_t>(endZ) + 1;
+    for (std::uint32_t i = 0u; i < chunkSide; ++i) {
+        const std::uint32_t gz = std::min(startZ + i, maxV);
+        const std::uint32_t gx = std::min(startX + i, maxV);
+        const double wz = tileOriginZ + static_cast<double>(gz) * static_cast<double>(m_Config.Spacing);
+        const double wx = tileOriginX + static_cast<double>(gx) * static_cast<double>(m_Config.Spacing);
+        outPayload.HaloWest[i]  = EvaluateProceduralHeightD(tileOriginX + static_cast<double>(westX) * m_Config.Spacing, wz);
+        outPayload.HaloEast[i]  = EvaluateProceduralHeightD(tileOriginX + static_cast<double>(eastX) * m_Config.Spacing, wz);
+        outPayload.HaloSouth[i] = EvaluateProceduralHeightD(wx, tileOriginZ + static_cast<double>(southZ) * m_Config.Spacing);
+        outPayload.HaloNorth[i] = EvaluateProceduralHeightD(wx, tileOriginZ + static_cast<double>(northZ) * m_Config.Spacing);
+    }
+
     const std::size_t splatPixels = static_cast<std::size_t>(outPayload.SplatResolution) * outPayload.SplatResolution;
     outPayload.Splat0RGBA.resize(splatPixels * 4u, 0u);
     outPayload.Splat1RGBA.resize(splatPixels * 4u, 0u);

@@ -1,5 +1,6 @@
 #pragma once
 #include <KiteTerrain/TerrainLayerStack.hpp>
+#include <KiteTerrain/TerrainSplatPool.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -144,6 +145,7 @@ struct NativeTerrain {
     std::uint64_t ORMArrayTexId = 0u;
     std::uint64_t Splat0ArrayTexId = 0u;
     std::uint64_t Splat1ArrayTexId = 0u;
+    TerrainSplatPool SplatPool;
     bool MaterialArraysDirty = true;
     bool SplatsDirty = true;
     bool ErosionPending = false;

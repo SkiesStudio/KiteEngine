@@ -41,24 +41,34 @@ struct TerrainMeshBuilder {
                                             const Kite::SDK::ProceduralGeometryService* procGeo,
                                             std::uint64_t owner,
                                             NativeTerrain& terrain,
-                                            bool forceAllChunks = false);
+                                            bool forceAllChunks = false,
+                                            const Kite::SDK::AssetIOService* assetIO = nullptr);
 
     // Thread-safe standalone builder for streaming workers (builds 4 skirted LODs from copied payload).
     static BuiltTerrainChunk BuildChunkFromPayload(std::uint32_t terrainWidth,
                                                  std::uint32_t terrainDepth,
                                                  const StreamedChunkPayload& payload);
 
-    // Main-thread helper to ensure material Texture2DArrays exist for terrain.
+    // Main-thread helper to ensure material Texture2DArrays exist for terrain (with independent per-layer fallback).
     static void EnsureMaterialArrays(const Kite::SDK::ProceduralGeometryService* procGeo,
                                      std::uint64_t owner,
-                                     NativeTerrain& terrain);
+                                     NativeTerrain& terrain,
+                                     const Kite::SDK::AssetIOService* assetIO = nullptr);
+
+    // Main-thread helper to allocate/resize bounded LRU Chunk-Splat Pool Texture2DArrays (<= 2048 slices).
+    static bool EnsureSplatPoolAllocated(const Kite::SDK::ProceduralGeometryService* procGeo,
+                                         std::uint64_t owner,
+                                         NativeTerrain& terrain,
+                                         std::uint32_t desiredSlices);
 
     // Main-thread helper to upload or update one streamed chunk render proxy (returns proxyId).
     static std::uint64_t UploadSingleChunkProxy(const Kite::SDK::ProceduralGeometryService* procGeo,
                                                 std::uint64_t owner,
                                                 NativeTerrain& terrain,
                                                 const BuiltTerrainChunk& built,
-                                                std::uint64_t existingProxyId);
+                                                std::uint64_t existingProxyId,
+                                                const StreamedChunkPayload* payload = nullptr,
+                                                const Kite::SDK::AssetIOService* assetIO = nullptr);
 
     static void DestroySingleChunkProxy(const Kite::SDK::ProceduralGeometryService* procGeo,
                                         std::uint64_t owner,

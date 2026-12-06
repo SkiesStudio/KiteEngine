@@ -191,14 +191,61 @@ Kite::SDK::ProceduralVertexPOD MakeHlodVertex(const NativeTerrain& terrain,
     } else {
         nx = 0.0f; ny = 1.0f; nz = 0.0f;
     }
+
+    float tx = 1.0f;
+    float ty = (hR - hL) / span2;
+    const float tLen = std::sqrt(tx * tx + ty * ty);
+    if (tLen > 1e-6f) { tx /= tLen; ty /= tLen; }
+
+    std::array<float, 3> albedo{0.38f, 0.48f, 0.30f};
+    if (!terrain.Layers.empty()) {
+        albedo = terrain.Layers[0].GroundAlbedoRGB;
+        const std::uint32_t cxCount = terrain.ChunksX();
+        const std::uint32_t czCount = terrain.ChunksZ();
+        const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
+        if (cxCount > 0u && czCount > 0u && !terrain.Chunks.empty() && terrain.SplatResolutionPerChunk > 0u) {
+            const std::uint32_t cx = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::max(0.0f, gxF)) / step, cxCount - 1u);
+            const std::uint32_t cz = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::max(0.0f, gzF)) / step, czCount - 1u);
+            const std::uint32_t ci = cz * cxCount + cx;
+            if (ci < terrain.Chunks.size()) {
+                const auto& ch = terrain.Chunks[ci];
+                const std::uint32_t res = terrain.SplatResolutionPerChunk;
+                const std::size_t expected = static_cast<std::size_t>(res) * res * 4u;
+                const float lu = std::clamp((gxF - static_cast<float>(cx * step)) / static_cast<float>(step), 0.0f, 1.0f);
+                const float lv = std::clamp((gzF - static_cast<float>(cz * step)) / static_cast<float>(step), 0.0f, 1.0f);
+                const std::uint32_t px = std::min<std::uint32_t>(static_cast<std::uint32_t>(lu * static_cast<float>(res - 1u)), res - 1u);
+                const std::uint32_t py = std::min<std::uint32_t>(static_cast<std::uint32_t>(lv * static_cast<float>(res - 1u)), res - 1u);
+                const std::size_t pOff = (static_cast<std::size_t>(py) * res + px) * 4u;
+                std::array<float, 3> blended{0.0f, 0.0f, 0.0f};
+                float wSum = 0.0f;
+                const std::size_t layerCap = std::min<std::size_t>(terrain.Layers.size(), 8u);
+                for (std::size_t l = 0u; l < layerCap; ++l) {
+                    std::uint8_t wU8 = 0u;
+                    if (l < 4u && ch.Splat0RGBA.size() == expected) wU8 = ch.Splat0RGBA[pOff + l];
+                    else if (l >= 4u && ch.Splat1RGBA.size() == expected) wU8 = ch.Splat1RGBA[pOff + (l - 4u)];
+                    if (wU8 > 0u) {
+                        const float wf = static_cast<float>(wU8) / 255.0f;
+                        blended[0] += terrain.Layers[l].GroundAlbedoRGB[0] * wf;
+                        blended[1] += terrain.Layers[l].GroundAlbedoRGB[1] * wf;
+                        blended[2] += terrain.Layers[l].GroundAlbedoRGB[2] * wf;
+                        wSum += wf;
+                    }
+                }
+                if (wSum > 1e-4f) {
+                    albedo = {blended[0] / wSum, blended[1] / wSum, blended[2] / wSum};
+                }
+            }
+        }
+    }
+
     Kite::SDK::ProceduralVertexPOD pv{};
     pv.Position[0] = gxF * terrain.Spacing;
     pv.Position[1] = h + skirtOffsetY;
     pv.Position[2] = gzF * terrain.Spacing;
     pv.Normal[0] = nx; pv.Normal[1] = ny; pv.Normal[2] = nz;
-    pv.Tangent[0] = 1.0f; pv.Tangent[1] = 0.0f; pv.Tangent[2] = 0.0f; pv.Tangent[3] = 1.0f;
+    pv.Tangent[0] = tx; pv.Tangent[1] = ty; pv.Tangent[2] = 0.0f; pv.Tangent[3] = 1.0f;
     pv.TexCoord[0] = u; pv.TexCoord[1] = v;
-    pv.Color[0] = pv.Color[1] = pv.Color[2] = pv.Color[3] = 1.0f;
+    pv.Color[0] = albedo[0]; pv.Color[1] = albedo[1]; pv.Color[2] = albedo[2]; pv.Color[3] = 1.0f;
     return pv;
 }
 
@@ -418,31 +465,105 @@ void TerrainHlodSet::SyncVisibility(const Kite::SDK::ProceduralGeometryService* 
     outVisibleCount = 0u;
     if (m_SuperChunks.empty() || chunksX == 0u || chunksZ == 0u) return;
 
+    const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
+    constexpr std::uint32_t Q = kCoarseGridSide - 1u;
+    constexpr std::size_t kSurfaceIndices = static_cast<std::size_t>(Q) * Q * 6u;
+
     for (auto& sc : m_SuperChunks) {
         const std::uint32_t cxStart = sc.SuperX * kSuperChunkSpan;
         const std::uint32_t czStart = sc.SuperZ * kSuperChunkSpan;
         const std::uint32_t cxEnd = std::min(cxStart + kSuperChunkSpan, chunksX);
         const std::uint32_t czEnd = std::min(czStart + kSuperChunkSpan, chunksZ);
 
-        bool allResident = !sc.Indices.empty();
-        for (std::uint32_t cz = czStart; cz < czEnd && allResident; ++cz) {
-            for (std::uint32_t cx = cxStart; cx < cxEnd; ++cx) {
+        // Compute per-child residency bitmask across the 4x4 sub-chunks (1 = covered by high-detail chunk or OOB).
+        std::uint16_t residencyMask = 0xFFFFu;
+        for (std::uint32_t lz = 0u; lz < kSuperChunkSpan; ++lz) {
+            for (std::uint32_t lx = 0u; lx < kSuperChunkSpan; ++lx) {
+                const std::uint32_t cx = cxStart + lx;
+                const std::uint32_t cz = czStart + lz;
+                if (cx >= cxEnd || cz >= czEnd) continue;
                 const std::uint32_t ci = cz * chunksX + cx;
-                if (ci >= chunkResidentMask.size() || !chunkResidentMask[ci]) {
-                    allResident = false;
-                    break;
+                const bool resident = (ci < chunkResidentMask.size() && chunkResidentMask[ci]);
+                if (!resident) {
+                    residencyMask &= static_cast<std::uint16_t>(~(1u << (lz * kSuperChunkSpan + lx)));
                 }
             }
         }
-        const bool wantVisible = !allResident && !sc.Indices.empty();
+
+        const bool wantVisible = (residencyMask != 0xFFFFu) && !sc.Indices.empty();
         sc.Visible = wantVisible;
         if (wantVisible) {
             ++outVisibleCount;
         }
 
+        std::vector<std::uint32_t> maskedIndices;
+        const bool needRebuild = (sc.LastResidencyMask != residencyMask) ||
+                                 (wantVisible && sc.ActiveTriangleCount == 0u);
+        if (wantVisible && needRebuild) {
+            maskedIndices.reserve(sc.Indices.size());
+            const std::uint32_t startXVert = cxStart * step;
+            const std::uint32_t startZVert = czStart * step;
+            const std::uint32_t endXVert = std::min((sc.SuperX + 1u) * kSuperChunkSpan * step, terrain.Width - 1u);
+            const std::uint32_t endZVert = std::min((sc.SuperZ + 1u) * kSuperChunkSpan * step, terrain.Depth - 1u);
+            const float spanXVert = static_cast<float>(std::max(1u, endXVert - startXVert));
+            const float spanZVert = static_cast<float>(std::max(1u, endZVert - startZVert));
+
+            std::array<std::uint8_t, Q * Q> quadEmitted{};
+            for (std::uint32_t qz = 0u; qz < Q; ++qz) {
+                const float vMid = (static_cast<float>(qz) + 0.5f) / static_cast<float>(Q);
+                const float gzMid = static_cast<float>(startZVert) + vMid * spanZVert;
+                const std::uint32_t cz = std::min(static_cast<std::uint32_t>(gzMid) / step, chunksZ - 1u);
+                for (std::uint32_t qx = 0u; qx < Q; ++qx) {
+                    const float uMid = (static_cast<float>(qx) + 0.5f) / static_cast<float>(Q);
+                    const float gxMid = static_cast<float>(startXVert) + uMid * spanXVert;
+                    const std::uint32_t cx = std::min(static_cast<std::uint32_t>(gxMid) / step, chunksX - 1u);
+                    const std::uint32_t ci = cz * chunksX + cx;
+                    if (ci < chunkResidentMask.size() && chunkResidentMask[ci]) {
+                        continue; // Resident child renders at full detail -> omit overlapping HLOD quads (0 Z-fighting).
+                    }
+                    quadEmitted[qz * Q + qx] = 1u;
+                    const std::size_t qOff = (static_cast<std::size_t>(qz) * Q + qx) * 6u;
+                    if (qOff + 6u <= sc.Indices.size()) {
+                        maskedIndices.insert(maskedIndices.end(),
+                                             sc.Indices.begin() + static_cast<std::ptrdiff_t>(qOff),
+                                             sc.Indices.begin() + static_cast<std::ptrdiff_t>(qOff + 6u));
+                    }
+                }
+            }
+
+            if (sc.Indices.size() >= kSurfaceIndices + Q * 24u) {
+                for (std::uint32_t qx = 0u; qx < Q; ++qx) {
+                    if (quadEmitted[qx] != 0u) {
+                        const std::size_t off = kSurfaceIndices + static_cast<std::size_t>(qx) * 12u;
+                        maskedIndices.insert(maskedIndices.end(), sc.Indices.begin() + off, sc.Indices.begin() + off + 6u);
+                    }
+                    if (quadEmitted[(Q - 1u) * Q + qx] != 0u) {
+                        const std::size_t off = kSurfaceIndices + static_cast<std::size_t>(qx) * 12u + 6u;
+                        maskedIndices.insert(maskedIndices.end(), sc.Indices.begin() + off, sc.Indices.begin() + off + 6u);
+                    }
+                }
+                for (std::uint32_t qz = 0u; qz < Q; ++qz) {
+                    if (quadEmitted[qz * Q] != 0u) {
+                        const std::size_t off = kSurfaceIndices + Q * 12u + static_cast<std::size_t>(qz) * 12u;
+                        maskedIndices.insert(maskedIndices.end(), sc.Indices.begin() + off, sc.Indices.begin() + off + 6u);
+                    }
+                    if (quadEmitted[qz * Q + (Q - 1u)] != 0u) {
+                        const std::size_t off = kSurfaceIndices + Q * 12u + static_cast<std::size_t>(qz) * 12u + 6u;
+                        maskedIndices.insert(maskedIndices.end(), sc.Indices.begin() + off, sc.Indices.begin() + off + 6u);
+                    }
+                }
+            }
+            sc.ActiveTriangleCount = static_cast<std::uint32_t>(maskedIndices.size() / 3u);
+            sc.LastResidencyMask = residencyMask;
+        } else if (!wantVisible) {
+            sc.ActiveTriangleCount = 0u;
+            sc.LastResidencyMask = residencyMask;
+        }
+
         if (!procGeo || terrain.SceneId == 0u || terrain.EntityId == 0u || owner == 0u) {
             continue;
         }
+        bool justCreated = false;
         if (wantVisible && sc.RenderProxyId == 0u && procGeo->CreateMeshProxy) {
             Kite::SDK::ProceduralMeshProxyDescPOD desc{};
             desc.StructSize = sizeof(desc);
@@ -457,18 +578,67 @@ void TerrainHlodSet::SyncVisibility(const Kite::SDK::ProceduralGeometryService* 
             desc.CastsShadows = 0u;
             desc.MaterialPath = terrain.MaterialPath.empty() ? nullptr : terrain.MaterialPath.c_str();
             if (procGeo->CreateMeshProxy(procGeo->User, owner, terrain.SceneId, &desc, &sc.RenderProxyId) ==
-                    Kite::SDK::ProceduralGeometryStatus::Ok &&
-                sc.RenderProxyId != 0u && procGeo->UpdateMeshProxy) {
-                Kite::SDK::ProceduralMeshLODDescPOD lod0{};
-                lod0.StructSize = sizeof(lod0);
-                lod0.Version = Kite::SDK::Version;
-                lod0.Vertices = sc.Vertices.data();
-                lod0.VertexCount = static_cast<std::uint32_t>(sc.Vertices.size());
-                lod0.Indices = sc.Indices.data();
-                lod0.IndexCount = static_cast<std::uint32_t>(sc.Indices.size());
-                lod0.MaxDistance = 100000.0f;
-                (void)procGeo->UpdateMeshProxy(procGeo->User, owner, terrain.SceneId, sc.RenderProxyId, &lod0);
+                Kite::SDK::ProceduralGeometryStatus::Ok && sc.RenderProxyId != 0u) {
+                justCreated = true;
             }
+        }
+        if (sc.RenderProxyId != 0u && wantVisible && (justCreated || !maskedIndices.empty()) && procGeo->UpdateMeshProxy) {
+            const auto& idxToUpload = maskedIndices.empty() ? sc.Indices : maskedIndices;
+            Kite::SDK::ProceduralMeshLODDescPOD lod0{};
+            lod0.StructSize = sizeof(lod0);
+            lod0.Version = Kite::SDK::Version;
+            lod0.Vertices = sc.Vertices.data();
+            lod0.VertexCount = static_cast<std::uint32_t>(sc.Vertices.size());
+            lod0.Indices = idxToUpload.data();
+            lod0.IndexCount = static_cast<std::uint32_t>(idxToUpload.size());
+            lod0.MaxDistance = 100000.0f;
+            (void)procGeo->UpdateMeshProxy(procGeo->User, owner, terrain.SceneId, sc.RenderProxyId, &lod0);
+        }
+        if (sc.RenderProxyId != 0u && wantVisible && procGeo->SetProxyMaterialAndOverrides) {
+            std::array<Kite::SDK::ProceduralScalarOverridePOD, 3> scalars{};
+            scalars[0].StructSize = sizeof(scalars[0]);
+            scalars[0].Version = Kite::SDK::Version;
+            scalars[0].Name = "ChunkSliceIndex";
+            scalars[0].ComponentCount = 1u;
+            scalars[0].Value[0] = 0.0f;
+
+            scalars[1].StructSize = sizeof(scalars[1]);
+            scalars[1].Version = Kite::SDK::Version;
+            scalars[1].Name = "LayerCount";
+            scalars[1].ComponentCount = 1u;
+            scalars[1].Value[0] = static_cast<float>(terrain.Layers.size());
+
+            std::uint32_t scalarCount = 2u;
+            if (terrain.MaterialPath.empty() &&
+                (terrain.Layers.empty() || terrain.Layers[0].AlbedoPath.empty())) {
+                scalars[2].StructSize = sizeof(scalars[2]);
+                scalars[2].Version = Kite::SDK::Version;
+                scalars[2].Name = "ProceduralWorldChecker";
+                scalars[2].ComponentCount = 1u;
+                scalars[2].Value[0] = 1.0f / std::max(0.25f, terrain.Spacing);
+                scalarCount = 3u;
+            }
+
+            std::array<Kite::SDK::ProceduralTextureBindingPOD, 5> bindings{};
+            std::uint32_t bindCount = 0u;
+            auto pushBind = [&](const char* slot, std::uint64_t texId) {
+                if (texId == 0u) return;
+                auto& b = bindings[bindCount++];
+                b.StructSize = sizeof(b);
+                b.Version = Kite::SDK::Version;
+                b.SlotName = slot;
+                b.TextureId = texId;
+            };
+            pushBind("AlbedoArray", terrain.AlbedoArrayTexId);
+            pushBind("NormalArray", terrain.NormalArrayTexId);
+            pushBind("ORMArray", terrain.ORMArrayTexId);
+            pushBind("SplatWeightArray0", terrain.Splat0ArrayTexId);
+            pushBind("SplatWeightArray1", terrain.Splat1ArrayTexId);
+
+            (void)procGeo->SetProxyMaterialAndOverrides(
+                procGeo->User, owner, terrain.SceneId, sc.RenderProxyId,
+                terrain.MaterialPath.empty() ? nullptr : terrain.MaterialPath.c_str(),
+                scalars.data(), scalarCount, bindings.data(), bindCount);
         }
         if (sc.RenderProxyId != 0u && procGeo->SetProxyVisibility) {
             (void)procGeo->SetProxyVisibility(procGeo->User, owner, terrain.SceneId, sc.RenderProxyId, wantVisible, false);

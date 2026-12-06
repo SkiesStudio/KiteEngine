@@ -48,6 +48,8 @@ struct TerrainStreamIndex {
     std::uint64_t SplaOffset64 = 0ull;
     std::uint64_t HlodOffset64 = 0ull;
     std::uint64_t HlodSize64 = 0ull;
+    std::uint64_t HaloOffset64 = 0ull;
+    std::uint64_t HaloSize64 = 0ull;
     bool Valid = false;
 };
 
@@ -63,6 +65,10 @@ struct StreamedChunkPayload {
     float MaxY = 0.0f;
     std::vector<float> LocalHeights;       // ChunkSide * ChunkSide floats
     std::vector<std::uint8_t> LocalHoles;  // (ChunkSide - 1)^2 bytes (0/1)
+    std::vector<float> HaloWest;           // Optional 1-vertex neighbor strip x = startX - 1 (size ChunkSide)
+    std::vector<float> HaloEast;           // Optional 1-vertex neighbor strip x = endX + 1   (size ChunkSide)
+    std::vector<float> HaloSouth;          // Optional 1-vertex neighbor strip z = startZ - 1 (size ChunkSide)
+    std::vector<float> HaloNorth;          // Optional 1-vertex neighbor strip z = endZ + 1   (size ChunkSide)
     std::vector<std::uint8_t> Splat0RGBA;
     std::vector<std::uint8_t> Splat1RGBA;
     std::uint64_t RamBytes = 0ull;

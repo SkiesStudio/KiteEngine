@@ -16,6 +16,8 @@ struct TerrainHlodSuperChunk {
     std::vector<Kite::SDK::ProceduralVertexPOD> Vertices;
     std::vector<std::uint32_t> Indices;
     std::uint64_t RenderProxyId = 0u;
+    std::uint16_t LastResidencyMask = 0xFFFFu;
+    std::uint32_t ActiveTriangleCount = 0u;
     bool Visible = false;
 };
 

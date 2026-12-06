@@ -119,6 +119,96 @@ void CreateFallbackChunkMeshCollider(const Kite::SDK::PhysicsService* physics,
     }
 }
 
+void CreateFallbackPayloadMeshCollider(const Kite::SDK::PhysicsService* physics,
+                                              std::uint64_t owner,
+                                              const NativeTerrain& terrain,
+                                              const Kite::SDK::Transform& xf,
+                                              std::uint32_t startX,
+                                              std::uint32_t endX,
+                                              std::uint32_t startZ,
+                                              std::uint32_t endZ,
+                                              const StreamedChunkPayload& payload,
+                                              TerrainChunkRuntimeState& chunk) {
+    DestroyChunkBody(physics, owner, terrain.SceneId, chunk);
+    if (!physics || !physics->CreateStaticMeshBody || endX <= startX || endZ <= startZ ||
+        payload.ChunkSide < 2u || payload.LocalHeights.size() != static_cast<std::size_t>(payload.ChunkSide) * payload.ChunkSide) {
+        return;
+    }
+
+    const std::uint32_t nx = (endX - startX) + 1u;
+    const std::uint32_t nz = (endZ - startZ) + 1u;
+    std::vector<float> vertsXYZ;
+    vertsXYZ.reserve(static_cast<std::size_t>(nx) * nz * 3u);
+
+    for (std::uint32_t lz = 0u; lz < nz; ++lz) {
+        const std::uint32_t gz = startZ + lz;
+        for (std::uint32_t lx = 0u; lx < nx; ++lx) {
+            const std::uint32_t gx = startX + lx;
+            const float h = terrain.Elevation + payload.LocalHeights[static_cast<std::size_t>(lz) * payload.ChunkSide + lx];
+            vertsXYZ.push_back(static_cast<float>(gx) * terrain.Spacing * xf.Scale[0]);
+            vertsXYZ.push_back(h * xf.Scale[1]);
+            vertsXYZ.push_back(static_cast<float>(gz) * terrain.Spacing * xf.Scale[2]);
+        }
+    }
+
+    const std::uint32_t srcQSide = payload.ChunkSide - 1u;
+    std::vector<std::uint32_t> indices;
+    std::vector<std::uint32_t> triTags;
+    indices.reserve(static_cast<std::size_t>(nx - 1u) * (nz - 1u) * 6u);
+    triTags.reserve(static_cast<std::size_t>(nx - 1u) * (nz - 1u) * 2u);
+
+    for (std::uint32_t lz = 0u; lz + 1u < nz; ++lz) {
+        for (std::uint32_t lx = 0u; lx + 1u < nx; ++lx) {
+            const std::size_t holeIdx = static_cast<std::size_t>(lz) * srcQSide + lx;
+            if (holeIdx < payload.LocalHoles.size() && payload.LocalHoles[holeIdx] != 0u) {
+                continue;
+            }
+            const std::uint32_t i00 = lz * nx + lx;
+            const std::uint32_t i10 = i00 + 1u;
+            const std::uint32_t i01 = i00 + nx;
+            const std::uint32_t i11 = i01 + 1u;
+            const std::uint32_t tagId = SamplePayloadQuadDominantLayer(terrain, payload, lx, lz).SurfaceTagId;
+
+            indices.push_back(i00);
+            indices.push_back(i01);
+            indices.push_back(i10);
+            indices.push_back(i10);
+            indices.push_back(i01);
+            indices.push_back(i11);
+            triTags.push_back(tagId);
+            triTags.push_back(tagId);
+        }
+    }
+
+    if (indices.empty()) {
+        return;
+    }
+
+    Kite::SDK::StaticMeshBodyDescPOD desc{};
+    desc.StructSize = sizeof(desc);
+    desc.Version = Kite::SDK::Version;
+    std::memcpy(desc.Position, xf.Position, sizeof(desc.Position));
+    std::memcpy(desc.RotationWxyz, xf.Rotation, sizeof(desc.RotationWxyz));
+    desc.VerticesXYZ = vertsXYZ.data();
+    desc.VertexCount = nx * nz;
+    desc.Indices = indices.data();
+    desc.IndexCount = static_cast<std::uint32_t>(indices.size());
+    desc.PerTriangleSurfaceTagIds = triTags.data();
+    desc.TriangleTagCount = static_cast<std::uint32_t>(triTags.size());
+    desc.ActiveEdgeCosThreshold = TerrainPhysics::kTerrainActiveEdgeCosThreshold;
+    desc.Friction = terrain.Friction;
+    desc.Restitution = terrain.Restitution;
+    desc.UserData = terrain.EntityId;
+
+    if (physics->CreateStaticMeshBody(physics->User, owner, terrain.SceneId, &desc, &chunk.PhysicsBodyId) ==
+        Kite::SDK::PhysicsStatus::Ok && chunk.PhysicsBodyId != 0u) {
+        chunk.PhysicsIsMesh = true;
+        chunk.PhysicsHasHoles = false;
+    } else {
+        chunk.PhysicsBodyId = 0u;
+    }
+}
+
 } // namespace
 
 void TerrainPhysics::SyncChunkPhysicsBodies(const Kite::SDK::RuntimeServices* services,
@@ -289,27 +379,22 @@ void TerrainPhysics::SyncSingleChunkPhysicsBodyFromPayload(const Kite::SDK::Runt
                                                           const Kite::SDK::PhysicsService* physics,
                                                           std::uint64_t owner,
                                                           NativeTerrain& terrain,
-                                                          std::uint32_t chunkIdx,
-                                                          std::uint32_t chunkX,
-                                                          std::uint32_t chunkZ,
-                                                          std::uint32_t chunkSide,
-                                                          const std::vector<float>& localHeights,
-                                                          const std::vector<std::uint8_t>& localHoles) {
+                                                          const StreamedChunkPayload& payload) {
     if (!terrain.Running || !physics || terrain.SceneId == 0u || terrain.EntityId == 0u ||
-        chunkIdx >= terrain.Chunks.size() || chunkSide < 2u ||
-        localHeights.size() != static_cast<std::size_t>(chunkSide) * chunkSide) {
+        payload.ChunkIndex >= terrain.Chunks.size() || payload.ChunkSide < 2u ||
+        payload.LocalHeights.size() != static_cast<std::size_t>(payload.ChunkSide) * payload.ChunkSide) {
         return;
     }
 
-    auto& chunk = terrain.Chunks[chunkIdx];
+    auto& chunk = terrain.Chunks[payload.ChunkIndex];
     const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
-    const std::uint32_t startX = chunkX * step;
-    const std::uint32_t startZ = chunkZ * step;
+    const std::uint32_t startX = payload.ChunkX * step;
+    const std::uint32_t startZ = payload.ChunkZ * step;
     const std::uint32_t endX = std::min(startX + step, terrain.Width - 1u);
     const std::uint32_t endZ = std::min(startZ + step, terrain.Depth - 1u);
     const std::uint32_t nx = (endX >= startX) ? (endX - startX + 1u) : 0u;
     const std::uint32_t nz = (endZ >= startZ) ? (endZ - startZ + 1u) : 0u;
-    if (nx < 2u || nz < 2u || nx != nz || !physics->CreateStaticHeightFieldBody) {
+    if (nx < 2u || nz < 2u) {
         return;
     }
 
@@ -320,15 +405,35 @@ void TerrainPhysics::SyncSingleChunkPhysicsBodyFromPayload(const Kite::SDK::Runt
         (void)services->GetTransform(services->User, owner, {terrain.SceneId, terrain.EntityId}, &xf);
     }
 
+    // Streamed edge-chunk / scaled / rotated fallback to exact per-triangle MeshShape.
+    if (!IsAxisAlignedPositiveScale(xf) || nx != nz || !physics->CreateStaticHeightFieldBody) {
+        CreateFallbackPayloadMeshCollider(
+            physics, owner, terrain, xf, startX, endX, startZ, endZ, payload, chunk);
+        chunk.DirtyFlags &= ~0x38u;
+        return;
+    }
+
+    const std::uint32_t fallbackTagId = ComputeSurfaceTagId(terrain.SurfaceTag);
+    std::vector<std::uint32_t> surfaceTagIds;
+    surfaceTagIds.reserve(std::max<std::size_t>(1u, terrain.Layers.size()));
+    if (terrain.Layers.empty()) {
+        surfaceTagIds.push_back(fallbackTagId);
+    } else {
+        for (const auto& layer : terrain.Layers) {
+            surfaceTagIds.push_back(
+                layer.SurfaceTag.empty() ? fallbackTagId : ComputeSurfaceTagId(layer.SurfaceTag));
+        }
+    }
+
     const std::uint32_t n = nx;
     const std::uint32_t quads = n - 1u;
     std::vector<float> chunkHeights(static_cast<std::size_t>(n) * n);
     std::vector<std::uint8_t> holeMask(static_cast<std::size_t>(quads) * quads, 0u);
-    float minH = terrain.Elevation + localHeights[0];
+    float minH = terrain.Elevation + payload.LocalHeights[0];
     float maxH = minH;
     for (std::uint32_t lz = 0u; lz < n; ++lz) {
         for (std::uint32_t lx = 0u; lx < n; ++lx) {
-            const float h = terrain.Elevation + localHeights[static_cast<std::size_t>(lz) * chunkSide + lx];
+            const float h = terrain.Elevation + payload.LocalHeights[static_cast<std::size_t>(lz) * payload.ChunkSide + lx];
             chunkHeights[static_cast<std::size_t>(lz) * n + lx] = h;
             minH = std::min(minH, h);
             maxH = std::max(maxH, h);
@@ -337,24 +442,25 @@ void TerrainPhysics::SyncSingleChunkPhysicsBodyFromPayload(const Kite::SDK::Runt
 
     bool anyHole = false;
     bool allHoles = true;
-    const std::uint32_t srcQSide = chunkSide - 1u;
+    const std::uint32_t srcQSide = payload.ChunkSide - 1u;
+    std::vector<std::uint8_t> matIndices(static_cast<std::size_t>(quads) * quads, 0u);
     for (std::uint32_t lz = 0u; lz < quads; ++lz) {
         for (std::uint32_t lx = 0u; lx < quads; ++lx) {
             const std::size_t dstQ = static_cast<std::size_t>(lz) * quads + lx;
             const std::size_t srcQ = static_cast<std::size_t>(lz) * srcQSide + lx;
-            const std::uint8_t hFlag = (srcQ < localHoles.size() && localHoles[srcQ] != 0u) ? 1u : 0u;
+            const std::uint8_t hFlag = (srcQ < payload.LocalHoles.size() && payload.LocalHoles[srcQ] != 0u) ? 1u : 0u;
             holeMask[dstQ] = hFlag;
             if (hFlag != 0u) anyHole = true;
             else allHoles = false;
+            const std::uint32_t domLayer = SamplePayloadQuadDominantLayer(terrain, payload, lx, lz).LayerIndex;
+            matIndices[dstQ] = static_cast<std::uint8_t>(
+                std::min<std::uint32_t>(domLayer, static_cast<std::uint32_t>(surfaceTagIds.size() - 1u)));
         }
     }
     if (allHoles) {
         DestroyChunkBody(physics, owner, terrain.SceneId, chunk);
         return;
     }
-
-    const std::uint32_t surfaceTagId = ComputeSurfaceTagId(terrain.SurfaceTag);
-    std::vector<std::uint8_t> matIndices(static_cast<std::size_t>(quads) * quads, 0u);
 
     Kite::SDK::StaticHeightFieldBodyDescPOD desc{};
     desc.StructSize = sizeof(desc);
@@ -375,8 +481,8 @@ void TerrainPhysics::SyncSingleChunkPhysicsBodyFromPayload(const Kite::SDK::Runt
     desc.HoleQuadCount = anyHole ? static_cast<std::uint32_t>(holeMask.size()) : 0u;
     desc.MaterialIndices = matIndices.data();
     desc.MaterialQuadCount = static_cast<std::uint32_t>(matIndices.size());
-    desc.SurfaceTagIds = &surfaceTagId;
-    desc.SurfaceTagCount = 1u;
+    desc.SurfaceTagIds = surfaceTagIds.data();
+    desc.SurfaceTagCount = static_cast<std::uint32_t>(surfaceTagIds.size());
     desc.Friction = terrain.Friction;
     desc.Restitution = terrain.Restitution;
     desc.UserData = terrain.EntityId;
@@ -393,6 +499,29 @@ void TerrainPhysics::SyncSingleChunkPhysicsBodyFromPayload(const Kite::SDK::Runt
     chunk.DirtyFlags &= ~0x38u;
 }
 
+void TerrainPhysics::SyncSingleChunkPhysicsBodyFromPayload(const Kite::SDK::RuntimeServices* services,
+                                                          const Kite::SDK::PhysicsService* physics,
+                                                          std::uint64_t owner,
+                                                          NativeTerrain& terrain,
+                                                          std::uint32_t chunkIdx,
+                                                          std::uint32_t chunkX,
+                                                          std::uint32_t chunkZ,
+                                                          std::uint32_t chunkSide,
+                                                          const std::vector<float>& localHeights,
+                                                          const std::vector<std::uint8_t>& localHoles) {
+    StreamedChunkPayload payload{};
+    payload.ChunkIndex = chunkIdx;
+    payload.ChunkX = chunkX;
+    payload.ChunkZ = chunkZ;
+    payload.ChunkSide = chunkSide;
+    payload.SplatResolution = terrain.SplatResolutionPerChunk;
+    payload.Spacing = terrain.Spacing;
+    payload.Elevation = terrain.Elevation;
+    payload.LocalHeights = localHeights;
+    payload.LocalHoles = localHoles;
+    SyncSingleChunkPhysicsBodyFromPayload(services, physics, owner, terrain, payload);
+}
+
 void TerrainPhysics::DestroySingleChunkPhysicsBody(const Kite::SDK::PhysicsService* physics,
                                                    std::uint64_t owner,
                                                    NativeTerrain& terrain,
@@ -407,6 +536,96 @@ void TerrainPhysics::DestroyPhysicsHandles(const Kite::SDK::PhysicsService* phys
                                            NativeTerrain& terrain) {
     for (auto& chunk : terrain.Chunks) {
         DestroyChunkBody(physics, owner, terrain.SceneId, chunk);
+    }
+}
+
+void CreateFallbackPayloadMeshCollider(const Kite::SDK::PhysicsService* physics,
+                                              std::uint64_t owner,
+                                              const NativeTerrain& terrain,
+                                              const Kite::SDK::Transform& xf,
+                                              std::uint32_t startX,
+                                              std::uint32_t endX,
+                                              std::uint32_t startZ,
+                                              std::uint32_t endZ,
+                                              const StreamedChunkPayload& payload,
+                                              TerrainChunkRuntimeState& chunk) {
+    DestroyChunkBody(physics, owner, terrain.SceneId, chunk);
+    if (!physics || !physics->CreateStaticMeshBody || endX <= startX || endZ <= startZ ||
+        payload.ChunkSide < 2u || payload.LocalHeights.size() != static_cast<std::size_t>(payload.ChunkSide) * payload.ChunkSide) {
+        return;
+    }
+
+    const std::uint32_t nx = (endX - startX) + 1u;
+    const std::uint32_t nz = (endZ - startZ) + 1u;
+    std::vector<float> vertsXYZ;
+    vertsXYZ.reserve(static_cast<std::size_t>(nx) * nz * 3u);
+
+    for (std::uint32_t lz = 0u; lz < nz; ++lz) {
+        const std::uint32_t gz = startZ + lz;
+        for (std::uint32_t lx = 0u; lx < nx; ++lx) {
+            const std::uint32_t gx = startX + lx;
+            const float h = terrain.Elevation + payload.LocalHeights[static_cast<std::size_t>(lz) * payload.ChunkSide + lx];
+            vertsXYZ.push_back(static_cast<float>(gx) * terrain.Spacing * xf.Scale[0]);
+            vertsXYZ.push_back(h * xf.Scale[1]);
+            vertsXYZ.push_back(static_cast<float>(gz) * terrain.Spacing * xf.Scale[2]);
+        }
+    }
+
+    const std::uint32_t srcQSide = payload.ChunkSide - 1u;
+    std::vector<std::uint32_t> indices;
+    std::vector<std::uint32_t> triTags;
+    indices.reserve(static_cast<std::size_t>(nx - 1u) * (nz - 1u) * 6u);
+    triTags.reserve(static_cast<std::size_t>(nx - 1u) * (nz - 1u) * 2u);
+
+    for (std::uint32_t lz = 0u; lz + 1u < nz; ++lz) {
+        for (std::uint32_t lx = 0u; lx + 1u < nx; ++lx) {
+            const std::size_t holeIdx = static_cast<std::size_t>(lz) * srcQSide + lx;
+            if (holeIdx < payload.LocalHoles.size() && payload.LocalHoles[holeIdx] != 0u) {
+                continue;
+            }
+            const std::uint32_t i00 = lz * nx + lx;
+            const std::uint32_t i10 = i00 + 1u;
+            const std::uint32_t i01 = i00 + nx;
+            const std::uint32_t i11 = i01 + 1u;
+            const std::uint32_t tagId = SamplePayloadQuadDominantLayer(terrain, payload, lx, lz).SurfaceTagId;
+
+            indices.push_back(i00);
+            indices.push_back(i01);
+            indices.push_back(i10);
+            indices.push_back(i10);
+            indices.push_back(i01);
+            indices.push_back(i11);
+            triTags.push_back(tagId);
+            triTags.push_back(tagId);
+        }
+    }
+
+    if (indices.empty()) {
+        return;
+    }
+
+    Kite::SDK::StaticMeshBodyDescPOD desc{};
+    desc.StructSize = sizeof(desc);
+    desc.Version = Kite::SDK::Version;
+    std::memcpy(desc.Position, xf.Position, sizeof(desc.Position));
+    std::memcpy(desc.RotationWxyz, xf.Rotation, sizeof(desc.RotationWxyz));
+    desc.VerticesXYZ = vertsXYZ.data();
+    desc.VertexCount = nx * nz;
+    desc.Indices = indices.data();
+    desc.IndexCount = static_cast<std::uint32_t>(indices.size());
+    desc.PerTriangleSurfaceTagIds = triTags.data();
+    desc.TriangleTagCount = static_cast<std::uint32_t>(triTags.size());
+    desc.ActiveEdgeCosThreshold = TerrainPhysics::kTerrainActiveEdgeCosThreshold;
+    desc.Friction = terrain.Friction;
+    desc.Restitution = terrain.Restitution;
+    desc.UserData = terrain.EntityId;
+
+    if (physics->CreateStaticMeshBody(physics->User, owner, terrain.SceneId, &desc, &chunk.PhysicsBodyId) ==
+        Kite::SDK::PhysicsStatus::Ok && chunk.PhysicsBodyId != 0u) {
+        chunk.PhysicsIsMesh = true;
+        chunk.PhysicsHasHoles = false;
+    } else {
+        chunk.PhysicsBodyId = 0u;
     }
 }
 

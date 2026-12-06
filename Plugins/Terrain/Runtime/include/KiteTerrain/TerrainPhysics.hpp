@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/PluginSDK.hpp>
 #include <KiteTerrain/NativeTerrain.hpp>
+#include <KiteTerrain/TerrainContainer.hpp>
 #include <cstdint>
 
 namespace KiteTerrain {
@@ -16,7 +17,14 @@ struct TerrainPhysics {
                                        NativeTerrain& terrain,
                                        bool forceAllChunks = false);
 
-    // Streaming-friendly single-chunk Jolt collider mount/unmount from chunk-local payload.
+    // Streaming-friendly single-chunk Jolt collider mount from full chunk payload (with per-quad SurfaceTagId & edge-chunk MeshShape fallback).
+    static void SyncSingleChunkPhysicsBodyFromPayload(const Kite::SDK::RuntimeServices* services,
+                                                      const Kite::SDK::PhysicsService* physics,
+                                                      std::uint64_t owner,
+                                                      NativeTerrain& terrain,
+                                                      const StreamedChunkPayload& payload);
+
+    // Legacy wrapper forwarding height/hole spans without splat payload.
     static void SyncSingleChunkPhysicsBodyFromPayload(const Kite::SDK::RuntimeServices* services,
                                                       const Kite::SDK::PhysicsService* physics,
                                                       std::uint64_t owner,

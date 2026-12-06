@@ -1,4 +1,6 @@
 #include <KiteTerrain/TerrainQuery.hpp>
+#include <KiteTerrain/TerrainStreamPager.hpp>
+#include <KiteTerrain/TerrainWorldGrid.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -55,22 +57,19 @@ void WorldToLocalVec(const Kite::SDK::Transform& t, const float worldVec[3], flo
     localOut[2] = (std::abs(t.Scale[2]) > 1e-6f) ? (unrot[2] / t.Scale[2]) : unrot[2];
 }
 
-void SampleChunkSplatBilinear(const TerrainChunkRuntimeState& chunk,
-                              std::uint32_t res,
-                              float u,
-                              float v,
-                              std::array<float, 8>& outWeights) noexcept {
+void SampleRawSplatBuffersBilinear(const std::vector<std::uint8_t>& splat0,
+                                     const std::vector<std::uint8_t>& splat1,
+                                     std::uint32_t res,
+                                     float u,
+                                     float v,
+                                     std::array<float, 8>& outWeights) noexcept {
     outWeights.fill(0.0f);
     outWeights[0] = 1.0f;
-    if (res == 0u) {
-        return;
-    }
+    if (res == 0u) return;
     const std::size_t expected = static_cast<std::size_t>(res) * res * 4u;
-    const bool has0 = (chunk.Splat0RGBA.size() == expected);
-    const bool has1 = (chunk.Splat1RGBA.size() == expected);
-    if (!has0 && !has1) {
-        return;
-    }
+    const bool has0 = (splat0.size() == expected);
+    const bool has1 = (splat1.size() == expected);
+    if (!has0 && !has1) return;
 
     const float fx = std::clamp(u, 0.0f, 1.0f) * static_cast<float>(res > 1u ? res - 1u : 0u);
     const float fz = std::clamp(v, 0.0f, 1.0f) * static_cast<float>(res > 1u ? res - 1u : 0u);
@@ -97,12 +96,73 @@ void SampleChunkSplatBilinear(const TerrainChunkRuntimeState& chunk,
         }
     };
 
-    if (has0) {
-        readBilinear(chunk.Splat0RGBA, 0);
+    if (has0) readBilinear(splat0, 0);
+    if (has1) readBilinear(splat1, 4);
+}
+
+void FinalizeSampleLayersAndAlbedo(const NativeTerrain& terrain,
+                                   const std::array<float, 8>& rawWeights,
+                                   Kite::SDK::Contracts::TerrainSurfaceSampleV1& outSample) noexcept {
+    const std::uint32_t activeLayers = static_cast<std::uint32_t>(
+        std::min<std::size_t>(terrain.Layers.size(), 8u));
+    std::array<std::pair<std::uint32_t, float>, 8> sorted{};
+    for (std::uint32_t i = 0u; i < 8u; ++i) {
+        sorted[i] = {i, (i < activeLayers) ? std::max(0.0f, rawWeights[i]) : 0.0f};
     }
-    if (has1) {
-        readBilinear(chunk.Splat1RGBA, 4);
+    std::sort(sorted.begin(), sorted.begin() + activeLayers,
+              [](const auto& a, const auto& b) { return a.second > b.second; });
+
+    float weightSum = 0.0f;
+    for (std::uint32_t k = 0u; k < 4u; ++k) {
+        if (k < activeLayers) {
+            outSample.LayerIndices[k] = sorted[k].first;
+            outSample.LayerWeights[k] = sorted[k].second;
+            weightSum += sorted[k].second;
+        } else {
+            outSample.LayerIndices[k] = 0u;
+            outSample.LayerWeights[k] = 0.0f;
+        }
     }
+    if (weightSum > 1e-6f) {
+        const float invSum = 1.0f / weightSum;
+        for (float& wVal : outSample.LayerWeights) wVal *= invSum;
+    } else {
+        for (std::uint32_t k = 0u; k < 4u; ++k) {
+            outSample.LayerIndices[k] = 0u;
+            outSample.LayerWeights[k] = (k == 0u) ? 1.0f : 0.0f;
+        }
+    }
+
+    const std::uint32_t domIdx = (outSample.LayerIndices[0] < terrain.Layers.size()) ? outSample.LayerIndices[0] : 0u;
+    const std::string& domTagStr = terrain.Layers.empty()
+        ? terrain.SurfaceTag
+        : (terrain.Layers[domIdx].SurfaceTag.empty() ? terrain.SurfaceTag : terrain.Layers[domIdx].SurfaceTag);
+    outSample.DominantSurfaceTagId = ComputeSurfaceTagId(domTagStr);
+
+    std::array<float, 3> albedo{0.0f, 0.0f, 0.0f};
+    if (!terrain.Layers.empty()) {
+        for (std::uint32_t k = 0u; k < 4u; ++k) {
+            const float kw = outSample.LayerWeights[k];
+            if (kw <= 0.0f) continue;
+            const std::uint32_t li = outSample.LayerIndices[k];
+            if (li < terrain.Layers.size()) {
+                albedo[0] += terrain.Layers[li].GroundAlbedoRGB[0] * kw;
+                albedo[1] += terrain.Layers[li].GroundAlbedoRGB[1] * kw;
+                albedo[2] += terrain.Layers[li].GroundAlbedoRGB[2] * kw;
+            }
+        }
+    }
+    outSample.GroundAlbedoRGB[0] = albedo[0];
+    outSample.GroundAlbedoRGB[1] = albedo[1];
+    outSample.GroundAlbedoRGB[2] = albedo[2];
+}
+
+void SampleChunkSplatBilinear(const TerrainChunkRuntimeState& chunk,
+                              std::uint32_t res,
+                              float u,
+                              float v,
+                              std::array<float, 8>& outWeights) noexcept {
+    SampleRawSplatBuffersBilinear(chunk.Splat0RGBA, chunk.Splat1RGBA, res, u, v, outWeights);
 }
 
 } // namespace
@@ -193,6 +253,45 @@ QuadLayerSample SampleQuadDominantLayer(const NativeTerrain& terrain,
         }
     }
 
+    result.LayerIndex = bestLayer;
+    const auto& layer = terrain.Layers[bestLayer];
+    result.SurfaceTagId = layer.SurfaceTag.empty() ? fallbackTag : ComputeSurfaceTagId(layer.SurfaceTag);
+    return result;
+}
+
+QuadLayerSample SamplePayloadQuadDominantLayer(const NativeTerrain& terrain,
+                                               const StreamedChunkPayload& payload,
+                                               std::uint32_t localQx,
+                                               std::uint32_t localQz) noexcept {
+    QuadLayerSample result{};
+    const std::uint32_t fallbackTag = ComputeSurfaceTagId(terrain.SurfaceTag);
+    if (terrain.Layers.empty()) {
+        result.SurfaceTagId = fallbackTag;
+        return result;
+    }
+    const std::uint32_t step = (payload.ChunkSide > 1u) ? (payload.ChunkSide - 1u) : 1u;
+    const std::uint32_t startX = payload.ChunkX * step;
+    const std::uint32_t startZ = payload.ChunkZ * step;
+    const std::uint32_t endX = (terrain.Width > 1u) ? std::min(startX + step, terrain.Width - 1u) : (startX + step);
+    const std::uint32_t endZ = (terrain.Depth > 1u) ? std::min(startZ + step, terrain.Depth - 1u) : (startZ + step);
+    const std::uint32_t spanX = std::max(1u, endX - startX);
+    const std::uint32_t spanZ = std::max(1u, endZ - startZ);
+    const float u = (static_cast<float>(std::min(localQx, spanX - 1u)) + 0.5f) / static_cast<float>(spanX);
+    const float v = (static_cast<float>(std::min(localQz, spanZ - 1u)) + 0.5f) / static_cast<float>(spanZ);
+
+    std::array<float, 8> w{};
+    const std::uint32_t res = (payload.SplatResolution > 0u) ? payload.SplatResolution : terrain.SplatResolutionPerChunk;
+    SampleRawSplatBuffersBilinear(payload.Splat0RGBA, payload.Splat1RGBA, res, u, v, w);
+
+    const std::uint32_t activeLayers = static_cast<std::uint32_t>(std::min<std::size_t>(terrain.Layers.size(), 8u));
+    std::uint32_t bestLayer = 0u;
+    float bestWeight = -1.0f;
+    for (std::uint32_t l = 0u; l < activeLayers; ++l) {
+        if (w[l] > bestWeight) {
+            bestWeight = w[l];
+            bestLayer = l;
+        }
+    }
     result.LayerIndex = bestLayer;
     const auto& layer = terrain.Layers[bestLayer];
     result.SurfaceTagId = layer.SurfaceTag.empty() ? fallbackTag : ComputeSurfaceTagId(layer.SurfaceTag);
@@ -375,6 +474,141 @@ bool SampleTerrainSurfaceAtWorldXZ(const NativeTerrain& terrain,
     outSample.GroundAlbedoRGB[2] = albedo[2];
     (void)worldPos;
     return true;
+}
+
+bool SampleTerrainSurfaceAtWorldXZWithFallback(const NativeTerrain& terrain,
+                                               const Kite::SDK::Transform& worldTransform,
+                                               const double* worldOriginD,
+                                               double worldX,
+                                               double worldZ,
+                                               const TerrainStreamPager* pager,
+                                               const TerrainWorldGrid* grid,
+                                               Kite::SDK::Contracts::TerrainSurfaceSampleV1& outSample) noexcept {
+    if (!terrain.Heights.empty()) {
+        const double ox = worldOriginD ? worldOriginD[0] : static_cast<double>(worldTransform.Position[0]);
+        const double oz = worldOriginD ? worldOriginD[2] : static_cast<double>(worldTransform.Position[2]);
+        Kite::SDK::Transform shifted = worldTransform;
+        const float relX = static_cast<float>(worldX - ox);
+        const float relZ = static_cast<float>(worldZ - oz);
+        shifted.Position[0] = 0.0f;
+        shifted.Position[2] = 0.0f;
+        if (SampleTerrainSurfaceAtWorldXZ(terrain, shifted, relX, relZ, outSample)) {
+            outSample.Height += worldTransform.Position[1] - shifted.Position[1];
+            return true;
+        }
+    }
+
+    if (terrain.Valid() && terrain.Width >= 2u && terrain.Depth >= 2u && pager && pager->IsInitialized()) {
+        const double ox = worldOriginD ? worldOriginD[0] : static_cast<double>(worldTransform.Position[0]);
+        const double oz = worldOriginD ? worldOriginD[2] : static_cast<double>(worldTransform.Position[2]);
+        const float maxLocalX = static_cast<float>(terrain.Width - 1u) * terrain.Spacing;
+        const float maxLocalZ = static_cast<float>(terrain.Depth - 1u) * terrain.Spacing;
+        const float relOrigin[3]{static_cast<float>(worldX - ox), 0.0f, static_cast<float>(worldZ - oz)};
+        float localPt[3]{};
+        WorldToLocalVec(worldTransform, relOrigin, localPt);
+
+        const float eps = std::max(1e-3f, terrain.Spacing * 1e-3f);
+        if (localPt[0] >= -eps && localPt[2] >= -eps &&
+            localPt[0] <= maxLocalX + eps && localPt[2] <= maxLocalZ + eps) {
+            const float lxWorld = std::clamp(localPt[0], 0.0f, maxLocalX);
+            const float lzWorld = std::clamp(localPt[2], 0.0f, maxLocalZ);
+            const float fx = std::clamp(lxWorld / terrain.Spacing, 0.0f, static_cast<float>(terrain.Width - 1u));
+            const float fz = std::clamp(lzWorld / terrain.Spacing, 0.0f, static_cast<float>(terrain.Depth - 1u));
+            const std::uint32_t gx0 = std::min(static_cast<std::uint32_t>(std::floor(fx)), terrain.Width - 2u);
+            const std::uint32_t gz0 = std::min(static_cast<std::uint32_t>(std::floor(fz)), terrain.Depth - 2u);
+            const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
+            const std::uint32_t cx = std::min(gx0 / step, terrain.ChunksX() - 1u);
+            const std::uint32_t cz = std::min(gz0 / step, terrain.ChunksZ() - 1u);
+            const std::uint32_t chunkIdx = cz * terrain.ChunksX() + cx;
+
+            if (const auto* slot = pager->GetChunkSlot(chunkIdx);
+                slot && slot->State == ChunkResidencyState::Resident && !slot->Payload.LocalHeights.empty()) {
+                const auto& p = slot->Payload;
+                const std::uint32_t side = p.ChunkSide;
+                const std::uint32_t startX = cx * step;
+                const std::uint32_t startZ = cz * step;
+                const std::uint32_t endX = std::min(startX + step, terrain.Width - 1u);
+                const std::uint32_t endZ = std::min(startZ + step, terrain.Depth - 1u);
+                const std::uint32_t lx0 = std::min(gx0 - startX, side - 2u);
+                const std::uint32_t lz0 = std::min(gz0 - startZ, side - 2u);
+                const float tx = std::clamp(fx - static_cast<float>(gx0), 0.0f, 1.0f);
+                const float tz = std::clamp(fz - static_cast<float>(gz0), 0.0f, 1.0f);
+
+                const float h00 = p.LocalHeights[static_cast<std::size_t>(lz0) * side + lx0];
+                const float h10 = p.LocalHeights[static_cast<std::size_t>(lz0) * side + (lx0 + 1u)];
+                const float h01 = p.LocalHeights[static_cast<std::size_t>(lz0 + 1u) * side + lx0];
+                const float h11 = p.LocalHeights[static_cast<std::size_t>(lz0 + 1u) * side + (lx0 + 1u)];
+                const float hx0 = h00 + (h10 - h00) * tx;
+                const float hx1 = h01 + (h11 - h01) * tx;
+                const float localH = terrain.Elevation + hx0 + (hx1 - hx0) * tz;
+
+                const float dhdx = ((h10 - h00) * (1.0f - tz) + (h11 - h01) * tz) / terrain.Spacing;
+                const float dhdz = ((h01 - h00) * (1.0f - tx) + (h11 - h10) * tx) / terrain.Spacing;
+                float localN[3]{-dhdx, 1.0f, -dhdz};
+                localN[0] = (std::abs(worldTransform.Scale[0]) > 1e-6f) ? (localN[0] / worldTransform.Scale[0]) : localN[0];
+                localN[1] = (std::abs(worldTransform.Scale[1]) > 1e-6f) ? (localN[1] / worldTransform.Scale[1]) : localN[1];
+                localN[2] = (std::abs(worldTransform.Scale[2]) > 1e-6f) ? (localN[2] / worldTransform.Scale[2]) : localN[2];
+                float qNorm[4], worldN[3];
+                NormalizeQuatWxyz(worldTransform.Rotation, qNorm);
+                RotateVecByQuat(qNorm, localN, worldN);
+                const float nLenSq = worldN[0] * worldN[0] + worldN[1] * worldN[1] + worldN[2] * worldN[2];
+                if (nLenSq > 1e-12f) {
+                    const float invN = 1.0f / std::sqrt(nLenSq);
+                    worldN[0] *= invN; worldN[1] *= invN; worldN[2] *= invN;
+                } else {
+                    worldN[0] = 0.0f; worldN[1] = 1.0f; worldN[2] = 0.0f;
+                }
+
+                float resolvedWorld[3]{};
+                const float localPos[3]{lxWorld, localH, lzWorld};
+                TransformLocalToWorld(worldTransform, localPos, resolvedWorld);
+
+                const std::uint32_t qSide = side - 1u;
+                const std::size_t qIdx = static_cast<std::size_t>(lz0) * qSide + lx0;
+                const bool isHole = (qIdx < p.LocalHoles.size() && p.LocalHoles[qIdx] != 0u);
+
+                const float u = (fx - static_cast<float>(startX)) / static_cast<float>(std::max(1u, endX - startX));
+                const float v = (fz - static_cast<float>(startZ)) / static_cast<float>(std::max(1u, endZ - startZ));
+                std::array<float, 8> rawWeights{};
+                const std::uint32_t res = (p.SplatResolution > 0u) ? p.SplatResolution : terrain.SplatResolutionPerChunk;
+                SampleRawSplatBuffersBilinear(p.Splat0RGBA, p.Splat1RGBA, res, u, v, rawWeights);
+
+                outSample = {};
+                outSample.StructSize = sizeof(outSample);
+                outSample.Version = Kite::SDK::Version;
+                outSample.Found = 1u;
+                outSample.IsHole = isHole ? 1u : 0u;
+                outSample.Height = resolvedWorld[1];
+                outSample.Normal[0] = worldN[0];
+                outSample.Normal[1] = worldN[1];
+                outSample.Normal[2] = worldN[2];
+                FinalizeSampleLayersAndAlbedo(terrain, rawWeights, outSample);
+                return true;
+            }
+        }
+    }
+
+    if (grid && grid->GetConfig().Procedural.Enabled) {
+        float h = 0.0f;
+        float n[3]{0.0f, 1.0f, 0.0f};
+        std::uint8_t splat8[8]{};
+        if (grid->SampleWorldD(worldX, worldZ, nullptr, nullptr, h, n, splat8)) {
+            std::array<float, 8> rawWeights{};
+            for (int i = 0; i < 8; ++i) rawWeights[i] = static_cast<float>(splat8[i]) / 255.0f;
+            outSample = {};
+            outSample.StructSize = sizeof(outSample);
+            outSample.Version = Kite::SDK::Version;
+            outSample.Found = 1u;
+            outSample.IsHole = 0u;
+            outSample.Height = worldTransform.Position[1] + h;
+            outSample.Normal[0] = n[0];
+            outSample.Normal[1] = n[1];
+            outSample.Normal[2] = n[2];
+            FinalizeSampleLayersAndAlbedo(terrain, rawWeights, outSample);
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace KiteTerrain

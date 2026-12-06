@@ -1,11 +1,15 @@
 if(COMMAND kite_add_plugin_module)
     kite_add_plugin_module(TerrainRuntime runtime
         Runtime/src/TerrainPluginRuntime.cpp
+        Runtime/src/TerrainRuntimeCore.cpp
+        Runtime/src/TerrainRuntimeQueries.cpp
         Runtime/src/TerrainContainer.cpp
+        Runtime/src/TerrainContainerStream.cpp
         Runtime/src/TerrainErosion.cpp
         Runtime/src/TerrainHeightmapIO.cpp
         Runtime/src/TerrainLayerStack.cpp
         Runtime/src/TerrainMeshBuilder.cpp
+        Runtime/src/TerrainMaterialSync.cpp
         Runtime/src/TerrainQuery.cpp
         Runtime/src/TerrainPhysics.cpp
         Runtime/src/TerrainSplineCarver.cpp

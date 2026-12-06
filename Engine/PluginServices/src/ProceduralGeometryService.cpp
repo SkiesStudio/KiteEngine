@@ -215,7 +215,7 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
             return SDK::ProceduralGeometryStatus::InvalidArgument;
         const std::uint32_t layers = std::max(1u, desc->ArrayLayers);
         const std::size_t bpp = BytesPerPixelForProceduralFormat(extFmt);
-        if (desc->Width == 0u || desc->Height == 0u || desc->Width > 8192u || desc->Height > 8192u || layers > 64u || bpp == 0u)
+        if (desc->Width == 0u || desc->Height == 0u || desc->Width > 8192u || desc->Height > 8192u || layers > 2048u || bpp == 0u)
             return SDK::ProceduralGeometryStatus::InvalidArgument;
         const std::uint64_t expectedBytes = static_cast<std::uint64_t>(desc->Width) * desc->Height * layers * bpp;
         if (!desc->PixelData || desc->ByteSize < expectedBytes)

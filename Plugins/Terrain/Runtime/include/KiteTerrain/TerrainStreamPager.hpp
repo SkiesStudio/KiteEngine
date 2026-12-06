@@ -124,7 +124,7 @@ public:
     void SetResidentHlodCount(std::uint32_t count) noexcept { m_Stats.ResidentHlodCount = count; }
     void SyncHlodVisibility(const Kite::SDK::ProceduralGeometryService* procGeo,
                             std::uint64_t owner,
-                            const NativeTerrain& terrain);
+                            NativeTerrain& terrain);
     const TerrainHlodSet& GetHlodSet() const noexcept { return m_HlodSet; }
 
     struct CompletedBuildItem {
