@@ -347,6 +347,59 @@ void BinClusterToDirtyTiles(uint selectedIdx,
     }
 }
 
+bool IsVSMClusterConeCulled(VSMViewDesc view,
+                            GPUInstanceData inst,
+                            float4 localSphere,
+                            float4 coneApexAndCutoff,
+                            float3 localAxis) {
+    uint cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
+    if ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_TWO_SIDED | KITE_GPU_INSTANCE_FLAG_HAS_WPO)) != 0u ||
+        inst.LocalBoundsMaxAndPad.w > 0.0 ||
+        cullMode != 0u) {
+        return false;
+    }
+    if (coneApexAndCutoff.w >= 0.999 || length(localAxis) < 0.5) {
+        return false;
+    }
+
+    float3 c0 = inst.WorldCol0.xyz;
+    float3 c1 = inst.WorldCol1.xyz;
+    float3 c2 = inst.WorldCol2.xyz;
+    float s0 = length(c0);
+    float s1 = length(c1);
+    float s2 = length(c2);
+    float sMin = min(s0, min(s1, s2));
+    float sMax = max(s0, max(s1, s2));
+    float det = dot(c0, cross(c1, c2));
+    if (sMin <= 1e-6 || det <= 1e-12 || sMax > sMin * 1.001) {
+        return false;
+    }
+    if (abs(dot(c0, c1)) > 1e-3 * s0 * s1 ||
+        abs(dot(c1, c2)) > 1e-3 * s1 * s2 ||
+        abs(dot(c2, c0)) > 1e-3 * s2 * s0) {
+        return false;
+    }
+
+    float3 worldAxis = normalize(c0 * localAxis.x + c1 * localAxis.y + c2 * localAxis.z);
+    if (view.TableLayoutAndFlags.z == 0u) {
+        float3 lightForward = -normalize(view.LightPositionOrDir.xyz);
+        return dot(lightForward, worldAxis) >= (coneApexAndCutoff.w + 0.01);
+    }
+
+    float3 worldCenter = KiteInstanceTransformPoint(inst, localSphere.xyz).xyz;
+    float worldRadius = max(localSphere.w * s0, 0.0);
+    if (length(worldCenter - view.LightPositionOrDir.xyz) <= worldRadius * 1.05) {
+        return false;
+    }
+    float3 worldApex = KiteInstanceTransformPoint(inst, coneApexAndCutoff.xyz).xyz;
+    float3 viewVec = worldApex - view.LightPositionOrDir.xyz;
+    float dist = length(viewVec);
+    if (dist <= 1e-4) {
+        return false;
+    }
+    return dot(viewVec, worldAxis) >= (coneApexAndCutoff.w + 0.01) * dist;
+}
+
 bool IsSWClusterCandidate(GPUInstanceData inst, float maxExtentPages) {
     if ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_CUTOUT | KITE_GPU_INSTANCE_FLAG_HAS_WPO)) != 0u ||
         inst.LocalBoundsMaxAndPad.w > 0.0) {
@@ -404,6 +457,11 @@ void EmitMeshletClusters(uint instIdx, GPUInstanceData inst, uint viewIdx, VSMVi
     uint meshletOff = inst.ArenaOffsets.z;
     for (uint mi = 0u; mi < meshletCount; ++mi) {
         GPUMeshletDescriptor md = KiteLoadMeshletDescriptor(g_GeometryArena, meshletOff, mi);
+        if ((asuint(md.ConeAxisAndFlags.w) & KITE_GPU_MESHLET_FLAG_CONE_CULLABLE) != 0u &&
+            IsVSMClusterConeCulled(view, inst, md.BoundingSphere, md.ConeApexAndCutoff, md.ConeAxisAndFlags.xyz)) {
+            AddCullCounterWave(5u);
+            continue;
+        }
         float r = max(md.BoundingSphere.w, 0.001);
         float3 lMin = md.BoundingSphere.xyz - float3(r, r, r);
         float3 lMax = md.BoundingSphere.xyz + float3(r, r, r);
@@ -608,7 +666,7 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
 
         bool isLeaf = (slot.Flags & KITE_CBVH_SLOT_FLAG_LEAF) != 0u;
         float parentErrWorld = max(slot.BoundsMinAndMaxParentError.w * instScale, 0.0);
-        float targetErrWorld = max(view.ProjectionParams.x * 2.0, 1e-4);
+        float targetErrWorld = max(view.ProjectionParams.x * 3.5, 1e-4);
         bool canDescend = !isLeaf && (qn.LevelPass + 1u < VSM_MAX_BVH_DEPTH) && (parentErrWorld > targetErrWorld);
 
         if (canDescend) {
@@ -636,6 +694,11 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
                 cnode = KiteLoadDAGNode(g_DeformedArena, dagRoot, cbvh.DAGNodesByteOffset, clusterNodeIdx);
             } else {
                 cnode = KiteLoadDAGNode(g_GeometryArena, dagRoot, cbvh.DAGNodesByteOffset, clusterNodeIdx);
+            }
+
+            if (IsVSMClusterConeCulled(view, inst, cnode.SelfSphere, cnode.ConeApexAndCutoff, cnode.ConeAxisAndError.xyz)) {
+                AddCullCounterWave(5u);
+                continue;
             }
 
             float r = max(cnode.SelfSphere.w, 0.001);

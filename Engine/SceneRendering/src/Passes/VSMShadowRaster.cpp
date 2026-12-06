@@ -166,6 +166,10 @@ namespace Kite::Passes {
             slot.HWMeshSpace2Set = nullptr;
             slot.HWMeshSpace8Set = nullptr;
             slot.HWMeshSpace9Set = nullptr;
+            slot.HWFallbackOpaqueSpace2Set = nullptr;
+            slot.HWFallbackOpaqueSpace8Set = nullptr;
+            slot.HWMeshOpaqueSpace2Set = nullptr;
+            slot.HWMeshOpaqueSpace8Set = nullptr;
             slot.Completion = {};
             slot.InFlight = false;
             slot.ResetDescriptorCache();
@@ -174,14 +178,22 @@ namespace Kite::Passes {
         m_WPOGraphPSOs.clear();
         m_FrameWPOGraphPasses.clear();
         m_FrameGraphFingerprints.clear();
+        m_RasterHWMeshOpaquePSO = nullptr;
+        m_RasterHWFallbackOpaquePSO = nullptr;
         m_RasterHWMeshPSO = nullptr;
         m_RasterHWFallbackPSO = nullptr;
         m_FinalizePTPSO = nullptr;
         m_RasterSWPSO = nullptr;
+        m_HWMeshOpaqueLayout.Shutdown();
+        m_HWFallbackOpaqueLayout.Shutdown();
         m_HWMeshLayout.Shutdown();
         m_HWFallbackLayout.Shutdown();
         m_FinalizePTLayout.Shutdown();
         m_SWLayout.Shutdown();
+        m_RasterHWMeshOpaqueMS = {};
+        m_RasterHWMeshOpaquePS = {};
+        m_RasterHWFallbackOpaqueVS = {};
+        m_RasterHWFallbackOpaquePS = {};
         m_RasterHWMeshMS = {};
         m_RasterHWMeshPS = {};
         m_RasterHWFallbackVS = {};
@@ -331,7 +343,7 @@ namespace Kite::Passes {
             ? RHI::RHIShaderFormat::SPIRV
             : RHI::RHIShaderFormat::DXIL;
 
-        auto buildHWLayout = [&](nri::StageBits stages, RHI::RHIPipelineLayout& outLayout) -> bool {
+        auto buildHWLayout = [&](nri::StageBits stages, bool includeSpace9, RHI::RHIPipelineLayout& outLayout) -> bool {
             nri::RootConstantDesc rootConst{ 0u, sizeof(VSMHWRasterPushConstants), stages };
             nri::RootDescriptorDesc rootWindCB{ 12u, nri::DescriptorType::CONSTANT_BUFFER, stages };
             std::array<nri::DescriptorRangeDesc, 2> s2Ranges{};
@@ -344,7 +356,7 @@ namespace Kite::Passes {
             sets[0] = { 2u, s2Ranges.data(), static_cast<uint32_t>(s2Ranges.size()), nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET };
             sets[1] = { 8u, &s8Range, 1u, nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET };
             uint32_t setCount = 2u;
-            if (m_HWSpace9Enabled) {
+            if (includeSpace9) {
                 RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, stages);
                 sets[2] = { 9u, s9Ranges.data(), static_cast<uint32_t>(s9Ranges.size()), nri::DescriptorSetBits::NONE };
                 setCount = 3u;
@@ -380,7 +392,10 @@ namespace Kite::Passes {
         };
 
         const nri::StageBits fallbackStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-        if (!buildHWLayout(fallbackStages, m_HWFallbackLayout)) {
+        if (!buildHWLayout(fallbackStages, m_HWSpace9Enabled, m_HWFallbackLayout)) {
+            return false;
+        }
+        if (m_HWSpace9Enabled && !buildHWLayout(fallbackStages, false, m_HWFallbackOpaqueLayout)) {
             return false;
         }
 
@@ -393,7 +408,7 @@ namespace Kite::Passes {
         }
 
         auto compileHW = [&](const char* entry, RHI::RHIShaderStage stage, const char* sm,
-                             const char* modeMacro, RHI::RHIShaderBytecode& outBytecode) -> bool {
+                             const char* modeMacro, bool includeSpace9, RHI::RHIShaderBytecode& outBytecode) -> bool {
             RHI::RHIShaderCompileDesc cd{};
             cd.Source = loaded.Source;
             cd.SourcePath = loaded.VirtualPath;
@@ -406,7 +421,7 @@ namespace Kite::Passes {
             if (modeMacro) {
                 cd.Macros.push_back({ modeMacro, "1" });
             }
-            if (m_HWSpace9Enabled) {
+            if (includeSpace9) {
                 cd.Macros.push_back({ "KITE_VSM_HW_USE_SPACE9", "1" });
             }
             const auto res = RHI::RHIShaderCompiler::Get().Compile(cd);
@@ -419,8 +434,8 @@ namespace Kite::Passes {
             return true;
         };
 
-        if (!compileHW("VSFallbackMain", RHI::RHIShaderStage::Vertex, "6_0", "KITE_VSM_HW_VERTEX_FALLBACK", m_RasterHWFallbackVS) ||
-            !compileHW("PSMain", RHI::RHIShaderStage::Fragment, "6_0", nullptr, m_RasterHWFallbackPS)) {
+        if (!compileHW("VSFallbackMain", RHI::RHIShaderStage::Vertex, "6_0", "KITE_VSM_HW_VERTEX_FALLBACK", m_HWSpace9Enabled, m_RasterHWFallbackVS) ||
+            !compileHW("PSMain", RHI::RHIShaderStage::Fragment, "6_0", nullptr, m_HWSpace9Enabled, m_RasterHWFallbackPS)) {
             return false;
         }
 
@@ -448,16 +463,36 @@ namespace Kite::Passes {
             KITE_CORE_ERROR("{0}", m_Diagnostic);
             return false;
         }
+        if (m_HWSpace9Enabled) {
+            if (!compileHW("VSFallbackMain", RHI::RHIShaderStage::Vertex, "6_0", "KITE_VSM_HW_VERTEX_FALLBACK", false, m_RasterHWFallbackOpaqueVS) ||
+                !compileHW("PSMain", RHI::RHIShaderStage::Fragment, "6_0", nullptr, false, m_RasterHWFallbackOpaquePS)) {
+                return false;
+            }
+            m_RasterHWFallbackOpaquePSO = createAttachmentlessPSO(
+                m_HWFallbackOpaqueLayout, m_RasterHWFallbackOpaqueVS, m_RasterHWFallbackOpaquePS);
+            if (!m_RasterHWFallbackOpaquePSO) {
+                m_Diagnostic = "VSMClusterRasterHW fallback opaque PSO creation failed.";
+                KITE_CORE_ERROR("{0}", m_Diagnostic);
+                return false;
+            }
+        }
 
         if (device.GetCapabilities().SupportsMeshShaderInterface) {
             const nri::StageBits meshStages = nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER;
-            if (buildHWLayout(meshStages, m_HWMeshLayout) &&
-                compileHW("MSMain", RHI::RHIShaderStage::Mesh, "6_5", "KITE_VSM_HW_MESH_SHADER", m_RasterHWMeshMS) &&
-                compileHW("PSMain", RHI::RHIShaderStage::Fragment, "6_5", nullptr, m_RasterHWMeshPS)) {
+            if (buildHWLayout(meshStages, m_HWSpace9Enabled, m_HWMeshLayout) &&
+                compileHW("MSMain", RHI::RHIShaderStage::Mesh, "6_5", "KITE_VSM_HW_MESH_SHADER", m_HWSpace9Enabled, m_RasterHWMeshMS) &&
+                compileHW("PSMain", RHI::RHIShaderStage::Fragment, "6_5", nullptr, m_HWSpace9Enabled, m_RasterHWMeshPS)) {
                 m_RasterHWMeshPSO = createAttachmentlessPSO(m_HWMeshLayout, m_RasterHWMeshMS, m_RasterHWMeshPS);
                 if (!m_RasterHWMeshPSO) {
                     KITE_CORE_WARN("VSMShadowRaster: MeshShader PSO unavailable; falling back to VSFallback.");
                 }
+            }
+            if (m_HWSpace9Enabled &&
+                buildHWLayout(meshStages, false, m_HWMeshOpaqueLayout) &&
+                compileHW("MSMain", RHI::RHIShaderStage::Mesh, "6_5", "KITE_VSM_HW_MESH_SHADER", false, m_RasterHWMeshOpaqueMS) &&
+                compileHW("PSMain", RHI::RHIShaderStage::Fragment, "6_5", nullptr, false, m_RasterHWMeshOpaquePS)) {
+                m_RasterHWMeshOpaquePSO = createAttachmentlessPSO(
+                    m_HWMeshOpaqueLayout, m_RasterHWMeshOpaqueMS, m_RasterHWMeshOpaquePS);
             }
         }
         return true;
@@ -508,13 +543,13 @@ namespace Kite::Passes {
             if (m_HWSpace9Enabled) {
                 poolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
                     2u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 64u,
-                    16u);
+                    24u);
                 poolDesc.MaxSamplers = std::max(64u, 2u * m_Space9Budget.MaxSamplers + 16u);
             } else {
-                poolDesc.MaxDescriptorSets = 16u;
+                poolDesc.MaxDescriptorSets = 24u;
             }
-            poolDesc.MaxStorageTextures = std::max(poolDesc.MaxStorageTextures, 8u);
-            poolDesc.MaxStructuredBuffers = std::max(poolDesc.MaxStructuredBuffers, 48u);
+            poolDesc.MaxStorageTextures = std::max(poolDesc.MaxStorageTextures, 16u);
+            poolDesc.MaxStructuredBuffers = std::max(poolDesc.MaxStructuredBuffers, 80u);
             poolDesc.MaxStorageStructuredBuffers = std::max(poolDesc.MaxStorageStructuredBuffers, 8u);
             poolDesc.Flags = nri::DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET;
             poolDesc.DebugName = "VSMShadowRasterPool_" + std::to_string(i);
@@ -529,10 +564,12 @@ namespace Kite::Passes {
             slot.HWFallbackSpace8Set = slot.Pool.AllocateDescriptorSet(m_HWFallbackLayout, 1u);
             if (m_HWSpace9Enabled) {
                 slot.HWFallbackSpace9Set = slot.Pool.AllocateDescriptorSet(m_HWFallbackLayout, 2u);
+                slot.HWFallbackOpaqueSpace2Set = slot.Pool.AllocateDescriptorSet(m_HWFallbackOpaqueLayout, 0u);
+                slot.HWFallbackOpaqueSpace8Set = slot.Pool.AllocateDescriptorSet(m_HWFallbackOpaqueLayout, 1u);
             }
             if (!slot.SWSpace2Set || !slot.SWSpace8Set || !slot.FinalizeSpace2Set ||
                 !slot.HWFallbackSpace2Set || !slot.HWFallbackSpace8Set ||
-                (m_HWSpace9Enabled && !slot.HWFallbackSpace9Set)) {
+                (m_HWSpace9Enabled && (!slot.HWFallbackSpace9Set || !slot.HWFallbackOpaqueSpace2Set || !slot.HWFallbackOpaqueSpace8Set))) {
                 return false;
             }
 
@@ -541,6 +578,10 @@ namespace Kite::Passes {
                 slot.HWMeshSpace8Set = slot.Pool.AllocateDescriptorSet(m_HWMeshLayout, 1u);
                 if (m_HWSpace9Enabled) {
                     slot.HWMeshSpace9Set = slot.Pool.AllocateDescriptorSet(m_HWMeshLayout, 2u);
+                    if (m_HWMeshOpaqueLayout.IsValid() && m_RasterHWMeshOpaquePSO) {
+                        slot.HWMeshOpaqueSpace2Set = slot.Pool.AllocateDescriptorSet(m_HWMeshOpaqueLayout, 0u);
+                        slot.HWMeshOpaqueSpace8Set = slot.Pool.AllocateDescriptorSet(m_HWMeshOpaqueLayout, 1u);
+                    }
                 }
                 if (!slot.HWMeshSpace2Set || !slot.HWMeshSpace8Set ||
                     (m_HWSpace9Enabled && !slot.HWMeshSpace9Set)) {
@@ -1021,16 +1062,16 @@ namespace Kite::Passes {
             }
             if (m_Owner->m_FrameHasSpace9Casters) {
                 (void)bindless.FlushMaterialHeap();
-            }
-            (void)graph.DeclareBuffer(
-                GetName(), bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
-            if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
                 (void)graph.DeclareBuffer(
-                    GetName(), bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
-            }
-            for (nri::Descriptor* texSRV : bindless.CollectActiveTextureSRVs()) {
-                if (texSRV) {
-                    (void)graph.DeclareRead(GetName(), texSRV);
+                    GetName(), bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+                if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
+                    (void)graph.DeclareBuffer(
+                        GetName(), bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+                }
+                for (nri::Descriptor* texSRV : bindless.CollectActiveTextureSRVs()) {
+                    if (texSRV) {
+                        (void)graph.DeclareRead(GetName(), texSRV);
+                    }
                 }
             }
         }
@@ -1123,10 +1164,18 @@ namespace Kite::Passes {
 
         const bool useMeshHW = !f.ForceHWIndexedFallback && (m_Owner->m_RasterHWMeshPSO != nullptr) &&
                                slot.HWMeshSpace2Set && slot.HWMeshSpace8Set;
-        const size_t hwMode = useMeshHW ? 1u : 0u;
-        nri::DescriptorSet* hwS2 = useMeshHW ? slot.HWMeshSpace2Set : slot.HWFallbackSpace2Set;
-        nri::DescriptorSet* hwS8 = useMeshHW ? slot.HWMeshSpace8Set : slot.HWFallbackSpace8Set;
-        nri::DescriptorSet* hwS9 = useMeshHW ? slot.HWMeshSpace9Set : slot.HWFallbackSpace9Set;
+        const bool useOpaqueHW = m_Owner->m_HWSpace9Enabled && !m_Owner->m_FrameHasSpace9Casters &&
+                                 (useMeshHW
+                                     ? (m_Owner->m_RasterHWMeshOpaquePSO != nullptr && slot.HWMeshOpaqueSpace2Set && slot.HWMeshOpaqueSpace8Set)
+                                     : (m_Owner->m_RasterHWFallbackOpaquePSO != nullptr && slot.HWFallbackOpaqueSpace2Set && slot.HWFallbackOpaqueSpace8Set));
+        const size_t hwMode = (useMeshHW ? 1u : 0u) + (useOpaqueHW ? 2u : 0u);
+        nri::DescriptorSet* hwS2 = useOpaqueHW
+            ? (useMeshHW ? slot.HWMeshOpaqueSpace2Set : slot.HWFallbackOpaqueSpace2Set)
+            : (useMeshHW ? slot.HWMeshSpace2Set : slot.HWFallbackSpace2Set);
+        nri::DescriptorSet* hwS8 = useOpaqueHW
+            ? (useMeshHW ? slot.HWMeshOpaqueSpace8Set : slot.HWFallbackOpaqueSpace8Set)
+            : (useMeshHW ? slot.HWMeshSpace8Set : slot.HWFallbackSpace8Set);
+        nri::DescriptorSet* hwS9 = useOpaqueHW ? nullptr : (useMeshHW ? slot.HWMeshSpace9Set : slot.HWFallbackSpace9Set);
         if (slot.LastHWS2PoolUAV[hwMode] != poolUav[0]) {
             if (!slot.Pool.UpdateTextureRange(hwS2, 0u, 0u, poolUav)) {
                 return RenderPassResult::Failed("VSMShadowRaster: failed updating HW pool UAV descriptor");
@@ -1146,18 +1195,19 @@ namespace Kite::Passes {
             }
             for (size_t i = 0u; i < 4u; ++i) slot.LastHWS8SRVs[hwMode][i] = hwS8Srvs[i];
         }
-        if (m_Owner->m_HWSpace9Enabled && hwS9 && RHI::RHIBindlessRegistry::Get().IsInitialized()) {
+        if (m_Owner->m_HWSpace9Enabled && m_Owner->m_FrameHasSpace9Casters && hwS9 && RHI::RHIBindlessRegistry::Get().IsInitialized()) {
             const auto& reg = RHI::RHIBindlessRegistry::Get();
             const uint64_t initGen = reg.GetInitGeneration();
             const uint64_t resGen = reg.GetResourceGeneration();
-            const bool needsInit = (slot.HWSpace9InitGen[hwMode] != initGen);
-            const bool needsRefresh = (slot.HWSpace9ResGen[hwMode] != resGen);
+            const size_t s9Mode = useMeshHW ? 1u : 0u;
+            const bool needsInit = (slot.HWSpace9InitGen[s9Mode] != initGen);
+            const bool needsRefresh = (slot.HWSpace9ResGen[s9Mode] != resGen);
             if (needsInit || needsRefresh) {
                 if (!RHI::RHIBindlessRegistry::Get().PopulateSpace9DescriptorSet(slot.Pool, hwS9)) {
                     return RenderPassResult::Failed("VSMShadowRaster: failed populating HW space9 descriptor set");
                 }
-                slot.HWSpace9InitGen[hwMode] = initGen;
-                slot.HWSpace9ResGen[hwMode] = resGen;
+                slot.HWSpace9InitGen[s9Mode] = initGen;
+                slot.HWSpace9ResGen[s9Mode] = resGen;
             }
         }
         return {};
@@ -1198,7 +1248,8 @@ namespace Kite::Passes {
         }
         auto& bindless = RHI::RHIBindlessRegistry::Get();
         const bool space9Ready = m_Owner->m_HWSpace9Enabled && bindless.IsInitialized();
-        if (space9Ready) {
+        const bool space9Required = m_Owner->m_HWSpace9Enabled && m_Owner->m_FrameHasSpace9Casters;
+        if (space9Ready && space9Required) {
             cmd.KeepAlive(bindless.GetMaterialHeapBuffer().AcquireLease());
             if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
                 cmd.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
@@ -1243,18 +1294,30 @@ namespace Kite::Passes {
                     RHI::RHIPipelineStage::FragmentShader });
                 cmd.PipelineBarrier(csToFs);
 
-                // 3. Attachmentless UAV-only HW tile raster (MeshShader preferred, VS fallback supported)
+                // 3. Attachmentless UAV-only HW tile raster (MeshShader preferred, VS fallback supported; Opaque PSO skips space9)
                 const bool useMeshHW = !f.ForceHWIndexedFallback && (m_Owner->m_RasterHWMeshPSO != nullptr) &&
                                        slot.HWMeshSpace2Set && slot.HWMeshSpace8Set;
-                const auto& hwLayout = useMeshHW ? m_Owner->m_HWMeshLayout : m_Owner->m_HWFallbackLayout;
-                nri::Pipeline* hwPSO = useMeshHW ? m_Owner->m_RasterHWMeshPSO : m_Owner->m_RasterHWFallbackPSO;
-                nri::DescriptorSet* hwS2 = useMeshHW ? slot.HWMeshSpace2Set : slot.HWFallbackSpace2Set;
-                nri::DescriptorSet* hwS8 = useMeshHW ? slot.HWMeshSpace8Set : slot.HWFallbackSpace8Set;
-                nri::DescriptorSet* hwS9 = useMeshHW ? slot.HWMeshSpace9Set : slot.HWFallbackSpace9Set;
+                const bool useOpaqueHW = m_Owner->m_HWSpace9Enabled && !m_Owner->m_FrameHasSpace9Casters &&
+                                         (useMeshHW
+                                             ? (m_Owner->m_RasterHWMeshOpaquePSO != nullptr && slot.HWMeshOpaqueSpace2Set && slot.HWMeshOpaqueSpace8Set)
+                                             : (m_Owner->m_RasterHWFallbackOpaquePSO != nullptr && slot.HWFallbackOpaqueSpace2Set && slot.HWFallbackOpaqueSpace8Set));
+                const auto& hwLayout = useOpaqueHW
+                    ? (useMeshHW ? m_Owner->m_HWMeshOpaqueLayout : m_Owner->m_HWFallbackOpaqueLayout)
+                    : (useMeshHW ? m_Owner->m_HWMeshLayout : m_Owner->m_HWFallbackLayout);
+                nri::Pipeline* hwPSO = useOpaqueHW
+                    ? (useMeshHW ? m_Owner->m_RasterHWMeshOpaquePSO : m_Owner->m_RasterHWFallbackOpaquePSO)
+                    : (useMeshHW ? m_Owner->m_RasterHWMeshPSO : m_Owner->m_RasterHWFallbackPSO);
+                nri::DescriptorSet* hwS2 = useOpaqueHW
+                    ? (useMeshHW ? slot.HWMeshOpaqueSpace2Set : slot.HWFallbackOpaqueSpace2Set)
+                    : (useMeshHW ? slot.HWMeshSpace2Set : slot.HWFallbackSpace2Set);
+                nri::DescriptorSet* hwS8 = useOpaqueHW
+                    ? (useMeshHW ? slot.HWMeshOpaqueSpace8Set : slot.HWFallbackOpaqueSpace8Set)
+                    : (useMeshHW ? slot.HWMeshSpace8Set : slot.HWFallbackSpace8Set);
+                nri::DescriptorSet* hwS9 = useOpaqueHW ? nullptr : (useMeshHW ? slot.HWMeshSpace9Set : slot.HWFallbackSpace9Set);
 
                 const VSMHWRasterPushConstants hwPc{
                     cfg.PoolDim, cfg.PageSizeTexels, cfg.TilesPerAxis, kVSMMaxTileBins,
-                    PackShaderTimeBits(f.TimeSeconds), (space9Ready && m_Owner->m_FrameHasSpace9Casters) ? 1u : 0u, 0u, 0u
+                    PackShaderTimeBits(f.TimeSeconds), (space9Ready && !useOpaqueHW && m_Owner->m_FrameHasSpace9Casters) ? 1u : 0u, 0u, 0u
                 };
 
                 const nri::RenderingDesc emptyRender{};
@@ -1266,7 +1329,7 @@ namespace Kite::Passes {
                 slot.Pool.Bind(cmd.GetNative());
                 RHI::RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0u, hwS2, nri::BindPoint::GRAPHICS);
                 RHI::RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 1u, hwS8, nri::BindPoint::GRAPHICS);
-                if (m_Owner->m_HWSpace9Enabled && hwS9) {
+                if (!useOpaqueHW && m_Owner->m_HWSpace9Enabled && hwS9) {
                     RHI::RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 2u, hwS9, nri::BindPoint::GRAPHICS);
                 }
                 cmd.SetPipeline(hwPSO);

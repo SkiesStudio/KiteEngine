@@ -201,6 +201,7 @@ namespace Kite {
         RHI::RHIResourceLease AcquireBufferLease() const { return IsValid() ? m_Buffer.AcquireLease() : RHI::RHIResourceLease{}; }
 
         KITE_API UnifiedGeometryArenaStats GetStats() const;
+        uint32_t GetMaxAdmittedBVHDepth() const { return m_MaxAdmittedBVHDepth; }
         const std::string& GetLastDiagnostic() const { return m_LastDiagnostic; }
 
     private:
@@ -305,6 +306,7 @@ namespace Kite {
         uint64_t m_ArenaGeneration = 0ull;
         uint32_t m_GrowthCount = 0u;
         uint32_t m_DeviceResetCount = 0u;
+        uint32_t m_MaxAdmittedBVHDepth = 0u;
         bool m_Initialized = false;
 
         std::vector<FreeBlock> m_FreeBlocks;

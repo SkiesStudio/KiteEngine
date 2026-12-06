@@ -669,6 +669,11 @@ namespace Kite {
                 cullBind.InstancesBuffer = fs.InstanceSlice.Valid ? fs.InstanceSlice.Buffer : nullptr;
                 cullBind.InstanceCount = fs.InstanceSlice.Valid ? fs.InstanceSlice.InstanceCount : 0u;
                 cullBind.SWThresholdPx = settings.NaniteSWThresholdPx;
+                const uint32_t arenaDepth = (fs.GeometryArena && fs.GeometryArena->IsValid())
+                    ? fs.GeometryArena->GetMaxAdmittedBVHDepth()
+                    : 0u;
+                const uint32_t minDepth = fs.DeformedSkinSlice.DeformedArenaBuffer ? 5u : 1u;
+                cullBind.MaxActiveBVHDepth = std::clamp(std::max(arenaDepth + 1u, minDepth), 1u, kVSMMaxBVHDepth);
                 cullBind.VPAGPageRequestBuffer = nullptr;
                 cullBind.DispatchCount = &fs.DispatchCount;
             }

@@ -351,6 +351,24 @@ inline KiteDecodedClusterVertex KiteDecodeQuantizedClusterVertex(
     return outV;
 }
 
+inline float3 KiteDecodeQuantizedClusterPosition(
+    ByteAddressBuffer payload,
+    uint baseOffset,
+    KiteQuantizedClusterHeader ch,
+    uint localVertexIndex)
+{
+    uint addr = baseOffset + ch.VertexByteOffset + localVertexIndex * KITE_CDGQ_QVERT_STRIDE;
+    uint2 w = payload.Load2(addr);
+
+    int3 delta = int3(
+        int(w.x & 0x3FFFu) - KITE_CDGQ_DELTA_BIAS,
+        int((w.x >> 14u) & 0x3FFFu) - KITE_CDGQ_DELTA_BIAS,
+        int(w.y & 0x3FFFu) - KITE_CDGQ_DELTA_BIAS);
+
+    float step = exp2(float(ch.QuantizeStepShift));
+    return float3(ch.Origin + delta) * step;
+}
+
 inline uint3 KiteLoadClusterLocalTriangleIndices(
     ByteAddressBuffer payload,
     uint baseOffset,

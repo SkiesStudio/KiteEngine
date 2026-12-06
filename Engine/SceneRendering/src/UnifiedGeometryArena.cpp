@@ -97,6 +97,7 @@ namespace Kite {
         m_StagingPeakBytes = 0ull;
         m_BudgetRejectionCount = 0u;
         m_FailedUploadCount = 0u;
+        m_MaxAdmittedBVHDepth = 0u;
         m_ArenaGeneration = 1ull;
         m_Initialized = true;
         m_LastDiagnostic.clear();
@@ -122,6 +123,7 @@ namespace Kite {
         m_OverlappingRetiredBytes = 0ull;
         m_StagingPeakBytes = 0ull;
         m_DeviceEpoch = 0ull;
+        m_MaxAdmittedBVHDepth = 0u;
         m_Initialized = false;
     }
 

@@ -369,6 +369,16 @@ namespace Kite {
         inOutHandle.HasMeshlets = hasMeshletsInput;
         inOutHandle.HasHierarchy = hasHierarchyInput;
 
+        if (hasHierarchyInput && hierarchyData && hierBytes >= 24ull) {
+            uint32_t cbvhMagic = 0u;
+            uint32_t maxBVHDepth = 0u;
+            std::memcpy(&cbvhMagic, static_cast<const uint8_t*>(hierarchyData) + 0u, sizeof(uint32_t));
+            std::memcpy(&maxBVHDepth, static_cast<const uint8_t*>(hierarchyData) + 20u, sizeof(uint32_t));
+            if (cbvhMagic == 0x48564243u) {
+                m_MaxAdmittedBVHDepth = std::max(m_MaxAdmittedBVHDepth, maxBVHDepth);
+            }
+        }
+
         outStagingBytes = (stDesc ? stDesc->GetSize() : 0ull) +
                           (stIdx ? stIdx->GetSize() : 0ull) +
                           (stHier ? stHier->GetSize() : 0ull);

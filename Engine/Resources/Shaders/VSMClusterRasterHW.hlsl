@@ -97,7 +97,7 @@ SamplerState                                g_BindlessSamplers[]     : register(
 struct HWVertexOut {
     float4               PositionCS            : SV_Position;
     float2               TexCoord              : TEXCOORD0;
-    nointerpolation uint4 TileBoundsPx          : TEXCOORD1;
+    nointerpolation uint  TileOriginPacked      : TEXCOORD1;
     nointerpolation uint  MaterialIndexAndFlags : TEXCOORD2;
 };
 
@@ -236,30 +236,37 @@ void MSMain(uint3 gid : SV_GroupID,
     uint binIdx = gid.x;
     bool validBin = (binIdx < u_HWRast.MaxHWBins);
 
-    gs_HashKey[gtid] = 0xFFFFFFFFu;
-    gs_HashVal[gtid] = 0u;
-    if (gtid == 0u) {
-        gs_UniqueVertCount = 0u;
-        gs_OutTriCount = 0u;
-        gs_Overflow = validBin ? 0u : 1u;
-    }
-    GroupMemoryBarrierWithGroupSync();
-
     VSMTileBinRecord bin = g_VSMHWQueue[validBin ? binIdx : 0u];
     GPUSelectedCluster sc = g_VSMSelectedClusters[bin.ClusterIndex];
     VSMViewDesc view = g_VSMViews[bin.VSMViewIndex];
     GPUInstanceData inst = g_Instances[sc.InstanceIndex];
 
-    uint pageSize = max(u_HWRast.PageSizeTexels, 1u);
     uint tilesPerAxis = max(u_HWRast.TilesPerAxis, 1u);
     uint pageX = bin.VirtualPageCoordPacked & 0xFFFFu;
     uint pageY = (bin.VirtualPageCoordPacked >> 16u) & 0xFFFFu;
     uint tileX = bin.PhysicalTileCoordPacked & 0xFFFFu;
     uint tileY = (bin.PhysicalTileCoordPacked >> 16u) & 0xFFFFu;
-    uint4 tileBoundsPx = uint4(tileX * pageSize, tileY * pageSize, (tileX + 1u) * pageSize, (tileY + 1u) * pageSize);
+    uint tileOriginPacked = (tileX & 0xFFFFu) | ((tileY & 0xFFFFu) << 16u);
     float dimF = float(max(view.TableLayoutAndFlags.y, 1u));
     bool hasGraphWPO = false;
     uint matAndFlags = validBin ? VSMResolveMaterialIndexAndFlags(inst, sc, hasGraphWPO) : 0u;
+    bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
+    bool isQuantized = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
+    bool needsFullDecode = ((matAndFlags & 0x80000000u) != 0u) || ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) != 0u);
+
+    if (gtid == 0u) {
+        gs_OutTriCount = 0u;
+        gs_Overflow = validBin ? 0u : 1u;
+    }
+    if (!isQuantized) {
+        gs_HashKey[gtid] = 0xFFFFFFFFu;
+        gs_HashVal[gtid] = 0u;
+        if (gtid == 0u) {
+            gs_UniqueVertCount = 0u;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     if (validBin) {
         uint matIdx = matAndFlags & 0x00FFFFFFu;
 #ifdef KITE_VSM_GRAPH_WPO
@@ -286,8 +293,6 @@ void MSMain(uint3 gid : SV_GroupID,
 
     uint triCount = 0u;
     uint vertCount = 0u;
-    bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
-    bool isQuantized = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
 
     if (isQuantized) {
         if (validBin) {
@@ -305,13 +310,26 @@ void MSMain(uint3 gid : SV_GroupID,
                         g_GeometryArena, sc.FirstIndex, qCluster, gtid);
                 }
                 if (gtid < vertCount) {
-                    KiteDecodedClusterVertex qv = KiteDecodeQuantizedClusterVertex(
-                        g_GeometryArena, sc.FirstIndex, qCluster, gtid);
-                    float4 wp = KiteInstanceTransformPoint(inst, qv.Position);
-                    wp.xyz = VSMApplyOptionalWPO(inst, matAndFlags & 0x00FFFFFFu, qv.Position, qv.Normal, qv.UV0, float4(1.0, 1.0, 1.0, 1.0), wp.xyz, view.LightPositionOrDir.xyz);
+                    float3 localPos;
+                    float3 localNormal = float3(0.0, 1.0, 0.0);
+                    float2 uv = float2(0.0, 0.0);
+                    if (needsFullDecode) {
+                        KiteDecodedClusterVertex qv = KiteDecodeQuantizedClusterVertex(
+                            g_GeometryArena, sc.FirstIndex, qCluster, gtid);
+                        localPos = qv.Position;
+                        localNormal = qv.Normal;
+                        uv = qv.UV0;
+                    } else {
+                        localPos = KiteDecodeQuantizedClusterPosition(
+                            g_GeometryArena, sc.FirstIndex, qCluster, gtid);
+                    }
+                    float4 wp = KiteInstanceTransformPoint(inst, localPos);
+                    if (needsFullDecode) {
+                        wp.xyz = VSMApplyOptionalWPO(inst, matAndFlags & 0x00FFFFFFu, localPos, localNormal, uv, float4(1.0, 1.0, 1.0, 1.0), wp.xyz, view.LightPositionOrDir.xyz);
+                    }
                     float4 cp = mul(view.LightViewProjection, wp);
                     gs_ClipPos[gtid] = VSMRemapClipToPhysicalTile(cp, dimF, pageX, pageY, tileX, tileY, tilesPerAxis);
-                    gs_TexCoord[gtid] = qv.UV0;
+                    gs_TexCoord[gtid] = uv;
                 }
             }
         }
@@ -368,65 +386,73 @@ void MSMain(uint3 gid : SV_GroupID,
         GroupMemoryBarrierWithGroupSync();
     }
 
-    if (gs_Overflow == 0u && gtid < triCount) {
-        uint3 t = gs_TriLocalIndices[gtid];
-        float4 c0 = gs_ClipPos[t.x];
-        float4 c1 = gs_ClipPos[t.y];
-        float4 c2 = gs_ClipPos[t.z];
+        bool keep = false;
+        uint3 t = uint3(0u, 0u, 0u);
+        if (gs_Overflow == 0u && gtid < triCount) {
+            t = gs_TriLocalIndices[gtid];
+            float4 c0 = gs_ClipPos[t.x];
+            float4 c1 = gs_ClipPos[t.y];
+            float4 c2 = gs_ClipPos[t.z];
 
-        bool keep = true;
-        if (c0.w > 1e-5 && c1.w > 1e-5 && c2.w > 1e-5) {
-            float3 n0 = c0.xyz / c0.w;
-            float3 n1 = c1.xyz / c1.w;
-            float3 n2 = c2.xyz / c2.w;
+            keep = true;
+            if (c0.w > 1e-5 && c1.w > 1e-5 && c2.w > 1e-5) {
+                float3 n0 = c0.xyz / c0.w;
+                float3 n1 = c1.xyz / c1.w;
+                float3 n2 = c2.xyz / c2.w;
 
-            if ((n0.z < 0.0 && n1.z < 0.0 && n2.z < 0.0) ||
-                (n0.z > 1.0 && n1.z > 1.0 && n2.z > 1.0)) {
-                keep = false;
-            }
-
-            if (keep) {
-                float invTpa = 1.0 / float(tilesPerAxis);
-                float tileMinX = 2.0 * float(tileX) * invTpa - 1.0 - 1e-4;
-                float tileMaxX = 2.0 * float(tileX + 1u) * invTpa - 1.0 + 1e-4;
-                float tileMaxY = 1.0 - 2.0 * float(tileY) * invTpa + 1e-4;
-                float tileMinY = 1.0 - 2.0 * float(tileY + 1u) * invTpa - 1e-4;
-
-                float triMinX = min(n0.x, min(n1.x, n2.x));
-                float triMaxX = max(n0.x, max(n1.x, n2.x));
-                float triMinY = min(n0.y, min(n1.y, n2.y));
-                float triMaxY = max(n0.y, max(n1.y, n2.y));
-                if (triMaxX < tileMinX || triMinX > tileMaxX ||
-                    triMaxY < tileMinY || triMinY > tileMaxY) {
+                if ((n0.z < 0.0 && n1.z < 0.0 && n2.z < 0.0) ||
+                    (n0.z > 1.0 && n1.z > 1.0 && n2.z > 1.0)) {
                     keep = false;
                 }
-            }
 
-            if (keep) {
-                uint cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
-                if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_TWO_SIDED) != 0u) {
-                    cullMode = 2u;
+                if (keep) {
+                    float invTpa = 1.0 / float(tilesPerAxis);
+                    float tileMinX = 2.0 * float(tileX) * invTpa - 1.0 - 1e-4;
+                    float tileMaxX = 2.0 * float(tileX + 1u) * invTpa - 1.0 + 1e-4;
+                    float tileMaxY = 1.0 - 2.0 * float(tileY) * invTpa + 1e-4;
+                    float tileMinY = 1.0 - 2.0 * float(tileY + 1u) * invTpa - 1e-4;
+
+                    float triMinX = min(n0.x, min(n1.x, n2.x));
+                    float triMaxX = max(n0.x, max(n1.x, n2.x));
+                    float triMinY = min(n0.y, min(n1.y, n2.y));
+                    float triMaxY = max(n0.y, max(n1.y, n2.y));
+                    if (triMaxX < tileMinX || triMinX > tileMaxX ||
+                        triMaxY < tileMinY || triMinY > tileMaxY) {
+                        keep = false;
+                    }
                 }
-                float det3 = dot(cross(inst.WorldCol0.xyz, inst.WorldCol1.xyz), inst.WorldCol2.xyz);
-                bool reverseWinding = (det3 < 0.0);
-                float ndcArea = (n1.x - n0.x) * (n2.y - n0.y) - (n1.y - n0.y) * (n2.x - n0.x);
-                float frontSign = reverseWinding ? -ndcArea : ndcArea;
-                if (abs(ndcArea) <= 1e-9 ||
-                    (cullMode == 0u && frontSign <= 0.0) ||
-                    (cullMode == 1u && frontSign >= 0.0)) {
-                    keep = false;
+
+                if (keep) {
+                    uint cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
+                    if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_TWO_SIDED) != 0u) {
+                        cullMode = 2u;
+                    }
+                    float det3 = dot(cross(inst.WorldCol0.xyz, inst.WorldCol1.xyz), inst.WorldCol2.xyz);
+                    bool reverseWinding = (det3 < 0.0);
+                    float ndcArea = (n1.x - n0.x) * (n2.y - n0.y) - (n1.y - n0.y) * (n2.x - n0.x);
+                    float frontSign = reverseWinding ? -ndcArea : ndcArea;
+                    if (abs(ndcArea) <= 1e-9 ||
+                        (cullMode == 0u && frontSign <= 0.0) ||
+                        (cullMode == 1u && frontSign >= 0.0)) {
+                        keep = false;
+                    }
                 }
             }
         }
 
+        uint waveCount = WaveActiveCountBits(keep);
+        uint laneOffset = WavePrefixCountBits(keep);
+        uint waveBase = 0u;
+        if (WaveIsFirstLane() && waveCount > 0u) {
+            InterlockedAdd(gs_OutTriCount, waveCount, waveBase);
+        }
+        waveBase = WaveReadLaneFirst(waveBase);
         if (keep) {
-            uint outIdx = 0u;
-            InterlockedAdd(gs_OutTriCount, 1u, outIdx);
+            uint outIdx = waveBase + laneOffset;
             if (outIdx < VSM_HW_MAX_TRIS) {
                 gs_OutTris[outIdx] = t;
             }
         }
-    }
     GroupMemoryBarrierWithGroupSync();
 
     uint outTCount = (gs_Overflow == 0u) ? min(gs_OutTriCount, VSM_HW_MAX_TRIS) : 0u;
@@ -437,7 +463,7 @@ void MSMain(uint3 gid : SV_GroupID,
         HWVertexOut v;
         v.PositionCS = gs_ClipPos[gtid];
         v.TexCoord = gs_TexCoord[gtid];
-        v.TileBoundsPx = tileBoundsPx;
+        v.TileOriginPacked = tileOriginPacked;
         v.MaterialIndexAndFlags = matAndFlags;
         outVerts[gtid] = v;
     }
@@ -454,7 +480,7 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     HWVertexOut o;
     o.PositionCS = float4(2.0, 2.0, 2.0, 1.0);
     o.TexCoord = float2(0.0, 0.0);
-    o.TileBoundsPx = uint4(0u, 0u, 0u, 0u);
+    o.TileOriginPacked = 0u;
     o.MaterialIndexAndFlags = 0u;
 
     uint binIdx = iid;
@@ -466,6 +492,10 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     GPUSelectedCluster sc = g_VSMSelectedClusters[bin.ClusterIndex];
     VSMViewDesc view = g_VSMViews[bin.VSMViewIndex];
     GPUInstanceData inst = g_Instances[sc.InstanceIndex];
+
+    bool hasGraphWPO = false;
+    uint matAndFlags = VSMResolveMaterialIndexAndFlags(inst, sc, hasGraphWPO);
+    bool needsFullDecode = ((matAndFlags & 0x80000000u) != 0u) || ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) != 0u);
 
     uint triIdx = vid / 3u;
     uint corner = vid - triIdx * 3u;
@@ -493,11 +523,16 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
         }
         uint3 l = KiteLoadClusterLocalTriangleIndices(g_GeometryArena, sc.FirstIndex, qCluster, triIdx);
         uint localVertIdx = (corner == 0u) ? l.x : ((corner == 1u) ? l.y : l.z);
-        KiteDecodedClusterVertex qv = KiteDecodeQuantizedClusterVertex(
-            g_GeometryArena, sc.FirstIndex, qCluster, localVertIdx);
-        localPos = qv.Position;
-        localNormal = qv.Normal;
-        uv = qv.UV0;
+        if (needsFullDecode) {
+            KiteDecodedClusterVertex qv = KiteDecodeQuantizedClusterVertex(
+                g_GeometryArena, sc.FirstIndex, qCluster, localVertIdx);
+            localPos = qv.Position;
+            localNormal = qv.Normal;
+            uv = qv.UV0;
+        } else {
+            localPos = KiteDecodeQuantizedClusterPosition(
+                g_GeometryArena, sc.FirstIndex, qCluster, localVertIdx);
+        }
     } else {
         uint triCount = min(sc.IndexCount / 3u, VSM_HW_MAX_TRIS);
         if (triIdx >= triCount) {
@@ -515,7 +550,6 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
         vertColor = asfloat(isDeformed ? g_DeformedArena.Load4(posByte + 48u) : g_GeometryArena.Load4(posByte + 48u));
     }
 
-    uint pageSize = max(u_HWRast.PageSizeTexels, 1u);
     uint tilesPerAxis = max(u_HWRast.TilesPerAxis, 1u);
     uint pageX = bin.VirtualPageCoordPacked & 0xFFFFu;
     uint pageY = (bin.VirtualPageCoordPacked >> 16u) & 0xFFFFu;
@@ -523,8 +557,6 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint tileY = (bin.PhysicalTileCoordPacked >> 16u) & 0xFFFFu;
     float dimF = float(max(view.TableLayoutAndFlags.y, 1u));
 
-    bool hasGraphWPO = false;
-    uint matAndFlags = VSMResolveMaterialIndexAndFlags(inst, sc, hasGraphWPO);
     uint matIdx = matAndFlags & 0x00FFFFFFu;
 #ifdef KITE_VSM_GRAPH_WPO
     if (!hasGraphWPO || matIdx == 0u) {
@@ -539,12 +571,14 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     }
 #endif
     float4 wp = KiteInstanceTransformPoint(inst, localPos);
-    wp.xyz = VSMApplyOptionalWPO(inst, matIdx, localPos, localNormal, uv, vertColor, wp.xyz, view.LightPositionOrDir.xyz);
+    if (needsFullDecode) {
+        wp.xyz = VSMApplyOptionalWPO(inst, matIdx, localPos, localNormal, uv, vertColor, wp.xyz, view.LightPositionOrDir.xyz);
+    }
     float4 cp = mul(view.LightViewProjection, wp);
 
     o.PositionCS = VSMRemapClipToPhysicalTile(cp, dimF, pageX, pageY, tileX, tileY, tilesPerAxis);
     o.TexCoord = uv;
-    o.TileBoundsPx = uint4(tileX * pageSize, tileY * pageSize, (tileX + 1u) * pageSize, (tileY + 1u) * pageSize);
+    o.TileOriginPacked = (tileX & 0xFFFFu) | ((tileY & 0xFFFFu) << 16u);
     o.MaterialIndexAndFlags = matAndFlags;
     return o;
 }
@@ -553,8 +587,11 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 
 void PSMain(HWVertexOut input) {
     uint2 px = uint2(input.PositionCS.xy);
-    if (px.x < input.TileBoundsPx.x || px.x >= input.TileBoundsPx.z ||
-        px.y < input.TileBoundsPx.y || px.y >= input.TileBoundsPx.w ||
+    uint pageSize = max(u_HWRast.PageSizeTexels, 1u);
+    uint2 tileMinPx = uint2(input.TileOriginPacked & 0xFFFFu, (input.TileOriginPacked >> 16u) & 0xFFFFu) * pageSize;
+    uint2 tileMaxPx = tileMinPx + pageSize;
+    if (px.x < tileMinPx.x || px.x >= tileMaxPx.x ||
+        px.y < tileMinPx.y || px.y >= tileMaxPx.y ||
         px.x >= u_HWRast.PoolDim || px.y >= u_HWRast.PoolDim) {
         discard;
     }

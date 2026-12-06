@@ -2366,3 +2366,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteTextureStreamingAndMaterial2Tests PROPERTIES LABELS "m36;material;gpu" TIMEOUT 300)
+
+add_executable(KiteM36BVSMAndVulkanPerfTests
+    src/Test_M36BVSMAndVulkanPerf.cpp
+)
+target_link_libraries(KiteM36BVSMAndVulkanPerfTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM36BVSMAndVulkanPerfTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM36BVSMAndVulkanPerfTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM36BVSMAndVulkanPerfTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM36BVSMAndVulkanPerfTests
+    COMMAND KiteM36BVSMAndVulkanPerfTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM36BVSMAndVulkanPerfTests PROPERTIES LABELS "m36b;gpu" TIMEOUT 300)

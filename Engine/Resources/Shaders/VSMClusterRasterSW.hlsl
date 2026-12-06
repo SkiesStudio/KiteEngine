@@ -132,14 +132,6 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         return;
     }
 
-    gs_HashKey[gtid] = 0xFFFFFFFFu;
-    gs_HashVal[gtid] = 0u;
-    if (gtid == 0u) {
-        gs_UniqueVertCount = 0u;
-        gs_Overflow = 0u;
-    }
-    GroupMemoryBarrierWithGroupSync();
-
     VSMTileBinRecord bin = g_VSMSWQueue[binIdx];
     GPUSelectedCluster sc = g_VSMSelectedClusters[bin.ClusterIndex];
     VSMViewDesc view = g_VSMViews[bin.VSMViewIndex];
@@ -157,6 +149,18 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
     bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
     bool isQuantized = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
 
+    if (gtid == 0u) {
+        gs_Overflow = 0u;
+    }
+    if (!isQuantized) {
+        gs_HashKey[gtid] = 0xFFFFFFFFu;
+        gs_HashVal[gtid] = 0u;
+        if (gtid == 0u) {
+            gs_UniqueVertCount = 0u;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     if (isQuantized) {
         KiteQuantizedClusterPayloadHeader qPayload =
             KiteLoadQuantizedClusterPayloadHeader(g_GeometryArena, sc.FirstIndex);
@@ -172,9 +176,9 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
                     g_GeometryArena, sc.FirstIndex, qCluster, gtid);
             }
             if (gtid < qVertCount) {
-                KiteDecodedClusterVertex qv = KiteDecodeQuantizedClusterVertex(
+                float3 qPos = KiteDecodeQuantizedClusterPosition(
                     g_GeometryArena, sc.FirstIndex, qCluster, gtid);
-                float4 wp = KiteInstanceTransformPoint(inst, qv.Position);
+                float4 wp = KiteInstanceTransformPoint(inst, qPos);
                 gs_ClipPos[gtid] = mul(view.LightViewProjection, wp);
             }
         }

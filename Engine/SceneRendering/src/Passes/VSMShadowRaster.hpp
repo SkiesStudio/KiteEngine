@@ -104,6 +104,10 @@ namespace Kite::Passes {
             nri::DescriptorSet* HWMeshSpace2Set = nullptr;
             nri::DescriptorSet* HWMeshSpace8Set = nullptr;
             nri::DescriptorSet* HWMeshSpace9Set = nullptr;
+            nri::DescriptorSet* HWFallbackOpaqueSpace2Set = nullptr;
+            nri::DescriptorSet* HWFallbackOpaqueSpace8Set = nullptr;
+            nri::DescriptorSet* HWMeshOpaqueSpace2Set = nullptr;
+            nri::DescriptorSet* HWMeshOpaqueSpace8Set = nullptr;
             RHI::RHIBuffer InstanceMaterialIndexBuffer;
             uint32_t InstanceMaterialCapacity = 0u;
             RHI::RHIBuffer WindCB;
@@ -111,9 +115,9 @@ namespace Kite::Passes {
             std::array<nri::Descriptor*, 3> LastSWS2SRVs{};
             std::array<nri::Descriptor*, 3> LastSWS8SRVs{};
             nri::Descriptor* LastFinUAV = nullptr;
-            std::array<nri::Descriptor*, 2> LastHWS2PoolUAV{};
-            std::array<std::array<nri::Descriptor*, 3>, 2> LastHWS2SRVs{};
-            std::array<std::array<nri::Descriptor*, 4>, 2> LastHWS8SRVs{};
+            std::array<nri::Descriptor*, 4> LastHWS2PoolUAV{};
+            std::array<std::array<nri::Descriptor*, 3>, 4> LastHWS2SRVs{};
+            std::array<std::array<nri::Descriptor*, 4>, 4> LastHWS8SRVs{};
             std::array<uint64_t, 2> HWSpace9InitGen{};
             std::array<uint64_t, 2> HWSpace9ResGen{};
             RHI::RHICompletionToken Completion{};
@@ -171,16 +175,24 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_RasterHWFallbackPS;
         RHI::RHIShaderBytecode m_RasterHWMeshMS;
         RHI::RHIShaderBytecode m_RasterHWMeshPS;
+        RHI::RHIShaderBytecode m_RasterHWFallbackOpaqueVS;
+        RHI::RHIShaderBytecode m_RasterHWFallbackOpaquePS;
+        RHI::RHIShaderBytecode m_RasterHWMeshOpaqueMS;
+        RHI::RHIShaderBytecode m_RasterHWMeshOpaquePS;
 
         RHI::RHIPipelineLayout m_SWLayout;
         RHI::RHIPipelineLayout m_FinalizePTLayout;
         RHI::RHIPipelineLayout m_HWFallbackLayout;
         RHI::RHIPipelineLayout m_HWMeshLayout;
+        RHI::RHIPipelineLayout m_HWFallbackOpaqueLayout;
+        RHI::RHIPipelineLayout m_HWMeshOpaqueLayout;
 
         nri::Pipeline* m_RasterSWPSO = nullptr;
         nri::Pipeline* m_FinalizePTPSO = nullptr;
         nri::Pipeline* m_RasterHWFallbackPSO = nullptr;
         nri::Pipeline* m_RasterHWMeshPSO = nullptr;
+        nri::Pipeline* m_RasterHWFallbackOpaquePSO = nullptr;
+        nri::Pipeline* m_RasterHWMeshOpaquePSO = nullptr;
 
         RHI::RHIBuffer m_FallbackSpace8Buffer;
         std::array<RasterSlot, VirtualShadowMapManager::FrameSlotCount> m_Slots{};
