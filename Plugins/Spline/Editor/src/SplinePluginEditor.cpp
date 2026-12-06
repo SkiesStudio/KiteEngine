@@ -503,7 +503,8 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         if (!EditorSvc->RegisterInspector(EditorSvc->User, EditorOwner, "kite.spline/Spline", DrawSplineInspector, nullptr) ||
             !EditorSvc->RegisterInspector(EditorSvc->User, EditorOwner, "kite.spline/SplineFollower", DrawFollowerInspector, nullptr) ||
             !EditorSvc->RegisterInspector(EditorSvc->User, EditorOwner, "kite.spline/Junction", DrawJunctionInspector, nullptr) ||
-            !EditorSvc->RegisterInspector(EditorSvc->User, EditorOwner, "kite.spline/WaterRibbon", DrawWaterRibbonInspector, nullptr)) {
+            !EditorSvc->RegisterInspector(EditorSvc->User, EditorOwner, "kite.spline/WaterRibbon", DrawWaterRibbonInspector, nullptr) ||
+            !EditorSvc->RegisterInspector(EditorSvc->User, EditorOwner, "kite.spline/SplineScatter", DrawScatterInspector, nullptr)) {
             return false;
         }
 
@@ -570,6 +571,7 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             regTmpl(kFollowerTemplateId, "Spline Follower", "kite.spline/SplineFollower", nullptr, 31);
             regTmpl(kJunctionTemplateId, "Road Junction", "kite.spline/Junction", nullptr, 32);
             regTmpl(kWaterTemplateId, "Water Ribbon", "kite.spline/WaterRibbon", nullptr, 33);
+            regTmpl(kScatterTemplateId, "Spline Scatter", "kite.spline/SplineScatter", nullptr, 34);
         }
         return true;
     } catch (...) {
@@ -583,6 +585,7 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         PanelSvc->UnregisterEntityTemplate(PanelSvc->User, EditorOwner, kFollowerTemplateId);
         PanelSvc->UnregisterEntityTemplate(PanelSvc->User, EditorOwner, kJunctionTemplateId);
         PanelSvc->UnregisterEntityTemplate(PanelSvc->User, EditorOwner, kWaterTemplateId);
+        PanelSvc->UnregisterEntityTemplate(PanelSvc->User, EditorOwner, kScatterTemplateId);
     }
     if (PanelSvc && PanelSvc->UnregisterPanel && EditorOwner != 0u) {
         PanelSvc->UnregisterPanel(PanelSvc->User, EditorOwner, kSplinePanelId);

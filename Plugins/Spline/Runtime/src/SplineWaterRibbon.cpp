@@ -147,6 +147,11 @@ bool SplineWaterRibbonBuilder::Build(const NativeWaterRibbon& ribbon,
         static_cast<std::uint32_t>(std::ceil(totalLen / segStep)) + 1u, 2u, 2048u);
     constexpr std::uint32_t cols = 5u; // Across ribbon: left bank, left mid, center, right mid, right bank
 
+    const float rawVTile = std::max(1.0f, (ribbon.Width > 0.05f) ? ribbon.Width : sourceSpline.Width);
+    const float vTileLen = sourceSpline.ClosedLoop
+        ? (totalLen / std::max(1.0f, std::round(totalLen / rawVTile)))
+        : rawVTile;
+
     outMesh.Vertices.reserve(static_cast<std::size_t>(rows) * cols);
     outMesh.WorldSegments.reserve(rows);
 
@@ -160,7 +165,8 @@ bool SplineWaterRibbonBuilder::Build(const NativeWaterRibbon& ribbon,
         const float dist = (r + 1u == rows)
             ? totalLen
             : (static_cast<float>(r) / static_cast<float>(rows - 1u)) * totalLen;
-        const SplineFrameSample s = worldTable.SampleAtDistance(dist);
+        const float sampleDist = (sourceSpline.ClosedLoop && r + 1u == rows) ? 0.0f : dist;
+        const SplineFrameSample s = worldTable.SampleAtDistance(sampleDist);
         const float w = (ribbon.Width > 0.05f) ? ribbon.Width : std::max(1.0f, s.Width);
         const float hw = w * 0.5f;
 
@@ -210,6 +216,11 @@ bool SplineWaterRibbonBuilder::Build(const NativeWaterRibbon& ribbon,
                 }
             }
 
+            const float edgeDist = (0.5f - std::abs(u - 0.5f)) * w;
+            const float shoreAlpha = (ribbon.ShorelineBlendWidth > 1e-4f)
+                ? std::clamp(edgeDist / ribbon.ShorelineBlendWidth, 0.0f, 1.0f)
+                : 1.0f;
+
             float localPt[3]{};
             WorldToLocalPoint(ribbonEntityWorldXf, worldPt, localPt);
             Kite::SDK::ProceduralVertexPOD pv{};
@@ -217,11 +228,11 @@ bool SplineWaterRibbonBuilder::Build(const NativeWaterRibbon& ribbon,
             pv.Normal[0] = 0.0f; pv.Normal[1] = 1.0f; pv.Normal[2] = 0.0f;
             pv.Tangent[0] = tX; pv.Tangent[1] = 0.0f; pv.Tangent[2] = tZ; pv.Tangent[3] = 1.0f;
             pv.TexCoord[0] = u;
-            pv.TexCoord[1] = dist / std::max(1.0f, w);
+            pv.TexCoord[1] = dist / vTileLen;
             pv.Color[0] = normDepth;
             pv.Color[1] = 0.5f + 0.5f * tX;
             pv.Color[2] = 0.5f + 0.5f * tZ;
-            pv.Color[3] = 1.0f;
+            pv.Color[3] = shoreAlpha;
             outMesh.Vertices.push_back(pv);
 
             for (int a = 0; a < 3; ++a) {
@@ -332,8 +343,8 @@ bool SplineWaterRibbonBuilder::Build(const NativeWaterRibbon& ribbon,
             pushOutwardTri(v10, v01, v11, center);
         }
     }
-    // End caps
-    if (rows >= 2u) {
+    // End caps (omitted for closed loops so canals remain continuous without blocking walls)
+    if (rows >= 2u && !sourceSpline.ClosedLoop) {
         float startCenter[3]{};
         computeSliceBoxCenter(0u, 1u, startCenter);
         pushOutwardTri(0u, 1u, 2u, startCenter);

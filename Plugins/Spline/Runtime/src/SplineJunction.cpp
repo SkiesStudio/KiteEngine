@@ -338,16 +338,16 @@ bool SplineJunctionBuilder::Build(const NativeSplineJunction& junction,
             const float bankLeftY = -hw * rollSlope * 0.5f + arm.EndPosOffsetY * 0.5f;
             const float bankRightY = hw * rollSlope * 0.5f + arm.EndPosOffsetY * 0.5f;
 
-            // Left outer edge at approach
-            const float lx = dirX * apronReach - rightX * hw;
-            const float lz = dirZ * apronReach - rightZ * hw;
-            const float rx = dirX * apronReach + rightX * hw;
-            const float rz = dirZ * apronReach + rightZ * hw;
+            // Outer shoulder stops cleanly at hubRadius so arm connector flares do not overlap or Z-fight
+            const float lx = dirX * hubRadius - rightX * hw;
+            const float lz = dirZ * hubRadius - rightZ * hw;
+            const float rx = dirX * hubRadius + rightX * hw;
+            const float rz = dirZ * hubRadius + rightZ * hw;
 
             const std::uint32_t idxL = static_cast<std::uint32_t>(outMesh.Vertices.size());
-            outMesh.Vertices.push_back(MakeVertex(lx, 0.02f + bankLeftY, lz, 0, 1, 0, dirX, 0, dirZ, 0.0f, 1.0f));
+            outMesh.Vertices.push_back(MakeVertex(lx, 0.02f, lz, 0, 1, 0, dirX, 0, dirZ, 0.0f, 0.5f));
             const std::uint32_t idxR = static_cast<std::uint32_t>(outMesh.Vertices.size());
-            outMesh.Vertices.push_back(MakeVertex(rx, 0.02f + bankRightY, rz, 0, 1, 0, dirX, 0, dirZ, 1.0f, 1.0f));
+            outMesh.Vertices.push_back(MakeVertex(rx, 0.02f, rz, 0, 1, 0, dirX, 0, dirZ, 1.0f, 0.5f));
 
             perimeterIndices.push_back(idxL);
             perimeterIndices.push_back(idxR);
@@ -393,7 +393,7 @@ bool SplineJunctionBuilder::Build(const NativeSplineJunction& junction,
         }
     }
 
-    // Add arm connector flares + crosswalk decks so both Roundabout and T/X/Y arms connect smoothly
+    // Add arm connector flares + crosswalk decks strictly outside hubRadius with zero radial overlap
     for (const auto& arm : sortedArms) {
         const float dx = arm.OutDirXZ[0], dz = arm.OutDirXZ[1];
         const float rx = -dz, rz = dx;
@@ -402,14 +402,14 @@ bool SplineJunctionBuilder::Build(const NativeSplineJunction& junction,
         const float bL = -hw * rollSlope + arm.EndPosOffsetY;
         const float bR = hw * rollSlope + arm.EndPosOffsetY;
 
-        const float rInner = (junction.Topology == JunctionTopology::Roundabout) ? (hubRadius * 0.92f) : (hubRadius * 0.9f);
+        const float rInner = hubRadius;
         const float rOuter = apronReach + (arm.Crosswalk ? 1.5f : 0.0f);
 
         const std::uint32_t v0 = static_cast<std::uint32_t>(outMesh.Vertices.size());
-        outMesh.Vertices.push_back(MakeVertex(dx * rInner - rx * hw, 0.025f, dz * rInner - rz * hw, 0, 1, 0, dx, 0, dz, 0.0f, 0.0f));
-        outMesh.Vertices.push_back(MakeVertex(dx * rInner + rx * hw, 0.025f, dz * rInner + rz * hw, 0, 1, 0, dx, 0, dz, 1.0f, 0.0f));
-        outMesh.Vertices.push_back(MakeVertex(dx * rOuter - rx * hw, 0.025f + bL, dz * rOuter - rz * hw, 0, 1, 0, dx, 0, dz, 0.0f, arm.Crosswalk ? 1.0f : 0.5f));
-        outMesh.Vertices.push_back(MakeVertex(dx * rOuter + rx * hw, 0.025f + bR, dz * rOuter + rz * hw, 0, 1, 0, dx, 0, dz, 1.0f, arm.Crosswalk ? 1.0f : 0.5f));
+        outMesh.Vertices.push_back(MakeVertex(dx * rInner - rx * hw, 0.02f, dz * rInner - rz * hw, 0, 1, 0, dx, 0, dz, 0.0f, 0.0f));
+        outMesh.Vertices.push_back(MakeVertex(dx * rInner + rx * hw, 0.02f, dz * rInner + rz * hw, 0, 1, 0, dx, 0, dz, 1.0f, 0.0f));
+        outMesh.Vertices.push_back(MakeVertex(dx * rOuter - rx * hw, 0.02f + bL, dz * rOuter - rz * hw, 0, 1, 0, dx, 0, dz, 0.0f, arm.Crosswalk ? 1.0f : 0.5f));
+        outMesh.Vertices.push_back(MakeVertex(dx * rOuter + rx * hw, 0.02f + bR, dz * rOuter + rz * hw, 0, 1, 0, dx, 0, dz, 1.0f, arm.Crosswalk ? 1.0f : 0.5f));
         PushTriangleCCWUp(outMesh.Vertices, outMesh.Indices, v0, v0 + 2u, v0 + 1u);
         PushTriangleCCWUp(outMesh.Vertices, outMesh.Indices, v0 + 1u, v0 + 2u, v0 + 3u);
     }

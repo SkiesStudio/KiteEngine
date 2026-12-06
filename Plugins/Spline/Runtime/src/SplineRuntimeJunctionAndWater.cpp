@@ -8,6 +8,23 @@
 namespace KiteSpline::Runtime {
 namespace {
 
+std::vector<std::uint64_t> g_WaterBoostedEntities;
+
+void RotateVectorByQuat(const float q[4], const float v[3], float out[3]) noexcept {
+    const float qw = q[0], qx = q[1], qy = q[2], qz = q[3];
+    const float cx = 2.0f * (qy * v[2] - qz * v[1]);
+    const float cy = 2.0f * (qz * v[0] - qx * v[2]);
+    const float cz = 2.0f * (qx * v[1] - qy * v[0]);
+    out[0] = v[0] + qw * cx + qy * cz - qz * cy;
+    out[1] = v[1] + qw * cy + qz * cx - qx * cz;
+    out[2] = v[2] + qw * cz + qx * cy - qy * cx;
+}
+
+void RotateVectorInverseByQuat(const float q[4], const float v[3], float out[3]) noexcept {
+    const float conj[4]{q[0], -q[1], -q[2], -q[3]};
+    RotateVectorByQuat(conj, v, out);
+}
+
 void* JunctionCreate(void*, Kite::SDK::EntityRef entity, const char* bytes, std::uint32_t count) {
     try {
         auto value = std::make_unique<JunctionData>();
@@ -192,7 +209,7 @@ void WaterRibbonUpdate(void*, void* value, Kite::SDK::EntityRef entity, Kite::SD
 
     if (phase == Kite::SDK::Phase::FixedControls && data.EnableSensor && PhysicsService &&
         PhysicsService->OverlapSphere && PhysicsService->AddForce && !data.CachedSegments.empty()) {
-        std::vector<std::uint64_t> boostedEntities;
+        g_WaterBoostedEntities.clear();
         Kite::SDK::EntityRef hits[32]{};
         for (std::size_t si = 0u; si < data.CachedSegments.size(); si += 2u) {
             const auto& seg = data.CachedSegments[si];
@@ -211,23 +228,42 @@ void WaterRibbonUpdate(void*, void* value, Kite::SDK::EntityRef entity, Kite::SD
             for (std::uint32_t h = 0u; h < n; ++h) {
                 const Kite::SDK::EntityRef& target = hits[h];
                 if (target.Entity == 0u || target.Entity == entity.Entity) continue;
-                if (std::find(boostedEntities.begin(), boostedEntities.end(), target.Entity) != boostedEntities.end()) {
+                if (std::find(g_WaterBoostedEntities.begin(), g_WaterBoostedEntities.end(), target.Entity) !=
+                    g_WaterBoostedEntities.end()) {
                     continue;
                 }
                 Kite::SDK::Transform bXf{};
                 if (!Services->GetTransform(Services->User, Owner, target, &bXf)) continue;
-                if (bXf.Position[1] > seg.WorldCenter[1] + 0.5f ||
-                    bXf.Position[1] < seg.WorldCenter[1] - seg.Depth - 1.0f) {
+                const float estHeight = std::clamp(std::abs(bXf.Scale[1]), 0.25f, 8.0f);
+                const float halfH = estHeight * 0.5f;
+                if (bXf.Position[1] - halfH > seg.WorldCenter[1] + 0.35f ||
+                    bXf.Position[1] + halfH < seg.WorldCenter[1] - seg.Depth - 1.0f) {
                     continue;
                 }
-                boostedEntities.push_back(target.Entity);
+                g_WaterBoostedEntities.push_back(target.Entity);
+                const float approxVol = std::clamp(
+                    std::abs(bXf.Scale[0] * bXf.Scale[1] * bXf.Scale[2]), 0.25f, 64.0f);
                 const float submerged = std::clamp(
-                    (seg.WorldCenter[1] + 0.35f - bXf.Position[1]) / std::max(0.5f, seg.Depth),
-                    0.15f, 1.0f);
-                const float buoyForceY = std::max(15.0f, data.BuoyancyDensity * 0.025f * submerged);
-                const float flowPush = data.FlowSpeed * data.DragCoefficient * submerged * 2.5f;
+                    (seg.WorldCenter[1] + halfH * 0.35f - (bXf.Position[1] - halfH)) / std::max(0.25f, estHeight),
+                    0.05f, 1.0f);
+
+                // Volume-aware Archimedes upward lift: F_b = rho * g * V_displaced (scaled for Kite kg-units)
+                const float buoyForceY = std::max(15.0f, data.BuoyancyDensity * 9.81f * approxVol * submerged * 0.0025f);
+
+                float bodyVel[3]{0.0f, 0.0f, 0.0f};
+                if (PhysicsService->GetLinearVelocity) {
+                    (void)PhysicsService->GetLinearVelocity(PhysicsService->User, Owner, target, bodyVel);
+                } else if (Services->GetLinearVelocity) {
+                    (void)Services->GetLinearVelocity(Services->User, Owner, target, bodyVel);
+                }
+                const float relVelX = bodyVel[0] - seg.TangentXZ[0] * data.FlowSpeed;
+                const float relVelY = bodyVel[1];
+                const float relVelZ = bodyVel[2] - seg.TangentXZ[1] * data.FlowSpeed;
+                const float dragScale = data.DragCoefficient * submerged * std::cbrt(approxVol) * 3.0f;
                 const float force3[3]{
-                    seg.TangentXZ[0] * flowPush, buoyForceY, seg.TangentXZ[1] * flowPush
+                    -relVelX * dragScale,
+                    buoyForceY - relVelY * dragScale * 0.65f,
+                    -relVelZ * dragScale
                 };
                 (void)PhysicsService->AddForce(PhysicsService->User, Owner, target, force3);
             }
@@ -285,16 +321,30 @@ std::vector<KiteSpline::ResolvedJunctionArm> ResolveJunctionArmsWorldToLocal(con
         if (st) {
             const float len = st->TotalLength();
             const KiteSpline::SplineFrameSample sample = st->SampleAtDistance(arm.AttachEnd == 0u ? 0.0f : len);
-            float dx = sample.Position[0] - jXf.Position[0];
-            float dz = sample.Position[2] - jXf.Position[2];
+            const float worldDelta[3]{
+                sample.Position[0] - jXf.Position[0],
+                sample.Position[1] - jXf.Position[1],
+                sample.Position[2] - jXf.Position[2]
+            };
+            float localDelta[3]{};
+            RotateVectorInverseByQuat(jXf.Rotation, worldDelta, localDelta);
+            if (std::abs(jXf.Scale[0]) > 1e-4f) localDelta[0] /= jXf.Scale[0];
+            if (std::abs(jXf.Scale[1]) > 1e-4f) localDelta[1] /= jXf.Scale[1];
+            if (std::abs(jXf.Scale[2]) > 1e-4f) localDelta[2] /= jXf.Scale[2];
+
+            float dx = localDelta[0];
+            float dz = localDelta[2];
             const float dist = std::hypot(dx, dz);
             if (dist > 0.25f) {
                 dx /= dist;
                 dz /= dist;
             } else {
                 const float sign = (arm.AttachEnd == 0u) ? 1.0f : -1.0f;
-                dx = sample.Tangent[0] * sign;
-                dz = sample.Tangent[2] * sign;
+                const float worldDir[3]{sample.Tangent[0] * sign, sample.Tangent[1] * sign, sample.Tangent[2] * sign};
+                float localDir[3]{};
+                RotateVectorInverseByQuat(jXf.Rotation, worldDir, localDir);
+                dx = localDir[0];
+                dz = localDir[2];
             }
             const float dLen = std::hypot(dx, dz);
             if (dLen > 1e-4f) {
@@ -305,7 +355,7 @@ std::vector<KiteSpline::ResolvedJunctionArm> ResolveJunctionArmsWorldToLocal(con
                 ra.OutDirXZ[0] = std::cos(rad);
                 ra.OutDirXZ[1] = std::sin(rad);
             }
-            ra.EndPosOffsetY = sample.Position[1] - jXf.Position[1];
+            ra.EndPosOffsetY = localDelta[1];
             if (sample.Width > 0.25f) ra.Width = sample.Width;
         } else {
             const float rad = arm.FallbackAngleDeg * (3.14159265359f / 180.0f);
@@ -374,6 +424,12 @@ void RebuildJunctionPresentation(JunctionData& junction, bool buildPhysicsIfRead
             ProcGeoService->SetProxyTransformAndBounds(
                 ProcGeoService->User, Owner, junction.SceneId, junction.RenderProxyId,
                 pos, rot, scl, built.LocalBoundsMin, built.LocalBoundsMax, true);
+            if (ProcGeoService->SetProxyMaterialAndOverrides) {
+                ProcGeoService->SetProxyMaterialAndOverrides(
+                    ProcGeoService->User, Owner, junction.SceneId, junction.RenderProxyId,
+                    junction.MaterialPath.empty() ? nullptr : junction.MaterialPath.c_str(),
+                    nullptr, 0u, nullptr, 0u);
+            }
             ProcGeoService->SetProxyVisibility(
                 ProcGeoService->User, Owner, junction.SceneId, junction.RenderProxyId, true, true);
         }
@@ -427,6 +483,75 @@ void NotifyJunctionModifiedImpl(JunctionData& junction) {
             BusService->User, Owner, junction.SceneId,
             Kite::SDK::Contracts::kSplineModifiedEventTopic, &ev, sizeof(ev));
     }
+}
+
+bool SnapConnectedArmsToJunctionImpl(JunctionData& junction) {
+    if (!junction.Valid() || junction.SceneId == 0u || junction.EntityId == 0u) return false;
+    RebuildJunctionPresentation(junction, junction.Running);
+
+    Kite::SDK::Transform jXf{{0,0,0},{1,0,0,0},{1,1,1}};
+    if (Services && Services->GetTransform) {
+        (void)Services->GetTransform(Services->User, Owner, {junction.SceneId, junction.EntityId}, &jXf);
+    }
+
+    const auto sortedArms = ResolveJunctionArmsWorldToLocal(junction);
+    const float reach = std::max(junction.CachedOuterRadius, junction.DefaultWidth * 0.65f + junction.FilletRadius);
+    bool snappedAny = false;
+
+    for (const auto& arm : junction.Arms) {
+        if (arm.SplineEntityUUID == 0u) continue;
+        const auto sIt = SceneSplines.find({junction.SceneId, arm.SplineEntityUUID});
+        if (sIt == SceneSplines.end() || !sIt->second || sIt->second->ControlPoints.size() < 2u) continue;
+        Data& sp = *sIt->second;
+
+        float dirXZ[2]{1.0f, 0.0f};
+        bool foundDir = false;
+        for (const auto& rArm : sortedArms) {
+            if (rArm.SplineEntityUUID == arm.SplineEntityUUID) {
+                dirXZ[0] = rArm.OutDirXZ[0];
+                dirXZ[1] = rArm.OutDirXZ[1];
+                foundDir = true;
+                break;
+            }
+        }
+        if (!foundDir) continue;
+
+        const float localApron[3]{
+            dirXZ[0] * reach * jXf.Scale[0],
+            0.0f,
+            dirXZ[1] * reach * jXf.Scale[2]
+        };
+        float rotWorld[3]{};
+        RotateVectorByQuat(jXf.Rotation, localApron, rotWorld);
+        const float worldSnap[3]{
+            jXf.Position[0] + rotWorld[0],
+            jXf.Position[1] + rotWorld[1],
+            jXf.Position[2] + rotWorld[2]
+        };
+
+        Kite::SDK::Transform spXf{{0,0,0},{1,0,0,0},{1,1,1}};
+        if (Services && Services->GetTransform) {
+            (void)Services->GetTransform(Services->User, Owner, {junction.SceneId, arm.SplineEntityUUID}, &spXf);
+        }
+        const float rel[3]{
+            worldSnap[0] - spXf.Position[0],
+            worldSnap[1] - spXf.Position[1],
+            worldSnap[2] - spXf.Position[2]
+        };
+        float unrot[3]{};
+        RotateVectorInverseByQuat(spXf.Rotation, rel, unrot);
+        if (std::abs(spXf.Scale[0]) > 1e-4f) unrot[0] /= spXf.Scale[0];
+        if (std::abs(spXf.Scale[1]) > 1e-4f) unrot[1] /= spXf.Scale[1];
+        if (std::abs(spXf.Scale[2]) > 1e-4f) unrot[2] /= spXf.Scale[2];
+
+        const std::size_t idx = (arm.AttachEnd == 0u) ? 0u : (sp.ControlPoints.size() - 1u);
+        std::memcpy(sp.ControlPoints[idx].Position.data(), unrot, sizeof(unrot));
+        KiteSpline::AutoComputeKnotTangents(sp);
+        sp.GeometryDirty = true;
+        NotifySplineModifiedImpl(sp);
+        snappedAny = true;
+    }
+    return snappedAny;
 }
 
 void DestroyWaterRibbonRuntimeHandles(WaterRibbonData& ribbon) {
@@ -498,6 +623,12 @@ void RebuildWaterRibbonPresentation(WaterRibbonData& ribbon) {
             ProcGeoService->SetProxyTransformAndBounds(
                 ProcGeoService->User, Owner, ribbon.SceneId, ribbon.RenderProxyId,
                 pos, rot, scl, built.LocalBoundsMin, built.LocalBoundsMax, true);
+            if (ProcGeoService->SetProxyMaterialAndOverrides) {
+                ProcGeoService->SetProxyMaterialAndOverrides(
+                    ProcGeoService->User, Owner, ribbon.SceneId, ribbon.RenderProxyId,
+                    ribbon.MaterialPath.empty() ? nullptr : ribbon.MaterialPath.c_str(),
+                    nullptr, 0u, nullptr, 0u);
+            }
             ProcGeoService->SetProxyVisibility(
                 ProcGeoService->User, Owner, ribbon.SceneId, ribbon.RenderProxyId, true, false);
         }

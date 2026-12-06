@@ -141,6 +141,60 @@ void PublishSplineBoundsAndRelinkDependents(Data& spline) {
             RebuildWaterRibbonPresentation(*wPtr);
         }
     }
+    RelinkScattersForSpline(spline.SceneId, spline.EntityId);
+}
+
+void SyncProxySlotCount(std::uint64_t sceneId, std::vector<std::uint64_t>& ids, std::size_t targetCount) {
+    if (!ProcGeoService) return;
+    while (ids.size() > targetCount) {
+        const std::uint64_t staleId = ids.back();
+        ids.pop_back();
+        if (staleId != 0u && ProcGeoService->DestroyMeshProxy && sceneId != 0u) {
+            ProcGeoService->DestroyMeshProxy(ProcGeoService->User, Owner, sceneId, staleId);
+        }
+    }
+    if (ids.size() < targetCount) {
+        ids.resize(targetCount, 0u);
+    }
+}
+
+void UploadProxyChain(std::uint64_t sceneId,
+                      std::uint64_t entityId,
+                      std::uint64_t& inOutProxyId,
+                      const Kite::SDK::ProceduralMeshLODDescPOD* lods,
+                      std::uint32_t lodCount,
+                      const float boundsMin[3],
+                      const float boundsMax[3],
+                      const char* materialPath) {
+    if (!ProcGeoService || lodCount == 0u || !lods) return;
+    if (inOutProxyId == 0u && ProcGeoService->CreateMeshProxy) {
+        Kite::SDK::ProceduralMeshProxyDescPOD desc{};
+        desc.StructSize = sizeof(desc);
+        desc.Version = Kite::SDK::Version;
+        desc.AttachedEntity = {sceneId, entityId};
+        desc.RotationWxyz[0] = 1.0f;
+        desc.Scale[0] = desc.Scale[1] = desc.Scale[2] = 1.0f;
+        std::memcpy(desc.LocalBoundsMin, boundsMin, sizeof(desc.LocalBoundsMin));
+        std::memcpy(desc.LocalBoundsMax, boundsMax, sizeof(desc.LocalBoundsMax));
+        desc.UseEntityTransform = 1u;
+        desc.Visible = 1u;
+        desc.CastsShadows = 1u;
+        desc.MaterialPath = materialPath;
+        ProcGeoService->CreateMeshProxy(ProcGeoService->User, Owner, sceneId, &desc, &inOutProxyId);
+    }
+    if (inOutProxyId != 0u) {
+        if (lodCount == 1u && ProcGeoService->UpdateMeshProxy) {
+            ProcGeoService->UpdateMeshProxy(ProcGeoService->User, Owner, sceneId, inOutProxyId, lods);
+        } else if (ProcGeoService->SetProxyLODChain) {
+            ProcGeoService->SetProxyLODChain(ProcGeoService->User, Owner, sceneId, inOutProxyId, lods, lodCount);
+        }
+        const float pos[3]{0.0f, 0.0f, 0.0f}, rot[4]{1.0f, 0.0f, 0.0f, 0.0f}, scl[3]{1.0f, 1.0f, 1.0f};
+        ProcGeoService->SetProxyTransformAndBounds(
+            ProcGeoService->User, Owner, sceneId, inOutProxyId, pos, rot, scl, boundsMin, boundsMax, true);
+        ProcGeoService->SetProxyMaterialAndOverrides(
+            ProcGeoService->User, Owner, sceneId, inOutProxyId, materialPath, nullptr, 0u, nullptr, 0u);
+        ProcGeoService->SetProxyVisibility(ProcGeoService->User, Owner, sceneId, inOutProxyId, true, true);
+    }
 }
 
 void RebuildSplineDeformer(Data& spline,
@@ -151,15 +205,40 @@ void RebuildSplineDeformer(Data& spline,
         : ReadCachedSourceMeshGeometry(spline.DeformerMeshPath);
 
     if (!srcMesh || !ProcGeoService) {
-        if (ProcGeoService && ProcGeoService->DestroyMeshProxy && spline.DeformerProxyId != 0u) {
-            ProcGeoService->DestroyMeshProxy(ProcGeoService->User, Owner, spline.SceneId, spline.DeformerProxyId);
-            spline.DeformerProxyId = 0u;
-        }
+        SyncProxySlotCount(spline.SceneId, spline.DeformerChunkProxyIds, 0u);
+        spline.DeformerProxyId = 0u;
         if (PhysicsService && PhysicsService->DestroyPluginBody && spline.DeformerPhysicsBodyId != 0u) {
             PhysicsService->DestroyPluginBody(PhysicsService->User, Owner, spline.SceneId, spline.DeformerPhysicsBodyId);
             spline.DeformerPhysicsBodyId = 0u;
         }
         return;
+    }
+
+    const CachedSourceMesh* startCap = spline.DeformerStartCapMeshPath.empty()
+        ? nullptr : ReadCachedSourceMeshGeometry(spline.DeformerStartCapMeshPath);
+    const CachedSourceMesh* endCap = spline.DeformerEndCapMeshPath.empty()
+        ? nullptr : ReadCachedSourceMeshGeometry(spline.DeformerEndCapMeshPath);
+
+    KiteSpline::SplineMeshDeformOptions opts{};
+    opts.CustomSpacing = spline.DeformerSpacing;
+    opts.DeformAxis = spline.DeformerAxis;
+    opts.ScaleToSplineWidth = spline.DeformerScaleToWidth;
+    opts.LateralOffset = spline.DeformerLateralOffset;
+    opts.VerticalOffset = spline.DeformerVerticalOffset;
+    opts.RangeStart01 = spline.DeformerRangeStart;
+    opts.RangeEnd01 = spline.DeformerRangeEnd;
+    opts.ChunkLength = spline.ChunkLength;
+    if (startCap) {
+        opts.StartCapVertices = &startCap->Vertices;
+        opts.StartCapIndices = &startCap->Indices;
+        opts.StartCapBoundsMin3 = startCap->BoundsMin;
+        opts.StartCapBoundsMax3 = startCap->BoundsMax;
+    }
+    if (endCap) {
+        opts.EndCapVertices = &endCap->Vertices;
+        opts.EndCapIndices = &endCap->Indices;
+        opts.EndCapBoundsMin3 = endCap->BoundsMin;
+        opts.EndCapBoundsMax3 = endCap->BoundsMax;
     }
 
     const KiteSpline::DeformedMeshResult deformed = KiteSpline::SplineMeshDeformer::DeformAlongSpline(
@@ -168,53 +247,45 @@ void RebuildSplineDeformer(Data& spline,
         srcMesh->Indices,
         srcMesh->BoundsMin,
         srcMesh->BoundsMax,
-        spline.DeformerSpacing,
-        spline.DeformerAxis);
-    if (deformed.Vertices.empty() || deformed.Indices.empty()) return;
+        opts);
+    if (deformed.Vertices.empty() || deformed.Indices.empty()) {
+        SyncProxySlotCount(spline.SceneId, spline.DeformerChunkProxyIds, 0u);
+        spline.DeformerProxyId = 0u;
+        return;
+    }
 
     const char* defMat = !spline.DeformerMaterialPath.empty()
         ? spline.DeformerMaterialPath.c_str()
         : (spline.MaterialPath.empty() ? nullptr : spline.MaterialPath.c_str());
 
-    if (spline.DeformerProxyId == 0u) {
-        Kite::SDK::ProceduralMeshProxyDescPOD desc{};
-        desc.StructSize = sizeof(desc);
-        desc.Version = Kite::SDK::Version;
-        desc.AttachedEntity = {spline.SceneId, spline.EntityId};
-        desc.RotationWxyz[0] = 1.0f;
-        desc.Scale[0] = desc.Scale[1] = desc.Scale[2] = 1.0f;
-        std::memcpy(desc.LocalBoundsMin, deformed.LocalBoundsMin, sizeof(desc.LocalBoundsMin));
-        std::memcpy(desc.LocalBoundsMax, deformed.LocalBoundsMax, sizeof(desc.LocalBoundsMax));
-        desc.UseEntityTransform = 1u;
-        desc.Visible = 1u;
-        desc.CastsShadows = 1u;
-        desc.MaterialPath = defMat;
-        ProcGeoService->CreateMeshProxy(ProcGeoService->User, Owner, spline.SceneId, &desc, &spline.DeformerProxyId);
-    }
+    const std::size_t chunkCount = deformed.Chunks.empty() ? 1u : deformed.Chunks.size();
+    SyncProxySlotCount(spline.SceneId, spline.DeformerChunkProxyIds, chunkCount);
 
-    if (spline.DeformerProxyId != 0u) {
+    for (std::size_t ci = 0u; ci < chunkCount; ++ci) {
         Kite::SDK::ProceduralMeshLODDescPOD lod0{};
         lod0.StructSize = sizeof(lod0);
         lod0.Version = Kite::SDK::Version;
-        lod0.Vertices = deformed.Vertices.data();
-        lod0.VertexCount = static_cast<std::uint32_t>(deformed.Vertices.size());
-        lod0.Indices = deformed.Indices.data();
-        lod0.IndexCount = static_cast<std::uint32_t>(deformed.Indices.size());
         lod0.MaxDistance = 250.0f;
-        ProcGeoService->UpdateMeshProxy(ProcGeoService->User, Owner, spline.SceneId, spline.DeformerProxyId, &lod0);
-
-        const float pos[3]{0.0f, 0.0f, 0.0f};
-        const float rot[4]{1.0f, 0.0f, 0.0f, 0.0f};
-        const float scl[3]{1.0f, 1.0f, 1.0f};
-        ProcGeoService->SetProxyTransformAndBounds(
-            ProcGeoService->User, Owner, spline.SceneId, spline.DeformerProxyId,
-            pos, rot, scl, deformed.LocalBoundsMin, deformed.LocalBoundsMax, true);
-        ProcGeoService->SetProxyMaterialAndOverrides(
-            ProcGeoService->User, Owner, spline.SceneId, spline.DeformerProxyId,
-            defMat, nullptr, 0u, nullptr, 0u);
-        ProcGeoService->SetProxyVisibility(
-            ProcGeoService->User, Owner, spline.SceneId, spline.DeformerProxyId, true, true);
+        const float* bmin = deformed.LocalBoundsMin;
+        const float* bmax = deformed.LocalBoundsMax;
+        if (!deformed.Chunks.empty()) {
+            const auto& ch = deformed.Chunks[ci];
+            lod0.Vertices = ch.Vertices.data();
+            lod0.VertexCount = static_cast<std::uint32_t>(ch.Vertices.size());
+            lod0.Indices = ch.Indices.data();
+            lod0.IndexCount = static_cast<std::uint32_t>(ch.Indices.size());
+            bmin = ch.LocalBoundsMin;
+            bmax = ch.LocalBoundsMax;
+        } else {
+            lod0.Vertices = deformed.Vertices.data();
+            lod0.VertexCount = static_cast<std::uint32_t>(deformed.Vertices.size());
+            lod0.Indices = deformed.Indices.data();
+            lod0.IndexCount = static_cast<std::uint32_t>(deformed.Indices.size());
+        }
+        UploadProxyChain(spline.SceneId, spline.EntityId, spline.DeformerChunkProxyIds[ci],
+                         &lod0, 1u, bmin, bmax, defMat);
     }
+    spline.DeformerProxyId = spline.DeformerChunkProxyIds.empty() ? 0u : spline.DeformerChunkProxyIds[0];
 
     if (buildPhysicsIfReady && spline.GenerateCollider) {
         CreateOrReplaceStaticMeshCollider(
@@ -323,6 +394,8 @@ void* SplineClone(void*,
         copy->EntityId = destination.Entity;
         copy->RenderProxyId = 0u;
         copy->DeformerProxyId = 0u;
+        copy->ChunkRenderProxyIds.clear();
+        copy->DeformerChunkProxyIds.clear();
         copy->PhysicsBodyId = 0u;
         copy->DeformerPhysicsBodyId = 0u;
         copy->HasLastWorldTransformHash = false;
@@ -496,6 +569,29 @@ void* FollowerClone(void*,
 void FollowerStart(void*, void* value, Kite::SDK::EntityRef) { static_cast<FollowerData*>(value)->Running = true; }
 void FollowerStop(void*, void* value, Kite::SDK::EntityRef) { static_cast<FollowerData*>(value)->Running = false; }
 
+void PublishFollowerStepEvent(const FollowerData& f,
+                              const Kite::SDK::EntityRef& entity,
+                              const KiteSpline::FollowerStepResult& res) {
+    std::uint32_t evKind = 0u;
+    if (res.ReachedEnd) evKind = 1u;
+    else if (res.Looped) evKind = 2u;
+    else if (res.PingPongBounced) evKind = 3u;
+    if (evKind == 0u || !BusService || !BusService->PublishPluginEvent || Owner == 0u) return;
+
+    Kite::SDK::Contracts::SplineFollowerEventV1 ev{};
+    ev.StructSize = sizeof(ev);
+    ev.Version = Kite::SDK::Version;
+    ev.SceneId = entity.Scene;
+    ev.FollowerEntityId = entity.Entity;
+    ev.TargetSplineEntityId = f.TargetSplineEntityUUID;
+    ev.EventKind = evKind;
+    ev.NormalizedProgress = res.NormalizedProgress;
+    ev.Distance = res.Distance;
+    BusService->PublishPluginEvent(
+        BusService->User, Owner, entity.Scene,
+        Kite::SDK::Contracts::kSplineFollowerEventTopic, &ev, sizeof(ev));
+}
+
 void FollowerUpdate(void*, void* value, Kite::SDK::EntityRef entity, Kite::SDK::Phase phase, float dt) {
     if (!Services || !value || phase != Kite::SDK::Phase::FixedControls) return;
     auto* f = static_cast<FollowerData*>(value);
@@ -506,8 +602,16 @@ void FollowerUpdate(void*, void* value, Kite::SDK::EntityRef entity, Kite::SDK::
 
     Kite::SDK::Transform xf{};
     if (!Services->GetTransform(Services->User, Owner, entity, &xf)) return;
-    f->Step(*table, dt, xf);
-    Services->SetTransform(Services->User, Owner, entity, &xf);
+    const auto res = f->Step(*table, dt, xf);
+    bool movedKinematic = false;
+    if (f->UseKinematicPhysics && PhysicsService && PhysicsService->MoveKinematic && dt > 1e-6f) {
+        movedKinematic = (PhysicsService->MoveKinematic(
+            PhysicsService->User, Owner, entity, xf.Position, xf.Rotation, dt) == Kite::SDK::PhysicsStatus::Ok);
+    }
+    if (!movedKinematic) {
+        Services->SetTransform(Services->User, Owner, entity, &xf);
+    }
+    PublishFollowerStepEvent(*f, entity, res);
 }
 
 void FollowerUpdateBatch(void*,
@@ -523,6 +627,7 @@ void FollowerUpdateBatch(void*,
     std::uint64_t cachedScene = 0u;
     std::uint64_t cachedSplineId = 0u;
     const KiteSpline::SplineArcLengthTable* cachedTable = nullptr;
+    bool allKinematic = true;
 
     for (std::uint32_t i = 0u; i < count; ++i) {
         auto* f = static_cast<FollowerData*>(instances[i]);
@@ -533,9 +638,19 @@ void FollowerUpdateBatch(void*,
             cachedTable = GetOrBuildWorldSplineTable(cachedScene, cachedSplineId);
         }
         if (!cachedTable) continue;
-        f->Step(*cachedTable, dt, g_FollowerTransforms[i]);
+        const auto res = f->Step(*cachedTable, dt, g_FollowerTransforms[i]);
+        PublishFollowerStepEvent(*f, entities[i], res);
+        bool movedKin = false;
+        if (f->UseKinematicPhysics && PhysicsService && PhysicsService->MoveKinematic && dt > 1e-6f) {
+            movedKin = (PhysicsService->MoveKinematic(
+                PhysicsService->User, Owner, entities[i],
+                g_FollowerTransforms[i].Position, g_FollowerTransforms[i].Rotation, dt) == Kite::SDK::PhysicsStatus::Ok);
+        }
+        if (!movedKin) allKinematic = false;
     }
-    Services->BatchSetTransforms(Services->User, Owner, entities, g_FollowerTransforms.data(), count);
+    if (!allKinematic) {
+        Services->BatchSetTransforms(Services->User, Owner, entities, g_FollowerTransforms.data(), count);
+    }
 }
 
 } // namespace
@@ -641,15 +756,13 @@ void ClearAllSplineCaches() {
 
 void DestroySplineRuntimeHandles(Data& spline) {
     if (ProcGeoService && ProcGeoService->DestroyMeshProxy && spline.SceneId != 0u) {
-        if (spline.RenderProxyId != 0u) {
-            ProcGeoService->DestroyMeshProxy(ProcGeoService->User, Owner, spline.SceneId, spline.RenderProxyId);
-            spline.RenderProxyId = 0u;
-        }
-        if (spline.DeformerProxyId != 0u) {
-            ProcGeoService->DestroyMeshProxy(ProcGeoService->User, Owner, spline.SceneId, spline.DeformerProxyId);
-            spline.DeformerProxyId = 0u;
-        }
+        SyncProxySlotCount(spline.SceneId, spline.ChunkRenderProxyIds, 0u);
+        SyncProxySlotCount(spline.SceneId, spline.DeformerChunkProxyIds, 0u);
     }
+    spline.ChunkRenderProxyIds.clear();
+    spline.DeformerChunkProxyIds.clear();
+    spline.RenderProxyId = 0u;
+    spline.DeformerProxyId = 0u;
     if (PhysicsService && PhysicsService->DestroyPluginBody && spline.SceneId != 0u) {
         if (spline.PhysicsBodyId != 0u) {
             PhysicsService->DestroyPluginBody(PhysicsService->User, Owner, spline.SceneId, spline.PhysicsBodyId);
@@ -714,59 +827,41 @@ void RebuildSplinePresentation(Data& spline, bool buildPhysicsIfReady) {
     if (ProcGeoService) {
         if (spline.EnableExtrusion) {
             const KiteSpline::ExtrudedSplineResult extruded = KiteSpline::SplineExtruder::Build(spline, 3u);
-            if (!extruded.LODs.empty()) {
-                if (spline.RenderProxyId == 0u) {
-                    Kite::SDK::ProceduralMeshProxyDescPOD proxyDesc{};
-                    proxyDesc.StructSize = sizeof(proxyDesc);
-                    proxyDesc.Version = Kite::SDK::Version;
-                    proxyDesc.AttachedEntity = {spline.SceneId, spline.EntityId};
-                    proxyDesc.RotationWxyz[0] = 1.0f;
-                    proxyDesc.Scale[0] = proxyDesc.Scale[1] = proxyDesc.Scale[2] = 1.0f;
-                    std::memcpy(proxyDesc.LocalBoundsMin, extruded.LocalBoundsMin, sizeof(proxyDesc.LocalBoundsMin));
-                    std::memcpy(proxyDesc.LocalBoundsMax, extruded.LocalBoundsMax, sizeof(proxyDesc.LocalBoundsMax));
-                    proxyDesc.UseEntityTransform = 1u;
-                    proxyDesc.Visible = 1u;
-                    proxyDesc.CastsShadows = 1u;
-                    proxyDesc.MaterialPath = spline.MaterialPath.empty() ? nullptr : spline.MaterialPath.c_str();
-                    ProcGeoService->CreateMeshProxy(
-                        ProcGeoService->User, Owner, spline.SceneId, &proxyDesc, &spline.RenderProxyId);
-                }
-                if (spline.RenderProxyId != 0u) {
+            if (!extruded.Chunks.empty()) {
+                SyncProxySlotCount(spline.SceneId, spline.ChunkRenderProxyIds, extruded.Chunks.size());
+                for (std::size_t ci = 0u; ci < extruded.Chunks.size(); ++ci) {
+                    const auto& chunk = extruded.Chunks[ci];
                     std::array<Kite::SDK::ProceduralMeshLODDescPOD, 4> lodDescs{};
                     const std::uint32_t lodCount = static_cast<std::uint32_t>(
-                        std::min<std::size_t>(extruded.LODs.size(), lodDescs.size()));
+                        std::min<std::size_t>(chunk.LODs.size(), lodDescs.size()));
                     for (std::uint32_t i = 0u; i < lodCount; ++i) {
                         lodDescs[i].StructSize = sizeof(Kite::SDK::ProceduralMeshLODDescPOD);
                         lodDescs[i].Version = Kite::SDK::Version;
-                        lodDescs[i].Vertices = extruded.LODs[i].Vertices.data();
-                        lodDescs[i].VertexCount = static_cast<std::uint32_t>(extruded.LODs[i].Vertices.size());
-                        lodDescs[i].Indices = extruded.LODs[i].Indices.data();
-                        lodDescs[i].IndexCount = static_cast<std::uint32_t>(extruded.LODs[i].Indices.size());
-                        lodDescs[i].MaxDistance = extruded.LODs[i].MaxDistance;
+                        lodDescs[i].Vertices = chunk.LODs[i].Vertices.data();
+                        lodDescs[i].VertexCount = static_cast<std::uint32_t>(chunk.LODs[i].Vertices.size());
+                        lodDescs[i].Indices = chunk.LODs[i].Indices.data();
+                        lodDescs[i].IndexCount = static_cast<std::uint32_t>(chunk.LODs[i].Indices.size());
+                        lodDescs[i].MaxDistance = chunk.LODs[i].MaxDistance;
                     }
-                    ProcGeoService->SetProxyLODChain(
-                        ProcGeoService->User, Owner, spline.SceneId, spline.RenderProxyId, lodDescs.data(), lodCount);
-                    const float pos[3]{0.0f, 0.0f, 0.0f}, rot[4]{1.0f, 0.0f, 0.0f, 0.0f}, scl[3]{1.0f, 1.0f, 1.0f};
-                    ProcGeoService->SetProxyTransformAndBounds(
-                        ProcGeoService->User, Owner, spline.SceneId, spline.RenderProxyId,
-                        pos, rot, scl, extruded.LocalBoundsMin, extruded.LocalBoundsMax, true);
-                    ProcGeoService->SetProxyMaterialAndOverrides(
-                        ProcGeoService->User, Owner, spline.SceneId, spline.RenderProxyId,
-                        spline.MaterialPath.empty() ? nullptr : spline.MaterialPath.c_str(),
-                        nullptr, 0u, nullptr, 0u);
-                    ProcGeoService->SetProxyVisibility(
-                        ProcGeoService->User, Owner, spline.SceneId, spline.RenderProxyId, true, true);
+                    const char* matPath = (chunk.MaterialSlot < spline.MaterialSlots.size() &&
+                                           !spline.MaterialSlots[chunk.MaterialSlot].empty())
+                        ? spline.MaterialSlots[chunk.MaterialSlot].c_str()
+                        : (spline.MaterialPath.empty() ? nullptr : spline.MaterialPath.c_str());
+                    UploadProxyChain(spline.SceneId, spline.EntityId, spline.ChunkRenderProxyIds[ci],
+                                     lodDescs.data(), lodCount, chunk.LocalBoundsMin, chunk.LocalBoundsMax, matPath);
                 }
+                spline.RenderProxyId = spline.ChunkRenderProxyIds[0];
 
-                if (buildPhysicsIfReady && spline.GenerateCollider) {
+                if (buildPhysicsIfReady && spline.GenerateCollider &&
+                    !extruded.PhysicsVerticesXYZ.empty() && !extruded.PhysicsIndices.empty()) {
                     CreateOrReplaceStaticMeshCollider(
                         spline.SceneId, spline.EntityId,
                         extruded.PhysicsVerticesXYZ, extruded.PhysicsIndices, &extruded.PhysicsSurfaceTagIds,
                         spline.PhysicsBodyId);
                 }
             }
-        } else if (spline.RenderProxyId != 0u && ProcGeoService->DestroyMeshProxy) {
-            ProcGeoService->DestroyMeshProxy(ProcGeoService->User, Owner, spline.SceneId, spline.RenderProxyId);
+        } else {
+            SyncProxySlotCount(spline.SceneId, spline.ChunkRenderProxyIds, 0u);
             spline.RenderProxyId = 0u;
         }
     }

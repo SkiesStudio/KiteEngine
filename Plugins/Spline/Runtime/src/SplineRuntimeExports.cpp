@@ -7,6 +7,7 @@ using KiteSpline::Runtime::Data;
 using KiteSpline::Runtime::FollowerData;
 using KiteSpline::Runtime::JunctionData;
 using KiteSpline::Runtime::WaterRibbonData;
+using KiteSpline::Runtime::ScatterData;
 
 namespace {
 
@@ -500,6 +501,14 @@ KITE_PLUGIN_EXPORT void kite_spline_set_deformer_axis(void* value, std::uint32_t
         d->GeometryDirty = true;
     }
 }
+KITE_PLUGIN_EXPORT std::uint32_t kite_spline_get_render_proxy_count(const void* value) noexcept {
+    const auto* d = static_cast<const Data*>(value);
+    return d ? static_cast<std::uint32_t>(d->ChunkRenderProxyIds.size()) : 0u;
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_spline_get_deformer_proxy_count(const void* value) noexcept {
+    const auto* d = static_cast<const Data*>(value);
+    return d ? static_cast<std::uint32_t>(d->DeformerChunkProxyIds.size()) : 0u;
+}
 
 // SplineFollower exports
 KITE_PLUGIN_EXPORT std::uint64_t kite_follower_get_target_uuid(const void* value) noexcept {
@@ -520,13 +529,46 @@ KITE_PLUGIN_EXPORT void kite_follower_set_loop_mode(void* value, std::uint32_t m
 }
 KITE_PLUGIN_EXPORT std::uint32_t kite_follower_get_flags(const void* value) noexcept {
     const auto* f = static_cast<const FollowerData*>(value);
-    return f ? ((f->AlignToTangent ? 1u : 0u) | (f->ApplyBanking ? 2u : 0u)) : 0u;
+    return f ? ((f->AlignToTangent ? 1u : 0u) |
+                (f->ApplyBanking ? 2u : 0u) |
+                (f->UseKinematicPhysics ? 4u : 0u) |
+                (f->PreviewInEditMode ? 8u : 0u)) : 0u;
 }
 KITE_PLUGIN_EXPORT void kite_follower_set_flags(void* value, std::uint32_t flags) noexcept {
     if (auto* f = static_cast<FollowerData*>(value)) {
         f->AlignToTangent = (flags & 1u) != 0u;
         f->ApplyBanking = (flags & 2u) != 0u;
+        f->UseKinematicPhysics = (flags & 4u) != 0u;
+        f->PreviewInEditMode = (flags & 8u) != 0u;
     }
+}
+KITE_PLUGIN_EXPORT float* kite_follower_duration_ptr(void* value) noexcept { return value ? &static_cast<FollowerData*>(value)->Duration : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_follower_progress_ptr(void* value) noexcept { return value ? &static_cast<FollowerData*>(value)->NormalizedProgress : nullptr; }
+KITE_PLUGIN_EXPORT std::uint32_t kite_follower_get_ease_mode(const void* value) noexcept {
+    return value ? static_cast<const FollowerData*>(value)->EaseMode : 0u;
+}
+KITE_PLUGIN_EXPORT void kite_follower_set_ease_mode(void* value, std::uint32_t mode) noexcept {
+    if (auto* f = static_cast<FollowerData*>(value); f && mode <= 3u) f->EaseMode = mode;
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_follower_get_forward_axis(const void* value) noexcept {
+    return value ? static_cast<const FollowerData*>(value)->ForwardAxis : 0u;
+}
+KITE_PLUGIN_EXPORT void kite_follower_set_forward_axis(void* value, std::uint32_t axis) noexcept {
+    if (auto* f = static_cast<FollowerData*>(value); f && axis <= 5u) f->ForwardAxis = axis;
+}
+KITE_PLUGIN_EXPORT bool kite_follower_apply_preview(void* value, std::uint64_t sceneId, std::uint64_t entityId) noexcept {
+    using namespace KiteSpline::Runtime;
+    auto* f = static_cast<FollowerData*>(value);
+    if (!f || !Services || sceneId == 0u || entityId == 0u || f->TargetSplineEntityUUID == 0u) return false;
+    const auto* table = GetOrBuildWorldSplineTable(sceneId, f->TargetSplineEntityUUID);
+    if (!table) return false;
+    Kite::SDK::Transform xf{};
+    if (!Services->GetTransform(Services->User, Owner, {sceneId, entityId}, &xf)) return false;
+    const float eased = FollowerData::EvaluateEase(
+        f->NormalizedProgress, static_cast<KiteSpline::SplineEaseMode>(f->EaseMode));
+    f->Distance = std::clamp(f->NormalizedProgress, 0.0f, 1.0f) * table->TotalLength();
+    f->EvaluateAtNormalizedProgress(*table, (f->Duration > 1e-4f) ? eased : f->NormalizedProgress, xf);
+    return Services->SetTransform(Services->User, Owner, {sceneId, entityId}, &xf);
 }
 
 // Extended Junction exports
@@ -595,6 +637,10 @@ KITE_PLUGIN_EXPORT bool kite_junction_remove_arm(void* value, std::uint32_t idx)
     j->GeometryDirty = true;
     return true;
 }
+KITE_PLUGIN_EXPORT bool kite_junction_snap_connected_arms(void* value) noexcept {
+    auto* j = static_cast<JunctionData*>(value);
+    return j ? KiteSpline::Runtime::SnapConnectedArmsToJunctionImpl(*j) : false;
+}
 
 // Extended WaterRibbon exports
 KITE_PLUGIN_EXPORT std::uint64_t kite_water_get_target_uuid(const void* value) noexcept {
@@ -627,6 +673,61 @@ KITE_PLUGIN_EXPORT void kite_water_set_flags(void* value, std::uint32_t flags) n
         w->ExportNavWater = (flags & 2u) != 0u;
         w->GeometryDirty = true;
     }
+}
+
+// SplineScatter exports
+KITE_PLUGIN_EXPORT std::uint64_t kite_scatter_get_target_uuid(const void* value) noexcept {
+    return value ? static_cast<const ScatterData*>(value)->TargetSplineEntityUUID : 0u;
+}
+KITE_PLUGIN_EXPORT void kite_scatter_set_target_uuid(void* value, std::uint64_t uuid) noexcept {
+    if (auto* s = static_cast<ScatterData*>(value)) { s->TargetSplineEntityUUID = uuid; s->GeometryDirty = true; }
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_scatter_get_mode(const void* value) noexcept {
+    return value ? static_cast<const ScatterData*>(value)->DistributionMode : 0u;
+}
+KITE_PLUGIN_EXPORT void kite_scatter_set_mode(void* value, std::uint32_t mode) noexcept {
+    if (auto* s = static_cast<ScatterData*>(value); s && mode <= 1u) { s->DistributionMode = mode; s->GeometryDirty = true; }
+}
+KITE_PLUGIN_EXPORT float* kite_scatter_spacing_ptr(void* value) noexcept { return value ? &static_cast<ScatterData*>(value)->Spacing : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_scatter_density_ptr(void* value) noexcept { return value ? &static_cast<ScatterData*>(value)->Density : nullptr; }
+KITE_PLUGIN_EXPORT std::uint32_t* kite_scatter_seed_ptr(void* value) noexcept { return value ? &static_cast<ScatterData*>(value)->Seed : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_scatter_scale_min_ptr(void* value) noexcept { return value ? &static_cast<ScatterData*>(value)->ScaleMin : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_scatter_scale_max_ptr(void* value) noexcept { return value ? &static_cast<ScatterData*>(value)->ScaleMax : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_scatter_jitter_ptr(void* value) noexcept { return value ? &static_cast<ScatterData*>(value)->PositionJitter : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_scatter_yaw_random_ptr(void* value) noexcept { return value ? &static_cast<ScatterData*>(value)->YawRandomDeg : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_scatter_cull_dist_ptr(void* value) noexcept { return value ? &static_cast<ScatterData*>(value)->CullDistance : nullptr; }
+KITE_PLUGIN_EXPORT std::uint32_t kite_scatter_get_flags(const void* value) noexcept {
+    const auto* s = static_cast<const ScatterData*>(value);
+    return s ? ((s->AlignToSpline ? 1u : 0u) | (s->SnapToTerrain ? 2u : 0u) | (s->Visible ? 4u : 0u)) : 0u;
+}
+KITE_PLUGIN_EXPORT void kite_scatter_set_flags(void* value, std::uint32_t flags) noexcept {
+    if (auto* s = static_cast<ScatterData*>(value)) {
+        s->AlignToSpline = (flags & 1u) != 0u;
+        s->SnapToTerrain = (flags & 2u) != 0u;
+        s->Visible = (flags & 4u) != 0u;
+        s->GeometryDirty = true;
+    }
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_scatter_get_mesh(const void* value, char* outBuf, std::uint32_t cap) noexcept {
+    return value ? CopyStringOut(static_cast<const ScatterData*>(value)->MeshPath, outBuf, cap) : 0u;
+}
+KITE_PLUGIN_EXPORT void kite_scatter_set_mesh(void* value, const char* path) noexcept {
+    if (auto* s = static_cast<ScatterData*>(value)) { s->MeshPath = path ? path : ""; s->GeometryDirty = true; }
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_scatter_get_material(const void* value, char* outBuf, std::uint32_t cap) noexcept {
+    return value ? CopyStringOut(static_cast<const ScatterData*>(value)->MaterialPath, outBuf, cap) : 0u;
+}
+KITE_PLUGIN_EXPORT void kite_scatter_set_material(void* value, const char* path) noexcept {
+    if (auto* s = static_cast<ScatterData*>(value)) { s->MaterialPath = path ? path : ""; s->GeometryDirty = true; }
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_scatter_get_instance_count(const void* value) noexcept {
+    return value ? static_cast<const ScatterData*>(value)->LastInstanceCount : 0u;
+}
+KITE_PLUGIN_EXPORT std::uint64_t kite_scatter_get_batch_id(const void* value) noexcept {
+    return value ? static_cast<const ScatterData*>(value)->BatchId : 0u;
+}
+KITE_PLUGIN_EXPORT void kite_scatter_rebuild_now(void* value) noexcept {
+    if (auto* s = static_cast<ScatterData*>(value)) KiteSpline::Runtime::RebuildSplineScatterPresentation(*s);
 }
 
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
@@ -670,6 +771,10 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         if (!Services->RegisterComponent(Services->User, Owner, &junctionType)) return false;
         if (!Services->RegisterComponent(Services->User, Owner, &waterType)) return false;
 
+        Kite::SDK::ComponentType scatterType{};
+        RegisterScatterHook(scatterType);
+        if (!Services->RegisterComponent(Services->User, Owner, &scatterType)) return false;
+
         RegisterBusAndQueryProviders();
         return true;
     } catch (...) {
@@ -680,6 +785,7 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     using namespace KiteSpline::Runtime;
     UnregisterBusAndQueryProviders();
+    SceneScatters.clear();
     SceneWaterRibbons.clear();
     SceneJunctions.clear();
     SceneSplines.clear();

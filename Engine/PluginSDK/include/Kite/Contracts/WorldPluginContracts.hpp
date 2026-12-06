@@ -11,6 +11,7 @@ inline constexpr const char* kSplineCurveInterfaceV1 = "kite.spline.curve/v1";
 inline constexpr const char* kSplineJunctionInterfaceV1 = "kite.spline.junction/v1";
 inline constexpr const char* kTerrainModifiedEventTopic = "world.terrain.modified";
 inline constexpr const char* kSplineModifiedEventTopic = "world.spline.modified";
+inline constexpr const char* kSplineFollowerEventTopic = "world.spline.follower.event";
 
 struct TerrainSurfaceSampleV1 {
     std::uint32_t StructSize;
@@ -145,5 +146,18 @@ struct SplineJunctionInterfaceV1 {
 };
 static_assert(std::is_standard_layout_v<SplineJunctionInterfaceV1> &&
               std::is_trivially_copyable_v<SplineJunctionInterfaceV1>);
+
+struct SplineFollowerEventV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint64_t SceneId;
+    std::uint64_t FollowerEntityId;
+    std::uint64_t TargetSplineEntityId;
+    std::uint32_t EventKind; // 1 = ReachedEnd, 2 = Looped, 3 = PingPongBounced
+    float NormalizedProgress;
+    float Distance;
+};
+static_assert(std::is_standard_layout_v<SplineFollowerEventV1> &&
+              std::is_trivially_copyable_v<SplineFollowerEventV1>);
 
 } // namespace Kite::SDK::Contracts

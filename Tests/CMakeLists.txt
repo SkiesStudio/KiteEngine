@@ -1046,10 +1046,12 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineRuntimeCore.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineRuntimeBusAndQueries.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineRuntimeJunctionAndWater.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineRuntimeScatter.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineRuntimeExports.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineExtruder.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineMeshDeformer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineScatter.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineFollower.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineJunction.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineWaterRibbon.cpp
@@ -1224,6 +1226,59 @@ if(KITE_BUILD_EDITOR)
         COMMAND KiteM42SplineEditorAuthoringTests
     )
     set_tests_properties(M42SplineEditorAuthoringTests PROPERTIES LABELS "plugins;spline;cpu;m42" TIMEOUT 90)
+
+    add_executable(KiteM42SplineOpenWorldTests
+        src/Test_M42SplineOpenWorld.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineExtruder.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineMeshDeformer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineScatter.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineFollower.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineJunction.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineWaterRibbon.cpp
+    )
+    add_dependencies(KiteM42SplineOpenWorldTests
+        KiteTestSplineRuntimeDll
+        KiteTestSplineEditorDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteM42SplineOpenWorldTests PRIVATE
+        ${CMAKE_SOURCE_DIR}/Engine/PluginSDK/include
+        ${CMAKE_SOURCE_DIR}/Engine/PluginServices/include
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include
+    )
+    target_link_libraries(KiteM42SplineOpenWorldTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteM42SplineOpenWorldTests PRIVATE
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_TEST_SPLINE_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestSplineEditorDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM42SplineOpenWorldTests)
+    endif()
+    add_custom_command(TARGET KiteM42SplineOpenWorldTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM42SplineOpenWorldTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteM42SplineOpenWorldTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM42SplineOpenWorldTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M42SplineOpenWorldTests
+        COMMAND KiteM42SplineOpenWorldTests
+    )
+    set_tests_properties(M42SplineOpenWorldTests PROPERTIES LABELS "plugins;spline;cpu;m42" TIMEOUT 90)
 
     add_library(KiteTestTerrainRuntimeDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPluginRuntime.cpp

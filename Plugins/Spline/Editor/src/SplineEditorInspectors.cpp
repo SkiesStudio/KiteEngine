@@ -243,18 +243,32 @@ void DrawSplineInspector(void*, Kite::SDK::EntityRef entity, void* value) {
     }
 }
 
-void DrawFollowerInspector(void*, Kite::SDK::EntityRef, void* value) {
+void DrawFollowerInspector(void*, Kite::SDK::EntityRef entity, void* value) {
     if (!EditorSvc || !value) return;
-    EditorSvc->Text(EditorSvc->User, "Spline Follower");
+    EditorSvc->Text(EditorSvc->User, "Spline Follower 2.0");
+    bool previewDirty = false;
 
     float targetFloat = static_cast<float>(kite_follower_get_target_uuid(value));
     if (EditorSvc->DragFloat(EditorSvc->User, "Target Spline UUID", &targetFloat, 1.0f) && targetFloat >= 0.0f) {
         kite_follower_set_target_uuid(value, static_cast<std::uint64_t>(targetFloat));
+        previewDirty = true;
     }
     if (float* sp = kite_follower_speed_ptr(value)) (void)EditorSvc->DragFloat(EditorSvc->User, "Speed (m/s)", sp, 0.2f);
-    if (float* dist = kite_follower_distance_ptr(value)) (void)EditorSvc->DragFloat(EditorSvc->User, "Distance (m)", dist, 0.25f);
-    if (float* lat = kite_follower_lateral_ptr(value)) (void)EditorSvc->DragFloat(EditorSvc->User, "Lateral Offset", lat, 0.1f);
-    if (float* vert = kite_follower_vertical_ptr(value)) (void)EditorSvc->DragFloat(EditorSvc->User, "Vertical Offset", vert, 0.1f);
+    if (float* dur = kite_follower_duration_ptr(value)) (void)EditorSvc->DragFloat(EditorSvc->User, "Duration (s, >0 overrides Speed)", dur, 0.1f);
+    if (float* dist = kite_follower_distance_ptr(value)) {
+        previewDirty |= EditorSvc->DragFloat(EditorSvc->User, "Distance (m)", dist, 0.25f);
+    }
+    if (ViewportToolsSvc && ViewportToolsSvc->SliderFloat) {
+        if (float* prog = kite_follower_progress_ptr(value)) {
+            previewDirty |= ViewportToolsSvc->SliderFloat(ViewportToolsSvc->User, EditorOwner, "Progress [0..1]", prog, 0.0f, 1.0f);
+        }
+    }
+    if (float* lat = kite_follower_lateral_ptr(value)) {
+        previewDirty |= EditorSvc->DragFloat(EditorSvc->User, "Lateral Offset", lat, 0.1f);
+    }
+    if (float* vert = kite_follower_vertical_ptr(value)) {
+        previewDirty |= EditorSvc->DragFloat(EditorSvc->User, "Vertical Offset", vert, 0.1f);
+    }
 
     if (ViewportToolsSvc) {
         static const char* kLoopModes[] = {"Clamp", "Loop", "PingPong"};
@@ -262,6 +276,20 @@ void DrawFollowerInspector(void*, Kite::SDK::EntityRef, void* value) {
         if (ViewportToolsSvc->Combo &&
             ViewportToolsSvc->Combo(ViewportToolsSvc->User, EditorOwner, "Loop Mode", &loopMode, kLoopModes, 3u)) {
             kite_follower_set_loop_mode(value, static_cast<std::uint32_t>(std::clamp(loopMode, 0, 2)));
+        }
+        static const char* kEaseModes[] = {"Linear", "EaseIn", "EaseOut", "EaseInOut"};
+        std::int32_t easeMode = static_cast<std::int32_t>(kite_follower_get_ease_mode(value));
+        if (ViewportToolsSvc->Combo &&
+            ViewportToolsSvc->Combo(ViewportToolsSvc->User, EditorOwner, "Ease Mode", &easeMode, kEaseModes, 4u)) {
+            kite_follower_set_ease_mode(value, static_cast<std::uint32_t>(std::clamp(easeMode, 0, 3)));
+            previewDirty = true;
+        }
+        static const char* kAxes[] = {"-Z", "+Z", "+X", "-X", "+Y", "-Y"};
+        std::int32_t fwdAxis = static_cast<std::int32_t>(kite_follower_get_forward_axis(value));
+        if (ViewportToolsSvc->Combo &&
+            ViewportToolsSvc->Combo(ViewportToolsSvc->User, EditorOwner, "Forward Axis", &fwdAxis, kAxes, 6u)) {
+            kite_follower_set_forward_axis(value, static_cast<std::uint32_t>(std::clamp(fwdAxis, 0, 5)));
+            previewDirty = true;
         }
         std::uint32_t flags = kite_follower_get_flags(value);
         auto checkBit = [&](const char* lbl, std::uint32_t bit) {
@@ -271,10 +299,20 @@ void DrawFollowerInspector(void*, Kite::SDK::EntityRef, void* value) {
                 if (v) flags |= (1u << bit);
                 else flags &= ~(1u << bit);
                 kite_follower_set_flags(value, flags);
+                previewDirty = true;
             }
         };
         checkBit("Align To Tangent", 0u);
         checkBit("Apply Banking", 1u);
+        checkBit("Use Kinematic Physics", 2u);
+        checkBit("Preview in Edit Mode", 3u);
+
+        if ((flags & (1u << 3u)) != 0u && previewDirty) {
+            (void)kite_follower_apply_preview(value, entity.Scene, entity.Entity);
+        }
+    }
+    if (EditorSvc->Button && EditorSvc->Button(EditorSvc->User, "Snap Preview to Spline")) {
+        (void)kite_follower_apply_preview(value, entity.Scene, entity.Entity);
     }
 }
 
@@ -337,6 +375,9 @@ void DrawJunctionInspector(void*, Kite::SDK::EntityRef, void* value) {
     if (armCount > 0u && EditorSvc->Button && EditorSvc->Button(EditorSvc->User, "Remove Last Arm")) {
         changed |= kite_junction_remove_arm(value, armCount - 1u);
     }
+    if (EditorSvc->Button && EditorSvc->Button(EditorSvc->User, "Snap Arms to Junction")) {
+        changed |= kite_junction_snap_connected_arms(value);
+    }
     if (changed || (EditorSvc->Button && EditorSvc->Button(EditorSvc->User, "Rebuild Junction"))) {
         kite_junction_rebuild_now(value);
     }
@@ -381,6 +422,69 @@ void DrawWaterRibbonInspector(void*, Kite::SDK::EntityRef, void* value) {
 
     if (changed || (EditorSvc->Button && EditorSvc->Button(EditorSvc->User, "Rebuild Water Ribbon"))) {
         kite_water_rebuild_now(value);
+    }
+}
+
+void DrawScatterInspector(void*, Kite::SDK::EntityRef, void* value) {
+    if (!EditorSvc || !value) return;
+    EditorSvc->Text(EditorSvc->User, "GPU-Instanced Spline Scatter");
+    bool changed = false;
+
+    float targetFloat = static_cast<float>(kite_scatter_get_target_uuid(value));
+    if (EditorSvc->DragFloat(EditorSvc->User, "Target Spline UUID", &targetFloat, 1.0f) && targetFloat >= 0.0f) {
+        kite_scatter_set_target_uuid(value, static_cast<std::uint64_t>(targetFloat));
+        changed = true;
+    }
+
+    if (ViewportToolsSvc && ViewportToolsSvc->Combo) {
+        static const char* kScatterModes[] = {"AlongCurve", "ClosedAreaFill"};
+        std::int32_t scMode = static_cast<std::int32_t>(kite_scatter_get_mode(value));
+        if (ViewportToolsSvc->Combo(ViewportToolsSvc->User, EditorOwner, "Distribution Mode", &scMode, kScatterModes, 2u)) {
+            kite_scatter_set_mode(value, static_cast<std::uint32_t>(std::clamp(scMode, 0, 1)));
+            changed = true;
+        }
+    }
+
+    changed |= DragOptionalFloat("Spacing (m)", kite_scatter_spacing_ptr(value), 0.1f);
+    changed |= DragOptionalFloat("Area Density (per m2)", kite_scatter_density_ptr(value), 0.005f);
+    changed |= DragOptionalFloat("Scale Min", kite_scatter_scale_min_ptr(value), 0.02f);
+    changed |= DragOptionalFloat("Scale Max", kite_scatter_scale_max_ptr(value), 0.02f);
+    changed |= DragOptionalFloat("Position Jitter", kite_scatter_jitter_ptr(value), 0.05f);
+    changed |= DragOptionalFloat("Yaw Random (deg)", kite_scatter_yaw_random_ptr(value), 1.0f);
+    changed |= DragOptionalFloat("Cull Distance (m)", kite_scatter_cull_dist_ptr(value), 2.0f);
+
+    if (ViewportToolsSvc) {
+        changed |= PickerField("Instance Mesh (.kite)", &kite_scatter_get_mesh, &kite_scatter_set_mesh, value, ".kite,.kiteasset");
+        changed |= PickerField("Material (.kitemat)", &kite_scatter_get_material, &kite_scatter_set_material, value, ".kitemat,.kiteasset");
+
+        std::uint32_t sFlags = kite_scatter_get_flags(value);
+        auto sBit = [&](const char* lbl, std::uint32_t bit) {
+            if (!ViewportToolsSvc->Checkbox) return;
+            std::uint8_t v = (sFlags & (1u << bit)) ? 1u : 0u;
+            if (ViewportToolsSvc->Checkbox(ViewportToolsSvc->User, EditorOwner, lbl, &v)) {
+                if (v) sFlags |= (1u << bit);
+                else sFlags &= ~(1u << bit);
+                kite_scatter_set_flags(value, sFlags);
+                changed = true;
+            }
+        };
+        sBit("Align To Spline", 0u);
+        sBit("Snap To Terrain", 1u);
+        sBit("Visible", 2u);
+    }
+
+    char countBuf[64]{};
+    std::snprintf(countBuf, sizeof(countBuf), "Active Instances: %u", kite_scatter_get_instance_count(value));
+    EditorSvc->Text(EditorSvc->User, countBuf);
+
+    if (EditorSvc->Button && EditorSvc->Button(EditorSvc->User, "Reseed Scatter")) {
+        if (std::uint32_t* seed = kite_scatter_seed_ptr(value)) {
+            *seed = (*seed * 1664525u + 1013904223u);
+            changed = true;
+        }
+    }
+    if (changed || (EditorSvc->Button && EditorSvc->Button(EditorSvc->User, "Rebuild Scatter Batch"))) {
+        kite_scatter_rebuild_now(value);
     }
 }
 

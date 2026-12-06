@@ -75,6 +75,13 @@ MODULE_IMPORT std::uint32_t kite_follower_get_loop_mode(const void*) noexcept;
 MODULE_IMPORT void kite_follower_set_loop_mode(void*, std::uint32_t) noexcept;
 MODULE_IMPORT std::uint32_t kite_follower_get_flags(const void*) noexcept;
 MODULE_IMPORT void kite_follower_set_flags(void*, std::uint32_t) noexcept;
+MODULE_IMPORT float* kite_follower_duration_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_follower_progress_ptr(void*) noexcept;
+MODULE_IMPORT std::uint32_t kite_follower_get_ease_mode(const void*) noexcept;
+MODULE_IMPORT void kite_follower_set_ease_mode(void*, std::uint32_t) noexcept;
+MODULE_IMPORT std::uint32_t kite_follower_get_forward_axis(const void*) noexcept;
+MODULE_IMPORT void kite_follower_set_forward_axis(void*, std::uint32_t) noexcept;
+MODULE_IMPORT bool kite_follower_apply_preview(void*, std::uint64_t, std::uint64_t) noexcept;
 
 // Junction imports
 MODULE_IMPORT std::uint8_t kite_junction_get_topology(const void*) noexcept;
@@ -94,6 +101,7 @@ MODULE_IMPORT bool kite_junction_get_arm(const void*, std::uint32_t, std::uint64
 MODULE_IMPORT bool kite_junction_set_arm(void*, std::uint32_t, std::uint64_t, std::uint8_t, float, float, float, std::uint8_t) noexcept;
 MODULE_IMPORT bool kite_junction_add_arm(void*, std::uint64_t, std::uint8_t, float, float, float) noexcept;
 MODULE_IMPORT bool kite_junction_remove_arm(void*, std::uint32_t) noexcept;
+MODULE_IMPORT bool kite_junction_snap_connected_arms(void*) noexcept;
 
 // WaterRibbon imports
 MODULE_IMPORT void kite_water_rebuild_now(void*) noexcept;
@@ -113,6 +121,28 @@ MODULE_IMPORT void kite_water_set_surface_tag(void*, const char*) noexcept;
 MODULE_IMPORT std::uint32_t kite_water_get_flags(const void*) noexcept;
 MODULE_IMPORT void kite_water_set_flags(void*, std::uint32_t) noexcept;
 
+// SplineScatter imports
+MODULE_IMPORT std::uint64_t kite_scatter_get_target_uuid(const void*) noexcept;
+MODULE_IMPORT void kite_scatter_set_target_uuid(void*, std::uint64_t) noexcept;
+MODULE_IMPORT std::uint32_t kite_scatter_get_mode(const void*) noexcept;
+MODULE_IMPORT void kite_scatter_set_mode(void*, std::uint32_t) noexcept;
+MODULE_IMPORT float* kite_scatter_spacing_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_scatter_density_ptr(void*) noexcept;
+MODULE_IMPORT std::uint32_t* kite_scatter_seed_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_scatter_scale_min_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_scatter_scale_max_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_scatter_jitter_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_scatter_yaw_random_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_scatter_cull_dist_ptr(void*) noexcept;
+MODULE_IMPORT std::uint32_t kite_scatter_get_flags(const void*) noexcept;
+MODULE_IMPORT void kite_scatter_set_flags(void*, std::uint32_t) noexcept;
+MODULE_IMPORT std::uint32_t kite_scatter_get_mesh(const void*, char*, std::uint32_t) noexcept;
+MODULE_IMPORT void kite_scatter_set_mesh(void*, const char*) noexcept;
+MODULE_IMPORT std::uint32_t kite_scatter_get_material(const void*, char*, std::uint32_t) noexcept;
+MODULE_IMPORT void kite_scatter_set_material(void*, const char*) noexcept;
+MODULE_IMPORT std::uint32_t kite_scatter_get_instance_count(const void*) noexcept;
+MODULE_IMPORT void kite_scatter_rebuild_now(void*) noexcept;
+
 namespace KiteSpline::Editor {
 
 inline constexpr const char* kSplinePanelId = "kite.spline/EditMode";
@@ -120,6 +150,7 @@ inline constexpr const char* kSplineTemplateId = "kite.spline/SplineTemplate";
 inline constexpr const char* kFollowerTemplateId = "kite.spline/FollowerTemplate";
 inline constexpr const char* kJunctionTemplateId = "kite.spline/JunctionTemplate";
 inline constexpr const char* kWaterTemplateId = "kite.spline/WaterRibbonTemplate";
+inline constexpr const char* kScatterTemplateId = "kite.spline/ScatterTemplate";
 
 enum class SurfaceSnapMode : std::uint8_t {
     Off = 0,
@@ -190,5 +221,6 @@ void DrawSplineInspector(void*, Kite::SDK::EntityRef entity, void* value);
 void DrawFollowerInspector(void*, Kite::SDK::EntityRef entity, void* value);
 void DrawJunctionInspector(void*, Kite::SDK::EntityRef entity, void* value);
 void DrawWaterRibbonInspector(void*, Kite::SDK::EntityRef entity, void* value);
+void DrawScatterInspector(void*, Kite::SDK::EntityRef entity, void* value);
 
 } // namespace KiteSpline::Editor
