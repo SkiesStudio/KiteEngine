@@ -43,6 +43,9 @@ struct GrassBendStampGPU {
 
 Texture2D<float2>                   g_PrevBendMap : register(t0, space1);
 StructuredBuffer<GrassBendStampGPU> g_Stamps      : register(t1, space1);
+#if defined(__spirv__)
+[[vk::image_format("rg16f")]]
+#endif
 RWTexture2D<float2>                 g_OutBendMap  : register(u2, space1);
 
 [numthreads(8, 8, 1)]

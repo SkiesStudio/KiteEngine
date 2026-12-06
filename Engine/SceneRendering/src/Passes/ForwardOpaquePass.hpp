@@ -89,6 +89,7 @@ namespace Kite::Passes {
         bool EnableCameraGPUIndirect = false;
         bool Stage1PreOpaqueRan = false;
         bool ForwardDepthPrepassRan = false;
+        bool CameraIndirectFoliageOnly = false;
     };
 
     class ForwardOpaquePass final : public IRenderPass {

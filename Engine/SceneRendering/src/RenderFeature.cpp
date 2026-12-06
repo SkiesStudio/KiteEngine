@@ -251,9 +251,13 @@ namespace Kite {
                     });
                 }
                 if (fs) {
+                    const bool hasInstancedFoliage = ctx.World && !ctx.World->InstancedBatches.empty();
                     const bool enableCamIndirect =
-                        !vis->UseVisibilityBuffer && bs->EffectiveRoute &&
-                        bs->EffectiveRoute->GeometryRoute == EffectiveGeometryRoute::GPUCulledIndexedIndirectLOD;
+                        bs->EffectiveRoute &&
+                        ((!vis->UseVisibilityBuffer &&
+                          bs->EffectiveRoute->GeometryRoute == EffectiveGeometryRoute::GPUCulledIndexedIndirectLOD) ||
+                         (vis->UseVisibilityBuffer && hasInstancedFoliage));
+                    const bool camIndirectFoliageOnly = vis->UseVisibilityBuffer && hasInstancedFoliage;
                     bs->ForwardOpaquePass->SetFrameInputs({
                         fs, base->ForwardOutSlot.Native, base->ForwardOutSlot.RTV,
                         bs->SceneDepthTexture, bs->SceneDepthDSV, bs->ActivePipeline,
@@ -266,7 +270,8 @@ namespace Kite {
                         bs->OpaqueSceneNormal && bs->OpaqueSceneNormal->IsValid() && vis->GeometrySurfaceReady,
                         enableCamIndirect,
                         vis->UseDecals,
-                        vis->UseForwardDepthPrepass
+                        vis->UseForwardDepthPrepass,
+                        camIndirectFoliageOnly
                     });
                 }
             }

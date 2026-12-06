@@ -191,55 +191,57 @@ namespace Kite::Passes {
         uint32_t totalFoliageEligible = 0u;
         const size_t matCount = m_Owner->m_DrawListBuilder->GetMaterialDrawCount();
 
-        for (size_t qi = 0u; qi < fs.DrawList.OpaqueQueue.size() && totalEligible < kMaxIndirectDraws; ++qi) {
-            const auto& item = fs.DrawList.OpaqueQueue[qi];
-            if (item.IsSkinned || item.UseCustomShader || item.HandledByVisibilityBuffer) continue;
-            if (item.SurfaceType != SurfaceType::Opaque && item.SurfaceType != SurfaceType::Cutout) continue;
-            if (item.WorldMeshIndex >= fs.InstanceSlice.WorldMeshToInstanceIndex.size() ||
-                item.WorldMeshIndex >= fs.InstanceSlice.WorldMeshArenaHandles.size() ||
-                skipWorldMesh[item.WorldMeshIndex] != 0u) {
-                continue;
-            }
-            const uint32_t instIdx = fs.InstanceSlice.WorldMeshToInstanceIndex[item.WorldMeshIndex];
-            if (instIdx == UINT32_MAX || instIdx >= fs.InstanceSlice.InstanceCount || claimedInstances[instIdx] != 0u) {
-                continue;
-            }
-            if (!fs.InstanceSlice.WorldMeshArenaHandles[item.WorldMeshIndex].Valid) continue;
-            if (item.DrawResourceIndex >= matCount || !m_Owner->m_DrawListBuilder->GetMaterialDraw(item.DrawResourceIndex)) continue;
-
-            // Per-instance ColorPrimary/Secondary/Params/MaterialExtra travel via t1/space8
-            // so instances sharing fixed-slot b3/space1 material bindings merge into one indirect draw.
-            IndirectMaterialCompatKey itemKey = makeCompatKey(item);
-            size_t foundGroup = groups.size();
-            for (size_t gi = 0u; gi < groups.size(); ++gi) {
-                if (groups[gi].CompatKey.Matches(itemKey)) {
-                    foundGroup = gi;
-                    break;
+        if (!f.CameraIndirectFoliageOnly) {
+            for (size_t qi = 0u; qi < fs.DrawList.OpaqueQueue.size() && totalEligible < kMaxIndirectDraws; ++qi) {
+                const auto& item = fs.DrawList.OpaqueQueue[qi];
+                if (item.IsSkinned || item.UseCustomShader || item.HandledByVisibilityBuffer) continue;
+                if (item.SurfaceType != SurfaceType::Opaque && item.SurfaceType != SurfaceType::Cutout) continue;
+                if (item.WorldMeshIndex >= fs.InstanceSlice.WorldMeshToInstanceIndex.size() ||
+                    item.WorldMeshIndex >= fs.InstanceSlice.WorldMeshArenaHandles.size() ||
+                    skipWorldMesh[item.WorldMeshIndex] != 0u) {
+                    continue;
                 }
+                const uint32_t instIdx = fs.InstanceSlice.WorldMeshToInstanceIndex[item.WorldMeshIndex];
+                if (instIdx == UINT32_MAX || instIdx >= fs.InstanceSlice.InstanceCount || claimedInstances[instIdx] != 0u) {
+                    continue;
+                }
+                if (!fs.InstanceSlice.WorldMeshArenaHandles[item.WorldMeshIndex].Valid) continue;
+                if (item.DrawResourceIndex >= matCount || !m_Owner->m_DrawListBuilder->GetMaterialDraw(item.DrawResourceIndex)) continue;
+
+                // Per-instance ColorPrimary/Secondary/Params/MaterialExtra travel via t1/space8
+                // so instances sharing fixed-slot b3/space1 material bindings merge into one indirect draw.
+                IndirectMaterialCompatKey itemKey = makeCompatKey(item);
+                size_t foundGroup = groups.size();
+                for (size_t gi = 0u; gi < groups.size(); ++gi) {
+                    if (groups[gi].CompatKey.Matches(itemKey)) {
+                        foundGroup = gi;
+                        break;
+                    }
+                }
+                if (foundGroup == groups.size()) {
+                    if (groups.size() >= kMaxBuckets) continue;
+                    BucketGroup ng{};
+                    ng.Surface = item.SurfaceType;
+                    ng.Cull = item.CullMode;
+                    ng.DepthWrite = item.DepthWrite;
+                    ng.DrawResourceIndex = item.DrawResourceIndex;
+                    ng.CompatKey = std::move(itemKey);
+                    ng.PushConsts = item.PushConsts;
+                    groups.push_back(std::move(ng));
+                }
+                auto& g = groups[foundGroup];
+                g.QueueIndices.push_back(qi);
+                g.MinInst = std::min(g.MinInst, instIdx);
+                g.MaxInst = std::max(g.MaxInst, instIdx);
+                claimedInstances[instIdx] = 1u;
+                indirectMaterials[instIdx] = {
+                    item.PushConsts.ColorPrimary,
+                    item.PushConsts.ColorSecondary,
+                    item.PushConsts.Params,
+                    item.PushConsts.MaterialExtra
+                };
+                ++totalEligible;
             }
-            if (foundGroup == groups.size()) {
-                if (groups.size() >= kMaxBuckets) continue;
-                BucketGroup ng{};
-                ng.Surface = item.SurfaceType;
-                ng.Cull = item.CullMode;
-                ng.DepthWrite = item.DepthWrite;
-                ng.DrawResourceIndex = item.DrawResourceIndex;
-                ng.CompatKey = std::move(itemKey);
-                ng.PushConsts = item.PushConsts;
-                groups.push_back(std::move(ng));
-            }
-            auto& g = groups[foundGroup];
-            g.QueueIndices.push_back(qi);
-            g.MinInst = std::min(g.MinInst, instIdx);
-            g.MaxInst = std::max(g.MaxInst, instIdx);
-            claimedInstances[instIdx] = 1u;
-            indirectMaterials[instIdx] = {
-                item.PushConsts.ColorPrimary,
-                item.PushConsts.ColorSecondary,
-                item.PushConsts.Params,
-                item.PushConsts.MaterialExtra
-            };
-            ++totalEligible;
         }
 
         // M45-C1.2: Wire resolved world.InstancedBatches into Forward+ GPU indirect buckets
