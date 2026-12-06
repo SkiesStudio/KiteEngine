@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M41`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M41`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
 
 Each active milestone owns two canonical planning documents:
 
@@ -29,7 +29,9 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M34 Advanced Open-World Authoring: Non-Destructive Terrain Layers, Road/River Networks & World Streaming *(Post-M33)* | 63 | [Plan](MILESTONE_34_ADVANCED_WORLD_AND_STREAMING/PLAN.md) | [Architecture](MILESTONE_34_ADVANCED_WORLD_AND_STREAMING/ARCHITECTURE.md) |
 | M35 Production Foliage & Vegetation Ecosystem (`Plugins/Foliage`, Hierarchical Wind, Grass Interaction & Impostors) *(Post-M33)* | 64 | [Plan](MILESTONE_35_FOLIAGE_AND_VEGETATION/PLAN.md) | [Architecture](MILESTONE_35_FOLIAGE_AND_VEGETATION/ARCHITECTURE.md) |
 | M36 Material System 2.0 (`MaterialInstance`, `MaterialFunction`, 70+ Nodes, `Cutout` VisBuffer & Mip Texture Streaming) *(Post-M26/M28/M33 Wave 0)* | 65 | [Plan](MILESTONE_36_MATERIAL_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_36_MATERIAL_SYSTEM_2_0/ARCHITECTURE.md) |
-| M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0 *(Post-M28/M29/M30/M32)* | 66 | [Plan](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) | [Architecture](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/ARCHITECTURE.md) |
+| M36B Pre-M37 Render Hardening, VSM/Vulkan Optimization, Reversed-Z & RDG Blackboard *(Post-M30/M36 — Strictly Pre-M37)* | 65B | [Plan](MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/PLAN.md) | [Architecture](MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/ARCHITECTURE.md) |
+| M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0 *(Post-M28/M29/M30/M32/M36B)* | 66 | [Plan](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) | [Architecture](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/ARCHITECTURE.md) |
+| M37B Post-M37 Render Polish, Shading-Tile Binning, Live `RenderWorker` & Core Hygiene *(Post-M37)* | 66B | [Plan](MILESTONE_37B_RENDER_POLISH_AND_CONCURRENCY/PLAN.md) | [Architecture](MILESTONE_37B_RENDER_POLISH_AND_CONCURRENCY/ARCHITECTURE.md) |
 | M38 Character Animation & Deformation 2.0 *(Era 6 — Post-M29/M29C/M30/M32)* | 67 | [Plan](MILESTONE_38_ANIMATION_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_38_ANIMATION_SYSTEM_2_0/ARCHITECTURE.md) |
 | M39 Visual FX 2.0 (Full GPU Parity, Depth Collision, Half-Res, Particle Lights & Beams) *(Era 6 — Post-M29B/M29E/M30/M32)* | 68 | [Plan](MILESTONE_39_VFX_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_39_VFX_SYSTEM_2_0/ARCHITECTURE.md) |
 | M40 Editor UI Architecture Extraction, `nanosvg` Icon Pipeline & High-Depth Visual Overhaul *(Post-M24/M25 — Zero Hard M26–M39 Deps)* | 69 | [Plan](MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/PLAN.md) | [Architecture](MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/ARCHITECTURE.md) |
