@@ -84,6 +84,7 @@ namespace Kite {
         KITE_API RenderStateSnapshot GetStateSnapshot() const;
         KITE_API uint64_t GetStateEpoch() const;
         KITE_API bool IsOwnerThread() const;
+        KITE_API bool TransferOwnerThread(std::thread::id newOwner);
         KITE_API bool RequireOwner(std::string_view operation) const;
         KITE_API RenderOwnershipReport GetOwnershipReport() const;
         KITE_API bool ConfigureProductArguments(int argc, char* const* argv, std::string& error);
@@ -156,6 +157,7 @@ namespace Kite {
         RenderQualityBudgetReport m_LastBudgetReport{};
         RenderWorld m_ScratchWorld{};
         bool m_ScratchWorldInUse = false;
+        std::atomic<uint32_t> m_LastPhysicsDebugLineCount{0};
     };
 
 }

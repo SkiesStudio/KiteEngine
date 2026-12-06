@@ -13,6 +13,8 @@ namespace Kite {
         virtual ~ApplicationRenderContext() = default;
         virtual bool Present(const Window& window) = 0;
         virtual void RequestNextFrameCapture(FrameCaptureCallback) {}
+        virtual bool Flush() { return true; }
+        virtual void OnWindowResize(uint32_t /*width*/, uint32_t /*height*/) {}
         virtual void Shutdown() = 0;
     };
 

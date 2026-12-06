@@ -116,7 +116,7 @@ namespace Kite::RHI {
         std::atomic<bool> Live = true;
         std::atomic<uint64_t> AccessCacheMutationSeq{1};
         uint32_t NextFreeSlotHint = 0;
-        std::thread::id Thread = std::this_thread::get_id();
+        std::atomic<std::thread::id> Thread{std::this_thread::get_id()};
         std::function<void()> DestroyDevice;
         std::vector<Slot> Slots;
         std::unordered_map<const void*, std::weak_ptr<RHIResourceGeneration>> Aliases;
@@ -593,12 +593,20 @@ namespace Kite::RHI {
         return true;
     }
     uint64_t RHIResourceService::GetEpoch() const { return m_Owner && m_Owner->Live ? m_Owner->Epoch : 0; }
-    bool RHIResourceService::IsOwnerThread() const { return m_Owner && m_Owner->Live && m_Owner->Thread == std::this_thread::get_id(); }
+    bool RHIResourceService::IsOwnerThread() const {
+        return m_Owner && m_Owner->Live &&
+            m_Owner->Thread.load(std::memory_order_acquire) == std::this_thread::get_id();
+    }
+    bool RHIResourceService::TransferOwnerThread(std::thread::id newOwner) {
+        if (!m_Owner || !m_Owner->Live || !IsOwnerThread() || newOwner == std::thread::id{}) return false;
+        m_Owner->Thread.store(newOwner, std::memory_order_release);
+        return true;
+    }
 
     RHIResourceLease RHIResourceService::Publish(RHIResourceKind kind, std::string name,
         std::initializer_list<const void*> aliases, std::function<void()> cleanup, std::vector<RHIResourceLease> dependencies) {
         auto owner = m_Owner;
-        if (!owner || !owner->Live || owner->Thread != std::this_thread::get_id()) return {};
+        if (!owner || !owner->Live || owner->Thread.load(std::memory_order_acquire) != std::this_thread::get_id()) return {};
         for (const auto& dependency : dependencies) if (!dependency.IsLive() || dependency.GetHandle().Epoch != owner->Epoch) return {};
         for (auto alias : aliases) if (alias && AcquireNative(alias).IsLive()) return {};
         const uint32_t totalSlots = static_cast<uint32_t>(owner->Slots.size());

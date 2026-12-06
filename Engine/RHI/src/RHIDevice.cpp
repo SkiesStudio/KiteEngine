@@ -64,6 +64,15 @@ namespace Kite::RHI {
         }
     }
 
+    bool RHIDevice::TransferOwnerThread(std::thread::id newOwner) {
+        if (!m_Initialized || !m_Resources.IsOwnerThread() || newOwner == std::thread::id{}) return false;
+        if (IsNativeReady() && GetState() != RHIDeviceState::Lost) {
+            WaitIdle();
+            m_Resources.CollectAfterDrain();
+        }
+        return m_Resources.TransferOwnerThread(newOwner);
+    }
+
     RHIDevice::~RHIDevice() {
         if (m_Initialized) {
             Shutdown();

@@ -121,6 +121,7 @@ int RuntimeMain(int argc, char** argv) {
         bool checkContent = false;
         bool verifyUISequence = false;
         bool requirePrewarmedShaders = false;
+        bool syncRender = false;
         float fixedStepDt = 0.0f;
         std::filesystem::path captureFramePath;
         std::filesystem::path traceOutPath;
@@ -130,6 +131,7 @@ int RuntimeMain(int argc, char** argv) {
             if (arg == "--verify-simulation") verifySimulation = true;
             else if (arg == "--check-content") checkContent = true;
             else if (arg == "--ui-verify-sequence") verifyUISequence = true;
+            else if (arg == "--sync-render") syncRender = true;
             else if (arg == "--require-prewarmed-shaders") requirePrewarmedShaders = true;
             else if (arg.rfind("--capture-frame=", 0) == 0) captureFramePath = Kite::PathFromUtf8(arg.substr(16));
             else if (arg.rfind("--trace-out=", 0) == 0) traceOutPath = Kite::PathFromUtf8(arg.substr(12));
@@ -198,35 +200,80 @@ int RuntimeMain(int argc, char** argv) {
         std::unique_ptr<Kite::Application> app;
         std::shared_ptr<Kite::RuntimeLayer> layer;
         Kite::RuntimeRenderContext* nativePresenter=nullptr;
-        if (!Kite::RHI::RHISwitcher::InitializeProduct(rhiConfig, [&](Kite::GraphicsAPI api) {
-            try {
-                nativePresenter=nullptr;
-                spec.GraphicsBackend = api;
-                app = std::make_unique<Kite::Application>(spec);
-                app->RegisterService(std::make_shared<PhysicsApplicationService>());
-                layer = std::make_shared<Kite::RuntimeLayer>(projectPath,startup.ProjectDefinition);
-                if (verifyUISequence) layer->SetVerifyUISequence(true);
-                if (fixedStepDt > 0.0f) layer->SetFixedStepDelta(fixedStepDt);
-                if (!traceOutPath.empty()) layer->SetTraceOutputPath(traceOutPath);
-                if (!captureFramePath.empty()) layer->SetCaptureFramePath(captureFramePath, frameLimit ? frameLimit : 5u);
-                app->PushLayer(layer);
-                auto presenter=std::make_unique<Kite::RuntimeRenderContext>(app->GetWindow());
-                nativePresenter=presenter.get();app->SetRenderContext(std::move(presenter));
-                return true;
-            } catch (const std::exception& error) {
-                KITE_ERROR("Runtime backend candidate failed: {0}", error.what());
-                layer.reset();
-                app.reset();
-                return false;
+        const bool effectiveSyncRender = syncRender || verifySimulation;
+        bool productInitialized = false;
+        if (effectiveSyncRender) {
+            productInitialized = Kite::RHI::RHISwitcher::InitializeProduct(rhiConfig, [&](Kite::GraphicsAPI api) {
+                try {
+                    nativePresenter=nullptr;
+                    spec.GraphicsBackend = api;
+                    app = std::make_unique<Kite::Application>(spec);
+                    app->RegisterService(std::make_shared<PhysicsApplicationService>());
+                    auto presenter=std::make_unique<Kite::RuntimeRenderContext>(app->GetWindow(), true);
+                    nativePresenter=presenter.get();app->SetRenderContext(std::move(presenter));
+                    layer = std::make_shared<Kite::RuntimeLayer>(projectPath,startup.ProjectDefinition);
+                    if (verifyUISequence) layer->SetVerifyUISequence(true);
+                    if (fixedStepDt > 0.0f) layer->SetFixedStepDelta(fixedStepDt);
+                    if (!traceOutPath.empty()) layer->SetTraceOutputPath(traceOutPath);
+                    if (!captureFramePath.empty()) layer->SetCaptureFramePath(captureFramePath, frameLimit ? frameLimit : 5u);
+                    app->PushLayer(layer);
+                    return true;
+                } catch (const std::exception& error) {
+                    KITE_ERROR("Runtime backend candidate failed: {0}", error.what());
+                    layer.reset();
+                    app.reset();
+                    return false;
+                }
+            });
+        } else if (rhiConfig.PreferredBackend != Kite::RHI::RHIType::None || rhiConfig.RawArgument.empty()) {
+            auto preferred = rhiConfig.PreferredBackend == Kite::RHI::RHIType::None
+                ? Kite::RHI::RHIType::Direct3D12
+                : rhiConfig.PreferredBackend;
+            std::vector<Kite::RHI::RHIType> candidates{preferred};
+            if (rhiConfig.AllowFallback) {
+                candidates.push_back(preferred == Kite::RHI::RHIType::Direct3D12
+                    ? Kite::RHI::RHIType::Vulkan
+                    : Kite::RHI::RHIType::Direct3D12);
             }
-        })) throw std::runtime_error("No requested backend could initialize the Runtime");
+            for (auto backend : candidates) {
+                try {
+                    nativePresenter = nullptr;
+                    spec.GraphicsBackend = Kite::RHI::RHISwitcher::ToGraphicsAPI(backend);
+                    app = std::make_unique<Kite::Application>(spec);
+                    app->RegisterService(std::make_shared<PhysicsApplicationService>());
+                    Kite::RHI::RHIDeviceDesc devDesc{};
+                    devDesc.PreferredBackend = backend;
+                    devDesc.AllowFallback = false;
+                    devDesc.AdapterIndex = rhiConfig.AdapterIndex;
+                    devDesc.EnableValidation = rhiConfig.EnableValidation;
+                    auto presenter = std::make_unique<Kite::RuntimeRenderContext>(app->GetWindow(), false, devDesc);
+                    nativePresenter = presenter.get();
+                    app->SetRenderContext(std::move(presenter));
+                    layer = std::make_shared<Kite::RuntimeLayer>(projectPath, startup.ProjectDefinition);
+                    if (verifyUISequence) layer->SetVerifyUISequence(true);
+                    if (fixedStepDt > 0.0f) layer->SetFixedStepDelta(fixedStepDt);
+                    if (!traceOutPath.empty()) layer->SetTraceOutputPath(traceOutPath);
+                    if (!captureFramePath.empty()) layer->SetCaptureFramePath(captureFramePath, frameLimit ? frameLimit : 5u);
+                    app->PushLayer(layer);
+                    productInitialized = true;
+                    break;
+                } catch (const std::exception& error) {
+                    KITE_ERROR("Runtime backend candidate failed: {0}", error.what());
+                    layer.reset();
+                    app.reset();
+                    nativePresenter = nullptr;
+                }
+            }
+        }
+        if (!productInitialized) throw std::runtime_error("No requested backend could initialize the Runtime");
         Kite::RegisterCoreEngineSubsystems();
         std::string subsystemInitError;
         if (!Kite::EngineSubsystemRegistry::Get().InitAll(&subsystemInitError)) {
             throw std::runtime_error(subsystemInitError);
         }
-        KITE_INFO("Runtime render context: Native sampled presentation ({0})",
-            Kite::RHI::RHITypeToString(Kite::RHI::RHISwitcher::GetActiveBackend()));
+        KITE_INFO("Runtime render context: Native sampled presentation ({0}, {1})",
+            Kite::RHI::RHITypeToString(Kite::RHI::RHISwitcher::GetActiveBackend()),
+            effectiveSyncRender ? "--sync-render" : "async RenderWorker QueueCapacity=2");
         if (verifySimulation) layer->VerifySimulationContract();
         else if (!app->Run(frameLimit)) throw std::runtime_error("Runtime rendering or presentation failed");
         if(!verifySimulation&&nativePresenter) {
@@ -256,16 +303,23 @@ int RuntimeMain(int argc, char** argv) {
     } catch (const std::exception& e) {
         KITE_CRITICAL("Unhandled Runtime Exception: {0}", e.what());
         fprintf(stderr, "[FATAL] Unhandled Runtime Exception: %s\n", e.what());
-        Kite::RHI::RHIDevice::Get().Shutdown();
+        if (Kite::RHI::RHIDevice::Get().IsInitialized() && Kite::RHI::RHIDevice::Get().IsOwnerThread()) {
+            Kite::RHI::RHIDevice::Get().Shutdown();
+        }
         return 1;
     } catch (...) {
         KITE_CRITICAL("Unhandled unknown exception caught in Runtime main!");
         fprintf(stderr, "[FATAL] Unhandled unknown exception caught in Runtime main!\n");
-        Kite::RHI::RHIDevice::Get().Shutdown();
+        if (Kite::RHI::RHIDevice::Get().IsInitialized() && Kite::RHI::RHIDevice::Get().IsOwnerThread()) {
+            Kite::RHI::RHIDevice::Get().Shutdown();
+        }
         return 1;
     }
 
-    return Kite::RHI::RHIDevice::Get().Shutdown() ? 0 : 1;
+    if (Kite::RHI::RHIDevice::Get().IsInitialized()) {
+        return Kite::RHI::RHIDevice::Get().Shutdown() ? 0 : 1;
+    }
+    return 0;
 }
 
 #ifdef _WIN32

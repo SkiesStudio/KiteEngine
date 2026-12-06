@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/DecodedImage.hpp>
 #include <glm/glm.hpp>
 #include <memory>
@@ -43,14 +44,14 @@ namespace Kite {
 
     class CanvasRenderer {
     public:
-        CanvasRenderer();
-        ~CanvasRenderer();
+        KITE_API CanvasRenderer();
+        KITE_API ~CanvasRenderer();
 
-        CanvasSubmission Submit(const CanvasDrawData& batch, RHI::RHITexture* target);
-        CanvasSubmission Submit(const CanvasRenderPacket& packet, RHI::RHITexture* target);
+        KITE_API CanvasSubmission Submit(const CanvasDrawData& batch, RHI::RHITexture* target);
+        KITE_API CanvasSubmission Submit(const CanvasRenderPacket& packet, RHI::RHITexture* target);
 
-        uint32_t GetBufferRingSlotCount() const;
-        size_t GetActiveBufferRingSlotIndex() const;
+        KITE_API uint32_t GetBufferRingSlotCount() const;
+        KITE_API size_t GetActiveBufferRingSlotIndex() const;
 
     private:
         struct Storage;

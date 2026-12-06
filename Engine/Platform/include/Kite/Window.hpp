@@ -64,6 +64,9 @@ namespace Kite {
         KITE_API void Hide();
         bool IsVisible() const { return m_Data.Visible; }
         KITE_API bool IsMaximized() const;
+        KITE_API bool IsMinimized() const;
+        KITE_API void GetFramebufferSize(u32& outWidth, u32& outHeight) const;
+        KITE_API f32 GetContentScale() const;
         bool HasCustomTitlebar() const { return m_Data.CustomTitlebar; }
         KITE_API void SetCustomTitlebarMetrics(u32 heightPx, u32 leftExcludePx, u32 rightExcludePx, bool dragEnabled);
 

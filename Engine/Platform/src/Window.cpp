@@ -472,6 +472,32 @@ namespace Kite {
         return false;
     }
 
+    bool Window::IsMinimized() const {
+        if (m_Window) {
+            return glfwGetWindowAttrib(m_Window, GLFW_ICONIFIED) == GLFW_TRUE;
+        }
+        return false;
+    }
+
+    void Window::GetFramebufferSize(u32& outWidth, u32& outHeight) const {
+        outWidth = 0;
+        outHeight = 0;
+        if (!m_Window || IsMinimized()) {
+            return;
+        }
+        int w = 0, h = 0;
+        glfwGetFramebufferSize(m_Window, &w, &h);
+        outWidth = (w > 0) ? static_cast<u32>(w) : 0u;
+        outHeight = (h > 0) ? static_cast<u32>(h) : 0u;
+    }
+
+    f32 Window::GetContentScale() const {
+        if (!m_Window) return 1.0f;
+        float xscale = 1.0f, yscale = 1.0f;
+        glfwGetWindowContentScale(m_Window, &xscale, &yscale);
+        return (xscale > 0.25f && yscale > 0.25f) ? std::max(xscale, yscale) : 1.0f;
+    }
+
     void Window::SetCustomTitlebarMetrics(u32 heightPx, u32 leftExcludePx, u32 rightExcludePx, bool dragEnabled) {
 #ifdef _WIN32
         if (auto* state = static_cast<Win32CustomTitlebarState*>(m_PlatformTitlebarState)) {

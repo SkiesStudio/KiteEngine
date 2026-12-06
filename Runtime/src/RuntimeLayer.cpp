@@ -1,5 +1,6 @@
 #include <Kite/AssetManager.hpp>
 #include "RuntimeLayer.hpp"
+#include "RuntimeRenderContext.hpp"
 #include <Kite/ProjectRenderSettingsSync.hpp>
 #include <Kite/Application.hpp>
 #include <Kite/Package.hpp>
@@ -138,8 +139,11 @@ namespace Kite {
         // 3. Initialize Physics Scene
         m_PhysicsScene = std::make_unique<PhysicsScene>();
 
-        // 4. Initialize unified RenderService
-        if (!RenderService::Get().Init()) throw std::runtime_error("Runtime render service initialization failed");
+        // 4. Initialize unified RenderService (async RenderWorker initializes its own on worker thread)
+        auto* rc = dynamic_cast<RuntimeRenderContext*>(Application::Get().GetRenderContext());
+        if (!rc || !rc->IsAsyncWorkerActive()) {
+            if (!RenderService::Get().Init()) throw std::runtime_error("Runtime render service initialization failed");
+        }
 
         // 4. Initial Perspective Camera
         const float aspect = (m_WindowHeight > 0) ? (static_cast<float>(m_WindowWidth) / static_cast<float>(m_WindowHeight)) : (16.0f / 9.0f);
@@ -527,7 +531,9 @@ namespace Kite {
             m_SimulationDriver.AdvanceFrame(stepDt, *m_Scene, m_PhysicsScene.get());
         }
 
-        // 3. Render Scene via CameraDirector & unified RenderService
+        // 3. Stage RenderWorkerFrame via CameraDirector (pipelined async worker or --sync-render)
+        auto* rc = dynamic_cast<RuntimeRenderContext*>(Application::Get().GetRenderContext());
+        m_PendingWorkerFrame.reset();
         if (m_Scene) {
             const auto authoredFog = ExtractVolumetricFog(*m_Scene);
             const auto authoredDDGI = ExtractDDGIProbeGrid(*m_Scene);
@@ -548,21 +554,118 @@ namespace Kite {
 
             auto& director = m_Scene->GetCameraDirector();
             const bool hasDirectorCam = director.HasActiveCamera();
-            ViewDispatchParams dispatch;
-            dispatch.Width = m_WindowWidth;
-            dispatch.Height = m_WindowHeight;
-            dispatch.BaseSettings = settings;
-            dispatch.Physics = m_PhysicsScene.get();
-            dispatch.IsGameplayView = true;
-            dispatch.TransformsCurrent = true;
-            dispatch.DeltaTime = ts.GetSeconds();
-            dispatch.ProfilerFrameIndex = Application::Get().GetProfilerFrameIndex();
-            if (m_FixedStepDelta > 0.0f) dispatch.DeltaTime = m_FixedStepDelta;
-            dispatch.MainCameraOverride = hasDirectorCam ? nullptr : &m_Camera;
-            dispatch.ForceMainCameraCut = (hasDirectorCam != m_HadDirectorCamera);
+            const float deltaTime = (m_FixedStepDelta > 0.0f) ? m_FixedStepDelta : ts.GetSeconds();
+            const bool forceCut = (hasDirectorCam != m_HadDirectorCamera);
+            const bool directorCut = director.ConsumeCameraCut();
+            const uint64_t profilerFrameIdx = Application::Get().GetProfilerFrameIndex();
 
-            const auto result = SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
-            if (!result.Success) throw std::runtime_error("Runtime view failed: " + result.ErrorMessage);
+            if (rc) {
+                RenderWorkerFrame frame{};
+                (void)rc->AcquireRecycledWorld(frame.World);
+
+                const PerspectiveCamera mainCam = hasDirectorCam ? director.GetBlendedCamera() : m_Camera;
+                SceneExtractionOptions extractOpts{};
+                extractOpts.CameraOverride = &mainCam;
+                extractOpts.UpdateTransforms = false;
+                extractOpts.FallbackAspectRatio = aspect;
+                extractOpts.CullingMask = hasDirectorCam ? director.GetMainCullingMask() : 0xFFFFFFFFu;
+                extractOpts.IsGameplayViewOverride = true;
+                ExtractRenderWorldInto(*m_Scene, frame.World, extractOpts);
+
+                const auto& targetTextureViews = director.GetTargetTextureViews();
+                if (!targetTextureViews.empty()) {
+                    for (const auto& rtView : targetTextureViews) {
+                        RenderWorkerAuxView aux{};
+                        aux.Request.Kind = RenderViewKind::SecondaryCamera;
+                        aux.Request.Width = rtView.TargetTextureWidth;
+                        aux.Request.Height = rtView.TargetTextureHeight;
+                        aux.Request.Camera = rtView.Camera;
+                        aux.Request.Settings = settings;
+                        aux.Request.Settings.ShowPhysicsDebug = false;
+                        aux.Request.Settings.DebugDraw = ViewportDebugDrawSettings::Disabled();
+                        if (rtView.OverridePostProcess) rtView.PostProcess.ApplyTo(aux.Request.Settings);
+                        aux.Request.ViewportRect = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+                        aux.Request.ClearMode = rtView.ClearMode;
+                        aux.Request.CullingMask = rtView.CullingMask;
+                        aux.Request.IsGameplayView = true;
+                        aux.Request.ViewInstanceKey = static_cast<uint64_t>(rtView.CameraUUID) ^ 0x525443414D000000ull;
+                        aux.Request.SkipTargetTextureId = rtView.TargetTextureId;
+                        aux.Request.PhysicsScene = nullptr;
+                        aux.Request.Name = "RenderTarget:" + rtView.TargetTextureId;
+                        aux.Request.CameraCut = forceCut;
+                        aux.Request.TransformsCurrent = true;
+                        aux.Request.DeltaTime = deltaTime;
+                        aux.TargetTextureId = rtView.TargetTextureId;
+                        frame.PreMainViews.push_back(std::move(aux));
+                    }
+                }
+
+                ViewRequest& mainReq = frame.Request;
+                mainReq.Kind = RenderViewKind::Main;
+                mainReq.Width = m_WindowWidth;
+                mainReq.Height = m_WindowHeight;
+                mainReq.Camera = mainCam;
+                mainReq.Settings = settings;
+                if (hasDirectorCam && director.HasMainPostProcessOverride()) {
+                    director.GetMainPostProcessOverrides().ApplyTo(mainReq.Settings);
+                }
+                mainReq.ViewportRect = hasDirectorCam ? director.GetMainViewportRect() : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+                mainReq.ClearMode = hasDirectorCam ? director.GetMainClearMode() : ViewClearMode::ClearColorAndDepth;
+                mainReq.CullingMask = hasDirectorCam ? director.GetMainCullingMask() : 0xFFFFFFFFu;
+                mainReq.IsGameplayView = true;
+                mainReq.ViewInstanceKey = 0;
+                mainReq.PhysicsScene = nullptr;
+                mainReq.Name = "MainView";
+                mainReq.CameraCut = forceCut || (hasDirectorCam && directorCut);
+                mainReq.TransformsCurrent = true;
+                mainReq.DeltaTime = deltaTime;
+                mainReq.ProfilerFrameIndex = profilerFrameIdx;
+                frame.SkipMainView = (m_WindowWidth == 0 || m_WindowHeight == 0);
+
+                if (hasDirectorCam) {
+                    const auto& overlayViews = director.GetViewportOverlayViews();
+                    for (const auto& ov : overlayViews) {
+                        RenderWorkerAuxView aux{};
+                        aux.Request.Kind = RenderViewKind::SecondaryCamera;
+                        aux.Request.Width = m_WindowWidth;
+                        aux.Request.Height = m_WindowHeight;
+                        aux.Request.Camera = ov.Camera;
+                        aux.Request.Settings = settings;
+                        aux.Request.Settings.ShowPhysicsDebug = false;
+                        aux.Request.Settings.DebugDraw = ViewportDebugDrawSettings::Disabled();
+                        if (ov.OverridePostProcess) ov.PostProcess.ApplyTo(aux.Request.Settings);
+                        aux.Request.ViewportRect = ov.ViewportRect;
+                        aux.Request.ClearMode = ov.ClearMode;
+                        aux.Request.CullingMask = ov.CullingMask;
+                        aux.Request.IsGameplayView = true;
+                        aux.Request.ViewInstanceKey = static_cast<uint64_t>(ov.CameraUUID) ^ 0x4F564C5900000000ull;
+                        aux.Request.PhysicsScene = nullptr;
+                        aux.Request.Name = "OverlayCamera";
+                        aux.Request.CameraCut = forceCut;
+                        aux.Request.TransformsCurrent = true;
+                        aux.Request.DeltaTime = deltaTime;
+                        frame.PostMainViews.push_back(std::move(aux));
+                    }
+                }
+
+                m_PendingWorkerFrame = std::move(frame);
+            } else {
+                ViewDispatchParams dispatch;
+                dispatch.Width = m_WindowWidth;
+                dispatch.Height = m_WindowHeight;
+                dispatch.BaseSettings = settings;
+                dispatch.Physics = m_PhysicsScene.get();
+                dispatch.IsGameplayView = true;
+                dispatch.TransformsCurrent = true;
+                dispatch.DeltaTime = deltaTime;
+                dispatch.ProfilerFrameIndex = profilerFrameIdx;
+                dispatch.MainCameraOverride = hasDirectorCam ? nullptr : &m_Camera;
+                dispatch.ForceMainCameraCut = forceCut;
+
+                const auto result = SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
+                if (!result.Success) throw std::runtime_error("Runtime view failed: " + result.ErrorMessage);
+            }
+
             if (m_PhysicsScene) {
                 m_PhysicsScene->TickDebugDraws(stepDt);
             }
@@ -666,20 +769,38 @@ namespace Kite {
         SceneUISystem::DrainUIActions(*m_Scene, m_PendingUIActions);
 
         const bool hasUI = SceneUISystem::EvaluateAndRender(*m_Scene, m_Canvas, viewportSize, 1.0f, true, false);
-        auto* target = RHI::RHIDevice::Get().IsNativeReady() ? RenderService::Get().GetDefaultMainColorTarget() : nullptr;
-        if (hasUI) {
-            if (!m_Canvas.Submit(target)) throw std::runtime_error("Runtime Canvas submission failed");
-        }
+        auto* rc = dynamic_cast<RuntimeRenderContext*>(Application::Get().GetRenderContext());
 
-        if (!m_CaptureFramePath.empty() && !m_CaptureCompleted && !m_CaptureRequested &&
+        if (!m_CaptureFramePath.empty() && !m_CaptureCompleted.load(std::memory_order_acquire) && !m_CaptureRequested &&
             (m_CaptureTargetFrame == 0 || m_RenderFrameCount >= m_CaptureTargetFrame)) {
-            if (auto* rc = Application::Get().GetRenderContext()) {
+            if (rc) {
                 m_CaptureRequested = true;
                 rc->RequestNextFrameCapture([this](uint32_t w, uint32_t h, const std::vector<uint8_t>& rgba8) {
-                    m_CaptureCompleted = WriteRuntimePngRGBA8(m_CaptureFramePath, w, h, rgba8);
+                    const bool ok = WriteRuntimePngRGBA8(m_CaptureFramePath, w, h, rgba8);
+                    m_CaptureCompleted.store(ok, std::memory_order_release);
                     KITE_INFO("RUNTIME_FRAME_CAPTURED path={0} size={1}x{2} ok={3}",
-                              PathToUtf8(m_CaptureFramePath), w, h, m_CaptureCompleted);
+                              PathToUtf8(m_CaptureFramePath), w, h, ok);
                 });
+            }
+        }
+
+        if (rc) {
+            std::shared_ptr<const CanvasRenderPacket> canvasPacket;
+            if (hasUI) {
+                canvasPacket = m_Canvas.BuildPacket(false, glm::vec4(0.0f));
+            }
+            RenderWorkerFrame frame;
+            if (m_PendingWorkerFrame) {
+                frame = std::move(*m_PendingWorkerFrame);
+                m_PendingWorkerFrame.reset();
+            } else {
+                frame.SkipMainView = true;
+            }
+            rc->StageFrame(std::move(frame), std::move(canvasPacket));
+        } else {
+            auto* target = RHI::RHIDevice::Get().IsNativeReady() ? RenderService::Get().GetDefaultMainColorTarget() : nullptr;
+            if (hasUI) {
+                if (!m_Canvas.Submit(target)) throw std::runtime_error("Runtime Canvas submission failed");
             }
         }
     }
@@ -696,11 +817,18 @@ namespace Kite {
     void RuntimeLayer::OnDetach() {
         JobSystem::WaitForAll();
         KITE_INFO("RuntimeLayer detached - Shutting down Game Player");
+        auto* rc = dynamic_cast<RuntimeRenderContext*>(Application::Get().GetRenderContext());
+        if (rc) {
+            rc->DrainAndWait(5000u, true);
+        }
+        m_PendingWorkerFrame.reset();
         FlushTraceFile();
         Input::SetCursorMode(CursorMode::Normal);
         m_SimulationDriver.Reset();
         m_Canvas.Shutdown();
-        RenderService::Get().Shutdown();
+        if (!rc || !rc->IsAsyncWorkerActive()) {
+            RenderService::Get().Shutdown();
+        }
         if (m_Scene) {
             m_Scene->ClearRuntimeControl();
             m_Scene->OnRuntimeStop(m_PhysicsScene.get());

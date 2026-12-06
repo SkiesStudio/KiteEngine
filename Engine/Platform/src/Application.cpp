@@ -41,6 +41,9 @@ namespace Kite {
 
             // 4. Setup window resize callback
             m_Window->SetWindowResizeCallback([this](const WindowResizeEvent& e) {
+                if (m_RenderContext) {
+                    m_RenderContext->OnWindowResize(e.Width, e.Height);
+                }
                 if (e.Width > 0 && e.Height > 0) {
                     for (auto& layer : m_LayerStack) {
                         layer->OnWindowResize(e.Width, e.Height);
@@ -222,6 +225,9 @@ namespace Kite {
 #endif
             ++m_CompletedFrames;
             ++frames;
+        }
+        if (m_RenderContext && !m_RenderContext->Flush()) {
+            return false;
         }
         return true;
     }

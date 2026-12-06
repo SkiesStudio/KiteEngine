@@ -15,10 +15,13 @@
 #include <Kite/UI/UIDocument.hpp>
 #include <Kite/SceneUISystem.hpp>
 #include <Kite/SimulationDriver.hpp>
+#include <Kite/RenderWorker.hpp>
 #include "RuntimeComposition.hpp"
 
+#include <atomic>
 #include <memory>
 #include <filesystem>
+#include <optional>
 #include <vector>
 
 namespace Kite {
@@ -50,7 +53,7 @@ namespace Kite {
             m_CaptureFramePath = std::move(outputPath);
             m_CaptureTargetFrame = targetFrame;
         }
-        bool WasCaptureCompleted() const { return m_CaptureCompleted; }
+        bool WasCaptureCompleted() const { return m_CaptureCompleted.load(std::memory_order_acquire); }
 
     private:
         void LoadProjectAndStartScene();
@@ -90,7 +93,8 @@ namespace Kite {
         std::filesystem::path m_CaptureFramePath;
         uint32_t m_CaptureTargetFrame = 0;
         bool m_CaptureRequested = false;
-        bool m_CaptureCompleted = false;
+        std::atomic<bool> m_CaptureCompleted{false};
+        std::optional<RenderWorkerFrame> m_PendingWorkerFrame;
         float m_FixedStepDelta = 0.0f;
         std::filesystem::path m_TraceOutputPath;
         std::vector<std::string> m_TraceLines;

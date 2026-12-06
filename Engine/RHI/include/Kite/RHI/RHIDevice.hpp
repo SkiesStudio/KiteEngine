@@ -16,6 +16,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <thread>
 #include <vector>
 #include <functional>
 
@@ -100,6 +101,7 @@ namespace Kite::RHI {
         bool IsBackendSelected() const { return m_Initialized; }
         bool IsNativeReady() const { return m_Initialized && m_Device && m_GraphicsQueue; }
         bool IsOwnerThread() const { return m_Resources.IsOwnerThread(); }
+        KITE_API bool TransferOwnerThread(std::thread::id newOwner);
         void MarkRenderWorkerOwnershipSupported() { if (IsOwnerThread()) m_Capabilities.SupportsRenderWorkerOwnership = true; }
         bool IsContextReady() const { return m_ContextReady; }
         // Set by product composition only after window and entry points are ready.

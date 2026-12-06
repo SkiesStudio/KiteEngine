@@ -124,6 +124,7 @@ namespace Kite {
             m_PublishedMainDiagnostics = {};
         }
         m_Initialized.store(false, std::memory_order_release); m_Epoch = 0;
+        m_LastPhysicsDebugLineCount.store(0, std::memory_order_release);
         {
             std::lock_guard lock(m_OwnerMutex);
             m_Owner = {};
@@ -139,6 +140,24 @@ namespace Kite {
         if (owner == std::thread::id{} || owner != std::this_thread::get_id()) return false;
         const auto& device = RHI::RHIDevice::Get();
         return !device.IsNativeReady() || device.IsOwnerThread();
+    }
+    bool RenderService::TransferOwnerThread(std::thread::id newOwner) {
+        if (newOwner == std::thread::id{}) return false;
+        std::thread::id prevOwner;
+        {
+            std::lock_guard lock(m_OwnerMutex);
+            prevOwner = m_Owner;
+            if (prevOwner != std::thread::id{} && prevOwner != std::this_thread::get_id()) {
+                return false;
+            }
+        }
+        auto& device = RHI::RHIDevice::Get();
+        if (device.IsInitialized() && !device.TransferOwnerThread(newOwner)) {
+            return false;
+        }
+        std::lock_guard lock(m_OwnerMutex);
+        m_Owner = newOwner;
+        return true;
     }
     RenderServiceState RenderService::GetState() const {
         return GetStateSnapshot().State;
@@ -432,6 +451,7 @@ namespace Kite {
                 return finish(fail(diagnostic.empty()?"View preparation, recording or submission failed":diagnostic));
             }
             const auto& effectiveRoute = m_RHIRenderer->GetLastEffectiveViewRoute();
+            m_LastPhysicsDebugLineCount.store(m_RHIRenderer->GetPhysicsDebugLineCount(), std::memory_order_release);
             result.Success = true; result.CompletionToken = m_RHIRenderer->GetLastCompletion();
             result.DrawCallCount = m_RHIRenderer->GetDrawCallCount(); result.RenderedEntityCount = m_RHIRenderer->GetRenderedEntityCount();
             result.ResolvedSettings = settings;
@@ -598,7 +618,7 @@ namespace Kite {
     }
 
     uint32_t RenderService::GetPhysicsDebugLineCount() const {
-        return m_RHIRenderer ? m_RHIRenderer->GetPhysicsDebugLineCount() : 0u;
+        return m_LastPhysicsDebugLineCount.load(std::memory_order_acquire);
     }
 
     bool RenderService::CanPickEntity() const {

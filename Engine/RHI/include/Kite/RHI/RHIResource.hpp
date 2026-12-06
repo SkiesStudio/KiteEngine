@@ -8,6 +8,7 @@
 #include <vector>
 #include <optional>
 #include <span>
+#include <thread>
 #include <NRI.h>
 
 namespace Kite::RHI {
@@ -76,6 +77,7 @@ namespace Kite::RHI {
         KITE_API bool Open(std::function<void()> destroyDevice);
         KITE_API uint64_t GetEpoch() const;
         KITE_API bool IsOwnerThread() const;
+        KITE_API bool TransferOwnerThread(std::thread::id newOwner);
         KITE_API RHIResourceLease Publish(RHIResourceKind kind, std::string name,
             std::initializer_list<const void*> aliases, std::function<void()> cleanup,
             std::vector<RHIResourceLease> dependencies = {});
