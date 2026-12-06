@@ -197,6 +197,8 @@ groupshared uint   gs_UniqueVertGlobalIdx[VSM_HW_MAX_VERTS];
 groupshared uint   gs_UniqueVertCount;
 groupshared uint   gs_Overflow;
 groupshared uint3  gs_TriLocalIndices[VSM_HW_MAX_TRIS];
+groupshared uint3  gs_OutTris[VSM_HW_MAX_TRIS];
+groupshared uint   gs_OutTriCount;
 groupshared float4 gs_ClipPos[VSM_HW_MAX_VERTS];
 groupshared float2 gs_TexCoord[VSM_HW_MAX_VERTS];
 
@@ -238,6 +240,7 @@ void MSMain(uint3 gid : SV_GroupID,
     gs_HashVal[gtid] = 0u;
     if (gtid == 0u) {
         gs_UniqueVertCount = 0u;
+        gs_OutTriCount = 0u;
         gs_Overflow = validBin ? 0u : 1u;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -365,7 +368,68 @@ void MSMain(uint3 gid : SV_GroupID,
         GroupMemoryBarrierWithGroupSync();
     }
 
-    uint outTCount = (gs_Overflow == 0u) ? triCount : 0u;
+    if (gs_Overflow == 0u && gtid < triCount) {
+        uint3 t = gs_TriLocalIndices[gtid];
+        float4 c0 = gs_ClipPos[t.x];
+        float4 c1 = gs_ClipPos[t.y];
+        float4 c2 = gs_ClipPos[t.z];
+
+        bool keep = true;
+        if (c0.w > 1e-5 && c1.w > 1e-5 && c2.w > 1e-5) {
+            float3 n0 = c0.xyz / c0.w;
+            float3 n1 = c1.xyz / c1.w;
+            float3 n2 = c2.xyz / c2.w;
+
+            if ((n0.z < 0.0 && n1.z < 0.0 && n2.z < 0.0) ||
+                (n0.z > 1.0 && n1.z > 1.0 && n2.z > 1.0)) {
+                keep = false;
+            }
+
+            if (keep) {
+                float invTpa = 1.0 / float(tilesPerAxis);
+                float tileMinX = 2.0 * float(tileX) * invTpa - 1.0 - 1e-4;
+                float tileMaxX = 2.0 * float(tileX + 1u) * invTpa - 1.0 + 1e-4;
+                float tileMaxY = 1.0 - 2.0 * float(tileY) * invTpa + 1e-4;
+                float tileMinY = 1.0 - 2.0 * float(tileY + 1u) * invTpa - 1e-4;
+
+                float triMinX = min(n0.x, min(n1.x, n2.x));
+                float triMaxX = max(n0.x, max(n1.x, n2.x));
+                float triMinY = min(n0.y, min(n1.y, n2.y));
+                float triMaxY = max(n0.y, max(n1.y, n2.y));
+                if (triMaxX < tileMinX || triMinX > tileMaxX ||
+                    triMaxY < tileMinY || triMinY > tileMaxY) {
+                    keep = false;
+                }
+            }
+
+            if (keep) {
+                uint cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
+                if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_TWO_SIDED) != 0u) {
+                    cullMode = 2u;
+                }
+                float det3 = dot(cross(inst.WorldCol0.xyz, inst.WorldCol1.xyz), inst.WorldCol2.xyz);
+                bool reverseWinding = (det3 < 0.0);
+                float ndcArea = (n1.x - n0.x) * (n2.y - n0.y) - (n1.y - n0.y) * (n2.x - n0.x);
+                float frontSign = reverseWinding ? -ndcArea : ndcArea;
+                if (abs(ndcArea) <= 1e-9 ||
+                    (cullMode == 0u && frontSign <= 0.0) ||
+                    (cullMode == 1u && frontSign >= 0.0)) {
+                    keep = false;
+                }
+            }
+        }
+
+        if (keep) {
+            uint outIdx = 0u;
+            InterlockedAdd(gs_OutTriCount, 1u, outIdx);
+            if (outIdx < VSM_HW_MAX_TRIS) {
+                gs_OutTris[outIdx] = t;
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint outTCount = (gs_Overflow == 0u) ? min(gs_OutTriCount, VSM_HW_MAX_TRIS) : 0u;
     uint outVCount = (outTCount > 0u) ? vertCount : 0u;
     SetMeshOutputCounts(outVCount, outTCount);
 
@@ -378,7 +442,7 @@ void MSMain(uint3 gid : SV_GroupID,
         outVerts[gtid] = v;
     }
     if (gtid < outTCount) {
-        outTris[gtid] = gs_TriLocalIndices[gtid];
+        outTris[gtid] = gs_OutTris[gtid];
     }
 }
 
@@ -495,6 +559,11 @@ void PSMain(HWVertexOut input) {
         discard;
     }
 
+    uint depthU = asuint(saturate(input.PositionCS.z));
+    if (depthU >= u_VSMPhysicalShadowPages[px]) {
+        return;
+    }
+
 #ifdef KITE_VSM_HW_USE_SPACE9
     if ((u_HWRast.Flags & VSM_HW_FLAG_USE_SPACE9) != 0u &&
         (input.MaterialIndexAndFlags & 0x80000000u) != 0u) {
@@ -518,6 +587,5 @@ void PSMain(HWVertexOut input) {
     }
 #endif
 
-    uint depthU = asuint(saturate(input.PositionCS.z));
     InterlockedMin(u_VSMPhysicalShadowPages[px], depthU);
 }

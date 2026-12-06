@@ -125,17 +125,15 @@ uint VSMSWLookupLocalVertex(uint globalVertIdx) {
     return 0u;
 }
 
-[numthreads(64, 1, 1)]
+[numthreads(128, 1, 1)]
 void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
     uint binIdx = gid.x;
     if (binIdx >= u_SWRast.MaxSWBins) {
         return;
     }
 
-    gs_HashKey[gtid * 2u] = 0xFFFFFFFFu;
-    gs_HashKey[gtid * 2u + 1u] = 0xFFFFFFFFu;
-    gs_HashVal[gtid * 2u] = 0u;
-    gs_HashVal[gtid * 2u + 1u] = 0u;
+    gs_HashKey[gtid] = 0xFFFFFFFFu;
+    gs_HashVal[gtid] = 0u;
     if (gtid == 0u) {
         gs_UniqueVertCount = 0u;
         gs_Overflow = 0u;
@@ -169,9 +167,9 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
                 g_GeometryArena, sc.FirstIndex, qPayload.HeadersByteOffset, sc.ClusterIndex);
             triCount = min(qCluster.TriangleCount, VSM_SW_MAX_TRIS);
             uint qVertCount = min(qCluster.VertexCount, VSM_SW_MAX_VERTS);
-            for (uint ti = gtid; ti < triCount; ti += 64u) {
-                gs_TriLocalIndices[ti] = KiteLoadClusterLocalTriangleIndices(
-                    g_GeometryArena, sc.FirstIndex, qCluster, ti);
+            if (gtid < triCount) {
+                gs_TriLocalIndices[gtid] = KiteLoadClusterLocalTriangleIndices(
+                    g_GeometryArena, sc.FirstIndex, qCluster, gtid);
             }
             if (gtid < qVertCount) {
                 KiteDecodedClusterVertex qv = KiteDecodeQuantizedClusterVertex(
@@ -197,16 +195,14 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         }
         GroupMemoryBarrierWithGroupSync();
 
-        for (uint s = gtid; s < VSM_SW_HASH_SLOTS; s += 64u) {
-            if (gs_HashKey[s] != 0xFFFFFFFFu) {
-                uint localV = 0u;
-                InterlockedAdd(gs_UniqueVertCount, 1u, localV);
-                if (localV < VSM_SW_MAX_VERTS) {
-                    gs_HashVal[s] = localV;
-                    gs_UniqueVertGlobalIdx[localV] = gs_HashKey[s];
-                } else {
-                    gs_Overflow = 1u;
-                }
+        if (gs_HashKey[gtid] != 0xFFFFFFFFu) {
+            uint localV = 0u;
+            InterlockedAdd(gs_UniqueVertCount, 1u, localV);
+            if (localV < VSM_SW_MAX_VERTS) {
+                gs_HashVal[gtid] = localV;
+                gs_UniqueVertGlobalIdx[localV] = gs_HashKey[gtid];
+            } else {
+                gs_Overflow = 1u;
             }
         }
         GroupMemoryBarrierWithGroupSync();
@@ -227,23 +223,30 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         GroupMemoryBarrierWithGroupSync();
     }
 
-    if (gs_Overflow != 0u || triCount == 0u) {
+    if (gs_Overflow != 0u || triCount == 0u || gtid >= triCount) {
         return;
     }
 
-    for (uint ti = gtid; ti < triCount; ti += 64u) {
-        uint3 l = gs_TriLocalIndices[ti];
+    uint cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
+    if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_TWO_SIDED) != 0u) {
+        cullMode = 2u;
+    }
+    float det3 = dot(cross(inst.WorldCol0.xyz, inst.WorldCol1.xyz), inst.WorldCol2.xyz);
+    bool reverseWinding = (det3 < 0.0);
+
+    {
+        uint3 l = gs_TriLocalIndices[gtid];
         float4 c0 = gs_ClipPos[l.x];
         float4 c1 = gs_ClipPos[l.y];
         float4 c2 = gs_ClipPos[l.z];
         if (c0.w <= 1e-5 || c1.w <= 1e-5 || c2.w <= 1e-5) {
-            continue;
+            return;
         }
         if (c0.z < 0.0 && c1.z < 0.0 && c2.z < 0.0) {
-            continue;
+            return;
         }
         if (c0.z > c0.w && c1.z > c1.w && c2.z > c2.w) {
-            continue;
+            return;
         }
 
         float3 n0 = c0.xyz / c0.w;
@@ -258,8 +261,11 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         float z2 = saturate(n2.z);
 
         float area = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
-        if (abs(area) <= 1e-6) {
-            continue;
+        float frontSign = reverseWinding ? area : -area;
+        if (abs(area) <= 1e-6 ||
+            (cullMode == 0u && frontSign <= 0.0) ||
+            (cullMode == 1u && frontSign >= 0.0)) {
+            return;
         }
         if (area < 0.0) {
             float2 tmpP = p1; p1 = p2; p2 = tmpP;
@@ -272,22 +278,51 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         int maxX = min(int(pageSize) - 1, int(ceil(max(p0.x, max(p1.x, p2.x)))));
         int maxY = min(int(pageSize) - 1, int(ceil(max(p0.y, max(p1.y, p2.y)))));
         if (minX > maxX || minY > maxY) {
-            continue;
+            return;
         }
 
         float invArea = 1.0 / area;
+        float z0s = z0 * invArea;
+        float z1s = z1 * invArea;
+        float z2s = z2 * invArea;
+
+        float e0X = p1.y - p2.y;
+        float e1X = p2.y - p0.y;
+        float e2X = p0.y - p1.y;
+        float e0Y = p2.x - p1.x;
+        float e1Y = p0.x - p2.x;
+        float e2Y = p1.x - p0.x;
+        float dzDx = e0X * z0s + e1X * z1s + e2X * z2s;
+        float dzDy = e0Y * z0s + e1Y * z1s + e2Y * z2s;
+
+        float2 startP = float2(float(minX) + 0.5, float(minY) + 0.5);
+        float w0Row = (p2.x - p1.x) * (startP.y - p1.y) - (p2.y - p1.y) * (startP.x - p1.x);
+        float w1Row = (p0.x - p2.x) * (startP.y - p2.y) - (p0.y - p2.y) * (startP.x - p2.x);
+        float w2Row = (p1.x - p0.x) * (startP.y - p0.y) - (p1.y - p0.y) * (startP.x - p0.x);
+        float zRow  = w0Row * z0s + w1Row * z1s + w2Row * z2s;
+
         for (int py = minY; py <= maxY; ++py) {
+            float w0 = w0Row;
+            float w1 = w1Row;
+            float w2 = w2Row;
+            float zPx = zRow;
             for (int px = minX; px <= maxX; ++px) {
-                float2 p = float2(float(px) + 0.5, float(py) + 0.5);
-                float w0 = ((p2.x - p1.x) * (p.y - p1.y) - (p2.y - p1.y) * (p.x - p1.x));
-                float w1 = ((p0.x - p2.x) * (p.y - p2.y) - (p0.y - p2.y) * (p.x - p2.x));
-                float w2 = ((p1.x - p0.x) * (p.y - p0.y) - (p1.y - p0.y) * (p.x - p0.x));
                 if (w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4) {
-                    float depth = saturate((w0 * z0 + w1 * z1 + w2 * z2) * invArea);
-                    uint depthU = asuint(depth);
-                    InterlockedMin(u_VSMPhysicalShadowPages[physTileOrigin + uint2(uint(px), uint(py))], depthU);
+                    uint depthU = asuint(saturate(zPx));
+                    uint2 physPx = physTileOrigin + uint2(uint(px), uint(py));
+                    if (depthU < u_VSMPhysicalShadowPages[physPx]) {
+                        InterlockedMin(u_VSMPhysicalShadowPages[physPx], depthU);
+                    }
                 }
+                w0 += e0X;
+                w1 += e1X;
+                w2 += e2X;
+                zPx += dzDx;
             }
+            w0Row += e0Y;
+            w1Row += e1Y;
+            w2Row += e2Y;
+            zRow  += dzDy;
         }
     }
 }
