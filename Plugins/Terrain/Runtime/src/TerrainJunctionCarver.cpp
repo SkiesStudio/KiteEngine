@@ -69,9 +69,15 @@ void QueryJunctionArmSlopes(const Kite::SDK::Contracts::SplineJunctionFootprintV
         s0.StructSize = sizeof(s0); s0.Version = Kite::SDK::Version;
         s1.StructSize = sizeof(s1); s1.Version = Kite::SDK::Version;
         const float q0[3]{fp.Center[0], fp.Center[1], fp.Center[2]};
-        const float q1[3]{fp.Center[0] + fp.ArmDirsXZ[i][0] * sampleStep, fp.Center[1], fp.Center[2] + fp.ArmDirsXZ[i][1] * sampleStep};
-        if (splineApi->ClosestPoint(splineApi->User, sceneId, fp.ArmSplineUUIDs[i], q0, &s0) && s0.Valid &&
-            splineApi->ClosestPoint(splineApi->User, sceneId, fp.ArmSplineUUIDs[i], q1, &s1) && s1.Valid) {
+        if (!splineApi->ClosestPoint(splineApi->User, sceneId, fp.ArmSplineUUIDs[i], q0, &s0) || !s0.Valid) {
+            continue;
+        }
+        const float q1[3]{
+            s0.Position[0] + fp.ArmDirsXZ[i][0] * sampleStep,
+            s0.Position[1],
+            s0.Position[2] + fp.ArmDirsXZ[i][1] * sampleStep
+        };
+        if (splineApi->ClosestPoint(splineApi->User, sceneId, fp.ArmSplineUUIDs[i], q1, &s1) && s1.Valid) {
             const float ds = std::hypot(s1.Position[0] - s0.Position[0], s1.Position[2] - s0.Position[2]);
             if (ds > 0.25f) {
                 outSlopes[i] = std::clamp((s1.Position[1] - s0.Position[1]) / ds, -1.0f, 1.0f);

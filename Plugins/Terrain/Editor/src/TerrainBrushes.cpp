@@ -584,6 +584,8 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
                             ((vx - settings.RampStartLocal[0]) * dxR + (vz - settings.RampStartLocal[2]) * dzR) / lenSq,
                             0.0f, 1.0f);
                         targetH = settings.RampStartLocal[1] + (endH - settings.RampStartLocal[1]) * t;
+                    } else {
+                        targetH = settings.RampStartLocal[1];
                     }
                 }
                 const float alpha = std::clamp(settings.Strength * clampedDt * wFall * 0.7f, 0.0f, 1.0f);

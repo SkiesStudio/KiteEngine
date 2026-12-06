@@ -1,87 +1,112 @@
-#include <Kite/PluginSDK.hpp>
-#include <KiteTerrainEditor/TerrainAutoSplat.hpp>
-#include <KiteTerrainEditor/TerrainBrushes.hpp>
-#include <KiteTerrainEditor/TerrainLayerPanel.hpp>
+#include "TerrainEditorInternal.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
 
-#if defined(_WIN32)
-#define MODULE_IMPORT extern "C" __declspec(dllimport)
-#else
-#define MODULE_IMPORT extern "C"
-#endif
+namespace KiteTerrainEditor::detail {
 
-MODULE_IMPORT float* kite_terrain_elevation(void*) noexcept;
-MODULE_IMPORT float* kite_terrain_spacing(void*) noexcept;
-MODULE_IMPORT bool kite_terrain_save_ktdc(void*, const char*) noexcept;
-MODULE_IMPORT std::uint32_t kite_terrain_get_chunk_count(const void*) noexcept;
-MODULE_IMPORT bool kite_terrain_get_dimensions(const void*, std::uint32_t*, std::uint32_t*, std::uint32_t*,
-                                               std::uint32_t*, std::uint32_t*, float*, float*) noexcept;
-MODULE_IMPORT void* kite_terrain_carve_spline(void*, std::uint64_t, float, std::int32_t, float) noexcept;
-MODULE_IMPORT bool kite_terrain_carve_undo_apply(void*, void*, bool) noexcept;
-MODULE_IMPORT void kite_terrain_carve_undo_destroy(void*) noexcept;
-MODULE_IMPORT std::uint32_t kite_terrain_carve_undo_bytes(const void*) noexcept;
-MODULE_IMPORT bool kite_terrain_run_erosion_async(void*, std::uint32_t, std::uint32_t, std::uint32_t, float) noexcept;
-MODULE_IMPORT std::uint32_t kite_terrain_layer_create(void*, const char*, std::uint8_t, std::uint8_t, float) noexcept;
-MODULE_IMPORT bool kite_terrain_layer_remove(void*, std::uint32_t) noexcept;
-MODULE_IMPORT bool kite_terrain_layer_set_props(void*, std::uint32_t, std::uint8_t, float, std::uint32_t) noexcept;
-MODULE_IMPORT bool kite_terrain_layer_move(void*, std::uint32_t, std::uint32_t) noexcept;
-MODULE_IMPORT bool kite_terrain_layer_recomposite_all(void*) noexcept;
-MODULE_IMPORT void* kite_terrain_layer_stack_snapshot_capture(const void*) noexcept;
-MODULE_IMPORT void kite_terrain_layer_stack_snapshot_destroy(void*) noexcept;
+TerrainEditorState& EdState() noexcept {
+    static TerrainEditorState s_State;
+    return s_State;
+}
 
-namespace {
+void* LookupTerrainComp(std::uint64_t sceneId, std::uint64_t entityId) noexcept {
+    const auto& st = EdState();
+    if (!st.Runtime || !st.Runtime->GetComponent || st.Owner == 0u || sceneId == 0u || entityId == 0u) {
+        return nullptr;
+    }
+    return st.Runtime->GetComponent(st.Runtime->User, st.Owner, {sceneId, entityId}, "kite.terrain/Terrain");
+}
 
-const Kite::SDK::EditorServices* editor = nullptr;
-const Kite::SDK::RuntimeServices* runtime = nullptr;
-const Kite::SDK::EditorViewportToolService* viewportTools = nullptr;
-const Kite::SDK::EditorPanelService* panelService = nullptr;
-const Kite::SDK::AssetIOService* assetIO = nullptr;
-const Kite::SDK::PluginBusService* busService = nullptr;
-std::uint64_t g_EditorOwner = 0u;
-constexpr const char* kTerrainPanelId = "kite.terrain/SculptMode";
-constexpr const char* kTerrainTemplateId = "kite.terrain/TerrainTemplate";
+void GetEntityTransform(std::uint64_t sceneId, std::uint64_t entityId, Kite::SDK::Transform& outXf) noexcept {
+    const auto& st = EdState();
+    outXf = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
+    if (st.Runtime && st.Runtime->GetTransform && st.Owner != 0u) {
+        (void)st.Runtime->GetTransform(st.Runtime->User, st.Owner, {sceneId, entityId}, &outXf);
+    }
+}
 
-struct TerrainEditorToolState {
-    std::uint8_t SculptEnabled = 0u;
-    std::uint8_t BrushModeIdx = 0u;
-    KiteTerrainEditor::TerrainBrushSettings Brush{};
-    KiteTerrainEditor::AlphaStampBuffer AlphaStamp{};
-    bool HasAlphaStamp = false;
+void WorldToLocal(const Kite::SDK::Transform& t, const float world3[3], float local3[3]) noexcept {
+    const float v[3]{world3[0] - t.Position[0], world3[1] - t.Position[1], world3[2] - t.Position[2]};
+    const float qw = t.Rotation[0], qx = -t.Rotation[1], qy = -t.Rotation[2], qz = -t.Rotation[3];
+    const float cross[3]{
+        2.0f * (qy * v[2] - qz * v[1]),
+        2.0f * (qz * v[0] - qx * v[2]),
+        2.0f * (qx * v[1] - qy * v[0])
+    };
+    const float unrot[3]{
+        v[0] + qw * cross[0] + qy * cross[2] - qz * cross[1],
+        v[1] + qw * cross[1] + qz * cross[0] - qx * cross[2],
+        v[2] + qw * cross[2] + qx * cross[1] - qy * cross[0]
+    };
+    local3[0] = (std::abs(t.Scale[0]) > 1e-6f) ? (unrot[0] / t.Scale[0]) : unrot[0];
+    local3[1] = (std::abs(t.Scale[1]) > 1e-6f) ? (unrot[1] / t.Scale[1]) : unrot[1];
+    local3[2] = (std::abs(t.Scale[2]) > 1e-6f) ? (unrot[2] / t.Scale[2]) : unrot[2];
+}
 
-    std::uint64_t ActiveSceneId = 0u;
-    std::uint64_t ActiveEntityId = 0u;
-    bool StrokeActive = false;
-    KiteTerrainEditor::TerrainStrokeDelta ActiveDelta{};
+void LocalToWorld(const Kite::SDK::Transform& t, const float local3[3], float world3[3]) noexcept {
+    const float v[3]{local3[0] * t.Scale[0], local3[1] * t.Scale[1], local3[2] * t.Scale[2]};
+    const auto* q = t.Rotation;
+    const float cross[3]{
+        2.0f * (q[2] * v[2] - q[3] * v[1]),
+        2.0f * (q[3] * v[0] - q[1] * v[2]),
+        2.0f * (q[1] * v[1] - q[2] * v[0])
+    };
+    world3[0] = t.Position[0] + v[0] + q[0] * cross[0] + q[2] * cross[2] - q[3] * cross[1];
+    world3[1] = t.Position[1] + v[1] + q[0] * cross[1] + q[3] * cross[0] - q[1] * cross[2];
+    world3[2] = t.Position[2] + v[2] + q[0] * cross[2] + q[1] * cross[1] - q[2] * cross[0];
+}
 
-    bool HasHoverHit = false;
-    std::array<float, 3> HoverWorldPos{0.0f, 0.0f, 0.0f};
-    std::array<float, 3> HoverWorldNormal{0.0f, 1.0f, 0.0f};
-    std::string KtdcSavePath = "terrain/edited_terrain.kiteterrain";
-    char KtdcPathBuf[260]{"terrain/edited_terrain.kiteterrain"};
-    char StampPathBuf[260]{};
-} g_ToolState{};
+void RotateLocalToWorldDir(const Kite::SDK::Transform& t, const float local3[3], float world3[3]) noexcept {
+    const float v[3]{
+        local3[0] / (std::abs(t.Scale[0]) > 1e-6f ? t.Scale[0] : 1.0f),
+        local3[1] / (std::abs(t.Scale[1]) > 1e-6f ? t.Scale[1] : 1.0f),
+        local3[2] / (std::abs(t.Scale[2]) > 1e-6f ? t.Scale[2] : 1.0f)
+    };
+    const auto* q = t.Rotation;
+    const float cross[3]{
+        2.0f * (q[2] * v[2] - q[3] * v[1]),
+        2.0f * (q[3] * v[0] - q[1] * v[2]),
+        2.0f * (q[1] * v[1] - q[2] * v[0])
+    };
+    world3[0] = v[0] + q[0] * cross[0] + q[2] * cross[2] - q[3] * cross[1];
+    world3[1] = v[1] + q[0] * cross[1] + q[3] * cross[0] - q[1] * cross[2];
+    world3[2] = v[2] + q[0] * cross[2] + q[1] * cross[1] - q[2] * cross[0];
+}
 
-struct TerrainStrokeUndoPayload {
-    std::uint64_t SceneId = 0u;
-    std::uint64_t EntityId = 0u;
-    KiteTerrainEditor::TerrainStrokeDelta Delta{};
-};
+void WorldToLocalDir(const Kite::SDK::Transform& t, const float world3[3], float local3[3]) noexcept {
+    const float qw = t.Rotation[0], qx = -t.Rotation[1], qy = -t.Rotation[2], qz = -t.Rotation[3];
+    const float cross[3]{
+        2.0f * (qy * world3[2] - qz * world3[1]),
+        2.0f * (qz * world3[0] - qx * world3[2]),
+        2.0f * (qx * world3[1] - qy * world3[0])
+    };
+    const float unrot[3]{
+        world3[0] + qw * cross[0] + qy * cross[2] - qz * cross[1],
+        world3[1] + qw * cross[1] + qz * cross[0] - qx * cross[2],
+        world3[2] + qw * cross[2] + qx * cross[1] - qy * cross[0]
+    };
+    local3[0] = (std::abs(t.Scale[0]) > 1e-6f) ? (unrot[0] / t.Scale[0]) : unrot[0];
+    local3[1] = (std::abs(t.Scale[1]) > 1e-6f) ? (unrot[1] / t.Scale[1]) : unrot[1];
+    local3[2] = (std::abs(t.Scale[2]) > 1e-6f) ? (unrot[2] / t.Scale[2]) : unrot[2];
+}
 
 void PushDeltaUndo(std::uint64_t sceneId,
                    std::uint64_t entityId,
                    const char* label,
                    KiteTerrainEditor::TerrainStrokeDelta delta) {
-    if (!viewportTools || !viewportTools->PushPluginUndoCommand || delta.IsEmpty() || g_EditorOwner == 0u) {
-        return;
-    }
+    const auto& st = EdState();
+    if (!st.ViewportTools || !st.ViewportTools->PushPluginUndoCommand || delta.IsEmpty() || st.Owner == 0u) return;
+    struct TerrainStrokeUndoPayload {
+        std::uint64_t SceneId = 0u;
+        std::uint64_t EntityId = 0u;
+        KiteTerrainEditor::TerrainStrokeDelta Delta{};
+    };
     auto* payload = new TerrainStrokeUndoPayload{sceneId, entityId, std::move(delta)};
     Kite::SDK::PluginUndoCallbacksPOD cb{};
     cb.StructSize = sizeof(cb);
@@ -90,199 +115,79 @@ void PushDeltaUndo(std::uint64_t sceneId,
     cb.EstimatedBytes = payload->Delta.EstimatedBytes();
     cb.Undo = [](void* d) -> bool {
         auto* p = static_cast<TerrainStrokeUndoPayload*>(d);
-        if (!p || !runtime || !runtime->GetComponent || g_EditorOwner == 0u) return false;
-        void* comp = runtime->GetComponent(
-            runtime->User, g_EditorOwner, {p->SceneId, p->EntityId}, "kite.terrain/Terrain");
+        void* comp = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
         return comp && p->Delta.ApplyBefore(comp);
     };
     cb.Redo = [](void* d) -> bool {
         auto* p = static_cast<TerrainStrokeUndoPayload*>(d);
-        if (!p || !runtime || !runtime->GetComponent || g_EditorOwner == 0u) return false;
-        void* comp = runtime->GetComponent(
-            runtime->User, g_EditorOwner, {p->SceneId, p->EntityId}, "kite.terrain/Terrain");
+        void* comp = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
         return comp && p->Delta.ApplyAfter(comp);
     };
-    cb.Destroy = [](void* d) {
-        delete static_cast<TerrainStrokeUndoPayload*>(d);
-    };
-    if (viewportTools->PushPluginUndoCommand(viewportTools->User, g_EditorOwner, sceneId, label, &cb) !=
+    cb.Destroy = [](void* d) { delete static_cast<TerrainStrokeUndoPayload*>(d); };
+    if (st.ViewportTools->PushPluginUndoCommand(st.ViewportTools->User, st.Owner, sceneId, label, &cb) !=
         Kite::SDK::EditorViewportToolStatus::Ok) {
         delete payload;
     }
 }
 
-void GetEntityTransform(std::uint64_t sceneId, std::uint64_t entityId, Kite::SDK::Transform& outXf) {
-    outXf = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
-    if (runtime && runtime->GetTransform && g_EditorOwner != 0u) {
-        (void)runtime->GetTransform(runtime->User, g_EditorOwner, {sceneId, entityId}, &outXf);
-    }
-}
-
-void WorldToLocal(const Kite::SDK::Transform& t, const float world3[3], float local3[3]) {
-    const float v[3]{world3[0] - t.Position[0], world3[1] - t.Position[1], world3[2] - t.Position[2]};
-    const float qw = t.Rotation[0], qx = -t.Rotation[1], qy = -t.Rotation[2], qz = -t.Rotation[3];
-    const float cross[3]{
-        2.0f * (qy * v[2] - qz * v[1]),
-        2.0f * (qz * v[0] - qx * v[2]),
-        2.0f * (qx * v[1] - qy * v[0]),
+void PushFloatPropertyUndo(std::uint64_t sceneId,
+                           std::uint64_t entityId,
+                           bool isSpacing,
+                           float oldVal,
+                           float newVal) {
+    const auto& st = EdState();
+    if (!st.ViewportTools || !st.ViewportTools->PushPluginUndoCommand || st.Owner == 0u) return;
+    struct FloatPropPayload {
+        std::uint64_t SceneId = 0u;
+        std::uint64_t EntityId = 0u;
+        bool IsSpacing = false;
+        float OldVal = 0.0f;
+        float NewVal = 0.0f;
     };
-    const float unrot[3]{
-        v[0] + qw * cross[0] + qy * cross[2] - qz * cross[1],
-        v[1] + qw * cross[1] + qz * cross[0] - qx * cross[2],
-        v[2] + qw * cross[2] + qx * cross[1] - qy * cross[0],
+    auto* payload = new FloatPropPayload{sceneId, entityId, isSpacing, oldVal, newVal};
+    Kite::SDK::PluginUndoCallbacksPOD cb{};
+    cb.StructSize = sizeof(cb);
+    cb.Version = Kite::SDK::Version;
+    cb.Data = payload;
+    cb.EstimatedBytes = sizeof(FloatPropPayload);
+    cb.Undo = [](void* d) -> bool {
+        auto* p = static_cast<FloatPropPayload*>(d);
+        void* c = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
+        return c && (p->IsSpacing ? kite_terrain_set_spacing(c, p->OldVal) : kite_terrain_set_elevation(c, p->OldVal));
     };
-    local3[0] = (std::abs(t.Scale[0]) > 1e-6f) ? (unrot[0] / t.Scale[0]) : unrot[0];
-    local3[1] = (std::abs(t.Scale[1]) > 1e-6f) ? (unrot[1] / t.Scale[1]) : unrot[1];
-    local3[2] = (std::abs(t.Scale[2]) > 1e-6f) ? (unrot[2] / t.Scale[2]) : unrot[2];
-}
-
-void* LookupTerrainComp(std::uint64_t sceneId, std::uint64_t entityId) {
-    if (!runtime || !runtime->GetComponent || g_EditorOwner == 0u || sceneId == 0u || entityId == 0u) {
-        return nullptr;
-    }
-    return runtime->GetComponent(runtime->User, g_EditorOwner, {sceneId, entityId}, "kite.terrain/Terrain");
-}
-
-bool ToolIsActive(void*, std::uint64_t sceneId, std::uint64_t selectedEntityUUID) {
-    if (g_ToolState.SculptEnabled == 0u || sceneId == 0u || selectedEntityUUID == 0u) {
-        return false;
-    }
-    return LookupTerrainComp(sceneId, selectedEntityUUID) != nullptr;
-}
-
-bool ToolWantsCapture(void*, std::uint64_t, const Kite::SDK::ViewportMouseStatePOD* mouse) {
-    if (g_ToolState.SculptEnabled == 0u || !mouse) {
-        return false;
-    }
-    return mouse->Hovered != 0u && mouse->AltHeld == 0u;
-}
-
-bool ToolOnViewportEvent(void*,
-                         std::uint64_t sceneId,
-                         std::uint64_t selectedEntityUUID,
-                         const Kite::SDK::ViewportMouseStatePOD* mouse) {
-    if (!mouse || !viewportTools || g_ToolState.SculptEnabled == 0u) return false;
-    void* comp = LookupTerrainComp(sceneId, selectedEntityUUID);
-    if (!comp) return false;
-
-    if (mouse->LeftReleased != 0u && g_ToolState.StrokeActive) {
-        if (KiteTerrainEditor::TerrainBrushEngine::EndStrokeCommit(comp, g_ToolState.ActiveDelta)) {
-            PushDeltaUndo(sceneId, selectedEntityUUID, "Terrain Sculpt Stroke", std::move(g_ToolState.ActiveDelta));
-        }
-        g_ToolState.StrokeActive = false;
-        g_ToolState.ActiveDelta = {};
-        return true;
-    }
-
-    if (mouse->AltHeld != 0u) return false;
-
-    Kite::SDK::ViewportRayHitPOD hit{};
-    if (viewportTools->RaycastViewport &&
-        viewportTools->RaycastViewport(
-            viewportTools->User, g_EditorOwner, sceneId,
-            mouse->RayOrigin, mouse->RayDirection, 5000.0f, &hit) ==
-            Kite::SDK::EditorViewportToolStatus::Ok &&
-        hit.Hit != 0u && hit.EntityUUID == selectedEntityUUID) {
-        g_ToolState.HasHoverHit = true;
-        std::memcpy(g_ToolState.HoverWorldPos.data(), hit.Position, sizeof(hit.Position));
-        std::memcpy(g_ToolState.HoverWorldNormal.data(), hit.Normal, sizeof(hit.Normal));
-    } else {
-        g_ToolState.HasHoverHit = false;
-        return false;
-    }
-
-    Kite::SDK::Transform xf{};
-    GetEntityTransform(sceneId, selectedEntityUUID, xf);
-    float localHit[3]{};
-    WorldToLocal(xf, g_ToolState.HoverWorldPos.data(), localHit);
-
-    const bool invert = (mouse->ShiftHeld != 0u);
-    if (mouse->LeftPressed != 0u) {
-        g_ToolState.ActiveSceneId = sceneId;
-        g_ToolState.ActiveEntityId = selectedEntityUUID;
-        g_ToolState.StrokeActive = true;
-        g_ToolState.ActiveDelta = {};
-        g_ToolState.ActiveDelta.SceneId = sceneId;
-        g_ToolState.ActiveDelta.EntityId = selectedEntityUUID;
-        if (g_ToolState.Brush.Mode == KiteTerrainEditor::TerrainBrushMode::Ramp && !g_ToolState.Brush.HasRampStart) {
-            g_ToolState.Brush.HasRampStart = true;
-            g_ToolState.Brush.RampStartLocal = {localHit[0], localHit[1], localHit[2]};
-        }
-        return KiteTerrainEditor::TerrainBrushEngine::ApplyDab(
-            comp, g_ToolState.Brush, g_ToolState.HasAlphaStamp ? &g_ToolState.AlphaStamp : nullptr,
-            localHit[0], localHit[2], 0.016f, invert, g_ToolState.ActiveDelta);
-    }
-
-    if (mouse->LeftDown != 0u && g_ToolState.StrokeActive) {
-        return KiteTerrainEditor::TerrainBrushEngine::ApplyDab(
-            comp, g_ToolState.Brush, g_ToolState.HasAlphaStamp ? &g_ToolState.AlphaStamp : nullptr,
-            localHit[0], localHit[2], 0.016f, invert, g_ToolState.ActiveDelta);
-    }
-    return false;
-}
-
-void ToolOnDrawOverlay(void*,
-                       std::uint64_t sceneId,
-                       std::uint64_t selectedEntityUUID,
-                       const Kite::SDK::ViewportMouseStatePOD*) {
-    if (!viewportTools || !viewportTools->DrawBrushDecalRing || g_ToolState.SculptEnabled == 0u || !g_ToolState.HasHoverHit) {
-        return;
-    }
-    if (!LookupTerrainComp(sceneId, selectedEntityUUID)) return;
-    const float color[4]{0.2f, 0.9f, 0.4f, 0.9f};
-    const float innerR = std::max(0.1f, g_ToolState.Brush.Radius * (1.0f - g_ToolState.Brush.Falloff));
-    viewportTools->DrawBrushDecalRing(
-        viewportTools->User, g_EditorOwner, sceneId,
-        g_ToolState.HoverWorldPos.data(), g_ToolState.HoverWorldNormal.data(),
-        innerR, g_ToolState.Brush.Radius, color);
-}
-
-void TriggerSplineCarve(std::uint64_t sceneId, std::uint64_t entityId, void* value) {
-    if (!value) return;
-    void* snap = kite_terrain_carve_spline(
-        value, 0ull, 4.0f, g_ToolState.Brush.TargetLayerIndex, 0.0f);
-    if (snap && viewportTools && viewportTools->PushPluginUndoCommand && g_EditorOwner != 0u) {
-        struct SplineCarveUndoPayload {
-            std::uint64_t SceneId = 0u;
-            std::uint64_t EntityId = 0u;
-            void* Snapshot = nullptr;
-        };
-        auto* payload = new SplineCarveUndoPayload{sceneId, entityId, snap};
-        Kite::SDK::PluginUndoCallbacksPOD cb{};
-        cb.StructSize = sizeof(cb);
-        cb.Version = Kite::SDK::Version;
-        cb.Data = payload;
-        cb.EstimatedBytes = kite_terrain_carve_undo_bytes(snap);
-        cb.Undo = [](void* d) -> bool {
-            auto* p = static_cast<SplineCarveUndoPayload*>(d);
-            void* comp = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
-            return comp && kite_terrain_carve_undo_apply(comp, p->Snapshot, false);
-        };
-        cb.Redo = [](void* d) -> bool {
-            auto* p = static_cast<SplineCarveUndoPayload*>(d);
-            void* comp = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
-            return comp && kite_terrain_carve_undo_apply(comp, p->Snapshot, true);
-        };
-        cb.Destroy = [](void* d) {
-            auto* p = static_cast<SplineCarveUndoPayload*>(d);
-            if (p) {
-                kite_terrain_carve_undo_destroy(p->Snapshot);
-                delete p;
-            }
-        };
-        if (viewportTools->PushPluginUndoCommand(
-                viewportTools->User, g_EditorOwner, sceneId, "Carve Spline", &cb) !=
-            Kite::SDK::EditorViewportToolStatus::Ok) {
-            kite_terrain_carve_undo_destroy(snap);
-            delete payload;
-        }
-    } else if (snap) {
-        kite_terrain_carve_undo_destroy(snap);
+    cb.Redo = [](void* d) -> bool {
+        auto* p = static_cast<FloatPropPayload*>(d);
+        void* c = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
+        return c && (p->IsSpacing ? kite_terrain_set_spacing(c, p->NewVal) : kite_terrain_set_elevation(c, p->NewVal));
+    };
+    cb.Destroy = [](void* d) { delete static_cast<FloatPropPayload*>(d); };
+    const char* label = isSpacing ? "Terrain Grid Spacing" : "Terrain Elevation";
+    if (st.ViewportTools->PushPluginUndoCommand(st.ViewportTools->User, st.Owner, sceneId, label, &cb) !=
+        Kite::SDK::EditorViewportToolStatus::Ok) {
+        delete payload;
     }
 }
+
+} // namespace KiteTerrainEditor::detail
+
+namespace {
+
+using namespace KiteTerrainEditor::detail;
+
+constexpr const char* kTerrainPanelId = "kite.terrain/SculptMode";
+constexpr const char* kTerrainTemplateId = "kite.terrain/TerrainTemplate";
+
+constexpr const char* kTerraceSvg =
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#d4e8d4' stroke-width='2'>"
+    "<path d='M3 18h6v-4h6v-4h6'/></svg>";
+constexpr const char* kErosionSvg =
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#8ed6ff' stroke-width='2'>"
+    "<path d='M12 3c-3 5-5 8-5 11a5 5 0 0 0 10 0c0-3-2-6-5-11z'/></svg>";
 
 void Draw(void*, Kite::SDK::EntityRef entity, void* value) {
-    if (!editor || !value) return;
+    auto& st = EdState();
+    if (!st.Editor || !value) return;
+
     std::uint32_t w = 0u, d = 0u, cSize = 0u, splatRes = 0u, layers = 0u;
     float spacing = 0.0f, elev = 0.0f;
     if (kite_terrain_get_dimensions(value, &w, &d, &cSize, &splatRes, &layers, &spacing, &elev)) {
@@ -290,574 +195,296 @@ void Draw(void*, Kite::SDK::EntityRef entity, void* value) {
         const float spanX = (w > 1u ? static_cast<float>(w - 1u) * spacing : 0.0f);
         const float spanZ = (d > 1u ? static_cast<float>(d - 1u) * spacing : 0.0f);
         char summary[160]{};
-        std::snprintf(summary, sizeof(summary),
-                      "Terrain %ux%u (%.0fx%.0f m, %u chunks, %u layers)",
+        std::snprintf(summary, sizeof(summary), "Terrain %ux%u (%.0fx%.0f m, %u chunks, %u layers)",
                       w, d, spanX, spanZ, chunks, layers);
-        editor->Text(editor->User, summary);
+        st.Editor->Text(st.Editor->User, summary);
     } else {
-        editor->Text(editor->User, "Terrain authored heightfield component");
+        st.Editor->Text(st.Editor->User, "Terrain authored heightfield component");
     }
-    editor->DragFloat(editor->User, "Elevation", kite_terrain_elevation(value), 0.1f);
-    editor->DragFloat(editor->User, "Grid spacing", kite_terrain_spacing(value), 0.05f);
 
-    if (panelService && panelService->SetActiveMode && g_EditorOwner != 0ull) {
-        if (editor->Button && editor->Button(editor->User, "Open Terrain Sculpting Mode")) {
-            panelService->SetActiveMode(panelService->User, g_EditorOwner, kTerrainPanelId);
+    float curElev = kite_terrain_elevation(value) ? *kite_terrain_elevation(value) : 0.0f;
+    const float prevElev = curElev;
+    if (st.Editor->DragFloat(st.Editor->User, "Elevation", &curElev, 0.1f) && std::abs(curElev - prevElev) > 1e-5f) {
+        (void)kite_terrain_set_elevation(value, curElev);
+        PushFloatPropertyUndo(entity.Scene, entity.Entity, false, prevElev, curElev);
+    }
+    float curSpacing = kite_terrain_spacing(value) ? *kite_terrain_spacing(value) : 1.0f;
+    const float prevSpacing = curSpacing;
+    if (st.Editor->DragFloat(st.Editor->User, "Grid spacing", &curSpacing, 0.05f) && std::abs(curSpacing - prevSpacing) > 1e-5f) {
+        (void)kite_terrain_set_spacing(value, curSpacing);
+        PushFloatPropertyUndo(entity.Scene, entity.Entity, true, prevSpacing, curSpacing);
+    }
+
+    if (st.PanelService && st.PanelService->SetActiveMode && st.Owner != 0ull) {
+        if (st.Editor->Button && st.Editor->Button(st.Editor->User, "Open Terrain Sculpting Mode")) {
+            st.PanelService->SetActiveMode(st.PanelService->User, st.Owner, kTerrainPanelId);
         }
         return;
     }
 
-    if (viewportTools) {
-        if (viewportTools->Checkbox) {
-            viewportTools->Checkbox(viewportTools->User, g_EditorOwner, "Sculpt Tool Active", &g_ToolState.SculptEnabled);
+    if (st.ViewportTools) {
+        if (st.ViewportTools->Checkbox) {
+            st.ViewportTools->Checkbox(st.ViewportTools->User, st.Owner, "Sculpt Tool Active", &st.SculptEnabled);
         }
-        if (viewportTools->Combo) {
-            static const char* const kBrushNames[] = {
-                "Raise / Lower", "Smooth", "Flatten", "Ramp", "Paint Layer", "Paint Holes", "Noise", "Alpha Stamp"
+        if (st.ViewportTools->Combo) {
+            static const char* const kBrushNames[10] = {
+                "Raise / Lower", "Smooth", "Flatten", "Ramp", "Paint Layer",
+                "Paint Holes", "Noise", "Alpha Stamp", "Terrace", "Erosion"
             };
-            std::int32_t modeIdx = static_cast<std::int32_t>(g_ToolState.Brush.Mode);
-            if (viewportTools->Combo(viewportTools->User, g_EditorOwner, "Brush Mode", &modeIdx, kBrushNames, 8u)) {
-                g_ToolState.Brush.Mode = static_cast<KiteTerrainEditor::TerrainBrushMode>(std::clamp(modeIdx, 0, 7));
+            std::int32_t modeIdx = static_cast<std::int32_t>(st.Brush.Mode);
+            if (st.ViewportTools->Combo(st.ViewportTools->User, st.Owner, "Brush Mode", &modeIdx, kBrushNames, 10u)) {
+                st.Brush.Mode = static_cast<KiteTerrainEditor::TerrainBrushMode>(std::clamp(modeIdx, 0, 9));
             }
         }
-        if (viewportTools->SliderFloat) {
-            viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Brush Radius", &g_ToolState.Brush.Radius, 0.5f, 64.0f);
-            viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Brush Strength", &g_ToolState.Brush.Strength, 0.05f, 20.0f);
-            viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Brush Falloff", &g_ToolState.Brush.Falloff, 0.0f, 1.0f);
-            viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Flatten Height", &g_ToolState.Brush.FlattenHeight, -100.0f, 200.0f);
-            viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Noise Frequency", &g_ToolState.Brush.NoiseFrequency, 0.005f, 1.0f);
-            viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Stamp Rotation", &g_ToolState.Brush.StampRotationDeg, -180.0f, 180.0f);
-        }
-        if (viewportTools->AssetPicker &&
-            viewportTools->AssetPicker(viewportTools->User, g_EditorOwner, "Alpha Stamp",
-                                       g_ToolState.StampPathBuf, sizeof(g_ToolState.StampPathBuf), ".png;.r16;.raw")) {
-            g_ToolState.HasAlphaStamp = KiteTerrainEditor::TerrainBrushEngine::LoadAlphaStamp(
-                assetIO, g_EditorOwner, g_ToolState.StampPathBuf, g_ToolState.AlphaStamp);
+        if (st.ViewportTools->SliderFloat) {
+            st.ViewportTools->SliderFloat(st.ViewportTools->User, st.Owner, "Brush Radius", &st.Brush.Radius, 0.5f, 128.0f);
+            st.ViewportTools->SliderFloat(st.ViewportTools->User, st.Owner, "Brush Strength", &st.Brush.Strength, 0.05f, 20.0f);
+            st.ViewportTools->SliderFloat(st.ViewportTools->User, st.Owner, "Brush Falloff", &st.Brush.Falloff, 0.0f, 1.0f);
+            st.ViewportTools->SliderFloat(st.ViewportTools->User, st.Owner, "Flatten Height", &st.Brush.FlattenHeight, -100.0f, 200.0f);
         }
     }
-    if (editor->Button && editor->Button(editor->User, "Auto-Splat (Height/Slope)")) {
+    if (st.Editor->Button && st.Editor->Button(st.Editor->User, "Auto-Splat (Height/Slope)")) {
         KiteTerrainEditor::TerrainStrokeDelta delta{};
-        delta.SceneId = entity.Scene;
-        delta.EntityId = entity.Entity;
+        delta.SceneId = entity.Scene; delta.EntityId = entity.Entity;
         if (KiteTerrainEditor::TerrainAutoSplat::GenerateFromHeightAndSlope(value, delta)) {
             PushDeltaUndo(entity.Scene, entity.Entity, "Terrain Auto-Splat", std::move(delta));
         }
     }
-    if (editor->Button && editor->Button(editor->User, "Carve Spline")) {
-        TriggerSplineCarve(entity.Scene, entity.Entity, value);
-    }
-    if (editor->Button && editor->Button(editor->User, "Save KTDC Terrain")) {
-        (void)kite_terrain_save_ktdc(value, g_ToolState.KtdcSavePath.c_str());
-    }
-    if (editor->Button && editor->Button(editor->User, "Run Hydraulic/Thermal Erosion")) {
-        (void)kite_terrain_run_erosion_async(value, 1337u, 12000u, 12u, 38.0f);
-    }
-    (void)KiteTerrainEditor::TerrainLayerPanel::FlushPendingErosionUndo(runtime, viewportTools, g_EditorOwner, entity, value);
-    KiteTerrainEditor::TerrainLayerPanel::Draw(editor, runtime, viewportTools, g_EditorOwner, entity, value);
+    (void)KiteTerrainEditor::TerrainLayerPanel::FlushPendingErosionUndo(st.Runtime, st.ViewportTools, st.Owner, entity, value);
+    KiteTerrainEditor::TerrainLayerPanel::Draw(st.Editor, st.Runtime, st.ViewportTools, st.Owner, entity, value);
 }
 
 void OnTerrainModeActivated(void*, const Kite::SDK::EditorPanelContextPOD*) {
-    g_ToolState.SculptEnabled = 1u;
+    EdState().SculptEnabled = 1u;
 }
 
 void OnTerrainModeDeactivated(void*, const Kite::SDK::EditorPanelContextPOD*) {
-    if (g_ToolState.StrokeActive) {
-        void* comp = LookupTerrainComp(g_ToolState.ActiveSceneId, g_ToolState.ActiveEntityId);
-        if (comp && !g_ToolState.ActiveDelta.IsEmpty() &&
-            KiteTerrainEditor::TerrainBrushEngine::EndStrokeCommit(comp, g_ToolState.ActiveDelta)) {
-            PushDeltaUndo(g_ToolState.ActiveSceneId, g_ToolState.ActiveEntityId,
-                          "Terrain Sculpt Stroke", std::move(g_ToolState.ActiveDelta));
+    auto& st = EdState();
+    if (st.StrokeActive) {
+        void* comp = LookupTerrainComp(st.ActiveSceneId, st.ActiveEntityId);
+        if (comp && !st.ActiveDelta.IsEmpty() &&
+            KiteTerrainEditor::TerrainBrushEngine::EndStrokeCommit(comp, st.ActiveDelta)) {
+            PushDeltaUndo(st.ActiveSceneId, st.ActiveEntityId, "Terrain Sculpt Stroke", std::move(st.ActiveDelta));
         }
     }
-    g_ToolState.StrokeActive = false;
-    g_ToolState.ActiveDelta = {};
-    g_ToolState.SculptEnabled = 0u;
-    g_ToolState.HasHoverHit = false;
+    st.StrokeActive = false;
+    st.ActiveDelta = {};
+    st.HasLastStrokeLocalXZ = false;
+    st.HasLastStrokeTime = false;
+    st.Brush.HasRampStart = false;
+    st.Brush.HasRampEnd = false;
+    st.SculptEnabled = 0u;
+    st.HasHoverHit = false;
 }
 
 void DrawTerrainLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
-    if (!panelService || g_EditorOwner == 0ull || !ctx) return;
+    auto& st = EdState();
+    const auto* panels = st.PanelService;
+    if (!panels || st.Owner == 0ull || !ctx) return;
 
     const std::uint64_t sceneId = ctx->ActiveSceneId;
     const std::uint64_t targetUUID = ctx->PrimaryTargetEntityUUID;
     void* value = LookupTerrainComp(sceneId, targetUUID);
     if (!value) {
-        if (panelService->ViewportToolIconButton &&
-            panelService->ViewportToolIconButton(
-                panelService->User, g_EditorOwner, "##TerrainCreate",
-                "plus", "+", "Create Terrain Entity (256x256 m)", false) &&
-            panelService->CreateEntityWithComponent && sceneId != 0ull) {
+        if (panels->ViewportToolIconButton &&
+            panels->ViewportToolIconButton(panels->User, st.Owner, "##TerrainCreate",
+                                           "plus", "+", "Create Terrain Entity (256x256 m)", false) &&
+            panels->CreateEntityWithComponent && sceneId != 0ull) {
             std::uint64_t createdUUID = 0ull;
-            panelService->CreateEntityWithComponent(
-                panelService->User, g_EditorOwner, sceneId, "Terrain", "kite.terrain/Terrain", &createdUUID);
+            panels->CreateEntityWithComponent(
+                panels->User, st.Owner, sceneId, "Terrain", "kite.terrain/Terrain", &createdUUID);
         }
         return;
     }
 
-    struct BrushToolItem {
-        const char* Id;
-        const char* IconName;
-        const char* ShortLabel;
-        const char* Tooltip;
-    };
-    static constexpr BrushToolItem kTools[8] = {
-        {"##TB_Raise",   "kite.terrain/raise",   "R+", "Raise / Lower (Hold Shift to invert)"},
-        {"##TB_Smooth",  "kite.terrain/smooth",  "Sm", "Smooth terrain heightfield"},
-        {"##TB_Flatten", "kite.terrain/flatten", "Fl", "Flatten terrain to target height"},
-        {"##TB_Ramp",    "kite.terrain/ramp",    "Rm", "Ramp slope between stroke points"},
+    struct BrushToolItem { const char* Id; const char* IconName; const char* ShortLabel; const char* Tooltip; };
+    static constexpr BrushToolItem kTools[10] = {
+        {"##TB_Raise",   "kite.terrain/raise",   "R+", "Raise / Lower (Shift: Invert)"},
+        {"##TB_Smooth",  "kite.terrain/smooth",  "Sm", "Smooth heightfield"},
+        {"##TB_Flatten", "kite.terrain/flatten", "Fl", "Flatten to height (Ctrl+Click: Pick)"},
+        {"##TB_Ramp",    "kite.terrain/ramp",    "Rm", "Ramp slope between two points"},
         {"##TB_Paint",   "kite.terrain/paint",   "Pt", "Paint surface splat layer"},
         {"##TB_Holes",   "kite.terrain/holes",   "Hl", "Paint or erase terrain holes"},
         {"##TB_Noise",   "kite.terrain/noise",   "Ns", "Sculpt procedural fractal noise"},
         {"##TB_Stamp",   "kite.terrain/stamp",   "St", "Stamp custom alpha height mask"},
+        {"##TB_Terrace", "kite.terrain/terrace", "Tr", "Terrace step plateaus"},
+        {"##TB_Erosion", "kite.terrain/erosion", "Er", "Thermal / hydraulic brush erosion"},
+    };
+    for (std::int32_t i = 0; i < 10; ++i) {
+        const bool active = (static_cast<std::int32_t>(st.Brush.Mode) == i);
+        if (panels->ViewportToolIconButton &&
+            panels->ViewportToolIconButton(panels->User, st.Owner, kTools[i].Id,
+                                           kTools[i].IconName, kTools[i].ShortLabel, kTools[i].Tooltip, active)) {
+            st.Brush.Mode = static_cast<KiteTerrainEditor::TerrainBrushMode>(i);
+        }
+    }
+
+    if (panels->Separator) panels->Separator(panels->User, st.Owner);
+
+    auto popoverBtn = [&](const char* btnId, const char* icon, const char* sl, const char* tip, const char* popId) {
+        if (panels->ViewportToolIconButton &&
+            panels->ViewportToolIconButton(panels->User, st.Owner, btnId, icon, sl, tip, false) &&
+            panels->OpenToolPopover) {
+            panels->OpenToolPopover(panels->User, st.Owner, popId);
+        }
     };
 
-    for (std::int32_t i = 0; i < 8; ++i) {
-        const bool active = (static_cast<std::int32_t>(g_ToolState.Brush.Mode) == i);
-        if (panelService->ViewportToolIconButton &&
-            panelService->ViewportToolIconButton(
-                panelService->User, g_EditorOwner, kTools[i].Id,
-                kTools[i].IconName, kTools[i].ShortLabel, kTools[i].Tooltip, active)) {
-            g_ToolState.Brush.Mode = static_cast<KiteTerrainEditor::TerrainBrushMode>(i);
-        }
-    }
-
-    if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
-
-    if (panelService->ViewportToolIconButton &&
-        panelService->ViewportToolIconButton(
-            panelService->User, g_EditorOwner, "##TB_Layers",
-            "kite.terrain/layers", "Ly", "Terrain Sculpt & Blend Layers", false)) {
-        if (panelService->OpenToolPopover) {
-            panelService->OpenToolPopover(panelService->User, g_EditorOwner, "TerrainLayersPopover");
-        }
-    }
-    if (panelService->BeginToolPopover &&
-        panelService->BeginToolPopover(panelService->User, g_EditorOwner, "TerrainLayersPopover")) {
-        if (panelService->TextColored) {
-            panelService->TextColored(panelService->User, g_EditorOwner,
-                                      Kite::SDK::EditorPanelTone::Accent, "Terrain Layers");
-        }
-        if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
+    popoverBtn("##TB_Layers", "kite.terrain/layers", "Ly", "Terrain Sculpt & Blend Layers", "TerrainLayersPopover");
+    if (panels->BeginToolPopover && panels->BeginToolPopover(panels->User, st.Owner, "TerrainLayersPopover")) {
+        if (panels->TextColored) panels->TextColored(panels->User, st.Owner, Kite::SDK::EditorPanelTone::Accent, "Terrain Layers");
+        if (panels->Separator) panels->Separator(panels->User, st.Owner);
         (void)KiteTerrainEditor::TerrainLayerPanel::FlushPendingErosionUndo(
-            runtime, viewportTools, g_EditorOwner, {sceneId, targetUUID}, value);
+            st.Runtime, st.ViewportTools, st.Owner, {sceneId, targetUUID}, value);
         KiteTerrainEditor::TerrainLayerPanel::DrawInPanel(
-            panelService, runtime, viewportTools, g_EditorOwner, {sceneId, targetUUID}, value);
-        if (panelService->EndToolPopover) panelService->EndToolPopover(panelService->User, g_EditorOwner);
+            panels, st.Runtime, st.ViewportTools, st.Owner, {sceneId, targetUUID}, value);
+        if (panels->EndToolPopover) panels->EndToolPopover(panels->User, st.Owner);
     }
 
-    if (panelService->ViewportToolIconButton &&
-        panelService->ViewportToolIconButton(
-            panelService->User, g_EditorOwner, "##TB_World",
-            "globe", "Wd", "World Settings, Erosion & KTDC Export", false)) {
-        if (panelService->OpenToolPopover) {
-            panelService->OpenToolPopover(panelService->User, g_EditorOwner, "TerrainWorldPopover");
-        }
+    popoverBtn("##TB_Materials", "kite.terrain/paint", "Mt", "8-Layer PBR Materials & Auto-Splat", "TerrainMaterialsPopover");
+    if (panels->BeginToolPopover && panels->BeginToolPopover(panels->User, st.Owner, "TerrainMaterialsPopover")) {
+        DrawTerrainMaterialEditorPopover(panels, st.Owner, sceneId, targetUUID, value);
+        if (panels->EndToolPopover) panels->EndToolPopover(panels->User, st.Owner);
     }
-    if (panelService->BeginToolPopover &&
-        panelService->BeginToolPopover(panelService->User, g_EditorOwner, "TerrainWorldPopover")) {
-        if (panelService->TextColored) {
-            panelService->TextColored(panelService->User, g_EditorOwner,
-                                      Kite::SDK::EditorPanelTone::Accent, "World & Terrain Tools");
-        }
-        if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
 
-        if (panelService->FindEntitiesWithComponent && panelService->SelectEntity) {
-            std::array<std::uint64_t, 16> uuids{};
-            std::uint32_t total = 0u;
-            if (panelService->FindEntitiesWithComponent(
-                    panelService->User, g_EditorOwner, sceneId, "kite.terrain/Terrain",
-                    uuids.data(), static_cast<std::uint32_t>(uuids.size()), &total) == Kite::SDK::EditorPanelStatus::Ok &&
-                total > 1u) {
-                const std::uint32_t count = std::min<std::uint32_t>(total, static_cast<std::uint32_t>(uuids.size()));
-                std::int32_t currentIdx = 0;
-                std::vector<std::string> labels(count);
-                std::vector<const char*> ptrs(count);
-                for (std::uint32_t i = 0u; i < count; ++i) {
-                    char buf[64]{};
-                    std::snprintf(buf, sizeof(buf), "Terrain #%llu", static_cast<unsigned long long>(uuids[i]));
-                    labels[i] = buf;
-                    ptrs[i] = labels[i].c_str();
-                    if (uuids[i] == targetUUID) currentIdx = static_cast<std::int32_t>(i);
-                }
-                if (panelService->Combo &&
-                    panelService->Combo(panelService->User, g_EditorOwner, "Target Terrain", &currentIdx, ptrs.data(), count) &&
-                    currentIdx >= 0 && static_cast<std::uint32_t>(currentIdx) < count) {
-                    panelService->SelectEntity(panelService->User, g_EditorOwner, sceneId,
-                                               uuids[static_cast<std::uint32_t>(currentIdx)]);
-                }
+    popoverBtn("##TB_SplineCarve", "kite.terrain/ramp", "Sp", "Spline & River Carve 2.0", "TerrainSplineCarvePopover");
+    if (panels->BeginToolPopover && panels->BeginToolPopover(panels->User, st.Owner, "TerrainSplineCarvePopover")) {
+        DrawTerrainSplineCarvePopover(panels, st.Owner, sceneId, targetUUID, value);
+        if (panels->EndToolPopover) panels->EndToolPopover(panels->User, st.Owner);
+    }
+
+    popoverBtn("##TB_Wizard", "plus", "Wz", "Terrain Creation & Infinite Grid Wizard", "TerrainWizardPopover");
+    if (panels->BeginToolPopover && panels->BeginToolPopover(panels->User, st.Owner, "TerrainWizardPopover")) {
+        DrawTerrainCreationWizardPopover(panels, st.Owner, sceneId, value);
+        if (panels->EndToolPopover) panels->EndToolPopover(panels->User, st.Owner);
+    }
+
+    popoverBtn("##TB_World", "globe", "Wd", "World, I/O, Erosion & Overlays", "TerrainWorldPopover");
+    if (panels->BeginToolPopover && panels->BeginToolPopover(panels->User, st.Owner, "TerrainWorldPopover")) {
+        if (panels->TextColored) panels->TextColored(panels->User, st.Owner, Kite::SDK::EditorPanelTone::Accent, "World, I/O & Overlays");
+        if (panels->Separator) panels->Separator(panels->User, st.Owner);
+
+        if (panels->DragFloat) {
+            float curElev = kite_terrain_elevation(value) ? *kite_terrain_elevation(value) : 0.0f;
+            const float prevE = curElev;
+            if (panels->DragFloat(panels->User, st.Owner, "Elevation", &curElev, 0.1f) && std::abs(curElev - prevE) > 1e-5f) {
+                (void)kite_terrain_set_elevation(value, curElev);
+                PushFloatPropertyUndo(sceneId, targetUUID, false, prevE, curElev);
+            }
+            float curSp = kite_terrain_spacing(value) ? *kite_terrain_spacing(value) : 1.0f;
+            const float prevS = curSp;
+            if (panels->DragFloat(panels->User, st.Owner, "Grid Spacing", &curSp, 0.05f) && std::abs(curSp - prevS) > 1e-5f) {
+                (void)kite_terrain_set_spacing(value, curSp);
+                PushFloatPropertyUndo(sceneId, targetUUID, true, prevS, curSp);
             }
         }
-
-        if (panelService->DragFloat) {
-            panelService->DragFloat(panelService->User, g_EditorOwner, "Elevation", kite_terrain_elevation(value), 0.1f);
-            panelService->DragFloat(panelService->User, g_EditorOwner, "Grid Spacing", kite_terrain_spacing(value), 0.05f);
+        if (panels->Checkbox) {
+            auto maskChk = [&](const char* lbl, std::uint32_t bit) {
+                std::uint8_t on = ((st.DebugOverlayMask & bit) != 0u) ? 1u : 0u;
+                if (panels->Checkbox(panels->User, st.Owner, lbl, &on)) {
+                    if (on) st.DebugOverlayMask |= bit; else st.DebugOverlayMask &= ~bit;
+                }
+            };
+            maskChk("Overlay: Chunk Bounds", 0x1u);
+            maskChk("Overlay: Real LOD Colors", 0x2u);
+            maskChk("Overlay: Slope Heatmap", 0x4u);
+            maskChk("Overlay: WorldPartition Cells", 0x8u);
         }
-        if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
-        if (panelService->Button && panelService->Button(panelService->User, g_EditorOwner, "Auto-Splat (Height/Slope)")) {
-            KiteTerrainEditor::TerrainStrokeDelta delta{};
-            delta.SceneId = sceneId;
-            delta.EntityId = targetUUID;
-            if (KiteTerrainEditor::TerrainAutoSplat::GenerateFromHeightAndSlope(value, delta)) {
-                PushDeltaUndo(sceneId, targetUUID, "Terrain Auto-Splat", std::move(delta));
-            }
+        DrawTerrainIoAndErosionSection(panels, st.Owner, sceneId, targetUUID, value);
+        if (panels->Separator) panels->Separator(panels->User, st.Owner);
+        if (panels->InputText && panels->InputText(panels->User, st.Owner, "KTDC Save Path", st.KtdcPathBuf, sizeof(st.KtdcPathBuf))) {
+            st.KtdcSavePath = st.KtdcPathBuf;
         }
-        if (panelService->Button && panelService->Button(panelService->User, g_EditorOwner, "Carve Spline")) {
-            TriggerSplineCarve(sceneId, targetUUID, value);
+        if (panels->Button && panels->Button(panels->User, st.Owner, "Save KTDC Terrain")) {
+            (void)kite_terrain_save_ktdc(value, st.KtdcSavePath.c_str());
         }
-        if (panelService->Button && panelService->Button(panelService->User, g_EditorOwner, "Run Hydraulic/Thermal Erosion")) {
-            (void)kite_terrain_run_erosion_async(value, 1337u, 12000u, 12u, 38.0f);
-        }
-        if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
-        if (panelService->InputText &&
-            panelService->InputText(panelService->User, g_EditorOwner, "KTDC Save Path",
-                                    g_ToolState.KtdcPathBuf, sizeof(g_ToolState.KtdcPathBuf))) {
-            g_ToolState.KtdcSavePath = g_ToolState.KtdcPathBuf;
-        }
-        if (panelService->Button && panelService->Button(panelService->User, g_EditorOwner, "Save KTDC Terrain")) {
-            (void)kite_terrain_save_ktdc(value, g_ToolState.KtdcSavePath.c_str());
-        }
-        if (panelService->EndToolPopover) panelService->EndToolPopover(panelService->User, g_EditorOwner);
+        if (panels->EndToolPopover) panels->EndToolPopover(panels->User, st.Owner);
     }
 
-    if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
-
-    if (panelService->ViewportToolIconButton &&
-        panelService->ViewportToolIconButton(
-            panelService->User, g_EditorOwner, "##TB_Exit",
-            "select", "SL", "Exit Terrain Sculpt Mode (Esc)", false)) {
-        if (panelService->SetActiveMode) {
-            panelService->SetActiveMode(panelService->User, g_EditorOwner, nullptr);
-        }
+    if (panels->Separator) panels->Separator(panels->User, st.Owner);
+    if (panels->ViewportToolIconButton &&
+        panels->ViewportToolIconButton(panels->User, st.Owner, "##TB_Exit", "select", "SL", "Exit Sculpt (Esc)", false) &&
+        panels->SetActiveMode) {
+        panels->SetActiveMode(panels->User, st.Owner, nullptr);
     }
 }
 
 void DrawTerrainBottomBar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
-    if (!panelService || g_EditorOwner == 0ull || !ctx) return;
+    auto& st = EdState();
+    const auto* panels = st.PanelService;
+    if (!panels || st.Owner == 0ull || !ctx) return;
     void* value = LookupTerrainComp(ctx->ActiveSceneId, ctx->PrimaryTargetEntityUUID);
     if (!value) {
-        if (panelService->TextColored) {
-            panelService->TextColored(panelService->User, g_EditorOwner,
-                                      Kite::SDK::EditorPanelTone::Muted,
-                                      "Select or create a Terrain entity to sculpt.");
+        if (panels->TextColored) {
+            panels->TextColored(panels->User, st.Owner, Kite::SDK::EditorPanelTone::Muted, "Select or create Terrain to sculpt.");
         }
         return;
     }
 
-    static constexpr const char* kBrushDisplayNames[8] = {
-        "Raise/Lower", "Smooth", "Flatten", "Ramp", "Paint Layer", "Paint Holes", "Noise", "Alpha Stamp"
+    static constexpr const char* kNames[10] = {
+        "Raise/Lower", "Smooth", "Flatten", "Ramp", "Paint Layer", "Paint Holes", "Noise", "Alpha Stamp", "Terrace", "Erosion"
     };
-    const int modeIdx = std::clamp(static_cast<int>(g_ToolState.Brush.Mode), 0, 7);
-    if (panelService->TextColored) {
-        panelService->TextColored(panelService->User, g_EditorOwner,
-                                  Kite::SDK::EditorPanelTone::Accent, kBrushDisplayNames[modeIdx]);
-    }
-    if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
-
-    if (panelService->CompactSliderFloat) {
-        panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Size",
-                                         &g_ToolState.Brush.Radius, 1.0f, 64.0f, 110.0f, "%.1f m");
-        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
-        panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Strength",
-                                         &g_ToolState.Brush.Strength, 0.05f, 20.0f, 95.0f, "%.2f");
-        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
-        panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Falloff",
-                                         &g_ToolState.Brush.Falloff, 0.0f, 1.0f, 80.0f, "%.2f");
+    const int modeIdx = std::clamp(static_cast<int>(st.Brush.Mode), 0, 9);
+    if (panels->TextColored) panels->TextColored(panels->User, st.Owner, Kite::SDK::EditorPanelTone::Accent, kNames[modeIdx]);
+    if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 10.0f);
+    if (panels->CompactSliderFloat) {
+        panels->CompactSliderFloat(panels->User, st.Owner, "Size", &st.Brush.Radius, 0.5f, 128.0f, 100.0f, "%.1f m");
+        if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 8.0f);
+        panels->CompactSliderFloat(panels->User, st.Owner, "Strength", &st.Brush.Strength, 0.05f, 20.0f, 90.0f, "%.2f");
+        if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 8.0f);
+        panels->CompactSliderFloat(panels->User, st.Owner, "Falloff", &st.Brush.Falloff, 0.0f, 1.0f, 75.0f, "%.2f");
     }
 
-    switch (g_ToolState.Brush.Mode) {
+    switch (st.Brush.Mode) {
     case KiteTerrainEditor::TerrainBrushMode::Flatten:
-        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
-        if (panelService->CompactSliderFloat) {
-            panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Height",
-                                             &g_ToolState.Brush.FlattenHeight, -100.0f, 200.0f, 90.0f, "%.1f m");
+        if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 8.0f);
+        if (panels->CompactSliderFloat) {
+            panels->CompactSliderFloat(panels->User, st.Owner, "Height", &st.Brush.FlattenHeight, -100.0f, 200.0f, 85.0f, "%.1f m");
         }
         break;
     case KiteTerrainEditor::TerrainBrushMode::PaintLayer:
-        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
-        if (panelService->CompactSliderInt) {
-            panelService->CompactSliderInt(panelService->User, g_EditorOwner, "Layer",
-                                           &g_ToolState.Brush.TargetLayerIndex, 0, 7, 70.0f);
-        }
+        if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 8.0f);
+        if (panels->CompactSliderInt) panels->CompactSliderInt(panels->User, st.Owner, "Layer", &st.Brush.TargetLayerIndex, 0, 7, 65.0f);
         break;
     case KiteTerrainEditor::TerrainBrushMode::PaintHoles:
-        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
-        if (panelService->Checkbox) {
-            panelService->Checkbox(panelService->User, g_EditorOwner, "Erase Holes", &g_ToolState.Brush.EraseHoles);
-        }
+        if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 8.0f);
+        if (panels->Checkbox) panels->Checkbox(panels->User, st.Owner, "Erase Holes", &st.Brush.EraseHoles);
         break;
     case KiteTerrainEditor::TerrainBrushMode::Noise:
-        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
-        if (panelService->CompactSliderFloat) {
-            panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Freq",
-                                             &g_ToolState.Brush.NoiseFrequency, 0.005f, 1.0f, 80.0f, "%.3f");
+        if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 8.0f);
+        if (panels->CompactSliderFloat) {
+            panels->CompactSliderFloat(panels->User, st.Owner, "Freq", &st.Brush.NoiseFrequency, 0.005f, 1.0f, 75.0f, "%.3f");
         }
         break;
     case KiteTerrainEditor::TerrainBrushMode::CustomAlphaStamp:
-        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
-        if (panelService->CompactSliderFloat) {
-            panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Rot",
-                                             &g_ToolState.Brush.StampRotationDeg, -180.0f, 180.0f, 75.0f, "%.0f deg");
+        if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 8.0f);
+        if (panels->CompactSliderFloat) {
+            panels->CompactSliderFloat(panels->User, st.Owner, "Rot", &st.Brush.StampRotationDeg, -180.0f, 180.0f, 70.0f, "%.0f deg");
         }
-        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 8.0f);
-        if (panelService->Button && panelService->Button(panelService->User, g_EditorOwner, "Stamp...")) {
-            if (panelService->OpenToolPopover) {
-                panelService->OpenToolPopover(panelService->User, g_EditorOwner, "TerrainStampPopover");
-            }
+        break;
+    case KiteTerrainEditor::TerrainBrushMode::Terrace:
+        if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 8.0f);
+        if (panels->CompactSliderFloat) {
+            panels->CompactSliderFloat(panels->User, st.Owner, "Step", &st.Brush.TerraceStepHeight, 0.5f, 32.0f, 75.0f, "%.1f m");
         }
-        if (panelService->BeginToolPopover &&
-            panelService->BeginToolPopover(panelService->User, g_EditorOwner, "TerrainStampPopover")) {
-            if (panelService->AssetDropPicker &&
-                panelService->AssetDropPicker(panelService->User, g_EditorOwner, "Alpha Stamp",
-                                              g_ToolState.StampPathBuf, sizeof(g_ToolState.StampPathBuf), ".png;.r16;.raw")) {
-                g_ToolState.HasAlphaStamp = KiteTerrainEditor::TerrainBrushEngine::LoadAlphaStamp(
-                    assetIO, g_EditorOwner, g_ToolState.StampPathBuf, g_ToolState.AlphaStamp);
-            }
-            if (panelService->EndToolPopover) panelService->EndToolPopover(panelService->User, g_EditorOwner);
+        break;
+    case KiteTerrainEditor::TerrainBrushMode::Erosion:
+        if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 8.0f);
+        if (panels->CompactSliderFloat) {
+            panels->CompactSliderFloat(panels->User, st.Owner, "Talus", &st.Brush.ErosionTalusAngleDeg, 10.0f, 75.0f, 75.0f, "%.0f deg");
         }
         break;
     default:
         break;
     }
 
-    if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 14.0f);
-    if (panelService->TextColored) {
-        panelService->TextColored(panelService->User, g_EditorOwner,
-                                  Kite::SDK::EditorPanelTone::Muted,
-                                  "LMB: Sculpt | Shift: Invert | Alt: Orbit | Esc: Exit");
+    if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 12.0f);
+    if (panels->TextColored) {
+        panels->TextColored(panels->User, st.Owner, Kite::SDK::EditorPanelTone::Muted,
+                            "[ / ]: Size | Ctrl+LMB: Eyedrop | Shift: Invert | Alt: Orbit");
     }
 }
 
-} // namespace
-
-// Editor C-ABI hooks for automated M33-D1 viewport & stroke verification
-KITE_PLUGIN_EXPORT void kite_terrain_editor_set_brush_mode(std::int32_t mode) noexcept {
-    g_ToolState.SculptEnabled = 1u;
-    g_ToolState.Brush.Mode = static_cast<KiteTerrainEditor::TerrainBrushMode>(std::clamp(mode, 0, 7));
-}
-
-KITE_PLUGIN_EXPORT void kite_terrain_editor_set_brush_params(float radius,
-                                                             float strength,
-                                                             float falloff,
-                                                             float flattenHeight,
-                                                             std::int32_t targetLayer,
-                                                             float noiseFreq,
-                                                             float stampRotDeg) noexcept {
-    g_ToolState.Brush.Radius = std::max(0.25f, radius);
-    g_ToolState.Brush.Strength = strength;
-    g_ToolState.Brush.Falloff = std::clamp(falloff, 0.0f, 1.0f);
-    g_ToolState.Brush.FlattenHeight = flattenHeight;
-    g_ToolState.Brush.TargetLayerIndex = std::clamp(targetLayer, 0, 7);
-    g_ToolState.Brush.NoiseFrequency = std::max(0.001f, noiseFreq);
-    g_ToolState.Brush.StampRotationDeg = stampRotDeg;
-}
-
-KITE_PLUGIN_EXPORT bool kite_terrain_editor_apply_dab_local(std::uint64_t sceneId,
-                                                            std::uint64_t entityId,
-                                                            float localX,
-                                                            float localZ,
-                                                            float dt,
-                                                            bool invert) noexcept {
-    void* comp = LookupTerrainComp(sceneId, entityId);
-    if (!comp) return false;
-    if (!g_ToolState.StrokeActive || g_ToolState.ActiveSceneId != sceneId || g_ToolState.ActiveEntityId != entityId) {
-        g_ToolState.ActiveSceneId = sceneId;
-        g_ToolState.ActiveEntityId = entityId;
-        g_ToolState.StrokeActive = true;
-        g_ToolState.ActiveDelta = {};
-        g_ToolState.ActiveDelta.SceneId = sceneId;
-        g_ToolState.ActiveDelta.EntityId = entityId;
-    }
-    return KiteTerrainEditor::TerrainBrushEngine::ApplyDab(
-        comp,
-        g_ToolState.Brush,
-        g_ToolState.HasAlphaStamp ? &g_ToolState.AlphaStamp : nullptr,
-        localX,
-        localZ,
-        dt,
-        invert,
-        g_ToolState.ActiveDelta);
-}
-
-KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_end_stroke(std::uint64_t sceneId,
-                                                                 std::uint64_t entityId) noexcept {
-    void* comp = LookupTerrainComp(sceneId, entityId);
-    if (!comp || !g_ToolState.StrokeActive || g_ToolState.ActiveDelta.IsEmpty()) {
-        g_ToolState.StrokeActive = false;
-        g_ToolState.ActiveDelta = {};
-        return 0u;
-    }
-    if (!KiteTerrainEditor::TerrainBrushEngine::EndStrokeCommit(comp, g_ToolState.ActiveDelta)) {
-        g_ToolState.StrokeActive = false;
-        g_ToolState.ActiveDelta = {};
-        return 0u;
-    }
-    const std::uint32_t bytes = g_ToolState.ActiveDelta.EstimatedBytes();
-    PushDeltaUndo(sceneId, entityId, "Terrain Sculpt Stroke", std::move(g_ToolState.ActiveDelta));
-    g_ToolState.StrokeActive = false;
-    g_ToolState.ActiveDelta = {};
-    return bytes;
-}
-
-KITE_PLUGIN_EXPORT bool kite_terrain_editor_load_alpha_stamp(const char* virtualPath) noexcept {
-    g_ToolState.HasAlphaStamp = KiteTerrainEditor::TerrainBrushEngine::LoadAlphaStamp(
-        assetIO, g_EditorOwner, virtualPath, g_ToolState.AlphaStamp);
-    return g_ToolState.HasAlphaStamp;
-}
-
-KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_run_autosplat(std::uint64_t sceneId,
-                                                                    std::uint64_t entityId) noexcept {
-    void* comp = LookupTerrainComp(sceneId, entityId);
-    if (!comp) return 0u;
-    KiteTerrainEditor::TerrainStrokeDelta delta{};
-    delta.SceneId = sceneId;
-    delta.EntityId = entityId;
-    if (!KiteTerrainEditor::TerrainAutoSplat::GenerateFromHeightAndSlope(comp, delta)) {
-        return 0u;
-    }
-    const std::uint32_t bytes = delta.EstimatedBytes();
-    PushDeltaUndo(sceneId, entityId, "Terrain Auto-Splat", std::move(delta));
-    return bytes;
-}
-
-KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_carve_spline(std::uint64_t sceneId,
-                                                                   std::uint64_t terrainEntityId,
-                                                                   std::uint64_t splineEntityId,
-                                                                   float embankmentWidth,
-                                                                   std::int32_t roadLayerIndex,
-                                                                   float heightOffset) noexcept {
-    void* comp = LookupTerrainComp(sceneId, terrainEntityId);
-    if (!comp) return 0u;
-    void* snap = kite_terrain_carve_spline(comp, splineEntityId, embankmentWidth, roadLayerIndex, heightOffset);
-    if (!snap) return 0u;
-    const std::uint32_t bytes = kite_terrain_carve_undo_bytes(snap);
-    if (viewportTools && viewportTools->PushPluginUndoCommand && g_EditorOwner != 0u) {
-        struct CarveUndoPayload {
-            std::uint64_t SceneId = 0u;
-            std::uint64_t EntityId = 0u;
-            void* Snapshot = nullptr;
-        };
-        auto* payload = new CarveUndoPayload{sceneId, terrainEntityId, snap};
-        Kite::SDK::PluginUndoCallbacksPOD cb{};
-        cb.StructSize = sizeof(cb);
-        cb.Version = Kite::SDK::Version;
-        cb.Data = payload;
-        cb.EstimatedBytes = bytes;
-        cb.Undo = [](void* d) -> bool {
-            auto* p = static_cast<CarveUndoPayload*>(d);
-            void* c = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
-            return c && kite_terrain_carve_undo_apply(c, p->Snapshot, false);
-        };
-        cb.Redo = [](void* d) -> bool {
-            auto* p = static_cast<CarveUndoPayload*>(d);
-            void* c = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
-            return c && kite_terrain_carve_undo_apply(c, p->Snapshot, true);
-        };
-        cb.Destroy = [](void* d) {
-            auto* p = static_cast<CarveUndoPayload*>(d);
-            if (p) {
-                kite_terrain_carve_undo_destroy(p->Snapshot);
-                delete p;
-            }
-        };
-        if (viewportTools->PushPluginUndoCommand(
-                viewportTools->User, g_EditorOwner, sceneId, "Carve Spline", &cb) !=
-            Kite::SDK::EditorViewportToolStatus::Ok) {
-            kite_terrain_carve_undo_destroy(snap);
-            delete payload;
-        }
-    } else {
-        kite_terrain_carve_undo_destroy(snap);
-    }
-    return bytes;
-}
-
-KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_layer_create(std::uint64_t sceneId,
-                                                                 std::uint64_t entityId,
-                                                                 const char* name,
-                                                                 std::uint8_t kind,
-                                                                 std::uint8_t blendMode,
-                                                                 float opacity) noexcept {
-    void* comp = LookupTerrainComp(sceneId, entityId);
-    if (!comp) return 0u;
-    void* before = kite_terrain_layer_stack_snapshot_capture(comp);
-    const std::uint32_t newId = kite_terrain_layer_create(comp, name, kind, blendMode, opacity);
-    if (newId != 0u) {
-        void* after = kite_terrain_layer_stack_snapshot_capture(comp);
-        (void)KiteTerrainEditor::TerrainLayerPanel::PushSnapshotUndo(
-            runtime, viewportTools, g_EditorOwner, {sceneId, entityId}, "Create Terrain Layer", before, after);
-    } else if (before) {
-        kite_terrain_layer_stack_snapshot_destroy(before);
-    }
-    return newId;
-}
-
-KITE_PLUGIN_EXPORT bool kite_terrain_editor_layer_remove(std::uint64_t sceneId,
-                                                         std::uint64_t entityId,
-                                                         std::uint32_t layerId) noexcept {
-    void* comp = LookupTerrainComp(sceneId, entityId);
-    if (!comp) return false;
-    void* before = kite_terrain_layer_stack_snapshot_capture(comp);
-    if (!kite_terrain_layer_remove(comp, layerId)) {
-        if (before) kite_terrain_layer_stack_snapshot_destroy(before);
-        return false;
-    }
-    (void)kite_terrain_layer_recomposite_all(comp);
-    void* after = kite_terrain_layer_stack_snapshot_capture(comp);
-    (void)KiteTerrainEditor::TerrainLayerPanel::PushSnapshotUndo(
-        runtime, viewportTools, g_EditorOwner, {sceneId, entityId}, "Delete Terrain Layer", before, after);
-    return true;
-}
-
-KITE_PLUGIN_EXPORT bool kite_terrain_editor_layer_move(std::uint64_t sceneId,
-                                                       std::uint64_t entityId,
-                                                       std::uint32_t layerId,
-                                                       std::uint32_t newIndex) noexcept {
-    void* comp = LookupTerrainComp(sceneId, entityId);
-    if (!comp) return false;
-    void* before = kite_terrain_layer_stack_snapshot_capture(comp);
-    if (!kite_terrain_layer_move(comp, layerId, newIndex)) {
-        if (before) kite_terrain_layer_stack_snapshot_destroy(before);
-        return false;
-    }
-    (void)kite_terrain_layer_recomposite_all(comp);
-    void* after = kite_terrain_layer_stack_snapshot_capture(comp);
-    (void)KiteTerrainEditor::TerrainLayerPanel::PushSnapshotUndo(
-        runtime, viewportTools, g_EditorOwner, {sceneId, entityId}, "Reorder Terrain Layer", before, after);
-    return true;
-}
-
-KITE_PLUGIN_EXPORT bool kite_terrain_editor_layer_set_props(std::uint64_t sceneId,
-                                                            std::uint64_t entityId,
-                                                            std::uint32_t layerId,
-                                                            std::uint8_t blendMode,
-                                                            float opacity,
-                                                            std::uint32_t flags) noexcept {
-    void* comp = LookupTerrainComp(sceneId, entityId);
-    if (!comp) return false;
-    void* before = kite_terrain_layer_stack_snapshot_capture(comp);
-    if (!kite_terrain_layer_set_props(comp, layerId, blendMode, opacity, flags)) {
-        if (before) kite_terrain_layer_stack_snapshot_destroy(before);
-        return false;
-    }
-    (void)kite_terrain_layer_recomposite_all(comp);
-    void* after = kite_terrain_layer_stack_snapshot_capture(comp);
-    (void)KiteTerrainEditor::TerrainLayerPanel::PushSnapshotUndo(
-        runtime, viewportTools, g_EditorOwner, {sceneId, entityId}, "Edit Terrain Layer Props", before, after);
-    return true;
-}
-
-KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_flush_erosion_undo(std::uint64_t sceneId,
-                                                                        std::uint64_t entityId) noexcept {
-    void* comp = LookupTerrainComp(sceneId, entityId);
-    return KiteTerrainEditor::TerrainLayerPanel::FlushPendingErosionUndo(
-        runtime, viewportTools, g_EditorOwner, {sceneId, entityId}, comp);
-}
-
-namespace {
-struct TerrainIconAsset {
-    const char* Name;
-    const char* Path;
-};
+struct TerrainIconAsset { const char* Name; const char* Path; };
 constexpr TerrainIconAsset kTerrainIconAssets[] = {
     {"kite.terrain/terrain", "Resources/Icons/terrain.svg"},
     {"kite.terrain/raise",   "Resources/Icons/raise.svg"},
@@ -870,7 +497,95 @@ constexpr TerrainIconAsset kTerrainIconAssets[] = {
     {"kite.terrain/stamp",   "Resources/Icons/stamp.svg"},
     {"kite.terrain/layers",  "Resources/Icons/layers.svg"},
 };
+
 } // namespace
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_layer_create(std::uint64_t sceneId,
+                                                                 std::uint64_t entityId,
+                                                                 const char* name,
+                                                                 std::uint8_t kind,
+                                                                 std::uint8_t blendMode,
+                                                                 float opacity) noexcept {
+    auto& st = KiteTerrainEditor::detail::EdState();
+    void* comp = LookupTerrainComp(sceneId, entityId);
+    if (!comp) return 0u;
+    void* before = kite_terrain_layer_stack_snapshot_capture(comp);
+    const std::uint32_t newId = kite_terrain_layer_create(comp, name, kind, blendMode, opacity);
+    if (newId != 0u) {
+        void* after = kite_terrain_layer_stack_snapshot_capture(comp);
+        (void)KiteTerrainEditor::TerrainLayerPanel::PushSnapshotUndo(
+            st.Runtime, st.ViewportTools, st.Owner, {sceneId, entityId}, "Create Terrain Layer", before, after);
+    } else if (before) {
+        kite_terrain_layer_stack_snapshot_destroy(before);
+    }
+    return newId;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_editor_layer_remove(std::uint64_t sceneId,
+                                                         std::uint64_t entityId,
+                                                         std::uint32_t layerId) noexcept {
+    auto& st = KiteTerrainEditor::detail::EdState();
+    void* comp = LookupTerrainComp(sceneId, entityId);
+    if (!comp) return false;
+    void* before = kite_terrain_layer_stack_snapshot_capture(comp);
+    if (!kite_terrain_layer_remove(comp, layerId)) {
+        if (before) kite_terrain_layer_stack_snapshot_destroy(before);
+        return false;
+    }
+    (void)kite_terrain_layer_recomposite_all(comp);
+    void* after = kite_terrain_layer_stack_snapshot_capture(comp);
+    (void)KiteTerrainEditor::TerrainLayerPanel::PushSnapshotUndo(
+        st.Runtime, st.ViewportTools, st.Owner, {sceneId, entityId}, "Delete Terrain Layer", before, after);
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_editor_layer_move(std::uint64_t sceneId,
+                                                       std::uint64_t entityId,
+                                                       std::uint32_t layerId,
+                                                       std::uint32_t newIndex) noexcept {
+    auto& st = KiteTerrainEditor::detail::EdState();
+    void* comp = LookupTerrainComp(sceneId, entityId);
+    if (!comp) return false;
+    void* before = kite_terrain_layer_stack_snapshot_capture(comp);
+    if (!kite_terrain_layer_move(comp, layerId, newIndex)) {
+        if (before) kite_terrain_layer_stack_snapshot_destroy(before);
+        return false;
+    }
+    (void)kite_terrain_layer_recomposite_all(comp);
+    void* after = kite_terrain_layer_stack_snapshot_capture(comp);
+    (void)KiteTerrainEditor::TerrainLayerPanel::PushSnapshotUndo(
+        st.Runtime, st.ViewportTools, st.Owner, {sceneId, entityId}, "Reorder Terrain Layer", before, after);
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_editor_layer_set_props(std::uint64_t sceneId,
+                                                            std::uint64_t entityId,
+                                                            std::uint32_t layerId,
+                                                            std::uint8_t blendMode,
+                                                            float opacity,
+                                                            std::uint32_t flags) noexcept {
+    auto& st = KiteTerrainEditor::detail::EdState();
+    void* comp = LookupTerrainComp(sceneId, entityId);
+    if (!comp) return false;
+    void* before = kite_terrain_layer_stack_snapshot_capture(comp);
+    if (!kite_terrain_layer_set_props(comp, layerId, blendMode, opacity, flags)) {
+        if (before) kite_terrain_layer_stack_snapshot_destroy(before);
+        return false;
+    }
+    (void)kite_terrain_layer_recomposite_all(comp);
+    void* after = kite_terrain_layer_stack_snapshot_capture(comp);
+    (void)KiteTerrainEditor::TerrainLayerPanel::PushSnapshotUndo(
+        st.Runtime, st.ViewportTools, st.Owner, {sceneId, entityId}, "Edit Terrain Layer Props", before, after);
+    return true;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_flush_erosion_undo(std::uint64_t sceneId,
+                                                                        std::uint64_t entityId) noexcept {
+    const auto& st = KiteTerrainEditor::detail::EdState();
+    void* comp = LookupTerrainComp(sceneId, entityId);
+    return KiteTerrainEditor::TerrainLayerPanel::FlushPendingErosionUndo(
+        st.Runtime, st.ViewportTools, st.Owner, {sceneId, entityId}, comp);
+}
 
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
@@ -882,53 +597,47 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             host->abi_version != Kite::PluginRuntime::kPluginAbiVersion || !host->get_service) {
             return false;
         }
-        g_EditorOwner = host->owner_id;
-        editor = static_cast<const Kite::SDK::EditorServices*>(
+        auto& st = EdState();
+        st.Owner = host->owner_id;
+        st.Editor = static_cast<const Kite::SDK::EditorServices*>(
             host->get_service(host->user_data, Kite::SDK::EditorService, sizeof(Kite::SDK::EditorServices)));
-        if (!editor || editor != KiteEditorHost_GetV1()) return false;
-        if (!editor->RegisterInspector(editor->User, g_EditorOwner, "kite.terrain/Terrain", Draw, nullptr)) {
-            return false;
-        }
+        if (!st.Editor || st.Editor != KiteEditorHost_GetV1()) return false;
+        if (!st.Editor->RegisterInspector(st.Editor->User, st.Owner, "kite.terrain/Terrain", Draw, nullptr)) return false;
 
-        runtime = static_cast<const Kite::SDK::RuntimeServices*>(
+        st.Runtime = static_cast<const Kite::SDK::RuntimeServices*>(
             host->get_service(host->user_data, Kite::SDK::RuntimeService, sizeof(Kite::SDK::RuntimeServices)));
-        viewportTools = static_cast<const Kite::SDK::EditorViewportToolService*>(
+        st.ViewportTools = static_cast<const Kite::SDK::EditorViewportToolService*>(
             host->get_service(host->user_data, Kite::SDK::EditorViewportToolServiceId, sizeof(Kite::SDK::EditorViewportToolService)));
-        panelService = static_cast<const Kite::SDK::EditorPanelService*>(
+        st.PanelService = static_cast<const Kite::SDK::EditorPanelService*>(
             host->get_service(host->user_data, Kite::SDK::EditorPanelServiceId, sizeof(Kite::SDK::EditorPanelService)));
-        assetIO = static_cast<const Kite::SDK::AssetIOService*>(
+        st.AssetIO = static_cast<const Kite::SDK::AssetIOService*>(
             host->get_service(host->user_data, Kite::SDK::AssetIOServiceId, sizeof(Kite::SDK::AssetIOService)));
-        busService = static_cast<const Kite::SDK::PluginBusService*>(
+        st.BusService = static_cast<const Kite::SDK::PluginBusService*>(
             host->get_service(host->user_data, Kite::SDK::PluginBusServiceId, sizeof(Kite::SDK::PluginBusService)));
 
-        if (viewportTools && viewportTools->RegisterViewportTool) {
+        if (st.ViewportTools && st.ViewportTools->RegisterViewportTool) {
             Kite::SDK::ViewportToolCallbacksPOD tool{};
-            tool.StructSize = sizeof(tool);
-            tool.Version = Kite::SDK::Version;
-            tool.ToolId = "kite.terrain/SculptTool";
-            tool.DisplayName = "Terrain Sculpt Tool";
-            tool.IsActive = &ToolIsActive;
-            tool.WantsCapture = &ToolWantsCapture;
-            tool.OnViewportEvent = &ToolOnViewportEvent;
-            tool.OnDrawOverlay = &ToolOnDrawOverlay;
-            viewportTools->RegisterViewportTool(viewportTools->User, g_EditorOwner, &tool);
+            tool.StructSize = sizeof(tool); tool.Version = Kite::SDK::Version;
+            tool.ToolId = "kite.terrain/SculptTool"; tool.DisplayName = "Terrain Sculpt Tool";
+            tool.IsActive = &ToolIsActive; tool.WantsCapture = &ToolWantsCapture;
+            tool.OnViewportEvent = &ToolOnViewportEvent; tool.OnDrawOverlay = &ToolOnDrawOverlay;
+            st.ViewportTools->RegisterViewportTool(st.ViewportTools->User, st.Owner, &tool);
         }
-
-        if (panelService && panelService->RegisterIconFile) {
+        if (st.PanelService && st.PanelService->RegisterIconFile) {
             for (const auto& icon : kTerrainIconAssets) {
-                (void)panelService->RegisterIconFile(panelService->User, g_EditorOwner, icon.Name, icon.Path);
+                (void)st.PanelService->RegisterIconFile(st.PanelService->User, st.Owner, icon.Name, icon.Path);
+            }
+            if (st.PanelService->RegisterIconSvg) {
+                (void)st.PanelService->RegisterIconSvg(st.PanelService->User, st.Owner, "kite.terrain/terrace", kTerraceSvg);
+                (void)st.PanelService->RegisterIconSvg(st.PanelService->User, st.Owner, "kite.terrain/erosion", kErosionSvg);
             }
         }
-
-        if (panelService && panelService->RegisterPanel) {
+        if (st.PanelService && st.PanelService->RegisterPanel) {
             Kite::SDK::EditorPanelDescPOD panel{};
-            panel.StructSize = sizeof(panel);
-            panel.Version = Kite::SDK::Version;
-            panel.PanelId = kTerrainPanelId;
-            panel.Title = "Terrain Sculpt";
-            panel.ShortLabel = "Terrain";
+            panel.StructSize = sizeof(panel); panel.Version = Kite::SDK::Version;
+            panel.PanelId = kTerrainPanelId; panel.Title = "Terrain Sculpt"; panel.ShortLabel = "Terrain";
             panel.IconName = "kite.terrain/terrain";
-            panel.Tooltip = "Terrain heightfield sculpting, non-destructive layers, and world erosion";
+            panel.Tooltip = "Terrain sculpting, 8-layer PBR materials, and Spline Carve 2.0";
             panel.LinkedViewportToolId = "kite.terrain/SculptTool";
             panel.TargetComponentTypeId = "kite.terrain/Terrain";
             panel.Kind = Kite::SDK::EditorPanelKind::ViewportMode;
@@ -938,23 +647,17 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             panel.OnActivated = &OnTerrainModeActivated;
             panel.OnDeactivated = &OnTerrainModeDeactivated;
             panel.DrawViewportBottomBar = &DrawTerrainBottomBar;
-            (void)panelService->RegisterPanel(panelService->User, g_EditorOwner, &panel);
+            (void)st.PanelService->RegisterPanel(st.PanelService->User, st.Owner, &panel);
         }
-        if (panelService && panelService->RegisterEntityTemplate) {
+        if (st.PanelService && st.PanelService->RegisterEntityTemplate) {
             Kite::SDK::EditorEntityTemplateDescPOD tmpl{};
-            tmpl.StructSize = sizeof(tmpl);
-            tmpl.Version = Kite::SDK::Version;
-            tmpl.TemplateId = kTerrainTemplateId;
-            tmpl.DisplayName = "Terrain";
-            tmpl.Category = nullptr;
-            tmpl.IconName = "kite.terrain/terrain";
-            tmpl.ComponentTypeId = "kite.terrain/Terrain";
+            tmpl.StructSize = sizeof(tmpl); tmpl.Version = Kite::SDK::Version;
+            tmpl.TemplateId = kTerrainTemplateId; tmpl.DisplayName = "Terrain";
+            tmpl.IconName = "kite.terrain/terrain"; tmpl.ComponentTypeId = "kite.terrain/Terrain";
             tmpl.ActivatePanelId = kTerrainPanelId;
-            tmpl.DefaultPosition[0] = -128.0f;
-            tmpl.DefaultPosition[1] = 0.0f;
-            tmpl.DefaultPosition[2] = -128.0f;
+            tmpl.DefaultPosition[0] = -128.0f; tmpl.DefaultPosition[2] = -128.0f;
             tmpl.SortOrder = 10;
-            (void)panelService->RegisterEntityTemplate(panelService->User, g_EditorOwner, &tmpl);
+            (void)st.PanelService->RegisterEntityTemplate(st.PanelService->User, st.Owner, &tmpl);
         }
         return true;
     } catch (...) {
@@ -963,26 +666,22 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
-    if (panelService && panelService->UnregisterEntityTemplate && g_EditorOwner != 0u) {
-        panelService->UnregisterEntityTemplate(panelService->User, g_EditorOwner, kTerrainTemplateId);
+    auto& st = EdState();
+    if (st.PanelService && st.PanelService->UnregisterEntityTemplate && st.Owner != 0u) {
+        st.PanelService->UnregisterEntityTemplate(st.PanelService->User, st.Owner, kTerrainTemplateId);
     }
-    if (panelService && panelService->UnregisterPanel && g_EditorOwner != 0u) {
-        panelService->UnregisterPanel(panelService->User, g_EditorOwner, kTerrainPanelId);
+    if (st.PanelService && st.PanelService->UnregisterPanel && st.Owner != 0u) {
+        st.PanelService->UnregisterPanel(st.PanelService->User, st.Owner, kTerrainPanelId);
     }
-    if (panelService && panelService->UnregisterIcon && g_EditorOwner != 0u) {
+    if (st.PanelService && st.PanelService->UnregisterIcon && st.Owner != 0u) {
         for (const auto& icon : kTerrainIconAssets) {
-            panelService->UnregisterIcon(panelService->User, g_EditorOwner, icon.Name);
+            st.PanelService->UnregisterIcon(st.PanelService->User, st.Owner, icon.Name);
         }
+        st.PanelService->UnregisterIcon(st.PanelService->User, st.Owner, "kite.terrain/terrace");
+        st.PanelService->UnregisterIcon(st.PanelService->User, st.Owner, "kite.terrain/erosion");
     }
-    if (viewportTools && viewportTools->UnregisterViewportTool && g_EditorOwner != 0u) {
-        viewportTools->UnregisterViewportTool(viewportTools->User, g_EditorOwner, "kite.terrain/SculptTool");
+    if (st.ViewportTools && st.ViewportTools->UnregisterViewportTool && st.Owner != 0u) {
+        st.ViewportTools->UnregisterViewportTool(st.ViewportTools->User, st.Owner, "kite.terrain/SculptTool");
     }
-    g_ToolState = {};
-    busService = nullptr;
-    assetIO = nullptr;
-    panelService = nullptr;
-    viewportTools = nullptr;
-    runtime = nullptr;
-    editor = nullptr;
-    g_EditorOwner = 0u;
+    st = TerrainEditorState{};
 }

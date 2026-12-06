@@ -24,6 +24,10 @@ if(COMMAND kite_add_plugin_module)
     endif()
     kite_add_plugin_module(TerrainEditor editor
         Editor/src/TerrainPluginEditor.cpp
+        Editor/src/TerrainEditorViewport.cpp
+        Editor/src/TerrainCreationWizard.cpp
+        Editor/src/TerrainMaterialEditorPanel.cpp
+        Editor/src/TerrainSplineCarvePanel.cpp
         Editor/src/TerrainBrushes.cpp
         Editor/src/TerrainAutoSplat.cpp
         Editor/src/TerrainLayerPanel.cpp

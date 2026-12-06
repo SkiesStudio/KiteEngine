@@ -682,6 +682,26 @@ KITE_PLUGIN_EXPORT void* kite_terrain_carve_spline_ex(void* value,
     return snap.release();
 }
 
+KITE_PLUGIN_EXPORT void* kite_terrain_carve_spline_tiles_only(void* value,
+                                                              std::uint64_t splineEntityId,
+                                                              float embankmentWidth,
+                                                              std::int32_t roadLayerIndex,
+                                                              float heightOffset) noexcept {
+    auto& st = RuntimeState();
+    if (!value) return nullptr;
+    auto& data = *static_cast<Data*>(value);
+    auto snap = std::make_unique<KiteTerrain::SplineCarveUndoSnapshot>();
+    KiteTerrain::SplineCarveSettings cfg{};
+    cfg.EmbankmentWidth = embankmentWidth;
+    cfg.RoadLayerIndex = roadLayerIndex;
+    cfg.HeightOffset = heightOffset;
+    if (!KiteTerrain::TerrainSplineCarver::CarveSplineIntoTerrain(
+            st.Services, st.BusService, st.Owner, data, splineEntityId, cfg, *snap)) {
+        return nullptr;
+    }
+    return snap.release();
+}
+
 KITE_PLUGIN_EXPORT void* kite_terrain_carve_junction_ex(void* value,
                                                         std::uint64_t junctionEntityId,
                                                         std::uint8_t mode,

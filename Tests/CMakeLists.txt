@@ -1360,6 +1360,10 @@ if(KITE_BUILD_EDITOR)
 
     add_library(KiteTestTerrainEditorDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainPluginEditor.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainEditorViewport.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainCreationWizard.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainMaterialEditorPanel.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainSplineCarvePanel.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainBrushes.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainAutoSplat.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainLayerPanel.cpp
@@ -1763,6 +1767,57 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(M43TerrainStreamingAndLayerTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m43" TIMEOUT 180)
+
+    add_executable(KiteM43TerrainAuthoringAndSplineCarveTests
+        src/Test_M43TerrainAuthoringAndSplineCarve.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+    )
+    add_dependencies(KiteM43TerrainAuthoringAndSplineCarveTests
+        KiteTestTerrainRuntimeDll
+        KiteTestTerrainEditorDll
+        KiteTestSplineRuntimeDll
+        KiteTestFoliageRuntimeDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteM43TerrainAuthoringAndSplineCarveTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/include"
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
+    )
+    target_link_libraries(KiteM43TerrainAuthoringAndSplineCarveTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteM43TerrainAuthoringAndSplineCarveTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+        KITE_TEST_TERRAIN_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestTerrainEditorDll>"
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_TEST_FOLIAGE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestFoliageRuntimeDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM43TerrainAuthoringAndSplineCarveTests)
+    endif()
+    add_custom_command(TARGET KiteM43TerrainAuthoringAndSplineCarveTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM43TerrainAuthoringAndSplineCarveTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteM43TerrainAuthoringAndSplineCarveTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM43TerrainAuthoringAndSplineCarveTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M43TerrainAuthoringAndSplineCarveTests
+        COMMAND KiteM43TerrainAuthoringAndSplineCarveTests
+    )
+    set_tests_properties(M43TerrainAuthoringAndSplineCarveTests PROPERTIES LABELS "plugins;terrain;spline;foliage;cpu;m43" TIMEOUT 90)
 
     add_executable(KiteFoliageSDKTests
         src/Test_FoliageSDK.cpp

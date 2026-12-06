@@ -209,6 +209,28 @@ struct SplineSegment2DGrid {
         }
     }
 
+    bool HasSegmentsInWorldAABB(float wMinX, float wMaxX, float wMinZ, float wMaxZ) const noexcept {
+        if (Nodes.size() < 2u || GridW == 0u || GridH == 0u) return false;
+        const int gx0 = static_cast<int>(std::floor((wMinX - OriginX) / CellSize));
+        const int gx1 = static_cast<int>(std::floor((wMaxX - OriginX) / CellSize));
+        const int gz0 = static_cast<int>(std::floor((wMinZ - OriginZ) / CellSize));
+        const int gz1 = static_cast<int>(std::floor((wMaxZ - OriginZ) / CellSize));
+        if (gx1 < 0 || gz1 < 0 || gx0 >= static_cast<int>(GridW) || gz0 >= static_cast<int>(GridH)) {
+            return false;
+        }
+        const std::uint32_t cx0 = static_cast<std::uint32_t>(std::max(0, gx0));
+        const std::uint32_t cx1 = static_cast<std::uint32_t>(std::min<int>(static_cast<int>(GridW) - 1, gx1));
+        const std::uint32_t cz0 = static_cast<std::uint32_t>(std::max(0, gz0));
+        const std::uint32_t cz1 = static_cast<std::uint32_t>(std::min<int>(static_cast<int>(GridH) - 1, gz1));
+        for (std::uint32_t gz = cz0; gz <= cz1; ++gz) {
+            const std::uint32_t row = gz * GridW;
+            for (std::uint32_t gx = cx0; gx <= cx1; ++gx) {
+                if (CellOffsets[row + gx] < CellOffsets[row + gx + 1u]) return true;
+            }
+        }
+        return false;
+    }
+
     bool QueryClosest(float wx, float wz,
                       float& outX, float& outY, float& outZ,
                       float& outWidth, float outRight[3],
@@ -368,62 +390,127 @@ bool PopulateSplineLayerTiles(const Kite::SDK::RuntimeServices* services,
     SplineSegment2DGrid grid{};
     grid.Build(std::move(samples), cMinX, cMaxX, cMinZ, cMaxZ, outerMargin + 0.5f);
 
+    const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
+    const std::uint32_t cxCount = terrain.ChunksX();
+    const std::uint32_t czCount = terrain.ChunksZ();
+    const std::uint32_t minCx = (cxCount > 0u) ? std::min(minVx / step, cxCount - 1u) : 0u;
+    const std::uint32_t maxCx = (cxCount > 0u) ? std::min(maxVx / step, cxCount - 1u) : 0u;
+    const std::uint32_t minCz = (czCount > 0u) ? std::min(minVz / step, czCount - 1u) : 0u;
+    const std::uint32_t maxCz = (czCount > 0u) ? std::min(maxVz / step, czCount - 1u) : 0u;
+
+    struct ActiveChunkSpan {
+        std::uint32_t CX = 0u;
+        std::uint32_t CZ = 0u;
+        std::uint32_t ChunkIdx = 0u;
+        std::uint32_t StartX = 0u;
+        std::uint32_t EndX = 0u;
+        std::uint32_t StartZ = 0u;
+        std::uint32_t EndZ = 0u;
+    };
+    std::vector<ActiveChunkSpan> activeChunks;
+    activeChunks.reserve(static_cast<std::size_t>(maxCx - minCx + 1u) * (maxCz - minCz + 1u));
+    const float reachPad = reach + terrain.Spacing * 2.0f;
+    for (std::uint32_t cz = minCz; cz <= maxCz && cz < czCount; ++cz) {
+        const std::uint32_t sZ = cz * step;
+        const std::uint32_t eZ = std::min((cz + 1u) * step, terrain.Depth - 1u);
+        for (std::uint32_t cx = minCx; cx <= maxCx && cx < cxCount; ++cx) {
+            const std::uint32_t sX = cx * step;
+            const std::uint32_t eX = std::min((cx + 1u) * step, terrain.Width - 1u);
+            float wMinX = std::numeric_limits<float>::max(), wMaxX = std::numeric_limits<float>::lowest();
+            float wMinZ = std::numeric_limits<float>::max(), wMaxZ = std::numeric_limits<float>::lowest();
+            for (int iz = 0; iz < 2; ++iz) {
+                for (int ix = 0; ix < 2; ++ix) {
+                    const float lc[3]{static_cast<float>(ix ? eX : sX) * terrain.Spacing, terrain.Elevation,
+                                      static_cast<float>(iz ? eZ : sZ) * terrain.Spacing};
+                    float wc[3]{};
+                    CarverTransformPoint(xf, lc, wc);
+                    wMinX = std::min(wMinX, wc[0]); wMaxX = std::max(wMaxX, wc[0]);
+                    wMinZ = std::min(wMinZ, wc[2]); wMaxZ = std::max(wMaxZ, wc[2]);
+                }
+            }
+            if (grid.HasSegmentsInWorldAABB(wMinX - reachPad, wMaxX + reachPad, wMinZ - reachPad, wMaxZ + reachPad)) {
+                activeChunks.push_back(ActiveChunkSpan{cx, cz, cz * cxCount + cx, sX, eX, sZ, eZ});
+            }
+        }
+    }
+
     bool anyWritten = false;
     const auto& baseHeights = (terrain.LayerStack.Initialized &&
                                terrain.LayerStack.BaseHeights.size() == terrain.Heights.size())
         ? terrain.LayerStack.BaseHeights
         : terrain.Heights;
+    const std::size_t chunkHeightVerts = static_cast<std::size_t>(terrain.ChunkSize) * terrain.ChunkSize;
 
-    for (std::uint32_t z = minVz; z <= maxVz; ++z) {
-        const float lz = static_cast<float>(z) * terrain.Spacing;
-        for (std::uint32_t x = minVx; x <= maxVx; ++x) {
-            const float lx = static_cast<float>(x) * terrain.Spacing;
-            const std::size_t idx = static_cast<std::size_t>(z) * terrain.Width + x;
-            const float baseH = baseHeights[idx];
-            const float localPt[3]{lx, terrain.Elevation + baseH, lz};
-            float worldPt[3]{};
-            CarverTransformPoint(xf, localPt, worldPt);
+    for (const auto& ac : activeChunks) {
+        const std::uint32_t vx0 = std::max(ac.StartX, minVx);
+        const std::uint32_t vx1 = std::min(ac.EndX, maxVx);
+        const std::uint32_t vz0 = std::max(ac.StartZ, minVz);
+        const std::uint32_t vz1 = std::min(ac.EndZ, maxVz);
+        TerrainChunkHeightTile* tile = nullptr;
 
-            float sx = 0.0f, sy = 0.0f, sz = 0.0f, sWidth = 0.0f, distXZ = 0.0f, signedLat = 0.0f;
-            float sRight[3]{1.0f, 0.0f, 0.0f};
-            if (!grid.QueryClosest(worldPt[0], worldPt[2], sx, sy, sz, sWidth, sRight, distXZ, signedLat)) {
-                continue;
-            }
+        for (std::uint32_t z = vz0; z <= vz1; ++z) {
+            const float lz = static_cast<float>(z) * terrain.Spacing;
+            const std::uint32_t lRow = (z - ac.StartZ) * terrain.ChunkSize;
+            for (std::uint32_t x = vx0; x <= vx1; ++x) {
+                const float lx = static_cast<float>(x) * terrain.Spacing;
+                const std::size_t idx = static_cast<std::size_t>(z) * terrain.Width + x;
+                const float baseH = baseHeights[idx];
+                const float localPt[3]{lx, terrain.Elevation + baseH, lz};
+                float worldPt[3]{};
+                CarverTransformPoint(xf, localPt, worldPt);
 
-            const float halfRoad = std::max(0.25f, sWidth * 0.5f);
-            if (distXZ > halfRoad + outerMargin) continue;
+                float sx = 0.0f, sy = 0.0f, sz = 0.0f, sWidth = 0.0f, distXZ = 0.0f, signedLat = 0.0f;
+                float sRight[3]{1.0f, 0.0f, 0.0f};
+                if (!grid.QueryClosest(worldPt[0], worldPt[2], sx, sy, sz, sWidth, sRight, distXZ, signedLat)) {
+                    continue;
+                }
 
-            float blend = 1.0f;
-            if (distXZ > halfRoad) {
-                if (outerMargin <= 1e-4f) continue;
-                const float t = std::clamp((distXZ - halfRoad) / outerMargin, 0.0f, 1.0f);
-                blend = 0.5f * (1.0f + std::cos(t * 3.14159265359f));
-            }
-            const std::uint8_t maskU8 = static_cast<std::uint8_t>(std::clamp(std::llround(blend * 255.0f), 0ll, 255ll));
-            if (maskU8 == 0u) continue;
+                const float halfRoad = std::max(0.25f, sWidth * 0.5f);
+                if (distXZ > halfRoad + outerMargin) continue;
 
-            const float bankOffset = std::clamp(signedLat, -halfRoad, halfRoad) * sRight[1];
-            float targetWorldY = sy + layer.CarveHeightOffset + bankOffset;
-            if (mode == SplineCarveMode::RiverChannel && distXZ <= halfRoad) {
-                const float u = distXZ / halfRoad;
-                const float bed = (u <= 0.55f) ? 1.0f : 0.5f * (1.0f + std::cos(((u - 0.55f) / 0.45f) * 3.14159265359f));
-                targetWorldY -= std::max(0.1f, layer.CarveRiverDepth) * bed;
-            }
+                float blend = 1.0f;
+                if (distXZ > halfRoad) {
+                    if (outerMargin <= 1e-4f) continue;
+                    const float t = std::clamp((distXZ - halfRoad) / outerMargin, 0.0f, 1.0f);
+                    blend = 0.5f * (1.0f + std::cos(t * 3.14159265359f));
+                }
+                const std::uint8_t maskU8 = static_cast<std::uint8_t>(std::clamp(std::llround(blend * 255.0f), 0ll, 255ll));
+                if (maskU8 == 0u) continue;
 
-            const float targetWorldPt[3]{worldPt[0], targetWorldY, worldPt[2]};
-            float targetLocalPt[3]{};
-            CarverWorldToLocal(xf, targetWorldPt, targetLocalPt);
-            float targetLocalH = targetLocalPt[1] - terrain.Elevation;
+                const float bankOffset = std::clamp(signedLat, -halfRoad, halfRoad) * sRight[1];
+                float targetWorldY = sy + layer.CarveHeightOffset + bankOffset;
+                if (mode == SplineCarveMode::RiverChannel && distXZ <= halfRoad) {
+                    const float u = distXZ / halfRoad;
+                    const float bed = (u <= 0.55f) ? 1.0f : 0.5f * (1.0f + std::cos(((u - 0.55f) / 0.45f) * 3.14159265359f));
+                    targetWorldY -= std::max(0.1f, layer.CarveRiverDepth) * bed;
+                }
 
-            if (mode == SplineCarveMode::RaiseOnly && targetLocalH <= baseH) continue;
-            if (mode == SplineCarveMode::LowerOnly && targetLocalH >= baseH) continue;
-            if (mode == SplineCarveMode::BridgeClearance) {
-                const float clearanceLocalH = targetLocalH - std::max(0.5f, layer.CarveBridgeClearance);
-                if (baseH <= clearanceLocalH) continue;
-                targetLocalH = clearanceLocalH;
-            }
+                const float targetWorldPt[3]{worldPt[0], targetWorldY, worldPt[2]};
+                float targetLocalPt[3]{};
+                CarverWorldToLocal(xf, targetWorldPt, targetLocalPt);
+                float targetLocalH = targetLocalPt[1] - terrain.Elevation;
 
-            if (terrain.LayerStack.WriteHeightDelta(terrain, layer.LayerId, x, z, targetLocalH, maskU8)) {
+                if (mode == SplineCarveMode::RaiseOnly && targetLocalH <= baseH) continue;
+                if (mode == SplineCarveMode::LowerOnly && targetLocalH >= baseH) continue;
+                if (mode == SplineCarveMode::BridgeClearance) {
+                    const float clearanceLocalH = targetLocalH - std::max(0.5f, layer.CarveBridgeClearance);
+                    if (baseH <= clearanceLocalH) continue;
+                    targetLocalH = clearanceLocalH;
+                }
+
+                if (!tile) {
+                    auto& ref = layer.HeightTiles[ac.ChunkIdx];
+                    if (ref.Values.size() != chunkHeightVerts) {
+                        ref.ChunkIndex = ac.ChunkIdx;
+                        ref.Values.assign(chunkHeightVerts, 0.0f);
+                        ref.Masks.assign(chunkHeightVerts, 0u);
+                    }
+                    tile = &ref;
+                }
+                const std::size_t lIdx = static_cast<std::size_t>(lRow + (x - ac.StartX));
+                tile->Values[lIdx] = targetLocalH;
+                tile->Masks[lIdx] = maskU8;
+
                 outModMask |= 0x3u;
                 CarverExpandBounds3(outLocalMin3, outLocalMax3,
                                     lx - terrain.Spacing, terrain.Elevation + std::min(baseH, targetLocalH), lz - terrain.Spacing,
@@ -435,42 +522,41 @@ bool PopulateSplineLayerTiles(const Kite::SDK::RuntimeServices* services,
 
     if (mode == SplineCarveMode::BridgeClearance && layer.CarvePunchTunnelPortals &&
         terrain.Width > 1u && terrain.Depth > 1u && !terrain.HoleQuads.empty()) {
-        const std::uint32_t qMinX = std::min(minVx, terrain.Width - 2u);
-        const std::uint32_t qMaxX = std::min(maxVx, terrain.Width - 2u);
-        const std::uint32_t qMinZ = std::min(minVz, terrain.Depth - 2u);
-        const std::uint32_t qMaxZ = std::min(maxVz, terrain.Depth - 2u);
-        const std::uint32_t cStep = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
-        const std::uint32_t cxCount = terrain.ChunksX();
-        for (std::uint32_t qz = qMinZ; qz <= qMaxZ; ++qz) {
-            const float czL = (static_cast<float>(qz) + 0.5f) * terrain.Spacing;
-            for (std::uint32_t qx = qMinX; qx <= qMaxX; ++qx) {
-                const float cxL = (static_cast<float>(qx) + 0.5f) * terrain.Spacing;
-                const std::size_t hIdx = static_cast<std::size_t>(qz) * terrain.Width + qx;
-                const float qBaseH = (hIdx < baseHeights.size()) ? baseHeights[hIdx] : 0.0f;
-                const float localPt[3]{cxL, terrain.Elevation + qBaseH, czL};
-                float worldPt[3]{};
-                CarverTransformPoint(xf, localPt, worldPt);
+        for (const auto& ac : activeChunks) {
+            const std::uint32_t qMinX = std::max(ac.StartX, std::min(minVx, terrain.Width - 2u));
+            const std::uint32_t qMaxX = std::min(ac.EndX > 0u ? ac.EndX - 1u : 0u, std::min(maxVx, terrain.Width - 2u));
+            const std::uint32_t qMinZ = std::max(ac.StartZ, std::min(minVz, terrain.Depth - 2u));
+            const std::uint32_t qMaxZ = std::min(ac.EndZ > 0u ? ac.EndZ - 1u : 0u, std::min(maxVz, terrain.Depth - 2u));
+            for (std::uint32_t qz = qMinZ; qz <= qMaxZ; ++qz) {
+                const float czL = (static_cast<float>(qz) + 0.5f) * terrain.Spacing;
+                for (std::uint32_t qx = qMinX; qx <= qMaxX; ++qx) {
+                    const float cxL = (static_cast<float>(qx) + 0.5f) * terrain.Spacing;
+                    const std::size_t hIdx = static_cast<std::size_t>(qz) * terrain.Width + qx;
+                    const float qBaseH = (hIdx < baseHeights.size()) ? baseHeights[hIdx] : 0.0f;
+                    const float localPt[3]{cxL, terrain.Elevation + qBaseH, czL};
+                    float worldPt[3]{};
+                    CarverTransformPoint(xf, localPt, worldPt);
 
-                float sx = 0.0f, sy = 0.0f, sz = 0.0f, sWidth = 0.0f, distXZ = 0.0f, signedLat = 0.0f;
-                float sRight[3]{};
-                if (!grid.QueryClosest(worldPt[0], worldPt[2], sx, sy, sz, sWidth, sRight, distXZ, signedLat)) continue;
-                const float halfRoad = std::max(0.25f, sWidth * 0.5f);
-                if (distXZ > halfRoad) continue;
-                const float portalTargetW[3]{worldPt[0], sy + layer.CarveHeightOffset, worldPt[2]};
-                float portalLocal[3]{};
-                CarverWorldToLocal(xf, portalTargetW, portalLocal);
-                if (qBaseH > (portalLocal[1] - terrain.Elevation) + 1.5f) {
-                    const std::size_t qIdx = static_cast<std::size_t>(qz) * (terrain.Width - 1u) + qx;
-                    if (qIdx < terrain.HoleQuads.size() && terrain.HoleQuads[qIdx] == 0u) {
-                        terrain.HoleQuads[qIdx] = 1u;
-                        if (outHoleDeltas) outHoleDeltas->push_back(SplineCarveHoleDelta{qx, qz, 0u, 1u});
-                        const std::uint32_t cIdx = (qz / cStep) * cxCount + (qx / cStep);
-                        if (cIdx < terrain.Chunks.size()) terrain.Chunks[cIdx].DirtyFlags |= (0x2u | (0x2u << 3u));
-                        outModMask |= 0x2u;
-                        CarverExpandBounds3(outLocalMin3, outLocalMax3,
-                                            cxL - terrain.Spacing, terrain.Elevation + qBaseH - 2.0f, czL - terrain.Spacing,
-                                            cxL + terrain.Spacing, terrain.Elevation + qBaseH + 2.0f, czL + terrain.Spacing);
-                        anyWritten = true;
+                    float sx = 0.0f, sy = 0.0f, sz = 0.0f, sWidth = 0.0f, distXZ = 0.0f, signedLat = 0.0f;
+                    float sRight[3]{};
+                    if (!grid.QueryClosest(worldPt[0], worldPt[2], sx, sy, sz, sWidth, sRight, distXZ, signedLat)) continue;
+                    const float halfRoad = std::max(0.25f, sWidth * 0.5f);
+                    if (distXZ > halfRoad) continue;
+                    const float portalTargetW[3]{worldPt[0], sy + layer.CarveHeightOffset, worldPt[2]};
+                    float portalLocal[3]{};
+                    CarverWorldToLocal(xf, portalTargetW, portalLocal);
+                    if (qBaseH > (portalLocal[1] - terrain.Elevation) + 1.5f) {
+                        const std::size_t qIdx = static_cast<std::size_t>(qz) * (terrain.Width - 1u) + qx;
+                        if (qIdx < terrain.HoleQuads.size() && terrain.HoleQuads[qIdx] == 0u) {
+                            terrain.HoleQuads[qIdx] = 1u;
+                            if (outHoleDeltas) outHoleDeltas->push_back(SplineCarveHoleDelta{qx, qz, 0u, 1u});
+                            if (ac.ChunkIdx < terrain.Chunks.size()) terrain.Chunks[ac.ChunkIdx].DirtyFlags |= (0x2u | (0x2u << 3u));
+                            outModMask |= 0x2u;
+                            CarverExpandBounds3(outLocalMin3, outLocalMax3,
+                                                cxL - terrain.Spacing, terrain.Elevation + qBaseH - 2.0f, czL - terrain.Spacing,
+                                                cxL + terrain.Spacing, terrain.Elevation + qBaseH + 2.0f, czL + terrain.Spacing);
+                            anyWritten = true;
+                        }
                     }
                 }
             }
@@ -497,70 +583,71 @@ bool PopulateSplineLayerTiles(const Kite::SDK::RuntimeServices* services,
             bankWeights = CarverQuantizeWeights(bw, activeLayers);
         }
 
-        const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
-        const std::uint32_t cxCount = terrain.ChunksX();
-        const std::uint32_t czCount = terrain.ChunksZ();
         const std::uint32_t res = terrain.SplatResolutionPerChunk;
-        const std::uint32_t minCx = (cxCount > 0u) ? std::min(minVx / step, cxCount - 1u) : 0u;
-        const std::uint32_t maxCx = (cxCount > 0u) ? std::min(maxVx / step, cxCount - 1u) : 0u;
-        const std::uint32_t minCz = (czCount > 0u) ? std::min(minVz / step, czCount - 1u) : 0u;
-        const std::uint32_t maxCz = (czCount > 0u) ? std::min(maxVz / step, czCount - 1u) : 0u;
+        const std::size_t pxTotal = static_cast<std::size_t>(res) * res;
 
-        for (std::uint32_t cz = minCz; cz <= maxCz && cz < czCount; ++cz) {
-            const float cMinZ = static_cast<float>(cz * step) * terrain.Spacing;
-            const std::uint32_t endZ = std::min((cz + 1u) * step, terrain.Depth - 1u);
-            const float spanZ = static_cast<float>(std::max(1u, endZ - cz * step)) * terrain.Spacing;
-            for (std::uint32_t cx = minCx; cx <= maxCx && cx < cxCount; ++cx) {
-                const float cMinX = static_cast<float>(cx * step) * terrain.Spacing;
-                const std::uint32_t endX = std::min((cx + 1u) * step, terrain.Width - 1u);
-                const float spanX = static_cast<float>(std::max(1u, endX - cx * step)) * terrain.Spacing;
-                const std::uint32_t chunkIdx = cz * cxCount + cx;
+        for (const auto& ac : activeChunks) {
+            const float cMinX = static_cast<float>(ac.StartX) * terrain.Spacing;
+            const float cMinZ = static_cast<float>(ac.StartZ) * terrain.Spacing;
+            const float spanX = static_cast<float>(std::max(1u, ac.EndX - ac.StartX)) * terrain.Spacing;
+            const float spanZ = static_cast<float>(std::max(1u, ac.EndZ - ac.StartZ)) * terrain.Spacing;
+            TerrainChunkSplatTile* stile = nullptr;
 
-                for (std::uint32_t py = 0u; py < res; ++py) {
-                    const float lz = cMinZ + (static_cast<float>(py) / static_cast<float>(std::max(1u, res - 1u))) * spanZ;
-                    for (std::uint32_t px = 0u; px < res; ++px) {
-                        const float lx = cMinX + (static_cast<float>(px) / static_cast<float>(std::max(1u, res - 1u))) * spanX;
-                        const float localPt[3]{lx, terrain.Elevation, lz};
-                        float worldPt[3]{};
-                        CarverTransformPoint(xf, localPt, worldPt);
+            for (std::uint32_t py = 0u; py < res; ++py) {
+                const float lz = cMinZ + (static_cast<float>(py) / static_cast<float>(std::max(1u, res - 1u))) * spanZ;
+                for (std::uint32_t px = 0u; px < res; ++px) {
+                    const float lx = cMinX + (static_cast<float>(px) / static_cast<float>(std::max(1u, res - 1u))) * spanX;
+                    const float localPt[3]{lx, terrain.Elevation, lz};
+                    float worldPt[3]{};
+                    CarverTransformPoint(xf, localPt, worldPt);
 
-                        float sx = 0.0f, sy = 0.0f, sz = 0.0f, sWidth = 0.0f, distXZ = 0.0f, signedLat = 0.0f;
-                        float sRight[3]{};
-                        if (!grid.QueryClosest(worldPt[0], worldPt[2], sx, sy, sz, sWidth, sRight, distXZ, signedLat)) continue;
+                    float sx = 0.0f, sy = 0.0f, sz = 0.0f, sWidth = 0.0f, distXZ = 0.0f, signedLat = 0.0f;
+                    float sRight[3]{};
+                    if (!grid.QueryClosest(worldPt[0], worldPt[2], sx, sy, sz, sWidth, sRight, distXZ, signedLat)) continue;
 
-                        const float halfRoad = std::max(0.25f, sWidth * 0.5f);
-                        const float paintFalloff = (mode == SplineCarveMode::RiverChannel)
-                            ? outerMargin
-                            : std::max(0.25f, outerMargin * 0.5f);
-                        if (distXZ > halfRoad + paintFalloff) continue;
+                    const float halfRoad = std::max(0.25f, sWidth * 0.5f);
+                    const float paintFalloff = (mode == SplineCarveMode::RiverChannel)
+                        ? outerMargin
+                        : std::max(0.25f, outerMargin * 0.5f);
+                    if (distXZ > halfRoad + paintFalloff) continue;
 
-                        const std::uint8_t* weightsPtr = nullptr;
-                        float alpha = 1.0f;
-                        if (mode == SplineCarveMode::RiverChannel && hasBankLayer && distXZ > halfRoad * 0.9f) {
-                            weightsPtr = bankWeights.data();
-                            const float bankSpan = std::max(0.25f, halfRoad * 0.1f + paintFalloff);
-                            const float t = std::clamp((distXZ - halfRoad * 0.9f) / bankSpan, 0.0f, 1.0f);
+                    const std::uint8_t* weightsPtr = nullptr;
+                    float alpha = 1.0f;
+                    if (mode == SplineCarveMode::RiverChannel && hasBankLayer && distXZ > halfRoad * 0.9f) {
+                        weightsPtr = bankWeights.data();
+                        const float bankSpan = std::max(0.25f, halfRoad * 0.1f + paintFalloff);
+                        const float t = std::clamp((distXZ - halfRoad * 0.9f) / bankSpan, 0.0f, 1.0f);
+                        alpha = 0.5f * (1.0f + std::cos(t * 3.14159265359f));
+                    } else if (hasRoadLayer) {
+                        weightsPtr = roadWeights.data();
+                        if (distXZ > halfRoad) {
+                            const float t = std::clamp((distXZ - halfRoad) / paintFalloff, 0.0f, 1.0f);
                             alpha = 0.5f * (1.0f + std::cos(t * 3.14159265359f));
-                        } else if (hasRoadLayer) {
-                            weightsPtr = roadWeights.data();
-                            if (distXZ > halfRoad) {
-                                const float t = std::clamp((distXZ - halfRoad) / paintFalloff, 0.0f, 1.0f);
-                                alpha = 0.5f * (1.0f + std::cos(t * 3.14159265359f));
-                            }
-                        } else {
-                            continue;
                         }
-
-                        const std::uint8_t maskU8 = static_cast<std::uint8_t>(std::clamp(std::llround(alpha * 255.0f), 0ll, 255ll));
-                        if (maskU8 == 0u) continue;
-                        if (terrain.LayerStack.WriteSplatDelta(terrain, layer.LayerId, chunkIdx, px, py, weightsPtr, maskU8)) {
-                            outModMask |= 0x4u;
-                            CarverExpandBounds3(outLocalMin3, outLocalMax3,
-                                                lx - terrain.Spacing, terrain.Elevation - 1.0f, lz - terrain.Spacing,
-                                                lx + terrain.Spacing, terrain.Elevation + 1.0f, lz + terrain.Spacing);
-                            anyWritten = true;
-                        }
+                    } else {
+                        continue;
                     }
+
+                    const std::uint8_t maskU8 = static_cast<std::uint8_t>(std::clamp(std::llround(alpha * 255.0f), 0ll, 255ll));
+                    if (maskU8 == 0u) continue;
+                    if (!stile) {
+                        auto& sref = layer.SplatTiles[ac.ChunkIdx];
+                        if (sref.TargetWeights8.size() != pxTotal * 8u || sref.Mask.size() != pxTotal) {
+                            sref.ChunkIndex = ac.ChunkIdx;
+                            sref.TargetWeights8.assign(pxTotal * 8u, 0u);
+                            sref.Mask.assign(pxTotal, 0u);
+                        }
+                        stile = &sref;
+                    }
+                    const std::size_t pIdx = static_cast<std::size_t>(py) * res + px;
+                    std::memcpy(&stile->TargetWeights8[pIdx * 8u], weightsPtr, 8u);
+                    stile->Mask[pIdx] = maskU8;
+
+                    outModMask |= 0x4u;
+                    CarverExpandBounds3(outLocalMin3, outLocalMax3,
+                                        lx - terrain.Spacing, terrain.Elevation - 1.0f, lz - terrain.Spacing,
+                                        lx + terrain.Spacing, terrain.Elevation + 1.0f, lz + terrain.Spacing);
+                    anyWritten = true;
                 }
             }
         }
