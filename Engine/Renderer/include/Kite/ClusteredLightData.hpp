@@ -215,7 +215,7 @@ namespace Kite {
                                              float targetViewZ,
                                              const glm::mat4& invProj,
                                              bool isOrtho) {
-        const glm::vec4 p0h = invProj * glm::vec4(ndcX, ndcY, 0.0f, 1.0f);
+        const glm::vec4 p0h = invProj * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
         const glm::vec3 p0 = glm::vec3(p0h) / ((std::abs(p0h.w) > 1e-6f) ? p0h.w : 1.0f);
         if (isOrtho) {
             return glm::vec3(p0.x, p0.y, -targetViewZ);

@@ -5,6 +5,8 @@
 // and disocclusion/out-of-bounds history rejection.
 // =============================================================================
 
+#include "KiteDepthCommon.hlsli"
+
 cbuffer TAAConstants : register(b0, space0) {
     float4x4 u_InvViewProj;
     float4x4 u_PrevViewProj;
@@ -106,7 +108,7 @@ bool ReprojectCamera(float2 uv, float depth, out float2 velocity, out float prev
     if (world.w <= 1e-7 || previous.w <= 1e-7) return false;
     float3 previousNDC = previous.xyz / previous.w;
     velocity = sampleUV - (previousNDC.xy * float2(0.5, -0.5) + 0.5);
-    previousDepth = (depth >= 1.0) ? 1.0 : previousNDC.z;
+    previousDepth = KiteIsSkyDepth(depth) ? KiteFarDepth : previousNDC.z;
     return all(isfinite(velocity)) && isfinite(previousDepth);
 }
 
@@ -119,8 +121,8 @@ bool MatchesHistoryDepth(float2 uv, float2 velocity, float previousDepth) {
     float2 previousUV = uv - velocity + jitterDelta;
     if (any(previousUV < 0.0) || any(previousUV > 1.0)) return false;
     float historyDepth = u_HistoryDepth.SampleLevel(u_PointSampler, previousUV, 0);
-    if (!isfinite(historyDepth) || ((historyDepth >= 1.0) != (previousDepth >= 1.0))) return false;
-    float tolerance = max(2e-5, u_TAAFlags.w * (1.0 - previousDepth));
+    if (!isfinite(historyDepth) || (KiteIsSkyDepth(historyDepth) != KiteIsSkyDepth(previousDepth))) return false;
+    float tolerance = max(2e-5, u_TAAFlags.w * previousDepth);
     return abs(historyDepth - previousDepth) <= tolerance;
 }
 
@@ -146,11 +148,11 @@ float4 PSMain(VSOutput input) : SV_Target {
     } else if (!ReprojectCamera(uv, depth, centerVelocity, previousDepth)) {
         return current;
     }
-    if ((depth >= 1.0) != (previousDepth >= 1.0) ||
+    if ((KiteIsSkyDepth(depth) != KiteIsSkyDepth(previousDepth)) ||
         !MatchesHistoryDepth(uv, centerVelocity, previousDepth)) return current;
 
-    // 1. Closest 3x3 depth tap (forward-Z smallest depth) + YCoCg neighborhood statistics
-    float closestDepth = 1.0;
+    // 1. Closest 3x3 depth tap (Reversed-Z largest depth) + YCoCg neighborhood statistics
+    float closestDepth = KiteFarDepth;
     float2 closestOffset = float2(0.0, 0.0);
     float3 m1 = float3(0.0, 0.0, 0.0);
     float3 m2 = float3(0.0, 0.0, 0.0);
@@ -165,7 +167,7 @@ float4 PSMain(VSOutput input) : SV_Target {
             float2 off = float2((float)dx, (float)dy);
             float2 tapUV = uv + off * texelSize;
             float d = u_DepthTexture.SampleLevel(u_PointSampler, tapUV, 0);
-            if (d < closestDepth) {
+            if (KiteDepthCloser(d, closestDepth)) {
                 closestDepth = d;
                 closestOffset = off;
             }

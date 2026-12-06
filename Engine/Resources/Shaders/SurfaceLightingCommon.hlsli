@@ -1,6 +1,8 @@
 #ifndef KITE_SURFACE_LIGHTING_COMMON_INCLUDED
 #define KITE_SURFACE_LIGHTING_COMMON_INCLUDED
 
+#include "KiteDepthCommon.hlsli"
+
 // Canonical shared forward PBR surface lighting kernel for both built-in materials
 // (ForwardPBR.hlsl) and authored Material Graph shaders (MaterialSurface.hlsl).
 // Expects PBRCommon.hlsli, Occlusion.hlsli, FroxelFogCommon.hlsli, LocalShadows.hlsli,
@@ -986,11 +988,11 @@ float KiteNearestRefractedDepth(float2 uv) {
     int2 limit = int2(size) - 1;
     first = clamp(first, 0, limit);
     last = clamp(last, 0, limit);
-    float top = min(u_OpaqueSceneDepth.Load(int3(first, 0)),
+    float top = max(u_OpaqueSceneDepth.Load(int3(first, 0)),
                     u_OpaqueSceneDepth.Load(int3(last.x, first.y, 0)));
-    float bottom = min(u_OpaqueSceneDepth.Load(int3(first.x, last.y, 0)),
+    float bottom = max(u_OpaqueSceneDepth.Load(int3(first.x, last.y, 0)),
                        u_OpaqueSceneDepth.Load(int3(last, 0)));
-    return min(top, bottom);
+    return max(top, bottom);
 }
 
 float2 KiteRefractionFilterStep(float2 gradient, float2 screenSize) {
@@ -1035,7 +1037,7 @@ float4 KiteFilterRefractedRay(KiteRefractionFootprint footprint, KiteRefractionS
         [unroll] for (int x = -1; x <= 1; x += 2) {
             float2 uv = clamp(footprint.Center + x * footprint.StepX + y * footprint.StepY,
                               sampling.HalfPixel, 1.0 - sampling.HalfPixel);
-            if (KiteNearestRefractedDepth(uv) >= sampling.ForegroundDepth) {
+            if (KiteNearestRefractedDepth(uv) <= sampling.ForegroundDepth) {
                 float4 tap = KiteReadRefractionTap(uv, sampling);
                 if (tap.a > 0.001) {
                     color += tap.rgb;
@@ -1076,13 +1078,13 @@ ForwardSurfaceEval KiteEvaluateScreenRefraction(
 
     KiteRefractionSampling sampling;
     sampling.HalfPixel = halfPixel;
-    sampling.ForegroundDepth = positionCS.z - 1e-5;
+    sampling.ForegroundDepth = positionCS.z + 1e-5;
     sampling.ViewDepth = viewDepth;
     sampling.FrontFog = fogSample;
     sampling.Filter = thickness > 0.0 && refractStrength > 0.0 && cauchyIOR.y > 1.001;
     float2 uvG = ProjectSnellRefractedUV(V, N, cauchyIOR.y, thickness, refractStrength, worldPos, u_ViewProjection, startClip, screenUV, halfPixel);
     KiteRefractionFootprint greenRay = KiteMakeRefractionFootprint(uvG, screenSize);
-    float4 background = KiteNearestRefractedDepth(uvG) < sampling.ForegroundDepth
+    float4 background = KiteNearestRefractedDepth(uvG) > sampling.ForegroundDepth
         ? KiteReadRefractionTap(screenUV, sampling) : KiteFilterRefractedRay(greenRay, sampling);
     background.rgb = max(background.rgb, 0.0);
     float3 transmitted = background.rgb;
@@ -1091,9 +1093,9 @@ ForwardSurfaceEval KiteEvaluateScreenRefraction(
         float2 uvB = ProjectSnellRefractedUV(V, N, cauchyIOR.z, thickness, refractStrength, worldPos, u_ViewProjection, startClip, screenUV, halfPixel);
         KiteRefractionFootprint redRay = KiteMakeRefractionFootprint(uvR, screenSize);
         KiteRefractionFootprint blueRay = KiteMakeRefractionFootprint(uvB, screenSize);
-        if (KiteNearestRefractedDepth(uvR) >= sampling.ForegroundDepth)
+        if (KiteNearestRefractedDepth(uvR) <= sampling.ForegroundDepth)
             transmitted.r = KiteFilterRefractedRay(redRay, sampling).r;
-        if (KiteNearestRefractedDepth(uvB) >= sampling.ForegroundDepth)
+        if (KiteNearestRefractedDepth(uvB) <= sampling.ForegroundDepth)
             transmitted.b = KiteFilterRefractedRay(blueRay, sampling).b;
     }
 

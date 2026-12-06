@@ -1,6 +1,8 @@
 #ifndef KITE_OCCLUSION_HLSLI
 #define KITE_OCCLUSION_HLSLI
 
+#include "KiteDepthCommon.hlsli"
+
 // Shared by GTAO generation, its bounded fallback composite, and forward
 // shading. A visibility texel always belongs to one real scene depth texel.
 uint2 OcclusionSourcePixel(uint2 pixel, uint2 occlusionSize, uint2 sceneSize) {
@@ -18,7 +20,7 @@ float2 KiteReconstructOcclusion(Texture2D<float> sceneDepth, Texture2D<float2> v
     visibility.GetDimensions(occlusionSize.x, occlusionSize.y);
     centerPixel = min(centerPixel, sceneSize - 1);
     float centerDepth = sceneDepth.Load(int3(centerPixel, 0));
-    if (centerDepth <= 0.0 || centerDepth >= 0.9999) return float2(1.0, 1.0);
+    if (!KiteIsValidSceneDepth(centerDepth)) return float2(1.0, 1.0);
     float centerZ = KiteOcclusionViewDepth(centerDepth, unproject);
     float2 centerUV = (float2(centerPixel) + 0.5) / float2(sceneSize);
     int2 occlusionMax = int2(occlusionSize) - int2(1, 1);
@@ -31,7 +33,7 @@ float2 KiteReconstructOcclusion(Texture2D<float> sceneDepth, Texture2D<float2> v
             int2 aoPixel = clamp(occlusionCenter + int2(x, y), int2(0, 0), occlusionMax);
             uint2 tapPixel = OcclusionSourcePixel(uint2(aoPixel), occlusionSize, sceneSize);
             float tapDepth = sceneDepth.Load(int3(tapPixel, 0));
-            if (tapDepth <= 0.0 || tapDepth >= 0.9999) continue;
+            if (!KiteIsValidSceneDepth(tapDepth)) continue;
             float tapZ = KiteOcclusionViewDepth(tapDepth, unproject);
             float depthDiff = abs(centerZ - tapZ);
             float depthWeight = exp(-depthDiff / (0.05 * max(abs(centerZ), 0.1) + 1e-4));
@@ -58,7 +60,7 @@ float2 KiteForwardVisibility(float3 position, float4x4 projection, float2 enable
     u_ForwardOcclusionDepth.GetDimensions(sceneSize.x, sceneSize.y);
     uint2 pixel = min(uint2(position.xy), sceneSize - 1);
     float guideDepth = u_ForwardOcclusionDepth.Load(int3(pixel, 0));
-    if (guideDepth <= 0.0 || guideDepth >= 0.9999) return float2(1.0, 1.0);
+    if (!KiteIsValidSceneDepth(guideDepth)) return float2(1.0, 1.0);
     float fragmentZ = KiteOcclusionViewDepth(position.z, unproject);
     float guideZ = KiteOcclusionViewDepth(guideDepth, unproject);
     // Non-depth-writing or otherwise unrepresented fragments cannot borrow

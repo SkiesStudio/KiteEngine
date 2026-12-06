@@ -6,8 +6,10 @@
 // so history sampling computes: prevUV = currUV - velocity.
 // Jitter is included in SV_Position (matching Opaque depth buffer), while
 // velocity uses UNJITTERED current & previous ViewProjection matrices so
-// static geometry under sub-pixel jitter produces exact (0, 0) velocity.
+// Static geometry under sub-pixel jitter produces exact (0, 0) velocity.
 // =============================================================================
+
+#include "KiteDepthCommon.hlsli"
 
 #if defined(__spirv__)
 struct ObjectVelocityConstants_t {
@@ -89,7 +91,7 @@ struct BgVSOutput {
 BgVSOutput VSBackground(uint vertexID : SV_VertexID) {
     BgVSOutput output;
     output.TexCoord = float2((vertexID << 1) & 2, vertexID & 2);
-    output.Position = float4(output.TexCoord * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0, 1.0);
+    output.Position = float4(output.TexCoord * float2(2.0, -2.0) + float2(-1.0, 1.0), KiteFarDepth, 1.0);
     return output;
 }
 
@@ -110,7 +112,7 @@ VelocityOutput PSBackground(BgVSOutput input) {
         return MakeVelocity(float2(0.0, 0.0), -1.0);
     }
     float2 ndc = float2(input.TexCoord.x * 2.0 - 1.0, 1.0 - input.TexCoord.y * 2.0);
-    float4 worldH = mul(u_InvCurrUnjitteredVP, float4(ndc, 1.0, 1.0));
+    float4 worldH = mul(u_InvCurrUnjitteredVP, float4(ndc, KiteFarDepth, 1.0));
     if (abs(worldH.w) < 1e-7) {
         return MakeVelocity(float2(0.0, 0.0), -1.0);
     }
@@ -122,7 +124,7 @@ VelocityOutput PSBackground(BgVSOutput input) {
     float2 prevUV = ComputeUVFromClip(prevClip);
     float2 velocity = input.TexCoord - prevUV;
     if (!all(isfinite(velocity))) return MakeVelocity(float2(0.0, 0.0), -1.0);
-    return MakeVelocity(velocity, 1.0);
+    return MakeVelocity(velocity, KiteFarDepth);
 }
 
 // -----------------------------------------------------------------------------

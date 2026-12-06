@@ -6,6 +6,7 @@
 // atomic tile overflow telemetry.
 // =============================================================================
 
+#include "KiteDepthCommon.hlsli"
 #include "DecalCommon.hlsli"
 
 cbuffer DecalPassConstantsCB : register(b0, space0) {
@@ -144,8 +145,8 @@ void CSMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID, uint l
     uint2 px = groupId.xy * KITE_DECAL_TILE_SIZE_PX + localId.xy;
     if (px.x < width && px.y < height && activeDecalCount > 0u) {
         float depth = g_SceneDepth.Load(int3(int2(px), 0));
-        if (isfinite(depth) && depth >= 0.0 && depth < 0.999999) {
-            uint dU = asuint(clamp(depth, 0.0, 0.999999));
+        if (KiteIsValidSceneDepth(depth)) {
+            uint dU = asuint(clamp(depth, 1e-6, 1.0));
             InterlockedMin(gs_MinDepthU, dU);
             InterlockedMax(gs_MaxDepthU, dU);
         }
@@ -153,7 +154,7 @@ void CSMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID, uint l
     GroupMemoryBarrierWithGroupSync();
 
     if (localIdx == 0u) {
-        if (activeDecalCount > 0u && gs_MinDepthU <= gs_MaxDepthU && gs_MinDepthU < 0x3F7FFFC0u) {
+        if (activeDecalCount > 0u && gs_MinDepthU <= gs_MaxDepthU && gs_MaxDepthU > 0u) {
             float rcpW = u_DecalPass.ViewportAndTileParams.z;
             float rcpH = u_DecalPass.ViewportAndTileParams.w;
             float px0 = float(groupId.x * KITE_DECAL_TILE_SIZE_PX);
@@ -164,8 +165,8 @@ void CSMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID, uint l
             float ndcX1 = px1 * rcpW * 2.0 - 1.0;
             float ndcYTop = 1.0 - py0 * rcpH * 2.0;
             float ndcYBot = 1.0 - py1 * rcpH * 2.0;
-            float minZ = clamp(asfloat(gs_MinDepthU) - 1e-4, 0.0, 0.999999);
-            float maxZ = clamp(asfloat(gs_MaxDepthU) + 1e-4, 0.0, 0.999999);
+            float minZ = clamp(asfloat(gs_MinDepthU) - 1e-4, 1e-6, 1.0);
+            float maxZ = clamp(asfloat(gs_MaxDepthU) + 1e-4, 1e-6, 1.0);
             gs_TileNDCAndZ = float4(ndcX0, ndcX1, ndcYBot, ndcYTop);
             gs_TileZRange = float2(minZ, maxZ);
             gs_TileHasGeo = 1u;

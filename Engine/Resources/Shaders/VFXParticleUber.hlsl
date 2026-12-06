@@ -6,6 +6,7 @@
 // =============================================================================
 
 #define KITE_VFX_DRAW_CONSTANTS_REGISTER b0
+#include "KiteDepthCommon.hlsli"
 #include "VFXVertexPullCommon.hlsli"
 
 #define KITE_FROXEL_CONSTANTS_REGISTER b7
@@ -343,7 +344,7 @@ float ApplyParticleDistanceFade(PSInput input, VFXEmitterHeader hdr, float alpha
         float sceneDepthRaw = u_OpaqueSceneDepth.SampleLevel(u_LinearClampSampler, screenUV, 0).r;
         float nearClip = u_VFXCameraNearFarScreen.x;
         float farClip = u_VFXCameraNearFarScreen.y;
-        float sceneLinearZ = (nearClip * farClip) / max(0.0001, farClip - sceneDepthRaw * (farClip - nearClip));
+        float sceneLinearZ = KiteLinearizeSceneDepthFromNearFar(sceneDepthRaw, nearClip, farClip, KITE_REVERSED_Z != 0);
         float depthDiff = sceneLinearZ - camDist;
         float fadeDist = max(0.001, u_VFXCustomAxisAndSoft.w);
         alpha *= saturate(depthDiff / fadeDist);

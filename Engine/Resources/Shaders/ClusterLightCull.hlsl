@@ -1,5 +1,7 @@
 // Deterministic 3-pass View-Frustum Clustered Light Culling (M23-F1 / C23-13.1, C23-14.1, C23-14.2)
 
+#include "KiteDepthCommon.hlsli"
+
 struct ClusterLightHeader {
     float4 ViewCol0;
     float4 ViewCol1;
@@ -74,7 +76,7 @@ groupshared uint gs_TelSum[6];
 groupshared uint gs_TelMax;
 
 float3 KiteUnprojectClusterCorner(float ndcX, float ndcY, float targetViewZ, ClusterLightHeader hdr, bool isOrtho) {
-    float4 p0h = hdr.InvProjCol0 * ndcX + hdr.InvProjCol1 * ndcY + hdr.InvProjCol3;
+    float4 p0h = hdr.InvProjCol0 * ndcX + hdr.InvProjCol1 * ndcY + hdr.InvProjCol2 * KiteNearDepth + hdr.InvProjCol3;
     float wSafe = (abs(p0h.w) > 1e-6) ? p0h.w : 1.0;
     float3 p0 = p0h.xyz / wSafe;
     if (isOrtho) {
@@ -199,7 +201,7 @@ void ClusterMarkActiveCS(uint3 dtid : SV_DispatchThreadID) {
     if (dtid.x >= texW || dtid.y >= texH) return;
 
     float depth = g_SceneDepthTex.Load(int3(dtid.xy, 0));
-    if (depth <= 0.0 || depth >= 0.999999) return;
+    if (!KiteIsValidSceneDepth(depth)) return;
 
     float w = max(hdr.ViewportAndDepth.x, 1.0);
     float h = max(hdr.ViewportAndDepth.y, 1.0);

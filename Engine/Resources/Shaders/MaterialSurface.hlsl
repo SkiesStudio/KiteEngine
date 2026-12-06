@@ -205,7 +205,7 @@ float KiteEvaluateSoftParticleFade(float depthDistance) {
     float sceneDepthRaw = u_OpaqueSceneDepth.SampleLevel(u_ScreenSampler, screenUV, 0).r;
     float nearClip = u_VFXCameraNearFarScreen.x;
     float farClip = u_VFXCameraNearFarScreen.y;
-    float sceneLinearZ = (nearClip * farClip) / max(0.0001, farClip - sceneDepthRaw * (farClip - nearClip));
+    float sceneLinearZ = KiteLinearizeSceneDepthFromNearFar(sceneDepthRaw, nearClip, farClip, KITE_REVERSED_Z != 0);
     float depthDiff = sceneLinearZ - g_KiteParticleContext.ViewDepth;
     return saturate(depthDiff / max(0.001, depthDistance));
 #else

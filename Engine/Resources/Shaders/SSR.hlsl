@@ -9,6 +9,8 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+#include "KiteDepthCommon.hlsli"
+
 cbuffer SSRConstants : register(b0, space0) {
     float4x4 u_View;
     float4x4 u_InvView;
@@ -48,8 +50,8 @@ float3 ProjectViewToUVZ(float3 viewPos) {
 
 bool ClipScreenRay(float3 startUVZ, float3 endUVZ, out float outTMax) {
     outTMax = 1.0;
-    if (!all(isfinite(startUVZ)) || !all(isfinite(endUVZ)) || any(startUVZ < 0.0) ||
-        any(startUVZ.xy > 1.0) || startUVZ.z > 0.9999) {
+    if (!all(isfinite(startUVZ)) || !all(isfinite(endUVZ)) || any(startUVZ.xy < 0.0) ||
+        any(startUVZ.xy > 1.0) || startUVZ.z <= 1e-5 || startUVZ.z > 1.0) {
         outTMax = 0.0;
         return false;
     }
@@ -57,8 +59,8 @@ bool ClipScreenRay(float3 startUVZ, float3 endUVZ, out float outTMax) {
     float tMax = 1.0;
     float3 d = endUVZ - startUVZ;
     const float eps = 1e-7;
-    float mins[3] = { 0.0, 0.0, 0.0 };
-    float maxs[3] = { 1.0, 1.0, 0.9999 };
+    float mins[3] = { 0.0, 0.0, 1e-5 };
+    float maxs[3] = { 1.0, 1.0, 1.0 };
     [unroll]
     for (int c = 0; c < 3; ++c) {
         if (abs(d[c]) < eps) {
@@ -177,7 +179,7 @@ bool TrySampleContinuousHiZ0Depth(float2 sampleUV, uint2 baseSize, float safeThi
     float d11 = LoadHiZTexel(0u, uint2(x1, y1), baseSize);
     float dMin = min(min(d00, d10), min(d01, d11));
     float dMax = max(max(d00, d10), max(d01, d11));
-    if (dMax >= 0.9999 || dMin <= 0.0) return false;
+    if (KiteIsSkyDepth(dMin) || dMax > 1.0) return false;
     float zAtMin = ReconstructViewPos(sampleUV, dMin).z;
     float zAtMax = ReconstructViewPos(sampleUV, dMax).z;
     float maxContDiff = min(abs(zAtMin) * 0.08 + 0.05, min(safeThickness * 0.65, 0.35));
@@ -196,7 +198,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     float2 uv = (float2(pixelPos) + 0.5) * rcpFrame;
 
     float depth = u_HiZ0.Load(int3(pixelPos, 0));
-    if (depth >= 0.9999 || depth <= 0.0) {
+    if (!KiteIsValidSceneDepth(depth)) {
         u_ComputeOutput[pixelPos] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
@@ -234,7 +236,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
         rcpFrame.y / max(abs(u_Projection[1][1]), 1e-4));
     float3 startView = originView + viewNormal * max(0.0015, texelWorldSize * 1.5);
 
-    float nearViewZ = abs(ReconstructViewPos(float2(0.5, 0.5), 0.0).z);
+    float nearViewZ = abs(ReconstructViewPos(float2(0.5, 0.5), KiteNearDepth).z);
     float safeNear = max(nearViewZ * 1.25, 0.05);
     if (startView.z >= -safeNear) {
         u_ComputeOutput[pixelPos] = float4(0.0, 0.0, 0.0, 0.0);
@@ -279,7 +281,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     [loop]
     for (uint step = 0; step < maxSteps && tCurr < 1.0; ++step) {
         float3 pCurr = startUVZ + dirUVZ * tCurr;
-        if (any(pCurr.xy < 0.0) || any(pCurr.xy > 1.0) || pCurr.z >= 0.9999) {
+        if (any(pCurr.xy < 0.0) || any(pCurr.xy > 1.0) || KiteIsSkyDepth(pCurr.z) || pCurr.z > 1.0) {
             break;
         }
 
@@ -303,10 +305,11 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
         float zExit = startUVZ.z + dirUVZ.z * tNextCell;
         float rayZMin = min(zEnter, zExit);
         float rayZMax = max(zEnter, zExit);
-        float cellMinZ = LoadHiZTexel(mip, cellIdx, baseSize);
+        float cellMaxZ = LoadHiZTexel(mip, cellIdx, baseSize);
 
-        // Ray span in this cell is strictly in front of closest blocker (or cell is sky) -> advance & ascend
-        if (rayZMax < cellMinZ || cellMinZ >= 0.9999) {
+        // Reversed-Z: nearest blocker in Hi-Z cell is max(). Ray span is strictly in front of closest blocker
+        // (or cell is sky) -> advance & ascend.
+        if (rayZMin > cellMaxZ || KiteIsSkyDepth(cellMaxZ)) {
             tCurr = tNextCell;
             mip = min(mip + 1u, maxMip);
             continue;
@@ -314,8 +317,8 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
 
         // Potential intersection at coarse level -> descend to refine
         if (mip > 0u) {
-            if (zEnter < cellMinZ && dirUVZ.z > 1e-7) {
-                tCurr = clamp((cellMinZ - startUVZ.z) / dirUVZ.z, tCurr, tNextCell);
+            if (zEnter > cellMaxZ && dirUVZ.z < -1e-7) {
+                tCurr = clamp((cellMaxZ - startUVZ.z) / dirUVZ.z, tCurr, tNextCell);
             }
             --mip;
             continue;
@@ -323,25 +326,25 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
 
         // Mip 0: view-space thickness test and exact cell-plane hit refinement
         float2 centerUV = (float2(cellIdx) + 0.5) * rcpFrame;
-        float3 sceneView = ReconstructViewPos(centerUV, cellMinZ);
+        float3 sceneView = ReconstructViewPos(centerUV, cellMaxZ);
         float3 rayEnterView = ReconstructViewPos(pCurr.xy, zEnter);
         float3 pExit = startUVZ + dirUVZ * tNextCell;
         float3 rayExitView = ReconstructViewPos(pExit.xy, zExit);
         float penEnter = sceneView.z - rayEnterView.z;
         float penExit = sceneView.z - rayExitView.z;
-        bool crosses = (rayZMin <= cellMinZ && rayZMax >= cellMinZ);
+        bool crosses = (rayZMin <= cellMaxZ && rayZMax >= cellMaxZ);
         bool withinBehind = (min(penEnter, penExit) <= thickness && max(penEnter, penExit) > -1e-4);
 
         if (crosses || withinBehind) {
             // Mip-0 depth is constant within this cell. Exact UVZ-plane
             // refinement works for both increasing and decreasing depth rays.
             float tHit = crosses && abs(dirUVZ.z) > 1e-7
-                ? clamp((cellMinZ-startUVZ.z)/dirUVZ.z,tCurr,tNextCell)
+                ? clamp((cellMaxZ - startUVZ.z) / dirUVZ.z, tCurr, tNextCell)
                 : tCurr;
             float3 pFinal = startUVZ + dirUVZ * tHit;
             uint2 fCell = uint2(clamp(pFinal.xy * float2(baseSize), float2(0.0, 0.0), float2(baseSize) - 1e-4));
             float finalSceneZ = LoadHiZTexel(0u, fCell, baseSize);
-            if (finalSceneZ < 0.9999) {
+            if (!KiteIsSkyDepth(finalSceneZ)) {
                 float3 finalSceneView = ReconstructViewPos(pFinal.xy, finalSceneZ);
                 float3 finalRayView = ReconstructViewPos(pFinal.xy, pFinal.z);
                 float finalPen = finalSceneView.z - finalRayView.z;
@@ -409,7 +412,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
                     for (int n = 0; n < 4; ++n) {
                         uint2 nCell = uint2(clamp(fInt + offsets[n], int2(0, 0), maxInt));
                         float nDepth = LoadHiZTexel(0u, nCell, baseSize);
-                        if (nDepth < 0.9999) {
+                        if (!KiteIsSkyDepth(nDepth)) {
                             float nZ = ReconstructViewPos((float2(nCell) + 0.5) * rcpFrame, nDepth).z;
                             supportSum += 1.0 - smoothstep(edgeTol * 0.35, edgeTol * 1.35, abs(finalSceneView.z - nZ));
                         }
@@ -507,7 +510,7 @@ bool EvaluateSSRTap(
 
     float2 hitUV = saturate(hit.xy);
     float hitDepth = u_SceneDepth.SampleLevel(u_LinearSampler, hitUV, 0.0);
-    if (hitDepth >= 0.9999 || hitDepth <= 0.0) {
+    if (!KiteIsValidSceneDepth(hitDepth)) {
         return false;
     }
 
@@ -545,7 +548,7 @@ bool EvaluateSSRTap(
             float2 tapUV = clamp(hitUV + coneOffsets[t] * uvRadius, float2(0.001, 0.001), float2(0.999, 0.999));
             float tapDepth = u_SceneDepth.SampleLevel(u_LinearSampler, tapUV, 0.0);
             float tapDepthWeight = 1.0;
-            if (tapDepth >= 0.9999) {
+            if (KiteIsSkyDepth(tapDepth)) {
                 tapDepthWeight = skyTapWeight;
             } else {
                 float tapZ = ReconstructViewPos(tapUV, tapDepth).z;
@@ -570,7 +573,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     uint2 pixel = min(uint2(input.Position.xy), size - 1);
     float depth = u_SceneDepth.Load(int3(pixel, 0));
     float4 sceneColor = u_SceneColor.Load(int3(pixel, 0));
-    if (depth <= 0.0 || depth >= 0.9999) return sceneColor;
+    if (!KiteIsValidSceneDepth(depth)) return sceneColor;
 
     float4 envSample = u_EnvironmentSpecular.Load(int3(pixel, 0));
     float4 responseSample = u_ReflectionResponse.Load(int3(pixel, 0));
@@ -630,10 +633,10 @@ float4 PSMain(VSOutput input) : SV_Target {
         float dR = u_SceneDepth.Load(int3(pR, 0));
         float dU = u_SceneDepth.Load(int3(pU, 0));
         float dD = u_SceneDepth.Load(int3(pD, 0));
-        float zL = (dL > 0.0 && dL < 0.9999) ? ReconstructViewPos((float2(pL) + 0.5) * u_ScreenSize.zw, dL).z : centerViewZ;
-        float zR = (dR > 0.0 && dR < 0.9999) ? ReconstructViewPos((float2(pR) + 0.5) * u_ScreenSize.zw, dR).z : centerViewZ;
-        float zU = (dU > 0.0 && dU < 0.9999) ? ReconstructViewPos((float2(pU) + 0.5) * u_ScreenSize.zw, dU).z : centerViewZ;
-        float zD = (dD > 0.0 && dD < 0.9999) ? ReconstructViewPos((float2(pD) + 0.5) * u_ScreenSize.zw, dD).z : centerViewZ;
+        float zL = KiteIsValidSceneDepth(dL) ? ReconstructViewPos((float2(pL) + 0.5) * u_ScreenSize.zw, dL).z : centerViewZ;
+        float zR = KiteIsValidSceneDepth(dR) ? ReconstructViewPos((float2(pR) + 0.5) * u_ScreenSize.zw, dR).z : centerViewZ;
+        float zU = KiteIsValidSceneDepth(dU) ? ReconstructViewPos((float2(pU) + 0.5) * u_ScreenSize.zw, dU).z : centerViewZ;
+        float zD = KiteIsValidSceneDepth(dD) ? ReconstructViewPos((float2(pD) + 0.5) * u_ScreenSize.zw, dD).z : centerViewZ;
         float dzdx = (abs(zR - centerViewZ) < abs(centerViewZ - zL)) ? (zR - centerViewZ) : (centerViewZ - zL);
         float dzdy = (abs(zD - centerViewZ) < abs(centerViewZ - zU)) ? (zD - centerViewZ) : (centerViewZ - zU);
 
@@ -648,7 +651,7 @@ float4 PSMain(VSOutput input) : SV_Target {
             if (any(nCoord < int2(0, 0)) || any(nCoord > maxPixel)) continue;
             uint2 nPixel = uint2(nCoord);
             float nDepth = u_SceneDepth.Load(int3(nPixel, 0));
-            if (nDepth <= 0.0 || nDepth >= 0.9999) continue;
+            if (!KiteIsValidSceneDepth(nDepth)) continue;
             float4 nEnv = u_EnvironmentSpecular.Load(int3(nPixel, 0));
             if (nEnv.a <= 0.0) continue;
 

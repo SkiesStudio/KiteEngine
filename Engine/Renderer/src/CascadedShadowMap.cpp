@@ -71,16 +71,16 @@ namespace {
 
         const auto inverseProjection = glm::inverse(projection);
         const auto inverseView = glm::inverse(view);
-        // Avoid unprojecting Z=1: a float perspective matrix loses substantial
-        // far-plane accuracy when far/near is large. An interior depth supplies
+        // Avoid unprojecting Z=0 (far plane in Reversed-Z): a float perspective matrix loses substantial
+        // far-plane accuracy when far/near is large. An interior depth (Z=0.5) supplies
         // the same camera rays without that ill-conditioning.
         std::array<glm::dvec3, 4> nearCorners{}, interiorCorners{};
-        for (const auto [distance, depth] : {std::pair<double, double>{m_Settings.NearClip, 0},
-                                           std::pair<double, double>{m_Settings.FarClip, 1}}) {
+        for (const auto [distance, depth] : {std::pair<double, double>{m_Settings.NearClip, 1.0},
+                                           std::pair<double, double>{m_Settings.FarClip, 0.0}}) {
             const auto projected = projection * glm::dvec4(0, 0, -distance, 1);
             if (!std::isfinite(projected.w) || std::abs(projected.w) < 1e-12 ||
                 std::abs(projected.z / projected.w - depth) > 8 * std::numeric_limits<float>::epsilon())
-                return Fail(error, "CSM requires a right-handed ZO projection matching the configured clip range");
+                return Fail(error, "CSM requires a right-handed Reversed-Z ZO projection matching the configured clip range");
         }
         for (int i = 0; i < 4; ++i) {
             const auto unproject = [&](double z, glm::dvec3& result) {
@@ -89,10 +89,10 @@ namespace {
                 result = glm::dvec3(point) / point.w;
                 return std::isfinite(result.x) && std::isfinite(result.y) && std::isfinite(result.z);
             };
-            if (!unproject(0, nearCorners[i]) || !unproject(0.5, interiorCorners[i]) ||
+            if (!unproject(1.0, nearCorners[i]) || !unproject(0.5, interiorCorners[i]) ||
                 std::abs(-nearCorners[i].z - m_Settings.NearClip) > m_Settings.NearClip * 0.002 ||
                 -interiorCorners[i].z <= -nearCorners[i].z)
-                return Fail(error, "CSM requires a right-handed ZO projection matching the configured clip range");
+                return Fail(error, "CSM requires a right-handed Reversed-Z ZO projection matching the configured clip range");
         }
         // View matrices must represent a rigid camera, not a scale/shear or a
         // projective transform. Radius then stays independent of world position.

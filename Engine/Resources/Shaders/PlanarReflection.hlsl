@@ -4,6 +4,8 @@
 //   PlanarReflection -> SSR -> LocalReflectionProbe -> SkyIBL
 // =============================================================================
 
+#include "KiteDepthCommon.hlsli"
+
 cbuffer PlanarReflectionConstants : register(b0, space0) {
     float4x4 u_View;
     float4x4 u_InvView;
@@ -48,7 +50,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     int2 pixelCoord = int2(input.Position.xy);
 
     float depth = u_SceneDepth.Load(int3(pixelCoord, 0));
-    if (!isfinite(depth) || depth >= 0.99999) {
+    if (!KiteIsValidSceneDepth(depth)) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 

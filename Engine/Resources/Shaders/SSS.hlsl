@@ -5,6 +5,8 @@
 // Unified HLSL 2021 for D3D12 (DXIL) and Vulkan 1.3 (SPIR-V).
 // =============================================================================
 
+#include "KiteDepthCommon.hlsli"
+
 cbuffer SSSConstants : register(b0, space0) {
     float4x4 u_InvProjection;       // 64 bytes
     float4   u_ScreenSize;          // 16 bytes: (width, height, 1/width, 1/height)
@@ -36,7 +38,7 @@ VSOutput VSMain(uint vertexID : SV_VertexID) {
 }
 
 float LinearizeViewDepth(float depth) {
-    float4 viewH = mul(u_InvProjection, float4(0.0, 0.0, clamp(depth, 0.0, 0.999999), 1.0));
+    float4 viewH = mul(u_InvProjection, float4(0.0, 0.0, clamp(depth, 1e-6, 1.0), 1.0));
     return abs(viewH.z / max(abs(viewH.w), 1e-6));
 }
 
@@ -89,7 +91,7 @@ float3 EvaluateSeparableSSS(float2 uv, float4 centerControl, float4 centerSample
     }
 
     float centerRawDepth = u_DepthTex.SampleLevel(u_PointSampler, uv, 0.0);
-    if (centerRawDepth >= 0.99999) {
+    if (KiteIsSkyDepth(centerRawDepth)) {
         return centerDiffuse;
     }
     float centerDepth = LinearizeViewDepth(centerRawDepth);
@@ -120,7 +122,7 @@ float3 EvaluateSeparableSSS(float2 uv, float4 centerControl, float4 centerSample
         float2 sampleUV = clamp(uv + dirStep * float(i), u_ScreenSize.zw * 0.5, 1.0 - u_ScreenSize.zw * 0.5);
 
         float sampleRawDepth = u_DepthTex.SampleLevel(u_PointSampler, sampleUV, 0.0);
-        if (sampleRawDepth >= 0.99999) continue;
+        if (KiteIsSkyDepth(sampleRawDepth)) continue;
         float sampleDepth = LinearizeViewDepth(sampleRawDepth);
         float3 sampleNormal = SafeNormalizeNormal(u_NormalTex.SampleLevel(u_PointSampler, sampleUV, 0.0).xyz);
         float4 sampleControl = u_ControlTex.SampleLevel(u_PointSampler, sampleUV, 0.0);

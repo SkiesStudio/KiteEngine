@@ -4,6 +4,8 @@
 // Direct3D 12 (DXIL) & Vulkan 1.3 (SPIR-V) Unified Shader Codebase
 // =============================================================================
 
+#include "KiteDepthCommon.hlsli"
+
 struct VSOutput {
     float4 Position : SV_Position;
     float3 ViewRay  : TEXCOORD0;
@@ -35,11 +37,11 @@ VSOutput VSMain(uint vertexID : SV_VertexID) {
     float2 uv = float2((vertexID << 1) & 2, vertexID & 2);
     float2 ndc = uv * float2(2.0, -2.0) + float2(-1.0, 1.0);
 
-    // Far plane depth (z = 1.0)
-    output.Position = float4(ndc, 1.0, 1.0);
+    // Far plane depth (Reversed-Z z = 0.0)
+    output.Position = float4(ndc, KiteFarDepth, 1.0);
 
     // Unproject clip coordinates to world-space far plane position
-    float4 worldPosH = mul(u_InvViewProjection, float4(ndc, 1.0, 1.0));
+    float4 worldPosH = mul(u_InvViewProjection, float4(ndc, KiteFarDepth, 1.0));
     float3 worldPos = worldPosH.xyz / worldPosH.w;
 
     // View ray from camera position to far plane

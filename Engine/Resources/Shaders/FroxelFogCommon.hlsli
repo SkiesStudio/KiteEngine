@@ -1,6 +1,8 @@
 #ifndef KITE_FROXEL_FOG_COMMON_HLSLI
 #define KITE_FROXEL_FOG_COMMON_HLSLI
 
+#include "KiteDepthCommon.hlsli"
+
 #ifdef KITE_FROXEL_CONSTANTS_REGISTER
 cbuffer VolumetricFogConstants : register(KITE_FROXEL_CONSTANTS_REGISTER, space0) {
     float4x4 u_FogInvView;
@@ -36,8 +38,8 @@ void FroxelReconstructWorldRay(float2 uv,
                                out float3 originWS,
                                out float3 rayDirWorldPerUnitZ) {
     float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    float4 vpNear4 = mul(invProjection, float4(ndc, 0.0, 1.0));
-    float4 vpFar4  = mul(invProjection, float4(ndc, 1.0, 1.0));
+    float4 vpNear4 = mul(invProjection, float4(ndc, KiteNearDepth, 1.0));
+    float4 vpFar4  = mul(invProjection, float4(ndc, KiteFarDepth, 1.0));
     float3 vpNear  = vpNear4.xyz / (abs(vpNear4.w) > 1e-6 ? vpNear4.w : 1.0);
     float3 vpFar   = vpFar4.xyz  / (abs(vpFar4.w)  > 1e-6 ? vpFar4.w  : 1.0);
 

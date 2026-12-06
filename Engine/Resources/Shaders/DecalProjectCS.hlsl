@@ -7,6 +7,7 @@
 // distance fade, partial-channel passthrough, and ordered premultiplied Over.
 // =============================================================================
 
+#include "KiteDepthCommon.hlsli"
 #include "DecalCommon.hlsli"
 
 cbuffer DecalPassConstantsCB : register(b0, space0) {
@@ -141,7 +142,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 groupId : SV_GroupID) {
     uint receiverMask = g_Stage1LayerMask.Load(int3(px, 0));
     float depth = g_SceneDepth.Load(int3(px, 0));
     float4 geomSample = g_Stage1GeomNormal.Load(int3(px, 0));
-    if (receiverMask == 0u || !isfinite(depth) || depth < 0.0 || depth >= 0.999999 ||
+    if (receiverMask == 0u || !KiteIsValidSceneDepth(depth) ||
         geomSample.w <= 1e-4 || tileCount == 0u) {
         out_DecalDBufferBaseColor[px] = float4(0.0, 0.0, 0.0, 0.0);
         out_DecalDBufferNormal[px] = float4(0.0, 0.0, 0.0, 0.0);
@@ -159,7 +160,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 groupId : SV_GroupID) {
     float ndcY = 1.0 - (pxCenter.y * rcpH) * 2.0;
 
     float3 worldPos = UnprojectDecalWorld(ndcX, ndcY, depth);
-    float zProbe = clamp(depth + ((depth < 0.5) ? 0.05 : -0.05), 0.0, 1.0);
+    float zProbe = clamp(depth + ((depth < 0.5) ? 0.05 : -0.05), 1e-5, 1.0);
 
     float3 dPdx = ComputeAnalyticPlanePixelDelta(ndcX + 2.0 * rcpW, ndcY, depth, zProbe, worldPos, geomN);
     float3 dPdy = ComputeAnalyticPlanePixelDelta(ndcX, ndcY - 2.0 * rcpH, depth, zProbe, worldPos, geomN);

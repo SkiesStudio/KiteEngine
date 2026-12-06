@@ -2,6 +2,7 @@
 // Renders Triangles, Clusters, DAGLevels, HWRasterVsSWRaster, OverdrawHeatmap, PageStreaming,
 // VirtualShadowPages, VirtualShadowCacheHit, and SkeletalNaniteClusters overlays.
 
+#include "KiteDepthCommon.hlsli"
 #include "GPUInstanceCommon.hlsli"
 #include "ClusterDAGCommon.hlsli"
 
@@ -157,7 +158,7 @@ bool LookupVSMVisPage(int2 px,
     }
 
     const float depth = g_SceneDepth.Load(int3(px, 0));
-    if (!isfinite(depth) || depth <= 0.0f || depth >= 0.999999f)
+    if (!KiteIsValidSceneDepth(depth))
     {
         return false;
     }

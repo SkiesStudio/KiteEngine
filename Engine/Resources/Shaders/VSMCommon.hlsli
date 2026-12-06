@@ -1,6 +1,8 @@
 #ifndef KITE_VSM_COMMON_HLSLI
 #define KITE_VSM_COMMON_HLSLI
 
+#include "KiteDepthCommon.hlsli"
+
 // =============================================================================
 // VSMCommon.hlsli - Cluster-DAG Virtual Shadow Map Receiver Sampling (M29-C1.1)
 // Dual-compiled HLSL 2021 (DXIL 6.0 & SPIR-V 1.3).
@@ -83,7 +85,7 @@ void KiteVSMComputeWorldDerivatives(float2 screenPx, float3 worldPos, out float3
     }
     int2 px = clamp(int2(screenPx), int2(0, 0), int2(w - 1, h - 1));
     float dC = g_SceneDepth.Load(int3(px, 0));
-    if (!isfinite(dC) || dC <= 0.0 || dC >= 0.999999) {
+    if (!KiteIsValidSceneDepth(dC)) {
         return;
     }
 
@@ -92,11 +94,11 @@ void KiteVSMComputeWorldDerivatives(float2 screenPx, float3 worldPos, out float3
     float dR = g_SceneDepth.Load(int3(pxR, 0));
     float dL = g_SceneDepth.Load(int3(pxL, 0));
     if (abs(dR - dC) <= abs(dC - dL)) {
-        if (dR > 0.0 && dR < 0.999999 && abs(dR - dC) < 0.02) {
+        if (KiteIsValidSceneDepth(dR) && abs(dR - dC) < 0.02) {
             outDPdx = KiteVSMUnprojectScreenPx(float2(pxR) + 0.5, dR) - worldPos;
         }
     } else {
-        if (dL > 0.0 && dL < 0.999999 && abs(dC - dL) < 0.02) {
+        if (KiteIsValidSceneDepth(dL) && abs(dC - dL) < 0.02) {
             outDPdx = worldPos - KiteVSMUnprojectScreenPx(float2(pxL) + 0.5, dL);
         }
     }
@@ -106,11 +108,11 @@ void KiteVSMComputeWorldDerivatives(float2 screenPx, float3 worldPos, out float3
     float dD = g_SceneDepth.Load(int3(pxD, 0));
     float dU = g_SceneDepth.Load(int3(pxU, 0));
     if (abs(dD - dC) <= abs(dC - dU)) {
-        if (dD > 0.0 && dD < 0.999999 && abs(dD - dC) < 0.02) {
+        if (KiteIsValidSceneDepth(dD) && abs(dD - dC) < 0.02) {
             outDPdy = KiteVSMUnprojectScreenPx(float2(pxD) + 0.5, dD) - worldPos;
         }
     } else {
-        if (dU > 0.0 && dU < 0.999999 && abs(dC - dU) < 0.02) {
+        if (KiteIsValidSceneDepth(dU) && abs(dC - dU) < 0.02) {
             outDPdy = worldPos - KiteVSMUnprojectScreenPx(float2(pxU) + 0.5, dU);
         }
     }

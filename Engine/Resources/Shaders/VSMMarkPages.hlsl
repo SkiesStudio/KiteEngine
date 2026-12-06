@@ -3,6 +3,8 @@
 // Dual-compiled HLSL 2021 (DXIL 6.0 & SPIR-V 1.3) for Milestone 29 (M29-A1.2/B1.1).
 // =============================================================================
 
+#include "KiteDepthCommon.hlsli"
+
 #ifdef KITE_VSM_CLEAR_TILES
 
 struct VSMClearTilesConstants {
@@ -148,7 +150,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint gtid : SV_GroupIndex) {
     if (active) {
         int2 px = int2(dtid.xy);
         depth = g_SceneDepth.Load(int3(px, 0));
-        active = (isfinite(depth) && depth > 0.0 && depth < 0.999999);
+        active = KiteIsValidSceneDepth(depth);
     }
 
     float3 worldPos = float3(0.0, 0.0, 0.0);

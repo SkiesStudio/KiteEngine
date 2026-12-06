@@ -7,6 +7,7 @@
 
 #define KITE_DDGI_CBUFFER_REGISTER b0
 #include "DDGICommon.hlsli"
+#include "KiteDepthCommon.hlsli"
 
 Texture2D<float4> u_CaptureColor   : register(t0, space1);
 Texture2D<float>  u_CaptureDepth   : register(t1, space1);
@@ -64,8 +65,8 @@ float4 UnprojectCaptureRay(uint captureSlot, uint face, uint2 localPx, out float
 
     float radialDist = maxProbeDist;
     outFrontFlag = 1.0;
-    if (depth < 0.99999) {
-        float viewZ = (f * n) / max(f - depth * (f - n), 1e-5);
+    if (!KiteIsSkyDepth(depth)) {
+        float viewZ = KiteLinearizeSceneDepthFromNearFar(depth, n, f, true);
         radialDist = min(viewZ * rayLenPerUnitZ, maxProbeDist);
         float alpha = u_CaptureColor.Load(int3(px, 0)).a;
         outFrontFlag = (alpha >= 0.5) ? 1.0 : 0.0;

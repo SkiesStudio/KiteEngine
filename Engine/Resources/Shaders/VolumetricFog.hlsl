@@ -781,7 +781,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     float logRatio = u_FroxelDepthParams.x;
     float gridD = u_FroxelGridParams.z;
 
-    float pixelViewZ = depth >= 1.0 ? farZ : -ReconstructViewPos(uv, depth).z;
+    float pixelViewZ = KiteIsSkyDepth(depth) ? farZ : -ReconstructViewPos(uv, depth).z;
     float4 fogSample = EvaluateFroxelFogSample(
         u_FroxelVolume,
         u_FroxelMedia,

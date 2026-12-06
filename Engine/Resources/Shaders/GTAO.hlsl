@@ -8,6 +8,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+#include "KiteDepthCommon.hlsli"
 #include "Occlusion.hlsli"
 
 cbuffer GTAOConstants : register(b0, space0) {
@@ -80,7 +81,7 @@ float SampleHorizonWeightedCos(float2 uv, uint2 sceneSize, float3 position, floa
                                inout bool anyBlocker) {
     uint2 pixel = min(uint2(saturate(uv) * float2(sceneSize)), sceneSize - 1);
     float depth = u_ComputeDepth.Load(int3(pixel, 0));
-    if (depth <= 0.0 || depth >= 0.9999) return baseCos;
+    if (!KiteIsValidSceneDepth(depth)) return baseCos;
     // Depth and reconstruction must describe the same surface sample.
     float3 delta = ReconstructViewPos((float2(pixel) + 0.5) / float2(sceneSize), depth) - position;
     float distance = length(delta);
@@ -110,7 +111,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
 
     // Do not average unrelated surface depths/normals before estimating AO.
     float depth = u_ComputeDepth.Load(int3(sourcePixel, 0));
-    if (depth >= 0.9999 || depth <= 0.0) {
+    if (!KiteIsValidSceneDepth(depth)) {
         u_ComputeOutput[pixelPos] = float2(1.0, 1.0);
         return;
     }
@@ -241,7 +242,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
 
             bool validRay = !isPerspective;
             if (isPerspective) {
-                float nearViewZ = abs(ReconstructViewPos(float2(0.5, 0.5), 0.0).z);
+                float nearViewZ = abs(ReconstructViewPos(float2(0.5, 0.5), KiteNearDepth).z);
                 float safeNear = max(nearViewZ * 1.1, 0.02);
                 if (rayStart.z < -safeNear) {
                     if (lightDirView.z > 1e-5) {
@@ -263,13 +264,13 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
                     float3 rayPos = lerp(rayStart, rayEnd, t);
 
                     float3 rayUVZ = ProjectViewToUVZ(rayPos);
-                    if (any(rayUVZ.xy < 0.0) || any(rayUVZ.xy > 1.0) || rayUVZ.z <= 0.0 || rayUVZ.z >= 0.9999) break;
+                    if (any(rayUVZ.xy < 0.0) || any(rayUVZ.xy > 1.0) || KiteIsSkyDepth(rayUVZ.z) || rayUVZ.z > 1.0) break;
 
                     uint2 tapPixel = min(uint2(rayUVZ.xy * float2(sceneSize)), sceneSize - 1);
                     if (all(tapPixel == sourcePixel)) continue;
 
                     float sampleDepth = u_ComputeDepth.Load(int3(tapPixel, 0));
-                    if (sampleDepth <= 0.0 || sampleDepth >= 0.9999) continue;
+                    if (!KiteIsValidSceneDepth(sampleDepth)) continue;
 
                     float2 tapUV = (float2(tapPixel) + 0.5) / float2(sceneSize);
                     float3 samplePos = ReconstructViewPos(tapUV, sampleDepth);
@@ -330,7 +331,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     float centerDepth = u_SceneDepth.Load(int3(centerPixel, 0));
     float4 sceneColor = u_SceneColor.SampleLevel(u_LinearSampler, uv, 0.0);
 
-    if (centerDepth >= 0.9999) {
+    if (KiteIsSkyDepth(centerDepth)) {
         return sceneColor;
     }
 
@@ -371,7 +372,7 @@ void CSUpsample(uint3 dispatchThreadId : SV_DispatchThreadID) {
     if (pixelPos.x >= sceneSize.x || pixelPos.y >= sceneSize.y) return;
 
     float centerDepth = u_UpsampleDepth.Load(int3(pixelPos, 0));
-    if (centerDepth <= 0.0 || centerDepth >= 0.9999) {
+    if (!KiteIsValidSceneDepth(centerDepth)) {
         u_UpsampleOutput[pixelPos] = float2(1.0, 1.0);
         return;
     }
@@ -405,7 +406,7 @@ void CSUpsample(uint3 dispatchThreadId : SV_DispatchThreadID) {
             int2 aoPixel = clamp(centerHalf + int2(dx, dy), int2(0, 0), halfMax);
             uint2 tapPixel = OcclusionSourcePixel(uint2(aoPixel), halfSize, sceneSize);
             float tapDepth = u_UpsampleDepth.Load(int3(tapPixel, 0));
-            if (tapDepth <= 0.0 || tapDepth >= 0.9999) continue;
+            if (!KiteIsValidSceneDepth(tapDepth)) continue;
 
             float3 tapPos = ReconstructViewPos((float2(tapPixel) + 0.5) / float2(sceneSize), tapDepth);
             float tapZ = abs(tapPos.z);
