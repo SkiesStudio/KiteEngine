@@ -1700,6 +1700,68 @@ if(KITE_BUILD_EDITOR)
     )
     set_tests_properties(M43WorldPartitionAndGridTests PROPERTIES LABELS "plugins;terrain;world;cpu;m43" TIMEOUT 90)
 
+    add_executable(KiteM43TerrainStreamingAndLayerTests
+        src/Test_M43TerrainStreamingAndLayer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMaterialSync.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMeshBuilder.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainerStream.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainQuery.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPhysics.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainErosion.cpp
+    )
+    add_dependencies(KiteM43TerrainStreamingAndLayerTests
+        KiteTestTerrainRuntimeDll
+        KiteTestTerrainEditorDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteM43TerrainStreamingAndLayerTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteM43TerrainStreamingAndLayerTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteM43TerrainStreamingAndLayerTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+        KITE_TEST_TERRAIN_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestTerrainEditorDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM43TerrainStreamingAndLayerTests)
+    endif()
+    add_custom_command(TARGET KiteM43TerrainStreamingAndLayerTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM43TerrainStreamingAndLayerTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteM43TerrainStreamingAndLayerTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM43TerrainStreamingAndLayerTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M43TerrainStreamingAndLayerTests
+        COMMAND KiteM43TerrainStreamingAndLayerTests
+    )
+    set_tests_properties(M43TerrainStreamingAndLayerTests PROPERTIES LABELS "plugins;terrain;cpu;m43" TIMEOUT 90)
+
+    add_test(
+        NAME M43TerrainStreamingAndLayerTests_GPU
+        COMMAND KiteM43TerrainStreamingAndLayerTests --gpu
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(M43TerrainStreamingAndLayerTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m43" TIMEOUT 180)
+
     add_executable(KiteFoliageSDKTests
         src/Test_FoliageSDK.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp

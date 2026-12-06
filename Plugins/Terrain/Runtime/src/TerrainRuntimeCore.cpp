@@ -136,6 +136,7 @@ void TrackInstance(Kite::SDK::EntityRef entity, Data* instance) {
 
 void UntrackInstance(Data* instance) {
     auto& st = RuntimeState();
+    st.PendingErosionUndo.erase(instance);
     std::lock_guard<std::mutex> lock(st.InstancesMutex);
     st.TrackedInstances.erase(
         std::remove_if(st.TrackedInstances.begin(), st.TrackedInstances.end(),
@@ -522,8 +523,26 @@ void OnErosionCompletedMainThread(std::uint64_t sceneId, std::uint64_t entityId,
     found->ErosionPending = false;
     if (output.HeightDeltas.empty()) return;
 
+    found->EnsureRuntimeStorage(false);
+    found->LayerStack.EnsureBaseCaptured(*found);
+    found->LayerStack.EnsureBaseSplatsCaptured(*found);
+
+    auto undoPair = std::make_unique<KiteTerrain::TerrainErosionUndoPair>();
+    undoPair->Before.Stack = found->LayerStack;
+    undoPair->Before.Stack.EditBatchDepth = 0u;
+    undoPair->Before.Stack.BatchDirtyChunks.clear();
+    undoPair->Before.ErosionFlowMask = found->ErosionFlowMask;
+    undoPair->Before.ErosionDepositionMask = found->ErosionDepositionMask;
+
     float localMin[3]{0.0f, 0.0f, 0.0f}, localMax[3]{0.0f, 0.0f, 0.0f};
     if (KiteTerrain::TerrainErosion::ApplyOutputToTerrain(*found, output, localMin, localMax)) {
+        undoPair->After.Stack = found->LayerStack;
+        undoPair->After.Stack.EditBatchDepth = 0u;
+        undoPair->After.Stack.BatchDirtyChunks.clear();
+        undoPair->After.ErosionFlowMask = found->ErosionFlowMask;
+        undoPair->After.ErosionDepositionMask = found->ErosionDepositionMask;
+        st.PendingErosionUndo[found] = std::move(undoPair);
+
         KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
             st.Services, st.ProcGeoService, st.Owner, *found, false, st.AssetIOService);
         if (found->Running) {
@@ -641,6 +660,7 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     }
     st.StreamPagers.clear();
     st.WorldGrids.clear();
+    st.PendingErosionUndo.clear();
     {
         std::lock_guard<std::mutex> lock(st.InstancesMutex);
         for (auto& entry : st.TrackedInstances) {

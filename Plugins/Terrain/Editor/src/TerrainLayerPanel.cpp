@@ -21,13 +21,141 @@ KITE_TERRAIN_IMPORT bool kite_terrain_layer_set_active(void*, std::uint32_t) noe
 KITE_TERRAIN_IMPORT std::uint32_t kite_terrain_layer_get_active(const void*) noexcept;
 KITE_TERRAIN_IMPORT bool kite_terrain_layer_move(void*, std::uint32_t, std::uint32_t) noexcept;
 KITE_TERRAIN_IMPORT bool kite_terrain_layer_recomposite_all(void*) noexcept;
+KITE_TERRAIN_IMPORT void* kite_terrain_layer_stack_snapshot_capture(const void*) noexcept;
+KITE_TERRAIN_IMPORT bool kite_terrain_layer_stack_snapshot_restore(void*, const void*) noexcept;
+KITE_TERRAIN_IMPORT void kite_terrain_layer_stack_snapshot_destroy(void*) noexcept;
+KITE_TERRAIN_IMPORT std::uint32_t kite_terrain_layer_stack_snapshot_bytes(const void*) noexcept;
+KITE_TERRAIN_IMPORT void* kite_terrain_take_last_erosion_undo_pair(void*) noexcept;
+KITE_TERRAIN_IMPORT bool kite_terrain_erosion_undo_apply(void*, const void*, bool) noexcept;
+KITE_TERRAIN_IMPORT void kite_terrain_erosion_undo_destroy(void*) noexcept;
+KITE_TERRAIN_IMPORT std::uint32_t kite_terrain_erosion_undo_bytes(const void*) noexcept;
 
 namespace KiteTerrainEditor {
 
+bool TerrainLayerPanel::PushSnapshotUndo(const Kite::SDK::RuntimeServices* runtime,
+                                         const Kite::SDK::EditorViewportToolService* viewportTools,
+                                         std::uint64_t owner,
+                                         Kite::SDK::EntityRef entity,
+                                         const char* label,
+                                         void* beforeSnap,
+                                         void* afterSnap) {
+    auto destroyBoth = [&]() {
+        if (beforeSnap) kite_terrain_layer_stack_snapshot_destroy(beforeSnap);
+        if (afterSnap) kite_terrain_layer_stack_snapshot_destroy(afterSnap);
+    };
+    if (!runtime || !runtime->GetComponent || !viewportTools || !viewportTools->PushPluginUndoCommand ||
+        owner == 0u || entity.Scene == 0u || entity.Entity == 0u || !beforeSnap || !afterSnap) {
+        destroyBoth();
+        return false;
+    }
+    struct LayerSnapshotUndoPayload {
+        const Kite::SDK::RuntimeServices* Runtime = nullptr;
+        std::uint64_t Owner = 0u;
+        Kite::SDK::EntityRef Entity{};
+        void* BeforeSnap = nullptr;
+        void* AfterSnap = nullptr;
+    };
+    auto* payload = new LayerSnapshotUndoPayload{runtime, owner, entity, beforeSnap, afterSnap};
+    Kite::SDK::PluginUndoCallbacksPOD cb{};
+    cb.StructSize = sizeof(cb);
+    cb.Version = Kite::SDK::Version;
+    cb.Data = payload;
+    cb.EstimatedBytes = kite_terrain_layer_stack_snapshot_bytes(beforeSnap) +
+                        kite_terrain_layer_stack_snapshot_bytes(afterSnap);
+    cb.Undo = [](void* d) -> bool {
+        auto* p = static_cast<LayerSnapshotUndoPayload*>(d);
+        if (!p || !p->Runtime || !p->Runtime->GetComponent) return false;
+        void* comp = p->Runtime->GetComponent(
+            p->Runtime->User, p->Owner, p->Entity, "kite.terrain/Terrain");
+        return comp && kite_terrain_layer_stack_snapshot_restore(comp, p->BeforeSnap);
+    };
+    cb.Redo = [](void* d) -> bool {
+        auto* p = static_cast<LayerSnapshotUndoPayload*>(d);
+        if (!p || !p->Runtime || !p->Runtime->GetComponent) return false;
+        void* comp = p->Runtime->GetComponent(
+            p->Runtime->User, p->Owner, p->Entity, "kite.terrain/Terrain");
+        return comp && kite_terrain_layer_stack_snapshot_restore(comp, p->AfterSnap);
+    };
+    cb.Destroy = [](void* d) {
+        auto* p = static_cast<LayerSnapshotUndoPayload*>(d);
+        if (p) {
+            if (p->BeforeSnap) kite_terrain_layer_stack_snapshot_destroy(p->BeforeSnap);
+            if (p->AfterSnap) kite_terrain_layer_stack_snapshot_destroy(p->AfterSnap);
+            delete p;
+        }
+    };
+    if (viewportTools->PushPluginUndoCommand(
+            viewportTools->User, owner, entity.Scene, label ? label : "Terrain Layer Edit", &cb) !=
+        Kite::SDK::EditorViewportToolStatus::Ok) {
+        destroyBoth();
+        delete payload;
+        return false;
+    }
+    return true;
+}
+
+std::uint32_t TerrainLayerPanel::FlushPendingErosionUndo(const Kite::SDK::RuntimeServices* runtime,
+                                                         const Kite::SDK::EditorViewportToolService* viewportTools,
+                                                         std::uint64_t owner,
+                                                         Kite::SDK::EntityRef entity,
+                                                         void* terrainComp) {
+    if (!terrainComp) return 0u;
+    void* pair = kite_terrain_take_last_erosion_undo_pair(terrainComp);
+    if (!pair) return 0u;
+    const std::uint32_t bytes = kite_terrain_erosion_undo_bytes(pair);
+    if (!runtime || !runtime->GetComponent || !viewportTools || !viewportTools->PushPluginUndoCommand ||
+        owner == 0u || entity.Scene == 0u || entity.Entity == 0u) {
+        kite_terrain_erosion_undo_destroy(pair);
+        return 0u;
+    }
+    struct ErosionUndoPayload {
+        const Kite::SDK::RuntimeServices* Runtime = nullptr;
+        std::uint64_t Owner = 0u;
+        Kite::SDK::EntityRef Entity{};
+        void* Pair = nullptr;
+    };
+    auto* payload = new ErosionUndoPayload{runtime, owner, entity, pair};
+    Kite::SDK::PluginUndoCallbacksPOD cb{};
+    cb.StructSize = sizeof(cb);
+    cb.Version = Kite::SDK::Version;
+    cb.Data = payload;
+    cb.EstimatedBytes = bytes;
+    cb.Undo = [](void* d) -> bool {
+        auto* p = static_cast<ErosionUndoPayload*>(d);
+        if (!p || !p->Runtime || !p->Runtime->GetComponent) return false;
+        void* comp = p->Runtime->GetComponent(
+            p->Runtime->User, p->Owner, p->Entity, "kite.terrain/Terrain");
+        return comp && kite_terrain_erosion_undo_apply(comp, p->Pair, false);
+    };
+    cb.Redo = [](void* d) -> bool {
+        auto* p = static_cast<ErosionUndoPayload*>(d);
+        if (!p || !p->Runtime || !p->Runtime->GetComponent) return false;
+        void* comp = p->Runtime->GetComponent(
+            p->Runtime->User, p->Owner, p->Entity, "kite.terrain/Terrain");
+        return comp && kite_terrain_erosion_undo_apply(comp, p->Pair, true);
+    };
+    cb.Destroy = [](void* d) {
+        auto* p = static_cast<ErosionUndoPayload*>(d);
+        if (p) {
+            if (p->Pair) kite_terrain_erosion_undo_destroy(p->Pair);
+            delete p;
+        }
+    };
+    if (viewportTools->PushPluginUndoCommand(
+            viewportTools->User, owner, entity.Scene, "Terrain Erosion", &cb) !=
+        Kite::SDK::EditorViewportToolStatus::Ok) {
+        kite_terrain_erosion_undo_destroy(pair);
+        delete payload;
+        return 0u;
+    }
+    return bytes;
+}
+
 void TerrainLayerPanel::Draw(const Kite::SDK::EditorServices* editor,
+                             const Kite::SDK::RuntimeServices* runtime,
                              const Kite::SDK::EditorViewportToolService* viewportTools,
                              std::uint64_t owner,
-                             Kite::SDK::EntityRef,
+                             Kite::SDK::EntityRef entity,
                              void* terrainComp) {
     if (!editor || !terrainComp) return;
     editor->Text(editor->User, "--- Non-Destructive Edit Layers ---");
@@ -36,12 +164,17 @@ void TerrainLayerPanel::Draw(const Kite::SDK::EditorServices* editor,
         (void)kite_terrain_layer_set_active(terrainComp, 0u);
     }
     if (editor->Button && editor->Button(editor->User, "New Sculpt Layer")) {
+        void* before = kite_terrain_layer_stack_snapshot_capture(terrainComp);
         const std::uint32_t nextIdx = kite_terrain_layer_count(terrainComp) + 1u;
         char nameBuf[64]{};
         std::snprintf(nameBuf, sizeof(nameBuf), "Sculpt_%u", nextIdx);
         const std::uint32_t newId = kite_terrain_layer_create(terrainComp, nameBuf, 1u, 0u, 1.0f);
         if (newId != 0u) {
             (void)kite_terrain_layer_set_active(terrainComp, newId);
+            void* after = kite_terrain_layer_stack_snapshot_capture(terrainComp);
+            (void)PushSnapshotUndo(runtime, viewportTools, owner, entity, "Create Terrain Layer", before, after);
+        } else if (before) {
+            kite_terrain_layer_stack_snapshot_destroy(before);
         }
     }
 
@@ -103,29 +236,47 @@ void TerrainLayerPanel::Draw(const Kite::SDK::EditorServices* editor,
                 changed = true;
             }
             if (changed) {
+                void* before = kite_terrain_layer_stack_snapshot_capture(terrainComp);
                 if (kite_terrain_layer_set_props(terrainComp, id, blend, opacity, flags)) {
                     (void)kite_terrain_layer_recomposite_all(terrainComp);
+                    void* after = kite_terrain_layer_stack_snapshot_capture(terrainComp);
+                    (void)PushSnapshotUndo(runtime, viewportTools, owner, entity, "Edit Terrain Layer Props", before, after);
+                } else if (before) {
+                    kite_terrain_layer_stack_snapshot_destroy(before);
                 }
             }
         }
 
         if (editor->Button && i + 1u < count &&
             editor->Button(editor->User, ("MoveUp##L" + std::to_string(id)).c_str())) {
+            void* before = kite_terrain_layer_stack_snapshot_capture(terrainComp);
             if (kite_terrain_layer_move(terrainComp, id, i + 1u)) {
                 (void)kite_terrain_layer_recomposite_all(terrainComp);
+                void* after = kite_terrain_layer_stack_snapshot_capture(terrainComp);
+                (void)PushSnapshotUndo(runtime, viewportTools, owner, entity, "Reorder Terrain Layer", before, after);
+            } else if (before) {
+                kite_terrain_layer_stack_snapshot_destroy(before);
             }
         }
         if (editor->Button && (flags & 4u) == 0u &&
             editor->Button(editor->User, ("Delete##L" + std::to_string(id)).c_str())) {
+            void* before = kite_terrain_layer_stack_snapshot_capture(terrainComp);
             if (kite_terrain_layer_remove(terrainComp, id)) {
                 (void)kite_terrain_layer_recomposite_all(terrainComp);
+                void* after = kite_terrain_layer_stack_snapshot_capture(terrainComp);
+                (void)PushSnapshotUndo(runtime, viewportTools, owner, entity, "Delete Terrain Layer", before, after);
+            } else if (before) {
+                kite_terrain_layer_stack_snapshot_destroy(before);
             }
         }
     }
 }
 
 void TerrainLayerPanel::DrawInPanel(const Kite::SDK::EditorPanelService* panels,
+                                    const Kite::SDK::RuntimeServices* runtime,
+                                    const Kite::SDK::EditorViewportToolService* viewportTools,
                                     std::uint64_t owner,
+                                    Kite::SDK::EntityRef entity,
                                     void* terrainComp) {
     if (!panels || owner == 0ull || !terrainComp) return;
 
@@ -136,12 +287,17 @@ void TerrainLayerPanel::DrawInPanel(const Kite::SDK::EditorPanelService* panels,
         panels->SameLine(panels->User, owner, 6.0f);
     }
     if (panels->Button && panels->Button(panels->User, owner, "+ New Sculpt Layer")) {
+        void* before = kite_terrain_layer_stack_snapshot_capture(terrainComp);
         const std::uint32_t nextIdx = kite_terrain_layer_count(terrainComp) + 1u;
         char nameBuf[64]{};
         std::snprintf(nameBuf, sizeof(nameBuf), "Sculpt_%u", nextIdx);
         const std::uint32_t newId = kite_terrain_layer_create(terrainComp, nameBuf, 1u, 0u, 1.0f);
         if (newId != 0u) {
             (void)kite_terrain_layer_set_active(terrainComp, newId);
+            void* after = kite_terrain_layer_stack_snapshot_capture(terrainComp);
+            (void)PushSnapshotUndo(runtime, viewportTools, owner, entity, "Create Terrain Layer", before, after);
+        } else if (before) {
+            kite_terrain_layer_stack_snapshot_destroy(before);
         }
     }
 
@@ -216,14 +372,26 @@ void TerrainLayerPanel::DrawInPanel(const Kite::SDK::EditorPanelService* panels,
             changed = true;
         }
 
-        if (changed && kite_terrain_layer_set_props(terrainComp, id, blend, opacity, flags)) {
-            (void)kite_terrain_layer_recomposite_all(terrainComp);
+        if (changed) {
+            void* before = kite_terrain_layer_stack_snapshot_capture(terrainComp);
+            if (kite_terrain_layer_set_props(terrainComp, id, blend, opacity, flags)) {
+                (void)kite_terrain_layer_recomposite_all(terrainComp);
+                void* after = kite_terrain_layer_stack_snapshot_capture(terrainComp);
+                (void)PushSnapshotUndo(runtime, viewportTools, owner, entity, "Edit Terrain Layer Props", before, after);
+            } else if (before) {
+                kite_terrain_layer_stack_snapshot_destroy(before);
+            }
         }
 
         if (i + 1u < count && panels->Button &&
             panels->Button(panels->User, owner, ("Move Up##L" + std::to_string(id)).c_str())) {
+            void* before = kite_terrain_layer_stack_snapshot_capture(terrainComp);
             if (kite_terrain_layer_move(terrainComp, id, i + 1u)) {
                 (void)kite_terrain_layer_recomposite_all(terrainComp);
+                void* after = kite_terrain_layer_stack_snapshot_capture(terrainComp);
+                (void)PushSnapshotUndo(runtime, viewportTools, owner, entity, "Reorder Terrain Layer", before, after);
+            } else if (before) {
+                kite_terrain_layer_stack_snapshot_destroy(before);
             }
         }
         if ((flags & 4u) == 0u && panels->Button) {
@@ -231,8 +399,13 @@ void TerrainLayerPanel::DrawInPanel(const Kite::SDK::EditorPanelService* panels,
                 panels->SameLine(panels->User, owner, 6.0f);
             }
             if (panels->Button(panels->User, owner, ("Delete##L" + std::to_string(id)).c_str())) {
+                void* before = kite_terrain_layer_stack_snapshot_capture(terrainComp);
                 if (kite_terrain_layer_remove(terrainComp, id)) {
                     (void)kite_terrain_layer_recomposite_all(terrainComp);
+                    void* after = kite_terrain_layer_stack_snapshot_capture(terrainComp);
+                    (void)PushSnapshotUndo(runtime, viewportTools, owner, entity, "Delete Terrain Layer", before, after);
+                } else if (before) {
+                    kite_terrain_layer_stack_snapshot_destroy(before);
                 }
             }
         }

@@ -57,10 +57,50 @@ void TerrainLayerStack::Clear() noexcept {
     Initialized = false;
     NextLayerId = 1u;
     ActiveLayerId = 0u;
+    EditBatchDepth = 0u;
     BaseHeights.clear();
     BaseSplat0.clear();
     BaseSplat1.clear();
     EditLayers.clear();
+    BatchDirtyChunks.clear();
+}
+
+void TerrainLayerStack::BeginEditBatch() noexcept {
+    ++EditBatchDepth;
+}
+
+void TerrainLayerStack::MarkBatchChunkDirty(std::uint32_t chunkIdx) {
+    BatchDirtyChunks.push_back(chunkIdx);
+}
+
+void TerrainLayerStack::MarkBatchVertexDirty(const NativeTerrain& terrain, std::uint32_t vx, std::uint32_t vz) {
+    const std::uint32_t cxCount = terrain.ChunksX();
+    const std::uint32_t czCount = terrain.ChunksZ();
+    if (cxCount == 0u || czCount == 0u) return;
+    const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
+    const std::uint32_t minCx = (vx > 0u && (vx % step) == 0u) ? ((vx / step) - 1u) : std::min(vx / step, cxCount - 1u);
+    const std::uint32_t maxCx = std::min(vx / step, cxCount - 1u);
+    const std::uint32_t minCz = (vz > 0u && (vz % step) == 0u) ? ((vz / step) - 1u) : std::min(vz / step, czCount - 1u);
+    const std::uint32_t maxCz = std::min(vz / step, czCount - 1u);
+    for (std::uint32_t cz = minCz; cz <= maxCz; ++cz) {
+        for (std::uint32_t cx = minCx; cx <= maxCx; ++cx) {
+            BatchDirtyChunks.push_back(cz * cxCount + cx);
+        }
+    }
+}
+
+bool TerrainLayerStack::EndEditBatch(NativeTerrain& terrain) {
+    if (EditBatchDepth == 0u) return false;
+    --EditBatchDepth;
+    if (EditBatchDepth > 0u || BatchDirtyChunks.empty()) {
+        return false;
+    }
+    std::sort(BatchDirtyChunks.begin(), BatchDirtyChunks.end());
+    BatchDirtyChunks.erase(std::unique(BatchDirtyChunks.begin(), BatchDirtyChunks.end()), BatchDirtyChunks.end());
+    std::vector<std::uint32_t> toRecomposite = std::move(BatchDirtyChunks);
+    BatchDirtyChunks.clear();
+    RecompositeChunks(terrain, toRecomposite);
+    return true;
 }
 
 void TerrainLayerStack::EnsureBaseCaptured(const NativeTerrain& terrain) {
@@ -183,6 +223,96 @@ bool TerrainLayerStack::MoveLayerOrder(std::uint32_t layerId, std::size_t newInd
     return true;
 }
 
+bool TerrainLayerStack::ReadLayerHeightRaw(const NativeTerrain& terrain,
+                                           std::uint32_t layerId,
+                                           std::uint32_t vx,
+                                           std::uint32_t vz,
+                                           float& outValue,
+                                           std::uint8_t& outMask) const noexcept {
+    if (vx >= terrain.Width || vz >= terrain.Depth) return false;
+    const std::size_t idx = static_cast<std::size_t>(vz) * terrain.Width + vx;
+    if (layerId == 0u) {
+        if (Initialized && idx < BaseHeights.size()) {
+            outValue = BaseHeights[idx];
+        } else if (idx < terrain.Heights.size()) {
+            outValue = terrain.Heights[idx];
+        } else {
+            return false;
+        }
+        outMask = 255u;
+        return true;
+    }
+    const TerrainEditLayer* layer = FindLayer(layerId);
+    if (!layer) return false;
+    const std::uint32_t cxCount = terrain.ChunksX();
+    const std::uint32_t czCount = terrain.ChunksZ();
+    if (cxCount == 0u || czCount == 0u) return false;
+    const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
+    const std::uint32_t cx = std::min(vx / step, cxCount - 1u);
+    const std::uint32_t cz = std::min(vz / step, czCount - 1u);
+    const std::uint32_t chunkIdx = cz * cxCount + cx;
+    const auto it = layer->HeightTiles.find(chunkIdx);
+    if (it == layer->HeightTiles.end()) {
+        outValue = 0.0f;
+        outMask = 0u;
+        return true;
+    }
+    const std::uint32_t lx = vx - cx * step;
+    const std::uint32_t lz = vz - cz * step;
+    const std::size_t lIdx = static_cast<std::size_t>(lz) * terrain.ChunkSize + lx;
+    if (lIdx >= it->second.Values.size()) {
+        outValue = 0.0f;
+        outMask = 0u;
+        return true;
+    }
+    outValue = it->second.Values[lIdx];
+    outMask = it->second.Masks.empty() ? 255u : ((lIdx < it->second.Masks.size()) ? it->second.Masks[lIdx] : 0u);
+    return true;
+}
+
+bool TerrainLayerStack::ReadLayerSplatRaw(const NativeTerrain& terrain,
+                                          std::uint32_t layerId,
+                                          std::uint32_t chunkIdx,
+                                          std::uint32_t px,
+                                          std::uint32_t py,
+                                          std::uint8_t outWeights8[8],
+                                          std::uint8_t& outMask) const noexcept {
+    if (!outWeights8) return false;
+    const std::uint32_t res = terrain.SplatResolutionPerChunk;
+    if (chunkIdx >= terrain.ChunkCount() || px >= res || py >= res) return false;
+    const std::size_t pIdx = static_cast<std::size_t>(py) * res + px;
+    const std::size_t rgbaOff = pIdx * 4u;
+    if (layerId == 0u) {
+        if (chunkIdx < BaseSplat0.size() && chunkIdx < BaseSplat1.size() &&
+            rgbaOff + 4u <= BaseSplat0[chunkIdx].size() && rgbaOff + 4u <= BaseSplat1[chunkIdx].size()) {
+            std::memcpy(outWeights8, BaseSplat0[chunkIdx].data() + rgbaOff, 4u);
+            std::memcpy(outWeights8 + 4u, BaseSplat1[chunkIdx].data() + rgbaOff, 4u);
+        } else if (chunkIdx < terrain.Chunks.size() &&
+                   rgbaOff + 4u <= terrain.Chunks[chunkIdx].Splat0RGBA.size() &&
+                   rgbaOff + 4u <= terrain.Chunks[chunkIdx].Splat1RGBA.size()) {
+            std::memcpy(outWeights8, terrain.Chunks[chunkIdx].Splat0RGBA.data() + rgbaOff, 4u);
+            std::memcpy(outWeights8 + 4u, terrain.Chunks[chunkIdx].Splat1RGBA.data() + rgbaOff, 4u);
+        } else {
+            return false;
+        }
+        outMask = 255u;
+        return true;
+    }
+    const TerrainEditLayer* layer = FindLayer(layerId);
+    if (!layer) return false;
+    const auto it = layer->SplatTiles.find(chunkIdx);
+    if (it == layer->SplatTiles.end() ||
+        pIdx * 8u + 8u > it->second.TargetWeights8.size() ||
+        pIdx >= it->second.Mask.size()) {
+        std::memset(outWeights8, 0, 8u);
+        outMask = 0u;
+        return true;
+    }
+    std::memcpy(outWeights8, it->second.TargetWeights8.data() + pIdx * 8u, 8u);
+    outMask = it->second.Mask[pIdx];
+    return true;
+}
+
 bool TerrainLayerStack::WriteHeightDelta(NativeTerrain& terrain,
                                          std::uint32_t layerId,
                                          std::uint32_t vx,
@@ -203,17 +333,19 @@ bool TerrainLayerStack::WriteHeightDelta(NativeTerrain& terrain,
 
     const std::uint32_t cxCount = terrain.ChunksX();
     const std::uint32_t czCount = terrain.ChunksZ();
+    if (cxCount == 0u || czCount == 0u) return false;
     const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
     const std::size_t tileVerts = static_cast<std::size_t>(terrain.ChunkSize) * terrain.ChunkSize;
 
-    for (std::uint32_t cz = 0u; cz < czCount; ++cz) {
+    const std::uint32_t minCx = (vx > 0u && (vx % step) == 0u) ? ((vx / step) - 1u) : std::min(vx / step, cxCount - 1u);
+    const std::uint32_t maxCx = std::min(vx / step, cxCount - 1u);
+    const std::uint32_t minCz = (vz > 0u && (vz % step) == 0u) ? ((vz / step) - 1u) : std::min(vz / step, czCount - 1u);
+    const std::uint32_t maxCz = std::min(vz / step, czCount - 1u);
+
+    for (std::uint32_t cz = minCz; cz <= maxCz; ++cz) {
         const std::uint32_t startZ = cz * step;
-        const std::uint32_t endZ = std::min(startZ + step, terrain.Depth - 1u);
-        if (vz < startZ || vz > endZ) continue;
-        for (std::uint32_t cx = 0u; cx < cxCount; ++cx) {
+        for (std::uint32_t cx = minCx; cx <= maxCx; ++cx) {
             const std::uint32_t startX = cx * step;
-            const std::uint32_t endX = std::min(startX + step, terrain.Width - 1u);
-            if (vx < startX || vx > endX) continue;
             const std::uint32_t chunkIdx = cz * cxCount + cx;
             auto& tile = layer->HeightTiles[chunkIdx];
             if (tile.Values.size() != tileVerts) {
@@ -240,12 +372,32 @@ bool TerrainLayerStack::WriteSplatDelta(NativeTerrain& terrain,
                                         std::uint32_t py,
                                         const std::uint8_t* targetWeights8,
                                         std::uint8_t mask) {
-    if (!targetWeights8 || layerId == 0u) return false;
+    if (!targetWeights8) return false;
     terrain.EnsureRuntimeStorage(false);
     EnsureBaseSplatsCaptured(terrain);
     if (chunkIdx >= terrain.ChunkCount()) return false;
     const std::uint32_t res = terrain.SplatResolutionPerChunk;
     if (px >= res || py >= res) return false;
+
+    if (layerId == 0u) {
+        const std::size_t rgbaOff = (static_cast<std::size_t>(py) * res + px) * 4u;
+        if (chunkIdx < BaseSplat0.size() && rgbaOff + 4u <= BaseSplat0[chunkIdx].size()) {
+            std::memcpy(BaseSplat0[chunkIdx].data() + rgbaOff, targetWeights8, 4u);
+        }
+        if (chunkIdx < BaseSplat1.size() && rgbaOff + 4u <= BaseSplat1[chunkIdx].size()) {
+            std::memcpy(BaseSplat1[chunkIdx].data() + rgbaOff, targetWeights8 + 4u, 4u);
+        }
+        if (EditLayers.empty() && chunkIdx < terrain.Chunks.size()) {
+            auto& c = terrain.Chunks[chunkIdx];
+            if (rgbaOff + 4u <= c.Splat0RGBA.size() && rgbaOff + 4u <= c.Splat1RGBA.size()) {
+                std::memcpy(c.Splat0RGBA.data() + rgbaOff, targetWeights8, 4u);
+                std::memcpy(c.Splat1RGBA.data() + rgbaOff, targetWeights8 + 4u, 4u);
+                c.DirtyFlags |= (0x4u | (0x4u << 3u));
+                terrain.SplatsDirty = true;
+            }
+        }
+        return true;
+    }
 
     TerrainEditLayer* layer = FindLayer(layerId);
     if (!layer || layer->IsLocked()) return false;
@@ -423,6 +575,29 @@ void TerrainLayerStack::RecompositeAll(NativeTerrain& terrain) const {
         all[i] = i;
     }
     RecompositeChunks(terrain, all);
+}
+
+std::uint32_t TerrainLayerStackSnapshot::EstimatedBytes() const noexcept {
+    std::size_t total = sizeof(*this) +
+                        Stack.BaseHeights.size() * sizeof(float) +
+                        ErosionFlowMask.size() +
+                        ErosionDepositionMask.size();
+    for (const auto& s : Stack.BaseSplat0) total += s.size();
+    for (const auto& s : Stack.BaseSplat1) total += s.size();
+    for (const auto& l : Stack.EditLayers) {
+        total += l.Name.size() + sizeof(l);
+        for (const auto& [_, ht] : l.HeightTiles) {
+            total += ht.Values.size() * sizeof(float) + ht.Masks.size();
+        }
+        for (const auto& [_, st] : l.SplatTiles) {
+            total += st.TargetWeights8.size() + st.Mask.size();
+        }
+    }
+    return static_cast<std::uint32_t>(std::min<std::size_t>(total, 0x7FFFFFFFull));
+}
+
+std::uint32_t TerrainErosionUndoPair::EstimatedBytes() const noexcept {
+    return Before.EstimatedBytes() + After.EstimatedBytes();
 }
 
 } // namespace KiteTerrain

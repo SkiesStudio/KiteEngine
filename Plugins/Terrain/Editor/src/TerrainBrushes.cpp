@@ -21,6 +21,17 @@ KITE_TERRAIN_IMPORT bool kite_terrain_get_splat_pixel(const void*, std::uint32_t
 KITE_TERRAIN_IMPORT bool kite_terrain_set_splat_pixel(void*, std::uint32_t, std::uint32_t, std::uint32_t, const std::uint8_t*) noexcept;
 KITE_TERRAIN_IMPORT bool kite_terrain_sync_preview_dirty(void*) noexcept;
 KITE_TERRAIN_IMPORT bool kite_terrain_commit_bounds(void*, const float*, const float*, std::uint32_t) noexcept;
+KITE_TERRAIN_IMPORT std::uint32_t kite_terrain_layer_get_active(const void*) noexcept;
+KITE_TERRAIN_IMPORT void kite_terrain_begin_edit_batch(void*) noexcept;
+KITE_TERRAIN_IMPORT bool kite_terrain_end_edit_batch(void*) noexcept;
+KITE_TERRAIN_IMPORT bool kite_terrain_get_layer_height_raw(const void*, std::uint32_t, std::uint32_t, std::uint32_t,
+                                                            float*, std::uint8_t*) noexcept;
+KITE_TERRAIN_IMPORT bool kite_terrain_set_layer_height_raw(void*, std::uint32_t, std::uint32_t, std::uint32_t,
+                                                            float, std::uint8_t) noexcept;
+KITE_TERRAIN_IMPORT bool kite_terrain_get_layer_splat_raw(const void*, std::uint32_t, std::uint32_t, std::uint32_t,
+                                                           std::uint32_t, std::uint8_t*, std::uint8_t*) noexcept;
+KITE_TERRAIN_IMPORT bool kite_terrain_set_layer_splat_raw(void*, std::uint32_t, std::uint32_t, std::uint32_t,
+                                                           std::uint32_t, const std::uint8_t*, std::uint8_t) noexcept;
 
 namespace KiteTerrainEditor {
 
@@ -157,13 +168,19 @@ void TerrainStrokeDelta::ExpandBounds(float minX, float minY, float minZ,
     BoundsMax[2] = std::max(BoundsMax[2], maxZ);
 }
 
-void TerrainStrokeDelta::RecordHeight(std::uint32_t x, std::uint32_t z, float oldH, float newH) {
+void TerrainStrokeDelta::RecordHeight(std::uint32_t x,
+                                      std::uint32_t z,
+                                      float oldH,
+                                      float newH,
+                                      std::uint8_t oldMask,
+                                      std::uint8_t newMask) {
     const std::uint64_t key = (static_cast<std::uint64_t>(z) << 32u) | x;
     if (const auto it = HeightLookup.find(key); it != HeightLookup.end()) {
         HeightDeltas[it->second].NewHeight = newH;
+        HeightDeltas[it->second].NewMask = newMask;
     } else {
         HeightLookup.emplace(key, HeightDeltas.size());
-        HeightDeltas.push_back(HeightDeltaEntry{x, z, oldH, newH});
+        HeightDeltas.push_back(HeightDeltaEntry{x, z, oldH, newH, oldMask, newMask});
     }
     ModificationMask |= 0x1u;
 }
@@ -185,16 +202,21 @@ void TerrainStrokeDelta::RecordSplat(std::uint32_t chunkIdx,
                                      std::uint32_t px,
                                      std::uint32_t py,
                                      const std::uint8_t oldW[8],
-                                     const std::uint8_t newW[8]) {
+                                     const std::uint8_t newW[8],
+                                     std::uint8_t oldMask,
+                                     std::uint8_t newMask) {
     const std::uint64_t key = (static_cast<std::uint64_t>(chunkIdx) << 32u) |
                               (static_cast<std::uint64_t>(py) << 16u) | px;
     if (const auto it = SplatLookup.find(key); it != SplatLookup.end()) {
         std::memcpy(SplatDeltas[it->second].NewWeights.data(), newW, 8u);
+        SplatDeltas[it->second].NewMask = newMask;
     } else {
         SplatDeltaEntry e{};
         e.ChunkIdx = chunkIdx;
         e.PX = px;
         e.PY = py;
+        e.OldMask = oldMask;
+        e.NewMask = newMask;
         std::memcpy(e.OldWeights.data(), oldW, 8u);
         std::memcpy(e.NewWeights.data(), newW, 8u);
         SplatLookup.emplace(key, SplatDeltas.size());
@@ -211,29 +233,35 @@ void TerrainStrokeDelta::FinalizeCompact() noexcept {
 
 bool TerrainStrokeDelta::ApplyBefore(void* terrainComp) const noexcept {
     if (!terrainComp || IsEmpty()) return false;
+    kite_terrain_begin_edit_batch(terrainComp);
     for (const auto& h : HeightDeltas) {
-        kite_terrain_set_height(terrainComp, h.X, h.Z, h.OldHeight);
+        kite_terrain_set_layer_height_raw(terrainComp, TargetLayerId, h.X, h.Z, h.OldHeight, h.OldMask);
     }
     for (const auto& hl : HoleDeltas) {
         kite_terrain_set_hole(terrainComp, hl.QX, hl.QZ, hl.OldHole != 0u);
     }
     for (const auto& sp : SplatDeltas) {
-        kite_terrain_set_splat_pixel(terrainComp, sp.ChunkIdx, sp.PX, sp.PY, sp.OldWeights.data());
+        kite_terrain_set_layer_splat_raw(
+            terrainComp, TargetLayerId, sp.ChunkIdx, sp.PX, sp.PY, sp.OldWeights.data(), sp.OldMask);
     }
+    (void)kite_terrain_end_edit_batch(terrainComp);
     return kite_terrain_commit_bounds(terrainComp, BoundsMin, BoundsMax, ModificationMask);
 }
 
 bool TerrainStrokeDelta::ApplyAfter(void* terrainComp) const noexcept {
     if (!terrainComp || IsEmpty()) return false;
+    kite_terrain_begin_edit_batch(terrainComp);
     for (const auto& h : HeightDeltas) {
-        kite_terrain_set_height(terrainComp, h.X, h.Z, h.NewHeight);
+        kite_terrain_set_layer_height_raw(terrainComp, TargetLayerId, h.X, h.Z, h.NewHeight, h.NewMask);
     }
     for (const auto& hl : HoleDeltas) {
         kite_terrain_set_hole(terrainComp, hl.QX, hl.QZ, hl.NewHole != 0u);
     }
     for (const auto& sp : SplatDeltas) {
-        kite_terrain_set_splat_pixel(terrainComp, sp.ChunkIdx, sp.PX, sp.PY, sp.NewWeights.data());
+        kite_terrain_set_layer_splat_raw(
+            terrainComp, TargetLayerId, sp.ChunkIdx, sp.PX, sp.PY, sp.NewWeights.data(), sp.NewMask);
     }
+    (void)kite_terrain_end_edit_batch(terrainComp);
     return kite_terrain_commit_bounds(terrainComp, BoundsMin, BoundsMax, ModificationMask);
 }
 
@@ -345,6 +373,11 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
     const float radius = settings.Radius;
     const float dirSign = invert ? -1.0f : 1.0f;
     bool modified = false;
+    if (!ioDelta.HasTargetLayer) {
+        ioDelta.TargetLayerId = kite_terrain_layer_get_active(terrainComp);
+        ioDelta.HasTargetLayer = true;
+    }
+    const std::uint32_t targetLayerId = ioDelta.TargetLayerId;
 
     if (settings.Mode == TerrainBrushMode::PaintHoles) {
         const std::uint32_t minQx = static_cast<std::uint32_t>(
@@ -396,6 +429,7 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
             std::min<int>(static_cast<int>(czCount - 1u), static_cast<int>(std::floor((localZ + radius) / (spacing * step)))));
 
         const float paintDelta = std::clamp(settings.Strength * clampedDt * 2.0f, 0.01f, 1.0f);
+        kite_terrain_begin_edit_batch(terrainComp);
         for (std::uint32_t cz = minCz; cz <= maxCz; ++cz) {
             const float chunkMinZ = static_cast<float>(cz * step) * spacing;
             const std::uint32_t endZ = std::min((cz + 1u) * step, depth - 1u);
@@ -447,8 +481,16 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
 
                         const auto nextU8 = QuantizeSumTo255(fw, activeLayers);
                         if (std::memcmp(oldU8, nextU8.data(), 8u) != 0) {
+                            std::uint8_t oldRawW[8]{};
+                            std::uint8_t oldRawMask = 255u;
+                            (void)kite_terrain_get_layer_splat_raw(
+                                terrainComp, targetLayerId, chunkIdx, px, py, oldRawW, &oldRawMask);
                             kite_terrain_set_splat_pixel(terrainComp, chunkIdx, px, py, nextU8.data());
-                            ioDelta.RecordSplat(chunkIdx, px, py, oldU8, nextU8.data());
+                            std::uint8_t newRawW[8]{};
+                            std::uint8_t newRawMask = 255u;
+                            (void)kite_terrain_get_layer_splat_raw(
+                                terrainComp, targetLayerId, chunkIdx, px, py, newRawW, &newRawMask);
+                            ioDelta.RecordSplat(chunkIdx, px, py, oldRawW, newRawW, oldRawMask, newRawMask);
                             ioDelta.ExpandBounds(vx - spacing, elevation - 1.0f, vz - spacing,
                                                  vx + spacing, elevation + 1.0f, vz + spacing);
                             modified = true;
@@ -457,6 +499,7 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
                 }
             }
         }
+        (void)kite_terrain_end_edit_batch(terrainComp);
         if (modified) {
             kite_terrain_sync_preview_dirty(terrainComp);
         }
@@ -481,6 +524,7 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
         }
     }
 
+    kite_terrain_begin_edit_batch(terrainComp);
     for (int z = minVz; z <= maxVz; ++z) {
         const float vz = static_cast<float>(z) * spacing;
         for (int x = minVx; x <= maxVx; ++x) {
@@ -569,14 +613,27 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
             }
 
             if (std::abs(newH - oldH) > 1e-6f) {
+                float oldRawH = oldH;
+                std::uint8_t oldRawMask = 255u;
+                (void)kite_terrain_get_layer_height_raw(
+                    terrainComp, targetLayerId, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z),
+                    &oldRawH, &oldRawMask);
                 kite_terrain_set_height(terrainComp, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z), newH);
-                ioDelta.RecordHeight(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z), oldH, newH);
+                float newRawH = newH;
+                std::uint8_t newRawMask = 255u;
+                (void)kite_terrain_get_layer_height_raw(
+                    terrainComp, targetLayerId, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z),
+                    &newRawH, &newRawMask);
+                ioDelta.RecordHeight(
+                    static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z),
+                    oldRawH, newRawH, oldRawMask, newRawMask);
                 ioDelta.ExpandBounds(vx - spacing, elevation + std::min(oldH, newH), vz - spacing,
                                      vx + spacing, elevation + std::max(oldH, newH), vz + spacing);
                 modified = true;
             }
         }
     }
+    (void)kite_terrain_end_edit_batch(terrainComp);
 
     if (modified) {
         kite_terrain_sync_preview_dirty(terrainComp);

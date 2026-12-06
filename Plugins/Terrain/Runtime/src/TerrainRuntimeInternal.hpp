@@ -42,6 +42,7 @@ struct TerrainRuntimeState {
     std::vector<TrackedTerrain> TrackedInstances;
     std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainStreamPager>> StreamPagers;
     std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainWorldGrid>> WorldGrids;
+    std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainErosionUndoPair>> PendingErosionUndo;
     std::vector<Kite::SDK::Transform> ScratchTransforms;
     std::vector<Kite::SDK::DebugLineDesc> ScratchLines;
     std::vector<Kite::SDK::DebugLineDesc> ScratchChunkBoundLines;

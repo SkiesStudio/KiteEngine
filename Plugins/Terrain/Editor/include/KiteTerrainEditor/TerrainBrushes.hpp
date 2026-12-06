@@ -49,6 +49,8 @@ struct HeightDeltaEntry {
     std::uint32_t Z = 0u;
     float OldHeight = 0.0f;
     float NewHeight = 0.0f;
+    std::uint8_t OldMask = 255u;
+    std::uint8_t NewMask = 255u;
 };
 
 struct HoleDeltaEntry {
@@ -64,6 +66,8 @@ struct SplatDeltaEntry {
     std::uint32_t PY = 0u;
     std::array<std::uint8_t, 8> OldWeights{};
     std::array<std::uint8_t, 8> NewWeights{};
+    std::uint8_t OldMask = 255u;
+    std::uint8_t NewMask = 255u;
 };
 
 // Deduplicated sparse chunk-delta record (< 64 KB typical stroke footprint).
@@ -71,6 +75,8 @@ struct TerrainStrokeDelta {
     std::uint64_t SceneId = 0u;
     std::uint64_t EntityId = 0u;
     std::uint32_t ModificationMask = 0u;
+    std::uint32_t TargetLayerId = 0u;
+    bool HasTargetLayer = false;
     float BoundsMin[3]{
         std::numeric_limits<float>::max(),
         std::numeric_limits<float>::max(),
@@ -102,13 +108,20 @@ struct TerrainStrokeDelta {
     }
 
     void ExpandBounds(float minX, float minY, float minZ, float maxX, float maxY, float maxZ) noexcept;
-    void RecordHeight(std::uint32_t x, std::uint32_t z, float oldH, float newH);
+    void RecordHeight(std::uint32_t x,
+                      std::uint32_t z,
+                      float oldH,
+                      float newH,
+                      std::uint8_t oldMask = 255u,
+                      std::uint8_t newMask = 255u);
     void RecordHole(std::uint32_t qx, std::uint32_t qz, bool oldHole, bool newHole);
     void RecordSplat(std::uint32_t chunkIdx,
                      std::uint32_t px,
                      std::uint32_t py,
                      const std::uint8_t oldW[8],
-                     const std::uint8_t newW[8]);
+                     const std::uint8_t newW[8],
+                     std::uint8_t oldMask = 255u,
+                     std::uint8_t newMask = 255u);
     void FinalizeCompact() noexcept;
 
     bool ApplyBefore(void* terrainComp) const noexcept;

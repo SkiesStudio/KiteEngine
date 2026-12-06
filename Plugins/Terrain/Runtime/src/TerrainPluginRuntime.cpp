@@ -61,9 +61,13 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_height(void* value, std::uint32_t x, st
     if (data.LayerStack.ActiveLayerId == 0u) {
         data.LayerStack.BaseHeights[std::size_t(z) * data.Width + x] = height;
         if (!data.LayerStack.EditLayers.empty()) {
-            std::vector<std::uint32_t> affected;
-            CollectVertexAffectedChunks(data, x, z, affected);
-            data.LayerStack.RecompositeChunks(data, affected);
+            if (data.LayerStack.IsInEditBatch()) {
+                data.LayerStack.MarkBatchVertexDirty(data, x, z);
+            } else {
+                std::vector<std::uint32_t> affected;
+                CollectVertexAffectedChunks(data, x, z, affected);
+                data.LayerStack.RecompositeChunks(data, affected);
+            }
         } else {
             data.Heights[std::size_t(z) * data.Width + x] = height;
             MarkVertexChunksDirty(data, x, z, 0x1u);
@@ -94,9 +98,14 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_height(void* value, std::uint32_t x, st
         writeVal = (opacity > 1e-5f) ? ((height - baseBeforeActive) / opacity) : 0.0f;
     }
     if (!data.LayerStack.WriteHeightDelta(data, data.LayerStack.ActiveLayerId, x, z, writeVal, 255u)) return false;
-    std::vector<std::uint32_t> affected;
-    CollectVertexAffectedChunks(data, x, z, affected);
-    data.LayerStack.RecompositeChunks(data, affected);
+    if (data.LayerStack.IsInEditBatch()) {
+        data.Heights[std::size_t(z) * data.Width + x] = height;
+        data.LayerStack.MarkBatchVertexDirty(data, x, z);
+    } else {
+        std::vector<std::uint32_t> affected;
+        CollectVertexAffectedChunks(data, x, z, affected);
+        data.LayerStack.RecompositeChunks(data, affected);
+    }
     return true;
 }
 
@@ -276,7 +285,11 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_splat_pixel(void* value, std::uint32_t 
     if (px >= res || py >= res) return false;
     if (data.LayerStack.ActiveLayerId != 0u) {
         if (!data.LayerStack.WriteSplatDelta(data, data.LayerStack.ActiveLayerId, chunkIdx, px, py, weights8, 255u)) return false;
-        data.LayerStack.RecompositeChunks(data, {chunkIdx});
+        if (data.LayerStack.IsInEditBatch()) {
+            data.LayerStack.MarkBatchChunkDirty(chunkIdx);
+        } else {
+            data.LayerStack.RecompositeChunks(data, {chunkIdx});
+        }
         return true;
     }
     auto& c = data.Chunks[chunkIdx];
@@ -493,10 +506,144 @@ KITE_PLUGIN_EXPORT bool kite_terrain_layer_write_height(void* value, std::uint32
     if (!value) return false;
     auto& data = *static_cast<Data*>(value);
     if (!data.LayerStack.WriteHeightDelta(data, layerId, x, z, val, mask)) return false;
-    std::vector<std::uint32_t> affected;
-    CollectVertexAffectedChunks(data, x, z, affected);
-    data.LayerStack.RecompositeChunks(data, affected);
+    if (data.LayerStack.IsInEditBatch()) {
+        data.LayerStack.MarkBatchVertexDirty(data, x, z);
+    } else {
+        std::vector<std::uint32_t> affected;
+        CollectVertexAffectedChunks(data, x, z, affected);
+        data.LayerStack.RecompositeChunks(data, affected);
+    }
     return true;
+}
+
+KITE_PLUGIN_EXPORT void kite_terrain_begin_edit_batch(void* value) noexcept {
+    if (!value) return;
+    static_cast<Data*>(value)->LayerStack.BeginEditBatch();
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_end_edit_batch(void* value) noexcept {
+    if (!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    return data.LayerStack.EndEditBatch(data);
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_get_layer_height_raw(const void* value, std::uint32_t layerId, std::uint32_t x, std::uint32_t z,
+                                                            float* outVal, std::uint8_t* outMask) noexcept {
+    if (!value || !outVal || !outMask) return false;
+    const auto& data = *static_cast<const Data*>(value);
+    return data.LayerStack.ReadLayerHeightRaw(data, layerId, x, z, *outVal, *outMask);
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_height_raw(void* value, std::uint32_t layerId, std::uint32_t x, std::uint32_t z,
+                                                            float val, std::uint8_t mask) noexcept {
+    if (!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    if (!data.LayerStack.WriteHeightDelta(data, layerId, x, z, val, mask)) return false;
+    if (data.LayerStack.IsInEditBatch()) {
+        data.LayerStack.MarkBatchVertexDirty(data, x, z);
+    } else {
+        std::vector<std::uint32_t> affected;
+        CollectVertexAffectedChunks(data, x, z, affected);
+        data.LayerStack.RecompositeChunks(data, affected);
+    }
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_get_layer_splat_raw(const void* value, std::uint32_t layerId, std::uint32_t chunkIdx,
+                                                           std::uint32_t px, std::uint32_t py,
+                                                           std::uint8_t* outWeights8, std::uint8_t* outMask) noexcept {
+    if (!value || !outWeights8 || !outMask) return false;
+    const auto& data = *static_cast<const Data*>(value);
+    return data.LayerStack.ReadLayerSplatRaw(data, layerId, chunkIdx, px, py, outWeights8, *outMask);
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_splat_raw(void* value, std::uint32_t layerId, std::uint32_t chunkIdx,
+                                                           std::uint32_t px, std::uint32_t py,
+                                                           const std::uint8_t* weights8, std::uint8_t mask) noexcept {
+    if (!value || !weights8) return false;
+    auto& data = *static_cast<Data*>(value);
+    if (!data.LayerStack.WriteSplatDelta(data, layerId, chunkIdx, px, py, weights8, mask)) return false;
+    if (data.LayerStack.IsInEditBatch()) {
+        data.LayerStack.MarkBatchChunkDirty(chunkIdx);
+    } else {
+        data.LayerStack.RecompositeChunks(data, {chunkIdx});
+    }
+    return true;
+}
+
+KITE_PLUGIN_EXPORT void* kite_terrain_layer_stack_snapshot_capture(const void* value) noexcept {
+    if (!value) return nullptr;
+    auto& data = *const_cast<Data*>(static_cast<const Data*>(value));
+    data.EnsureRuntimeStorage(false);
+    data.LayerStack.EnsureBaseCaptured(data);
+    data.LayerStack.EnsureBaseSplatsCaptured(data);
+    auto* snap = new KiteTerrain::TerrainLayerStackSnapshot{};
+    snap->Stack = data.LayerStack;
+    snap->Stack.EditBatchDepth = 0u;
+    snap->Stack.BatchDirtyChunks.clear();
+    snap->ErosionFlowMask = data.ErosionFlowMask;
+    snap->ErosionDepositionMask = data.ErosionDepositionMask;
+    return snap;
+}
+
+static bool ApplyLayerStackSnapshotToTerrain(Data& data, const KiteTerrain::TerrainLayerStackSnapshot& snap) {
+    auto& st = RuntimeState();
+    data.EnsureRuntimeStorage(false);
+    data.LayerStack = snap.Stack;
+    data.LayerStack.EditBatchDepth = 0u;
+    data.LayerStack.BatchDirtyChunks.clear();
+    data.ErosionFlowMask = snap.ErosionFlowMask;
+    data.ErosionDepositionMask = snap.ErosionDepositionMask;
+    data.LayerStack.RecompositeAll(data);
+    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(st.Services, st.ProcGeoService, st.Owner, data, false, st.AssetIOService);
+    if (data.Running) KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, data, false);
+    const float defMin[3]{0.0f, data.Elevation + data.MinHeight, 0.0f};
+    const float defMax[3]{
+        float(data.Width > 0u ? data.Width - 1u : 0u) * data.Spacing,
+        data.Elevation + data.MaxHeight,
+        float(data.Depth > 0u ? data.Depth - 1u : 0u) * data.Spacing
+    };
+    NotifyTerrainModified(data, defMin, defMax, 0x7u);
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_layer_stack_snapshot_restore(void* value, const void* snapshotPtr) noexcept {
+    if (!value || !snapshotPtr) return false;
+    return ApplyLayerStackSnapshotToTerrain(
+        *static_cast<Data*>(value), *static_cast<const KiteTerrain::TerrainLayerStackSnapshot*>(snapshotPtr));
+}
+
+KITE_PLUGIN_EXPORT void kite_terrain_layer_stack_snapshot_destroy(void* snapshotPtr) noexcept {
+    delete static_cast<KiteTerrain::TerrainLayerStackSnapshot*>(snapshotPtr);
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_layer_stack_snapshot_bytes(const void* snapshotPtr) noexcept {
+    return snapshotPtr ? static_cast<const KiteTerrain::TerrainLayerStackSnapshot*>(snapshotPtr)->EstimatedBytes() : 0u;
+}
+
+KITE_PLUGIN_EXPORT void* kite_terrain_take_last_erosion_undo_pair(void* value) noexcept {
+    if (!value) return nullptr;
+    auto& st = RuntimeState();
+    auto* data = static_cast<Data*>(value);
+    const auto it = st.PendingErosionUndo.find(data);
+    if (it == st.PendingErosionUndo.end() || !it->second) return nullptr;
+    void* raw = it->second.release();
+    st.PendingErosionUndo.erase(it);
+    return raw;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_erosion_undo_apply(void* value, const void* pairPtr, bool redo) noexcept {
+    if (!value || !pairPtr) return false;
+    const auto* pair = static_cast<const KiteTerrain::TerrainErosionUndoPair*>(pairPtr);
+    return ApplyLayerStackSnapshotToTerrain(*static_cast<Data*>(value), redo ? pair->After : pair->Before);
+}
+
+KITE_PLUGIN_EXPORT void kite_terrain_erosion_undo_destroy(void* pairPtr) noexcept {
+    delete static_cast<KiteTerrain::TerrainErosionUndoPair*>(pairPtr);
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_erosion_undo_bytes(const void* pairPtr) noexcept {
+    return pairPtr ? static_cast<const KiteTerrain::TerrainErosionUndoPair*>(pairPtr)->EstimatedBytes() : 0u;
 }
 
 KITE_PLUGIN_EXPORT bool kite_terrain_layer_recomposite_all(void* value) noexcept {

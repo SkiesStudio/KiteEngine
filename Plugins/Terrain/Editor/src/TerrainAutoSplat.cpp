@@ -18,6 +18,11 @@ KITE_TERRAIN_IMPORT bool kite_terrain_set_splat_pixel(void*, std::uint32_t, std:
 KITE_TERRAIN_IMPORT bool kite_terrain_get_layer_rules(const void*, std::uint32_t, float*, float*, float*, float*) noexcept;
 KITE_TERRAIN_IMPORT bool kite_terrain_commit_bounds(void*, const float*, const float*, std::uint32_t) noexcept;
 KITE_TERRAIN_IMPORT std::uint32_t kite_terrain_get_erosion_masks(const void*, std::uint8_t*, std::uint8_t*, std::uint32_t) noexcept;
+KITE_TERRAIN_IMPORT std::uint32_t kite_terrain_layer_get_active(const void*) noexcept;
+KITE_TERRAIN_IMPORT void kite_terrain_begin_edit_batch(void*) noexcept;
+KITE_TERRAIN_IMPORT bool kite_terrain_end_edit_batch(void*) noexcept;
+KITE_TERRAIN_IMPORT bool kite_terrain_get_layer_splat_raw(const void*, std::uint32_t, std::uint32_t, std::uint32_t,
+                                                           std::uint32_t, std::uint8_t*, std::uint8_t*) noexcept;
 
 namespace KiteTerrainEditor {
 
@@ -131,6 +136,12 @@ bool TerrainAutoSplat::GenerateFromHeightAndSlope(void* terrainComp, TerrainStro
     const std::uint32_t cxCount = (width - 2u) / step + 1u;
     const std::uint32_t czCount = (depth - 2u) / step + 1u;
     bool modified = false;
+    if (!outDelta.HasTargetLayer) {
+        outDelta.TargetLayerId = kite_terrain_layer_get_active(terrainComp);
+        outDelta.HasTargetLayer = true;
+    }
+    const std::uint32_t targetLayerId = outDelta.TargetLayerId;
+    kite_terrain_begin_edit_batch(terrainComp);
 
     for (std::uint32_t cz = 0u; cz < czCount; ++cz) {
         const std::uint32_t startZ = cz * step;
@@ -188,8 +199,16 @@ bool TerrainAutoSplat::GenerateFromHeightAndSlope(void* terrainComp, TerrainStro
                     if (!kite_terrain_get_splat_pixel(terrainComp, chunkIdx, px, py, oldU8)) continue;
                     const auto nextU8 = QuantizeWeightsSum255(scores, activeLayers);
                     if (std::memcmp(oldU8, nextU8.data(), 8u) != 0) {
+                        std::uint8_t oldRawW[8]{};
+                        std::uint8_t oldRawMask = 255u;
+                        (void)kite_terrain_get_layer_splat_raw(
+                            terrainComp, targetLayerId, chunkIdx, px, py, oldRawW, &oldRawMask);
                         kite_terrain_set_splat_pixel(terrainComp, chunkIdx, px, py, nextU8.data());
-                        outDelta.RecordSplat(chunkIdx, px, py, oldU8, nextU8.data());
+                        std::uint8_t newRawW[8]{};
+                        std::uint8_t newRawMask = 255u;
+                        (void)kite_terrain_get_layer_splat_raw(
+                            terrainComp, targetLayerId, chunkIdx, px, py, newRawW, &newRawMask);
+                        outDelta.RecordSplat(chunkIdx, px, py, oldRawW, newRawW, oldRawMask, newRawMask);
                         outDelta.ExpandBounds(
                             gxF * spacing, localH - 1.0f, gzF * spacing,
                             gxF * spacing + spacing, localH + 1.0f, gzF * spacing + spacing);
@@ -199,6 +218,7 @@ bool TerrainAutoSplat::GenerateFromHeightAndSlope(void* terrainComp, TerrainStro
             }
         }
     }
+    (void)kite_terrain_end_edit_batch(terrainComp);
 
     if (modified) {
         outDelta.FinalizeCompact();

@@ -66,14 +66,22 @@ struct TerrainLayerStack {
     bool Initialized = false;
     std::uint32_t NextLayerId = 1u;
     std::uint32_t ActiveLayerId = 0u; // 0 = Base layer
+    std::uint32_t EditBatchDepth = 0u;
     std::vector<float> BaseHeights;
     std::vector<std::vector<std::uint8_t>> BaseSplat0;
     std::vector<std::vector<std::uint8_t>> BaseSplat1;
     std::vector<TerrainEditLayer> EditLayers;
+    std::vector<std::uint32_t> BatchDirtyChunks;
 
     void Clear() noexcept;
     void EnsureBaseCaptured(const NativeTerrain& terrain);
     void EnsureBaseSplatsCaptured(const NativeTerrain& terrain);
+
+    void BeginEditBatch() noexcept;
+    void MarkBatchChunkDirty(std::uint32_t chunkIdx);
+    void MarkBatchVertexDirty(const NativeTerrain& terrain, std::uint32_t vx, std::uint32_t vz);
+    bool IsInEditBatch() const noexcept { return EditBatchDepth > 0u; }
+    bool EndEditBatch(NativeTerrain& terrain);
 
     std::uint32_t CreateLayer(const char* name,
                               TerrainEditLayerKind kind,
@@ -86,6 +94,20 @@ struct TerrainLayerStack {
     TerrainEditLayer* FindLayerBySpline(std::uint64_t splineUUID) noexcept;
     const TerrainEditLayer* FindLayerBySpline(std::uint64_t splineUUID) const noexcept;
     bool MoveLayerOrder(std::uint32_t layerId, std::size_t newIndex);
+
+    bool ReadLayerHeightRaw(const NativeTerrain& terrain,
+                            std::uint32_t layerId,
+                            std::uint32_t vx,
+                            std::uint32_t vz,
+                            float& outValue,
+                            std::uint8_t& outMask) const noexcept;
+    bool ReadLayerSplatRaw(const NativeTerrain& terrain,
+                           std::uint32_t layerId,
+                           std::uint32_t chunkIdx,
+                           std::uint32_t px,
+                           std::uint32_t py,
+                           std::uint8_t outWeights8[8],
+                           std::uint8_t& outMask) const noexcept;
 
     bool WriteHeightDelta(NativeTerrain& terrain,
                           std::uint32_t layerId,
@@ -107,6 +129,21 @@ struct TerrainLayerStack {
 
     void RecompositeChunks(NativeTerrain& terrain, const std::vector<std::uint32_t>& chunkIndices) const;
     void RecompositeAll(NativeTerrain& terrain) const;
+};
+
+struct TerrainLayerStackSnapshot {
+    TerrainLayerStack Stack;
+    std::vector<std::uint8_t> ErosionFlowMask;
+    std::vector<std::uint8_t> ErosionDepositionMask;
+
+    std::uint32_t EstimatedBytes() const noexcept;
+};
+
+struct TerrainErosionUndoPair {
+    TerrainLayerStackSnapshot Before;
+    TerrainLayerStackSnapshot After;
+
+    std::uint32_t EstimatedBytes() const noexcept;
 };
 
 } // namespace KiteTerrain
