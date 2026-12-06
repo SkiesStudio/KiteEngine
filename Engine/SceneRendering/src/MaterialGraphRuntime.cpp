@@ -475,6 +475,81 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
     }
 }
 
+bool MaterialGraphRuntime::CompileProgramForAsync(const MaterialGraphDocument& document,
+                                                  const MaterialGraphTarget& target,
+                                                  CompiledMaterialGraphProgram& outProgram,
+                                                  MaterialGraphDiagnostic* outDiagnostic,
+                                                  const MaterialNodeRegistry& definitions,
+                                                  const MaterialHLSLRegistry& lowerings) {
+    try {
+        outProgram = {};
+        if (!MaterialGraphProgram::Prepare(
+                document, target.Format, outProgram, outDiagnostic,
+                definitions, lowerings, target.Compiler, target.Backend)) {
+            return false;
+        }
+        if (!MaterialGraphProgram::CompilePrepared(document, outProgram, outDiagnostic)) {
+            return false;
+        }
+        return MaterialGraphProgram::Finalize(outProgram, outDiagnostic);
+    } catch (const std::exception& failure) {
+        return Fail(outDiagnostic, "MG_ASYNC_COMPILE", failure.what());
+    }
+}
+
+bool MaterialGraphRuntime::CommitAsyncProgram(const MaterialGraphDocument& document,
+                                              CompiledMaterialGraphProgram&& compiledProgram) {
+    m_Diagnostic = {};
+    if (!m_Identity || document.Identity != m_Identity) {
+        return Fail(&m_Diagnostic, "MG_RELOAD_IDENTITY", "Document identity differs from this material runtime");
+    }
+    try {
+        auto candidate = std::make_shared<MaterialGraphReadyGeneration>();
+        candidate->Target = m_Target;
+        candidate->Program = std::move(compiledProgram);
+        auto& program = candidate->Program;
+        ++m_Stats.ShaderCompiles;
+        candidate->PipelineKey = BuildPipelineKey(program, m_Target);
+        candidate->ID = CustomProgramCache::AllocateGenerationID();
+        if (m_Target.Native) {
+            if (!FinalizeNativeGeneration(document, *candidate, m_Ready.get(), true, &m_Diagnostic, &m_Stats.LayoutBuilds)) {
+                return false;
+            }
+        }
+        if (m_ShaderCapacity && m_Shaders.find(program.ShaderKey) == m_Shaders.end()) {
+            while (m_Shaders.size() >= m_ShaderCapacity) {
+                m_Shaders.erase(m_ShaderOrder.front());
+                m_ShaderOrder.pop_front();
+            }
+            m_ShaderOrder.push_back(program.ShaderKey);
+            m_Shaders.emplace(program.ShaderKey, ShaderCode{
+                program.Vertex, program.SkinnedVertex, program.ParticleBillboardVertex,
+                program.ParticleRibbonVertex, program.ParticleMeshVertex,
+                program.Fragment, program.NormalFragment, program.ReflectionFragment, program.SSSFragment,
+                program.ReflectionSSSFragment, program.ReceiverPrepFragment,
+                program.ParticleFragment, program.ParticleReactiveFragment, program.ParticleNormalFragment,
+                program.BindlessFragment, program.BindlessReceiverPrepFragment,
+                program.VisMaterialEvalCS, program.VisWPORasterVS, program.VisWPOMeshMS, program.VisStage1ExtractWPOCS,
+                program.VisCutoutGraphPS, program.VisCutoutMeshGraphPS, program.VSMWPORasterVS, program.VSMWPOMeshMS,
+                program.HasVisWPO, program.HasVisCutout,
+                program.Reflection, program.SkinnedReflection, program.ReceiverPrepReflection, program.SkinnedReceiverPrepReflection,
+                program.ParticleBillboardReflection, program.ParticleRibbonReflection, program.ParticleMeshReflection,
+                program.BindlessReflection, program.BindlessReceiverPrepReflection, program.VisMaterialEvalReflection});
+        }
+        if (m_Ready && m_Ready->PipelineKey == candidate->PipelineKey && m_Ready->DeviceEpoch == candidate->DeviceEpoch &&
+            m_Ready->Resources.Key == candidate->Resources.Key &&
+            (!candidate->Native || !m_Ready->Native || m_Ready->Native->BindlessInitGeneration == candidate->Native->BindlessInitGeneration) &&
+            m_Ready->Program.Graph.SemanticKey == program.Graph.SemanticKey &&
+            SameSchema(m_Ready->Program.ParameterSchema, program.ParameterSchema)) {
+            return true;
+        }
+        m_Ready = std::move(candidate);
+        return true;
+    } catch (const std::exception& failure) {
+        return Fail(&m_Diagnostic, "MG_COMMIT_ASYNC", failure.what());
+    }
+}
+
 ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphReadyGeneration& generation,
     const ResolvedSurface& baseSurface,
     const MaterialGraphInstance& instance, const EngineMaterialValues& view,

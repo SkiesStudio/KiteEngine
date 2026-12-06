@@ -537,6 +537,9 @@ namespace Kite {
             m_CaptureCoordinator->GetCaptureLastCompletion() = {};
         } else {
             ConsumeReadyGPUTimestamps();
+            if (m_Device) {
+                (void)m_CustomProgramCache.PollAsyncMaterialGraphCompiles(*m_Device);
+            }
             m_LastRenderSucceeded = false;
             m_LastCompletion = {};
             ViewContext* nextContext = nullptr;

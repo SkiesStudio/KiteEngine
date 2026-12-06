@@ -568,6 +568,10 @@ namespace Kite {
         // Custom Material Program Cache
         CustomProgramCache& GetCustomProgramCache() { return m_CustomProgramCache; }
         const CustomProgramCache& GetCustomProgramCache() const { return m_CustomProgramCache; }
+        KITE_API void SetAsyncMaterialGraphCompilation(bool enabled);
+        KITE_API bool IsAsyncMaterialGraphCompilationEnabled() const;
+        KITE_API AsyncMaterialCompileStats GetAsyncMaterialCompileStats() const;
+        KITE_API void WaitForPendingMaterialGraphCompiles();
         const RenderPassScheduler& GetPassScheduler() const { return m_PassScheduler; }
         const LightingFrame& GetLightingFrame() const { return m_LastLightingFrame; }
         const ReflectionFrame& GetReflectionFrame() const { return m_LastReflectionFrame; }

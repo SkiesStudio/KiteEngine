@@ -8,7 +8,9 @@
 #include <Kite/ResolvedSurface.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
 #include <Kite/Path.hpp>
+#include <atomic>
 #include <sstream>
 #include <algorithm>
 #include <regex>
@@ -72,6 +74,22 @@ namespace Kite {
         std::shared_ptr<const MaterialGraphReadyGeneration> ReadyGeneration;
         std::string Diagnostic;
         std::vector<std::filesystem::path> Dependencies;
+    };
+
+    struct PendingAsyncMaterialCompile {
+        CustomProgramKey Key{};
+        std::string CandidateFingerprint;
+        std::string FpCacheKey;
+        MaterialGraphDocument Document{};
+        MaterialGraphTarget Target{};
+        std::filesystem::path ResolvedNativePath;
+        bool HasPublished = false;
+        uint64_t Epoch = 0ull;
+        std::shared_ptr<CompiledMaterialGraphProgram> CompiledProgram;
+        std::shared_ptr<MaterialGraphDiagnostic> AsyncDiagnostic;
+        std::shared_ptr<std::atomic<bool>> Success;
+        bool InlineCompleted = false;
+        JobHandle Handle;
     };
 
 } // namespace Kite

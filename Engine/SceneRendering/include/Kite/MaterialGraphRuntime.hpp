@@ -67,6 +67,14 @@ namespace Kite {
                     const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
         KITE_API bool Reload(const MaterialGraphDocument& document, const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                     const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
+        KITE_API static bool CompileProgramForAsync(const MaterialGraphDocument& document,
+                                                    const MaterialGraphTarget& target,
+                                                    CompiledMaterialGraphProgram& outProgram,
+                                                    MaterialGraphDiagnostic* outDiagnostic = nullptr,
+                                                    const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+                                                    const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
+        KITE_API bool CommitAsyncProgram(const MaterialGraphDocument& document,
+                                         CompiledMaterialGraphProgram&& compiledProgram);
         const std::shared_ptr<const MaterialGraphReadyGeneration>& Ready() const { return m_Ready; }
         const MaterialGraphDiagnostic& Diagnostic() const { return m_Diagnostic; }
         const MaterialGraphRuntimeStats& Stats() const { return m_Stats; }

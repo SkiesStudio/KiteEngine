@@ -941,4 +941,22 @@ namespace Kite {
         outTotalDwords = audit.TotalRootSignatureDwords;
         return audit.Valid;
     }
+
+    void RHISceneRenderer::SetAsyncMaterialGraphCompilation(bool enabled) {
+        m_CustomProgramCache.SetAsyncMaterialGraphCompilation(enabled);
+    }
+
+    bool RHISceneRenderer::IsAsyncMaterialGraphCompilationEnabled() const {
+        return m_CustomProgramCache.IsAsyncMaterialGraphCompilationEnabled();
+    }
+
+    AsyncMaterialCompileStats RHISceneRenderer::GetAsyncMaterialCompileStats() const {
+        return m_CustomProgramCache.GetAsyncMaterialCompileStats();
+    }
+
+    void RHISceneRenderer::WaitForPendingMaterialGraphCompiles() {
+        if (m_Device) {
+            m_CustomProgramCache.WaitForPendingMaterialGraphCompiles(*m_Device);
+        }
+    }
 }

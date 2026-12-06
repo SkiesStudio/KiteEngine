@@ -21,6 +21,16 @@ namespace Kite {
 
     struct MaterialGraphReadyGeneration;
     struct MaterialGraphCacheEntry;
+    struct PendingAsyncMaterialCompile;
+    class MaterialGraphRuntime;
+
+    struct AsyncMaterialCompileStats {
+        uint64_t QueuedCount = 0;
+        uint64_t CompletedCount = 0;
+        uint64_t FailedCount = 0;
+        uint64_t PlaceholderReturns = 0;
+        uint64_t InFlightCount = 0;
+    };
 
     struct CustomProgramKey {
         std::string ShaderPath;
@@ -232,8 +242,8 @@ namespace Kite {
 
     class CustomProgramCache {
     public:
-        CustomProgramCache();
-        ~CustomProgramCache() = default;
+        KITE_API CustomProgramCache();
+        KITE_API ~CustomProgramCache();
 
         // Set injected candidate builder (for CPU testing or RHI compilation hook)
         void SetCandidateBuilder(CandidateBuilderFunc builder) { m_CandidateBuilder = std::move(builder); }
@@ -263,9 +273,16 @@ namespace Kite {
         KITE_API void ClearPublishedMaterialGraph(const std::string& rawAssetPath);
         std::string ComputeMaterialGraphFingerprint(const std::string& rawAssetPath, RHI::RHIType backend) const;
 
+        KITE_API void SetAsyncMaterialGraphCompilation(bool enabled) { m_AsyncMaterialGraphCompilation = enabled; }
+        bool IsAsyncMaterialGraphCompilationEnabled() const { return m_AsyncMaterialGraphCompilation; }
+        KITE_API size_t PollAsyncMaterialGraphCompiles(const RHI::RHIDevice& device);
+        KITE_API void WaitForPendingMaterialGraphCompiles(const RHI::RHIDevice& device);
+        KITE_API AsyncMaterialCompileStats GetAsyncMaterialCompileStats() const;
+        KITE_API void ResetAsyncMaterialCompileStats();
+
         const ProgramEntry* FindEntry(const CustomProgramKey& key) const;
 
-        void Clear();
+        KITE_API void Clear();
         size_t GetEntryCount() const { return m_Entries.size(); }
         size_t GetMaterialGraphEntryCount() const { return m_MaterialGraphEntries.size(); }
         uint64_t GetMaterialGraphCompileCount() const { return m_MaterialGraphCompileCount; }
@@ -290,6 +307,7 @@ namespace Kite {
         };
 
         CandidateBuildResult DefaultBuildCandidate(const CustomProgramKey& key, const std::string& fingerprint);
+        std::shared_ptr<const MaterialGraphReadyGeneration> GetOrCreateNeutralPlaceholderGeneration(const RHI::RHIDevice& device);
 
     private:
         struct PublishedMaterialGraphOverride {
@@ -300,6 +318,13 @@ namespace Kite {
         std::unordered_map<CustomProgramKey, std::shared_ptr<MaterialGraphCacheEntry>, CustomProgramKeyHash> m_MaterialGraphEntries;
         std::unordered_map<std::string, PublishedMaterialGraphOverride> m_PublishedGraphOverrides;
         uint64_t m_NextPublishedGraphRevision = 1;
+        bool m_AsyncMaterialGraphCompilation = false;
+        AsyncMaterialCompileStats m_AsyncStats{};
+        std::vector<std::shared_ptr<PendingAsyncMaterialCompile>> m_PendingAsyncCompiles;
+        std::unique_ptr<MaterialGraphRuntime> m_PlaceholderRuntime;
+        std::shared_ptr<const MaterialGraphReadyGeneration> m_NeutralPlaceholder;
+        uint64_t m_PlaceholderDeviceEpoch = 0ull;
+        uint64_t m_PlaceholderBindlessGen = 0ull;
         mutable std::unordered_map<CustomProgramKey, CachedFingerprintRecord, CustomProgramKeyHash> m_FingerprintCache;
         mutable size_t m_FingerprintScanCount = 0;
         uint64_t m_MaterialGraphCompileCount = 0;

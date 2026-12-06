@@ -25,13 +25,148 @@ namespace Kite {
         }
     }
 
+    CustomProgramCache::~CustomProgramCache() {
+        Clear();
+    }
+
     void CustomProgramCache::Clear() {
+        for (auto& job : m_PendingAsyncCompiles) {
+            if (job && job->Handle.IsValid()) {
+                job->Handle.Wait();
+            }
+        }
+        m_PendingAsyncCompiles.clear();
+        m_PlaceholderRuntime.reset();
+        m_NeutralPlaceholder.reset();
+        m_PlaceholderDeviceEpoch = 0ull;
+        m_PlaceholderBindlessGen = 0ull;
+        m_AsyncStats = {};
         m_Entries.clear();
         m_MaterialGraphEntries.clear();
         m_PublishedGraphOverrides.clear();
         m_FingerprintCache.clear();
         m_FingerprintScanCount = 0;
         m_MaterialGraphCompileCount = 0;
+    }
+
+    AsyncMaterialCompileStats CustomProgramCache::GetAsyncMaterialCompileStats() const {
+        AsyncMaterialCompileStats out = m_AsyncStats;
+        out.InFlightCount = m_PendingAsyncCompiles.size();
+        return out;
+    }
+
+    void CustomProgramCache::ResetAsyncMaterialCompileStats() {
+        m_AsyncStats = {};
+    }
+
+    std::shared_ptr<const MaterialGraphReadyGeneration> CustomProgramCache::GetOrCreateNeutralPlaceholderGeneration(
+        const RHI::RHIDevice& device) {
+        const uint64_t epoch = device.GetEpoch();
+        const uint64_t bindlessGen = RHI::RHIBindlessRegistry::Get().IsInitialized()
+            ? RHI::RHIBindlessRegistry::Get().GetInitGeneration()
+            : 0ull;
+        if (m_NeutralPlaceholder && m_PlaceholderDeviceEpoch == epoch && m_PlaceholderBindlessGen == bindlessGen) {
+            return m_NeutralPlaceholder;
+        }
+        const auto* builtinDoc = BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kStandardPBR);
+        if (!builtinDoc) {
+            return nullptr;
+        }
+        MaterialGraphTarget target;
+        target.Backend = device.GetBackend();
+        target.Native = (target.Backend == RHI::RHIType::Direct3D12 || target.Backend == RHI::RHIType::Vulkan);
+        target.Format = (target.Backend == RHI::RHIType::Vulkan)
+            ? RHI::RHIShaderFormat::SPIRV
+            : RHI::RHIShaderFormat::DXIL;
+        if (!m_PlaceholderRuntime || m_PlaceholderDeviceEpoch != epoch) {
+            m_PlaceholderRuntime = std::make_unique<MaterialGraphRuntime>(builtinDoc->Identity, target);
+        }
+        MaterialGraphDocument neutralDoc = *builtinDoc;
+        neutralDoc.Name = "__M36_AsyncNeutralPlaceholder";
+        if (m_PlaceholderRuntime->Reload(neutralDoc)) {
+            m_NeutralPlaceholder = m_PlaceholderRuntime->Ready();
+            m_PlaceholderDeviceEpoch = epoch;
+            m_PlaceholderBindlessGen = bindlessGen;
+            return m_NeutralPlaceholder;
+        }
+        return nullptr;
+    }
+
+    size_t CustomProgramCache::PollAsyncMaterialGraphCompiles(const RHI::RHIDevice& device) {
+        size_t finishedNow = 0u;
+        const uint64_t epoch = device.GetEpoch();
+        for (auto it = m_PendingAsyncCompiles.begin(); it != m_PendingAsyncCompiles.end();) {
+            const auto& job = *it;
+            if (!job) {
+                it = m_PendingAsyncCompiles.erase(it);
+                continue;
+            }
+            if (!job->InlineCompleted && !job->Handle.IsComplete()) {
+                ++it;
+                continue;
+            }
+            if (job->Handle.IsValid()) {
+                job->Handle.Wait();
+            }
+
+            auto entryIt = m_MaterialGraphEntries.find(job->Key);
+            if (entryIt != m_MaterialGraphEntries.end() && entryIt->second && epoch == job->Epoch) {
+                auto& entry = *entryIt->second;
+                const bool compileOk = job->Success && job->Success->load(std::memory_order_acquire) && job->CompiledProgram;
+                if (compileOk) {
+                    if (!entry.Runtime || entry.LastIdentity != job->Document.Identity) {
+                        entry.Runtime = std::make_unique<MaterialGraphRuntime>(job->Document.Identity, job->Target);
+                        entry.LastIdentity = job->Document.Identity;
+                    }
+                    if (entry.Runtime->CommitAsyncProgram(job->Document, std::move(*job->CompiledProgram))) {
+                        ++m_MaterialGraphCompileCount;
+                        entry.ReadyGeneration = entry.Runtime->Ready();
+                        entry.Diagnostic.clear();
+                        entry.Dependencies.clear();
+                        if (entry.ReadyGeneration) {
+                            for (const auto& tex : entry.ReadyGeneration->Program.Graph.Textures) {
+                                if (!tex.Path.empty()) {
+                                    entry.Dependencies.push_back(FileSystem::ResolveAssetPath(PathFromUtf8(tex.Path)).lexically_normal());
+                                }
+                            }
+                        }
+                        if (job->HasPublished) {
+                            entry.LastAttemptFingerprint = job->CandidateFingerprint;
+                            if (!entry.Dependencies.empty()) {
+                                entry.LastAttemptFingerprint += ":" + ComputeFingerprint(entry.Dependencies.front(), entry.Dependencies);
+                            }
+                        } else {
+                            entry.LastAttemptFingerprint = ComputeFingerprint(job->ResolvedNativePath, entry.Dependencies);
+                        }
+                        if (!job->Key.PermutationKey.empty() && !entry.LastAttemptFingerprint.empty()) {
+                            entry.LastAttemptFingerprint += "|perm:" + job->Key.PermutationKey;
+                        }
+                        ++m_AsyncStats.CompletedCount;
+                    } else {
+                        const auto& err = entry.Runtime->Diagnostic();
+                        entry.Diagnostic = err.Code.empty() ? "Async material graph commit failed." : (err.Code + ": " + err.Message);
+                        ++m_AsyncStats.FailedCount;
+                    }
+                } else {
+                    const auto err = job->AsyncDiagnostic ? *job->AsyncDiagnostic : MaterialGraphDiagnostic{};
+                    entry.Diagnostic = err.Code.empty() ? "Async material graph compile failed." : (err.Code + ": " + err.Message);
+                    ++m_AsyncStats.FailedCount;
+                }
+            }
+
+            ++finishedNow;
+            it = m_PendingAsyncCompiles.erase(it);
+        }
+        return finishedNow;
+    }
+
+    void CustomProgramCache::WaitForPendingMaterialGraphCompiles(const RHI::RHIDevice& device) {
+        for (auto& job : m_PendingAsyncCompiles) {
+            if (job && job->Handle.IsValid()) {
+                job->Handle.Wait();
+            }
+        }
+        (void)PollAsyncMaterialGraphCompiles(device);
     }
 
     void CustomProgramCache::SetPublishedMaterialGraph(const std::string& rawAssetPath, const MaterialGraphDocument& document) {
@@ -177,6 +312,54 @@ namespace Kite {
                 target.Format = (target.Backend == RHI::RHIType::Vulkan)
                     ? RHI::RHIShaderFormat::SPIRV
                     : RHI::RHIShaderFormat::DXIL;
+                if (m_AsyncMaterialGraphCompilation) {
+                    bool alreadyQueued = false;
+                    for (const auto& existingJob : m_PendingAsyncCompiles) {
+                        if (existingJob && existingJob->Key == key && existingJob->CandidateFingerprint == fp) {
+                            alreadyQueued = true;
+                            break;
+                        }
+                    }
+                    if (!alreadyQueued) {
+                        auto job = std::make_shared<PendingAsyncMaterialCompile>();
+                        job->Key = key;
+                        job->CandidateFingerprint = fp;
+                        job->FpCacheKey = fpCacheKey;
+                        job->Document = doc;
+                        job->Target = target;
+                        job->ResolvedNativePath = resolvedNative;
+                        job->HasPublished = hasPublished;
+                        job->Epoch = epoch;
+                        job->CompiledProgram = std::make_shared<CompiledMaterialGraphProgram>();
+                        job->AsyncDiagnostic = std::make_shared<MaterialGraphDiagnostic>();
+                        job->Success = std::make_shared<std::atomic<bool>>(false);
+
+                        auto docCopy = job->Document;
+                        auto targetCopy = job->Target;
+                        auto progPtr = job->CompiledProgram;
+                        auto diagPtr = job->AsyncDiagnostic;
+                        auto okPtr = job->Success;
+                        if (JobSystem::IsInitialized()) {
+                            job->Handle = JobSystem::Dispatch([docCopy, targetCopy, progPtr, diagPtr, okPtr]() {
+                                const bool ok = MaterialGraphRuntime::CompileProgramForAsync(
+                                    docCopy, targetCopy, *progPtr, diagPtr.get());
+                                okPtr->store(ok, std::memory_order_release);
+                            });
+                        } else {
+                            const bool ok = MaterialGraphRuntime::CompileProgramForAsync(
+                                docCopy, targetCopy, *progPtr, diagPtr.get());
+                            okPtr->store(ok, std::memory_order_release);
+                            job->InlineCompleted = true;
+                        }
+                        m_PendingAsyncCompiles.push_back(std::move(job));
+                        ++m_AsyncStats.QueuedCount;
+                    }
+                    if (entry.ReadyGeneration && entry.ReadyGeneration->DeviceEpoch == epoch) {
+                        return SelectedMaterialGraph{ entry.ReadyGeneration, entry.Diagnostic };
+                    }
+                    ++m_AsyncStats.PlaceholderReturns;
+                    return SelectedMaterialGraph{ GetOrCreateNeutralPlaceholderGeneration(device), entry.Diagnostic };
+                }
                 if (!entry.Runtime || entry.LastIdentity != doc.Identity) {
                     entry.Runtime = std::make_unique<MaterialGraphRuntime>(doc.Identity, target);
                     entry.LastIdentity = doc.Identity;
@@ -210,12 +393,21 @@ namespace Kite {
                     m_MaterialGraphCompileCount += (entry.Runtime->Stats().ShaderCompiles - prevCompiles);
                     const auto& err = entry.Runtime->Diagnostic();
                     entry.Diagnostic = err.Code.empty() ? "Material graph compilation failed." : (err.Code + ": " + err.Message);
+                    if (m_AsyncMaterialGraphCompilation) {
+                        ++m_AsyncStats.FailedCount;
+                    }
                 }
+            } else if (m_AsyncMaterialGraphCompilation) {
+                ++m_AsyncStats.FailedCount;
             }
         }
 
         const auto ready = (entry.ReadyGeneration && entry.ReadyGeneration->DeviceEpoch == epoch)
             ? entry.ReadyGeneration : nullptr;
+        if (m_AsyncMaterialGraphCompilation && !ready) {
+            ++m_AsyncStats.PlaceholderReturns;
+            return SelectedMaterialGraph{ GetOrCreateNeutralPlaceholderGeneration(device), entry.Diagnostic };
+        }
         return SelectedMaterialGraph{ ready, entry.Diagnostic };
     }
 
