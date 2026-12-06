@@ -4,6 +4,8 @@ namespace Kite {
     using namespace Kite::Detail;
 
 
+    VisibilityBufferPass::VisibilityBufferPass() = default;
+
     VisibilityBufferPass::~VisibilityBufferPass() {
         Shutdown();
     }

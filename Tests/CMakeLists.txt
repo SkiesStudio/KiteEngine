@@ -2881,3 +2881,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteCinemaColorAndPostProcessTests PROPERTIES LABELS "m37;postprocess;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM37BVisDeferredBinningTests
+    src/Test_M37BVisDeferredBinning.cpp
+)
+target_link_libraries(KiteM37BVisDeferredBinningTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM37BVisDeferredBinningTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM37BVisDeferredBinningTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM37BVisDeferredBinningTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM37BVisDeferredBinningTests
+    COMMAND KiteM37BVisDeferredBinningTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM37BVisDeferredBinningTests PROPERTIES LABELS "m37b;visbuffer;lighting;gpu;validation" TIMEOUT 300)

@@ -273,10 +273,16 @@ namespace Kite {
             ok = ok && graph.DeclareBuffer(passName, m_FallbackFoliageMetaBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         }
 
+        auto white = RHI::RHIMaterial::GetDefaultWhiteTexture();
+        auto black = RHI::RHIMaterial::GetDefaultBlackTexture();
+        auto defaultPref = RHI::RHIMaterial::GetDefaultPrefilterCubemap();
         auto transparentBlack = RHI::RHIMaterial::GetDefaultTransparentBlackTexture();
         const nri::Descriptor* readDescs[] = {
             inputs.SceneCBV ? inputs.SceneCBV : m_FallbackSceneCB.GetCBV(),
             inputs.WindCBV ? inputs.WindCBV : slot.WindCB.GetCBV(),
+            white->GetSRV(),
+            black->GetSRV(),
+            defaultPref->GetSRV(),
             (inputs.PrevCorrespondence && inputs.PrevCorrespondence->IsValid()) ? inputs.PrevCorrespondence->GetSRV() : m_FallbackUIntSRV.GetSRV(),
             (inputs.DecalCorrespondenceHash && inputs.DecalCorrespondenceHash->IsValid()) ? inputs.DecalCorrespondenceHash->GetSRV() : m_FallbackUIntSRV.GetSRV(),
             inputs.DecalDBufferBaseColorSRV ? inputs.DecalDBufferBaseColorSRV : transparentBlack->GetSRV(),

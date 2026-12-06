@@ -154,7 +154,7 @@ namespace Kite {
      */
     class VisibilityBufferPass {
     public:
-        VisibilityBufferPass() = default;
+        KITE_API VisibilityBufferPass();
         KITE_API ~VisibilityBufferPass();
 
         VisibilityBufferPass(const VisibilityBufferPass&) = delete;

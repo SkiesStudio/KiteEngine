@@ -17,7 +17,7 @@ namespace Kite {
         auto white = RHI::RHIMaterial::GetDefaultWhiteTexture();
         auto black = RHI::RHIMaterial::GetDefaultBlackTexture();
         auto transparentBlack = RHI::RHIMaterial::GetDefaultTransparentBlackTexture();
-        auto pref = inputs.PrefilterSRV ? inputs.PrefilterSRV : RHI::RHIMaterial::GetDefaultPrefilterCubemap()->GetSRV();
+        auto pref = RHI::RHIMaterial::GetDefaultPrefilterCubemap()->GetSRV();
         const auto& recBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
 
         const std::array<nri::Descriptor*, 8> space2UAVs = {
