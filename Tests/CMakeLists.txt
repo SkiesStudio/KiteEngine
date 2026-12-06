@@ -1325,6 +1325,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPluginRuntime.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainRuntimeCore.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainRuntimeQueries.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainRuntimeAuthoringApi.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainerStream.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainErosion.cpp
@@ -1335,6 +1336,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainQuery.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPhysics.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainSplineCarver.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainJunctionCarver.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp

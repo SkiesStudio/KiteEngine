@@ -286,7 +286,12 @@ bool FoliageScatterEngine::EvaluateWorldPoint(const ScatterEnvironmentContext& e
                 const float dx = worldX - sp.Position[0];
                 const float dz = worldZ - sp.Position[2];
                 const float distXZ = std::sqrt(dx * dx + dz * dz);
-                const float halfCorridor = std::max(0.25f, sp.Width * 0.5f) + env.SplineExclusionMargin;
+                float halfCorridor = std::max(0.25f, sp.Width * 0.5f) + env.SplineExclusionMargin;
+                for (const auto& cor : env.ExclusionCorridors) {
+                    if (cor.SourceEntityId == splineId && cor.HalfWidthMeters > 0.0f) {
+                        halfCorridor = std::max(halfCorridor, cor.HalfWidthMeters);
+                    }
+                }
                 if (distXZ <= halfCorridor) {
                     outSample.ExcludedBySpline = true;
                     return true;
@@ -295,12 +300,53 @@ bool FoliageScatterEngine::EvaluateWorldPoint(const ScatterEnvironmentContext& e
         }
     }
 
-    // Junction footprint exclusion check
+    // Junction footprint exclusion check (preserves Roundabout inner islands)
     for (const auto& fp : env.JunctionFootprints) {
         const float dx = worldX - fp.Center[0];
         const float dz = worldZ - fp.Center[2];
         const float distXZ = std::sqrt(dx * dx + dz * dz);
-        if (distXZ <= fp.Radius + env.JunctionExclusionMargin) {
+        if (fp.InnerIslandRadius > 0.25f && distXZ < fp.InnerIslandRadius) {
+            continue;
+        }
+        float margin = env.JunctionExclusionMargin;
+        for (const auto& cor : env.ExclusionCorridors) {
+            if (cor.HalfWidthMeters > 0.0f &&
+                worldX >= cor.BoundsMin[0] && worldX <= cor.BoundsMax[0] &&
+                worldZ >= cor.BoundsMin[2] && worldZ <= cor.BoundsMax[2]) {
+                margin = std::max(margin, std::max(0.0f, cor.HalfWidthMeters - fp.Radius));
+            }
+        }
+        if (distXZ <= fp.Radius + margin) {
+            outSample.ExcludedBySpline = true;
+            return true;
+        }
+    }
+
+    // Standalone carved-terrain exclusion corridors not already backed by a spline/junction
+    for (const auto& cor : env.ExclusionCorridors) {
+        if (cor.HalfWidthMeters <= 0.0f) continue;
+        bool handled = false;
+        if (env.SplineCurve && !env.SceneSplineIds.empty()) {
+            for (const std::uint64_t sid : env.SceneSplineIds) {
+                if (sid == cor.SourceEntityId) {
+                    handled = true;
+                    break;
+                }
+            }
+        }
+        if (!handled) {
+            for (const auto& fp : env.JunctionFootprints) {
+                const float cx = 0.5f * (cor.BoundsMin[0] + cor.BoundsMax[0]);
+                const float cz = 0.5f * (cor.BoundsMin[2] + cor.BoundsMax[2]);
+                if (std::hypot(fp.Center[0] - cx, fp.Center[2] - cz) <= fp.Radius + 2.0f) {
+                    handled = true;
+                    break;
+                }
+            }
+        }
+        if (!handled &&
+            worldX >= cor.BoundsMin[0] && worldX <= cor.BoundsMax[0] &&
+            worldZ >= cor.BoundsMin[2] && worldZ <= cor.BoundsMax[2]) {
             outSample.ExcludedBySpline = true;
             return true;
         }

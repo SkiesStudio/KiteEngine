@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -54,6 +55,17 @@ struct TerrainEditLayer {
     float CarveEmbankmentWidth = 4.0f;
     std::int32_t CarveRoadLayerIndex = -1;
     float CarveHeightOffset = 0.0f;
+    std::uint8_t CarveMode = 0u; // 0=Both, 1=RaiseOnly, 2=LowerOnly, 3=BridgeClearance, 4=RiverChannel
+    std::int32_t CarveBankLayerIndex = -1;
+    float CarveRiverDepth = 2.5f;
+    float CarveRiverBankSlope = 3.0f;
+    float CarveBridgeClearance = 6.0f;
+    bool CarvePunchTunnelPortals = false;
+    float CarveFoliageMargin = 1.0f;
+    bool HasLastSplineTransform = false;
+    std::array<float, 10> LastSplineTransform{};
+    bool HasLastTerrainTransform = false;
+    std::array<float, 10> LastTerrainTransform{};
     std::unordered_map<std::uint32_t, TerrainChunkHeightTile> HeightTiles;
     std::unordered_map<std::uint32_t, TerrainChunkSplatTile> SplatTiles;
 

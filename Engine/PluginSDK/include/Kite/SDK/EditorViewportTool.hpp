@@ -54,6 +54,8 @@ struct ViewportMouseStatePOD {
 };
 inline constexpr std::uint8_t kViewportKeyFlagDeletePressed = 1u << 0;
 inline constexpr std::uint8_t kViewportKeyFlagEscapePressed = 1u << 1;
+inline constexpr std::uint8_t kViewportKeyFlagBracketLeftPressed = 1u << 2;
+inline constexpr std::uint8_t kViewportKeyFlagBracketRightPressed = 1u << 3;
 static_assert(std::is_standard_layout_v<ViewportMouseStatePOD> &&
               std::is_trivially_copyable_v<ViewportMouseStatePOD>);
 

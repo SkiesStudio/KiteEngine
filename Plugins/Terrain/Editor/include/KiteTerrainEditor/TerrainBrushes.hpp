@@ -17,7 +17,9 @@ enum class TerrainBrushMode : std::int32_t {
     PaintLayer = 4,
     PaintHoles = 5,
     Noise = 6,
-    CustomAlphaStamp = 7
+    CustomAlphaStamp = 7,
+    Terrace = 8,
+    Erosion = 9
 };
 
 struct TerrainBrushSettings {
@@ -30,8 +32,14 @@ struct TerrainBrushSettings {
     std::uint8_t EraseHoles = 0u;
     float NoiseFrequency = 0.08f;
     float StampRotationDeg = 0.0f;
+    float TerraceStepHeight = 4.0f;
+    float TerraceSharpness = 0.7f;
+    float ErosionTalusAngleDeg = 35.0f;
+    float StrokeSpacingFraction = 0.25f;
     bool HasRampStart = false;
     std::array<float, 3> RampStartLocal{0.0f, 0.0f, 0.0f};
+    bool HasRampEnd = false;
+    std::array<float, 3> RampEndLocal{0.0f, 0.0f, 0.0f};
 };
 
 struct AlphaStampBuffer {
@@ -145,6 +153,18 @@ struct TerrainBrushEngine {
                          float dt,
                          bool invert,
                          TerrainStrokeDelta& ioDelta);
+
+    // Distance-spaced continuous stroke segment interpolation along (from -> to).
+    static bool ApplyStrokeSegment(void* terrainComp,
+                                   const TerrainBrushSettings& settings,
+                                   const AlphaStampBuffer* optionalStamp,
+                                   float fromLocalX,
+                                   float fromLocalZ,
+                                   float toLocalX,
+                                   float toLocalZ,
+                                   float dt,
+                                   bool invert,
+                                   TerrainStrokeDelta& ioDelta);
 
     // Mouse-up commit: updates Jolt HeightField/MeshShape & invalidates NavMesh bounds.
     static bool EndStrokeCommit(void* terrainComp, TerrainStrokeDelta& delta);

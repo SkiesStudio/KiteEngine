@@ -572,6 +572,10 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
             case TerrainBrushMode::Ramp: {
                 float targetH = settings.FlattenHeight;
                 if (settings.HasRampStart) {
+                    const float endH = (settings.HasRampEnd &&
+                                        std::abs(settings.RampEndLocal[1] - settings.RampStartLocal[1]) > 0.05f)
+                        ? settings.RampEndLocal[1]
+                        : settings.FlattenHeight;
                     const float dxR = localX - settings.RampStartLocal[0];
                     const float dzR = localZ - settings.RampStartLocal[2];
                     const float lenSq = dxR * dxR + dzR * dzR;
@@ -579,7 +583,7 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
                         const float t = std::clamp(
                             ((vx - settings.RampStartLocal[0]) * dxR + (vz - settings.RampStartLocal[2]) * dzR) / lenSq,
                             0.0f, 1.0f);
-                        targetH = settings.RampStartLocal[1] + (settings.FlattenHeight - settings.RampStartLocal[1]) * t;
+                        targetH = settings.RampStartLocal[1] + (endH - settings.RampStartLocal[1]) * t;
                     }
                 }
                 const float alpha = std::clamp(settings.Strength * clampedDt * wFall * 0.7f, 0.0f, 1.0f);
@@ -587,13 +591,19 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
                 break;
             }
             case TerrainBrushMode::Noise: {
+                auto sampleOldBox = [&](int sx, int sz) noexcept -> float {
+                    if (sx >= minVx && sx <= maxVx && sz >= minVz && sz <= maxVz) {
+                        return oldBox[static_cast<std::size_t>(sz - minVz) * boxW + (sx - minVx)];
+                    }
+                    float nh = oldH;
+                    kite_terrain_get_height(terrainComp, static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz), &nh);
+                    return nh;
+                };
                 const float n = FbmNoise2D(vx * settings.NoiseFrequency, vz * settings.NoiseFrequency);
-                // Thermal slope damping factor prevents jagged spikes on cliff edges.
-                float hL = oldH, hR = oldH, hD = oldH, hU = oldH;
-                kite_terrain_get_height(terrainComp, static_cast<std::uint32_t>(std::max(0, x - 1)), static_cast<std::uint32_t>(z), &hL);
-                kite_terrain_get_height(terrainComp, static_cast<std::uint32_t>(std::min<int>(width - 1, x + 1)), static_cast<std::uint32_t>(z), &hR);
-                kite_terrain_get_height(terrainComp, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(std::max(0, z - 1)), &hD);
-                kite_terrain_get_height(terrainComp, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(std::min<int>(depth - 1, z + 1)), &hU);
+                const float hL = sampleOldBox(std::max(0, x - 1), z);
+                const float hR = sampleOldBox(std::min<int>(width - 1, x + 1), z);
+                const float hD = sampleOldBox(x, std::max(0, z - 1));
+                const float hU = sampleOldBox(x, std::min<int>(depth - 1, z + 1));
                 const float avgNeighbor = 0.25f * (hL + hR + hD + hU);
                 const float eroded = oldH + (avgNeighbor - oldH) * 0.15f * wFall;
                 newH = eroded + dirSign * n * settings.Strength * clampedDt * wFall;
@@ -606,6 +616,53 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
                     ? optionalStamp->SampleRotated(u, v, settings.StampRotationDeg)
                     : wFall;
                 newH = oldH + dirSign * stampVal * settings.Strength * clampedDt * wFall;
+                break;
+            }
+            case TerrainBrushMode::Terrace: {
+                const float stepH = std::max(0.25f, settings.TerraceStepHeight);
+                const float phaseShift = invert ? (0.5f * stepH) : 0.0f;
+                const float shifted = oldH - phaseShift;
+                const float band = std::floor(shifted / stepH);
+                const float frac = (shifted / stepH) - band;
+                const float expPow = 1.0f + std::clamp(settings.TerraceSharpness, 0.05f, 0.99f) * 10.0f;
+                const float remapped = (frac < 0.5f)
+                    ? (0.5f * std::pow(std::clamp(2.0f * frac, 0.0f, 1.0f), expPow))
+                    : (1.0f - 0.5f * std::pow(std::clamp(2.0f * (1.0f - frac), 0.0f, 1.0f), expPow));
+                const float targetTerrace = phaseShift + (band + remapped) * stepH;
+                const float alpha = std::clamp(settings.Strength * clampedDt * wFall * 0.75f, 0.0f, 1.0f);
+                newH = oldH + (targetTerrace - oldH) * alpha;
+                break;
+            }
+            case TerrainBrushMode::Erosion: {
+                auto sampleOldBox = [&](int sx, int sz) noexcept -> float {
+                    if (sx >= minVx && sx <= maxVx && sz >= minVz && sz <= maxVz) {
+                        return oldBox[static_cast<std::size_t>(sz - minVz) * boxW + (sx - minVx)];
+                    }
+                    float nh = oldH;
+                    kite_terrain_get_height(terrainComp, static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz), &nh);
+                    return nh;
+                };
+                const float hL = sampleOldBox(std::max(0, x - 1), z);
+                const float hR = sampleOldBox(std::min<int>(width - 1, x + 1), z);
+                const float hD = sampleOldBox(x, std::max(0, z - 1));
+                const float hU = sampleOldBox(x, std::min<int>(depth - 1, z + 1));
+                const float talusAngleRad = std::clamp(settings.ErosionTalusAngleDeg, 5.0f, 80.0f) * (3.14159265359f / 180.0f);
+                const float talus = spacing * std::tan(talusAngleRad);
+                const float neighbors[4]{hL, hR, hD, hU};
+                float deltaSum = 0.0f;
+                float maxDownDrop = 0.0f;
+                for (float nh : neighbors) {
+                    const float diff = oldH - nh;
+                    if (diff > talus) {
+                        deltaSum -= 0.25f * (diff - talus);
+                        maxDownDrop = std::max(maxDownDrop, diff - talus);
+                    } else if (-diff > talus) {
+                        deltaSum += 0.25f * ((-diff) - talus);
+                    }
+                }
+                const float hydraulic = -0.15f * maxDownDrop;
+                const float alpha = std::clamp(settings.Strength * clampedDt * wFall * 0.5f, 0.0f, 1.0f);
+                newH = oldH + dirSign * (deltaSum + hydraulic) * alpha;
                 break;
             }
             default:
@@ -639,6 +696,34 @@ bool TerrainBrushEngine::ApplyDab(void* terrainComp,
         kite_terrain_sync_preview_dirty(terrainComp);
     }
     return modified;
+}
+
+bool TerrainBrushEngine::ApplyStrokeSegment(void* terrainComp,
+                                              const TerrainBrushSettings& settings,
+                                              const AlphaStampBuffer* optionalStamp,
+                                              float fromLocalX,
+                                              float fromLocalZ,
+                                              float toLocalX,
+                                              float toLocalZ,
+                                              float dt,
+                                              bool invert,
+                                              TerrainStrokeDelta& ioDelta) {
+    const float dx = toLocalX - fromLocalX;
+    const float dz = toLocalZ - fromLocalZ;
+    const float dist = std::hypot(dx, dz);
+    const float spacing = std::max(0.25f, settings.Radius * std::clamp(settings.StrokeSpacingFraction, 0.05f, 1.0f));
+    const std::uint32_t steps = std::clamp<std::uint32_t>(
+        static_cast<std::uint32_t>(std::ceil(dist / spacing)), 1u, 32u);
+    const float subDt = std::max(0.005f, dt / static_cast<float>(steps));
+    bool anyModified = false;
+    for (std::uint32_t i = 1u; i <= steps; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(steps);
+        if (ApplyDab(terrainComp, settings, optionalStamp,
+                     fromLocalX + dx * t, fromLocalZ + dz * t, subDt, invert, ioDelta)) {
+            anyModified = true;
+        }
+    }
+    return anyModified;
 }
 
 bool TerrainBrushEngine::EndStrokeCommit(void* terrainComp, TerrainStrokeDelta& delta) {

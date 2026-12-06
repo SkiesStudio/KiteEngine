@@ -3,6 +3,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/TerrainPluginRuntime.cpp
         Runtime/src/TerrainRuntimeCore.cpp
         Runtime/src/TerrainRuntimeQueries.cpp
+        Runtime/src/TerrainRuntimeAuthoringApi.cpp
         Runtime/src/TerrainContainer.cpp
         Runtime/src/TerrainContainerStream.cpp
         Runtime/src/TerrainErosion.cpp
@@ -13,6 +14,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/TerrainQuery.cpp
         Runtime/src/TerrainPhysics.cpp
         Runtime/src/TerrainSplineCarver.cpp
+        Runtime/src/TerrainJunctionCarver.cpp
         Runtime/src/TerrainStreamPager.cpp
         Runtime/src/TerrainWorldGrid.cpp
         Runtime/src/TerrainHLOD.cpp

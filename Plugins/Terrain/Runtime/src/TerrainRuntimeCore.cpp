@@ -26,21 +26,45 @@ const Kite::SDK::Contracts::TerrainFlowmapInterfaceV1 g_TerrainFlowmapInterface{
     &PluginBusSampleFlowmap
 };
 
-void AppendDebugCircleXZ(std::vector<Kite::SDK::DebugLineDesc>& dst,
-                         float cx, float y, float cz, float radius,
-                         float r, float g, float b) {
-    constexpr int kSegs = 32;
-    constexpr float kTwoPi = 6.28318530718f;
-    for (int i = 0; i < kSegs; ++i) {
-        const float a0 = (static_cast<float>(i) / static_cast<float>(kSegs)) * kTwoPi;
-        const float a1 = (static_cast<float>(i + 1) / static_cast<float>(kSegs)) * kTwoPi;
-        Kite::SDK::DebugLineDesc d{};
-        d.From[0] = cx + std::cos(a0) * radius; d.From[1] = y; d.From[2] = cz + std::sin(a0) * radius;
-        d.To[0]   = cx + std::cos(a1) * radius; d.To[1]   = y; d.To[2]   = cz + std::sin(a1) * radius;
-        d.Color[0] = r; d.Color[1] = g; d.Color[2] = b; d.Color[3] = 1.0f;
-        d.DepthTest = 1u;
-        dst.push_back(d);
+void EncodeTransform10(const Kite::SDK::Transform& xf, std::array<float, 10>& out) noexcept {
+    out[0] = xf.Position[0]; out[1] = xf.Position[1]; out[2] = xf.Position[2];
+    out[3] = xf.Rotation[0]; out[4] = xf.Rotation[1]; out[5] = xf.Rotation[2]; out[6] = xf.Rotation[3];
+    out[7] = xf.Scale[0];    out[8] = xf.Scale[1];    out[9] = xf.Scale[2];
+}
+
+bool TransformsDiffer10(const std::array<float, 10>& a, const std::array<float, 10>& b) noexcept {
+    for (std::size_t i = 0u; i < 10u; ++i) {
+        if (std::abs(a[i] - b[i]) > 1e-4f) return true;
     }
+    return false;
+}
+
+bool IsSplineOrJunctionAlive(const TerrainRuntimeState& st, std::uint64_t sceneId, std::uint64_t entityId) {
+    if (!st.BusService || !st.BusService->QueryPluginInterface || st.Owner == 0u || sceneId == 0u || entityId == 0u) {
+        return true;
+    }
+    if (const auto* splineApi = static_cast<const Kite::SDK::Contracts::SplineCurveInterfaceV1*>(
+            st.BusService->QueryPluginInterface(
+                st.BusService->User, st.Owner, Kite::SDK::Contracts::kSplineCurveInterfaceV1,
+                sizeof(Kite::SDK::Contracts::SplineCurveInterfaceV1)))) {
+        float len = 0.0f;
+        if (splineApi->GetTotalLength && splineApi->GetTotalLength(splineApi->User, sceneId, entityId, &len) && len > 1e-4f) {
+            return true;
+        }
+    }
+    if (const auto* junctionApi = static_cast<const Kite::SDK::Contracts::SplineJunctionInterfaceV1*>(
+            st.BusService->QueryPluginInterface(
+                st.BusService->User, st.Owner, Kite::SDK::Contracts::kSplineJunctionInterfaceV1,
+                sizeof(Kite::SDK::Contracts::SplineJunctionInterfaceV1)))) {
+        Kite::SDK::Contracts::SplineJunctionFootprintV1 fp{};
+        fp.StructSize = sizeof(fp);
+        fp.Version = Kite::SDK::Version;
+        if (junctionApi->GetJunctionFootprint &&
+            junctionApi->GetJunctionFootprint(junctionApi->User, sceneId, entityId, &fp) && fp.Valid != 0u) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -353,6 +377,123 @@ void TerrainComponentUpdate(void*, void* value, Kite::SDK::EntityRef entity, Kit
     }
 }
 
+void ApplySplineRefreshAcrossScene(std::uint64_t sceneId, std::uint64_t splineId) {
+    auto& st = RuntimeState();
+    if (sceneId == 0u || splineId == 0u) return;
+    std::vector<Data*> matchingTerrains;
+    {
+        std::lock_guard<std::mutex> lock(st.InstancesMutex);
+        for (const auto& entry : st.TrackedInstances) {
+            if (entry.Entity.Scene == sceneId && entry.Instance && entry.Instance->Valid()) {
+                matchingTerrains.push_back(entry.Instance);
+            }
+        }
+    }
+    for (Data* terrain : matchingTerrains) {
+        float localMin[3]{0.0f, 0.0f, 0.0f}, localMax[3]{0.0f, 0.0f, 0.0f};
+        std::uint32_t modMask = 0u;
+        if (KiteTerrain::TerrainSplineCarver::RefreshLinkedSplineLayer(
+                st.Services, st.BusService, st.Owner, *terrain, splineId, localMin, localMax, modMask)) {
+            KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
+                st.Services, st.ProcGeoService, st.Owner, *terrain, false, st.AssetIOService);
+            if (terrain->Running) {
+                KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, *terrain, false);
+            }
+            NotifyTerrainModified(*terrain, localMin, localMax, modMask);
+        }
+    }
+}
+
+std::uint32_t FlushPendingSplineRefreshes(std::uint64_t sceneId, bool forceImmediate) {
+    auto& st = RuntimeState();
+    if (st.SplineRefreshTracks.empty()) return 0u;
+    const auto now = std::chrono::steady_clock::now();
+    const auto debounceDur = std::chrono::duration<float>(std::max(0.0f, st.SplineRefreshDebounceSec));
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> toFlush;
+    for (auto& [key, track] : st.SplineRefreshTracks) {
+        (void)key;
+        if (!track.Pending) continue;
+        if (sceneId != 0u && track.SceneId != sceneId) continue;
+        if (forceImmediate || !track.HasRefreshedOnce || (now - track.LastRefresh) >= debounceDur) {
+            track.Pending = false;
+            track.HasRefreshedOnce = true;
+            track.LastRefresh = now;
+            toFlush.emplace_back(track.SceneId, track.SplineId);
+        }
+    }
+    for (const auto& [sId, spId] : toFlush) {
+        ApplySplineRefreshAcrossScene(sId, spId);
+        ++st.SplineRefreshExecutedCount;
+    }
+    return static_cast<std::uint32_t>(toFlush.size());
+}
+
+std::uint32_t SyncLinkedSplineTransforms(Data& terrain) {
+    auto& st = RuntimeState();
+    if (!st.Services || !st.Services->GetTransform || terrain.SceneId == 0u || terrain.EntityId == 0u) {
+        return 0u;
+    }
+    bool anySplineCarveLayer = false;
+    for (const auto& l : terrain.LayerStack.EditLayers) {
+        if (l.Kind == KiteTerrain::TerrainEditLayerKind::SplineCarve && l.LinkedSplineUUID != 0u && !l.IsLocked()) {
+            anySplineCarveLayer = true;
+            break;
+        }
+    }
+    if (!anySplineCarveLayer) return 0u;
+
+    Kite::SDK::Transform tXf{{0, 0, 0}, {1, 0, 0, 0}, {1, 1, 1}};
+    if (!st.Services->GetTransform(st.Services->User, st.Owner, {terrain.SceneId, terrain.EntityId}, &tXf)) {
+        return 0u;
+    }
+    std::array<float, 10> tCur{};
+    EncodeTransform10(tXf, tCur);
+
+    std::vector<std::uint64_t> dirtySplines;
+    for (auto& l : terrain.LayerStack.EditLayers) {
+        if (l.Kind != KiteTerrain::TerrainEditLayerKind::SplineCarve || l.LinkedSplineUUID == 0u || l.IsLocked()) {
+            continue;
+        }
+        bool changed = false;
+        if (!l.HasLastTerrainTransform) {
+            l.HasLastTerrainTransform = true;
+            l.LastTerrainTransform = tCur;
+        } else if (TransformsDiffer10(tCur, l.LastTerrainTransform)) {
+            changed = true;
+            l.LastTerrainTransform = tCur;
+        }
+        Kite::SDK::Transform sXf{{0, 0, 0}, {1, 0, 0, 0}, {1, 1, 1}};
+        if (st.Services->GetTransform(st.Services->User, st.Owner, {terrain.SceneId, l.LinkedSplineUUID}, &sXf)) {
+            std::array<float, 10> sCur{};
+            EncodeTransform10(sXf, sCur);
+            if (!l.HasLastSplineTransform) {
+                l.HasLastSplineTransform = true;
+                l.LastSplineTransform = sCur;
+            } else if (TransformsDiffer10(sCur, l.LastSplineTransform)) {
+                changed = true;
+                l.LastSplineTransform = sCur;
+            }
+        }
+        if (changed) {
+            dirtySplines.push_back(l.LinkedSplineUUID);
+        }
+    }
+    for (std::uint64_t spId : dirtySplines) {
+        float localMin[3]{0.0f, 0.0f, 0.0f}, localMax[3]{0.0f, 0.0f, 0.0f};
+        std::uint32_t modMask = 0u;
+        if (KiteTerrain::TerrainSplineCarver::RefreshLinkedSplineLayer(
+                st.Services, st.BusService, st.Owner, terrain, spId, localMin, localMax, modMask)) {
+            KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
+                st.Services, st.ProcGeoService, st.Owner, terrain, false, st.AssetIOService);
+            if (terrain.Running) {
+                KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, terrain, false);
+            }
+            NotifyTerrainModified(terrain, localMin, localMax, modMask);
+        }
+    }
+    return static_cast<std::uint32_t>(dirtySplines.size());
+}
+
 void TerrainComponentUpdateBatch(void*, void* const* instances, const Kite::SDK::EntityRef* entities,
                                  std::uint32_t count, Kite::SDK::Phase phase, float) {
     auto& st = RuntimeState();
@@ -363,6 +504,7 @@ void TerrainComponentUpdateBatch(void*, void* const* instances, const Kite::SDK:
     st.ScratchChunkBoundLines.clear();
     st.ScratchLodColorLines.clear();
     st.ScratchSlopeLines.clear();
+    st.ScratchPartitionCellLines.clear();
     st.ScratchStreamingRingLines.clear();
     std::uint64_t currentScene = 0u;
 
@@ -378,6 +520,7 @@ void TerrainComponentUpdateBatch(void*, void* const* instances, const Kite::SDK:
         submit("TerrainChunkBounds", st.ScratchChunkBoundLines);
         submit("TerrainLODColors", st.ScratchLodColorLines);
         submit("TerrainSlopeHeatmap", st.ScratchSlopeLines);
+        submit("WorldPartitionCells", st.ScratchPartitionCellLines);
         submit("StreamingRings", st.ScratchStreamingRingLines);
     };
     auto pushColored = [&](std::vector<Kite::SDK::DebugLineDesc>& dst, const Kite::SDK::Transform& t,
@@ -395,30 +538,35 @@ void TerrainComponentUpdateBatch(void*, void* const* instances, const Kite::SDK:
         if (!data || !data->Running || !data->Valid()) continue;
         const std::uint64_t sceneId = entities[idx].Scene;
         if (sceneId == 0u) continue;
-        if (sceneId != currentScene) { flushScene(); currentScene = sceneId; }
+        if (sceneId != currentScene) {
+            flushScene();
+            currentScene = sceneId;
+            (void)FlushPendingSplineRefreshes(currentScene, false);
+        }
+        (void)SyncLinkedSplineTransforms(*data);
         const Kite::SDK::Transform& t = st.ScratchTransforms[idx];
+        float obs3[3]{
+            t.Position[0] + 0.5f * static_cast<float>(data->Width - 1u) * data->Spacing * t.Scale[0],
+            data->Elevation,
+            t.Position[2] + 0.5f * static_cast<float>(data->Depth - 1u) * data->Spacing * t.Scale[2]
+        };
+        if (st.SimScaleService && st.SimScaleService->GetPrimaryObserverPosition &&
+            st.SimScaleService->StructSize >= sizeof(Kite::SDK::SimulationScaleService)) {
+            float queried[3]{};
+            std::uint8_t hasObs = 0u;
+            if (st.SimScaleService->GetPrimaryObserverPosition(
+                    st.SimScaleService->User, st.Owner, sceneId, queried, &hasObs) == Kite::SDK::SimulationScaleStatus::Ok &&
+                hasObs != 0u) {
+                obs3[0] = queried[0]; obs3[1] = queried[1]; obs3[2] = queried[2];
+            }
+        }
         if (data->EnableStreaming) {
             auto* pager = GetOrCreateStreamPager(*data);
-            float obs3[3]{
-                t.Position[0] + 0.5f * static_cast<float>(data->Width - 1u) * data->Spacing * t.Scale[0],
-                data->Elevation,
-                t.Position[2] + 0.5f * static_cast<float>(data->Depth - 1u) * data->Spacing * t.Scale[2]
-            };
-            if (st.SimScaleService && st.SimScaleService->GetPrimaryObserverPosition &&
-                st.SimScaleService->StructSize >= sizeof(Kite::SDK::SimulationScaleService)) {
-                float queried[3]{};
-                std::uint8_t hasObs = 0u;
-                if (st.SimScaleService->GetPrimaryObserverPosition(
-                        st.SimScaleService->User, st.Owner, sceneId, queried, &hasObs) == Kite::SDK::SimulationScaleStatus::Ok &&
-                    hasObs != 0u) {
-                    obs3[0] = queried[0]; obs3[1] = queried[1]; obs3[2] = queried[2];
-                }
-            }
             pager->Tick(st.Services, st.ProcGeoService, st.SimScaleService, st.AssetIOService, st.Owner, *data, t, obs3,
                         MakeStreamingMountCallback(*data), MakeStreamingEvictCallback(*data));
-            const float ringY = t.Position[1] + data->Elevation + 2.0f;
-            AppendDebugCircleXZ(st.ScratchStreamingRingLines, obs3[0], ringY, obs3[2], pager->GetConfig().StreamInRadius, 0.2f, 0.95f, 0.3f);
-            AppendDebugCircleXZ(st.ScratchStreamingRingLines, obs3[0], ringY, obs3[2], pager->EffectiveStreamOutRadius(), 1.0f, 0.55f, 0.1f);
+            BuildTerrainDebugOverlayLines(
+                *data, t, obs3, 0x18u, st.ScratchChunkBoundLines, st.ScratchLodColorLines,
+                st.ScratchSlopeLines, st.ScratchPartitionCellLines, st.ScratchStreamingRingLines);
             continue;
         }
         KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
@@ -437,41 +585,11 @@ void TerrainComponentUpdateBatch(void*, void* const* instances, const Kite::SDK:
                 float a[3], b[3]; point(x, z, a);
                 if (x + stride < data->Width) { point(x + stride, z, b); pushColored(st.ScratchLines, t, a, b, 0.3f, 1.f, 0.2f); }
                 if (z + stride < data->Depth) { point(x, z + stride, b); pushColored(st.ScratchLines, t, a, b, 0.3f, 1.f, 0.2f); }
-                if (x + 1u < data->Width && z + 1u < data->Depth) {
-                    const float hx = (data->Heights[z * data->Width + (x + 1u)] - data->Heights[z * data->Width + x]) / std::max(1e-4f, data->Spacing);
-                    const float hz = (data->Heights[(z + 1u) * data->Width + x] - data->Heights[z * data->Width + x]) / std::max(1e-4f, data->Spacing);
-                    const float slopeNorm = std::min(1.0f, std::hypot(hx, hz));
-                    const float top[3]{a[0], a[1] + 1.5f, a[2]};
-                    pushColored(st.ScratchSlopeLines, t, a, top, slopeNorm, 1.0f - slopeNorm * 0.8f, 0.1f);
-                }
             }
         }
-
-        const std::uint32_t cxCount = data->ChunksX();
-        const std::uint32_t czCount = data->ChunksZ();
-        const std::uint32_t cStep = (data->ChunkSize > 1u) ? (data->ChunkSize - 1u) : 1u;
-        for (std::uint32_t cz = 0u; cz < czCount; ++cz) {
-            for (std::uint32_t cx = 0u; cx < cxCount; ++cx) {
-                const float minX = static_cast<float>(cx * cStep) * data->Spacing;
-                const float minZ = static_cast<float>(cz * cStep) * data->Spacing;
-                const float maxX = static_cast<float>(std::min((cx + 1u) * cStep, data->Width - 1u)) * data->Spacing;
-                const float maxZ = static_cast<float>(std::min((cz + 1u) * cStep, data->Depth - 1u)) * data->Spacing;
-                const float yLo = data->Elevation + data->MinHeight;
-                const float yHi = data->Elevation + data->MaxHeight;
-                const float c0[3]{minX, yLo, minZ}, c1[3]{maxX, yLo, minZ}, c2[3]{maxX, yLo, maxZ}, c3[3]{minX, yLo, maxZ};
-                const float u0[3]{minX, yHi, minZ}, u1[3]{maxX, yHi, minZ}, u2[3]{maxX, yHi, maxZ};
-                pushColored(st.ScratchChunkBoundLines, t, c0, c1, 0.9f, 0.7f, 0.1f);
-                pushColored(st.ScratchChunkBoundLines, t, c1, c2, 0.9f, 0.7f, 0.1f);
-                pushColored(st.ScratchChunkBoundLines, t, c2, c3, 0.9f, 0.7f, 0.1f);
-                pushColored(st.ScratchChunkBoundLines, t, c3, c0, 0.9f, 0.7f, 0.1f);
-                pushColored(st.ScratchChunkBoundLines, t, c0, u0, 0.9f, 0.7f, 0.1f);
-                pushColored(st.ScratchChunkBoundLines, t, c2, u2, 0.9f, 0.7f, 0.1f);
-                const float rCol = ((cx + cz) % 2u == 0u) ? 0.2f : 0.9f;
-                const float bCol = ((cx + cz) % 2u == 0u) ? 0.9f : 0.3f;
-                pushColored(st.ScratchLodColorLines, t, u0, u1, rCol, 0.85f, bCol);
-                pushColored(st.ScratchLodColorLines, t, u1, u2, rCol, 0.85f, bCol);
-            }
-        }
+        BuildTerrainDebugOverlayLines(
+            *data, t, obs3, 0x0Fu, st.ScratchChunkBoundLines, st.ScratchLodColorLines,
+            st.ScratchSlopeLines, st.ScratchPartitionCellLines, st.ScratchStreamingRingLines);
     }
     flushScene();
 }
@@ -483,28 +601,43 @@ void OnSplineModifiedEvent(void*, std::uint64_t sceneId, const char*, const void
     std::memcpy(&ev, payload, sizeof(ev));
     if (ev.EntityId == 0u || ev.SceneId != sceneId) return;
 
-    std::vector<Data*> matchingTerrains;
+    bool anyLinked = false;
     {
         std::lock_guard<std::mutex> lock(st.InstancesMutex);
         for (const auto& entry : st.TrackedInstances) {
-            if (entry.Entity.Scene == sceneId && entry.Instance && entry.Instance->Valid()) {
-                matchingTerrains.push_back(entry.Instance);
+            if (entry.Entity.Scene == sceneId && entry.Instance && entry.Instance->Valid() &&
+                entry.Instance->LayerStack.FindLayerBySpline(ev.EntityId) != nullptr) {
+                anyLinked = true;
+                break;
             }
         }
     }
-    for (Data* terrain : matchingTerrains) {
-        float localMin[3]{0.0f, 0.0f, 0.0f}, localMax[3]{0.0f, 0.0f, 0.0f};
-        std::uint32_t modMask = 0u;
-        if (KiteTerrain::TerrainSplineCarver::RefreshLinkedSplineLayer(
-                st.Services, st.BusService, st.Owner, *terrain, ev.EntityId, localMin, localMax, modMask)) {
-            KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
-                st.Services, st.ProcGeoService, st.Owner, *terrain, false, st.AssetIOService);
-            if (terrain->Running) {
-                KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, *terrain, false);
-            }
-            NotifyTerrainModified(*terrain, localMin, localMax, modMask);
+    if (!anyLinked) return;
+
+    const std::uint64_t trackKey = ev.EntityId ^ (sceneId * 0x9e3779b97f4a7c15ull);
+    auto& track = st.SplineRefreshTracks[trackKey];
+    track.SceneId = sceneId;
+    track.SplineId = ev.EntityId;
+
+    const auto now = std::chrono::steady_clock::now();
+    const auto debounceDur = std::chrono::duration<float>(std::max(0.0f, st.SplineRefreshDebounceSec));
+    const bool deleted = !IsSplineOrJunctionAlive(st, sceneId, ev.EntityId);
+    if (deleted || !track.HasRefreshedOnce || st.SplineRefreshDebounceSec <= 0.0f ||
+        (now - track.LastRefresh) >= debounceDur) {
+        ApplySplineRefreshAcrossScene(sceneId, ev.EntityId);
+        if (deleted) {
+            st.SplineRefreshTracks.erase(trackKey);
+        } else {
+            track.HasRefreshedOnce = true;
+            track.LastRefresh = now;
+            track.Pending = false;
         }
+        ++st.SplineRefreshExecutedCount;
+        return;
     }
+
+    track.Pending = true;
+    ++st.SplineRefreshCoalescedCount;
 }
 
 void OnErosionCompletedMainThread(std::uint64_t sceneId, std::uint64_t entityId, const KiteTerrain::TerrainErosionOutput& output) {
@@ -661,6 +794,9 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     st.StreamPagers.clear();
     st.WorldGrids.clear();
     st.PendingErosionUndo.clear();
+    st.SplineRefreshTracks.clear();
+    st.SplineRefreshExecutedCount = 0u;
+    st.SplineRefreshCoalescedCount = 0u;
     {
         std::lock_guard<std::mutex> lock(st.InstancesMutex);
         for (auto& entry : st.TrackedInstances) {
@@ -676,6 +812,7 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     st.ScratchChunkBoundLines.clear();
     st.ScratchLodColorLines.clear();
     st.ScratchSlopeLines.clear();
+    st.ScratchPartitionCellLines.clear();
     st.ScratchStreamingRingLines.clear();
     st.SimScaleService = nullptr;
     st.BusService = nullptr;

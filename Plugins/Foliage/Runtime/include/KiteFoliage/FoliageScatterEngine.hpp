@@ -22,6 +22,7 @@ struct ScatterEnvironmentContext {
 
     std::vector<std::uint64_t> SceneSplineIds;
     std::vector<Kite::SDK::Contracts::SplineJunctionFootprintV1> JunctionFootprints;
+    std::vector<Kite::SDK::Contracts::FoliageExclusionCorridorV1> ExclusionCorridors;
 
     float SplineExclusionMargin = 1.0f;
     float JunctionExclusionMargin = 1.0f;

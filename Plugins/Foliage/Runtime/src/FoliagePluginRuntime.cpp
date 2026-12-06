@@ -16,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -33,6 +34,10 @@ const Kite::SDK::SimulationScaleService* simScaleService = nullptr;
 std::uint64_t g_Owner = 0ull;
 std::uint64_t g_TerrainModSubId = 0ull;
 std::uint64_t g_SplineModSubId = 0ull;
+std::uint64_t g_ExclusionCorridorSubId = 0ull;
+
+std::mutex g_CorridorsMutex;
+std::unordered_map<std::uint64_t, std::unordered_map<std::uint64_t, Kite::SDK::Contracts::FoliageExclusionCorridorV1>> g_SceneExclusionCorridors;
 
 std::mutex g_VolumesMutex;
 std::vector<Data*> g_TrackedVolumes;
@@ -269,6 +274,43 @@ void OnSplineModifiedEvent(void*,
     MarkOverlappingCellsDirty(evt.SceneId != 0ull ? evt.SceneId : sceneId, expandedMin, expandedMax);
 }
 
+void OnFoliageExclusionCorridorEvent(void*,
+                                      std::uint64_t sceneId,
+                                      const char*,
+                                      const void* payloadBytes,
+                                      std::uint32_t byteSize) {
+    if (!payloadBytes || byteSize < sizeof(Kite::SDK::Contracts::FoliageExclusionCorridorV1)) return;
+    Kite::SDK::Contracts::FoliageExclusionCorridorV1 evt{};
+    std::memcpy(&evt, payloadBytes, sizeof(evt));
+    const std::uint64_t sid = (evt.SceneId != 0ull) ? evt.SceneId : sceneId;
+    if (sid == 0ull || evt.SourceEntityId == 0ull) return;
+    {
+        std::lock_guard<std::mutex> lock(g_CorridorsMutex);
+        if (evt.HalfWidthMeters > 0.0f) {
+            g_SceneExclusionCorridors[sid][evt.SourceEntityId] = evt;
+        } else {
+            if (const auto it = g_SceneExclusionCorridors.find(sid); it != g_SceneExclusionCorridors.end()) {
+                it->second.erase(evt.SourceEntityId);
+            }
+        }
+    }
+    MarkOverlappingCellsDirty(sid, evt.BoundsMin, evt.BoundsMax);
+}
+
+KiteFoliage::ScatterEnvironmentContext BuildScatterEnv(std::uint64_t sceneId) {
+    auto env = KiteFoliage::FoliageScatterEngine::QueryEnvironmentFromSDK(
+        busService, worldQueryService, g_Owner, sceneId);
+    std::lock_guard<std::mutex> lock(g_CorridorsMutex);
+    if (const auto it = g_SceneExclusionCorridors.find(sceneId); it != g_SceneExclusionCorridors.end()) {
+        env.ExclusionCorridors.reserve(it->second.size());
+        for (const auto& [srcId, cor] : it->second) {
+            (void)srcId;
+            env.ExclusionCorridors.push_back(cor);
+        }
+    }
+    return env;
+}
+
 void ParsePayload(Data& d, const char* payload, std::uint32_t bytes) {
     if (!payload || bytes == 0u) return;
     std::string_view sv(payload, bytes);
@@ -419,8 +461,7 @@ void Update(void*, void* raw, Kite::SDK::EntityRef entity, Kite::SDK::Phase phas
         if (c.Dirty) { rebuiltAny = true; break; }
     }
     if (rebuiltAny && !d->SpeciesPalette.empty()) {
-        const auto env = KiteFoliage::FoliageScatterEngine::QueryEnvironmentFromSDK(
-            busService, worldQueryService, g_Owner, d->SceneId);
+        const auto env = BuildScatterEnv(d->SceneId);
         for (auto& c : d->Cells) {
             if (!c.Dirty) continue;
             KiteFoliage::FoliageSpatialCell nextCell{};
@@ -463,8 +504,7 @@ KITE_PLUGIN_EXPORT bool kite_foliage_scatter_region(void* compPtr,
                                                     std::uint32_t seedOffset) noexcept {
     auto* d = static_cast<Data*>(compPtr);
     if (!d || minCellX > maxCellX || minCellZ > maxCellZ) return false;
-    const auto env = KiteFoliage::FoliageScatterEngine::QueryEnvironmentFromSDK(
-        busService, worldQueryService, g_Owner, d->SceneId);
+    const auto env = BuildScatterEnv(d->SceneId);
     for (std::int32_t cz = minCellZ; cz <= maxCellZ; ++cz) {
         for (std::int32_t cx = minCellX; cx <= maxCellX; ++cx) {
             KiteFoliage::FoliageSpatialCell built{};
@@ -530,8 +570,7 @@ KITE_PLUGIN_EXPORT bool kite_foliage_rebuild_cell_async(void* compPtr,
                                                         std::uint32_t seedOffset) noexcept {
     auto* d = static_cast<Data*>(compPtr);
     if (!d) return false;
-    const auto env = KiteFoliage::FoliageScatterEngine::QueryEnvironmentFromSDK(
-        busService, worldQueryService, g_Owner, d->SceneId);
+    const auto env = BuildScatterEnv(d->SceneId);
     const bool submitted = KiteFoliage::FoliageCellManager::RebuildCellAsync(
         services, g_Owner, d, d->VolumeAlive, env, cellX, cellZ, seedOffset, &g_CompletedAsyncJobs);
     if (submitted) {
@@ -607,6 +646,12 @@ KITE_PLUGIN_EXPORT void kite_foliage_get_physics_pool_stats(const void* compPtr,
     if (outSaturated) *outSaturated = d ? d->PhysicsPool.Stats.PoolSaturated : false;
 }
 
+KITE_PLUGIN_EXPORT std::uint32_t kite_foliage_get_exclusion_corridor_count(std::uint64_t sceneId) noexcept {
+    std::lock_guard<std::mutex> lock(g_CorridorsMutex);
+    const auto it = g_SceneExclusionCorridors.find(sceneId);
+    return (it != g_SceneExclusionCorridors.end()) ? static_cast<std::uint32_t>(it->second.size()) : 0u;
+}
+
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif
@@ -646,6 +691,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             (void)busService->SubscribePluginEvent(
                 busService->User, g_Owner, Kite::SDK::Contracts::kSplineModifiedEventTopic,
                 &OnSplineModifiedEvent, nullptr, &g_SplineModSubId);
+            (void)busService->SubscribePluginEvent(
+                busService->User, g_Owner, Kite::SDK::Contracts::kFoliageExclusionCorridorTopic,
+                &OnFoliageExclusionCorridorEvent, nullptr, &g_ExclusionCorridorSubId);
         }
         if (navService && navService->RegisterWalkableGeometryProvider) {
             (void)navService->RegisterWalkableGeometryProvider(
@@ -697,6 +745,14 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
             busService->UnsubscribePluginEvent(busService->User, g_Owner, g_SplineModSubId);
             g_SplineModSubId = 0ull;
         }
+        if (g_ExclusionCorridorSubId != 0ull) {
+            busService->UnsubscribePluginEvent(busService->User, g_Owner, g_ExclusionCorridorSubId);
+            g_ExclusionCorridorSubId = 0ull;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_CorridorsMutex);
+        g_SceneExclusionCorridors.clear();
     }
     {
         std::lock_guard<std::mutex> lock(g_VolumesMutex);

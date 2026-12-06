@@ -9,10 +9,32 @@
 
 namespace KiteTerrain {
 
+enum class SplineCarveMode : std::uint8_t {
+    Both = 0u,
+    RaiseOnly = 1u,
+    LowerOnly = 2u,
+    BridgeClearance = 3u,
+    RiverChannel = 4u
+};
+
 struct SplineCarveSettings {
     float EmbankmentWidth = 4.0f;
     std::int32_t RoadLayerIndex = -1;
     float HeightOffset = 0.0f;
+    SplineCarveMode Mode = SplineCarveMode::Both;
+    std::int32_t BankLayerIndex = -1;
+    float RiverDepthMeters = 2.5f;
+    float RiverBankSlopeWidth = 3.0f;
+    float BridgeClearanceMeters = 6.0f;
+    bool PunchTunnelPortals = false;
+    float FoliageExclusionExtraMargin = 1.0f;
+};
+
+struct SplineCarveHoleDelta {
+    std::uint32_t QX = 0u;
+    std::uint32_t QZ = 0u;
+    std::uint8_t OldHole = 0u;
+    std::uint8_t NewHole = 0u;
 };
 
 struct SplineCarveUndoSnapshot {
@@ -35,13 +57,15 @@ struct SplineCarveUndoSnapshot {
     bool HasAfterLayer = false;
     TerrainEditLayer AfterLayer{};
     std::vector<std::uint32_t> AffectedChunks;
+    std::vector<SplineCarveHoleDelta> HoleDeltas;
 
     bool IsEmpty() const noexcept {
-        return AffectedChunks.empty() && !HasAfterLayer;
+        return AffectedChunks.empty() && !HasAfterLayer && HoleDeltas.empty();
     }
 
     std::uint32_t EstimatedBytes() const noexcept {
-        std::size_t total = 256u + AffectedChunks.size() * sizeof(std::uint32_t);
+        std::size_t total = 256u + AffectedChunks.size() * sizeof(std::uint32_t) +
+            HoleDeltas.size() * sizeof(SplineCarveHoleDelta);
         auto addLayerBytes = [&](const TerrainEditLayer& l) {
             for (const auto& [_, tile] : l.HeightTiles) {
                 total += tile.Values.size() * sizeof(float) + tile.Masks.size();

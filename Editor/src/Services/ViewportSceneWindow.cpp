@@ -168,6 +168,12 @@ void EditorLayer::RenderSceneViewportWindow() {
                 if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
                     mouseState.KeyFlags |= Kite::SDK::kViewportKeyFlagEscapePressed;
                 }
+                if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) {
+                    mouseState.KeyFlags |= Kite::SDK::kViewportKeyFlagBracketLeftPressed;
+                }
+                if (ImGui::IsKeyPressed(ImGuiKey_RightBracket)) {
+                    mouseState.KeyFlags |= Kite::SDK::kViewportKeyFlagBracketRightPressed;
+                }
             }
 
             const auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
