@@ -678,12 +678,24 @@ namespace Kite {
         auto& device = RHI::RHIDevice::Get();
         const uint32_t passCount = graph.GetPassCount();
         const uint32_t clampedEnd = std::min(endPassIndex, passCount);
+        auto mapQueue = [&](RenderGraph::PassQueue pq) -> RHI::RHIQueueType {
+            if (pq == RenderGraph::PassQueue::AsyncCompute && m_AllowAsyncCompute && device.HasHardwareComputeQueue()) {
+                return RHI::RHIQueueType::AsyncCompute;
+            }
+            return RHI::RHIQueueType::Graphics;
+        };
         std::vector<uint32_t> livePasses;
         livePasses.reserve(clampedEnd > startPassIndex ? clampedEnd - startPassIndex : 0u);
+        RHI::RHIQueueType targetQueue = m_Frame.GetActiveQueueType();
         for (uint32_t p = startPassIndex; p < clampedEnd; ++p) {
-            if (!graph.IsPassCulled(p)) {
-                livePasses.push_back(p);
+            if (graph.IsPassCulled(p)) continue;
+            const RHI::RHIQueueType q = mapQueue(graph.GetEffectivePassQueue(p));
+            if (livePasses.empty()) {
+                targetQueue = q;
+            } else if (q != targetQueue) {
+                break;
             }
+            livePasses.push_back(p);
         }
         if (livePasses.empty()) return m_Frame.GetCommands();
 
@@ -692,17 +704,11 @@ namespace Kite {
         }
 
         const uint32_t firstPassIdx = livePasses.front();
-        if (livePasses.size() == 1u && !m_CurrentBatchPasses.empty() && m_CurrentBatchPasses.back() == firstPassIdx) {
+        if (livePasses.size() == 1u &&
+            targetQueue == m_Frame.GetActiveQueueType() &&
+            std::find(m_CurrentBatchPasses.begin(), m_CurrentBatchPasses.end(), firstPassIdx) != m_CurrentBatchPasses.end()) {
             return m_Frame.GetCommands();
         }
-
-        auto mapQueue = [&](RenderGraph::PassQueue pq) -> RHI::RHIQueueType {
-            if (pq == RenderGraph::PassQueue::AsyncCompute && m_AllowAsyncCompute && device.HasHardwareComputeQueue()) {
-                return RHI::RHIQueueType::AsyncCompute;
-            }
-            return RHI::RHIQueueType::Graphics;
-        };
-        const RHI::RHIQueueType targetQueue = mapQueue(graph.GetEffectivePassQueue(firstPassIdx));
         bool emittedComputePrepWork = false;
         RHI::RHICompletionToken switchedPrevToken{};
         if (targetQueue != m_Frame.GetActiveQueueType()) {
