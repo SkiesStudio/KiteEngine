@@ -2151,6 +2151,63 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(M45FoliageProceduralGrassAndStreamingTests PROPERTIES LABELS "plugins;foliage;cpu;m45" TIMEOUT 120)
+
+    add_executable(KiteM45Foliage2ScorecardTests
+        src/Test_M45Foliage2Scorecard.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePersistence.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageVolumeDsl.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageScatterEngine.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageProceduralGrass.cpp
+    )
+    add_dependencies(KiteM45Foliage2ScorecardTests
+        KiteRuntimeHost
+    )
+    target_include_directories(KiteM45Foliage2ScorecardTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
+    )
+    target_link_libraries(KiteM45Foliage2ScorecardTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+        Kite::PluginServices
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteM45Foliage2ScorecardTests PRIVATE
+        KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM45Foliage2ScorecardTests WITH_DXC)
+    endif()
+    add_custom_command(TARGET KiteM45Foliage2ScorecardTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM45Foliage2ScorecardTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM45Foliage2ScorecardTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M45Foliage2ScorecardTests
+        COMMAND KiteM45Foliage2ScorecardTests --cpu-only
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(M45Foliage2ScorecardTests PROPERTIES LABELS "foliage;scorecard;cpu;m45" TIMEOUT 120)
+
+    add_test(
+        NAME M45Foliage2ScorecardTests_D3D12
+        COMMAND KiteM45Foliage2ScorecardTests --gpu --backend d3d12
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(M45Foliage2ScorecardTests_D3D12 PROPERTIES LABELS "foliage;scorecard;gpu;d3d12;m45;validation" TIMEOUT 300)
+
+    add_test(
+        NAME M45Foliage2ScorecardTests_Vulkan
+        COMMAND KiteM45Foliage2ScorecardTests --gpu --backend vulkan
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(M45Foliage2ScorecardTests_Vulkan PROPERTIES LABELS "foliage;scorecard;gpu;vulkan;m45;validation" TIMEOUT 300)
 endif()
 
 add_executable(KiteM45FoliageGPUInstancingTests
