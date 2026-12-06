@@ -84,7 +84,7 @@ bool FoliageImpostorPass::Init(RHI::RHIDevice& device) {
     }
 
     auto& compiler = RHI::RHIShaderCompiler::Get();
-    const bool didInitCompiler = !compiler.IsInitialized();
+    const bool didInitCompiler = compiler.IsDXCFallbackAllowed() && !compiler.IsInitialized();
     if (didInitCompiler && !compiler.Init()) {
         Shutdown();
         return false;
@@ -104,13 +104,15 @@ bool FoliageImpostorPass::Init(RHI::RHIDevice& device) {
     auto compileEntry = [&](const char* entry, RHI::RHIShaderStage stage, RHI::RHIShaderBytecode& out) -> bool {
         RHI::RHIShaderCompileDesc cd{};
         cd.Source = loaded.Source;
-        cd.SourcePath = loaded.VirtualPath;
+        cd.SourcePath = "FoliageImpostorPass.hlsl";
         cd.IncludeDirs = loaded.IncludeDirs;
         cd.EntryPoint = entry;
         cd.Stage = stage;
         cd.Format = fmt;
         cd.ShaderModel = "6_0";
         cd.HLSLVersion = "2021";
+        cd.Optimization = true;
+        cd.EnableVulkanDXLayout = true;
         const auto res = compiler.Compile(cd);
         out = res.Bytecode;
         return res.Success && out.IsValid();

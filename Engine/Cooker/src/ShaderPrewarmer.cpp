@@ -102,25 +102,53 @@ namespace Kite {
             using S = RHI::RHIShaderStage;
             const std::vector<RHI::RHIShaderMacro> fogNoShadow = { { "KITE_FOG_SHADOWS_DISABLED", "1" } };
 
+            static constexpr const char* kBindlessCubeCaps[] = { "64", "32", "8" };
+            auto expandBindlessCubeCaps = [](const std::vector<EngineShaderEntrySpec>& baseEntries) {
+                std::vector<EngineShaderEntrySpec> expanded;
+                expanded.reserve(baseEntries.size() * 3u);
+                for (const char* cubeCap : kBindlessCubeCaps) {
+                    for (const auto& base : baseEntries) {
+                        EngineShaderEntrySpec entry = base;
+                        entry.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", cubeCap });
+                        expanded.push_back(std::move(entry));
+                    }
+                }
+                return expanded;
+            };
+
+            auto forwardPbrEntries = expandBindlessCubeCaps({
+                { "VSMain", S::Vertex },
+                { "VSMainSkinned", S::Vertex, { { "KITE_SKINNED_VERTEX", "1" } } },
+                { "VSMainIndirectArena", S::Vertex, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
+                { "PSMain", S::Fragment },
+                { "PSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
+                { "PSReflectionMain", S::Fragment },
+                { "PSReflectionMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
+                { "PSSSSMain", S::Fragment },
+                { "PSSSSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
+                { "PSReflectionSSSMain", S::Fragment },
+                { "PSReflectionSSSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
+                { "PSDDGICapture", S::Fragment },
+                { "PSReceiverPrepMain", S::Fragment },
+                { "PSReceiverPrepMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
+                { "PSDepthOnlyMain", S::Fragment },
+                { "PSDepthOnlyMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } }
+            });
+
+            auto visProgRasterEntries = expandBindlessCubeCaps({
+                { "CSVisBufferSWRasterProgrammable", S::Compute, {}, "6_6", true },
+                { "CSVisBufferSWRasterProgrammable", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
+            });
+
+            auto visTessDiceEntries = expandBindlessCubeCaps({
+                { "CSClearTessStats", S::Compute, {}, "6_6", true },
+                { "CSClearTessStats", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true },
+                { "CSVisBufferTessellateDice", S::Compute, {}, "6_6", true },
+                { "CSVisBufferTessellateDice", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
+            });
+
             return {
-                { "ForwardPBR.hlsl", {
-                    { "VSMain", S::Vertex },
-                    { "VSMainSkinned", S::Vertex, { { "KITE_SKINNED_VERTEX", "1" } } },
-                    { "VSMainIndirectArena", S::Vertex, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
-                    { "PSMain", S::Fragment },
-                    { "PSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
-                    { "PSReflectionMain", S::Fragment },
-                    { "PSReflectionMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
-                    { "PSSSSMain", S::Fragment },
-                    { "PSSSSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
-                    { "PSReflectionSSSMain", S::Fragment },
-                    { "PSReflectionSSSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
-                    { "PSDDGICapture", S::Fragment },
-                    { "PSReceiverPrepMain", S::Fragment },
-                    { "PSReceiverPrepMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
-                    { "PSDepthOnlyMain", S::Fragment },
-                    { "PSDepthOnlyMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } }
-                } },
+                { "ForwardPBR.hlsl", std::move(forwardPbrEntries) },
                 { "AtmosphericSkybox.hlsl", {
                     { "VSMain", S::Vertex },
                     { "PSMain", S::Fragment }
@@ -166,7 +194,8 @@ namespace Kite {
                 { "DDGI.hlsl", {
                     { "CSSeedClear", S::Compute },
                     { "CSUpdateIrradiance", S::Compute },
-                    { "CSUpdateDistanceMoments", S::Compute }
+                    { "CSUpdateDistanceMoments", S::Compute },
+                    { "CSRelocateAndClassifyProbes", S::Compute }
                 } },
                 { "GTAO.hlsl", {
                     { "CSMain", S::Compute },
@@ -181,6 +210,7 @@ namespace Kite {
                 } },
                 { "SSR.hlsl", {
                     { "CSMain", S::Compute },
+                    { "CSDenoiseTemporal", S::Compute },
                     { "DownsampleColorCS", S::Compute },
                     { "VSMain", S::Vertex },
                     { "PSMain", S::Fragment }
@@ -341,16 +371,8 @@ namespace Kite {
                     { "CSVisBufferSWRaster", S::Compute, {}, "6_6", true },
                     { "CSVisBufferSWRaster", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
                 } },
-                { "VisBufferSWRasterProgrammable.hlsl", {
-                    { "CSVisBufferSWRasterProgrammable", S::Compute, {}, "6_6", true },
-                    { "CSVisBufferSWRasterProgrammable", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
-                } },
-                { "VisBufferTessellateDice.hlsl", {
-                    { "CSClearTessStats", S::Compute, {}, "6_6", true },
-                    { "CSClearTessStats", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true },
-                    { "CSVisBufferTessellateDice", S::Compute, {}, "6_6", true },
-                    { "CSVisBufferTessellateDice", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
-                } },
+                { "VisBufferSWRasterProgrammable.hlsl", std::move(visProgRasterEntries) },
+                { "VisBufferTessellateDice.hlsl", std::move(visTessDiceEntries) },
                 { "VisBufferSplineDeform.hlsl", {
                     { "CSSplineDeformVertices", S::Compute },
                     { "CSRefitSplineClusters", S::Compute },
@@ -404,6 +426,34 @@ namespace Kite {
                 { "NaniteVisualize.hlsl", {
                     { "VSMain", S::Vertex },
                     { "PSMain", S::Fragment }
+                } },
+                { "PhysicalAtmosphere.hlsl", {
+                    { "CSTransmittanceLUT", S::Compute },
+                    { "CSMultiScatteringLUT", S::Compute },
+                    { "CSSkyViewLUT", S::Compute },
+                    { "CSAerialPerspectiveLUT", S::Compute, { { "KITE_ATMO_VOLUME_OUT", "1" } } }
+                } },
+                { "DynamicSkyIBL.hlsl", {
+                    { "CSCaptureSkyFace", S::Compute },
+                    { "CSConvolveIrradianceFace", S::Compute },
+                    { "CSPrefilterSpecularFaceMip", S::Compute }
+                } },
+                { "VolumetricClouds.hlsl", {
+                    { "VSCloudShadowMap", S::Vertex },
+                    { "PSCloudShadowMap", S::Fragment },
+                    { "CSVolumetricClouds", S::Compute, { { "KITE_CLOUD_PASS_RAYMARCH", "1" } } },
+                    { "VSCloudComposite", S::Vertex, { { "KITE_CLOUD_PASS_COMPOSITE", "1" } } },
+                    { "PSCloudComposite", S::Fragment, { { "KITE_CLOUD_PASS_COMPOSITE", "1" } } }
+                } },
+                { "VGPageRequestClear.hlsl", {
+                    { "CSClearPageRequests", S::Compute },
+                    { "CSCompactPageRequests", S::Compute },
+                    { "CSGenerateSyntheticPageRequests", S::Compute, { { "KITE_VG_SYNTHETIC_REQUESTS", "1" } } }
+                } },
+                { "VGPageFixupPatch.hlsl", {
+                    { "CSClearPageTables", S::Compute },
+                    { "CSApplyPageFixups", S::Compute },
+                    { "CSEvaluateStreamingCut", S::Compute, { { "KITE_VG_STREAMING_CUT_EVAL", "1" } } }
                 } }
             };
         }
@@ -684,12 +734,13 @@ namespace Kite {
             }
 
             // VisibilityBuffer Raster, Mesh Shader, Two-Stage Resolve (+ Binned Families) loaded raw via RHIShaderLibrary
-            RHI::LoadedShaderSource visRasterLoaded, visMeshLoaded, visMatEvalLoaded, visDeferredLightLoaded;
+            RHI::LoadedShaderSource visRasterLoaded, visMeshLoaded, visMatEvalLoaded, visDeferredLightLoaded, visStage1ExtractLoaded;
             std::string visLoadErr;
             const bool hasVisRaster = shaderLibrary.LoadShader("VisBufferRaster.hlsl", visRasterLoaded, &visLoadErr);
             const bool hasVisMesh = shaderLibrary.LoadShader("VisBufferMeshShader.hlsl", visMeshLoaded, &visLoadErr);
             const bool hasVisMatEval = shaderLibrary.LoadShader("VisMaterialEvaluate.hlsl", visMatEvalLoaded, &visLoadErr);
             const bool hasVisDeferredLight = shaderLibrary.LoadShader("VisDeferredLighting.hlsl", visDeferredLightLoaded, &visLoadErr);
+            const bool hasVisStage1Extract = shaderLibrary.LoadShader("VisBufferStage1Extract.hlsl", visStage1ExtractLoaded, &visLoadErr);
 
             auto prewarmVisEntries = [&](RHI::RHIShaderFormat fmt,
                                          const RHI::LoadedShaderSource& loaded,
@@ -722,6 +773,8 @@ namespace Kite {
             for (const auto fmt : targetFormats) {
                 const std::vector<VisVariantSpec> variants = (fmt == RHI::RHIShaderFormat::SPIRV)
                     ? std::vector<VisVariantSpec>{
+                        { "64", "1", true  },
+                        { "64", "0", false },
                         { "32", "1", true  },
                         { "32", "0", false },
                         { "8",  "0", false }
@@ -773,11 +826,19 @@ namespace Kite {
                             return result;
                         }
                     }
-                    if (hasVisDeferredLight && v.CubeCap == variants.front().CubeCap && std::string_view(v.WaveFast) == "1") {
+                    if (hasVisDeferredLight) {
                         const std::vector<EngineShaderEntrySpec> dlEntries = {
-                            { "CSMain", RHI::RHIShaderStage::Compute, {} }
+                            { "CSMain", RHI::RHIShaderStage::Compute, visMacros }
                         };
                         if (!prewarmVisEntries(fmt, visDeferredLightLoaded, "VisDeferredLighting.hlsl", dlEntries, "VisDeferredLighting")) {
+                            return result;
+                        }
+                    }
+                    if (hasVisStage1Extract) {
+                        const std::vector<EngineShaderEntrySpec> s1Entries = {
+                            { "CSMain", RHI::RHIShaderStage::Compute, visMacros }
+                        };
+                        if (!prewarmVisEntries(fmt, visStage1ExtractLoaded, "VisBufferStage1Extract.hlsl", s1Entries, "VisBufferStage1Extract")) {
                             return result;
                         }
                     }
