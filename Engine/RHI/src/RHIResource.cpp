@@ -224,6 +224,7 @@ namespace Kite::RHI {
             bool typed = gen.Kind == RHIResourceKind::Texture || gen.Kind == RHIResourceKind::Buffer ||
                 gen.Kind == RHIResourceKind::Sampler || gen.Kind == RHIResourceKind::Layout ||
                 gen.Kind == RHIResourceKind::Pool || gen.Kind == RHIResourceKind::Pipeline ||
+                gen.Kind == RHIResourceKind::Streamer ||
                 (gen.Kind == RHIResourceKind::DescriptorSet && gen.ManagedDescriptorSet) ||
                 (gen.Kind == RHIResourceKind::View && gen.ViewAccess.has_value());
             if (typed && !(gen.NativeTexture || gen.NativeBuffer)) {
@@ -571,6 +572,7 @@ namespace Kite::RHI {
             bool typed = generation.Kind == RHIResourceKind::Texture || generation.Kind == RHIResourceKind::Buffer ||
                 generation.Kind == RHIResourceKind::Sampler || generation.Kind == RHIResourceKind::Layout ||
                 generation.Kind == RHIResourceKind::Pool || generation.Kind == RHIResourceKind::Pipeline ||
+                generation.Kind == RHIResourceKind::Streamer ||
                 (generation.Kind == RHIResourceKind::DescriptorSet && generation.ManagedDescriptorSet) ||
                 (generation.Kind == RHIResourceKind::View && generation.ViewAccess.has_value());
             if (generation.NativeTexture || generation.NativeBuffer) {

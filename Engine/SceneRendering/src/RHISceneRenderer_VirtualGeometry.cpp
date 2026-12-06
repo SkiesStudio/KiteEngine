@@ -68,28 +68,31 @@ namespace Kite {
                 if (!m_Active || !m_Streamer || !m_Streamer->IsValid()) {
                     return;
                 }
+                // Do not call MarkPassSideEffect(): RHISceneRenderer does not call MarkOutput(),
+                // so enabling dead-pass culling drops every scene render pass in the graph.
                 graph.AddPass(GetName(), {});
-                graph.MarkPassSideEffect(GetName());
             }
 
             RenderPassResult Prepare(const RenderPassContext& context) override {
                 if (!m_Active || !m_Streamer || !m_Streamer->IsValid() || !context.Graph) {
                     return RenderPassResult::Failed("VGUpdate: invalid state or graph");
                 }
+                if (!m_Streamer->PreparePendingFixupsForGraph()) {
+                    return RenderPassResult::Failed("VGUpdate: PreparePendingFixupsForGraph failed");
+                }
                 m_Recorder.Reset(&context);
-                auto declareWrite = [&](const RHI::RHIBuffer* buf) -> bool {
-                    if (!buf || !buf->IsValid()) {
-                        return false;
-                    }
-                    return context.Graph->DeclareBuffer(
-                        GetName(), buf->AcquireLease(),
-                        RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, true);
+                auto declareBuf = [&](const RHI::RHIBuffer* buf, RHI::RHIAccess access, RenderGraph::Access mode) -> bool {
+                    return buf && buf->IsValid() &&
+                           context.Graph->DeclareBuffer(GetName(), buf->AcquireLease(), access, mode, true);
                 };
-                if (!declareWrite(m_Streamer->GetPageTableBuffer()) ||
-                    !declareWrite(m_Streamer->GetGroupResidencyMaskBuffer()) ||
-                    !declareWrite(m_Streamer->GetPagePoolBuffer()) ||
-                    !declareWrite(m_Streamer->GetPageRequestHashKeysBuffer()) ||
-                    !declareWrite(m_Streamer->GetPageRequestHashPrioritiesBuffer())) {
+                if (!declareBuf(m_Streamer->GetPageRequestHeaderBuffer(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write) ||
+                    !declareBuf(m_Streamer->GetPageRequestRecordsBuffer(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write) ||
+                    !declareBuf(m_Streamer->GetPageRequestHashKeysBuffer(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write) ||
+                    !declareBuf(m_Streamer->GetPageRequestHashPrioritiesBuffer(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write) ||
+                    !declareBuf(m_Streamer->GetPagePoolBuffer(), RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Write) ||
+                    !declareBuf(m_Streamer->GetPageTableBuffer(), RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Write) ||
+                    !declareBuf(m_Streamer->GetGroupResidencyMaskBuffer(), RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Write) ||
+                    !declareBuf(m_Streamer->GetActiveFixupCommandsBuffer(), RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read)) {
                     return RenderPassResult::Failed("VGUpdate: DeclareBuffer failed");
                 }
                 return {};
@@ -103,10 +106,12 @@ namespace Kite {
                 if (!m_Recorder.BeginPass(GetName())) {
                     return RenderPassResult::Failed("VGUpdate: BeginPass failed");
                 }
-                if (!m_Streamer->RecordClearPageRequests(*context.Commands, m_FrameIndex) ||
-                    !m_Streamer->RecordPendingPageUploads(*context.Commands) ||
-                    !m_Streamer->RecordApplyPageFixups(*context.Commands)) {
-                    return RenderPassResult::Failed("VGUpdate: stream update record failed: " + m_Streamer->GetDiagnostic());
+                auto& cmd = m_Recorder.Commands();
+                if (!m_Streamer->RecordClearPageRequests(cmd, m_FrameIndex)) {
+                    return RenderPassResult::Failed("VGUpdate: clear failed: " + m_Streamer->GetDiagnostic());
+                }
+                if (!m_Streamer->RecordPendingPageUploads(cmd)) {
+                    return RenderPassResult::Failed("VGUpdate: uploads failed: " + m_Streamer->GetDiagnostic());
                 }
                 return {};
             }
@@ -143,8 +148,9 @@ namespace Kite {
                 if (!m_Active || !m_Streamer || !m_Streamer->IsValid()) {
                     return;
                 }
+                // Do not call MarkPassSideEffect(): RHISceneRenderer does not call MarkOutput(),
+                // so enabling dead-pass culling drops every scene render pass in the graph.
                 graph.AddPass(GetName(), {});
-                graph.MarkPassSideEffect(GetName());
             }
 
             RenderPassResult Prepare(const RenderPassContext& context) override {
@@ -152,16 +158,15 @@ namespace Kite {
                     return RenderPassResult::Failed("VGFeedback: invalid state or graph");
                 }
                 m_Recorder.Reset(&context);
-                auto declareRead = [&](const RHI::RHIBuffer* buf) -> bool {
-                    if (!buf || !buf->IsValid()) {
-                        return false;
-                    }
-                    return context.Graph->DeclareBuffer(
-                        GetName(), buf->AcquireLease(),
-                        RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Read, true);
+                auto declareBuf = [&](const RHI::RHIBuffer* buf, RHI::RHIAccess access, RenderGraph::Access mode, bool defined) -> bool {
+                    return buf && buf->IsValid() &&
+                           context.Graph->DeclareBuffer(GetName(), buf->AcquireLease(), access, mode, defined);
                 };
-                if (!declareRead(m_Streamer->GetPageRequestHashKeysBuffer()) ||
-                    !declareRead(m_Streamer->GetPageRequestHashPrioritiesBuffer())) {
+                if (!declareBuf(m_Streamer->GetPageRequestHeaderBuffer(), RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::CopySource, RenderGraph::Access::ReadWrite, true) ||
+                    !declareBuf(m_Streamer->GetPageRequestRecordsBuffer(), RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::CopySource, RenderGraph::Access::ReadWrite, true) ||
+                    !declareBuf(m_Streamer->GetPageRequestHashKeysBuffer(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true) ||
+                    !declareBuf(m_Streamer->GetPageRequestHashPrioritiesBuffer(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true) ||
+                    !declareBuf(m_Streamer->GetActiveReadbackBuffer(), RHI::RHIAccess::CopyDest, RenderGraph::Access::Write, false)) {
                     return RenderPassResult::Failed("VGFeedback: DeclareBuffer failed");
                 }
                 return {};
@@ -175,7 +180,8 @@ namespace Kite {
                 if (!m_Recorder.BeginPass(GetName())) {
                     return RenderPassResult::Failed("VGFeedback: BeginPass failed");
                 }
-                if (!m_Streamer->RecordCompactAndReadbackPageRequests(*context.Commands, m_FrameIndex)) {
+                auto& cmd = m_Recorder.Commands();
+                if (!m_Streamer->RecordCompactAndReadbackPageRequests(cmd, m_FrameIndex)) {
                     return RenderPassResult::Failed("VGFeedback: readback record failed: " + m_Streamer->GetDiagnostic());
                 }
                 return {};

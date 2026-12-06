@@ -50,7 +50,7 @@ namespace Kite {
             }
         }
         m_ActiveInstanceStreamingSlot = 0u;
-        return true;
+        return SyncSceneMapBuffersAfterReset();
     }
 
     void VirtualGeometryStreamer::ReleaseSceneMapBuffers() {

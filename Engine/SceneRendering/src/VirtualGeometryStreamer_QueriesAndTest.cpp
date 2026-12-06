@@ -541,4 +541,119 @@ namespace Kite {
         return false;
     }
 
+    const RHI::RHIBuffer* VirtualGeometryStreamer::GetActiveFixupCommandsBuffer() const {
+        if (!IsValid() || m_ActiveFixupSlot >= m_ReadbackRing.size()) {
+            return nullptr;
+        }
+        return &m_ReadbackRing[m_ActiveFixupSlot].FixupCommandsBuffer;
+    }
+
+    const RHI::RHIBuffer* VirtualGeometryStreamer::GetActiveReadbackBuffer() const {
+        if (!IsValid() || m_ActiveReadbackSlot >= m_ReadbackRing.size()) {
+            return nullptr;
+        }
+        return &m_ReadbackRing[m_ActiveReadbackSlot].ReadbackBuffer;
+    }
+
+    bool VirtualGeometryStreamer::PreparePendingFixupsForGraph() {
+        m_StagedFixupCount = 0u;
+        m_HasStagedFixupsForGraph = false;
+        if (m_Initialized && !EnsureDeviceEpoch()) {
+            return false;
+        }
+        if (!IsValid()) {
+            return false;
+        }
+
+        auto& device = RHI::RHIDevice::Get();
+        device.PollCompletedSubmissions();
+        m_PagePool.ReclaimCompletedSlots();
+
+        size_t writeIdx = 0u;
+        for (size_t i = 0u; i < m_InFlightGPUUploads.size(); ++i) {
+            const PendingGPUUpload& up = m_InFlightGPUUploads[i];
+            if (!up.Token || device.IsCompleted(up.Token)) {
+                auto assetIt = m_Assets.find(up.AssetID);
+                if (assetIt != m_Assets.end() &&
+                    assetIt->second.Generation == up.AssetGeneration &&
+                    up.PageIndex < assetIt->second.PageStates.size()) {
+                    assetIt->second.PageStates[up.PageIndex] = PageResidencyState::UploadedWaitingDeps;
+                    assetIt->second.PagePhysicalSlots[up.PageIndex] = up.PhysicalSlot;
+                    m_TotalPagesUploaded += 1ull;
+                } else {
+                    m_PagePool.RetireSlot(up.PhysicalSlot, up.Token);
+                }
+            } else {
+                m_InFlightGPUUploads[writeIdx++] = up;
+            }
+        }
+        m_InFlightGPUUploads.resize(writeIdx);
+        PromoteReadyDependentPages();
+
+        for (auto& s : m_ReadbackRing) {
+            if (s.PendingFixup && (!s.FixupToken || device.IsCompleted(s.FixupToken))) {
+                s.PendingFixup = false;
+                s.FixupToken = {};
+            }
+        }
+
+        auto& slot = m_ReadbackRing[m_ActiveFixupSlot];
+        if ((m_PendingPageTableUpdates.empty() && m_PendingGroupBitUpdates.empty()) ||
+            slot.PendingFixup ||
+            (m_LastRecordedFixupSlot == m_ActiveFixupSlot)) {
+            return true;
+        }
+
+        std::vector<std::pair<uint32_t, GPUPageFixupCommand>> sortedPages;
+        sortedPages.reserve(m_PendingPageTableUpdates.size());
+        for (const auto& [k, v] : m_PendingPageTableUpdates) {
+            sortedPages.emplace_back(k, v);
+        }
+        std::sort(sortedPages.begin(), sortedPages.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+
+        std::vector<std::pair<uint32_t, GPUPageFixupCommand>> sortedGroups;
+        sortedGroups.reserve(m_PendingGroupBitUpdates.size());
+        for (const auto& [k, v] : m_PendingGroupBitUpdates) {
+            sortedGroups.emplace_back(k, v);
+        }
+        std::sort(sortedGroups.begin(), sortedGroups.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+
+        std::vector<GPUPageFixupCommand> batch;
+        batch.reserve((std::min<size_t>)(m_Desc.MaxFixupCommandsPerFrame, sortedPages.size() + sortedGroups.size()));
+        for (const auto& [k, v] : sortedGroups) {
+            if (batch.size() >= m_Desc.MaxFixupCommandsPerFrame) break;
+            batch.push_back(v);
+            m_PendingGroupBitUpdates.erase(k);
+        }
+        for (const auto& [k, v] : sortedPages) {
+            if (batch.size() >= m_Desc.MaxFixupCommandsPerFrame) break;
+            batch.push_back(v);
+            m_PendingPageTableUpdates.erase(k);
+        }
+
+        if (batch.empty()) {
+            return true;
+        }
+
+        const uint32_t count = static_cast<uint32_t>(batch.size());
+        if (!slot.FixupCommandsBuffer.UpdateData(
+                batch.data(), static_cast<uint64_t>(count) * sizeof(GPUPageFixupCommand), 0ull)) {
+            for (const auto& c : batch) {
+                if (c.GlobalPageTableIndex != kVGInvalidPageTableIndex) {
+                    m_PendingPageTableUpdates[c.GlobalPageTableIndex] = c;
+                }
+                if (c.GlobalGroupBitIndex != kVGInvalidGroupBitIndex) {
+                    m_PendingGroupBitUpdates[c.GlobalGroupBitIndex] = c;
+                }
+            }
+            return false;
+        }
+
+        m_StagedFixupCount = count;
+        m_HasStagedFixupsForGraph = true;
+        return true;
+    }
+
 } // namespace Kite

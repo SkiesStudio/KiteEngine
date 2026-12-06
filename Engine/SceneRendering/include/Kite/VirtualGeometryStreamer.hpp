@@ -162,13 +162,19 @@ namespace Kite {
         KITE_API bool ReadbackStreamingCutOutputsForTest(std::vector<GPUStreamingCutOutput>& outSelected,
                                                            std::array<uint32_t, 4>& outCounters) const;
 
+        /// Pre-stages completed GPU upload reclamation and coalesced FixupCommandsBuffer updates BEFORE RenderGraph::BeginPass pins buffer leases.
+        KITE_API bool PreparePendingFixupsForGraph();
+
         FixedSlotPagePool& GetPool() { return m_PagePool; }
         const FixedSlotPagePool& GetPool() const { return m_PagePool; }
         const RHI::RHIBuffer* GetPageRequestHeaderBuffer() const { return IsValid() ? &m_PageReqHeaderBuf : nullptr; }
+        const RHI::RHIBuffer* GetPageRequestRecordsBuffer() const { return IsValid() ? &m_PageReqRecordsBuf : nullptr; }
         const RHI::RHIBuffer* GetPageRequestHashKeysBuffer() const { return IsValid() ? &m_PageReqHashKeysBuf : nullptr; }
         const RHI::RHIBuffer* GetPageRequestHashPrioritiesBuffer() const { return IsValid() ? &m_PageReqHashPrioritiesBuf : nullptr; }
         const RHI::RHIBuffer* GetPageTableBuffer() const { return IsValid() ? &m_PageTableBuf : nullptr; }
         const RHI::RHIBuffer* GetGroupResidencyMaskBuffer() const { return IsValid() ? &m_GroupResidencyMaskBuf : nullptr; }
+        KITE_API const RHI::RHIBuffer* GetActiveFixupCommandsBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetActiveReadbackBuffer() const;
         KITE_API const RHI::RHIBuffer* GetPagePoolBuffer() const;
         KITE_API const RHI::RHIBuffer* GetClusterPageMapBuffer() const { return IsValid() ? &m_ClusterPageMapBuf : nullptr; }
         KITE_API const RHI::RHIBuffer* GetGroupPageMapBuffer() const { return IsValid() ? &m_GroupPageMapBuf : nullptr; }
@@ -314,6 +320,8 @@ namespace Kite {
         uint32_t m_LastRecordedReadbackSlot = UINT32_MAX;
         uint32_t m_ActiveFixupSlot = 0u;
         uint32_t m_LastRecordedFixupSlot = UINT32_MAX;
+        uint32_t m_StagedFixupCount = 0u;
+        bool m_HasStagedFixupsForGraph = false;
         uint32_t m_ActiveCutSlot = 0u;
         uint32_t m_LastRecordedCutSlot = UINT32_MAX;
         uint32_t m_LastFrameIndex = 0u;

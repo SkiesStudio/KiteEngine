@@ -253,6 +253,13 @@ namespace Kite {
 
         auto& rbSlot = m_ReadbackRing[m_ActiveReadbackSlot];
         if (!rbSlot.PendingReadback) {
+            auto transitionReq = [&](RHI::RHIAccess before, RHI::RHIAccess after,
+                                     RHI::RHIPipelineStage srcStage, RHI::RHIPipelineStage dstStage) {
+                cmd.TransitionBuffer(m_PageReqHeaderBuf.GetNative(), before, after, srcStage, dstStage);
+                cmd.TransitionBuffer(m_PageReqRecordsBuf.GetNative(), before, after, srcStage, dstStage);
+            };
+            transitionReq(RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource,
+                          RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::Copy);
             cmd.CopyBuffer(
                 *rbSlot.ReadbackBuffer.GetNative(), 0ull,
                 *m_PageReqHeaderBuf.GetNative(), 0ull,
@@ -261,6 +268,8 @@ namespace Kite {
                 *rbSlot.ReadbackBuffer.GetNative(), sizeof(GPUPageRequestHeader),
                 *m_PageReqRecordsBuf.GetNative(), 0ull,
                 static_cast<uint64_t>(m_Desc.MaxPageRequestsPerFrame) * sizeof(GPUPageRequestRecord));
+            transitionReq(RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage,
+                          RHI::RHIPipelineStage::Copy, RHI::RHIPipelineStage::ComputeShader);
             m_LastRecordedReadbackSlot = m_ActiveReadbackSlot;
         }
         return cmd.IsRecording();
@@ -806,6 +815,7 @@ namespace Kite {
         }
 
         if (!m_TablesNeedInitialClear &&
+            !m_HasStagedFixupsForGraph &&
             m_PendingPageTableUpdates.empty() &&
             m_PendingGroupBitUpdates.empty()) {
             return cmd.IsRecording();
@@ -821,15 +831,21 @@ namespace Kite {
         }
 
         auto& slot = m_ReadbackRing[m_ActiveFixupSlot];
-        const bool canApplyFixupBatch =
+        const bool usePreStaged = m_HasStagedFixupsForGraph;
+        const uint32_t preStagedCount = usePreStaged ? m_StagedFixupCount : 0u;
+        m_StagedFixupCount = 0u;
+        m_HasStagedFixupsForGraph = false;
+
+        const bool canApplyFixupBatch = !usePreStaged &&
             (!m_PendingPageTableUpdates.empty() || !m_PendingGroupBitUpdates.empty()) &&
             !slot.PendingFixup &&
             (m_LastRecordedFixupSlot != m_ActiveFixupSlot);
 
-        if (!m_TablesNeedInitialClear && !canApplyFixupBatch) {
+        if (!m_TablesNeedInitialClear && !(usePreStaged && preStagedCount > 0u) && !canApplyFixupBatch) {
             return cmd.IsRecording();
         }
 
+        uint32_t batchCount = preStagedCount;
         std::vector<GPUPageFixupCommand> batch;
         if (canApplyFixupBatch) {
             std::vector<std::pair<uint32_t, GPUPageFixupCommand>> sortedPages;
@@ -864,9 +880,9 @@ namespace Kite {
 
             // Must upload HostUpload buffer BEFORE BindDescriptorSet pins FixupSpace2Set in RHIResourceService.
             if (!batch.empty()) {
-                const uint32_t count = static_cast<uint32_t>(batch.size());
+                batchCount = static_cast<uint32_t>(batch.size());
                 if (!slot.FixupCommandsBuffer.UpdateData(
-                        batch.data(), static_cast<uint64_t>(count) * sizeof(GPUPageFixupCommand), 0ull)) {
+                        batch.data(), static_cast<uint64_t>(batchCount) * sizeof(GPUPageFixupCommand), 0ull)) {
                     for (const auto& c : batch) {
                         if (c.GlobalPageTableIndex != kVGInvalidPageTableIndex) {
                             m_PendingPageTableUpdates[c.GlobalPageTableIndex] = c;
@@ -877,13 +893,16 @@ namespace Kite {
                     }
                     return false;
                 }
-                cmd.TransitionBuffer(
-                    slot.FixupCommandsBuffer.GetNative(),
-                    RHI::RHIAccess::HostWrite,
-                    RHI::RHIAccess::ShaderResourceRead,
-                    RHI::RHIPipelineStage::Host,
-                    RHI::RHIPipelineStage::ComputeShader);
             }
+        }
+
+        if (batchCount > 0u) {
+            cmd.TransitionBuffer(
+                slot.FixupCommandsBuffer.GetNative(),
+                RHI::RHIAccess::HostWrite,
+                RHI::RHIAccess::ShaderResourceRead,
+                RHI::RHIPipelineStage::Host,
+                RHI::RHIPipelineStage::ComputeShader);
         }
 
         cmd.TransitionBuffer(
@@ -931,20 +950,19 @@ namespace Kite {
             m_TablesNeedInitialClear = false;
         }
 
-        if (!batch.empty()) {
-            const uint32_t count = static_cast<uint32_t>(batch.size());
+        if (batchCount > 0u) {
             const VGPageFixupPushConstants fixupPush{
                 0u,
-                count,
+                batchCount,
                 m_Desc.MaxPageTableEntries,
                 m_GroupMaskWordCount
             };
             cmd.SetPipeline(m_ApplyFixupsPSO);
             cmd.SetRootConstants(0u, &fixupPush, sizeof(fixupPush), nri::BindPoint::COMPUTE);
-            cmd.Dispatch((count + 63u) / 64u, 1u, 1u);
+            cmd.Dispatch((batchCount + 63u) / 64u, 1u, 1u);
 
             m_LastRecordedFixupSlot = m_ActiveFixupSlot;
-            m_TotalFixupCommandsApplied += count;
+            m_TotalFixupCommandsApplied += batchCount;
         }
 
         cmd.TransitionBuffer(

@@ -129,6 +129,8 @@ namespace Kite {
         m_LastRecordedReadbackSlot = UINT32_MAX;
         m_ActiveFixupSlot = 0u;
         m_LastRecordedFixupSlot = UINT32_MAX;
+        m_StagedFixupCount = 0u;
+        m_HasStagedFixupsForGraph = false;
         m_ActiveCutSlot = 0u;
         m_LastRecordedCutSlot = UINT32_MAX;
         m_LastFrameIndex = 0u;
@@ -155,9 +157,6 @@ namespace Kite {
         m_AsyncCopyTokens = {};
         m_Initialized = true;
         m_Diagnostic.clear();
-        if (!InitSceneMapBuffers()) {
-            return false;
-        }
 
         return true;
     }
@@ -611,6 +610,8 @@ namespace Kite {
         m_LastRecordedReadbackSlot = UINT32_MAX;
         m_ActiveFixupSlot = 0u;
         m_LastRecordedFixupSlot = UINT32_MAX;
+        m_StagedFixupCount = 0u;
+        m_HasStagedFixupsForGraph = false;
         m_ActiveCutSlot = 0u;
         m_LastRecordedCutSlot = UINT32_MAX;
         m_TablesNeedInitialClear = true;
@@ -663,9 +664,6 @@ namespace Kite {
 
         SyncSceneMapBuffersAfterReset();
         m_Diagnostic = "VG_STREAMER_DEVICE_RESET: rebuilt streaming resources and requeued pinned root pages.";
-        if (!InitSceneMapBuffers()) {
-            return false;
-        }
 
         return true;
     }
@@ -787,9 +785,6 @@ namespace Kite {
 
         m_Assets.emplace(assetID, std::move(entry));
         outAssetID = assetID;
-        if (!InitSceneMapBuffers()) {
-            return false;
-        }
 
         return true;
     }
@@ -840,10 +835,6 @@ namespace Kite {
             std::remove_if(m_QueuedRequests.begin(), m_QueuedRequests.end(),
                 [assetID](const GPUPageRequestRecord& r) { return r.AssetRuntimeID == assetID; }),
             m_QueuedRequests.end());
-
-        if (!InitSceneMapBuffers()) {
-            return false;
-        }
 
         return true;
     }

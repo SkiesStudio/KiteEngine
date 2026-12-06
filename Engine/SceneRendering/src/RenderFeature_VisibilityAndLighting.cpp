@@ -283,6 +283,10 @@ namespace Kite {
                 naniteDiag.StreamingActive = (naniteDiag.PagePoolUsedBytes > 0ull);
                 if (bs->SceneFrame && bs->SceneFrame->VGStreamer && bs->SceneFrame->VGStreamer->IsValid()) {
                     const auto vgStats = bs->SceneFrame->VGStreamer->GetStats();
+                    naniteDiag.PagePoolBudgetBytes = vgStats.PoolStats.CapacityBytes;
+                    naniteDiag.ResidentPages = vgStats.ResidentPageCount;
+                    naniteDiag.TotalPagesEvicted = static_cast<uint32_t>(vgStats.TotalPagesEvicted);
+                    naniteDiag.WaitingDependencyPages = vgStats.WaitingDependencyPageCount;
                     naniteDiag.TotalPagesRequested = vgStats.TotalPagesRequested;
                     naniteDiag.TotalPagesUploaded = vgStats.TotalPagesUploaded;
                     naniteDiag.RegisteredStreamingAssets = vgStats.RegisteredAssetCount;
