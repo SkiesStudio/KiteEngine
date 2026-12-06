@@ -684,7 +684,7 @@ KITE_PLUGIN_EXPORT bool kite_foliage_save_volume_data(void* compPtr, const char*
 KITE_PLUGIN_EXPORT bool kite_foliage_load_species_asset(void* compPtr, const char* projectRelativePath) noexcept {
     auto* d = static_cast<Data*>(compPtr);
     if (!d || !projectRelativePath || projectRelativePath[0] == '\0' || !assetIOService ||
-        !assetIOService->ReadVfsBinaryRange || g_Owner == 0ull) {
+        !assetIOService->ReadVfsBinary || g_Owner == 0ull) {
         return false;
     }
     struct StrSink { std::string Text; } sinkUser;
@@ -694,9 +694,9 @@ KITE_PLUGIN_EXPORT bool kite_foliage_load_species_asset(void* compPtr, const cha
         s->Text.append(static_cast<const char*>(ptr), static_cast<std::size_t>(sz));
         return true;
     };
-    if (assetIOService->ReadVfsBinaryRange(
-            assetIOService->User, g_Owner, projectRelativePath, 0ull, 256ull * 1024ull, sink, &sinkUser) !=
-            Kite::SDK::AssetIOStatus::Ok &&
+    if (assetIOService->ReadVfsBinary(
+            assetIOService->User, g_Owner, projectRelativePath, sink, &sinkUser) !=
+            Kite::SDK::AssetIOStatus::Ok ||
         sinkUser.Text.empty()) {
         return false;
     }

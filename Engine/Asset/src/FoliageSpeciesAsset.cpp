@@ -144,6 +144,7 @@ bool FoliageSpeciesAsset::Deserialize(std::string_view source, FoliageSpeciesAss
     outAsset.MinSlopeDeg = doc.Root->GetFloat("minSlopeDeg", 0.0f);
     outAsset.MaxSlopeDeg = doc.Root->GetFloat("maxSlopeDeg", 45.0f);
     if (const auto* prop = doc.Root->GetProperty("splatLayerWeights")) {
+        outAsset.SplatLayerWeights.fill(0.0f);
         const auto vals = prop->AsFloatArray();
         for (size_t i = 0; i < std::min<size_t>(vals.size(), 8u); ++i) {
             outAsset.SplatLayerWeights[i] = vals[i];

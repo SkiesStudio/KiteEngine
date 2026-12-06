@@ -47,7 +47,7 @@ std::uint64_t Align8(std::uint64_t v) noexcept {
     return (v + 7ull) & ~7ull;
 }
 
-std::uint32_t ComputeCRC32(const void* data, std::size_t size) noexcept {
+std::uint32_t ComputeCRC32(const void* data, std::size_t size, std::uint32_t seed = 0u) noexcept {
     static const auto table = [] {
         std::array<std::uint32_t, 256> t{};
         for (std::uint32_t i = 0u; i < 256u; ++i) {
@@ -59,7 +59,7 @@ std::uint32_t ComputeCRC32(const void* data, std::size_t size) noexcept {
         }
         return t;
     }();
-    std::uint32_t crc = 0xFFFFFFFFu;
+    std::uint32_t crc = seed ^ 0xFFFFFFFFu;
     const auto* bytes = static_cast<const std::uint8_t*>(data);
     for (std::size_t i = 0u; i < size; ++i) {
         crc = table[(crc ^ bytes[i]) & 0xFFu] ^ (crc >> 8u);
@@ -499,7 +499,8 @@ bool FoliageContainer::SerializeVolumeToBytes(const std::vector<FoliageSpatialCe
     SerializeOvrdSection(overrides, ovrdSec);
 
     std::vector<FoliKTDCSectionEntryV2> secs(4u);
-    const std::uint64_t payloadOffset = Align8(sizeof(FoliKTDCHeaderV2) + secs.size() * sizeof(FoliKTDCSectionEntryV2));
+    const std::uint64_t rawTableEnd = sizeof(FoliKTDCHeaderV2) + secs.size() * sizeof(FoliKTDCSectionEntryV2);
+    const std::uint64_t payloadOffset = Align8(rawTableEnd);
 
     std::memcpy(secs[0].SectionFourCC, "META", 4);
     secs[0].SectionSchemaVersion = 1u;
@@ -521,21 +522,24 @@ bool FoliageContainer::SerializeVolumeToBytes(const std::vector<FoliageSpatialCe
     secs[2].SectionFlags = 0u;
     secs[2].Offset64 = Align8(secs[1].Offset64 + secs[1].Size64);
     secs[2].Size64 = specSec.size();
-    secs[2].SectionCRC32 = ComputeCRC32(specSec.data(), specSec.size());
+    secs[2].SectionCRC32 = specSec.empty() ? 0u : ComputeCRC32(specSec.data(), specSec.size());
 
     std::memcpy(secs[3].SectionFourCC, "OVRD", 4);
     secs[3].SectionSchemaVersion = 2u;
     secs[3].SectionFlags = 0u;
     secs[3].Offset64 = Align8(secs[2].Offset64 + secs[2].Size64);
     secs[3].Size64 = ovrdSec.size();
-    secs[3].SectionCRC32 = ComputeCRC32(ovrdSec.data(), ovrdSec.size());
+    secs[3].SectionCRC32 = ovrdSec.empty() ? 0u : ComputeCRC32(ovrdSec.data(), ovrdSec.size());
 
     const std::uint64_t totalSize = Align8(secs[3].Offset64 + secs[3].Size64);
     FoliKTDCHeaderV2 hdr{};
-    hdr.ContainerVersion = 2u;
+    hdr.ContainerVersion = 1u;
     hdr.SectionCount = static_cast<std::uint32_t>(secs.size());
-    hdr.PayloadOffset64 = payloadOffset;
+    hdr.PayloadOffset64 = rawTableEnd;
     hdr.TotalSize64 = totalSize;
+    std::uint32_t hdrCrc = ComputeCRC32(&hdr, sizeof(hdr), 0u);
+    hdrCrc = ComputeCRC32(secs.data(), secs.size() * sizeof(FoliKTDCSectionEntryV2), hdrCrc);
+    hdr.HeaderCRC32 = hdrCrc;
 
     outBytes.assign(static_cast<std::size_t>(totalSize), 0u);
     std::memcpy(outBytes.data(), &hdr, sizeof(hdr));
@@ -544,8 +548,6 @@ bool FoliageContainer::SerializeVolumeToBytes(const std::vector<FoliageSpatialCe
     if (cellSize > 0u) std::memcpy(outBytes.data() + secs[1].Offset64, cellPtr, cellSize);
     if (!specSec.empty()) std::memcpy(outBytes.data() + secs[2].Offset64, specSec.data(), specSec.size());
     if (!ovrdSec.empty()) std::memcpy(outBytes.data() + secs[3].Offset64, ovrdSec.data(), ovrdSec.size());
-    hdr.HeaderCRC32 = ComputeCRC32(outBytes.data(), static_cast<std::size_t>(payloadOffset));
-    std::memcpy(outBytes.data(), &hdr, sizeof(hdr));
     return true;
 }
 

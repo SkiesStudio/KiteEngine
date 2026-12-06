@@ -2043,6 +2043,57 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(FoliagePhysicsAndInteractionTests PROPERTIES LABELS "plugins;foliage;cpu;m35" TIMEOUT 120)
+
+    add_executable(KiteM45FoliagePersistenceAndBrushesTests
+        src/Test_M45FoliagePersistenceAndBrushes.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePersistence.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageScatterEngine.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliageBrushes.cpp
+    )
+    add_dependencies(KiteM45FoliagePersistenceAndBrushesTests
+        KiteTestFoliageRuntimeDll
+        KiteTestFoliageEditorDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteM45FoliagePersistenceAndBrushesTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/include"
+    )
+    target_link_libraries(KiteM45FoliagePersistenceAndBrushesTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteM45FoliagePersistenceAndBrushesTests PRIVATE
+        KITE_TEST_FOLIAGE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestFoliageRuntimeDll>"
+        KITE_TEST_FOLIAGE_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestFoliageEditorDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM45FoliagePersistenceAndBrushesTests)
+    endif()
+    add_custom_command(TARGET KiteM45FoliagePersistenceAndBrushesTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM45FoliagePersistenceAndBrushesTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteM45FoliagePersistenceAndBrushesTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM45FoliagePersistenceAndBrushesTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M45FoliagePersistenceAndBrushesTests
+        COMMAND KiteM45FoliagePersistenceAndBrushesTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(M45FoliagePersistenceAndBrushesTests PROPERTIES LABELS "plugins;foliage;cpu;m45" TIMEOUT 120)
 endif()
 
 if(KITE_BUILD_EDITOR)
