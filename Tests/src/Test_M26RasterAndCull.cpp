@@ -621,7 +621,7 @@ namespace {
                     glm::vec3(0.0f, 0.0f, 20.0f),
                     glm::vec3(0.0f, 0.0f, 0.0f),
                     glm::vec3(0.0f, 1.0f, 0.0f));
-                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 200.0f);
+                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 200.0f, 0.1f);
                 const glm::mat4 viewProj = proj * view;
 
                 DAGCutConstants c{};
@@ -856,7 +856,7 @@ namespace {
                 glm::vec3(0.0f, 0.0f, 80.0f),
                 glm::vec3(0.0f, 0.0f, 0.0f),
                 glm::vec3(0.0f, 1.0f, 0.0f));
-            const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 500.0f);
+            const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 500.0f, 0.1f);
             const glm::mat4 viewProj = proj * view;
 
             // Choose an error threshold on CPU so a single visible cbvh8k instance selects k in [7, 15] clusters:
@@ -1019,7 +1019,7 @@ namespace {
 
                 const glm::vec3 camPos(0.0f, 10.0f, 0.0f);
                 const glm::mat4 view = glm::lookAtRH(camPos, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
-                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 0.1f, 200.0f);
+                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 200.0f, 0.1f);
                 const glm::mat4 vp = proj * view;
 
                 const GPUInstanceData inst1M = MakeInstance(
@@ -1046,12 +1046,12 @@ namespace {
                             "Sub-test 6 CPU unoccluded cut failed");
                 std::sort(cpuUnoccluded.begin(), cpuUnoccluded.end());
 
-                const std::vector<float> clearDepth(static_cast<size_t>(kW) * kH, 1.0f);
-                const std::vector<float> fullOcclDepth(static_cast<size_t>(kW) * kH, 0.05f);
-                std::vector<float> halfOcclDepth(static_cast<size_t>(kW) * kH, 1.0f);
+                const std::vector<float> clearDepth(static_cast<size_t>(kW) * kH, 0.0f);
+                const std::vector<float> fullOcclDepth(static_cast<size_t>(kW) * kH, 0.95f);
+                std::vector<float> halfOcclDepth(static_cast<size_t>(kW) * kH, 0.0f);
                 for (uint32_t y = 0u; y < kH; ++y) {
                     for (uint32_t x = 0u; x < kW / 2u; ++x) {
-                        halfOcclDepth[static_cast<size_t>(y) * kW + x] = 0.05f;
+                        halfOcclDepth[static_cast<size_t>(y) * kW + x] = 0.95f;
                     }
                 }
 
@@ -1181,7 +1181,7 @@ namespace {
             {
                 const glm::vec3 camPos(0.0f, 0.0f, 12.0f);
                 const glm::mat4 view = glm::lookAtRH(camPos, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 200.0f);
+                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 200.0f, 0.1f);
                 const glm::mat4 vp = proj * view;
 
                 DAGCutConstants coneConst{};
@@ -1275,7 +1275,7 @@ namespace {
             {
                 const glm::vec3 camPos(0.0f, 0.0f, 80.0f);
                 const glm::mat4 view = glm::lookAtRH(camPos, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 500.0f);
+                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 500.0f, 0.1f);
                 const glm::mat4 vp = proj * view;
 
                 std::vector<GPUInstanceData> qInsts(4);
@@ -1413,7 +1413,7 @@ namespace {
                 const glm::vec3 meshPos(0.0f, 0.0f, -60.0f); // distance = 110 -> ~2.0 px/tri (< 4 px threshold)
                 const glm::mat4 view = glm::lookAtRH(camPos, meshPos, glm::vec3(0.0f, 1.0f, 0.0f));
                 const glm::mat4 proj = glm::perspectiveRH_ZO(
-                    glm::radians(60.0f), static_cast<float>(kWidth) / static_cast<float>(kHeight), 0.1f, 500.0f);
+                    glm::radians(60.0f), static_cast<float>(kWidth) / static_cast<float>(kHeight), 500.0f, 0.1f);
                 const glm::mat4 vp = proj * view;
 
                 GPUInstanceData instReal = MakeInstance(
@@ -1582,8 +1582,8 @@ namespace {
                     synVerts[base + 2].Position = { x1, yBot, z }; // bot-right
                     synVerts[base + 3].Position = { x1, yTop, z }; // top-right
                 };
-                setQuad(0u, 0.25f); // Front quad (cluster depth = 0.25)
-                setQuad(4u, 0.75f); // Back quad  (cluster depth = 0.75)
+                setQuad(0u, 0.75f); // Front quad (cluster depth = 0.75 in Reversed-Z)
+                setQuad(4u, 0.25f); // Back quad  (cluster depth = 0.25 in Reversed-Z)
                 setQuad(8u, 0.50f); // CW quad for backface cull test
 
                 // Tri0: (0, 1, 2) CCW; Tri1: (0, 2, 3) CCW. Diagonal (0 <-> 2) is shared watertight.
@@ -1708,8 +1708,8 @@ namespace {
                                 std::to_string(backFirst ? 1 : 0) + ", hits=" + std::to_string(hitCount) + ")");
                 };
 
-                runOrderAndVerify(false, 0u, 0.25f);
-                runOrderAndVerify(true, 1u, 0.25f);
+                runOrderAndVerify(false, 0u, 0.75f);
+                runOrderAndVerify(true, 1u, 0.75f);
 
                 // Backface vs Two-Sided cull check
                 {
@@ -2025,9 +2025,9 @@ namespace {
 
                 // Build clean isolated UnifiedGeometryArena with:
                 // 0: HW quad [8..56, 8..56] at z=0.50 (2 CCW tris -> draw0)
-                // 1: SW T_near covering (16, 16) at z=0.25 (closer -> SW wins)
-                // 2: SW T_far  covering (40, 16) at z=0.75 (farther -> HW wins)
-                // 3: SW T_sky  covering (4, 4)   at z=0.60 (over sky -> SW wins)
+                // 1: SW T_near covering (16, 16) at z=0.75 (closer -> SW wins under Reversed-Z)
+                // 2: SW T_far  covering (40, 16) at z=0.25 (farther -> HW wins under Reversed-Z)
+                // 3: SW T_sky  covering (4, 4)   at z=0.40 (over sky -> SW wins)
                 std::vector<RHI::RHIVertex3D> geomVerts;
                 std::vector<uint32_t> geomIndices;
                 const uint32_t hwFirstIdx = static_cast<uint32_t>(geomIndices.size());
@@ -2047,11 +2047,11 @@ namespace {
                     geomIndices.insert(geomIndices.end(), { 0u, 1u, 2u, 1u, 3u, 2u });
                 }
                 const auto [nearFirstIdx, nearBaseVert] = makeCCWTri(
-                    geomVerts, geomIndices, 12.0f, 24.0f, 26.0f, 24.0f, 12.0f, 10.0f, 0.25f, kW, kH);
+                    geomVerts, geomIndices, 12.0f, 24.0f, 26.0f, 24.0f, 12.0f, 10.0f, 0.75f, kW, kH);
                 const auto [farFirstIdx, farBaseVert] = makeCCWTri(
-                    geomVerts, geomIndices, 36.0f, 24.0f, 50.0f, 24.0f, 36.0f, 10.0f, 0.75f, kW, kH);
+                    geomVerts, geomIndices, 36.0f, 24.0f, 50.0f, 24.0f, 36.0f, 10.0f, 0.25f, kW, kH);
                 const auto [skyFirstIdx, skyBaseVert] = makeCCWTri(
-                    geomVerts, geomIndices, 1.0f, 8.0f, 10.0f, 8.0f, 1.0f, 0.0f, 0.60f, kW, kH);
+                    geomVerts, geomIndices, 1.0f, 8.0f, 10.0f, 8.0f, 1.0f, 0.0f, 0.40f, kW, kH);
 
                 UnifiedGeometryArena subArena;
                 ok &= Check(subArena.Init({ 2u * 1024u * 1024u, 2u * 1024u * 1024u }),
@@ -2236,7 +2236,7 @@ namespace {
                         vd.descriptor = depthTex.GetDSV();
                         vd.loadOp = nri::LoadOp::CLEAR;
                         vd.storeOp = nri::StoreOp::STORE;
-                        vd.clearValue.depthStencil.depth = 1.0f;
+                        vd.clearValue.depthStencil.depth = 0.0f;
                         nri::RenderingDesc rd{};
                         rd.colors = &vc;
                         rd.colorNum = 1u;
@@ -2266,8 +2266,8 @@ namespace {
                         const auto* depthPx = reinterpret_cast<const float*>(depthBytes.data());
                         auto pxIdx = [&](uint32_t x, uint32_t y) { return static_cast<size_t>(y) * kW + x; };
 
-                        // Region 1: T_near (16, 16) -> SW (drawPlus1 == 2) must win at z=0.25
-                        ok &= Check((visPx[pxIdx(16u, 16u)] >> 7u) == 2u && std::abs(depthPx[pxIdx(16u, 16u)] - 0.25f) < 1e-3f,
+                        // Region 1: T_near (16, 16) -> SW (drawPlus1 == 2) must win at z=0.75
+                        ok &= Check((visPx[pxIdx(16u, 16u)] >> 7u) == 2u && std::abs(depthPx[pxIdx(16u, 16u)] - 0.75f) < 1e-3f,
                                     std::string(backendName) + " Sub-test 12 (buf=" + (useBufFallback ? "1" : "0") +
                                     ") T_near mismatch (visDraw=" + std::to_string(visPx[pxIdx(16u, 16u)] >> 7u) +
                                     ", z=" + std::to_string(depthPx[pxIdx(16u, 16u)]) + ")");
@@ -2276,16 +2276,16 @@ namespace {
                                     std::string(backendName) + " Sub-test 12 (buf=" + (useBufFallback ? "1" : "0") +
                                     ") T_far mismatch (visDraw=" + std::to_string(visPx[pxIdx(40u, 16u)] >> 7u) +
                                     ", z=" + std::to_string(depthPx[pxIdx(40u, 16u)]) + ")");
-                        // Region 3: T_sky (4, 4) -> SW (drawPlus1 == 4) must win at z=0.60
-                        ok &= Check((visPx[pxIdx(4u, 4u)] >> 7u) == 4u && std::abs(depthPx[pxIdx(4u, 4u)] - 0.60f) < 1e-3f,
+                        // Region 3: T_sky (4, 4) -> SW (drawPlus1 == 4) must win at z=0.40
+                        ok &= Check((visPx[pxIdx(4u, 4u)] >> 7u) == 4u && std::abs(depthPx[pxIdx(4u, 4u)] - 0.40f) < 1e-3f,
                                     std::string(backendName) + " Sub-test 12 (buf=" + (useBufFallback ? "1" : "0") +
                                     ") T_sky mismatch (visDraw=" + std::to_string(visPx[pxIdx(4u, 4u)] >> 7u) +
                                     ", z=" + std::to_string(depthPx[pxIdx(4u, 4u)]) + ")");
                         // Region 4: Untouched HW pixel (30, 40) -> HW (drawPlus1 == 1) at z=0.50
                         ok &= Check((visPx[pxIdx(30u, 40u)] >> 7u) == 1u && std::abs(depthPx[pxIdx(30u, 40u)] - 0.50f) < 1e-3f,
                                     std::string(backendName) + " Sub-test 12 untouched HW pixel mismatch");
-                        // Region 5: Untouched Sky pixel (60, 60) -> VisID == 0, depth == 1.0
-                        ok &= Check(visPx[pxIdx(60u, 60u)] == 0u && std::abs(depthPx[pxIdx(60u, 60u)] - 1.0f) < 1e-3f,
+                        // Region 5: Untouched Sky pixel (60, 60) -> VisID == 0, depth == 0.0
+                        ok &= Check(visPx[pxIdx(60u, 60u)] == 0u && std::abs(depthPx[pxIdx(60u, 60u)] - 0.0f) < 1e-3f,
                                     std::string(backendName) + " Sub-test 12 untouched Sky pixel mismatch");
                     }
 
@@ -2301,7 +2301,7 @@ struct VSOut { float4 Pos : SV_Position; };
 VSOut VSMain(uint vid : SV_VertexID) {
     float2 uv = float2((vid << 1u) & 2u, vid & 2u);
     VSOut o;
-    o.Pos = float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.40f, 1.0f);
+    o.Pos = float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.60f, 1.0f);
     return o;
 }
 float4 PSMain() : SV_Target0 { return float4(0.0f, 1.0f, 0.0f, 1.0f); }
@@ -2336,7 +2336,7 @@ float4 PSMain() : SV_Target0 { return float4(0.0f, 1.0f, 0.0f, 1.0f); }
                         gfx.Rasterizer.CullMode = nri::CullMode::NONE;
                         gfx.DepthStencil.DepthTestEnable = true;
                         gfx.DepthStencil.DepthWriteEnable = true;
-                        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+                        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
                         gfx.DepthStencil.DepthStencilFormat = nri::Format::D32_SFLOAT;
                         gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
                         gfx.ColorAttachmentFormats = { nri::Format::RGBA8_UNORM };
@@ -2384,12 +2384,12 @@ float4 PSMain() : SV_Target0 { return float4(0.0f, 1.0f, 0.0f, 1.0f); }
                                 const size_t o = (static_cast<size_t>(y) * kW + x) * 4u;
                                 return std::array<uint8_t, 4>{ colBytes[o], colBytes[o + 1], colBytes[o + 2], colBytes[o + 3] };
                             };
-                            const auto pNear = pxRGBA(16u, 16u); // SW depth 0.25 < 0.40 -> occluded (remains black)
-                            const auto pSky  = pxRGBA(4u, 4u);   // SW depth 0.60 > 0.40 -> passes (turns green)
+                            const auto pNear = pxRGBA(16u, 16u); // SW depth 0.75 > 0.60 -> occluded (remains black)
+                            const auto pSky  = pxRGBA(4u, 4u);   // SW depth 0.40 < 0.60 -> passes (turns green)
                             ok &= Check(pNear[0] == 0u && pNear[1] == 0u && pNear[2] == 0u,
-                                        std::string(backendName) + " Sub-test 13A SW pixel z=0.25 must occlude Forward z=0.40");
+                                        std::string(backendName) + " Sub-test 13A SW pixel z=0.75 must occlude Forward z=0.60");
                             ok &= Check(pSky[0] == 0u && pSky[1] >= 250u && pSky[2] == 0u,
-                                        std::string(backendName) + " Sub-test 13A Forward z=0.40 must win over SW z=0.60");
+                                        std::string(backendName) + " Sub-test 13A Forward z=0.60 must win over SW z=0.40");
                         }
                     }
                 };
@@ -2597,7 +2597,7 @@ float4 PSMain() : SV_Target0 { return float4(0.0f, 1.0f, 0.0f, 1.0f); }
                         vc.clearValue.color.ui = { 0u, 0u, 0u, 0u };
                         nri::AttachmentDesc vd{};
                         vd.descriptor = qDepth.GetDSV(); vd.loadOp = nri::LoadOp::CLEAR; vd.storeOp = nri::StoreOp::STORE;
-                        vd.clearValue.depthStencil.depth = 1.0f;
+                        vd.clearValue.depthStencil.depth = 0.0f;
                         nri::RenderingDesc rd{};
                         rd.colors = &vc; rd.colorNum = 1u; rd.depth = vd;
                         cmd.BeginRendering(rd);
@@ -2950,7 +2950,7 @@ float4 PSMain() : SV_Target0 { return float4(0.0f, 1.0f, 0.0f, 1.0f); }
                         vc.clearValue.color.ui = { 0u, 0u, 0u, 0u };
                         nri::AttachmentDesc vd{};
                         vd.descriptor = pDepthTex.GetDSV(); vd.loadOp = nri::LoadOp::CLEAR; vd.storeOp = nri::StoreOp::STORE;
-                        vd.clearValue.depthStencil.depth = 1.0f;
+                        vd.clearValue.depthStencil.depth = 0.0f;
                         nri::RenderingDesc rd{};
                         rd.colors = &vc; rd.colorNum = 1u; rd.depth = vd;
                         cmd.BeginRendering(rd);
@@ -2984,7 +2984,7 @@ float4 PSMain() : SV_Target0 { return float4(0.0f, 1.0f, 0.0f, 1.0f); }
                                 const size_t i = static_cast<size_t>(y) * kPW + x;
                                 if (out.Vis[i] != 0u) ++out.CoveredCount;
                                 if (x >= 36u && x <= 219u && y >= 36u && y <= 219u) {
-                                    if (out.Vis[i] == 0u || out.Depth[i] >= 1.0f) {
+                                    if (out.Vis[i] == 0u || out.Depth[i] <= 0.0f) {
                                         ++out.InteriorHoles;
                                     }
                                 }
@@ -3171,7 +3171,7 @@ float4 PSMain() : SV_Target0 { return float4(0.0f, 1.0f, 0.0f, 1.0f); }
 
                 const glm::vec3 camPos(0.0f, 120.0f, 0.0f);
                 const glm::mat4 view = glm::lookAtRH(camPos, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
-                const glm::mat4 proj = glm::orthoRH_ZO(-128.0f, 128.0f, -72.0f, 72.0f, 1.0f, 250.0f);
+                const glm::mat4 proj = glm::orthoRH_ZO(-128.0f, 128.0f, -72.0f, 72.0f, 250.0f, 1.0f);
                 const glm::mat4 benchVP = proj * view;
 
                 RHITexture bVisTex, bDepthTex, bSwImg;
@@ -3289,7 +3289,7 @@ float4 PSMain() : SV_Target0 { return float4(0.0f, 1.0f, 0.0f, 1.0f); }
                                 vc.clearValue.color.ui = { 0u, 0u, 0u, 0u };
                                 nri::AttachmentDesc vd{};
                                 vd.descriptor = bDepthTex.GetDSV(); vd.loadOp = nri::LoadOp::CLEAR; vd.storeOp = nri::StoreOp::STORE;
-                                vd.clearValue.depthStencil.depth = 1.0f;
+                                vd.clearValue.depthStencil.depth = 0.0f;
                                 nri::RenderingDesc rd{};
                                 rd.colors = &vc; rd.colorNum = 1u; rd.depth = vd;
                                 cmd.BeginRendering(rd);

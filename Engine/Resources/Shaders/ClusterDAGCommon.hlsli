@@ -654,7 +654,7 @@ inline uint KiteClassifyClusterQueue(GPUClusterDAGNode node, GPUInstanceData ins
             cut.ViewProjCol1 * wp.y +
             cut.ViewProjCol2 * wp.z +
             cut.ViewProjCol3 * wp.w;
-        if (!all(isfinite(clip)) || clip.w <= 1e-4f || clip.z <= 0.0f) {
+        if (!all(isfinite(clip)) || clip.w <= 1e-4f || clip.z <= 0.0f || clip.z > clip.w) {
             return KITE_CLUSTER_QUEUE_HW;
         }
         float2 ndc = clip.xy / clip.w;

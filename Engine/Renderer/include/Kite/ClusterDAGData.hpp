@@ -764,7 +764,7 @@ namespace Kite {
                 constants.ViewProjCol2 * wp.z +
                 constants.ViewProjCol3 * wp.w;
             if (!std::isfinite(clip.x) || !std::isfinite(clip.y) || !std::isfinite(clip.z) || !std::isfinite(clip.w) ||
-                clip.w <= 1e-4f || clip.z <= 0.0f) {
+                clip.w <= 1e-4f || clip.z <= 0.0f || clip.z > clip.w) {
                 return ClusterRasterQueueKind::HW;
             }
             const glm::vec2 ndc = glm::vec2(clip.x, clip.y) / clip.w;

@@ -1,11 +1,11 @@
 #ifndef KITE_VISBUFFER64_COMMON_HLSLI
 #define KITE_VISBUFFER64_COMMON_HLSLI
 
-// Shared 64-bit Standard-Z Software Visibility Buffer helpers (`M26-D1.1`)
+// Shared 64-bit Reversed-Z Software Visibility Buffer helpers (`M26-D1.1` / `M36B`)
 // Mirrors `VisibilityBufferData.hpp`.
 
 #define KITE_VISBUFFER64_CLEAR_LO 0x00000000u
-#define KITE_VISBUFFER64_CLEAR_HI 0xFFFFFFFFu
+#define KITE_VISBUFFER64_CLEAR_HI 0x00000000u
 
 inline uint KiteVisBuffer64TileCountX(uint width) {
     return (max(width, 1u) + 7u) >> 3u;

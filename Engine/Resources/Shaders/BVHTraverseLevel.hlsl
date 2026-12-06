@@ -1,3 +1,4 @@
+#include "KiteDepthCommon.hlsli"
 #include "GPUInstanceCommon.hlsli"
 #include "ClusterDAGCommon.hlsli"
 
@@ -114,7 +115,7 @@ bool KiteBVHIsOccludedByHiZ(DAGCutConstants cut, GPUInstanceData inst, float3 bM
             (i & 4u) != 0u ? bMax.z : bMin.z);
         float4 wp = usePrev ? KiteInstanceTransformPrevPoint(inst, lp) : KiteInstanceTransformPoint(inst, lp);
         float4 clip = c0 * wp.x + c1 * wp.y + c2 * wp.z + c3 * wp.w;
-        if (!all(isfinite(clip)) || clip.w <= 1e-4f || clip.z <= 0.0f) {
+        if (!all(isfinite(clip)) || clip.w <= 1e-4f || clip.z > clip.w) {
             return false; // Near-plane cross or invalid projection fails open
         }
         float3 ndc = clip.xyz / clip.w;
@@ -122,7 +123,7 @@ bool KiteBVHIsOccludedByHiZ(DAGCutConstants cut, GPUInstanceData inst, float3 bM
         maxNDC = max(maxNDC, ndc);
     }
 
-    float objMinZ = saturate(minNDC.z);
+    float objMaxZ = saturate(maxNDC.z);
     float2 uvMin = saturate(float2(minNDC.x * 0.5f + 0.5f, 0.5f - maxNDC.y * 0.5f));
     float2 uvMax = saturate(float2(maxNDC.x * 0.5f + 0.5f, 0.5f - minNDC.y * 0.5f));
 
@@ -155,11 +156,11 @@ bool KiteBVHIsOccludedByHiZ(DAGCutConstants cut, GPUInstanceData inst, float3 bM
     float z10 = KiteLoadHiZMip(mip, uint2(tx1, ty0));
     float z01 = KiteLoadHiZMip(mip, uint2(tx0, ty1));
     float z11 = KiteLoadHiZMip(mip, uint2(tx1, ty1));
-    float hizMax = max(max(z00, z10), max(z01, z11));
-    if (!isfinite(hizMax) || hizMax >= 0.99999f) {
+    float hizMin = min(min(z00, z10), min(z01, z11));
+    if (!isfinite(hizMin) || KiteIsSkyDepth(hizMin)) {
         return false;
     }
-    return objMinZ > (hizMax + cut.CullThresholds.x);
+    return objMaxZ < (hizMin - cut.CullThresholds.x);
 }
 
 uint GetEffectiveArgCapacity(DAGCutConstants cut) {

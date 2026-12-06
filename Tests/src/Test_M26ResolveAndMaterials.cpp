@@ -569,7 +569,7 @@ namespace {
                 dAtt.descriptor = depthTex.GetDSV();
                 dAtt.loadOp = nri::LoadOp::CLEAR;
                 dAtt.storeOp = nri::StoreOp::STORE;
-                dAtt.clearValue.depthStencil.depth = 1.0f;
+                dAtt.clearValue.depthStencil.depth = 0.0f;
                 nri::RenderingDesc rd{};
                 rd.depth = dAtt;
                 cmd.BeginRendering(rd);

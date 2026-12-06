@@ -49,9 +49,9 @@ namespace Kite {
         return true;
     }
 
-    inline constexpr uint64_t kVisBuffer64ClearValue = 0xFFFFFFFF00000000ull;
+    inline constexpr uint64_t kVisBuffer64ClearValue = 0x0000000000000000ull;
     inline constexpr uint32_t kVisBuffer64ClearLo    = 0x00000000u;
-    inline constexpr uint32_t kVisBuffer64ClearHi    = 0xFFFFFFFFu;
+    inline constexpr uint32_t kVisBuffer64ClearHi    = 0x00000000u;
 
     inline constexpr uint32_t ComputeVisBuffer64TileCountX(uint32_t width) {
         return (std::max(width, 1u) + 7u) >> 3u;

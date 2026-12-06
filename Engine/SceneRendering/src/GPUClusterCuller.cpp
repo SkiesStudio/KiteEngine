@@ -57,7 +57,7 @@ namespace Kite {
 
             auto failDesc = RHI::RHITextureDesc::StorageTexture2D(1u, 1u, RHI::RHITextureFormat::R32_FLOAT, "ClusterHiZFailOpen");
             failDesc.Usage = failDesc.Usage | RHI::RHITextureUsage::HostTransfer;
-            if (!m_FailOpenOneTex.Init(failDesc) || !UploadSingleFloatTex1x1(m_FailOpenOneTex, 1.0f)) {
+            if (!m_FailOpenOneTex.Init(failDesc) || !UploadSingleFloatTex1x1(m_FailOpenOneTex, 0.0f)) {
                 Shutdown();
                 return false;
             }

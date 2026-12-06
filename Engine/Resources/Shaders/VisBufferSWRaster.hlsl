@@ -1,4 +1,4 @@
-// VisBufferSWRaster.hlsl — M26-D1.1 Standard-Z 64-bit InterlockedMin Compute Micro-Polygon Rasterizer (SM 6.6)
+// VisBufferSWRaster.hlsl — M26-D1.1 Reversed-Z 64-bit InterlockedMax Compute Micro-Polygon Rasterizer (SM 6.6)
 // Supports both native RWTexture2D<uint64_t> (R64_UINT) and 8x8 tile-swizzled RWStructuredBuffer<uint64_t> fallback.
 
 #include "GPUInstanceCommon.hlsli"
@@ -119,9 +119,9 @@ void SWWritePixel64(uint px, uint py, float depth, uint packedVisID)
     const uint64_t key = KitePackVisBuffer64Key(depth, packedVisID);
 #if defined(KITE_VISBUFFER64_USE_BUFFER_FALLBACK)
     const uint swizzleIdx = KiteVisBuffer64SwizzleIndex(px, py, u_TilesX);
-    InterlockedMin(u_VisBuffer64Buf[swizzleIdx], key);
+    InterlockedMax(u_VisBuffer64Buf[swizzleIdx], key);
 #else
-    InterlockedMin(u_VisBuffer64[uint2(px, py)], key);
+    InterlockedMax(u_VisBuffer64[uint2(px, py)], key);
 #endif
 }
 

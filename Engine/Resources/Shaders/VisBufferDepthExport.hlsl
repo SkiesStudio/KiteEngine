@@ -1,7 +1,8 @@
-// VisBufferDepthExport.hlsl — M26-D1.2 Unified HW/SW Visibility & Standard-Z Depth Merge (SM 6.6)
-// Reads 64-bit Standard-Z SW VisBuffer64 (R64_UINT image or 8x8 tile-swizzled buffer fallback) and
-// writes surviving pixels via hardware depth test (CompareOp::LESS) into VisBuffer (R32_UINT) & SceneDepth (D32_FLOAT).
+// VisBufferDepthExport.hlsl — M26-D1.2 Unified HW/SW Visibility & Reversed-Z Depth Merge (SM 6.6)
+// Reads 64-bit Reversed-Z SW VisBuffer64 (R64_UINT image or 8x8 tile-swizzled buffer fallback) and
+// writes surviving pixels via hardware depth test (CompareOp::GREATER) into VisBuffer (R32_UINT) & SceneDepth (D32_FLOAT).
 
+#include "KiteDepthCommon.hlsli"
 #include "VisBuffer64Common.hlsli"
 
 cbuffer VisBufferDepthExportCB : register(b0, space0)
@@ -57,13 +58,13 @@ DepthExportPSOut PSMain(DepthExportVSOut input)
 
     const uint packedVisID = uint(packedKey & 0xFFFFFFFFull);
     const uint depthBits   = uint(packedKey >> 32u);
-    if (packedVisID == 0u || depthBits >= 0x3F800000u)
+    if (packedVisID == 0u || depthBits == 0u || depthBits > 0x3F800000u)
     {
         discard;
     }
 
     const float swDepth = asfloat(depthBits);
-    if (swDepth < 0.0f || swDepth >= 1.0f)
+    if (swDepth <= 0.0f || swDepth > 1.0f)
     {
         discard;
     }

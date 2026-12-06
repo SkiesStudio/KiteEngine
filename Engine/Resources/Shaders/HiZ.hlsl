@@ -2,6 +2,8 @@
 // allocated reduction level so the RHI can expose legal storage views on both
 // D3D12 and Vulkan without relying on multi-mip UAV aliasing.
 
+#include "KiteDepthCommon.hlsli"
+
 cbuffer HiZConstants : register(b0, space0) {
     float4 u_SourceSize;       // width, height, 1/width, 1/height
     float4 u_DestinationSize;  // width, height, 1/width, 1/height
@@ -41,8 +43,9 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     float b = LoadSource(base + uint2(1u, 0u));
     float c = LoadSource(base + uint2(0u, 1u));
     float d = LoadSource(base + uint2(1u, 1u));
-    // Engine depth is [0, 1] (0=near, 1=far). Nearest blocker uses min() (SSR); farthest occlusion uses max() (Hi-Z culling).
-    bool useMax = (u_Params.z >= 0.5);
+    // Reversed-Z depth is [1, 0] (1=near, 0=far). Nearest blocker uses max() (SSR, u_Params.z < 0.5);
+    // farthest occlusion uses min() (Hi-Z culling, u_Params.z >= 0.5).
+    bool useMax = (u_Params.z < 0.5);
     float reduced = useMax ? max(max(a, b), max(c, d)) : min(min(a, b), min(c, d));
 
     // Conservative odd-edge reduction: fold the trailing odd border column/row
@@ -88,7 +91,7 @@ float4 VisualizePSMain(VisualizeVSOutput input) : SV_Target {
     uint2 texel = min(uint2(saturate(input.TexCoord) * float2(levelSize)), levelSize - 1u);
     float depth = u_SourceDepth.Load(int3(texel, 0));
     if (!isfinite(depth)) return float4(1.0, 0.0, 1.0, 1.0);
-    if (depth >= 0.9999) return float4(0.0, 0.0, 0.0, 1.0);
-    float nearTone = pow(saturate(1.0 - saturate(depth)), 0.25);
+    if (KiteIsSkyDepth(depth)) return float4(0.0, 0.0, 0.0, 1.0);
+    float nearTone = pow(saturate(depth), 0.25);
     return float4(nearTone, nearTone, nearTone, 1.0);
 }
