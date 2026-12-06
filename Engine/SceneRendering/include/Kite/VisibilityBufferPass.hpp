@@ -170,6 +170,7 @@ namespace Kite {
         const RootSignatureValidationResult& GetMeshRasterLayoutValidation() const { return m_MeshRasterValidation; }
         const RootSignatureValidationResult& GetMatEvalLayoutValidation() const { return m_MatEvalValidation; }
         const RootSignatureValidationResult& GetDeferredLightLayoutValidation() const { return m_DeferredLightValidation; }
+        const RootSignatureValidationResult& GetDeferredTileClassifyLayoutValidation() const { return m_DeferredTileClassifyValidation; }
         const RootSignatureValidationResult& GetBinningLayoutValidation() const { return m_BinningValidation; }
         bool HasMeshShaderPipeline() const { return m_MeshRasterAvailable; }
         const std::string& GetMeshShaderDiagnostic() const { return m_MeshRasterDiagnostic; }
@@ -474,6 +475,30 @@ namespace Kite {
         bool ReadbackBinnedTelemetry(VisBinTelemetry& outTelemetry) const;
         bool ReadbackWaveTelemetry(uint32_t& outFastExecutions, uint32_t& outSlowFallbacks) const;
 
+        // M37B-A0.1: VisDeferredLighting 8x8 Shading-Tile Binning
+        KITE_API bool EnsureDeferredTileBinningInitialized();
+        bool IsDeferredTileBinningAvailable() const { return m_DeferredBinningAvailable; }
+        const std::string& GetDeferredBinningDiagnostic() const { return m_DeferredBinningDiagnostic; }
+        bool HasPreparedDeferredTileBinning() const { return m_PreparedDeferredBinning; }
+        bool PrepareDeferredTileBinning(const VisResolveDispatchInputs& inputs,
+                                        uint32_t classifyFeatureFlags = 0u,
+                                        uint32_t tileCapacityOverride = 0u);
+        bool DeclareDeferredTileClassifyReads(RenderGraph& graph,
+                                              std::string_view classifyPassName,
+                                              const VisResolveDispatchInputs& inputs) const;
+        bool DeclareDeferredBinnedIndirectReads(RenderGraph& graph,
+                                                std::string_view passName) const;
+        KITE_API bool RecordDeferredTileClassify(RHI::RHICommandBuffer& commands,
+                                                 const VisResolveDispatchInputs& inputs);
+        KITE_API bool ReadbackDeferredTileTelemetry(VisDeferredTileTelemetry& outTelemetry) const;
+        bool GetLastResolvedDeferredTileTelemetry(VisDeferredTileTelemetry& outTelemetry) const {
+            if (!m_HasResolvedDeferredTileTelemetry) {
+                return false;
+            }
+            outTelemetry = m_LastResolvedDeferredTileTelemetry;
+            return true;
+        }
+
         KITE_API void StampCompletion(RHI::RHICompletionToken token);
 
     private:
@@ -495,8 +520,15 @@ namespace Kite {
             RHI::RHIBuffer BinArgsBuffer;
             RHI::RHIBuffer BinTileListBuffer;
             RHI::RHIBuffer BinTelemetryBuffer;
+            RHI::RHIBuffer DeferredBinCB;
+            RHI::RHIBuffer DeferredBinArgsBuffer;
+            RHI::RHIBuffer DeferredBinTileListBuffer;
+            RHI::RHIBuffer DeferredBinTelemetryBuffer;
+            RHI::RHIBuffer DeferredBinTelemetryReadback;
             RHI::RHIBuffer Stage1ExtractCB;
             uint32_t BinTileCapacity = 0u;
+            uint32_t DeferredBinTileCapacity = 0u;
+            bool HasPendingDeferredTelemetryCopy = false;
             nri::DescriptorSet* RasterSpace8Set = nullptr;
             nri::DescriptorSet* CutoutRasterSpace8Set = nullptr;
             nri::DescriptorSet* CutoutRasterSpace9Set = nullptr;
@@ -521,6 +553,8 @@ namespace Kite {
             nri::DescriptorSet* BinningSpace2Set = nullptr;
             nri::DescriptorSet* BinningSpace8Set = nullptr;
             nri::DescriptorSet* BinningSpace9Set = nullptr;
+            nri::DescriptorSet* DeferredClassifySpace2Set = nullptr;
+            nri::DescriptorSet* DeferredClassifySpace8Set = nullptr;
             nri::DescriptorSet* Stage1ExtractSpace2Set = nullptr;
             nri::DescriptorSet* Stage1ExtractSpace8Set = nullptr;
             nri::DescriptorSet* Stage1ExtractWPOSpace2Set = nullptr;
@@ -534,6 +568,7 @@ namespace Kite {
         bool InitSlots();
         bool EnsureWaveClearInitialized();
         bool EnsureBinningSlotBuffers(SlotResources& slot, size_t slotIndex, uint32_t minTileCapacity);
+        bool EnsureDeferredBinSlotBuffers(SlotResources& slot, size_t slotIndex, uint32_t minTileCapacity);
         bool UpdateMatEvalBindings(SlotResources& slot,
                                    RHI::RHIDescriptorPool& pool,
                                    const VisResolveDispatchInputs& inputs,
@@ -557,6 +592,7 @@ namespace Kite {
         std::string m_Diagnostic;
         std::string m_MeshRasterDiagnostic;
         std::string m_BinningDiagnostic;
+        std::string m_DeferredBinningDiagnostic;
         uint64_t m_DeviceEpoch = 0ull;
         bool m_Initialized = false;
         bool m_PreparedFrame = false;
@@ -566,15 +602,21 @@ namespace Kite {
         bool m_WaveClearAvailable = false;
         bool m_BinningAvailable = false;
         bool m_PreparedBinning = false;
+        bool m_DeferredBinningAvailable = false;
+        bool m_PreparedDeferredBinning = false;
+        bool m_HasResolvedDeferredTileTelemetry = false;
         size_t m_ActiveSlot = 0u;
         uint32_t m_PreparedRecordCount = 0u;
         uint32_t m_PreparedBinTileCapacity = 0u;
         uint32_t m_PreparedBinModeFlags = 0u;
+        uint32_t m_PreparedDeferredTileCapacity = 0u;
+        VisDeferredTileTelemetry m_LastResolvedDeferredTileTelemetry{};
 
         RootSignatureValidationResult m_RasterValidation{};
         RootSignatureValidationResult m_MeshRasterValidation{};
         RootSignatureValidationResult m_MatEvalValidation{};
         RootSignatureValidationResult m_DeferredLightValidation{};
+        RootSignatureValidationResult m_DeferredTileClassifyValidation{};
         RootSignatureValidationResult m_BinningValidation{};
 
         RHI::RHIPipelineLayout m_RasterLayout;
@@ -583,6 +625,7 @@ namespace Kite {
         RHI::RHIPipelineLayout m_CutoutMeshRasterLayout;
         RHI::RHIPipelineLayout m_MatEvalLayout;
         RHI::RHIPipelineLayout m_DeferredLightLayout;
+        RHI::RHIPipelineLayout m_DeferredTileClassifyLayout;
         RHI::RHIPipelineLayout m_BinningLayout;
         RHI::RHIPipelineLayout m_WaveClearLayout;
         RHI::RHIPipelineLayout m_Stage1ExtractLayout;
@@ -606,6 +649,9 @@ namespace Kite {
         RHI::RHIShaderBytecode m_BinClearCS;
         RHI::RHIShaderBytecode m_BinClassifyCS;
         RHI::RHIShaderBytecode m_BinFinalizeCS;
+        RHI::RHIShaderBytecode m_DefBinClearCS;
+        RHI::RHIShaderBytecode m_DefBinClassifyCS;
+        RHI::RHIShaderBytecode m_DefBinFinalizeCS;
         std::array<RHI::RHIShaderBytecode, kVisBinFamilyCount> m_BinnedMatEvalCS{};
         nri::Pipeline* m_MatEvalPSO = nullptr;
         nri::Pipeline* m_DeferredLightPSO = nullptr;
@@ -614,6 +660,9 @@ namespace Kite {
         nri::Pipeline* m_BinClearPSO = nullptr;
         nri::Pipeline* m_BinClassifyPSO = nullptr;
         nri::Pipeline* m_BinFinalizePSO = nullptr;
+        nri::Pipeline* m_DefBinClearPSO = nullptr;
+        nri::Pipeline* m_DefBinClassifyPSO = nullptr;
+        nri::Pipeline* m_DefBinFinalizePSO = nullptr;
         std::array<nri::Pipeline*, kVisBinFamilyCount> m_BinnedMatEvalPSOs{};
         std::unordered_map<uint64_t, nri::Pipeline*> m_RasterPSOs;
         std::unordered_map<uint64_t, nri::Pipeline*> m_CutoutRasterPSOs;

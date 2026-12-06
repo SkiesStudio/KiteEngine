@@ -97,4 +97,41 @@ uint KiteClassifyVisMaterialFamily(uint recMaterialFlags, uint packedMeta) {
     return KITE_VIS_MAT_FAMILY_GENERIC;
 }
 
+// =========================================================================
+// M37B-A0.1: VisDeferredLighting 8x8 Shading-Tile Binning Contracts
+// =========================================================================
+#define KITE_VIS_DEFERRED_BIN_SLOT_SIMPLE     0u
+#define KITE_VIS_DEFERRED_BIN_SLOT_EXTENDED   1u
+#define KITE_VIS_DEFERRED_BIN_TOTAL_SLOTS     2u
+
+#define KITE_VIS_DEFERRED_CLASSIFY_WRITE_EMPTY    1u
+#define KITE_VIS_DEFERRED_CLASSIFY_SCRATCH_ALPHA  2u
+#define KITE_VIS_DEFERRED_CLASSIFY_DEPTH_CHECK    4u
+#define KITE_VIS_DEFERRED_CLASSIFY_WRITE_REFL     8u
+#define KITE_VIS_DEFERRED_CLASSIFY_FORCE_EXTENDED 16u
+#define KITE_VIS_DEFERRED_CLASSIFY_CHECK_CHANNELS 32u
+
+#define KITE_VIS_DEFERRED_TELEM_FLAG_OVERFLOW        1u
+#define KITE_VIS_DEFERRED_TELEM_FLAG_GLOBAL_FALLBACK 2u
+#define KITE_VIS_DEFERRED_TELEM_FLAG_WAVE_FAST_PATH  4u
+
+struct VisDeferredBinConstants {
+    uint Width;
+    uint Height;
+    uint TileCountX;
+    uint TileCountY;
+
+    uint DrawRecordCount;
+    uint TotalTileCapacity;
+    uint Flags;
+    uint Reserved;
+};
+
+struct VisDeferredLightPushConstants {
+    uint TileListOffset;
+    uint TileCapacity;
+    uint ModeFlags;
+    uint Reserved;
+};
+
 #endif

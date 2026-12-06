@@ -52,28 +52,38 @@ namespace Kite {
         m_Initialized = true;
         m_PreparedFrame = false;
         m_PreparedBinning = false;
+        m_PreparedDeferredBinning = false;
+        m_HasResolvedDeferredTileTelemetry = false;
+        m_LastResolvedDeferredTileTelemetry = {};
         m_Diagnostic.clear();
 
         if (m_Desc.EnableMaterialBinning && !EnsureBinnedResolveInitialized()) {
             Shutdown();
             return false;
         }
+        (void)EnsureDeferredTileBinningInitialized();
         return true;
     }
 
     void VisibilityBufferPass::Shutdown() {
         m_PreparedFrame = false;
         m_PreparedBinning = false;
+        m_PreparedDeferredBinning = false;
+        m_HasResolvedDeferredTileTelemetry = false;
         m_PreparedRecordCount = 0u;
         m_PreparedBinTileCapacity = 0u;
         m_PreparedBinModeFlags = 0u;
+        m_PreparedDeferredTileCapacity = 0u;
+        m_LastResolvedDeferredTileTelemetry = {};
         m_MeshRasterAvailable = false;
         m_CutoutRasterAvailable = false;
         m_CutoutMeshRasterAvailable = false;
         m_WaveClearAvailable = false;
         m_BinningAvailable = false;
+        m_DeferredBinningAvailable = false;
         m_MeshRasterDiagnostic.clear();
         m_BinningDiagnostic.clear();
+        m_DeferredBinningDiagnostic.clear();
         m_ActiveInstancesLease.Reset();
         m_ActiveDrawRecordsLease.Reset();
         m_ActiveMeshArenaLease.Reset();
@@ -107,6 +117,9 @@ namespace Kite {
         m_BinClearPSO = nullptr;
         m_BinClassifyPSO = nullptr;
         m_BinFinalizePSO = nullptr;
+        m_DefBinClearPSO = nullptr;
+        m_DefBinClassifyPSO = nullptr;
+        m_DefBinFinalizePSO = nullptr;
         m_BinnedMatEvalPSOs.fill(nullptr);
         m_RasterVSDirect = {};
         m_RasterVSIndirect = {};
@@ -127,6 +140,9 @@ namespace Kite {
         m_BinClearCS = {};
         m_BinClassifyCS = {};
         m_BinFinalizeCS = {};
+        m_DefBinClearCS = {};
+        m_DefBinClassifyCS = {};
+        m_DefBinFinalizeCS = {};
         for (auto& cs : m_BinnedMatEvalCS) {
             cs = {};
         }
@@ -136,6 +152,7 @@ namespace Kite {
         m_CutoutMeshRasterLayout.Shutdown();
         m_MatEvalLayout.Shutdown();
         m_DeferredLightLayout.Shutdown();
+        m_DeferredTileClassifyLayout.Shutdown();
         m_Stage1ExtractLayout.Shutdown();
         m_Stage1ExtractWPOLayout.Shutdown();
         m_BinningLayout.Shutdown();
@@ -494,8 +511,9 @@ namespace Kite {
                 }
             }
 
-            // 2a-2. Two-Stage Stage 2 Deferred Lighting Compute Layout (22 Root DWORDs: space0 + space2,3,4,5,8,9)
+            // 2a-2. Two-Stage Stage 2 Deferred Lighting Compute Layout (26 Root DWORDs: b9 push + space0 CBVs + space2,3,4,5,8,9)
             {
+                nri::RootConstantDesc dlPush{ 9u, sizeof(VisDeferredLightPushConstants), cs };
                 nri::DescriptorRangeDesc dlS2Ranges[6]{};
                 dlS2Ranges[0] = { 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
                 dlS2Ranges[1] = { 11u, 2u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
@@ -506,7 +524,7 @@ namespace Kite {
 
                 nri::DescriptorRangeDesc dlS8Ranges[2]{};
                 dlS8Ranges[0] = { 0u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
-                dlS8Ranges[1] = { 4u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+                dlS8Ranges[1] = { 4u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
                 nri::DescriptorSetDesc dlSets[6]{};
                 dlSets[0] = { 2u, dlS2Ranges, 6u };
@@ -518,6 +536,8 @@ namespace Kite {
 
                 nri::PipelineLayoutDesc dlPl{};
                 dlPl.rootRegisterSpace = 0u;
+                dlPl.rootConstants = &dlPush;
+                dlPl.rootConstantNum = 1u;
                 dlPl.rootDescriptors = rootCBs;
                 dlPl.rootDescriptorNum = 8u;
                 dlPl.rootSamplers = rootSamplers;
@@ -528,6 +548,7 @@ namespace Kite {
 
                 RHI::RHIAutoPipelineLayout dlAuto;
                 dlAuto.ShaderStages = cs;
+                dlAuto.RootConstants.push_back(dlPush);
                 dlAuto.RootDescriptors.assign(rootCBs, rootCBs + 8u);
                 dlAuto.RootSamplers.assign(rootSamplers, rootSamplers + 4u);
                 for (const auto& ds : dlSets) {
@@ -543,6 +564,52 @@ namespace Kite {
                 }
                 if (!m_DeferredLightLayout.Init(dlPl)) {
                     m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating VisDeferredLighting pipeline layout.";
+                    return false;
+                }
+            }
+
+            // 2a-3. M37B-A0.1: Deferred Lighting 8x8 Tile Classify Compute Layout (4 Root DWORDs: b0 + space2 + space8)
+            {
+                nri::RootDescriptorDesc dcRootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
+
+                nri::DescriptorRangeDesc dcS2Ranges[4]{};
+                dcS2Ranges[0] = { 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+                dcS2Ranges[1] = { 11u, 2u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+                dcS2Ranges[2] = { 5u, 3u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+                dcS2Ranges[3] = { 3u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+
+                nri::DescriptorRangeDesc dcS8Ranges[2]{};
+                dcS8Ranges[0] = { 0u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+                dcS8Ranges[1] = { 4u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+
+                nri::DescriptorSetDesc dcSets[2]{};
+                dcSets[0] = { 2u, dcS2Ranges, 4u };
+                dcSets[1] = { 8u, dcS8Ranges, 2u };
+
+                nri::PipelineLayoutDesc dcPl{};
+                dcPl.rootRegisterSpace = 0u;
+                dcPl.rootDescriptors = &dcRootCB;
+                dcPl.rootDescriptorNum = 1u;
+                dcPl.descriptorSets = dcSets;
+                dcPl.descriptorSetNum = 2u;
+                dcPl.shaderStages = cs;
+
+                RHI::RHIAutoPipelineLayout dcAuto;
+                dcAuto.ShaderStages = cs;
+                dcAuto.RootDescriptors.push_back(dcRootCB);
+                for (const auto& ds : dcSets) {
+                    RHI::RHIAutoPipelineLayout::DescriptorSetStorage storage{};
+                    storage.RegisterSpace = ds.registerSpace;
+                    storage.Ranges.assign(ds.ranges, ds.ranges + ds.rangeNum);
+                    dcAuto.DescriptorSets.push_back(std::move(storage));
+                }
+                m_DeferredTileClassifyValidation = ValidateM23PipelineRootSignature(dcAuto, M23PipelineFamily::VisibilityResolveCompute);
+                if (!m_DeferredTileClassifyValidation.Valid) {
+                    m_Diagnostic = "VIS_DEFERRED_CLASSIFY_LAYOUT_INVALID: " + m_DeferredTileClassifyValidation.Diagnostic;
+                    return false;
+                }
+                if (!m_DeferredTileClassifyLayout.Init(dcPl)) {
+                    m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating VisDeferredTileClassify pipeline layout.";
                     return false;
                 }
             }

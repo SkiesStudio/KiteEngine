@@ -11,9 +11,9 @@ namespace Kite {
         ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
             7u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 256u,
             192u);
-        ringDesc.PoolDesc.MaxStorageTextures = 48u;
+        ringDesc.PoolDesc.MaxStorageTextures = 64u;
         ringDesc.PoolDesc.MaxStructuredBuffers = 1024u;
-        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 24u;
+        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 48u;
         ringDesc.PoolDesc.MaxSamplers = std::max(192u, 7u * m_Space9Budget.MaxSamplers + 16u);
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
         if (!m_DescriptorRing.Init(ringDesc)) {
@@ -112,6 +112,8 @@ namespace Kite {
             s.BinningSpace2Set = pool->AllocateDescriptorSet(m_BinningLayout, 0u);
             s.BinningSpace8Set = pool->AllocateDescriptorSet(m_BinningLayout, 1u);
             s.BinningSpace9Set = pool->AllocateDescriptorSet(m_BinningLayout, 2u);
+            s.DeferredClassifySpace2Set = pool->AllocateDescriptorSet(m_DeferredTileClassifyLayout, 0u);
+            s.DeferredClassifySpace8Set = pool->AllocateDescriptorSet(m_DeferredTileClassifyLayout, 1u);
             s.Stage1ExtractSpace8Set = pool->AllocateDescriptorSet(m_Stage1ExtractLayout, 0u);
             s.Stage1ExtractSpace2Set = pool->AllocateDescriptorSet(m_Stage1ExtractLayout, 1u);
             if (m_Stage1ExtractWPOLayout.IsValid()) {
@@ -125,6 +127,7 @@ namespace Kite {
                 !s.DeferredLightSpace3Set || !s.DeferredLightSpace4Set || !s.DeferredLightSpace5Set ||
                 !s.DeferredLightSpace8Set || !s.DeferredLightSpace9Set ||
                 !s.WaveClearSpace2Set || !s.BinningSpace2Set || !s.BinningSpace8Set || !s.BinningSpace9Set ||
+                !s.DeferredClassifySpace2Set || !s.DeferredClassifySpace8Set ||
                 !s.Stage1ExtractSpace8Set || !s.Stage1ExtractSpace2Set ||
                 (m_Stage1ExtractWPOLayout.IsValid() &&
                  (!s.Stage1ExtractWPOSpace8Set || !s.Stage1ExtractWPOSpace2Set || !s.Stage1ExtractWPOSpace9Set))) {
@@ -447,6 +450,151 @@ namespace Kite {
         return true;
     }
 
+    bool VisibilityBufferPass::EnsureDeferredBinSlotBuffers(SlotResources& slot, size_t slotIndex, uint32_t minTileCapacity) {
+        const uint32_t targetCap = std::max(1u, minTileCapacity);
+        if (!slot.DeferredBinCB.IsValid()) {
+            if (!slot.DeferredBinCB.Init(RHI::RHIBufferDesc::Constant(
+                    256u, RHI::RHIMemoryLocation::HostUpload,
+                    m_Desc.DebugName + "_DefBinCB_" + std::to_string(slotIndex)))) {
+                m_DeferredBinningDiagnostic = "VIS_DEFERRED_BIN_INIT: failed creating DeferredBinCB.";
+                return false;
+            }
+        }
+        if (!slot.DeferredBinArgsBuffer.IsValid()) {
+            RHI::RHIBufferDesc argsDesc = RHI::RHIBufferDesc::Structured(
+                kVisDeferredBinTotalSlots, sizeof(VisBinDispatchArg), true,
+                RHI::RHIMemoryLocation::Device,
+                m_Desc.DebugName + "_DefBinArgs_" + std::to_string(slotIndex));
+            argsDesc.Usage |= RHI::RHIBufferUsage::Argument;
+            if (!slot.DeferredBinArgsBuffer.Init(argsDesc)) {
+                m_DeferredBinningDiagnostic = "VIS_DEFERRED_BIN_INIT: failed creating DeferredBinArgsBuffer.";
+                return false;
+            }
+        }
+        if (!slot.DeferredBinTelemetryBuffer.IsValid()) {
+            if (!slot.DeferredBinTelemetryBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    8u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
+                    m_Desc.DebugName + "_DefBinTelemetry_" + std::to_string(slotIndex)))) {
+                m_DeferredBinningDiagnostic = "VIS_DEFERRED_BIN_INIT: failed creating DeferredBinTelemetryBuffer.";
+                return false;
+            }
+        }
+        if (!slot.DeferredBinTelemetryReadback.IsValid()) {
+            RHI::RHIBufferDesc rbDesc{};
+            rbDesc.Size = sizeof(VisDeferredTileTelemetry);
+            rbDesc.Usage = RHI::RHIBufferUsage::None;
+            rbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+            rbDesc.DebugName = m_Desc.DebugName + "_DefBinTelemetryRB_" + std::to_string(slotIndex);
+            if (!slot.DeferredBinTelemetryReadback.Init(rbDesc)) {
+                m_DeferredBinningDiagnostic = "VIS_DEFERRED_BIN_INIT: failed creating DeferredBinTelemetryReadback.";
+                return false;
+            }
+            slot.HasPendingDeferredTelemetryCopy = false;
+        }
+        if (!slot.DeferredBinTileListBuffer.IsValid() || slot.DeferredBinTileCapacity < targetCap) {
+            slot.DeferredBinTileListBuffer.Shutdown();
+            const uint32_t allocElems = kVisDeferredBinTotalSlots * targetCap;
+            if (!slot.DeferredBinTileListBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    allocElems, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
+                    m_Desc.DebugName + "_DefBinTileList_" + std::to_string(slotIndex)))) {
+                m_DeferredBinningDiagnostic = "VIS_DEFERRED_BIN_INIT: failed creating DeferredBinTileListBuffer.";
+                return false;
+            }
+            slot.DeferredBinTileCapacity = targetCap;
+        }
+        return true;
+    }
+
+    bool VisibilityBufferPass::EnsureDeferredTileBinningInitialized() {
+        if (m_DeferredBinningAvailable && m_DefBinClearPSO && m_DefBinClassifyPSO && m_DefBinFinalizePSO) {
+            return true;
+        }
+        if (!m_DeferredTileClassifyLayout.IsValid() || !m_DeferredLightLayout.IsValid()) {
+            m_DeferredBinningDiagnostic = "VIS_DEFERRED_BIN_INIT: pipeline layouts unavailable.";
+            return false;
+        }
+
+        const uint32_t initTileCap = std::max(64u, m_Desc.BinningTileCapacity);
+        for (size_t i = 0u; i < m_Slots.size(); ++i) {
+            if (!EnsureDeferredBinSlotBuffers(m_Slots[i], i, initTileCap)) {
+                return false;
+            }
+        }
+
+        auto& compiler = RHI::RHIShaderCompiler::Get();
+        if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) {
+            m_DeferredBinningDiagnostic = "VIS_DEFERRED_BIN_INIT: shader compiler init failed.";
+            return false;
+        }
+        const auto fmt = (RHI::RHIDevice::Get().GetBackend() == RHI::RHIType::Vulkan)
+            ? RHI::RHIShaderFormat::SPIRV
+            : RHI::RHIShaderFormat::DXIL;
+        const bool hasWaveOps = RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute;
+
+        RHI::LoadedShaderSource classifyLoaded;
+        std::string loadErr;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("VisDeferredTileClassify.hlsl", classifyLoaded, &loadErr)) {
+            m_DeferredBinningDiagnostic = "VIS_DEFERRED_CLASSIFY_LOAD: " + loadErr;
+            return false;
+        }
+
+        const std::array<const char*, 3> entries = { "CSDefBinClear", "CSDefBinClassify", "CSDefBinFinalize" };
+        std::vector<RHI::RHIShaderCompileDesc> jobs(3u);
+        for (size_t i = 0u; i < 3u; ++i) {
+            jobs[i].Source = classifyLoaded.Source;
+            jobs[i].SourcePath = classifyLoaded.VirtualPath;
+            jobs[i].IncludeDirs = classifyLoaded.IncludeDirs;
+            jobs[i].EntryPoint = entries[i];
+            jobs[i].Stage = RHI::RHIShaderStage::Compute;
+            jobs[i].Format = fmt;
+            jobs[i].ShaderModel = "6_0";
+            jobs[i].HLSLVersion = "2021";
+            jobs[i].Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
+        }
+
+        std::vector<RHI::RHIShaderCompileResult> results(jobs.size());
+        const bool useParallel = JobSystem::IsInitialized() &&
+                                 JobSystem::IsValidSchedulerContext() &&
+                                 JobSystem::GetTotalThreadCount() > 1;
+        if (useParallel) {
+            JobSystem::ParallelFor(static_cast<u32>(jobs.size()), [&](u32 i) {
+                results[i] = compiler.Compile(jobs[i]);
+            }, 1u);
+        } else {
+            for (size_t i = 0u; i < jobs.size(); ++i) {
+                results[i] = compiler.Compile(jobs[i]);
+            }
+        }
+
+        for (size_t i = 0u; i < 3u; ++i) {
+            if (!results[i].Success || !results[i].Bytecode.IsValid()) {
+                m_DeferredBinningDiagnostic = "VIS_DEFERRED_CLASSIFY_SHADER(" + std::string(entries[i]) + "): " + results[i].ErrorMessage;
+                return false;
+            }
+        }
+        m_DefBinClearCS = std::move(results[0].Bytecode);
+        m_DefBinClassifyCS = std::move(results[1].Bytecode);
+        m_DefBinFinalizeCS = std::move(results[2].Bytecode);
+
+        auto makePSO = [&](const RHI::RHIShaderBytecode& cs) -> nri::Pipeline* {
+            RHI::RHIComputePipelineDesc cp{};
+            cp.Layout = &m_DeferredTileClassifyLayout;
+            cp.ComputeShader = cs;
+            return RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
+        };
+        m_DefBinClearPSO = makePSO(m_DefBinClearCS);
+        m_DefBinClassifyPSO = makePSO(m_DefBinClassifyCS);
+        m_DefBinFinalizePSO = makePSO(m_DefBinFinalizeCS);
+        if (!m_DefBinClearPSO || !m_DefBinClassifyPSO || !m_DefBinFinalizePSO) {
+            m_DeferredBinningDiagnostic = "VIS_DEFERRED_CLASSIFY_PSO: failed creating deferred tile classify compute pipelines.";
+            return false;
+        }
+
+        m_DeferredBinningAvailable = true;
+        m_DeferredBinningDiagnostic.clear();
+        return true;
+    }
+
     bool VisibilityBufferPass::BeginFrame() {
         if (!IsValid()) return false;
         auto& device = RHI::RHIDevice::Get();
@@ -460,11 +608,21 @@ namespace Kite {
         }
         m_ActiveSlot = m_DescriptorRing.GetActiveSlotIndex();
         if (m_ActiveSlot < m_Slots.size()) {
-            m_Slots[m_ActiveSlot].CutoutRasterSpace9Populated = false;
-            m_Slots[m_ActiveSlot].CutoutMeshRasterSpace9Populated = false;
+            auto& activeSlot = m_Slots[m_ActiveSlot];
+            activeSlot.CutoutRasterSpace9Populated = false;
+            activeSlot.CutoutMeshRasterSpace9Populated = false;
+            if (activeSlot.HasPendingDeferredTelemetryCopy && activeSlot.DeferredBinTelemetryReadback.IsValid()) {
+                if (const void* mapped = activeSlot.DeferredBinTelemetryReadback.Map()) {
+                    std::memcpy(&m_LastResolvedDeferredTileTelemetry, mapped, sizeof(VisDeferredTileTelemetry));
+                    activeSlot.DeferredBinTelemetryReadback.Unmap();
+                    m_HasResolvedDeferredTileTelemetry = true;
+                }
+                activeSlot.HasPendingDeferredTelemetryCopy = false;
+            }
         }
         m_PreparedFrame = true;
         m_PreparedBinning = false;
+        m_PreparedDeferredBinning = false;
         m_ActiveTimeParams = glm::vec4(0.0f);
         return m_ActiveSlot < m_Slots.size();
     }

@@ -265,6 +265,10 @@ namespace Kite {
         bool EnableVolumetricClouds = true;
         bool EnableDynamicSkyIBL = true;
         uint32_t DynamicSkyIBLAmortizationFrames = 6u;
+
+        // M37B Wave 0: VisDeferredLighting 8x8 Shading-Tile Binning
+        bool EnableDeferredLightingTileBinning = true;
+        uint32_t DeferredLightingTileCapacityOverride = 0u;
     };
 
 }

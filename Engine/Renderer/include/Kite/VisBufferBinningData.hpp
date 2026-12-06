@@ -125,4 +125,77 @@ namespace Kite {
         return VisMaterialFamily::GenericFallback;
     }
 
+    // =========================================================================
+    // M37B-A0.1: VisDeferredLighting 8x8 Shading-Tile Binning Contracts
+    // =========================================================================
+    inline constexpr uint32_t kVisDeferredBinSlotSimple     = 0u;
+    inline constexpr uint32_t kVisDeferredBinSlotExtended   = 1u;
+    inline constexpr uint32_t kVisDeferredBinTotalSlots     = 2u;
+    inline constexpr uint32_t kVisDeferredDefaultTileCapacity = kVisBinDefaultTileCapacity;
+
+    inline constexpr uint32_t kVisDeferredClassifyFlagWriteEmptyClear       = 1u << 0;
+    inline constexpr uint32_t kVisDeferredClassifyFlagScratchAlpha          = 1u << 1;
+    inline constexpr uint32_t kVisDeferredClassifyFlagDepthOwnerCheck       = 1u << 2;
+    inline constexpr uint32_t kVisDeferredClassifyFlagWriteReflection       = 1u << 3;
+    inline constexpr uint32_t kVisDeferredClassifyFlagForceExtendedGlobal   = 1u << 4;
+    inline constexpr uint32_t kVisDeferredClassifyFlagCheckInstanceChannels = 1u << 5;
+
+    inline constexpr uint32_t kVisDeferredTelemFlagOverflow       = 1u << 0;
+    inline constexpr uint32_t kVisDeferredTelemFlagGlobalFallback = 1u << 1;
+    inline constexpr uint32_t kVisDeferredTelemFlagWaveFastPath   = 1u << 2;
+
+    struct alignas(16) VisDeferredBinConstants {
+        uint32_t Width             = 0u;
+        uint32_t Height            = 0u;
+        uint32_t TileCountX        = 0u;
+        uint32_t TileCountY        = 0u;
+
+        uint32_t DrawRecordCount   = 0u;
+        uint32_t TotalTileCapacity = kVisDeferredDefaultTileCapacity;
+        uint32_t Flags             = 0u;
+        uint32_t Reserved          = 0u;
+    };
+    static_assert(sizeof(VisDeferredBinConstants) == 32, "VisDeferredBinConstants must be 32 bytes");
+
+    struct alignas(16) VisDeferredLightPushConstants {
+        uint32_t TileListOffset = 0u;
+        uint32_t TileCapacity   = 0u;
+        uint32_t ModeFlags      = 0u;
+        uint32_t Reserved       = 0u;
+    };
+    static_assert(sizeof(VisDeferredLightPushConstants) == 16, "VisDeferredLightPushConstants must be 16 bytes");
+
+    struct VisDeferredTileTelemetry {
+        uint32_t TileCountX    = 0u;
+        uint32_t TileCountY    = 0u;
+        uint32_t TotalTiles    = 0u;
+        uint32_t SimpleTiles   = 0u;
+        uint32_t ExtendedTiles = 0u;
+        uint32_t SkippedTiles  = 0u;
+        uint32_t OverflowTiles = 0u;
+        uint32_t Flags         = 0u;
+
+        bool operator==(const VisDeferredTileTelemetry&) const = default;
+    };
+    static_assert(sizeof(VisDeferredTileTelemetry) == 32, "VisDeferredTileTelemetry must be 32 bytes");
+
+    enum class VisDeferredTileBin : uint8_t {
+        Skipped           = 0u,
+        SimpleStandardPBR = 1u,
+        FullExtended      = 2u
+    };
+
+    inline VisDeferredTileBin ClassifyVisDeferredTileCPU(bool hasForeground,
+                                                         bool hasExtendedShadingModel,
+                                                         bool hasCustomLightChannelInstance,
+                                                         bool forceExtendedGlobal) {
+        if (!hasForeground) {
+            return VisDeferredTileBin::Skipped;
+        }
+        if (forceExtendedGlobal || hasExtendedShadingModel || hasCustomLightChannelInstance) {
+            return VisDeferredTileBin::FullExtended;
+        }
+        return VisDeferredTileBin::SimpleStandardPBR;
+    }
+
 } // namespace Kite
