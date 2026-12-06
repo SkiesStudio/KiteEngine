@@ -1280,6 +1280,47 @@ if(KITE_BUILD_EDITOR)
     )
     set_tests_properties(M42SplineOpenWorldTests PROPERTIES LABELS "plugins;spline;cpu;m42" TIMEOUT 90)
 
+    add_executable(KiteM42SplineGameplayAndCookerTests
+        src/Test_M42SplineGameplayAndCooker.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
+    )
+    add_dependencies(KiteM42SplineGameplayAndCookerTests
+        KiteTestSplineRuntimeDll
+        KiteRuntimeHost
+    )
+    target_include_directories(KiteM42SplineGameplayAndCookerTests PRIVATE
+        ${CMAKE_SOURCE_DIR}/Engine/PluginSDK/include
+        ${CMAKE_SOURCE_DIR}/Engine/PluginServices/include
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include
+    )
+    target_link_libraries(KiteM42SplineGameplayAndCookerTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+        Kite::PluginServices
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteM42SplineGameplayAndCookerTests PRIVATE
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM42SplineGameplayAndCookerTests)
+    endif()
+    add_custom_command(TARGET KiteM42SplineGameplayAndCookerTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM42SplineGameplayAndCookerTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM42SplineGameplayAndCookerTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M42SplineGameplayAndCookerTests
+        COMMAND KiteM42SplineGameplayAndCookerTests
+    )
+    set_tests_properties(M42SplineGameplayAndCookerTests PROPERTIES LABELS "plugins;spline;cpu;m42" TIMEOUT 90)
+
     add_library(KiteTestTerrainRuntimeDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPluginRuntime.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
