@@ -27,7 +27,8 @@ class PluginRestartChild final {
 public:
     PluginRestartChild();
     ~PluginRestartChild();
-    bool Connect(const std::string& channel, unsigned long parent, std::string& error);
+    bool Connect(const std::string& channel, unsigned long parent, std::string& error,
+        std::chrono::milliseconds timeout = std::chrono::seconds(120));
     // Called only after complete product startup and healthy submitted UI frames.
     bool Ready(std::string& error);
     enum class Result { Waiting, Committed, Failed };

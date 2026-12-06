@@ -125,11 +125,14 @@ bool PluginProjectSession::SetProjectFile(std::filesystem::path path) {
     if (!Refresh()) { m_Status = Status::Error; return false; }
     return true;
 }
-bool PluginProjectSession::Open(std::shared_ptr<Project> project, std::filesystem::path path, bool safeMode, std::optional<PluginRestartSnapshot> expected) {
+bool PluginProjectSession::Open(std::shared_ptr<Project> project, std::filesystem::path projectPath, bool safeMode,
+    std::optional<PluginRestartSnapshot> expected,
+    std::function<void(const std::string&)> onBuildProgress,
+    bool autoBuildMissing) {
     if (!m_Bound || IsBuilding() || m_Opened) { m_Error = "The active session must be restarted before changing projects"; return false; }
     m_Opened = true;
     try {
-    m_Project = std::move(project); m_ProjectPath = std::move(path);
+    m_Project = std::move(project); m_ProjectPath = std::move(projectPath);
     m_ActiveIds.clear(); m_ActiveFingerprint.clear(); m_Status = Status::Empty;
     if (!Refresh()) { m_Status = Status::Error; return false; }
     if (safeMode || (!m_ProjectPath.empty() && HasAbandoned(m_Project->GetProjectDirectoryPath() / "Intermediate/Plugins/Sessions", false))) {
@@ -137,7 +140,17 @@ bool PluginProjectSession::Open(std::shared_ptr<Project> project, std::filesyste
     }
     std::atomic_bool cancel{false};
     m_LastBuild = BuildPlugins(Request(false), cancel);
-    if (!m_LastBuild.Success) { m_Status = Status::NeedsBuild; m_Error = "Selected native modules need a plugin build. " + m_LastBuild.Error; return false; }
+    if (!m_LastBuild.Success && autoBuildMissing && !expected.has_value() && !m_ProjectPath.empty()) {
+        KITE_INFO("Plugins: Missing or stale native plugin cache; building selected plugins during startup...");
+        auto buildReq = Request(true);
+        buildReq.Progress = std::make_shared<PluginBuildProgress>();
+        if (onBuildProgress) {
+            buildReq.Progress->OnStage = onBuildProgress;
+            onBuildProgress("Building selected project plugins...");
+        }
+        m_LastBuild = BuildPlugins(buildReq, cancel);
+    }
+    if (!m_LastBuild.Success) { m_Status = Status::NeedsBuild; m_Error = "Selected native modules failed to build. " + m_LastBuild.Error; return false; }
     PluginRestartSnapshot snapshot; std::vector<std::string> modules;
     for (const auto& artifact : m_Plan.Artifacts) if (artifact.Kind != Plugin::ModuleKind::Content) modules.push_back(artifact.ModuleName);
     if (!CapturePluginRestartSnapshot(m_LastBuild.GenerationDirectory,modules,snapshot,m_Error)) { m_Status = Status::Recovery; return false; }

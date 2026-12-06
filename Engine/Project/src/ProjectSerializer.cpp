@@ -156,23 +156,184 @@ namespace Kite {
         out << "    DeterministicSimulation: " << (ps.DeterministicSimulation ? "true" : "false") << "\n";
     }
 
-    ProjectSerializer::ProjectSerializer(std::shared_ptr<Project> project)
-        : m_Project(project) {
+    static bool FloatDiff(float a, float b) {
+        return std::abs(a - b) > 1e-6f;
     }
 
-    std::string ProjectSerializer::SerializeToString() const {
-        if (!m_Project) return {};
+    static bool CookProfilesEqual(const std::vector<ProjectCookProfileConfig>& a,
+                                  const std::vector<ProjectCookProfileConfig>& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const auto& pa = a[i];
+            const auto& pb = b[i];
+            if (pa.Name != pb.Name ||
+                pa.MaxTextureResolution != pb.MaxTextureResolution ||
+                pa.TextureCompressionPolicy != pb.TextureCompressionPolicy ||
+                pa.CompressionLevel != pb.CompressionLevel ||
+                pa.RejectOversizedTextures != pb.RejectOversizedTextures ||
+                pa.GenerateMeshLODs != pb.GenerateMeshLODs ||
+                pa.MaxMeshLODLevels != pb.MaxMeshLODLevels ||
+                pa.GenerateMeshlets != pb.GenerateMeshlets ||
+                pa.GenerateVirtualGeometryPages != pb.GenerateVirtualGeometryPages ||
+                pa.NanitePagePoolBudgetMB != pb.NanitePagePoolBudgetMB ||
+                pa.VSMPhysicalPoolBudgetMB != pb.VSMPhysicalPoolBudgetMB ||
+                pa.SkeletalDeformedArenaBudgetMB != pb.SkeletalDeformedArenaBudgetMB) {
+                return false;
+            }
+        }
+        return true;
+    }
 
-        const auto& config = m_Project->GetConfig();
-        std::stringstream fout;
+    static void AppendSparseRenderSettingsYaml(std::ostream& out, const ProjectRenderSettings& raw) {
+        ProjectRenderSettings rs = raw;
+        ProjectRenderSettings def{};
+        ClampRenderSettings(rs);
+        ClampRenderSettings(def);
+
+        std::ostringstream body;
+        auto boolField = [&](const char* key, bool v, bool d) {
+            if (v != d) body << "    " << key << ": " << (v ? "true" : "false") << "\n";
+        };
+        auto intField = [&](const char* key, int v, int d) {
+            if (v != d) body << "    " << key << ": " << v << "\n";
+        };
+        auto u64Field = [&](const char* key, uint64_t v, uint64_t d) {
+            if (v != d) body << "    " << key << ": " << v << "\n";
+        };
+        auto floatField = [&](const char* key, float v, float d) {
+            if (FloatDiff(v, d)) body << "    " << key << ": " << v << "\n";
+        };
+
+        boolField("EnableShadows", rs.EnableShadows, def.EnableShadows);
+        boolField("EnableSkybox", rs.EnableSkybox, def.EnableSkybox);
+        boolField("EnableGTAO", rs.EnableGTAO, def.EnableGTAO);
+        boolField("EnableContactShadows", rs.EnableContactShadows, def.EnableContactShadows);
+        boolField("EnableBloom", rs.EnableBloom, def.EnableBloom);
+        boolField("EnableSubsurfaceScattering", rs.EnableSubsurfaceScattering, def.EnableSubsurfaceScattering);
+        boolField("EnableVolumetricFog", rs.EnableVolumetricFog, def.EnableVolumetricFog);
+        intField("FogOverride", rs.FogOverride, def.FogOverride);
+        intField("FogQuality", rs.FogQuality, def.FogQuality);
+        floatField("FogTemporalWeight", rs.FogTemporalWeight, def.FogTemporalWeight);
+        boolField("EnableDDGI", rs.EnableDDGI, def.EnableDDGI);
+        intField("DDGIOverride", rs.DDGIOverride, def.DDGIOverride);
+        boolField("EnableToneMapping", rs.EnableToneMapping, def.EnableToneMapping);
+        intField("ToneMappingMode", rs.ToneMappingMode, def.ToneMappingMode);
+        floatField("Exposure", rs.Exposure, def.Exposure);
+        floatField("Gamma", rs.Gamma, def.Gamma);
+        floatField("WhitePoint", rs.WhitePoint, def.WhitePoint);
+        boolField("EnableAutoExposure", rs.EnableAutoExposure, def.EnableAutoExposure);
+        floatField("AutoExposureMin", rs.AutoExposureMin, def.AutoExposureMin);
+        floatField("AutoExposureMax", rs.AutoExposureMax, def.AutoExposureMax);
+        floatField("AutoExposureSpeed", rs.AutoExposureSpeed, def.AutoExposureSpeed);
+        floatField("AutoExposureKeyValue", rs.AutoExposureKeyValue, def.AutoExposureKeyValue);
+        boolField("EnableFXAA", rs.EnableFXAA, def.EnableFXAA);
+        boolField("EnableTAA", rs.EnableTAA, def.EnableTAA);
+        intField("MSAASamples", rs.MSAASamples, def.MSAASamples);
+        boolField("EnableSSR", rs.EnableSSR, def.EnableSSR);
+        boolField("EnablePlanarReflections", rs.EnablePlanarReflections, def.EnablePlanarReflections);
+        floatField("PlanarReflectionResolutionScale", rs.PlanarReflectionResolutionScale, def.PlanarReflectionResolutionScale);
+        floatField("PlanarReflectionStrength", rs.PlanarReflectionStrength, def.PlanarReflectionStrength);
+        floatField("PlanarReflectionMaxRoughness", rs.PlanarReflectionMaxRoughness, def.PlanarReflectionMaxRoughness);
+        intField("ReflectionCaptureMaxProbesPerFrame", rs.ReflectionCaptureMaxProbesPerFrame, def.ReflectionCaptureMaxProbesPerFrame);
+        intField("ReflectionCaptureMaxFacesPerFrame", rs.ReflectionCaptureMaxFacesPerFrame, def.ReflectionCaptureMaxFacesPerFrame);
+        u64Field("ReflectionCaptureCacheBudgetBytes", rs.ReflectionCaptureCacheBudgetBytes, def.ReflectionCaptureCacheBudgetBytes);
+        intField("QualityPreset", rs.QualityPreset, def.QualityPreset);
+        intField("GTAOSliceCount", rs.GTAOSliceCount, def.GTAOSliceCount);
+        intField("GTAOStepCount", rs.GTAOStepCount, def.GTAOStepCount);
+        intField("ContactShadowSteps", rs.ContactShadowSteps, def.ContactShadowSteps);
+        intField("SSRMaxSteps", rs.SSRMaxSteps, def.SSRMaxSteps);
+        floatField("RenderScale", rs.RenderScale, def.RenderScale);
+        boolField("EnableVirtualShadowMaps", rs.EnableVirtualShadowMaps, def.EnableVirtualShadowMaps);
+        intField("VSMFilterMode", rs.VSMFilterMode, def.VSMFilterMode);
+        intField("VSMDirectionalClipmapCount", rs.VSMDirectionalClipmapCount, def.VSMDirectionalClipmapCount);
+        intField("VSMPhysicalPoolBudgetMB", rs.VSMPhysicalPoolBudgetMB, def.VSMPhysicalPoolBudgetMB);
+        intField("VSMLocalLightMaxResolution", rs.VSMLocalLightMaxResolution, def.VSMLocalLightMaxResolution);
+        boolField("EnableClusteredLighting", rs.EnableClusteredLighting, def.EnableClusteredLighting);
+        boolField("EnableBindlessMaterials", rs.EnableBindlessMaterials, def.EnableBindlessMaterials);
+        boolField("EnableDecals", rs.EnableDecals, def.EnableDecals);
+
+        const std::string text = body.str();
+        if (!text.empty()) {
+            out << "  RenderSettings:\n" << text;
+        }
+    }
+
+    static void AppendSparsePhysicsSettingsYaml(std::ostream& out, const ProjectPhysicsSettings& raw) {
+        ProjectPhysicsSettings ps = raw;
+        ProjectPhysicsSettings def{};
+        ClampPhysicsSettings(ps);
+        ClampPhysicsSettings(def);
+
+        std::ostringstream body;
+        ProjectPhysicsSettings baseline = def;
+        if (ps.ScalePreset != def.ScalePreset) {
+            body << "    ScalePreset: " << PhysicsScalePresetToString(ps.ScalePreset) << "\n";
+            baseline.ApplyScalePreset(ps.ScalePreset);
+            ClampPhysicsSettings(baseline);
+        }
+
+        if (FloatDiff(ps.Gravity.x, baseline.Gravity.x) ||
+            FloatDiff(ps.Gravity.y, baseline.Gravity.y) ||
+            FloatDiff(ps.Gravity.z, baseline.Gravity.z)) {
+            body << "    Gravity: " << ps.Gravity.x << " " << ps.Gravity.y << " " << ps.Gravity.z << "\n";
+        }
+        if (FloatDiff(ps.FixedTimestep, baseline.FixedTimestep)) {
+            body << "    FixedTimestep: " << ps.FixedTimestep << "\n";
+        }
+        if (ps.MaxFixedSubsteps != baseline.MaxFixedSubsteps) {
+            body << "    MaxFixedSubsteps: " << ps.MaxFixedSubsteps << "\n";
+        }
+        if (ps.CollisionSteps != baseline.CollisionSteps) {
+            body << "    CollisionSteps: " << ps.CollisionSteps << "\n";
+        }
+        if (ps.NumVelocitySteps != baseline.NumVelocitySteps) {
+            body << "    NumVelocitySteps: " << ps.NumVelocitySteps << "\n";
+        }
+        if (ps.NumPositionSteps != baseline.NumPositionSteps) {
+            body << "    NumPositionSteps: " << ps.NumPositionSteps << "\n";
+        }
+        if (ps.MaxBodies != baseline.MaxBodies) {
+            body << "    MaxBodies: " << ps.MaxBodies << "\n";
+        }
+        if (ps.MaxBodyPairs != baseline.MaxBodyPairs) {
+            body << "    MaxBodyPairs: " << ps.MaxBodyPairs << "\n";
+        }
+        if (ps.MaxContactConstraints != baseline.MaxContactConstraints) {
+            body << "    MaxContactConstraints: " << ps.MaxContactConstraints << "\n";
+        }
+        if (ps.TempAllocatorSizeMB != baseline.TempAllocatorSizeMB) {
+            body << "    TempAllocatorSizeMB: " << ps.TempAllocatorSizeMB << "\n";
+        }
+        if (FloatDiff(ps.BounceVelocityThreshold, baseline.BounceVelocityThreshold)) {
+            body << "    BounceVelocityThreshold: " << ps.BounceVelocityThreshold << "\n";
+        }
+        if (FloatDiff(ps.PenetrationSlop, baseline.PenetrationSlop)) {
+            body << "    PenetrationSlop: " << ps.PenetrationSlop << "\n";
+        }
+        if (ps.AllowSleepingByDefault != baseline.AllowSleepingByDefault) {
+            body << "    AllowSleepingByDefault: " << (ps.AllowSleepingByDefault ? "true" : "false") << "\n";
+        }
+        if (ps.DeterministicSimulation != baseline.DeterministicSimulation) {
+            body << "    DeterministicSimulation: " << (ps.DeterministicSimulation ? "true" : "false") << "\n";
+        }
+
+        const std::string text = body.str();
+        if (!text.empty()) {
+            out << "  PhysicsSettings:\n" << text;
+        }
+    }
+
+    static std::string SerializeProjectDescriptor(const ProjectConfig& config) {
+        std::ostringstream fout;
         fout << "# Kite Engine Project Configuration File\n";
         fout << "Project:\n";
         fout << "  SchemaVersion: " << config.SchemaVersion << "\n";
         fout << "  Name: " << config.Name << "\n";
         fout << "  StartScene: " << PathToUtf8(config.StartScene) << "\n";
         fout << "  AssetDirectory: " << PathToUtf8(config.AssetDirectory) << "\n";
-        const auto scriptDir = config.ScriptDirectory.empty() ? std::filesystem::path("Scripts") : config.ScriptDirectory;
-        fout << "  ScriptDirectory: " << PathToUtf8(scriptDir) << "\n";
+        if (!config.ScriptDirectory.empty() && config.ScriptDirectory != "Scripts") {
+            fout << "  ScriptDirectory: " << PathToUtf8(config.ScriptDirectory) << "\n";
+        }
         fout << "  RHIBackend: " << config.RHIBackend << "\n";
         if (!config.RuntimeSnapshot.empty()) {
             fout << "  RuntimeSnapshot: " << config.RuntimeSnapshot << "\n";
@@ -189,10 +350,23 @@ namespace Kite {
                 fout << "    - " << root.generic_string() << "\n";
             }
         }
+        if (!config.SelectedPlugins.empty()) {
+            fout << "  Plugins:\n";
+            for (const auto& id : config.SelectedPlugins) {
+                fout << "    - " << id << "\n";
+            }
+        }
+        return fout.str();
+    }
+
+    static std::string SerializeEngineConfigBody(const ProjectConfig& config) {
+        std::ostringstream fout;
         const std::string defaultProfile = config.DefaultCookProfile.empty() ? "Development" : config.DefaultCookProfile;
-        fout << "  DefaultCookProfile: " << defaultProfile << "\n";
+        if (defaultProfile != "Development") {
+            fout << "  DefaultCookProfile: " << defaultProfile << "\n";
+        }
         const auto& profiles = config.CookProfiles;
-        if (!profiles.empty()) {
+        if (!profiles.empty() && !CookProfilesEqual(profiles, ProjectConfig::MakeDefaultCookProfiles())) {
             fout << "  CookProfiles:\n";
             for (const auto& prof : profiles) {
                 fout << "    - Name: " << prof.Name << "\n";
@@ -210,16 +384,39 @@ namespace Kite {
                 fout << "      SkeletalDeformedArenaBudgetMB: " << prof.SkeletalDeformedArenaBudgetMB << "\n";
             }
         }
-        AppendRenderSettingsYaml(fout, config.RenderSettings);
-        AppendPhysicsSettingsYaml(fout, config.PhysicsSettings);
-        fout << "  LayerNames:\n";
+        AppendSparseRenderSettingsYaml(fout, config.RenderSettings);
+        return fout.str();
+    }
+
+    static std::string SerializePhysicsConfigBody(const ProjectConfig& config) {
+        std::ostringstream fout;
+        AppendSparsePhysicsSettingsYaml(fout, config.PhysicsSettings);
+
+        const auto defaultNames = ProjectConfig::MakeDefaultLayerNames();
+        std::ostringstream layerNamesBody;
         for (size_t i = 0; i < ProjectConfig::NumPhysicsLayers; ++i) {
-            fout << "    " << i << ": " << config.LayerNames[i] << "\n";
+            if (config.LayerNames[i] != defaultNames[i]) {
+                layerNamesBody << "    " << i << ": " << config.LayerNames[i] << "\n";
+            }
         }
-        fout << "  LayerCollisionMatrix:\n";
+        if (!layerNamesBody.str().empty()) {
+            fout << "  LayerNames:\n" << layerNamesBody.str();
+        }
+
+        std::ostringstream layerMatrixBody;
         for (size_t i = 0; i < ProjectConfig::NumPhysicsLayers; ++i) {
-            fout << "    " << i << ": " << config.LayerCollisionMatrix[i] << "\n";
+            if (config.LayerCollisionMatrix[i] != 0xFFFFFFFFu) {
+                layerMatrixBody << "    " << i << ": " << config.LayerCollisionMatrix[i] << "\n";
+            }
         }
+        if (!layerMatrixBody.str().empty()) {
+            fout << "  LayerCollisionMatrix:\n" << layerMatrixBody.str();
+        }
+        return fout.str();
+    }
+
+    static std::string SerializeInputConfigBody(const ProjectConfig& config) {
+        std::ostringstream fout;
         if (!config.InputActions.empty() || !config.InputAxes.empty()) {
             fout << "  InputBindings:\n";
             for (const auto& action : config.InputActions) {
@@ -236,19 +433,60 @@ namespace Kite {
                 }
             }
         }
-        fout << "  Plugins:\n";
-        for (const auto& id : config.SelectedPlugins) fout << "    - " << id << "\n";
-
         return fout.str();
+    }
+
+    ProjectSerializer::ProjectSerializer(std::shared_ptr<Project> project)
+        : m_Project(project) {
+    }
+
+    std::string ProjectSerializer::SerializeToString() const {
+        if (!m_Project) return {};
+        const auto& config = m_Project->GetConfig();
+        return SerializeProjectDescriptor(config) +
+               SerializeEngineConfigBody(config) +
+               SerializePhysicsConfigBody(config) +
+               SerializeInputConfigBody(config);
     }
 
     bool ProjectSerializer::Serialize(const std::filesystem::path& filepath) {
         if (!m_Project) return false;
 
+        const auto& config = m_Project->GetConfig();
         std::string outError;
-        if (!FileSystem::WriteTextFileAtomically(filepath, SerializeToString(), &outError)) {
+        if (!FileSystem::WriteTextFileAtomically(filepath, SerializeProjectDescriptor(config), &outError)) {
             KITE_ERROR("ProjectSerializer: Failed to atomically save project to '{0}': {1}", PathToUtf8(filepath), outError);
             return false;
+        }
+
+        const std::filesystem::path parentDir = filepath.parent_path();
+        const std::filesystem::path configDir = parentDir.empty() ? std::filesystem::path("Config") : (parentDir / "Config");
+        struct ConfigFileSpec {
+            const char* Filename;
+            const char* Header;
+            std::string Body;
+        };
+        const ConfigFileSpec specs[3] = {
+            {"Engine.yaml", "# Kite Engine Configuration\n", SerializeEngineConfigBody(config)},
+            {"Physics.yaml", "# Kite Engine Physics Configuration\n", SerializePhysicsConfigBody(config)},
+            {"Input.yaml", "# Kite Engine Input Configuration\n", SerializeInputConfigBody(config)},
+        };
+
+        std::error_code ec;
+        for (const auto& spec : specs) {
+            const auto cfgPath = configDir / spec.Filename;
+            if (!spec.Body.empty()) {
+                std::filesystem::create_directories(configDir, ec);
+                if (!FileSystem::WriteTextFileAtomically(cfgPath, std::string(spec.Header) + spec.Body, &outError)) {
+                    KITE_ERROR("ProjectSerializer: Failed to atomically save config '{0}': {1}", PathToUtf8(cfgPath), outError);
+                    return false;
+                }
+            } else if (std::filesystem::exists(cfgPath, ec)) {
+                std::filesystem::remove(cfgPath, ec);
+            }
+        }
+        if (std::filesystem::exists(configDir, ec) && std::filesystem::is_empty(configDir, ec)) {
+            std::filesystem::remove(configDir, ec);
         }
 
         KITE_INFO("ProjectSerializer: Successfully saved project to '{0}'", PathToUtf8(filepath));
@@ -277,11 +515,7 @@ namespace Kite {
             CookProfiles
         };
 
-        std::istringstream fin(content);
         ProjectConfig parsedConfig{};
-        std::string line;
-        bool inProjectSection = false;
-        Section section = Section::None;
         bool sawSchema = false;
         bool sawCookProfiles = false;
         std::vector<std::string> selectedPlugins;
@@ -294,303 +528,326 @@ namespace Kite {
             return !norm.empty() && *norm.begin() != "..";
         };
 
-        while (std::getline(fin, line)) {
-            std::string trimmed = Trim(line);
-            if (trimmed.empty() || trimmed[0] == '#') continue;
+        auto parseYamlContent = [&](const std::string& text, const std::filesystem::path& sourceLabel, bool requireProjectHeader) -> bool {
+            std::istringstream fin(text);
+            std::string line;
+            bool inProjectSection = !requireProjectHeader;
+            Section section = Section::None;
 
-            if (trimmed == "Project:") {
-                inProjectSection = true;
-                section = Section::None;
-                continue;
-            }
+            while (std::getline(fin, line)) {
+                std::string trimmed = Trim(line);
+                if (trimmed.empty() || trimmed[0] == '#') continue;
 
-            if (!inProjectSection) continue;
+                if (trimmed == "Project:") {
+                    inProjectSection = true;
+                    section = Section::None;
+                    continue;
+                }
 
-            if (trimmed == "Plugins:") {
-                section = Section::Plugins;
-            } else if (trimmed == "RenderSettings:") {
-                section = Section::RenderSettings;
-                parsedConfig.HasAuthoredRenderSettings = true;
-            } else if (trimmed == "PhysicsSettings:") {
-                section = Section::PhysicsSettings;
-                parsedConfig.HasAuthoredPhysicsSettings = true;
-            } else if (trimmed == "LayerNames:") {
-                section = Section::LayerNames;
-            } else if (trimmed == "LayerCollisionMatrix:") {
-                section = Section::LayerMatrix;
-            } else if (trimmed == "InputBindings:") {
-                section = Section::InputBindings;
-            } else if (trimmed == "IncludedScenes:") {
-                section = Section::IncludedScenes;
-            } else if (trimmed == "DynamicAssetRoots:") {
-                section = Section::DynamicAssetRoots;
-            } else if (trimmed == "CookProfiles:") {
-                section = Section::CookProfiles;
-                sawCookProfiles = true;
-            } else if (trimmed.rfind("SchemaVersion:", 0) == 0) {
-                try { parsedConfig.SchemaVersion = std::stoi(Trim(trimmed.substr(14))); }
-                catch (...) { KITE_WARN("ProjectSerializer: invalid schema version in '{0}'", PathToUtf8(filepath)); return false; }
-                sawSchema = true;
-                section = Section::None;
-            } else if (trimmed.rfind("Name:", 0) == 0) {
-                parsedConfig.Name = Trim(trimmed.substr(5));
-                section = Section::None;
-            } else if (trimmed.rfind("StartScene:", 0) == 0) {
-                parsedConfig.StartScene = PathFromUtf8(Trim(trimmed.substr(11)));
-                section = Section::None;
-            } else if (trimmed.rfind("AssetDirectory:", 0) == 0) {
-                parsedConfig.AssetDirectory = PathFromUtf8(Trim(trimmed.substr(15)));
-                section = Section::None;
-            } else if (trimmed.rfind("ScriptDirectory:", 0) == 0) {
-                parsedConfig.ScriptDirectory = PathFromUtf8(Trim(trimmed.substr(16)));
-                section = Section::None;
-            } else if (trimmed.rfind("RHIBackend:", 0) == 0) {
-                parsedConfig.RHIBackend = Trim(trimmed.substr(11));
-                section = Section::None;
-            } else if (trimmed.rfind("RuntimeSnapshot:", 0) == 0) {
-                parsedConfig.RuntimeSnapshot = Trim(trimmed.substr(16));
-                section = Section::None;
-            } else if (trimmed.rfind("DefaultCookProfile:", 0) == 0) {
-                parsedConfig.DefaultCookProfile = Trim(trimmed.substr(19));
-                if (parsedConfig.DefaultCookProfile.empty()) {
-                    KITE_WARN("ProjectSerializer: empty DefaultCookProfile in '{0}'", PathToUtf8(filepath));
-                    return false;
-                }
-                section = Section::None;
-            } else if (section == Section::Plugins && trimmed.rfind("- ", 0) == 0) {
-                const auto id = Trim(trimmed.substr(2));
-                if (id.empty() || std::find(selectedPlugins.begin(), selectedPlugins.end(), id) != selectedPlugins.end()) {
-                    KITE_WARN("ProjectSerializer: invalid or duplicate plugin selection in '{0}'", PathToUtf8(filepath));
-                    return false;
-                }
-                selectedPlugins.push_back(id);
-            } else if (section == Section::IncludedScenes && trimmed.rfind("- ", 0) == 0) {
-                const auto raw = Trim(trimmed.substr(2));
-                const auto rel = PathFromUtf8(raw).lexically_normal();
-                if (!isValidRelativeAssetSubpath(rel)) {
-                    KITE_WARN("ProjectSerializer: invalid IncludedScenes entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
-                    return false;
-                }
-                if (std::find(parsedConfig.IncludedScenes.begin(), parsedConfig.IncludedScenes.end(), rel) != parsedConfig.IncludedScenes.end()) {
-                    KITE_WARN("ProjectSerializer: duplicate IncludedScenes entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
-                    return false;
-                }
-                parsedConfig.IncludedScenes.push_back(rel);
-            } else if (section == Section::DynamicAssetRoots && trimmed.rfind("- ", 0) == 0) {
-                const auto raw = Trim(trimmed.substr(2));
-                const auto rel = PathFromUtf8(raw).lexically_normal();
-                if (!isValidRelativeAssetSubpath(rel)) {
-                    KITE_WARN("ProjectSerializer: invalid DynamicAssetRoots entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
-                    return false;
-                }
-                if (std::find(parsedConfig.DynamicAssetRoots.begin(), parsedConfig.DynamicAssetRoots.end(), rel) != parsedConfig.DynamicAssetRoots.end()) {
-                    KITE_WARN("ProjectSerializer: duplicate DynamicAssetRoots entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
-                    return false;
-                }
-                parsedConfig.DynamicAssetRoots.push_back(rel);
-            } else if (section == Section::CookProfiles) {
-                if (trimmed.rfind("- Name:", 0) == 0) {
-                    ProjectCookProfileConfig prof{};
-                    prof.Name = Trim(trimmed.substr(7));
-                    if (prof.Name.empty() ||
-                        std::any_of(parsedProfiles.begin(), parsedProfiles.end(), [&](const auto& p) { return p.Name == prof.Name; })) {
-                        KITE_WARN("ProjectSerializer: invalid or duplicate CookProfile name '{0}' in '{1}'", prof.Name, PathToUtf8(filepath));
+                if (!inProjectSection) continue;
+
+                if (trimmed == "Plugins:") {
+                    section = Section::Plugins;
+                } else if (trimmed == "RenderSettings:") {
+                    section = Section::RenderSettings;
+                    parsedConfig.HasAuthoredRenderSettings = true;
+                } else if (trimmed == "PhysicsSettings:") {
+                    section = Section::PhysicsSettings;
+                    parsedConfig.HasAuthoredPhysicsSettings = true;
+                } else if (trimmed == "LayerNames:") {
+                    section = Section::LayerNames;
+                } else if (trimmed == "LayerCollisionMatrix:") {
+                    section = Section::LayerMatrix;
+                } else if (trimmed == "InputBindings:") {
+                    section = Section::InputBindings;
+                } else if (trimmed == "IncludedScenes:") {
+                    section = Section::IncludedScenes;
+                } else if (trimmed == "DynamicAssetRoots:") {
+                    section = Section::DynamicAssetRoots;
+                } else if (trimmed == "CookProfiles:") {
+                    section = Section::CookProfiles;
+                    sawCookProfiles = true;
+                } else if (trimmed.rfind("SchemaVersion:", 0) == 0) {
+                    try { parsedConfig.SchemaVersion = std::stoi(Trim(trimmed.substr(14))); }
+                    catch (...) { KITE_WARN("ProjectSerializer: invalid schema version in '{0}'", PathToUtf8(sourceLabel)); return false; }
+                    sawSchema = true;
+                    section = Section::None;
+                } else if (trimmed.rfind("Name:", 0) == 0) {
+                    parsedConfig.Name = Trim(trimmed.substr(5));
+                    section = Section::None;
+                } else if (trimmed.rfind("StartScene:", 0) == 0) {
+                    parsedConfig.StartScene = PathFromUtf8(Trim(trimmed.substr(11)));
+                    section = Section::None;
+                } else if (trimmed.rfind("AssetDirectory:", 0) == 0) {
+                    parsedConfig.AssetDirectory = PathFromUtf8(Trim(trimmed.substr(15)));
+                    section = Section::None;
+                } else if (trimmed.rfind("ScriptDirectory:", 0) == 0) {
+                    parsedConfig.ScriptDirectory = PathFromUtf8(Trim(trimmed.substr(16)));
+                    section = Section::None;
+                } else if (trimmed.rfind("RHIBackend:", 0) == 0) {
+                    parsedConfig.RHIBackend = Trim(trimmed.substr(11));
+                    section = Section::None;
+                } else if (trimmed.rfind("RuntimeSnapshot:", 0) == 0) {
+                    parsedConfig.RuntimeSnapshot = Trim(trimmed.substr(16));
+                    section = Section::None;
+                } else if (trimmed.rfind("DefaultCookProfile:", 0) == 0) {
+                    parsedConfig.DefaultCookProfile = Trim(trimmed.substr(19));
+                    if (parsedConfig.DefaultCookProfile.empty()) {
+                        KITE_WARN("ProjectSerializer: empty DefaultCookProfile in '{0}'", PathToUtf8(sourceLabel));
                         return false;
                     }
-                    parsedProfiles.push_back(std::move(prof));
-                } else if (!parsedProfiles.empty()) {
-                    auto& prof = parsedProfiles.back();
+                    section = Section::None;
+                } else if (section == Section::Plugins && trimmed.rfind("- ", 0) == 0) {
+                    const auto id = Trim(trimmed.substr(2));
+                    if (id.empty() || std::find(selectedPlugins.begin(), selectedPlugins.end(), id) != selectedPlugins.end()) {
+                        KITE_WARN("ProjectSerializer: invalid or duplicate plugin selection in '{0}'", PathToUtf8(sourceLabel));
+                        return false;
+                    }
+                    selectedPlugins.push_back(id);
+                } else if (section == Section::IncludedScenes && trimmed.rfind("- ", 0) == 0) {
+                    const auto raw = Trim(trimmed.substr(2));
+                    const auto rel = PathFromUtf8(raw).lexically_normal();
+                    if (!isValidRelativeAssetSubpath(rel)) {
+                        KITE_WARN("ProjectSerializer: invalid IncludedScenes entry '{0}' in '{1}'", raw, PathToUtf8(sourceLabel));
+                        return false;
+                    }
+                    if (std::find(parsedConfig.IncludedScenes.begin(), parsedConfig.IncludedScenes.end(), rel) != parsedConfig.IncludedScenes.end()) {
+                        KITE_WARN("ProjectSerializer: duplicate IncludedScenes entry '{0}' in '{1}'", raw, PathToUtf8(sourceLabel));
+                        return false;
+                    }
+                    parsedConfig.IncludedScenes.push_back(rel);
+                } else if (section == Section::DynamicAssetRoots && trimmed.rfind("- ", 0) == 0) {
+                    const auto raw = Trim(trimmed.substr(2));
+                    const auto rel = PathFromUtf8(raw).lexically_normal();
+                    if (!isValidRelativeAssetSubpath(rel)) {
+                        KITE_WARN("ProjectSerializer: invalid DynamicAssetRoots entry '{0}' in '{1}'", raw, PathToUtf8(sourceLabel));
+                        return false;
+                    }
+                    if (std::find(parsedConfig.DynamicAssetRoots.begin(), parsedConfig.DynamicAssetRoots.end(), rel) != parsedConfig.DynamicAssetRoots.end()) {
+                        KITE_WARN("ProjectSerializer: duplicate DynamicAssetRoots entry '{0}' in '{1}'", raw, PathToUtf8(sourceLabel));
+                        return false;
+                    }
+                    parsedConfig.DynamicAssetRoots.push_back(rel);
+                } else if (section == Section::CookProfiles) {
+                    if (trimmed.rfind("- Name:", 0) == 0) {
+                        ProjectCookProfileConfig prof{};
+                        prof.Name = Trim(trimmed.substr(7));
+                        if (prof.Name.empty() ||
+                            std::any_of(parsedProfiles.begin(), parsedProfiles.end(), [&](const auto& p) { return p.Name == prof.Name; })) {
+                            KITE_WARN("ProjectSerializer: invalid or duplicate CookProfile name '{0}' in '{1}'", prof.Name, PathToUtf8(sourceLabel));
+                            return false;
+                        }
+                        parsedProfiles.push_back(std::move(prof));
+                    } else if (!parsedProfiles.empty()) {
+                        auto& prof = parsedProfiles.back();
+                        const auto colon = trimmed.find(':');
+                        if (colon != std::string::npos) {
+                            const std::string key = Trim(trimmed.substr(0, colon));
+                            const std::string val = Trim(trimmed.substr(colon + 1));
+                            try {
+                                if (key == "MaxTextureResolution") {
+                                    const unsigned long parsedRes = std::stoul(val);
+                                    prof.MaxTextureResolution = (parsedRes == 0)
+                                        ? 0u
+                                        : static_cast<u32>(std::clamp<unsigned long>(parsedRes, 64ul, 16384ul));
+                                } else if (key == "TextureCompressionPolicy") {
+                                    if (val != "BCn" && val != "Uncompressed") {
+                                        KITE_WARN("ProjectSerializer: invalid TextureCompressionPolicy '{0}' in '{1}'", val, PathToUtf8(sourceLabel));
+                                        return false;
+                                    }
+                                    prof.TextureCompressionPolicy = val;
+                                } else if (key == "CompressionLevel") {
+                                    prof.CompressionLevel = std::clamp(std::stoi(val), 0, 12);
+                                } else if (key == "RejectOversizedTextures") {
+                                    prof.RejectOversizedTextures = parseBool(val);
+                                } else if (key == "GenerateMeshLODs") {
+                                    prof.GenerateMeshLODs = parseBool(val);
+                                } else if (key == "MaxMeshLODLevels") {
+                                    const unsigned long parsedLevels = std::stoul(val);
+                                    prof.MaxMeshLODLevels = static_cast<u32>(std::clamp<unsigned long>(parsedLevels, 1ul, 4ul));
+                                } else if (key == "GenerateMeshlets") {
+                                    prof.GenerateMeshlets = parseBool(val);
+                                } else if (key == "GenerateVirtualGeometryPages") {
+                                    prof.GenerateVirtualGeometryPages = parseBool(val);
+                                } else if (key == "NanitePagePoolBudgetMB") {
+                                    if (val.empty() || val[0] == '-') {
+                                        KITE_WARN("ProjectSerializer: invalid NanitePagePoolBudgetMB '{0}' in '{1}'", val, PathToUtf8(sourceLabel));
+                                        return false;
+                                    }
+                                    const unsigned long parsedMB = std::stoul(val);
+                                    prof.NanitePagePoolBudgetMB = static_cast<u32>(parsedMB);
+                                } else if (key == "VSMPhysicalPoolBudgetMB") {
+                                    if (val.empty() || val[0] == '-') {
+                                        KITE_WARN("ProjectSerializer: invalid VSMPhysicalPoolBudgetMB '{0}' in '{1}'", val, PathToUtf8(sourceLabel));
+                                        return false;
+                                    }
+                                    const unsigned long parsedMB = std::stoul(val);
+                                    prof.VSMPhysicalPoolBudgetMB = static_cast<u32>(parsedMB);
+                                } else if (key == "SkeletalDeformedArenaBudgetMB") {
+                                    if (val.empty() || val[0] == '-') {
+                                        KITE_WARN("ProjectSerializer: invalid SkeletalDeformedArenaBudgetMB '{0}' in '{1}'", val, PathToUtf8(sourceLabel));
+                                        return false;
+                                    }
+                                    const unsigned long parsedMB = std::stoul(val);
+                                    prof.SkeletalDeformedArenaBudgetMB = static_cast<u32>(parsedMB);
+                                }
+                            } catch (...) {
+                                KITE_WARN("ProjectSerializer: invalid CookProfile property '{0}' in '{1}'", key, PathToUtf8(sourceLabel));
+                                return false;
+                            }
+                        }
+                    }
+                } else if (section == Section::InputBindings) {
+                    if (trimmed.rfind("Action:", 0) == 0) {
+                        ProjectConfig::InputActionData act;
+                        act.Name = Trim(trimmed.substr(7));
+                        if (!act.Name.empty()) parsedConfig.InputActions.push_back(std::move(act));
+                    } else if (trimmed.rfind("Binding:", 0) == 0 && !parsedConfig.InputActions.empty()) {
+                        std::istringstream iss(Trim(trimmed.substr(8)));
+                        int dev = 0;
+                        int code = 0;
+                        if (iss >> dev >> code) {
+                            parsedConfig.InputActions.back().Bindings.push_back(
+                                ProjectConfig::InputActionBindingData{ static_cast<u8>(dev), code });
+                        }
+                    } else if (trimmed.rfind("Axis:", 0) == 0) {
+                        std::istringstream iss(Trim(trimmed.substr(5)));
+                        ProjectConfig::InputAxisData ax;
+                        if (iss >> ax.Name) {
+                            iss >> ax.Deadzone;
+                            parsedConfig.InputAxes.push_back(std::move(ax));
+                        }
+                    } else if (trimmed.rfind("AxisBinding:", 0) == 0 && !parsedConfig.InputAxes.empty()) {
+                        std::istringstream iss(Trim(trimmed.substr(12)));
+                        int dev = 0;
+                        int pos = 0;
+                        int neg = 0;
+                        float sx = 1.0f, sy = 0.0f, sc = 1.0f;
+                        if (iss >> dev >> pos >> neg >> sx >> sy >> sc) {
+                            parsedConfig.InputAxes.back().Bindings.push_back(
+                                ProjectConfig::InputAxisBindingData{ static_cast<u8>(dev), pos, neg, sx, sy, sc });
+                        }
+                    }
+                } else if (section == Section::LayerNames) {
+                    const auto colon = trimmed.find(':');
+                    if (colon != std::string::npos) {
+                        try {
+                            const size_t idx = std::stoull(Trim(trimmed.substr(0, colon)));
+                            if (idx < ProjectConfig::NumPhysicsLayers) {
+                                parsedConfig.LayerNames[idx] = Trim(trimmed.substr(colon + 1));
+                            }
+                        } catch (...) {}
+                    }
+                } else if (section == Section::LayerMatrix) {
+                    const auto colon = trimmed.find(':');
+                    if (colon != std::string::npos) {
+                        try {
+                            const size_t idx = std::stoull(Trim(trimmed.substr(0, colon)));
+                            if (idx < ProjectConfig::NumPhysicsLayers) {
+                                parsedConfig.LayerCollisionMatrix[idx] = static_cast<u32>(std::stoul(Trim(trimmed.substr(colon + 1))));
+                            }
+                        } catch (...) {}
+                    }
+                } else if (section == Section::RenderSettings) {
+                    auto& rs = parsedConfig.RenderSettings;
                     const auto colon = trimmed.find(':');
                     if (colon != std::string::npos) {
                         const std::string key = Trim(trimmed.substr(0, colon));
                         const std::string val = Trim(trimmed.substr(colon + 1));
                         try {
-                            if (key == "MaxTextureResolution") {
-                                const unsigned long parsedRes = std::stoul(val);
-                                prof.MaxTextureResolution = (parsedRes == 0)
-                                    ? 0u
-                                    : static_cast<u32>(std::clamp<unsigned long>(parsedRes, 64ul, 16384ul));
-                            } else if (key == "TextureCompressionPolicy") {
-                                if (val != "BCn" && val != "Uncompressed") {
-                                    KITE_WARN("ProjectSerializer: invalid TextureCompressionPolicy '{0}' in '{1}'", val, PathToUtf8(filepath));
-                                    return false;
-                                }
-                                prof.TextureCompressionPolicy = val;
-                            } else if (key == "CompressionLevel") {
-                                prof.CompressionLevel = std::clamp(std::stoi(val), 0, 12);
-                            } else if (key == "RejectOversizedTextures") {
-                                prof.RejectOversizedTextures = parseBool(val);
-                            } else if (key == "GenerateMeshLODs") {
-                                prof.GenerateMeshLODs = parseBool(val);
-                            } else if (key == "MaxMeshLODLevels") {
-                                const unsigned long parsedLevels = std::stoul(val);
-                                prof.MaxMeshLODLevels = static_cast<u32>(std::clamp<unsigned long>(parsedLevels, 1ul, 4ul));
-                            } else if (key == "GenerateMeshlets") {
-                                prof.GenerateMeshlets = parseBool(val);
-                            } else if (key == "GenerateVirtualGeometryPages") {
-                                prof.GenerateVirtualGeometryPages = parseBool(val);
-                            } else if (key == "NanitePagePoolBudgetMB") {
-                                if (val.empty() || val[0] == '-') {
-                                    KITE_WARN("ProjectSerializer: invalid NanitePagePoolBudgetMB '{0}' in '{1}'", val, PathToUtf8(filepath));
-                                    return false;
-                                }
-                                const unsigned long parsedMB = std::stoul(val);
-                                prof.NanitePagePoolBudgetMB = static_cast<u32>(parsedMB);
-                            } else if (key == "VSMPhysicalPoolBudgetMB") {
-                                if (val.empty() || val[0] == '-') {
-                                    KITE_WARN("ProjectSerializer: invalid VSMPhysicalPoolBudgetMB '{0}' in '{1}'", val, PathToUtf8(filepath));
-                                    return false;
-                                }
-                                const unsigned long parsedMB = std::stoul(val);
-                                prof.VSMPhysicalPoolBudgetMB = static_cast<u32>(parsedMB);
-                            } else if (key == "SkeletalDeformedArenaBudgetMB") {
-                                if (val.empty() || val[0] == '-') {
-                                    KITE_WARN("ProjectSerializer: invalid SkeletalDeformedArenaBudgetMB '{0}' in '{1}'", val, PathToUtf8(filepath));
-                                    return false;
-                                }
-                                const unsigned long parsedMB = std::stoul(val);
-                                prof.SkeletalDeformedArenaBudgetMB = static_cast<u32>(parsedMB);
-                            }
-                        } catch (...) {
-                            KITE_WARN("ProjectSerializer: invalid CookProfile property '{0}' in '{1}'", key, PathToUtf8(filepath));
-                            return false;
-                        }
+                            if (key == "EnableShadows") rs.EnableShadows = parseBool(val);
+                            else if (key == "EnableSkybox") rs.EnableSkybox = parseBool(val);
+                            else if (key == "EnableGTAO") rs.EnableGTAO = parseBool(val);
+                            else if (key == "EnableContactShadows") rs.EnableContactShadows = parseBool(val);
+                            else if (key == "EnableBloom") rs.EnableBloom = parseBool(val);
+                            else if (key == "EnableSubsurfaceScattering") rs.EnableSubsurfaceScattering = parseBool(val);
+                            else if (key == "EnableVolumetricFog") rs.EnableVolumetricFog = parseBool(val);
+                            else if (key == "FogOverride") rs.FogOverride = std::stoi(val);
+                            else if (key == "FogQuality") rs.FogQuality = std::stoi(val);
+                            else if (key == "FogTemporalWeight") rs.FogTemporalWeight = std::stof(val);
+                            else if (key == "EnableDDGI") rs.EnableDDGI = parseBool(val);
+                            else if (key == "DDGIOverride") rs.DDGIOverride = std::stoi(val);
+                            else if (key == "EnableToneMapping") rs.EnableToneMapping = parseBool(val);
+                            else if (key == "ToneMappingMode") rs.ToneMappingMode = std::stoi(val);
+                            else if (key == "Exposure") rs.Exposure = std::stof(val);
+                            else if (key == "Gamma") rs.Gamma = std::stof(val);
+                            else if (key == "WhitePoint") rs.WhitePoint = std::stof(val);
+                            else if (key == "EnableAutoExposure") rs.EnableAutoExposure = parseBool(val);
+                            else if (key == "AutoExposureMin") rs.AutoExposureMin = std::stof(val);
+                            else if (key == "AutoExposureMax") rs.AutoExposureMax = std::stof(val);
+                            else if (key == "AutoExposureSpeed") rs.AutoExposureSpeed = std::stof(val);
+                            else if (key == "AutoExposureKeyValue") rs.AutoExposureKeyValue = std::stof(val);
+                            else if (key == "EnableFXAA") rs.EnableFXAA = parseBool(val);
+                            else if (key == "EnableTAA") rs.EnableTAA = parseBool(val);
+                            else if (key == "MSAASamples") rs.MSAASamples = std::stoi(val);
+                            else if (key == "EnableSSR") rs.EnableSSR = parseBool(val);
+                            else if (key == "EnablePlanarReflections") rs.EnablePlanarReflections = parseBool(val);
+                            else if (key == "PlanarReflectionResolutionScale") rs.PlanarReflectionResolutionScale = std::stof(val);
+                            else if (key == "PlanarReflectionStrength") rs.PlanarReflectionStrength = std::stof(val);
+                            else if (key == "PlanarReflectionMaxRoughness") rs.PlanarReflectionMaxRoughness = std::stof(val);
+                            else if (key == "ReflectionCaptureMaxProbesPerFrame") rs.ReflectionCaptureMaxProbesPerFrame = std::stoi(val);
+                            else if (key == "ReflectionCaptureMaxFacesPerFrame") rs.ReflectionCaptureMaxFacesPerFrame = std::stoi(val);
+                            else if (key == "ReflectionCaptureCacheBudgetBytes") rs.ReflectionCaptureCacheBudgetBytes = std::stoull(val);
+                            else if (key == "QualityPreset") rs.QualityPreset = std::stoi(val);
+                            else if (key == "GTAOSliceCount") rs.GTAOSliceCount = std::stoi(val);
+                            else if (key == "GTAOStepCount") rs.GTAOStepCount = std::stoi(val);
+                            else if (key == "ContactShadowSteps") rs.ContactShadowSteps = std::stoi(val);
+                            else if (key == "SSRMaxSteps") rs.SSRMaxSteps = std::stoi(val);
+                            else if (key == "RenderScale") rs.RenderScale = std::stof(val);
+                            else if (key == "EnableVirtualShadowMaps") rs.EnableVirtualShadowMaps = parseBool(val);
+                            else if (key == "VSMFilterMode") rs.VSMFilterMode = std::stoi(val);
+                            else if (key == "VSMDirectionalClipmapCount") rs.VSMDirectionalClipmapCount = std::stoi(val);
+                            else if (key == "VSMPhysicalPoolBudgetMB") rs.VSMPhysicalPoolBudgetMB = std::stoi(val);
+                            else if (key == "VSMLocalLightMaxResolution") rs.VSMLocalLightMaxResolution = std::stoi(val);
+                            else if (key == "EnableClusteredLighting") rs.EnableClusteredLighting = parseBool(val);
+                            else if (key == "EnableBindlessMaterials") rs.EnableBindlessMaterials = parseBool(val);
+                            else if (key == "EnableDecals") rs.EnableDecals = parseBool(val);
+                        } catch (...) {}
+                    }
+                } else if (section == Section::PhysicsSettings) {
+                    auto& ps = parsedConfig.PhysicsSettings;
+                    const auto colon = trimmed.find(':');
+                    if (colon != std::string::npos) {
+                        const std::string key = Trim(trimmed.substr(0, colon));
+                        const std::string val = Trim(trimmed.substr(colon + 1));
+                        try {
+                            if (key == "ScalePreset") {
+                                ps.ApplyScalePreset(PhysicsScalePresetFromString(val));
+                            } else if (key == "Gravity") {
+                                std::istringstream gss(val);
+                                glm::vec3 g = ps.Gravity;
+                                if (gss >> g.x >> g.y >> g.z) ps.Gravity = g;
+                            } else if (key == "FixedTimestep") ps.FixedTimestep = std::stof(val);
+                            else if (key == "MaxFixedSubsteps") ps.MaxFixedSubsteps = static_cast<u32>(std::stoul(val));
+                            else if (key == "CollisionSteps") ps.CollisionSteps = std::stoi(val);
+                            else if (key == "NumVelocitySteps") ps.NumVelocitySteps = static_cast<u32>(std::stoul(val));
+                            else if (key == "NumPositionSteps") ps.NumPositionSteps = static_cast<u32>(std::stoul(val));
+                            else if (key == "MaxBodies") ps.MaxBodies = static_cast<u32>(std::stoul(val));
+                            else if (key == "MaxBodyPairs") ps.MaxBodyPairs = static_cast<u32>(std::stoul(val));
+                            else if (key == "MaxContactConstraints") ps.MaxContactConstraints = static_cast<u32>(std::stoul(val));
+                            else if (key == "TempAllocatorSizeMB") ps.TempAllocatorSizeMB = static_cast<u32>(std::stoul(val));
+                            else if (key == "BounceVelocityThreshold") ps.BounceVelocityThreshold = std::stof(val);
+                            else if (key == "PenetrationSlop") ps.PenetrationSlop = std::stof(val);
+                            else if (key == "AllowSleepingByDefault") ps.AllowSleepingByDefault = parseBool(val);
+                            else if (key == "DeterministicSimulation") ps.DeterministicSimulation = parseBool(val);
+                        } catch (...) {}
                     }
                 }
-            } else if (section == Section::InputBindings) {
-                if (trimmed.rfind("Action:", 0) == 0) {
-                    ProjectConfig::InputActionData act;
-                    act.Name = Trim(trimmed.substr(7));
-                    if (!act.Name.empty()) parsedConfig.InputActions.push_back(std::move(act));
-                } else if (trimmed.rfind("Binding:", 0) == 0 && !parsedConfig.InputActions.empty()) {
-                    std::istringstream iss(Trim(trimmed.substr(8)));
-                    int dev = 0;
-                    int code = 0;
-                    if (iss >> dev >> code) {
-                        parsedConfig.InputActions.back().Bindings.push_back(
-                            ProjectConfig::InputActionBindingData{ static_cast<u8>(dev), code });
-                    }
-                } else if (trimmed.rfind("Axis:", 0) == 0) {
-                    std::istringstream iss(Trim(trimmed.substr(5)));
-                    ProjectConfig::InputAxisData ax;
-                    if (iss >> ax.Name) {
-                        iss >> ax.Deadzone;
-                        parsedConfig.InputAxes.push_back(std::move(ax));
-                    }
-                } else if (trimmed.rfind("AxisBinding:", 0) == 0 && !parsedConfig.InputAxes.empty()) {
-                    std::istringstream iss(Trim(trimmed.substr(12)));
-                    int dev = 0;
-                    int pos = 0;
-                    int neg = 0;
-                    float sx = 1.0f, sy = 0.0f, sc = 1.0f;
-                    if (iss >> dev >> pos >> neg >> sx >> sy >> sc) {
-                        parsedConfig.InputAxes.back().Bindings.push_back(
-                            ProjectConfig::InputAxisBindingData{ static_cast<u8>(dev), pos, neg, sx, sy, sc });
-                    }
-                }
-            } else if (section == Section::LayerNames) {
-                const auto colon = trimmed.find(':');
-                if (colon != std::string::npos) {
-                    try {
-                        const size_t idx = std::stoull(Trim(trimmed.substr(0, colon)));
-                        if (idx < ProjectConfig::NumPhysicsLayers) {
-                            parsedConfig.LayerNames[idx] = Trim(trimmed.substr(colon + 1));
-                        }
-                    } catch (...) {}
-                }
-            } else if (section == Section::LayerMatrix) {
-                const auto colon = trimmed.find(':');
-                if (colon != std::string::npos) {
-                    try {
-                        const size_t idx = std::stoull(Trim(trimmed.substr(0, colon)));
-                        if (idx < ProjectConfig::NumPhysicsLayers) {
-                            parsedConfig.LayerCollisionMatrix[idx] = static_cast<u32>(std::stoul(Trim(trimmed.substr(colon + 1))));
-                        }
-                    } catch (...) {}
-                }
-            } else if (section == Section::RenderSettings) {
-                auto& rs = parsedConfig.RenderSettings;
-                const auto colon = trimmed.find(':');
-                if (colon != std::string::npos) {
-                    const std::string key = Trim(trimmed.substr(0, colon));
-                    const std::string val = Trim(trimmed.substr(colon + 1));
-                    try {
-                        if (key == "EnableShadows") rs.EnableShadows = parseBool(val);
-                        else if (key == "EnableSkybox") rs.EnableSkybox = parseBool(val);
-                        else if (key == "EnableGTAO") rs.EnableGTAO = parseBool(val);
-                        else if (key == "EnableContactShadows") rs.EnableContactShadows = parseBool(val);
-                        else if (key == "EnableBloom") rs.EnableBloom = parseBool(val);
-                        else if (key == "EnableSubsurfaceScattering") rs.EnableSubsurfaceScattering = parseBool(val);
-                        else if (key == "EnableVolumetricFog") rs.EnableVolumetricFog = parseBool(val);
-                        else if (key == "FogOverride") rs.FogOverride = std::stoi(val);
-                        else if (key == "FogQuality") rs.FogQuality = std::stoi(val);
-                        else if (key == "FogTemporalWeight") rs.FogTemporalWeight = std::stof(val);
-                        else if (key == "EnableDDGI") rs.EnableDDGI = parseBool(val);
-                        else if (key == "DDGIOverride") rs.DDGIOverride = std::stoi(val);
-                        else if (key == "EnableToneMapping") rs.EnableToneMapping = parseBool(val);
-                        else if (key == "ToneMappingMode") rs.ToneMappingMode = std::stoi(val);
-                        else if (key == "Exposure") rs.Exposure = std::stof(val);
-                        else if (key == "Gamma") rs.Gamma = std::stof(val);
-                        else if (key == "WhitePoint") rs.WhitePoint = std::stof(val);
-                        else if (key == "EnableAutoExposure") rs.EnableAutoExposure = parseBool(val);
-                        else if (key == "AutoExposureMin") rs.AutoExposureMin = std::stof(val);
-                        else if (key == "AutoExposureMax") rs.AutoExposureMax = std::stof(val);
-                        else if (key == "AutoExposureSpeed") rs.AutoExposureSpeed = std::stof(val);
-                        else if (key == "AutoExposureKeyValue") rs.AutoExposureKeyValue = std::stof(val);
-                        else if (key == "EnableFXAA") rs.EnableFXAA = parseBool(val);
-                        else if (key == "EnableTAA") rs.EnableTAA = parseBool(val);
-                        else if (key == "MSAASamples") rs.MSAASamples = std::stoi(val);
-                        else if (key == "EnableSSR") rs.EnableSSR = parseBool(val);
-                        else if (key == "EnablePlanarReflections") rs.EnablePlanarReflections = parseBool(val);
-                        else if (key == "PlanarReflectionResolutionScale") rs.PlanarReflectionResolutionScale = std::stof(val);
-                        else if (key == "PlanarReflectionStrength") rs.PlanarReflectionStrength = std::stof(val);
-                        else if (key == "PlanarReflectionMaxRoughness") rs.PlanarReflectionMaxRoughness = std::stof(val);
-                        else if (key == "ReflectionCaptureMaxProbesPerFrame") rs.ReflectionCaptureMaxProbesPerFrame = std::stoi(val);
-                        else if (key == "ReflectionCaptureMaxFacesPerFrame") rs.ReflectionCaptureMaxFacesPerFrame = std::stoi(val);
-                        else if (key == "ReflectionCaptureCacheBudgetBytes") rs.ReflectionCaptureCacheBudgetBytes = std::stoull(val);
-                        else if (key == "QualityPreset") rs.QualityPreset = std::stoi(val);
-                        else if (key == "GTAOSliceCount") rs.GTAOSliceCount = std::stoi(val);
-                        else if (key == "GTAOStepCount") rs.GTAOStepCount = std::stoi(val);
-                        else if (key == "ContactShadowSteps") rs.ContactShadowSteps = std::stoi(val);
-                        else if (key == "SSRMaxSteps") rs.SSRMaxSteps = std::stoi(val);
-                        else if (key == "RenderScale") rs.RenderScale = std::stof(val);
-                        else if (key == "EnableVirtualShadowMaps") rs.EnableVirtualShadowMaps = parseBool(val);
-                        else if (key == "VSMFilterMode") rs.VSMFilterMode = std::stoi(val);
-                        else if (key == "VSMDirectionalClipmapCount") rs.VSMDirectionalClipmapCount = std::stoi(val);
-                        else if (key == "VSMPhysicalPoolBudgetMB") rs.VSMPhysicalPoolBudgetMB = std::stoi(val);
-                        else if (key == "VSMLocalLightMaxResolution") rs.VSMLocalLightMaxResolution = std::stoi(val);
-                        else if (key == "EnableClusteredLighting") rs.EnableClusteredLighting = parseBool(val);
-                        else if (key == "EnableBindlessMaterials") rs.EnableBindlessMaterials = parseBool(val);
-                        else if (key == "EnableDecals") rs.EnableDecals = parseBool(val);
-                    } catch (...) {}
-                }
-            } else if (section == Section::PhysicsSettings) {
-                auto& ps = parsedConfig.PhysicsSettings;
-                const auto colon = trimmed.find(':');
-                if (colon != std::string::npos) {
-                    const std::string key = Trim(trimmed.substr(0, colon));
-                    const std::string val = Trim(trimmed.substr(colon + 1));
-                    try {
-                        if (key == "ScalePreset") {
-                            ps.ApplyScalePreset(PhysicsScalePresetFromString(val));
-                        } else if (key == "Gravity") {
-                            std::istringstream gss(val);
-                            glm::vec3 g = ps.Gravity;
-                            if (gss >> g.x >> g.y >> g.z) ps.Gravity = g;
-                        } else if (key == "FixedTimestep") ps.FixedTimestep = std::stof(val);
-                        else if (key == "MaxFixedSubsteps") ps.MaxFixedSubsteps = static_cast<u32>(std::stoul(val));
-                        else if (key == "CollisionSteps") ps.CollisionSteps = std::stoi(val);
-                        else if (key == "NumVelocitySteps") ps.NumVelocitySteps = static_cast<u32>(std::stoul(val));
-                        else if (key == "NumPositionSteps") ps.NumPositionSteps = static_cast<u32>(std::stoul(val));
-                        else if (key == "MaxBodies") ps.MaxBodies = static_cast<u32>(std::stoul(val));
-                        else if (key == "MaxBodyPairs") ps.MaxBodyPairs = static_cast<u32>(std::stoul(val));
-                        else if (key == "MaxContactConstraints") ps.MaxContactConstraints = static_cast<u32>(std::stoul(val));
-                        else if (key == "TempAllocatorSizeMB") ps.TempAllocatorSizeMB = static_cast<u32>(std::stoul(val));
-                        else if (key == "BounceVelocityThreshold") ps.BounceVelocityThreshold = std::stof(val);
-                        else if (key == "PenetrationSlop") ps.PenetrationSlop = std::stof(val);
-                        else if (key == "AllowSleepingByDefault") ps.AllowSleepingByDefault = parseBool(val);
-                        else if (key == "DeterministicSimulation") ps.DeterministicSimulation = parseBool(val);
-                    } catch (...) {}
+            }
+            return true;
+        };
+
+        if (!parseYamlContent(content, filepath, true)) {
+            return false;
+        }
+
+        const std::filesystem::path parentDir = filepath.parent_path();
+        for (const char* relName : {"Config/Engine.yaml", "Config/Physics.yaml", "Config/Input.yaml"}) {
+            const auto cfgPath = parentDir.empty() ? std::filesystem::path(relName) : (parentDir / relName);
+            if (FileSystem::Exists(cfgPath)) {
+                const std::string cfgText = FileSystem::ReadTextFile(cfgPath);
+                if (!parseYamlContent(cfgText, cfgPath, false)) {
+                    return false;
                 }
             }
         }

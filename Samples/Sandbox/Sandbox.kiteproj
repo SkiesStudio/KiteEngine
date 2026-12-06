@@ -6,3 +6,6 @@ Project:
   AssetDirectory: assets
   RHIBackend: Direct3D12
   Plugins:
+    - kite.foliage
+    - kite.spline
+    - kite.terrain

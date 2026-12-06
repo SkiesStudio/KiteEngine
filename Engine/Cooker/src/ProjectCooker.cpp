@@ -489,6 +489,15 @@ namespace Kite {
                 if (PathToUtf8(projFile.filename()) != "Project.kiteproj") {
                     if (!writer.AddFile(PathToUtf8(projFile.filename()), projFile)) throw std::runtime_error("Failed to append required package input");
                 }
+                const auto configDir = projFile.parent_path() / "Config";
+                for (const char* name : {"Engine.yaml", "Physics.yaml", "Input.yaml"}) {
+                    const auto cfgPath = configDir / name;
+                    if (std::filesystem::is_regular_file(cfgPath, ec)) {
+                        if (!writer.AddFile(std::string("Config/") + name, cfgPath)) {
+                            throw std::runtime_error("Failed to append project Config input");
+                        }
+                    }
+                }
                 result.TotalAssetsCooked++;
                 KITE_INFO("ProjectCooker: Bundled project configuration '{0}'", PathToUtf8(projFile.filename()));
             }

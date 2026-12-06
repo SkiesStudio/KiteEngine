@@ -2,6 +2,7 @@
 #include <Kite/Plugin.hpp>
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 #include <memory>
@@ -11,8 +12,16 @@ struct PluginBuildProgress {
     mutable std::mutex Mutex;
     std::string Stage;
     std::filesystem::path Log;
+    std::function<void(const std::string&)> OnStage;
     void Set(std::string stage, std::filesystem::path log = {}) {
-        std::lock_guard lock(Mutex); Stage = std::move(stage); if (!log.empty()) Log = std::move(log);
+        std::function<void(const std::string&)> cb;
+        {
+            std::lock_guard lock(Mutex);
+            Stage = stage;
+            if (!log.empty()) Log = std::move(log);
+            cb = OnStage;
+        }
+        if (cb) cb(stage);
     }
 };
 struct PluginBuildRequest {

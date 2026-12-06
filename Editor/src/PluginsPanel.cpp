@@ -237,7 +237,7 @@ Plugin::ApplyReport PluginsPanel::ApplyDraft(bool isSimulationActive) {
     report = m_SelectionModel->Apply();
 
     m_NeedsRestart = true;
-    m_StatusMessage = "Plugin changes applied successfully. Editor restart required.";
+    m_StatusMessage = "Plugin changes saved to .kiteproj. Restart Editor to build and activate plugins.";
     m_ErrorMessage.clear();
     if (report.Applied && m_OnApplied) {
         try { m_OnApplied(); }
@@ -520,7 +520,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
     if (m_NeedsRestart) {
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::PlayGreen);
-        ImGui::TextWrapped("Changes applied. Restart required to load native modules.");
+        ImGui::TextWrapped("Changes saved. Restart Editor to build and load native plugins.");
         ImGui::PopStyleColor();
         if (!isNarrow) ImGui::SameLine();
         ImGui::BeginDisabled(m_Busy || isSimulationActive);

@@ -3,6 +3,8 @@
 #include "PluginRestartSnapshot.hpp"
 #include "PluginEditorServices.hpp"
 #include <Kite/Project.hpp>
+#include <filesystem>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -28,7 +30,9 @@ public:
     ~PluginProjectSession();
     bool Bind(std::string& error);
     bool Open(std::shared_ptr<Project> project, std::filesystem::path projectPath, bool safeMode = false,
-        std::optional<PluginRestartSnapshot> expected = {});
+        std::optional<PluginRestartSnapshot> expected = {},
+        std::function<void(const std::string&)> onBuildProgress = {},
+        bool autoBuildMissing = true);
     bool Refresh();
     bool SetProjectFile(std::filesystem::path path);
     bool MatchesDesired();

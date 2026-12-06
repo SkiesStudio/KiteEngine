@@ -404,13 +404,27 @@ void EditorLayer::OnAttach() {
             return true;
         }
     });
-    m_PluginSession->Open(Kite::Project::GetActive(), m_CurrentProjectPath, m_PluginsPanel.IsSafeMode(), m_ExpectedPluginSnapshot);
+    m_PluginSession->Open(
+        Kite::Project::GetActive(),
+        m_CurrentProjectPath,
+        m_PluginsPanel.IsSafeMode(),
+        m_ExpectedPluginSnapshot,
+        [&reportStartup](const std::string& stage) {
+            reportStartup(0.95f, "Building project plugins...", stage);
+        },
+        true);
     m_PluginsPanel.SetCatalog(m_PluginSession->Catalog());
     m_PluginsPanel.SetActiveIds(m_PluginSession->ActiveIds());
     m_PluginsPanel.SetExternalError(m_PluginSession->Error());
+    if (!m_PluginSession->LastBuild().LogPath.empty()) {
+        const auto path = m_PluginSession->LastBuild().LogPath;
+        m_PluginsPanel.SetBuildLog(path, [path] { ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL); });
+    }
     m_PluginsPanel.SetNeedsRestart(m_PluginSession->GetStatus() != Kite::PluginProjectSession::Status::Active);
     m_PluginsPanel.SetSafeMode(m_PluginSession->IsSafeMode());
-    if (m_PluginSession->IsSafeMode()) m_ShowPluginsPanel = true;
+    if (m_PluginSession->IsSafeMode() || m_PluginSession->GetStatus() == Kite::PluginProjectSession::Status::NeedsBuild) {
+        m_ShowPluginsPanel = true;
+    }
     m_PrefabStudioPanel.SetComponentDrawers(
         [this](Kite::Entity entity) { return !WorkFrozen() && m_PluginSession->EditorServices().DrawComponents(entity); },
         [this](Kite::Entity entity) { return !WorkFrozen() && m_PluginSession->EditorServices().DrawAddComponents(entity); });
@@ -698,7 +712,7 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
             m_PluginSession->IsBuilding() ? stage : m_PluginRestart.IsWaiting() ? "Waiting for new Editor startup..." :
             m_RuntimeBuildFuture.valid() ? "Building Runtime..." : m_ExportCookFuture.valid() ? "Cooking & Packaging..." :
             status == Kite::PluginProjectSession::Status::NeedsRestart ? "Plugin build is ready. Restart to activate it." :
-            status == Kite::PluginProjectSession::Status::NeedsBuild ? "Build selected plugins before restarting." :
+            status == Kite::PluginProjectSession::Status::NeedsBuild ? "Restart Editor to build and activate selected plugins (or click Build)." :
             status == Kite::PluginProjectSession::Status::Recovery ? "Native plugins are disabled for recovery." :
             m_PluginSession->LastBuild().Cancelled ? "Plugin build cancelled. The active session was kept." :
             status == Kite::PluginProjectSession::Status::Active ? "Active plugins are up to date." : "");

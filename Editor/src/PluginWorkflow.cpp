@@ -444,11 +444,6 @@ void EditorLayer::LaunchProjectRestart(const std::filesystem::path& path, const 
             Plugin::ProductKind::Editor, environment.Configuration, environment.SdkFingerprint, environment.ToolchainFingerprint);
         PluginBuildRequest request; request.ProjectDirectory = target->GetProjectDirectoryPath(); request.Plan = plan;
         std::atomic_bool cancel{false}; auto built = BuildPlugins(request, cancel);
-        if (!built.Success) { m_PluginsPanel.SetExternalError("Build target plugins before restarting: " + built.Error); return; }
-        PluginRestartSnapshot snapshot; std::vector<std::string> modules;
-        for (const auto& artifact : plan.Artifacts) if (artifact.Kind != Plugin::ModuleKind::Content) modules.push_back(artifact.ModuleName);
-        std::string snapshotError;
-        if (!CapturePluginRestartSnapshot(built.GenerationDirectory,modules,snapshot,snapshotError)) { m_PluginsPanel.SetExternalError(snapshotError); return; }
         // A retry clears only closed recovery markers; the live parent is retained.
         if (m_PluginSession && path == m_CurrentProjectPath && !m_PluginSession->ClearAbandonedSessions()) {
             m_PluginsPanel.SetExternalError("Could not clear abandoned plugin session markers"); return;
@@ -457,12 +452,30 @@ void EditorLayer::LaunchProjectRestart(const std::filesystem::path& path, const 
         if (!length || length >= executable.size()) throw std::runtime_error("Could not locate this Editor executable");
         executable.resize(length);
         const auto wideBackend = PathFromUtf8("--rhi=" + backend).wstring();
+        std::vector<std::wstring> args{
+            L"--project=" + std::filesystem::absolute(path).wstring(),
+            wideBackend,
+            L"--expected-plugin-plan=" + PathFromUtf8(plan.Fingerprint).wstring()
+        };
+        std::chrono::milliseconds restartTimeout = std::chrono::seconds(90);
+        const char* busyMsg = "Waiting for the new Editor to acknowledge startup...";
+        if (built.Success) {
+            PluginRestartSnapshot snapshot; std::vector<std::string> modules;
+            for (const auto& artifact : plan.Artifacts) if (artifact.Kind != Plugin::ModuleKind::Content) modules.push_back(artifact.ModuleName);
+            std::string snapshotError;
+            if (!CapturePluginRestartSnapshot(built.GenerationDirectory, modules, snapshot, snapshotError)) {
+                m_PluginsPanel.SetExternalError(snapshotError); return;
+            }
+            args.push_back(L"--expected-plugin-generation=" + (snapshot.Generation.empty() ? L"none" : snapshot.Generation.wstring()));
+            args.push_back(L"--expected-plugin-receipts=" + PathFromUtf8(snapshot.ReceiptSet).wstring());
+        } else {
+            args.push_back(L"--auto-build-plugins");
+            restartTimeout = std::chrono::seconds(300);
+            busyMsg = "Restarting Editor to build and activate plugins...";
+        }
         std::string error;
-        if (!m_PluginRestart.Launch(executable, {L"--project=" + std::filesystem::absolute(path).wstring(),
-            wideBackend, L"--expected-plugin-plan=" + PathFromUtf8(plan.Fingerprint).wstring(),
-            L"--expected-plugin-generation=" + (snapshot.Generation.empty() ? L"none" : snapshot.Generation.wstring()),
-            L"--expected-plugin-receipts=" + PathFromUtf8(snapshot.ReceiptSet).wstring()}, error))
+        if (!m_PluginRestart.Launch(executable, std::move(args), error, restartTimeout))
             m_PluginsPanel.SetExternalError(error);
-        else m_PluginsPanel.SetBusy(true, "Waiting for the new Editor to acknowledge startup...");
+        else m_PluginsPanel.SetBusy(true, busyMsg);
     } catch (const std::exception& error) { m_PluginsPanel.SetExternalError(error.what()); }
 }

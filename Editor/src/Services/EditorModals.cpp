@@ -879,7 +879,7 @@ void EditorLayer::RenderProjectSettingsModal() {
             ImGui::Spacing();
             ImGui::Separator();
             if (ImGui::CollapsingHeader("Render Pipeline Defaults (Editor & Runtime Parity)", ImGuiTreeNodeFlags_DefaultOpen)) {
-                ImGui::TextDisabled("Saved into .kiteproj and applied identically by both Editor Viewport and Runtime Player.");
+                ImGui::TextDisabled("Saved into project Config/ and applied identically by both Editor Viewport and Runtime Player.");
                 bool changed = false;
 
                 static constexpr const char* kQualityPresetItems[] = { "Low", "Medium", "High", "Ultra", "Custom" };

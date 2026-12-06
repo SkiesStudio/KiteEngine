@@ -232,6 +232,7 @@ bool FreezeRuntimeBuildRequest(RuntimeBuildRequest& request, std::string& error)
         for (const auto* name : {"cmake", "Engine", "Runtime", "ThirdParty"}) AddTree(*snapshot, request.EngineSourceDirectory / name, std::filesystem::path("source") / name, true);
         AddTree(*snapshot, assets, "project/assets", true);
         AddTree(*snapshot, projectRoot / scriptsRel, "project/Scripts", false);
+        AddTree(*snapshot, projectRoot / "Config", "project/Config", false);
         snapshot->Files.push_back({request.ProjectPath, "project/Authored.kiteproj", Read(request.ProjectPath)});
         for (const auto& input : snapshot->Plan.Inputs) {
             const auto owner = std::find_if(resolution.Plugins.begin(), resolution.Plugins.end(), [&](const auto& plugin) { return Within(input.Path, plugin.Root); });

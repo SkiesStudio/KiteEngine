@@ -334,17 +334,40 @@ namespace {
         using namespace Kite;
         bool ok = true;
 
-        // ProjectCookProfileConfig round-trip
+        // ProjectCookProfileConfig round-trip + UE-style Config/ split
         auto proj = Project::CreateUntitled();
+        proj->GetConfig().SelectedPlugins = { "kite.terrain" };
         proj->GetConfig().CookProfiles[0].VSMPhysicalPoolBudgetMB = 128u;
         proj->GetConfig().CookProfiles[0].SkeletalDeformedArenaBudgetMB = 48u;
 
         const std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "kite_m29_contract_test";
+        std::filesystem::remove_all(tmpDir);
         std::filesystem::create_directories(tmpDir);
         const std::filesystem::path projFile = tmpDir / "TestM29Budgets.kiteproj";
+        auto readText = [](const std::filesystem::path& p) {
+            std::ifstream ifs(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        };
         {
             ProjectSerializer ser(proj);
             ok &= Check(ser.Serialize(projFile), "ProjectSerializer::Serialize failed");
+            const std::string descriptorText = readText(projFile);
+            ok &= Check(descriptorText.find("Plugins:") != std::string::npos &&
+                        descriptorText.find("kite.terrain") != std::string::npos &&
+                        descriptorText.find("CookProfiles:") == std::string::npos &&
+                        descriptorText.find("RenderSettings:") == std::string::npos &&
+                        descriptorText.find("PhysicsSettings:") == std::string::npos &&
+                        descriptorText.find("LayerNames:") == std::string::npos &&
+                        descriptorText.find("LayerCollisionMatrix:") == std::string::npos,
+                        ".kiteproj descriptor must keep Plugins and exclude Config/ sections");
+            const std::filesystem::path engineCfg = tmpDir / "Config" / "Engine.yaml";
+            const std::filesystem::path physicsCfg = tmpDir / "Config" / "Physics.yaml";
+            const std::filesystem::path inputCfg = tmpDir / "Config" / "Input.yaml";
+            ok &= Check(std::filesystem::is_regular_file(engineCfg) &&
+                        readText(engineCfg).find("VSMPhysicalPoolBudgetMB: 128") != std::string::npos &&
+                        !std::filesystem::exists(physicsCfg) &&
+                        !std::filesystem::exists(inputCfg),
+                        "Config/Engine.yaml must hold non-default CookProfiles while default Physics/Input files are omitted");
         }
         {
             auto loaded = std::make_shared<Project>();
@@ -352,8 +375,31 @@ namespace {
             ok &= Check(des.Deserialize(projFile), "ProjectSerializer::Deserialize failed");
             const auto* devProf = loaded->GetConfig().FindCookProfile("Development");
             ok &= Check(devProf && devProf->VSMPhysicalPoolBudgetMB == 128u &&
-                        devProf->SkeletalDeformedArenaBudgetMB == 48u,
-                        "CookProfile VSMPhysicalPoolBudgetMB & SkeletalDeformedArenaBudgetMB must round-trip");
+                        devProf->SkeletalDeformedArenaBudgetMB == 48u &&
+                        loaded->GetConfig().SelectedPlugins == std::vector<std::string>{"kite.terrain"},
+                        "CookProfile budgets & SelectedPlugins must round-trip across .kiteproj + Config/Engine.yaml");
+        }
+        // Physics sparse Config/Physics.yaml round-trip and reset cleanup
+        {
+            proj->GetConfig().PhysicsSettings.ApplyScalePreset(PhysicsWorldScalePreset::OpenWorld);
+            proj->GetConfig().PhysicsSettings.MaxBodies = 32768u;
+            proj->GetConfig().LayerNames[3] = "FoliageTrunk";
+            ok &= Check(ProjectSerializer(proj).Serialize(projFile), "Serialize with sparse Physics override failed");
+            const std::filesystem::path physicsCfg = tmpDir / "Config" / "Physics.yaml";
+            ok &= Check(std::filesystem::is_regular_file(physicsCfg) &&
+                        readText(physicsCfg).find("MaxBodies: 32768") != std::string::npos &&
+                        readText(physicsCfg).find("3: FoliageTrunk") != std::string::npos,
+                        "Config/Physics.yaml must contain sparse Physics and LayerNames overrides");
+            auto loadedPhys = std::make_shared<Project>();
+            ok &= Check(ProjectSerializer(loadedPhys).Deserialize(projFile) &&
+                        loadedPhys->GetConfig().PhysicsSettings.ScalePreset == PhysicsWorldScalePreset::OpenWorld &&
+                        loadedPhys->GetConfig().PhysicsSettings.MaxBodies == 32768u &&
+                        loadedPhys->GetConfig().LayerNames[3] == "FoliageTrunk",
+                        "Sparse Config/Physics.yaml overrides must round-trip cleanly");
+            proj->GetConfig().PhysicsSettings = ProjectPhysicsSettings{};
+            proj->GetConfig().LayerNames = ProjectConfig::MakeDefaultLayerNames();
+            ok &= Check(ProjectSerializer(proj).Serialize(projFile) && !std::filesystem::exists(physicsCfg),
+                        "Resetting Physics overrides back to defaults must remove Config/Physics.yaml");
         }
         // Negative value rejection
         {

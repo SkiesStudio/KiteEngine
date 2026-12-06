@@ -103,9 +103,11 @@ struct PluginRestartChild::State {
 };
 PluginRestartChild::PluginRestartChild() = default;
 PluginRestartChild::~PluginRestartChild() = default;
-bool PluginRestartChild::Connect(const std::string& channel, unsigned long parent, std::string& error) {
+bool PluginRestartChild::Connect(const std::string& channel, unsigned long parent, std::string& error,
+    std::chrono::milliseconds timeout) {
     if (!ValidChannel(channel) || !parent || m_State) { error = "Invalid restart handoff"; return false; }
     auto state = std::make_unique<State>();
+    state->Deadline = std::chrono::steady_clock::now() + timeout;
     state->Ready.Value = OpenEventW(EVENT_MODIFY_STATE, FALSE, EventName(channel, L"-ready").c_str());
     state->Commit.Value = OpenEventW(SYNCHRONIZE, FALSE, EventName(channel, L"-commit").c_str());
     state->Parent.Value = OpenProcess(SYNCHRONIZE, FALSE, parent);

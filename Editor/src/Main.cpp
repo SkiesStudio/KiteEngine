@@ -154,6 +154,7 @@ int EditorMain(int argc, char** argv) {
     bool verifyPluginWorkflow = false;
     bool verifyPluginRecovery = false;
     bool safeMode = false;
+    bool autoBuildPlugins = false;
     bool verifyRestartExit = false, verifyRestartFrameFailure = false;
     std::string expectedPluginPlan, restartChannel;
     Kite::PluginRestartSnapshot expectedPluginSnapshot;
@@ -172,6 +173,7 @@ int EditorMain(int argc, char** argv) {
             hasPluginGeneration = true; expectedPluginSnapshot.Generation = path == "none" ? std::filesystem::path{} : Kite::PathFromUtf8(path);
         }
         else if (argument.starts_with("--expected-plugin-receipts=")) expectedPluginSnapshot.ReceiptSet = argument.substr(std::string("--expected-plugin-receipts=").size());
+        else if (argument == "--auto-build-plugins") autoBuildPlugins = true;
         else if (argument.rfind("--restart-channel=", 0) == 0) restartChannel = argument.substr(18);
         else if (argument.rfind("--restart-parent=", 0) == 0) {
             try { std::size_t consumed = 0; auto text = argument.substr(17); restartParent = std::stoul(text, &consumed); if (consumed != text.size()) return 1; }
@@ -198,7 +200,10 @@ int EditorMain(int argc, char** argv) {
     const bool restarting = !restartChannel.empty() || restartParent != 0 || !expectedPluginPlan.empty();
     if (restarting) {
         std::string error;
-        if (expectedPluginPlan.empty() || !hasPluginGeneration || expectedPluginSnapshot.ReceiptSet.empty() || requestedProject.empty() || safeMode || !restartChild.Connect(restartChannel, restartParent, error)) {
+        const bool hasStrictSnapshot = hasPluginGeneration && !expectedPluginSnapshot.ReceiptSet.empty();
+        if (expectedPluginPlan.empty() || (!autoBuildPlugins && !hasStrictSnapshot) || requestedProject.empty() || safeMode ||
+            !restartChild.Connect(restartChannel, restartParent, error,
+                                  autoBuildPlugins ? std::chrono::seconds(300) : std::chrono::seconds(120))) {
             fprintf(stderr, "Invalid restart handoff: %s\n", error.c_str()); return 1;
         }
     }
@@ -435,7 +440,7 @@ int EditorMain(int argc, char** argv) {
                             splash.SetProgress(fraction, stage, detail);
                         });
                     }
-                    if (restarting) editorLayer->SetExpectedPluginSnapshot(expectedPluginSnapshot);
+                    if (restarting && !autoBuildPlugins) editorLayer->SetExpectedPluginSnapshot(expectedPluginSnapshot);
                     if (safeMode) editorLayer->GetPluginsPanel().SetSafeMode(true);
                     app->PushLayer(editorLayer);
                     if (Kite::RHI::ScopedRHIFault::Invoke("ProductRenderer", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS)
