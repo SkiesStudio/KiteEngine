@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <cstdint>
@@ -41,5 +42,5 @@ namespace Kite {
         float NormalBias = 0.08f;
         std::string Diagnostic;
     };
-    class GIService { public: GIFrame Prepare(const RenderWorld&, const SceneRenderSettings&, bool computeSupported, uint64_t sceneRevision) const; };
+    class GIService { public: KITE_API GIFrame Prepare(const RenderWorld&, const SceneRenderSettings&, bool computeSupported, uint64_t sceneRevision) const; };
 }

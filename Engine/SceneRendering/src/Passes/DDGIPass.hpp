@@ -288,7 +288,7 @@ namespace Kite::Passes {
         bool CompileShaders(const RHI::RHIDevice& device);
         bool CreatePipelineLayout();
         bool CreatePipelines();
-        bool EnsureDescriptorSets(nri::Descriptor* irradUAV, nri::Descriptor* distUAV);
+        bool EnsureDescriptorSets(nri::Descriptor* irradUAV, nri::Descriptor* distUAV, nri::Descriptor* neutralSRV);
 
         RHI::RHIPipelineLayout m_PipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_SeedPipeline;

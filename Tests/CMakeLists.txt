@@ -2460,6 +2460,29 @@ add_test(
 )
 set_tests_properties(KitePhysicalAtmosphereAndCloudsTests PROPERTIES LABELS "m37;gpu;validation" TIMEOUT 300)
 
+add_executable(KiteMultiCascadeDDGITests
+    src/Test_MultiCascadeDDGI.cpp
+)
+target_link_libraries(KiteMultiCascadeDDGITests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteMultiCascadeDDGITests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteMultiCascadeDDGITests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteMultiCascadeDDGITests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteMultiCascadeDDGITests
+    COMMAND KiteMultiCascadeDDGITests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteMultiCascadeDDGITests PROPERTIES LABELS "m37;gpu;validation" TIMEOUT 300)
+
 add_executable(KiteM44LiveVPAGAndLWCTests
     src/Test_M44LiveVPAGAndLWC.cpp
 )

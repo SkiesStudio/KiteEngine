@@ -30,7 +30,7 @@ namespace Kite::Passes {
             return false;
         }
         RHIDescriptorRingDesc ringDesc{};
-        ringDesc.PoolDesc.MaxDescriptorSets = 8;
+        ringDesc.PoolDesc.MaxDescriptorSets = 12;
         ringDesc.PoolDesc.MaxTextures = 16;
         ringDesc.PoolDesc.MaxSamplers = 8;
         ringDesc.PoolDesc.MaxStorageTextures = 8;
@@ -40,11 +40,13 @@ namespace Kite::Passes {
         ringDesc.MaxSlots = 8;
         ringDesc.DebugName = "DDGIDescriptorRing";
         if (!m_DescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
-                sets.resize(2, nullptr);
+                sets.resize(3, nullptr);
                 sets[0] = pool.AllocateDescriptorSet(m_PipelineLayout, 0);
                 sets[1] = pool.AllocateDescriptorSet(m_PipelineLayout, 1);
-                if (!sets[0] || !sets[1]) return false;
-                return pool.UpdateSampler(sets[0], 1, 0, m_Sampler.GetNative());
+                sets[2] = pool.AllocateDescriptorSet(m_PipelineLayout, 0);
+                if (!sets[0] || !sets[1] || !sets[2]) return false;
+                return pool.UpdateSampler(sets[0], 1, 0, m_Sampler.GetNative()) &&
+                       pool.UpdateSampler(sets[2], 1, 0, m_Sampler.GetNative());
             })) {
             Shutdown();
             return false;
@@ -289,9 +291,9 @@ namespace Kite::Passes {
                m_RelocationFeedbackGPU.IsValid() && m_RelocationFeedbackGPU.GetUAV();
     }
 
-    bool DDGIPass::EnsureDescriptorSets(nri::Descriptor* irradUAV, nri::Descriptor* distUAV) {
+    bool DDGIPass::EnsureDescriptorSets(nri::Descriptor* irradUAV, nri::Descriptor* distUAV, nri::Descriptor* neutralSRV) {
         if (!m_Sampler.IsValid() || !m_CaptureColor.GetSRV() || !m_CaptureDepth.GetSRV() ||
-            !irradUAV || !distUAV || !m_RelocationFeedbackGPU.GetUAV()) {
+            !irradUAV || !distUAV || !neutralSRV || !m_RelocationFeedbackGPU.GetUAV()) {
             return false;
         }
         if (!m_DescriptorRing.EnsureIdleSlot(false)) {
@@ -300,13 +302,17 @@ namespace Kite::Passes {
         auto* pool = m_DescriptorRing.GetActivePool();
         auto* textureSet = m_DescriptorRing.GetActiveSet(0);
         auto* storageSet = m_DescriptorRing.GetActiveSet(1);
-        if (!pool || !textureSet || !storageSet) {
+        auto* seedTextureSet = m_DescriptorRing.GetActiveSet(2);
+        if (!pool || !textureSet || !storageSet || !seedTextureSet) {
             return false;
         }
 
         return pool->UpdateTexture(textureSet, 0, 0, m_CaptureColor.GetSRV()) &&
                pool->UpdateTexture(textureSet, 0, 1, m_CaptureDepth.GetSRV()) &&
                pool->UpdateSampler(textureSet, 1, 0, m_Sampler.GetNative()) &&
+               pool->UpdateTexture(seedTextureSet, 0, 0, neutralSRV) &&
+               pool->UpdateTexture(seedTextureSet, 0, 1, neutralSRV) &&
+               pool->UpdateSampler(seedTextureSet, 1, 0, m_Sampler.GetNative()) &&
                pool->UpdateStorageTexture(storageSet, 0, 0, irradUAV) &&
                pool->UpdateStorageTexture(storageSet, 0, 1, distUAV) &&
                pool->UpdateBufferRange(storageSet, 1, 0, { m_RelocationFeedbackGPU.GetUAV() });
@@ -383,10 +389,21 @@ namespace Kite::Passes {
         uint32_t localDispatch = 0;
         uint32_t& drawRef = m_Frame->DrawCount ? *m_Frame->DrawCount : localDraw;
         uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
-        if (!RecordSeedIfNeeded(*context.Commands, *m_Frame->Plan, m_Recorder, dispatchRef) ||
-            !RecordCapture(*context.Commands, *m_Frame->Plan, m_Frame->CaptureInputs, m_Recorder, drawRef) ||
-            !RecordUpdate(*context.Commands, *m_Frame->Plan, m_Recorder, dispatchRef)) {
-            return RenderPassResult::Failed("DDGIPass: recording failed");
+        if (!RecordSeedIfNeeded(*context.Commands, *m_Frame->Plan, m_Recorder, dispatchRef)) {
+            const std::string gErr = context.Graph ? context.Graph->GetError() : std::string{};
+            KITE_CORE_ERROR("DDGIPass::Record failed in RecordSeedIfNeeded (graph='{}')", gErr);
+            return RenderPassResult::Failed("DDGIPass: seed recording failed: " + gErr);
+        }
+        if (!RecordCapture(*context.Commands, *m_Frame->Plan, m_Frame->CaptureInputs, m_Recorder, drawRef)) {
+            const std::string gErr = context.Graph ? context.Graph->GetError() : std::string{};
+            KITE_CORE_ERROR("DDGIPass::Record failed in RecordCapture (graph='{}', draws={}, faces={})",
+                            gErr, m_Frame->Plan->Draws.size(), m_Frame->Plan->Faces.size());
+            return RenderPassResult::Failed("DDGIPass: capture recording failed: " + gErr);
+        }
+        if (!RecordUpdate(*context.Commands, *m_Frame->Plan, m_Recorder, dispatchRef)) {
+            const std::string gErr = context.Graph ? context.Graph->GetError() : std::string{};
+            KITE_CORE_ERROR("DDGIPass::Record failed in RecordUpdate (graph='{}')", gErr);
+            return RenderPassResult::Failed("DDGIPass: update recording failed: " + gErr);
         }
         return {};
     }
@@ -538,21 +555,37 @@ namespace Kite::Passes {
             }
         }
 
-        if (!EnsureDescriptorSets(irradAtlas->GetUAV(), distAtlas->GetUAV())) {
+        if (!EnsureDescriptorSets(irradAtlas->GetUAV(), distAtlas->GetUAV(), neutral->GetSRV())) {
             return false;
         }
 
         auto* textureSet = m_DescriptorRing.GetActiveSet(0);
-        if (!textureSet) {
+        auto* seedTextureSet = m_DescriptorRing.GetActiveSet(2);
+        if (!textureSet || !seedTextureSet) {
             return false;
         }
         if (!m_RelocationFeedbackGPU.IsValid() ||
-            !graph.DeclareBuffer("DDGIUpdate", m_RelocationFeedbackGPU.AcquireLease(), RHIAccess::ShaderResourceStorage)) {
+            !graph.DeclareBuffer("DDGIUpdate", m_RelocationFeedbackGPU.AcquireLease(),
+                                 RHIAccess::ShaderResourceStorage | RHIAccess::CopySource,
+                                 RenderGraph::Access::Write, false, "DDGIRelocationFeedbackGPU") ||
+            (plan.NeedsClearPass &&
+             !graph.DeclareBuffer("DDGISeed", m_RelocationFeedbackGPU.AcquireLease(),
+                                  RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write,
+                                  false, "DDGIRelocationFeedbackGPU"))) {
+            return false;
+        }
+        if (plan.ReadbackSlotIndex < m_RelocationReadbackRing.size() &&
+            plan.UpdateCount > 0u &&
+            m_RelocationReadbackRing[plan.ReadbackSlotIndex].Buffer.IsValid() &&
+            !graph.DeclareBuffer("DDGIUpdate",
+                                 m_RelocationReadbackRing[plan.ReadbackSlotIndex].Buffer.AcquireLease(),
+                                 RHIAccess::CopyDest, RenderGraph::Access::Write,
+                                 false, "DDGIRelocationReadback")) {
             return false;
         }
 
-        // Only declare SRV descriptor set reads via DeclareRead; UAV storage sets use ShaderResourceStorage in Declare()
-        if (plan.NeedsClearPass && !graph.DeclareRead("DDGISeed", textureSet)) {
+        // Only declare SRV descriptor set reads via DeclareRead; DDGISeed uses neutral SRVs so it has no hazard with DDGICaptureDepth
+        if (plan.NeedsClearPass && !graph.DeclareRead("DDGISeed", seedTextureSet)) {
             return false;
         }
         return graph.DeclareRead("DDGIUpdate", textureSet);
@@ -569,9 +602,14 @@ namespace Kite::Passes {
         }
         if (!inputs.CapturePipeline || !inputs.ForwardPipelineLayout || !inputs.ForwardDescriptorPool ||
             !m_CaptureColor.IsValid() || !m_CaptureDepth.IsValid()) {
+            KITE_CORE_ERROR("DDGIPass::RecordCapture missing prerequisites (pipe={}, layout={}, pool={})",
+                            inputs.CapturePipeline != nullptr,
+                            inputs.ForwardPipelineLayout != nullptr,
+                            inputs.ForwardDescriptorPool != nullptr);
             return false;
         }
         if (!recorder.BeginPass("DDGICapture")) {
+            KITE_CORE_ERROR("DDGIPass::RecordCapture BeginPass failed");
             return false;
         }
 
@@ -747,7 +785,7 @@ namespace Kite::Passes {
             return true;
         }
         auto* poolPtr = m_DescriptorRing.GetActivePool();
-        auto* textureSet = m_DescriptorRing.GetActiveSet(0);
+        auto* textureSet = m_DescriptorRing.GetActiveSet(2);
         auto* storageSet = m_DescriptorRing.GetActiveSet(1);
         if (!IsInitialized() || !poolPtr || !textureSet || !storageSet) {
             return false;
@@ -832,6 +870,7 @@ namespace Kite::Passes {
             auto& rb = m_RelocationReadbackRing[plan.ReadbackSlotIndex];
             if (rb.Buffer.IsValid()) {
                 const uint64_t copyBytes = static_cast<uint64_t>(plan.UpdateCount) * sizeof(glm::vec4);
+                cmd.KeepAlive(rb.Buffer.AcquireLease());
                 cmd.TransitionBuffer(m_RelocationFeedbackGPU.GetNative(), RHIAccess::ShaderResourceStorage, RHIAccess::CopySource);
                 cmd.CopyBuffer(*rb.Buffer.GetNative(), 0ull, *m_RelocationFeedbackGPU.GetNative(), 0ull, copyBytes);
                 cmd.TransitionBuffer(m_RelocationFeedbackGPU.GetNative(), RHIAccess::CopySource, RHIAccess::ShaderResourceStorage);

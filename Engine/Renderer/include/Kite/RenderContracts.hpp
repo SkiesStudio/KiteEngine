@@ -631,7 +631,7 @@ namespace Kite {
                                               uint32_t maxProbesPerFrame = DefaultMaxProbesPerFrame,
                                               bool queryDevice = false,
                                               uint32_t cascadeCount = 1u);
-        void ResolveViewTargetOptions(const SceneRenderSettings& settings, bool isSubCapture,
+        KITE_API void ResolveViewTargetOptions(const SceneRenderSettings& settings, bool isSubCapture,
                                       const RenderDDGIProbeGrid* authored,
                                       bool& outEnable, std::array<uint32_t, 3>& outGridDims,
                                       uint32_t* outCascadeCount = nullptr);
