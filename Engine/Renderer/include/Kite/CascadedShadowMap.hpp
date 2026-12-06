@@ -41,8 +41,7 @@ namespace Kite {
     // lightDirection points from the scene toward the light.
     // Failed Configure preserves the prior configuration; failed Update clears
     // the frame. Bias is normalized depth (base/slope) and world units (normal).
-    // CPU CSM contract exposing matrices/splits for later modern RHI integration.
-    // The OpenGL renderer retains its separate ShadowMap implementation.
+    // CPU CSM contract exposing light-view projections and cascade splits for RHI shadow passes.
     class CascadedShadowMap {
     public:
         explicit CascadedShadowMap(CascadedShadowMapSettings settings = {});

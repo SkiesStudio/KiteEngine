@@ -10,7 +10,7 @@
 namespace Kite {
     namespace {
         constexpr std::array<RenderQualityTierBudget, 5> kQualityTierBudgets = {{
-            // M15-U10-05.1: Low - reduced AO/SSR/fog/post, no DDGI/RT, bounded probe updates
+            // M30 Low: reduced AO/SSR/fog/post, M23 CSM/Local shadows, DRS 0.75, FXAA, no decals/DDGI/RT
             RenderQualityTierBudget{
                 RenderQualityPreset::Low, "Low",
                 true, true, true, true, 2u, 3u, false, 8u, false, 16u,
@@ -18,9 +18,10 @@ namespace Kite {
                 false, 0u, false, true, false, 1u,
                 1u, 2u, 16ull * 1024ull * 1024ull,
                 false, false, false,
-                3u, 16u, VSMFilterMode::HardPCF, 1024u
+                3u, 16u, VSMFilterMode::HardPCF, 1024u,
+                GeometryVisibilityMode::Auto, true, true, false, true, 0, false, 0.75f
             },
-            // M15-U10-05.2: Medium - half-res AO, raster SSR/probes, reduced fog/post history
+            // M30 Medium: half-res AO, SSR/decals, M23 CSM/Local shadows, DRS 0.85, FXAA, Bloom+AutoExposure
             RenderQualityTierBudget{
                 RenderQualityPreset::Medium, "Medium",
                 true, true, true, true, 4u, 4u, true, 8u, true, 32u,
@@ -28,9 +29,10 @@ namespace Kite {
                 true, 6u, true, true, false, 1u,
                 1u, 6u, 32ull * 1024ull * 1024ull,
                 false, false, false,
-                4u, 16u, VSMFilterMode::SoftPCF, 2048u
+                4u, 32u, VSMFilterMode::SoftPCF, 2048u,
+                GeometryVisibilityMode::Auto, true, true, true, true, 0, false, 0.85f
             },
-            // M15-U10-05.3: High - declared raster quality, dynamic probe scheduling & temporal quality
+            // M30 High (Production Default): VSM (64 MB), TAA, ACES Filmic, GTAO, Contact, SSR, Planar, Fog, Bloom, AE, Clustered/Bindless, Decals
             RenderQualityTierBudget{
                 RenderQualityPreset::High, "High",
                 true, true, true, true, 8u, 7u, true, 16u, true, 64u,
@@ -38,9 +40,10 @@ namespace Kite {
                 true, 6u, true, false, true, 1u,
                 2u, 12u, 64ull * 1024ull * 1024ull,
                 false, false, false,
-                4u, 64u, VSMFilterMode::SoftPCF, 4096u
+                4u, 64u, VSMFilterMode::SoftPCF, 4096u,
+                GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f
             },
-            // M15-U10-05.4: Ultra - optional DDGI in M15; RT tiers gated by M16
+            // M30 Ultra: maximum raster budgets, VSM 6 clipmaps (96 MB, PCSS), optional experimental DDGI opt-in; RT deferred under M16
             RenderQualityTierBudget{
                 RenderQualityPreset::Ultra, "Ultra",
                 true, true, true, true, 8u, 8u, true, 24u, true, 96u,
@@ -48,17 +51,19 @@ namespace Kite {
                 true, 6u, true, false, true, 1u,
                 4u, 24u, 128ull * 1024ull * 1024ull,
                 false, true, false,
-                6u, 64u, VSMFilterMode::PCSS, 4096u
+                6u, 96u, VSMFilterMode::PCSS, 4096u,
+                GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f
             },
-            // Custom fallback descriptor (reports declared default raster envelopes)
+            // Custom fallback descriptor (reports declared default Tier-A raster envelopes)
             RenderQualityTierBudget{
                 RenderQualityPreset::Custom, "Custom",
                 true, true, true, true, 8u, 7u, true, 16u, true, 64u,
                 true, 0.50f, true, true, FroxelFogQuality::High, 0.80f,
-                true, 6u, false, true, false, 1u,
+                true, 6u, true, false, true, 1u,
                 2u, 12u, 64ull * 1024ull * 1024ull,
                 false, true, false,
-                4u, 64u, VSMFilterMode::SoftPCF, 4096u
+                4u, 64u, VSMFilterMode::SoftPCF, 4096u,
+                GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f
             }
         }};
 
@@ -104,11 +109,19 @@ namespace Kite {
                 s.MSAASamples != b.MSAASamples ||
                 s.ReflectionCaptureMaxProbesPerFrame != b.ReflectionMaxProbesPerFrame ||
                 s.ReflectionCaptureMaxFacesPerFrame != b.ReflectionMaxFacesPerFrame ||
-                s.ReflectionCaptureCacheBudgetBytes != b.ReflectionCacheBudgetBytes) {
+                s.ReflectionCaptureCacheBudgetBytes != b.ReflectionCacheBudgetBytes ||
+                s.GeometryRouteMode != b.GeometryRouteMode ||
+                s.EnableClusteredLighting != b.EnableClusteredLighting ||
+                s.EnableBindlessMaterials != b.EnableBindlessMaterials ||
+                s.EnableDecals != b.EnableDecals ||
+                s.EnableToneMapping != b.EnableToneMapping ||
+                s.ToneMappingMode != b.ToneMappingMode ||
+                s.EnableVirtualShadowMaps != b.EnableVirtualShadowMaps ||
+                std::abs(s.RenderScale - b.RenderScale) > 1e-3f) {
                 return false;
             }
             if (!b.SupportsOptionalDDGI && s.EnableDDGI) return false;
-            if (s.EnableVirtualShadowMaps &&
+            if (b.EnableVirtualShadowMaps && s.EnableVirtualShadowMaps &&
                 (s.VSMDirectionalClipmapCount != b.VSMDirectionalClipmapCount ||
                  s.VSMPhysicalPoolBudgetMB != b.VSMPhysicalPoolBudgetMB ||
                  s.VSMFilter != b.VSMFilter ||
@@ -174,6 +187,14 @@ namespace Kite {
         settings.ReflectionCaptureMaxFacesPerFrame = b.ReflectionMaxFacesPerFrame;
         settings.ReflectionCaptureCacheBudgetBytes = b.ReflectionCacheBudgetBytes;
         settings.EnableDDGI = b.SupportsOptionalDDGI ? enableOptionalDDGI : false;
+        settings.GeometryRouteMode = b.GeometryRouteMode;
+        settings.EnableClusteredLighting = b.EnableClusteredLighting;
+        settings.EnableBindlessMaterials = b.EnableBindlessMaterials;
+        settings.EnableDecals = b.EnableDecals;
+        settings.EnableToneMapping = b.EnableToneMapping;
+        settings.ToneMappingMode = b.ToneMappingMode;
+        settings.EnableVirtualShadowMaps = b.EnableVirtualShadowMaps;
+        settings.RenderScale = b.RenderScale;
         settings.VSMDirectionalClipmapCount = b.VSMDirectionalClipmapCount;
         settings.VSMPhysicalPoolBudgetMB = b.VSMPhysicalPoolBudgetMB;
         settings.VSMFilter = b.VSMFilter;
@@ -343,7 +364,7 @@ namespace Kite {
         }
 
         if (isCompat) {
-            report.DDGIPolicy = "Disabled (OpenGL compatibility)";
+            report.DDGIPolicy = "Disabled (no active modern RHI backend)";
         } else if (effective.EnableDDGI) {
             const auto fallbackGrid = RHI::RHIViewTargets::ComputeDDGIAtlasExtent(4u, 2u, 4u);
             const auto& grid = (ddgiGrid && ddgiGrid->Valid) ? *ddgiGrid : fallbackGrid;
@@ -359,7 +380,7 @@ namespace Kite {
                 : "Disabled (experimental opt-in only)";
         }
 
-        report.RayTracingPolicy = "Disabled in M15 (deferred to M16)";
+        report.RayTracingPolicy = "Deferred (M16 Ray Tracing fallback)";
         if (effective.EnableVirtualShadowMaps && !isCompat) {
             report.VSMPoolMemoryBytes = ComputeVSMPhysicalPoolConfig(effective.VSMPhysicalPoolBudgetMB).PoolBytes;
         }
@@ -376,9 +397,10 @@ namespace Kite {
         const double probeMiB = static_cast<double>(report.ReflectionCacheBudgetBytes) / (1024.0 * 1024.0);
         std::snprintf(
             buf, sizeof(buf),
-            "%s | %ux%u MSAA=%ux | AO=%ux%u (%ux%u=%u taps) | Contact=%u | SSR=%u steps | Planar=%ux%u | Fog=%ux%ux%u (%.1f MiB targets) | Probes=%up/%uf (%.0f MiB) | Total=%.1f MiB | DDGI: %s | RT: M16",
+            "%s | %ux%u (DRS=%.2f) MSAA=%ux | VSM=%s | AO=%ux%u (%ux%u=%u taps) | Contact=%u | SSR=%u steps | Planar=%ux%u | Fog=%ux%ux%u (%.1f MiB targets) | Probes=%up/%uf (%.0f MiB) | Total=%.1f MiB | DDGI: %s | RT: Deferred (M16)",
             report.PresetName.c_str(),
-            report.ViewWidth, report.ViewHeight, static_cast<unsigned>(report.ActiveMSAASamples),
+            report.ViewWidth, report.ViewHeight, effective.RenderScale, static_cast<unsigned>(report.ActiveMSAASamples),
+            effective.EnableVirtualShadowMaps ? "On" : "M23-CSM",
             report.AOWidth, report.AOHeight, report.GTAOSliceCount, report.GTAOStepCount,
             report.GTAOSliceCount * report.GTAOStepCount,
             report.ContactShadowSteps, report.SSRMaxSteps,

@@ -127,9 +127,7 @@ namespace Kite {
         // Front face winding & culling conventions
         constexpr bool FrontCounterClockwise = true;
 
-        // Clip NDC depth range:
-        // Modern RHI (D3D12/Vulkan): [0.0, 1.0]
-        // OpenGL: [-1.0, 1.0]
+        // Clip NDC depth range (Modern RHI D3D12/Vulkan: [0.0, 1.0])
         void GetDepthRange(RendererBackendType backend, float& outNearZ, float& outFarZ);
         nri::CompareOp GetDefaultDepthCompareOp();
     }

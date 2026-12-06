@@ -897,6 +897,8 @@ void EditorLayer::RenderProjectSettingsModal() {
                 ImGui::TextColored(Kite::EditorTheme::AccentPrimaryHover, "Environment & Lighting");
                 changed |= ImGui::Checkbox("Shadows##ProjShadows", &m_EnableShadows);
                 ImGui::SameLine();
+                changed |= ImGui::Checkbox("Virtual Shadow Maps##ProjVSM", &m_EnableVirtualShadowMaps);
+                ImGui::SameLine();
                 changed |= ImGui::Checkbox("Skybox & IBL##ProjSkybox", &m_EnableSkybox);
                 changed |= ImGui::Checkbox("GTAO##ProjGTAO", &m_EnableGTAO);
                 ImGui::SameLine();
@@ -913,6 +915,11 @@ void EditorLayer::RenderProjectSettingsModal() {
                 changed |= ImGui::Checkbox("Tone Mapping##ProjToneMap", &m_EnableToneMapping);
                 const char* tmLabels[] = { "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass" };
                 changed |= ImGui::Combo("Tone Mapper##ProjToneMode", &m_ToneMappingMode, tmLabels, 4);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("ACES Filmic is the calibrated M30 Tier-A default (AgX & ACES 2.0 scheduled for M37).");
+                }
+                changed |= ImGui::SliderFloat("Render Scale (DRS)##ProjRenderScale", &m_RenderScale,
+                    Kite::RHI::RHIViewTargets::MinRenderScale, Kite::RHI::RHIViewTargets::MaxRenderScale, "%.2f");
                 changed |= ImGui::SliderFloat("Manual Exposure##ProjExp", &m_Exposure, 0.05f, 16.0f, "%.2f");
                 changed |= ImGui::Checkbox("Auto-Exposure##ProjAE", &m_EnableAutoExposure);
                 if (m_EnableAutoExposure) {

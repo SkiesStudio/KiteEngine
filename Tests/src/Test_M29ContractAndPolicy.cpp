@@ -880,28 +880,30 @@ namespace {
 
         // 1. Quality presets populate VSM budgets and ComputeRenderQualityBudgetReport includes VSMPoolMemoryBytes
         SceneRenderSettings sLow{};
-        sLow.EnableVirtualShadowMaps = true;
         ApplyRenderQualityPreset(sLow, RenderQualityPreset::Low);
-        ok &= Check(sLow.VSMDirectionalClipmapCount == 3u &&
+        ok &= Check(!sLow.EnableVirtualShadowMaps &&
+                    sLow.VSMDirectionalClipmapCount == 3u &&
                     sLow.VSMPhysicalPoolBudgetMB == 16u &&
                     sLow.VSMFilter == VSMFilterMode::HardPCF &&
                     sLow.VSMLocalLightMaxResolution == 1024u &&
                     DetectRenderQualityPreset(sLow) == RenderQualityPreset::Low,
-                    "Low quality preset must apply and round-trip VSM budget settings");
+                    "Low quality preset must apply and round-trip M30 Tier-C shadow budget settings");
 
         SceneRenderSettings sUltra{};
-        sUltra.EnableVirtualShadowMaps = true;
         ApplyRenderQualityPreset(sUltra, RenderQualityPreset::Ultra);
-        ok &= Check(sUltra.VSMDirectionalClipmapCount == 6u &&
-                    sUltra.VSMPhysicalPoolBudgetMB == 64u &&
+        ok &= Check(sUltra.EnableVirtualShadowMaps &&
+                    sUltra.VSMDirectionalClipmapCount == 6u &&
+                    sUltra.VSMPhysicalPoolBudgetMB == 96u &&
                     sUltra.VSMFilter == VSMFilterMode::PCSS &&
                     sUltra.VSMLocalLightMaxResolution == 4096u,
-                    "Ultra quality preset must configure 6 clipmaps, 64 MB pool, and PCSS");
+                    "Ultra quality preset must configure VSM On with 6 clipmaps, 96 MB pool, and PCSS");
 
         const auto budgetUltra = ComputeRenderQualityBudgetReport(1920u, 1080u, sUltra);
-        ok &= Check(budgetUltra.VSMPoolMemoryBytes == 64ull * 1024ull * 1024ull &&
+        const uint64_t expectedUltraPoolBytes = ComputeVSMPhysicalPoolConfig(sUltra.VSMPhysicalPoolBudgetMB).PoolBytes;
+        ok &= Check(budgetUltra.VSMPoolMemoryBytes == expectedUltraPoolBytes &&
+                    budgetUltra.VSMPoolMemoryBytes == 64ull * 1024ull * 1024ull &&
                     budgetUltra.TotalEstimatedBudgetBytes >= budgetUltra.VSMPoolMemoryBytes,
-                    "ComputeRenderQualityBudgetReport must include VSMPoolMemoryBytes when VSM is enabled");
+                    "ComputeRenderQualityBudgetReport must match ComputeVSMPhysicalPoolConfig for Ultra 96 MB budget");
 
         // 2. Proactive + hero-ranked local VSM budgeting under tight 256-page pool
         RenderWorld heavyWorld{};

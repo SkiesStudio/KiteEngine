@@ -1858,3 +1858,20 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM30SoakTests PROPERTIES LABELS "m30;soak;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM30QualityPresetTests
+    src/Test_M30QualityPresetTests.cpp
+)
+target_link_libraries(KiteM30QualityPresetTests PRIVATE Kite::Engine)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM30QualityPresetTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM30QualityPresetTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM30QualityPresetTests
+    COMMAND KiteM30QualityPresetTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM30QualityPresetTests PROPERTIES LABELS "m30;cpu" TIMEOUT 120)

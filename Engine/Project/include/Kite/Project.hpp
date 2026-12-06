@@ -12,7 +12,7 @@
 namespace Kite {
 
     struct ProjectRenderSettings {
-        // Environment & Lighting / Indirect (M15-U10-03.1)
+        // Environment & Lighting / Indirect (M30 Tier-A High Defaults)
         bool EnableShadows = true;
         bool EnableSkybox = true;
         bool EnableGTAO = true;
@@ -23,41 +23,51 @@ namespace Kite {
         int FogOverride = -1; // -1 = use scene component setting, 0 = force off, 1 = force on
         int FogQuality = 2; // 0 = Low, 1 = Medium, 2 = High, 3 = Ultra
         float FogTemporalWeight = 0.8f;
-        bool EnableDDGI = true;
+        bool EnableDDGI = false;
         int DDGIOverride = -1; // -1 = use scene component setting, 0 = force off, 1 = force on
 
-        // Exposure & Anti-Aliasing (M15-U10-03.2)
+        // Exposure & Anti-Aliasing (M30 Tier-A High Defaults)
         bool EnableToneMapping = true;
-        int ToneMappingMode = 0; // 0 = ACES Filmic, 1 = Reinhard, 2 = Uncharted 2, 3 = Linear Bypass
+        int ToneMappingMode = 0; // 0 = ACES Filmic (M30 default; AgX/ACES 2.0 scheduled for M37)
         float Exposure = 1.0f;
         float Gamma = 2.2f;
         float WhitePoint = 4.0f;
-        bool EnableAutoExposure = false;
+        bool EnableAutoExposure = true;
         float AutoExposureMin = 0.1f;
         float AutoExposureMax = 10.0f;
         float AutoExposureSpeed = 3.0f;
         float AutoExposureKeyValue = 0.18f;
-        bool EnableFXAA = true;
-        bool EnableTAA = false;
+        bool EnableFXAA = false;
+        bool EnableTAA = true;
         int MSAASamples = 1; // 1, 2, 4, 8
 
-        // Reflections & Probe Capture Scheduling (M15-U10-03.3 / 02.2)
+        // Reflections & Probe Capture Scheduling (M30 Tier-A High Defaults)
         bool EnableSSR = true;
         bool EnablePlanarReflections = true;
         float PlanarReflectionResolutionScale = 0.5f;
         float PlanarReflectionStrength = 1.0f;
         float PlanarReflectionMaxRoughness = 0.45f;
         int ReflectionCaptureMaxProbesPerFrame = 2;
-        int ReflectionCaptureMaxFacesPerFrame = 6;
+        int ReflectionCaptureMaxFacesPerFrame = 12;
         uint64_t ReflectionCaptureCacheBudgetBytes = 64ull * 1024ull * 1024ull;
 
-        // Quality preset & sample budgets (M15-U10-C)
-        int QualityPreset = 4; // 0=Low, 1=Medium, 2=High, 3=Ultra, 4=Custom
+        // Quality preset & sample budgets (M30 Tier-A High Defaults)
+        int QualityPreset = 2; // 0=Low, 1=Medium, 2=High, 3=Ultra, 4=Custom
         int GTAOSliceCount = 8;
         int GTAOStepCount = 7;
         int ContactShadowSteps = 16;
         int SSRMaxSteps = 64;
         float RenderScale = 1.0f; // [0.50, 1.00] Dynamic internal resolution scale
+
+        // M29 Virtual Shadow Maps & M23/M28 Tier-A Capabilities
+        bool EnableVirtualShadowMaps = true;
+        int VSMFilterMode = 1; // 0=HardPCF, 1=SoftPCF, 2=PCSS, 3=SMRT
+        int VSMDirectionalClipmapCount = 4;
+        int VSMPhysicalPoolBudgetMB = 64;
+        int VSMLocalLightMaxResolution = 4096;
+        bool EnableClusteredLighting = true;
+        bool EnableBindlessMaterials = true;
+        bool EnableDecals = true;
     };
 
     struct ProjectPhysicsSettings {

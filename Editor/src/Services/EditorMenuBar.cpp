@@ -811,6 +811,9 @@ void EditorLayer::RenderMainMenuBar() {
             if (ImGui::BeginMenu("Rendering Features")) {
                 bool fxChanged = false;
                 fxChanged |= ImGui::MenuItem("Real-Time Shadows", nullptr, &m_EnableShadows);
+                if (m_EnableShadows) {
+                    fxChanged |= ImGui::MenuItem("Virtual Shadow Maps (M29)", nullptr, &m_EnableVirtualShadowMaps);
+                }
                 fxChanged |= ImGui::MenuItem("Skybox & IBL Environment", nullptr, &m_EnableSkybox);
                 fxChanged |= ImGui::MenuItem("Screen-Space Reflections (SSR)", nullptr, &m_EnableSSR);
                 fxChanged |= ImGui::MenuItem("Planar Reflections", nullptr, &m_EnablePlanarReflections);

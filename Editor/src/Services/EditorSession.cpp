@@ -600,6 +600,14 @@ Kite::ProjectRenderSettings EditorLayer::BuildEditorProjectRenderSettings() cons
     ps.ReflectionCaptureMaxProbesPerFrame = m_ReflectionCaptureMaxProbesPerFrame;
     ps.ReflectionCaptureMaxFacesPerFrame = m_ReflectionCaptureMaxFacesPerFrame;
     ps.ReflectionCaptureCacheBudgetBytes = static_cast<uint64_t>(std::clamp(m_ReflectionCaptureCacheBudgetMB, 8, 512)) * 1024ull * 1024ull;
+    ps.EnableVirtualShadowMaps = m_EnableVirtualShadowMaps;
+    ps.VSMFilterMode = m_VSMFilterMode;
+    ps.VSMDirectionalClipmapCount = m_VSMDirectionalClipmapCount;
+    ps.VSMPhysicalPoolBudgetMB = m_VSMPhysicalPoolBudgetMB;
+    ps.VSMLocalLightMaxResolution = m_VSMLocalLightMaxResolution;
+    ps.EnableClusteredLighting = m_EnableClusteredLighting;
+    ps.EnableBindlessMaterials = m_EnableBindlessMaterials;
+    ps.EnableDecals = m_EnableDecals;
     Kite::RenderSettingsSync::ClampProjectRenderSettings(ps);
     return ps;
 }
@@ -655,6 +663,14 @@ void EditorLayer::ApplyProjectRenderSettingsToEditor() {
     m_ReflectionCaptureMaxFacesPerFrame = ps.ReflectionCaptureMaxFacesPerFrame;
     m_ReflectionCaptureCacheBudgetMB = static_cast<int>(std::clamp<uint64_t>(
         ps.ReflectionCaptureCacheBudgetBytes / (1024ull * 1024ull), 8ull, 512ull));
+    m_EnableVirtualShadowMaps = ps.EnableVirtualShadowMaps;
+    m_VSMFilterMode = ps.VSMFilterMode;
+    m_VSMDirectionalClipmapCount = ps.VSMDirectionalClipmapCount;
+    m_VSMPhysicalPoolBudgetMB = ps.VSMPhysicalPoolBudgetMB;
+    m_VSMLocalLightMaxResolution = ps.VSMLocalLightMaxResolution;
+    m_EnableClusteredLighting = ps.EnableClusteredLighting;
+    m_EnableBindlessMaterials = ps.EnableBindlessMaterials;
+    m_EnableDecals = ps.EnableDecals;
 }
 
 Kite::PhysicsSettings EditorLayer::BuildProjectPhysicsSettings() const {
@@ -764,7 +780,15 @@ void EditorLayer::ResetRenderFXDefaults() {
     m_PlanarReflectionMaxRoughness = defaults.PlanarReflectionMaxRoughness;
     m_ReflectionCaptureMaxProbesPerFrame = defaults.ReflectionCaptureMaxProbesPerFrame;
     m_ReflectionCaptureMaxFacesPerFrame = defaults.ReflectionCaptureMaxFacesPerFrame;
-    m_ReflectionCaptureCacheBudgetMB = 64;
+    m_ReflectionCaptureCacheBudgetMB = static_cast<int>(defaults.ReflectionCaptureCacheBudgetBytes / (1024ull * 1024ull));
+    m_EnableVirtualShadowMaps = defaults.EnableVirtualShadowMaps;
+    m_VSMFilterMode = defaults.VSMFilterMode;
+    m_VSMDirectionalClipmapCount = defaults.VSMDirectionalClipmapCount;
+    m_VSMPhysicalPoolBudgetMB = defaults.VSMPhysicalPoolBudgetMB;
+    m_VSMLocalLightMaxResolution = defaults.VSMLocalLightMaxResolution;
+    m_EnableClusteredLighting = defaults.EnableClusteredLighting;
+    m_EnableBindlessMaterials = defaults.EnableBindlessMaterials;
+    m_EnableDecals = defaults.EnableDecals;
     m_HiZVisualizationLevel = -1;
     m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
     SyncEditorRenderSettingsToProject();

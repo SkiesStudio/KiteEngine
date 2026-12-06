@@ -449,12 +449,11 @@ namespace Kite::RHI {
         m_Capabilities.IsDescriptorHeapSupported = desc.features.descriptorHeap;
 
         m_Capabilities.RequiresOwnerThreadForNativeOperations = true;
-        // C11-03 must prove that the complete device/resource/presentation
-        // ownership transfer works on a native render worker. Until then this
-        // remains a capability probe result, not an advertised engine feature.
+        // Qualified when RenderWorker starts (M29B-C2.1): MarkRenderWorkerOwnershipActive(true).
         m_Capabilities.SupportsRenderWorkerOwnership = false;
-        // C11-04 must prove a portable command-buffer merge contract before
-        // this becomes true. The current wrapper deliberately reports false.
+        // M30-B2.2 Gate Decision (Option A - No Phantom Optimizations): empirical single-thread
+        // RenderWorker recording measures p50 <= 2.86 ms (below the 3.0 ms threshold), so
+        // parallel primary command batching remains disabled to avoid extra queue submit overhead.
         m_Capabilities.SupportsParallelCommandRecording = false;
         m_Capabilities.HasPlacedResourcePrimitives = m_NRI.Core.CreatePlacedBuffer &&
             m_NRI.Core.CreatePlacedTexture && m_NRI.Core.BindBufferMemory && m_NRI.Core.BindTextureMemory;

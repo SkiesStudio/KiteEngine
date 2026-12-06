@@ -56,6 +56,9 @@ namespace AnimationStudioInternal {
         s.EnableVolumetricFog = false;
         s.EnableDDGI = false;
         s.EnableTAA = false;
+        s.EnableFXAA = true;
+        s.EnableAutoExposure = false;
+        s.EnableVirtualShadowMaps = false;
         s.EnableSubsurfaceScattering = false;
         s.MSAASamples = 1;
         s.ClearColor = glm::vec4(0.08f, 0.10f, 0.13f, 1.0f);

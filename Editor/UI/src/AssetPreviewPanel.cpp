@@ -687,7 +687,16 @@ namespace Kite {
 
         if (!m_MatchSceneRenderPolicy || !m_HasSceneRenderSettings) {
             settings.EnableToneMapping = true;
+            settings.ToneMappingMode = 0;
             settings.EnableFXAA = true;
+            settings.EnableTAA = false;
+            settings.EnableAutoExposure = false;
+            settings.EnableVirtualShadowMaps = false;
+            settings.EnableVolumetricFog = false;
+            settings.EnableGTAO = false;
+            settings.EnableContactShadows = false;
+            settings.EnableSSR = false;
+            settings.EnableBloom = false;
         }
 
         settings.Wireframe = m_WireframeMode;

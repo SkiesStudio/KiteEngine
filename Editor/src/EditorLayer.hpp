@@ -192,10 +192,16 @@ private:
     ImVec4 m_ViewportHudRightRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     ImVec4 m_ViewportHudPilotRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     float m_ViewportHudRightWidth = 270.0f;
-    // Advanced Post-Processing & Lighting Features (Group 1)
+    // Advanced Post-Processing & Lighting Features (Group 1 - M30 Tier-A High Defaults)
     bool m_EnableShadows = true;
-    bool m_EnableVirtualShadowMaps = false;
+    bool m_EnableVirtualShadowMaps = true;
     int m_VSMFilterMode = static_cast<int>(Kite::VSMFilterMode::SoftPCF);
+    int m_VSMDirectionalClipmapCount = 4;
+    int m_VSMPhysicalPoolBudgetMB = 64;
+    int m_VSMLocalLightMaxResolution = static_cast<int>(Kite::kVSMLocalMaxVirtualDim);
+    bool m_EnableClusteredLighting = true;
+    bool m_EnableBindlessMaterials = true;
+    bool m_EnableDecals = true;
     bool m_EnableSkybox = true;
     bool m_EnableSSR = true;
     bool m_EnablePlanarReflections = true;
@@ -203,14 +209,14 @@ private:
     float m_PlanarReflectionStrength = 1.0f;
     float m_PlanarReflectionMaxRoughness = 0.45f;
     int m_ReflectionCaptureMaxProbesPerFrame = 2;
-    int m_ReflectionCaptureMaxFacesPerFrame = 6;
+    int m_ReflectionCaptureMaxFacesPerFrame = 12;
     int m_ReflectionCaptureCacheBudgetMB = 64;
     bool m_EnableGTAO = true;
     bool m_EnableBloom = true;
     bool m_EnableContactShadows = true;
     std::optional<bool> m_ViewportFogOverride;
     bool m_EnableSceneFog = true;
-    int m_QualityPreset = static_cast<int>(Kite::RenderQualityPreset::Custom);
+    int m_QualityPreset = static_cast<int>(Kite::RenderQualityPreset::High);
     int m_GTAOSliceCount = 8;
     int m_GTAOStepCount = 7;
     int m_ContactShadowSteps = 16;
@@ -223,15 +229,15 @@ private:
     float m_Exposure = 1.0f;
     float m_Gamma = 2.2f;
     float m_WhitePoint = 4.0f;
-    bool m_EnableAutoExposure = false;
+    bool m_EnableAutoExposure = true;
     float m_AutoExposureMin = 0.1f;
     float m_AutoExposureMax = 10.0f;
     float m_AutoExposureSpeed = 3.0f;
     float m_AutoExposureKeyValue = 0.18f;
-    bool m_EnableFXAA = true;
+    bool m_EnableFXAA = false;
     std::optional<bool> m_ViewportDDGIOverride;
-    bool m_EnableSceneDDGI = true;
-    bool m_EnableTAA = false;
+    bool m_EnableSceneDDGI = false;
+    bool m_EnableTAA = true;
     bool m_EnableSubsurfaceScattering = true;
     int m_MSAASamples = 1;
     int m_HiZVisualizationLevel = -1;

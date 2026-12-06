@@ -58,6 +58,10 @@ namespace Kite::RenderSettingsSync {
         cfg.ContactShadowSteps = std::clamp(cfg.ContactShadowSteps, 8, 32);
         cfg.SSRMaxSteps = std::clamp(cfg.SSRMaxSteps, 16, 96);
         cfg.RenderScale = ClampFinite(cfg.RenderScale, RHI::RHIViewTargets::MinRenderScale, RHI::RHIViewTargets::MaxRenderScale, 1.0f);
+        cfg.VSMFilterMode = std::clamp(cfg.VSMFilterMode, 0, 3);
+        cfg.VSMDirectionalClipmapCount = std::clamp(cfg.VSMDirectionalClipmapCount, 1, 6);
+        cfg.VSMPhysicalPoolBudgetMB = std::clamp(cfg.VSMPhysicalPoolBudgetMB, 16, 256);
+        cfg.VSMLocalLightMaxResolution = std::clamp(cfg.VSMLocalLightMaxResolution, 512, static_cast<int>(kVSMLocalMaxVirtualDim));
     }
 
     template<typename TProjectRenderSettings>
@@ -121,6 +125,14 @@ namespace Kite::RenderSettingsSync {
         dst.ContactShadowSteps = static_cast<uint32_t>(clamped.ContactShadowSteps);
         dst.SSRMaxSteps = static_cast<uint32_t>(clamped.SSRMaxSteps);
         dst.RenderScale = clamped.RenderScale;
+        dst.EnableVirtualShadowMaps = clamped.EnableVirtualShadowMaps;
+        dst.VSMFilter = static_cast<VSMFilterMode>(clamped.VSMFilterMode);
+        dst.VSMDirectionalClipmapCount = static_cast<uint32_t>(clamped.VSMDirectionalClipmapCount);
+        dst.VSMPhysicalPoolBudgetMB = static_cast<uint32_t>(clamped.VSMPhysicalPoolBudgetMB);
+        dst.VSMLocalLightMaxResolution = static_cast<uint32_t>(clamped.VSMLocalLightMaxResolution);
+        dst.EnableClusteredLighting = clamped.EnableClusteredLighting;
+        dst.EnableBindlessMaterials = clamped.EnableBindlessMaterials;
+        dst.EnableDecals = clamped.EnableDecals;
     }
 
     template<typename TProjectRenderSettings>
@@ -167,6 +179,14 @@ namespace Kite::RenderSettingsSync {
         dst.ContactShadowSteps = static_cast<int>(src.ContactShadowSteps);
         dst.SSRMaxSteps = static_cast<int>(src.SSRMaxSteps);
         dst.RenderScale = src.RenderScale;
+        dst.EnableVirtualShadowMaps = src.EnableVirtualShadowMaps;
+        dst.VSMFilterMode = static_cast<int>(src.VSMFilter);
+        dst.VSMDirectionalClipmapCount = static_cast<int>(src.VSMDirectionalClipmapCount);
+        dst.VSMPhysicalPoolBudgetMB = static_cast<int>(src.VSMPhysicalPoolBudgetMB);
+        dst.VSMLocalLightMaxResolution = static_cast<int>(src.VSMLocalLightMaxResolution);
+        dst.EnableClusteredLighting = src.EnableClusteredLighting;
+        dst.EnableBindlessMaterials = src.EnableBindlessMaterials;
+        dst.EnableDecals = src.EnableDecals;
 
         ClampProjectRenderSettings(dst);
     }

@@ -53,7 +53,16 @@ namespace Kite {
         constexpr uint64_t kMinBudget = 8ull * 1024ull * 1024ull;
         constexpr uint64_t kMaxBudget = 512ull * 1024ull * 1024ull;
         cfg.ReflectionCaptureCacheBudgetBytes = std::clamp(cfg.ReflectionCaptureCacheBudgetBytes, kMinBudget, kMaxBudget);
+        cfg.QualityPreset = std::clamp(cfg.QualityPreset, 0, 4);
+        cfg.GTAOSliceCount = std::clamp(cfg.GTAOSliceCount, 2, 8);
+        cfg.GTAOStepCount = std::clamp(cfg.GTAOStepCount, 2, 8);
+        cfg.ContactShadowSteps = std::clamp(cfg.ContactShadowSteps, 8, 32);
+        cfg.SSRMaxSteps = std::clamp(cfg.SSRMaxSteps, 16, 96);
         cfg.RenderScale = ClampFiniteFloat(cfg.RenderScale, 0.50f, 1.00f, 1.0f);
+        cfg.VSMFilterMode = std::clamp(cfg.VSMFilterMode, 0, 3);
+        cfg.VSMDirectionalClipmapCount = std::clamp(cfg.VSMDirectionalClipmapCount, 1, 6);
+        cfg.VSMPhysicalPoolBudgetMB = std::clamp(cfg.VSMPhysicalPoolBudgetMB, 16, 256);
+        cfg.VSMLocalLightMaxResolution = std::clamp(cfg.VSMLocalLightMaxResolution, 512, 4096);
     }
 
     void ProjectSerializer::AppendRenderSettingsYaml(std::ostream& out, const ProjectRenderSettings& raw) {
@@ -99,6 +108,14 @@ namespace Kite {
         out << "    ContactShadowSteps: " << rs.ContactShadowSteps << "\n";
         out << "    SSRMaxSteps: " << rs.SSRMaxSteps << "\n";
         out << "    RenderScale: " << rs.RenderScale << "\n";
+        out << "    EnableVirtualShadowMaps: " << (rs.EnableVirtualShadowMaps ? "true" : "false") << "\n";
+        out << "    VSMFilterMode: " << rs.VSMFilterMode << "\n";
+        out << "    VSMDirectionalClipmapCount: " << rs.VSMDirectionalClipmapCount << "\n";
+        out << "    VSMPhysicalPoolBudgetMB: " << rs.VSMPhysicalPoolBudgetMB << "\n";
+        out << "    VSMLocalLightMaxResolution: " << rs.VSMLocalLightMaxResolution << "\n";
+        out << "    EnableClusteredLighting: " << (rs.EnableClusteredLighting ? "true" : "false") << "\n";
+        out << "    EnableBindlessMaterials: " << (rs.EnableBindlessMaterials ? "true" : "false") << "\n";
+        out << "    EnableDecals: " << (rs.EnableDecals ? "true" : "false") << "\n";
     }
 
     static void ClampPhysicsSettings(ProjectPhysicsSettings& cfg) {
@@ -537,6 +554,14 @@ namespace Kite {
                         else if (key == "ContactShadowSteps") rs.ContactShadowSteps = std::stoi(val);
                         else if (key == "SSRMaxSteps") rs.SSRMaxSteps = std::stoi(val);
                         else if (key == "RenderScale") rs.RenderScale = std::stof(val);
+                        else if (key == "EnableVirtualShadowMaps") rs.EnableVirtualShadowMaps = parseBool(val);
+                        else if (key == "VSMFilterMode") rs.VSMFilterMode = std::stoi(val);
+                        else if (key == "VSMDirectionalClipmapCount") rs.VSMDirectionalClipmapCount = std::stoi(val);
+                        else if (key == "VSMPhysicalPoolBudgetMB") rs.VSMPhysicalPoolBudgetMB = std::stoi(val);
+                        else if (key == "VSMLocalLightMaxResolution") rs.VSMLocalLightMaxResolution = std::stoi(val);
+                        else if (key == "EnableClusteredLighting") rs.EnableClusteredLighting = parseBool(val);
+                        else if (key == "EnableBindlessMaterials") rs.EnableBindlessMaterials = parseBool(val);
+                        else if (key == "EnableDecals") rs.EnableDecals = parseBool(val);
                     } catch (...) {}
                 }
             } else if (section == Section::PhysicsSettings) {

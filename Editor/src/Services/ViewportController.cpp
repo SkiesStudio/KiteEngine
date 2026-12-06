@@ -786,7 +786,7 @@ void EditorLayer::RenderFXPopup() {
         fxChanged = true;
         presetSelected = true;
     }
-    fxTooltip("Select Low/Medium/High/Ultra render tier; individual overrides switch preset to Custom.");
+    fxTooltip("Select Low/Medium/High/Ultra render tier (High is the calibrated M30 Tier-A default: VSM, TAA, ACES Filmic, GTAO, Bloom, Auto-Exposure, Clustered/Bindless, Decals); individual overrides switch preset to Custom.");
     const auto fxPolicy = Kite::RenderBackendPolicy::FromDevice(Kite::RHI::RHIDevice::Get().GetCapabilities());
     const auto fxBudget = Kite::ComputeRenderQualityBudgetReport(m_ViewportWidth, m_ViewportHeight, m_LastRenderSettings, &fxPolicy);
     ImGui::TextDisabled("Budget: %s", fxBudget.Summary.c_str());
@@ -871,7 +871,7 @@ void EditorLayer::RenderFXPopup() {
     fxTooltip("Applies HDR-to-display tone mapping in PostProcessPass.");
     static constexpr const char* kToneMapLabels[] = { "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass" };
     fxChanged |= ImGui::Combo("Tone Mapper##FXToneMode", &m_ToneMappingMode, kToneMapLabels, 4);
-    fxTooltip("Selects HDR tone mapping curve.");
+    fxTooltip("Selects HDR tone mapping curve. ACES Filmic is the M30 production default (AgX & ACES 2.0 scheduled for M37).");
     if (ImGui::SliderFloat("Exposure##FXExposure", &m_Exposure, 0.05f, 16.0f, "%.2f")) {
         fxChanged = true;
     }
@@ -1043,6 +1043,17 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
             m_ReflectionCaptureMaxFacesPerFrame = static_cast<int>(s.ReflectionCaptureMaxFacesPerFrame);
             m_ReflectionCaptureCacheBudgetMB = static_cast<int>(s.ReflectionCaptureCacheBudgetBytes / (1024ull * 1024ull));
             m_ViewportDDGIOverride = s.EnableDDGI;
+            m_EnableVirtualShadowMaps = s.EnableVirtualShadowMaps;
+            m_VSMFilterMode = static_cast<int>(s.VSMFilter);
+            m_VSMDirectionalClipmapCount = static_cast<int>(s.VSMDirectionalClipmapCount);
+            m_VSMPhysicalPoolBudgetMB = static_cast<int>(s.VSMPhysicalPoolBudgetMB);
+            m_VSMLocalLightMaxResolution = static_cast<int>(s.VSMLocalLightMaxResolution);
+            m_EnableClusteredLighting = s.EnableClusteredLighting;
+            m_EnableBindlessMaterials = s.EnableBindlessMaterials;
+            m_EnableDecals = s.EnableDecals;
+            m_EnableToneMapping = s.EnableToneMapping;
+            m_ToneMappingMode = s.ToneMappingMode;
+            m_RenderScale = s.RenderScale;
         } else {
             m_QualityPreset = 4;
         }

@@ -56,8 +56,8 @@ namespace Kite {
             caps.SupportsWireframeMode = false;
             (void)supportsParallelCommandRecording;
             caps.AdvancedFeatureDiagnostic = supportsAsyncCompute
-                ? "Hardware asynchronous compute is active; wireframe mode remains a later rendering package."
-                : "Asynchronous compute fell back to single-queue graphics; wireframe mode remains a later rendering package.";
+                ? "Hardware asynchronous compute & copy queues active (M30 Tier-A production pipeline)."
+                : "Asynchronous compute fell back to single-queue graphics submission (M30 Tier-C fallback).";
             return caps;
         }
 

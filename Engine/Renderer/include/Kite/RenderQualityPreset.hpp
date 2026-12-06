@@ -44,6 +44,14 @@ namespace Kite {
         uint32_t VSMPhysicalPoolBudgetMB = 64u;
         VSMFilterMode VSMFilter = VSMFilterMode::SoftPCF;
         uint32_t VSMLocalLightMaxResolution = kVSMLocalMaxVirtualDim;
+        GeometryVisibilityMode GeometryRouteMode = GeometryVisibilityMode::Auto;
+        bool EnableClusteredLighting = true;
+        bool EnableBindlessMaterials = true;
+        bool EnableDecals = true;
+        bool EnableToneMapping = true;
+        int ToneMappingMode = 0; // 0 = ACES Filmic (AgX / ACES 2.0 reserved for M37)
+        bool EnableVirtualShadowMaps = true;
+        float RenderScale = 1.0f;
     };
 
     struct RenderQualityBudgetReport {

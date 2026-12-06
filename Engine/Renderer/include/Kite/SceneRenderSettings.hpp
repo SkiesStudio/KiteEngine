@@ -70,17 +70,17 @@ namespace Kite {
         bool EnableSkybox = true;
         bool EnableStudioLightLobes = false; // Compatibility option; previews author explicit studio lights.
         bool EnableParticles = true;
-        bool EnableToneMapping = false;
+        bool EnableToneMapping = true;
         bool EnableFXAA = false;
-        bool EnableGTAO = false;
-        bool EnableContactShadows = false;
-        bool EnableSSR = false;
-        bool EnablePlanarReflections = false;
-        bool EnableVolumetricFog = false;
+        bool EnableGTAO = true;
+        bool EnableContactShadows = true;
+        bool EnableSSR = true;
+        bool EnablePlanarReflections = true;
+        bool EnableVolumetricFog = true;
         bool EnableDDGI = false;
-        bool EnableBloom = false;
-        bool EnableAutoExposure = false;
-        bool EnableTAA = false;
+        bool EnableBloom = true;
+        bool EnableAutoExposure = true;
+        bool EnableTAA = true;
         bool EnableSubsurfaceScattering = true;
         uint8_t MSAASamples = 1; // 1 (disabled), 2, 4, 8
         bool Wireframe = false;
@@ -131,8 +131,8 @@ namespace Kite {
         glm::vec4 ClearColor{ 0.0f, 0.0f, 0.0f, 1.0f }; // Configurable background clear color (Supports transparent clear for editor viewports)
 
         // Dynamic reflection probe scheduler and cache budget (M15-U5-D)
-        uint32_t ReflectionCaptureMaxFacesPerFrame = 6u;
-        uint32_t ReflectionCaptureMaxProbesPerFrame = 1u;
+        uint32_t ReflectionCaptureMaxFacesPerFrame = 12u;
+        uint32_t ReflectionCaptureMaxProbesPerFrame = 2u;
         uint64_t ReflectionCaptureCacheBudgetBytes = 64ull * 1024ull * 1024ull;
 
         // Planar reflection policy controls (M15-U5-46)
@@ -140,8 +140,8 @@ namespace Kite {
         float PlanarReflectionStrength = 1.0f;
         float PlanarReflectionMaxRoughness = 0.45f;
 
-        // Quality preset & per-tier sample budgets (M15-U10-C)
-        RenderQualityPreset QualityPreset = RenderQualityPreset::Custom;
+        // Quality preset & per-tier sample budgets (M30 calibrated High default)
+        RenderQualityPreset QualityPreset = RenderQualityPreset::High;
         uint32_t GTAOSliceCount = 8u;
         uint32_t GTAOStepCount = 7u;
         uint32_t ContactShadowSteps = 16u;
@@ -149,8 +149,8 @@ namespace Kite {
 
         // M23 Scalable Geometry, Clustered Lighting & Deferred RT Controls
         GeometryVisibilityMode GeometryRouteMode = GeometryVisibilityMode::Auto;
-        bool EnableClusteredLighting = false;
-        bool EnableBindlessMaterials = false;
+        bool EnableClusteredLighting = true;
+        bool EnableBindlessMaterials = true;
         bool EnableRayTracing = false;
 
         // M23-C1 / C2 / C2.2 Discrete LOD, Temporal Dither & Shadow LOD Controls
@@ -174,7 +174,7 @@ namespace Kite {
         NaniteVisualizeMode NaniteVisualize = NaniteVisualizeMode::None;
 
         // M29 Cluster-DAG Virtual Shadow Maps
-        bool EnableVirtualShadowMaps = false;
+        bool EnableVirtualShadowMaps = true;
         bool ForceM23Shadows = false;
         uint32_t VSMDirectionalClipmapCount = 4u;
         float VSMClipmap0WorldExtent = 16.0f;
