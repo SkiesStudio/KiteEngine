@@ -2,12 +2,14 @@
 
 #include <Kite/AssetLinter.hpp>
 #include <Kite/AssetSerializer.hpp>
+#include <Kite/ClusterDAGData.hpp>
 #include <Kite/EngineSubsystem.hpp>
 #include <Kite/EngineSubsystems.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/FoliageCooker.hpp>
 #include <Kite/FoliageImpostorBaker.hpp>
 #include <Kite/FoliageSpeciesAsset.hpp>
+#include <Kite/GeometryCooker.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/MaterialGraph.hpp>
@@ -22,6 +24,10 @@
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/StaticClusterDAG.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/VirtualGeometryPage.hpp>
+#include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
@@ -421,6 +427,134 @@ namespace {
         return ok;
     }
 
+    KiteMeshSource MakeNaniteCanopyMeshSource(uint32_t quadCount, float radiusM, float cardHalfSize, const char* name) {
+        KiteMeshSource src{};
+        src.Name = name;
+        src.Vertices.reserve(static_cast<size_t>(quadCount) * 4ull);
+        src.Normals.reserve(static_cast<size_t>(quadCount) * 4ull);
+        src.UVs.reserve(static_cast<size_t>(quadCount) * 4ull);
+        src.Indices.reserve(static_cast<size_t>(quadCount) * 6ull);
+
+        const float goldenAngle = 2.3999632297f;
+        glm::vec3 bMin(1e9f), bMax(-1e9f);
+        for (uint32_t q = 0u; q < quadCount; ++q) {
+            const float t = (static_cast<float>(q) + 0.5f) / static_cast<float>(std::max(1u, quadCount));
+            const float y = (1.0f - 2.0f * t) * radiusM * 0.55f;
+            const float r = std::sqrt(std::max(0.0f, 1.0f - (y / std::max(0.1f, radiusM * 0.6f)) * (y / std::max(0.1f, radiusM * 0.6f)))) * radiusM;
+            const float theta = static_cast<float>(q) * goldenAngle;
+            const glm::vec3 center(r * std::cos(theta), y, r * std::sin(theta));
+            const glm::vec3 tangent = glm::normalize(glm::vec3(-std::sin(theta), 0.35f, std::cos(theta)));
+            const glm::vec3 bitangent = glm::normalize(glm::cross(glm::vec3(0.0f, 1.0f, 0.25f), tangent));
+            const glm::vec3 nrm = glm::normalize(glm::cross(tangent, bitangent));
+
+            const uint32_t base = static_cast<uint32_t>(src.Vertices.size());
+            const glm::vec3 p0 = center - tangent * cardHalfSize - bitangent * cardHalfSize;
+            const glm::vec3 p1 = center + tangent * cardHalfSize - bitangent * cardHalfSize;
+            const glm::vec3 p2 = center + tangent * cardHalfSize + bitangent * cardHalfSize;
+            const glm::vec3 p3 = center - tangent * cardHalfSize + bitangent * cardHalfSize;
+            src.Vertices.push_back(p0); src.Vertices.push_back(p1); src.Vertices.push_back(p2); src.Vertices.push_back(p3);
+            for (int k = 0; k < 4; ++k) src.Normals.push_back(nrm);
+            src.UVs.push_back({ 0.0f, 0.0f }); src.UVs.push_back({ 1.0f, 0.0f });
+            src.UVs.push_back({ 1.0f, 1.0f }); src.UVs.push_back({ 0.0f, 1.0f });
+            src.Indices.insert(src.Indices.end(), { base, base + 1u, base + 2u, base, base + 2u, base + 3u });
+
+            bMin = glm::min(bMin, glm::min(glm::min(p0, p1), glm::min(p2, p3)));
+            bMax = glm::max(bMax, glm::max(glm::max(p0, p1), glm::max(p2, p3)));
+        }
+        src.BoundingSize = glm::max(glm::vec3(0.05f), bMax - bMin);
+        src.HalfExtent = src.BoundingSize * 0.5f;
+        return src;
+    }
+
+    bool Test_NaniteFoliageSpeciesAndPreserveAreaCookCPU() {
+        bool ok = true;
+
+        FoliageSpeciesAsset def{};
+        ok &= Check(def.EnableNanite && def.NanitePreserveArea && std::abs(def.NanitePreserveAreaScale - 1.0f) < 1e-4f,
+                    "FoliageSpeciesAsset defaults must enable Nanite + PreserveArea (scale=1.0)");
+
+        FoliageSpeciesAsset sp = def;
+        sp.SpeciesId = "M45NaniteFern";
+        sp.EnableNanite = false;
+        sp.NanitePreserveArea = true;
+        sp.NanitePreserveAreaScale = 1.65f;
+        const std::string text = FoliageSpeciesAsset::Serialize(sp);
+        FoliageSpeciesAsset parsedSp{};
+        ok &= Check(FoliageSpeciesAsset::Deserialize(text, parsedSp), "FoliageSpeciesAsset::Deserialize failed");
+        ok &= Check(!parsedSp.EnableNanite && parsedSp.NanitePreserveArea &&
+                    std::abs(parsedSp.NanitePreserveAreaScale - 1.65f) < 1e-4f,
+                    "FoliageSpeciesAsset Nanite fields must round-trip");
+
+        FoliageSpeciesAsset clampSp = sp;
+        clampSp.NanitePreserveAreaScale = 9.0f;
+        FoliageSpeciesAsset parsedClamp{};
+        ok &= Check(FoliageSpeciesAsset::Deserialize(FoliageSpeciesAsset::Serialize(clampSp), parsedClamp),
+                    "FoliageSpeciesAsset clamp deserialize failed");
+        ok &= Check(parsedClamp.NanitePreserveAreaScale <= 2.0f && parsedClamp.NanitePreserveAreaScale >= 0.5f,
+                    "NanitePreserveAreaScale must clamp within [0.5, 2.0]");
+
+        FoliageSpeciesAsset spFlip = sp;
+        spFlip.EnableNanite = true;
+        ok &= Check(spFlip.ComputeSpecHash() != sp.ComputeSpecHash(),
+                    "FoliageSpeciesAsset::ComputeSpecHash must change when EnableNanite changes");
+        FoliageSpeciesAsset spScale = sp;
+        spScale.NanitePreserveAreaScale = 1.25f;
+        ok &= Check(spScale.ComputeSpecHash() != sp.ComputeSpecHash(),
+                    "FoliageSpeciesAsset::ComputeSpecHash must change when NanitePreserveAreaScale changes");
+
+        // SPEC v3 ('3EPS') persistence round-trip in KiteFoliage
+        KiteFoliage::FoliageSpeciesRuntimeDesc rtA{};
+        rtA.SpeciesId = "NaniteGrass";
+        rtA.EnableNanite = true;
+        rtA.NanitePreserveArea = true;
+        rtA.NanitePreserveAreaScale = 1.45f;
+        KiteFoliage::FoliageSpeciesRuntimeDesc rtB{};
+        rtB.SpeciesId = "NonNaniteCard";
+        rtB.EnableNanite = false;
+        rtB.NanitePreserveArea = false;
+        rtB.NanitePreserveAreaScale = 0.75f;
+        rtA.SpecHash = KiteFoliage::FoliageContainer::ComputeSpeciesSpecHash(rtA);
+        rtB.SpecHash = KiteFoliage::FoliageContainer::ComputeSpeciesSpecHash(rtB);
+
+        std::vector<uint8_t> volBytes;
+        ok &= Check(KiteFoliage::FoliageContainer::SerializeVolumeToBytes(
+                        {}, 64.0f, { rtA, rtB }, {}, nullptr, 0ull, volBytes),
+                    "FoliageContainer::SerializeVolumeToBytes (SPEC v3) failed");
+        float outCellSize = 0.0f;
+        std::vector<KiteFoliage::FoliageSpatialCell> outCells;
+        std::vector<KiteFoliage::FoliageSpeciesRuntimeDesc> outPalette;
+        std::vector<KiteFoliage::FoliageCellOverride> outOverrides;
+        ok &= Check(KiteFoliage::FoliageContainer::DeserializeVolumeFromBytes(
+                        volBytes, nullptr, 0ull, outCellSize, outCells, outPalette, outOverrides),
+                    "FoliageContainer::DeserializeVolumeFromBytes (SPEC v3) failed");
+        ok &= Check(outPalette.size() == 2u &&
+                    outPalette[0].EnableNanite && outPalette[0].NanitePreserveArea &&
+                    std::abs(outPalette[0].NanitePreserveAreaScale - 1.45f) < 1e-4f &&
+                    !outPalette[1].EnableNanite && !outPalette[1].NanitePreserveArea &&
+                    std::abs(outPalette[1].NanitePreserveAreaScale - 0.75f) < 1e-4f,
+                    "SPEC v3 must round-trip EnableNanite, NanitePreserveArea, and NanitePreserveAreaScale");
+
+        // GeometryCooker::MakeFoliageClusterDAGProfile + CDAG + VPAG build
+        const StaticClusterDAGProfile prof = GeometryCooker::MakeFoliageClusterDAGProfile(true, 1.35f);
+        ok &= Check(prof.PreserveArea && std::abs(prof.PreserveAreaScale - 1.35f) < 1e-4f,
+                    "MakeFoliageClusterDAGProfile must propagate PreserveArea and PreserveAreaScale");
+
+        GeometryCookRequest cookReq{};
+        cookReq.ClusterDAGProfile = prof;
+        const KiteMeshSource src = MakeNaniteCanopyMeshSource(36u, 1.2f, 0.35f, "M45CookNaniteCanopy");
+        const auto dagRes = GeometryCooker::BuildStaticClusterDAG(src, cookReq);
+        ok &= Check(dagRes.Success && !dagRes.Data.Empty() && !dagRes.Data.Nodes.empty(),
+                    "BuildStaticClusterDAG for foliage canopy failed: " + dagRes.ErrorMessage);
+        ok &= Check((dagRes.Data.Flags & kStaticClusterDAGFlagPreserveArea) != 0u,
+                    "Foliage ClusterDAG must record kStaticClusterDAGFlagPreserveArea");
+        const auto vpagRes = GeometryCooker::BuildVirtualGeometryPages(dagRes.Data);
+        ok &= Check(vpagRes.Success && !vpagRes.Data.Empty(),
+                    "BuildVirtualGeometryPages for foliage ClusterDAG failed: " + vpagRes.ErrorMessage);
+
+        std::cout << (ok ? "[PASS]" : "[FAIL]") << " CPU: Nanite Foliage species/SPEC v3 + PreserveArea CDAG & VPAG cook\n";
+        return ok;
+    }
+
     // -------------------------------------------------------------------------
     // GPU Helpers & Scorecard Subtests (D3D12 + Vulkan)
     // -------------------------------------------------------------------------
@@ -694,6 +828,530 @@ namespace {
         dep.Shutdown();
         world.InstancedBatches.clear();
         std::cout << (ok ? "[PASS]" : "[FAIL]") << " " << tag << ": GPU BakeToMemoryGPU + FoliageImpostorPass live draw (lit=" << lit << ")\n";
+        return ok;
+    }
+
+    bool ReadbackR32VisBuffer(RHI::RHIDevice& device,
+                              const RHI::RHITexture& tex,
+                              std::vector<uint32_t>& outPixels) {
+        if (!tex.IsValid() || !device.WaitIdle()) return false;
+        const uint32_t w = tex.GetWidth();
+        const uint32_t h = tex.GetHeight();
+        const uint32_t rowAlign = std::max(1u, device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment.uploadBufferTextureRow);
+        const uint32_t rowPitch = ((w * 4u) + rowAlign - 1u) & ~(rowAlign - 1u);
+
+        RHI::RHIBuffer rb;
+        RHI::RHIBufferDesc bd{};
+        bd.Size = static_cast<uint64_t>(rowPitch) * h;
+        bd.Usage = RHI::RHIBufferUsage::None;
+        bd.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+        bd.DebugName = "M45VisBufReadback";
+        if (!rb.Init(bd)) return false;
+
+        const auto lease = device.GetResources().AcquireNative(tex.GetNative());
+        const auto state = lease
+            ? device.GetResources().GetTextureState(lease.GetHandle(), 0, 0, nri::PlaneBits::COLOR)
+            : std::nullopt;
+        const auto curLayout = state.has_value() ? FromNRILayout(state->layout) : RHI::RHIResourceLayout::ShaderResource;
+        const auto restoreLayout = (curLayout == RHI::RHIResourceLayout::Undefined)
+            ? RHI::RHIResourceLayout::ShaderResource : curLayout;
+
+        RHI::RHICommandBuffer cmd;
+        if (!cmd.Init(device.GetGraphicsQueue()) || !cmd.Begin()) return false;
+        cmd.KeepAlive(tex.AcquireLease());
+        cmd.KeepAlive(rb.AcquireLease());
+        if (curLayout != RHI::RHIResourceLayout::CopySource) {
+            cmd.TransitionTexture(tex.GetNative(), curLayout, RHI::RHIResourceLayout::CopySource);
+        }
+        nri::TextureRegionDesc region{};
+        region.width = static_cast<nri::Dim_t>(w);
+        region.height = static_cast<nri::Dim_t>(h);
+        region.depth = 1u;
+        nri::TextureDataLayoutDesc dl{};
+        dl.rowPitch = rowPitch;
+        dl.slicePitch = static_cast<uint64_t>(rowPitch) * h;
+        cmd.ReadbackTextureToBuffer(*rb.GetNative(), dl, *tex.GetNative(), region);
+        cmd.TransitionTexture(tex.GetNative(), RHI::RHIResourceLayout::CopySource, restoreLayout);
+        if (!cmd.End() || !cmd.Submit() || !device.WaitIdle()) return false;
+
+        const void* mapped = rb.Map();
+        if (!mapped) return false;
+        outPixels.resize(static_cast<size_t>(w) * h);
+        const auto* srcBytes = static_cast<const uint8_t*>(mapped);
+        for (uint32_t y = 0u; y < h; ++y) {
+            std::memcpy(outPixels.data() + static_cast<size_t>(y) * w,
+                        srcBytes + static_cast<size_t>(y) * rowPitch,
+                        static_cast<size_t>(w) * sizeof(uint32_t));
+        }
+        rb.Unmap();
+        return true;
+    }
+
+    MaterialGraphDocument BuildNaniteFoliageBendGraph(const char* name) {
+        const auto* surfaceDef = MaterialNodeRegistry::Builtins().Find("PBRMasterOutput");
+        const auto* folDef = MaterialNodeRegistry::Builtins().Find("FoliageWindBend");
+        MaterialGraphDocument doc = MaterialGraph::Create(name);
+        doc.CullMode = "None";
+
+        if (surfaceDef) {
+            const auto* chosenSig = &surfaceDef->Signatures.front();
+            for (const auto& sig : surfaceDef->Signatures) {
+                bool hasWpo = false;
+                bool hasSub = false;
+                for (const auto& ip : sig.Inputs) {
+                    if (ip.Name == "WorldPositionOffset") hasWpo = true;
+                    if (ip.Name == "SubsurfaceColor") hasSub = true;
+                }
+                if (hasWpo && hasSub) {
+                    chosenSig = &sig;
+                    break;
+                }
+            }
+            doc.Nodes[0].Inputs.clear();
+            for (const auto& pin : chosenSig->Inputs) {
+                doc.Nodes[0].Inputs.push_back(MaterialGraphPin{ pin.Name, *pin.Type, pin.Default, {} });
+            }
+        }
+
+        MaterialGraphNode folNode;
+        folNode.ID = 2u;
+        folNode.Type = "FoliageWindBend";
+        if (folDef) {
+            for (const auto& inPin : folDef->Signatures.front().Inputs) {
+                MaterialGraphPin pin{ inPin.Name, *inPin.Type, inPin.Default, {} };
+                if (inPin.Name == "grassMode") {
+                    pin.Default = MaterialValue{ MaterialValueType::Float, { 1.0f } };
+                } else if (inPin.Name == "windStrength") {
+                    pin.Default = MaterialValue{ MaterialValueType::Float, { 0.0f } };
+                } else if (inPin.Name == "vertexWeights") {
+                    pin.Default = MaterialValue{ MaterialValueType::Float3, { 1.0f, 1.0f, 1.0f } };
+                } else if (inPin.Name == "baseColor") {
+                    pin.Default = MaterialValue{ MaterialValueType::Float3, { 0.25f, 0.85f, 0.30f } };
+                }
+                folNode.Inputs.push_back(std::move(pin));
+            }
+            for (const auto& outPin : folDef->Signatures.front().Outputs) {
+                folNode.Outputs.push_back({ outPin.Name, *outPin.Type, outPin.Default, {} });
+            }
+        }
+        doc.Nodes.push_back(std::move(folNode));
+        doc.Connections.push_back({ { 2u, "worldPositionOffset" }, { 1u, "WorldPositionOffset" }, {} });
+        doc.Connections.push_back({ { 2u, "baseColor" }, { 1u, "BaseColor" }, {} });
+        doc.Connections.push_back({ { 2u, "subsurfaceColor" }, { 1u, "SubsurfaceColor" }, {} });
+        return doc;
+    }
+
+    std::shared_ptr<RHI::RHIMesh> CookAndAdmitNaniteCanopyMesh(UnifiedGeometryArena& arena,
+                                                                uint64_t assetKey,
+                                                                const char* name,
+                                                                bool& outAdmitted) {
+        const KiteMeshSource src = MakeNaniteCanopyMeshSource(24u, 0.85f, 0.32f, name);
+        const StaticClusterDAGProfile prof = GeometryCooker::MakeFoliageClusterDAGProfile(true, 1.35f);
+        StaticMeshLODChain lodChain;
+        StaticMeshletData meshlets;
+        StaticClusterDAGData clusterDAG;
+        std::vector<uint8_t> dummy;
+        std::vector<uint8_t> cbvhBlob;
+        std::string err;
+        if (!AssetSerializer::SerializeKiteBinaryWithDerived(
+                src, dummy, SHA256Digest{},
+                StaticMeshLODProfile{}, true,
+                StaticMeshletProfile{}, true,
+                {}, &lodChain, &meshlets,
+                prof, true, &clusterDAG) ||
+            !StaticClusterDAGBuilder::PackGPUBVHBlob(clusterDAG, cbvhBlob, &err, true)) {
+            outAdmitted = false;
+            return nullptr;
+        }
+        std::vector<RHI::RHIRawMeshLODInput> lods;
+        lods.reserve(lodChain.Levels.size());
+        for (const auto& lvl : lodChain.Levels) {
+            RHI::RHIRawMeshLODInput r{};
+            r.Positions = lvl.Positions;
+            r.Normals = lvl.Normals;
+            r.UVs = lvl.UVs;
+            r.Indices = lvl.Indices;
+            r.RelativeError = lvl.RelativeError;
+            r.ObjectSpaceError = lvl.ObjectSpaceError;
+            lods.push_back(std::move(r));
+        }
+        auto mesh = RHI::RHIMesh::CreateFromRawWithLODs(lods, glm::vec4(1.0f), name, 45.0f);
+        if (!mesh || !mesh->IsValid()) {
+            outAdmitted = false;
+            return nullptr;
+        }
+        AssetGeometryAdmissionRequest req{};
+        req.AssetKey = assetKey;
+        req.AssetName = name;
+        req.FallbackMeshView = mesh->CaptureView();
+        req.OptionalMeshlets = &meshlets;
+        req.OptionalHierarchyData = cbvhBlob.data();
+        req.OptionalHierarchyBytes = cbvhBlob.size();
+        AssetAdmissionReport rep{};
+        const auto h = arena.AdmitAssetGeneration(req, nullptr, &rep);
+        outAdmitted = h.Valid && (rep.Status == GeometryAdmissionStatus::AdmittedFallbackAndMeshlets);
+        return mesh;
+    }
+
+    bool Test_NaniteFoliageFullParityGPU(RHI::RHIDevice& device,
+                                         const char* tag,
+                                         const std::filesystem::path& workDir,
+                                         const std::filesystem::path& impAlbPath,
+                                         const std::filesystem::path& impNrmPath,
+                                         const std::filesystem::path& impDepPath) {
+        bool ok = true;
+        ScopedSceneRenderer scoped{ &device };
+        if (!Check(scoped.Ren.Init(device, false), std::string(tag) + ": Nanite parity RHISceneRenderer::Init failed")) {
+            return false;
+        }
+
+        bool canopyAdmitted = false;
+        auto canopyMesh = CookAndAdmitNaniteCanopyMesh(
+            *scoped.Ren.GetGeometryArena(), 0x45E2101ull, "M45NaniteCanopy48", canopyAdmitted);
+        if (!Check(canopyMesh && canopyAdmitted, std::string(tag) + ": CookAndAdmitNaniteCanopyMesh failed")) {
+            return false;
+        }
+        auto canopyView = canopyMesh->CaptureView();
+
+        constexpr uint32_t kW = 256u, kH = 192u;
+        RHI::RHITexture col, dep;
+        if (!Check(MakeColorDepthTargets(kW, kH, "M45NanPar", col, dep), std::string(tag) + ": parity targets failed")) {
+            return false;
+        }
+        auto vt = std::make_shared<RHI::RHIViewTargets>();
+        RHI::RHIViewTargetDesc vtd{};
+        vtd.Width = kW;
+        vtd.Height = kH;
+        vtd.ColorFormat = RHI::RHITextureFormat::RGBA8_UNORM;
+        vtd.DepthFormat = RHI::RHITextureFormat::D32_FLOAT;
+        vtd.HistoryCount = 2u;
+        vtd.OwnPrimary = false;
+        if (!Check(vt->Configure(vtd, &col, &dep), std::string(tag) + ": ViewTargets::Configure failed")) {
+            return false;
+        }
+
+        auto makeWhiteMat = []() {
+            RHI::RHIMaterialDesc md{};
+            md.Name = "M45NaniteWhiteFoliage";
+            md.ShadingModel = RHI::RHIShadingModel::SolidColor;
+            md.CullMode = CullMode::None;
+            md.BaseColor = { 0.55f, 0.55f, 0.55f, 1.0f };
+            md.Roughness = 0.6f;
+            return std::make_shared<RHI::RHIMaterial>(md);
+        };
+        auto whiteMat = makeWhiteMat();
+
+        auto countVisBufferPixels = [&]() -> uint32_t {
+            std::vector<uint32_t> visPx;
+            const auto* visTex = scoped.Ren.GetLastVisBufferTexture();
+            if (!visTex || !ReadbackR32VisBuffer(device, *visTex, visPx)) return 0u;
+            uint32_t n = 0u;
+            for (uint32_t v : visPx) {
+                if (v != 0u) ++n;
+            }
+            return n;
+        };
+
+        SceneRenderSettings st = TestSupport::MakeMinimalRenderSettings();
+        st.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
+        st.EnableBindlessMaterials = true;
+        st.EnableShadows = true;
+        st.EnableVirtualShadowMaps = true;
+        st.VSMDirectionalClipmapCount = 4u;
+        st.VSMClipmap0WorldExtent = 20.0f;
+        st.VSMPhysicalPoolBudgetMB = 64u;
+        st.EnableSkybox = false;
+
+        RenderWorld world{};
+        RenderDirectionalLight sun{};
+        sun.Direction = glm::normalize(glm::vec3(0.35f, 0.90f, 0.45f));
+        sun.Intensity = 1.0f;
+        sun.AmbientIntensity = 0.25f;
+        sun.CastsShadows = true;
+        sun.MaxShadowDistance = 80.0f;
+        world.DirectionalLight = sun;
+
+        // Check A: VisBuffer ownership, Red vs Green GroundColorTint, NearOnly VSM
+        {
+            RenderInstancedBatch leftRed{};
+            leftRed.OwnerId = 45201ull;
+            leftRed.BatchId = 1ull;
+            leftRed.ContentRevision = 1u;
+            leftRed.Visible = true;
+            leftRed.EnableNanite = true;
+            leftRed.CullDistance = 200.0f;
+            leftRed.ShadowPolicy = RenderFoliageShadowPolicy::NearOnly;
+            leftRed.BoundsMin = { -4.5f, -0.5f, -9.0f };
+            leftRed.BoundsMax = { -0.5f, 2.5f, -4.0f };
+            leftRed.NativeMesh = canopyMesh;
+            leftRed.NativeView = canopyView;
+            leftRed.Material.RHIMaterialAsset = whiteMat;
+            leftRed.Material.AlbedoColor = { 0.55f, 0.55f, 0.55f, 1.0f };
+            leftRed.Material.Roughness = 0.6f;
+            leftRed.Instances = std::make_shared<std::vector<RenderFoliageInstancePOD>>(
+                std::vector<RenderFoliageInstancePOD>{ MakeFoliageInstance(-2.0f, 0.9f, -6.0f, 1.3f, 0xFF0000FFu, 11u) });
+            leftRed.VisibilityBitmask = { ~0ull };
+
+            RenderInstancedBatch rightGreen = leftRed;
+            rightGreen.OwnerId = 45202ull;
+            rightGreen.BatchId = 2ull;
+            rightGreen.BoundsMin = { 0.5f, -0.5f, -9.0f };
+            rightGreen.BoundsMax = { 4.5f, 2.5f, -4.0f };
+            rightGreen.Instances = std::make_shared<std::vector<RenderFoliageInstancePOD>>(
+                std::vector<RenderFoliageInstancePOD>{ MakeFoliageInstance(2.0f, 0.9f, -6.0f, 1.3f, 0xFF00FF00u, 22u) });
+
+            world.InstancedBatches = { leftRed, rightGreen };
+
+            PerspectiveCamera cam;
+            cam.SetPerspective(55.0f, static_cast<float>(kW) / static_cast<float>(kH), 0.1f, 200.0f);
+            cam.SetViewMatrix(glm::lookAt(glm::vec3(0.0f, 1.1f, 1.0f), glm::vec3(0.0f, 0.9f, -6.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                              glm::vec3(0.0f, 1.1f, 1.0f));
+
+            for (uint32_t f = 0u; f < 2u; ++f) {
+                scoped.Ren.RenderWorldView(world, cam, &col, &dep, st, nullptr, vt, f == 0u);
+                device.WaitIdle();
+                ok &= Check(scoped.Ren.WasLastRenderSuccessful(), std::string(tag) + ": Check A VisBuffer render failed");
+            }
+
+            const uint32_t visNonZero = countVisBufferPixels();
+            ok &= Check(visNonZero > 200u,
+                        std::string(tag) + ": Check A expected >200 VisBuffer pixels for Nanite foliage (got " + std::to_string(visNonZero) + ")");
+            const auto vsm = scoped.Ren.GetVSMTelemetryForView(0ull);
+            ok &= Check(vsm.Active, std::string(tag) + ": Check A VSM must remain active with NearOnly foliage casters");
+
+            std::vector<uint32_t> px;
+            ok &= Check(ReadbackRGBA8Texture(device, col, px), std::string(tag) + ": Check A color readback failed");
+            const uint32_t lit = CountNonBlackPixels(px);
+            ok &= Check(lit > 200u, std::string(tag) + ": Check A expected >200 lit pixels (got " + std::to_string(lit) + ")");
+
+            double sumLeftR = 0.0, sumLeftG = 0.0, cntLeft = 0.0;
+            double sumRightR = 0.0, sumRightG = 0.0, cntRight = 0.0;
+            for (uint32_t y = 0u; y < kH; ++y) {
+                for (uint32_t x = 0u; x < kW; ++x) {
+                    const uint32_t c = px[static_cast<size_t>(y) * kW + x];
+                    const uint32_t r = c & 0xFFu;
+                    const uint32_t g = (c >> 8u) & 0xFFu;
+                    const uint32_t b = (c >> 16u) & 0xFFu;
+                    if (r + g + b <= 18u) continue;
+                    if (x < kW / 2u) {
+                        sumLeftR += static_cast<double>(r);
+                        sumLeftG += static_cast<double>(g);
+                        cntLeft += 1.0;
+                    } else {
+                        sumRightR += static_cast<double>(r);
+                        sumRightG += static_cast<double>(g);
+                        cntRight += 1.0;
+                    }
+                }
+            }
+            const double meanLeftR = (cntLeft > 0.0) ? (sumLeftR / cntLeft) : 0.0;
+            const double meanLeftG = (cntLeft > 0.0) ? (sumLeftG / cntLeft) : 0.0;
+            const double meanRightR = (cntRight > 0.0) ? (sumRightR / cntRight) : 0.0;
+            const double meanRightG = (cntRight > 0.0) ? (sumRightG / cntRight) : 0.0;
+            ok &= Check(cntLeft > 50.0 && cntRight > 50.0 &&
+                        meanLeftR > meanLeftG + 8.0 && meanRightG > meanRightR + 8.0,
+                        std::string(tag) + ": Check A GroundColorTint parity mismatch (L R=" +
+                        std::to_string(meanLeftR) + " G=" + std::to_string(meanLeftG) +
+                        ", R R=" + std::to_string(meanRightR) + " G=" + std::to_string(meanRightG) + ")");
+        }
+
+        // Check B: Live PersistentGrassBendMap on Nanite VisBuffer MaterialGraph (FoliageWindBend)
+        {
+            const std::filesystem::path bendMatPath = workDir / (std::string(tag) + "_m45_nanite_bend.kitemat");
+            const MaterialGraphDocument bendDoc = BuildNaniteFoliageBendGraph("M45NaniteBend");
+            MaterialGraphDiagnostic saveDiag{};
+            ok &= Check(MaterialGraph::Save(bendMatPath, bendDoc, &saveDiag),
+                        std::string(tag) + ": MaterialGraph::Save bend mat failed: " + saveDiag.Message);
+
+            PersistentGrassBendMap bendMap;
+            ok &= Check(bendMap.Init({ 128u, 32.0f, 1.0f }), std::string(tag) + ": Check B BendMap Init failed");
+
+            auto stepBend = [&](std::span<const RenderFoliageBendStamp> stamps) -> bool {
+                RHI::RHICommandBuffer cmd;
+                if (!cmd.Init(device.GetGraphicsQueue()) || !cmd.Begin()) return false;
+                if (!bendMap.StepGPU(cmd, { 0.0f, -6.0f }, 0.1f, stamps)) return false;
+                return cmd.End() && cmd.Submit() && device.WaitIdle();
+            };
+
+            ok &= Check(stepBend({}), std::string(tag) + ": Check B zero-stamp bend step failed");
+            world.GrassBendMap.WorldOriginXZ = bendMap.GetWorldOriginXZ();
+            world.GrassBendMap.CoverageMeters = bendMap.GetCoverageMeters();
+            world.GrassBendMap.Resolution = bendMap.GetResolution();
+            world.GrassBendMap.RecoveryRate = bendMap.GetRecoveryRate();
+            world.GrassBendMap.Texture = bendMap.GetTexture();
+            world.GrassBendMap.ContentRevision = bendMap.GetContentRevision();
+
+            RenderInstancedBatch bendBatch{};
+            bendBatch.OwnerId = 45203ull;
+            bendBatch.BatchId = 3ull;
+            bendBatch.ContentRevision = 1u;
+            bendBatch.Visible = true;
+            bendBatch.EnableNanite = true;
+            bendBatch.CullDistance = 200.0f;
+            bendBatch.ShadowPolicy = RenderFoliageShadowPolicy::None;
+            bendBatch.BoundsMin = { -3.0f, -0.5f, -9.0f };
+            bendBatch.BoundsMax = { 3.0f, 2.5f, -3.0f };
+            bendBatch.NativeMesh = canopyMesh;
+            bendBatch.NativeView = canopyView;
+            bendBatch.MaterialPath = bendMatPath.string();
+            bendBatch.Material.MaterialPath = bendMatPath.string();
+            bendBatch.Material.UseMaterialGraph = true;
+            bendBatch.Instances = std::make_shared<std::vector<RenderFoliageInstancePOD>>(
+                std::vector<RenderFoliageInstancePOD>{ MakeFoliageInstance(0.0f, 0.9f, -6.0f, 1.35f, 0xFF40CC40u, 33u) });
+            bendBatch.VisibilityBitmask = { ~0ull };
+            world.InstancedBatches = { bendBatch };
+
+            PerspectiveCamera cam;
+            cam.SetPerspective(55.0f, static_cast<float>(kW) / static_cast<float>(kH), 0.1f, 200.0f);
+            cam.SetViewMatrix(glm::lookAt(glm::vec3(0.0f, 1.1f, 0.5f), glm::vec3(0.0f, 0.9f, -6.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                              glm::vec3(0.0f, 1.1f, 0.5f));
+
+            scoped.Ren.RenderWorldView(world, cam, &col, &dep, st, nullptr, vt, true);
+            device.WaitIdle();
+            ok &= Check(scoped.Ren.WasLastRenderSuccessful(), std::string(tag) + ": Check B unbent render failed");
+            std::vector<uint32_t> pxNoBend;
+            ok &= Check(ReadbackRGBA8Texture(device, col, pxNoBend), std::string(tag) + ": Check B unbent readback failed");
+
+            RenderFoliageBendStamp actorStamp{};
+            actorStamp.OwnerId = 45203ull;
+            actorStamp.StampId = 1ull;
+            actorStamp.Position = { 0.0f, 0.5f, -6.0f };
+            actorStamp.Radius = 4.0f;
+            actorStamp.Velocity = { 5.0f, 0.0f, 0.0f };
+            actorStamp.Strength = 1.0f;
+            const std::array<RenderFoliageBendStamp, 1> stamps{ actorStamp };
+            ok &= Check(stepBend(stamps), std::string(tag) + ": Check B actor-stamp bend step failed");
+            world.GrassBendMap.WorldOriginXZ = bendMap.GetWorldOriginXZ();
+            world.GrassBendMap.Texture = bendMap.GetTexture();
+            world.GrassBendMap.ContentRevision = bendMap.GetContentRevision();
+
+            scoped.Ren.RenderWorldView(world, cam, &col, &dep, st, nullptr, vt, false);
+            device.WaitIdle();
+            ok &= Check(scoped.Ren.WasLastRenderSuccessful(), std::string(tag) + ": Check B bent render failed");
+            const uint32_t visBend = countVisBufferPixels();
+            std::vector<uint32_t> pxBent;
+            ok &= Check(ReadbackRGBA8Texture(device, col, pxBent), std::string(tag) + ": Check B bent readback failed");
+
+            uint32_t diffPixels = 0u;
+            for (size_t i = 0u; i < pxNoBend.size() && i < pxBent.size(); ++i) {
+                const int dr = std::abs(static_cast<int>(pxNoBend[i] & 0xFFu) - static_cast<int>(pxBent[i] & 0xFFu));
+                const int dg = std::abs(static_cast<int>((pxNoBend[i] >> 8u) & 0xFFu) - static_cast<int>((pxBent[i] >> 8u) & 0xFFu));
+                const int db = std::abs(static_cast<int>((pxNoBend[i] >> 16u) & 0xFFu) - static_cast<int>((pxBent[i] >> 16u) & 0xFFu));
+                if (dr + dg + db > 10) ++diffPixels;
+            }
+            ok &= Check(visBend > 100u && diffPixels > 10u,
+                        std::string(tag) + ": Check B GrassBendMap must deform Nanite MaterialGraph WPO (vis=" +
+                        std::to_string(visBend) + ", diffPx=" + std::to_string(diffPixels) + ")");
+
+            world.GrassBendMap = {};
+            bendMap.Shutdown();
+        }
+
+        // Check C: NaniteMaxDistance -> Impostor handoff, and full CullDistance discard
+        {
+            world.DirectionalLight->Intensity = 3.2f;
+            world.DirectionalLight->AmbientIntensity = 0.45f;
+            RenderInstancedBatch handoff{};
+            handoff.OwnerId = 45204ull;
+            handoff.BatchId = 4ull;
+            handoff.ContentRevision = 1u;
+            handoff.Visible = true;
+            handoff.EnableNanite = true;
+            handoff.LODCount = 2u;
+            handoff.LODDistances = { 10.0f, 15.0f, 15.0f, 120.0f };
+            handoff.ScaleToZeroStart = 110.0f;
+            handoff.CullDistance = 120.0f;
+            handoff.DitherTransitionWidth = 2.0f;
+            handoff.ShadowPolicy = RenderFoliageShadowPolicy::None;
+            handoff.BoundsMin = { -8.0f, 0.0f, -33.0f };
+            handoff.BoundsMax = { 8.0f, 8.0f, -17.0f };
+            handoff.NativeMesh = canopyMesh;
+            handoff.NativeView = canopyView;
+            handoff.Material.RHIMaterialAsset = whiteMat;
+            handoff.Material.AlbedoColor = { 0.90f, 0.90f, 0.90f, 1.0f };
+            handoff.ImpostorAlbedoPath = impAlbPath.string();
+            handoff.ImpostorNormalPath = impNrmPath.string();
+            handoff.ImpostorDepthPath = impDepPath.string();
+
+            auto insts = std::make_shared<std::vector<RenderFoliageInstancePOD>>();
+            for (int z = 0; z < 3; ++z) {
+                for (int x = -1; x <= 1; ++x) {
+                    insts->push_back(MakeFoliageInstance(static_cast<float>(x) * 4.0f, 0.0f, -25.0f - static_cast<float>(z) * 3.0f, 2.5f, 0xFF44CC55u, 400u + static_cast<uint32_t>(z * 3 + x + 1)));
+                }
+            }
+            handoff.VisibilityBitmask = { ~0ull };
+            handoff.Instances = insts;
+            world.InstancedBatches = { handoff };
+            ok &= Check(ResolveRenderWorldResources(world), std::string(tag) + ": Check C ResolveRenderWorldResources failed");
+
+            PerspectiveCamera farCam;
+            farCam.SetPerspective(55.0f, static_cast<float>(kW) / static_cast<float>(kH), 0.1f, 300.0f);
+            farCam.SetViewMatrix(glm::lookAt(glm::vec3(0.0f, 3.0f, 15.0f), glm::vec3(0.0f, 2.5f, -26.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                                 glm::vec3(0.0f, 3.0f, 15.0f));
+
+            scoped.Ren.RenderWorldView(world, farCam, &col, &dep, st, nullptr, vt, true);
+            device.WaitIdle();
+            ok &= Check(scoped.Ren.WasLastRenderSuccessful(), std::string(tag) + ": Check C impostor handoff render failed");
+            const uint32_t visBeyondHandoff = countVisBufferPixels();
+            std::vector<uint32_t> pxHandoff;
+            ok &= Check(ReadbackRGBA8Texture(device, col, pxHandoff), std::string(tag) + ": Check C handoff readback failed");
+            const uint32_t litHandoff = CountNonBlackPixels(pxHandoff);
+            ok &= Check(visBeyondHandoff == 0u && litHandoff > 30u,
+                        std::string(tag) + ": Check C beyond NaniteMaxDistance must cull Nanite (vis=" +
+                        std::to_string(visBeyondHandoff) + ") while Impostor draws (lit=" + std::to_string(litHandoff) + ")");
+
+            // Strip impostor & lower CullDistance below camera range (40m > 15m) -> 0 pixels
+            world.InstancedBatches[0].ContentRevision = 2u;
+            world.InstancedBatches[0].ImpostorAlbedoPath.clear();
+            world.InstancedBatches[0].ImpostorNormalPath.clear();
+            world.InstancedBatches[0].ImpostorDepthPath.clear();
+            world.InstancedBatches[0].ImpostorAlbedoTexture.reset();
+            world.InstancedBatches[0].ImpostorNormalTexture.reset();
+            world.InstancedBatches[0].ImpostorDepthTexture.reset();
+            world.InstancedBatches[0].CullDistance = 15.0f;
+
+            scoped.Ren.RenderWorldView(world, farCam, &col, &dep, st, nullptr, vt, false);
+            device.WaitIdle();
+            ok &= Check(scoped.Ren.WasLastRenderSuccessful(), std::string(tag) + ": Check C distance-cull render failed");
+            const uint32_t visCulled = countVisBufferPixels();
+            std::vector<uint32_t> pxCulled;
+            ok &= Check(ReadbackRGBA8Texture(device, col, pxCulled), std::string(tag) + ": Check C cull readback failed");
+            const uint32_t litCulled = CountNonBlackPixels(pxCulled);
+            ok &= Check(visCulled == 0u && litCulled == 0u,
+                        std::string(tag) + ": Check C beyond CullDistance without impostor must draw 0 pixels (vis=" +
+                        std::to_string(visCulled) + ", lit=" + std::to_string(litCulled) + ")");
+
+            // Check D: EnableNanite = false falls back cleanly to Forward+ with 0 VisBuffer ownership
+            world.InstancedBatches[0].ContentRevision = 3u;
+            world.InstancedBatches[0].EnableNanite = false;
+            world.InstancedBatches[0].CullDistance = 120.0f;
+            world.InstancedBatches[0].Instances = std::make_shared<std::vector<RenderFoliageInstancePOD>>(
+                std::vector<RenderFoliageInstancePOD>{ MakeFoliageInstance(0.0f, 0.9f, -6.0f, 1.3f, 0xFF3388FFu, 55u) });
+            world.InstancedBatches[0].BoundsMin = { -3.0f, -0.5f, -9.0f };
+            world.InstancedBatches[0].BoundsMax = { 3.0f, 2.5f, -3.0f };
+
+            PerspectiveCamera nearCam;
+            nearCam.SetPerspective(55.0f, static_cast<float>(kW) / static_cast<float>(kH), 0.1f, 200.0f);
+            nearCam.SetViewMatrix(glm::lookAt(glm::vec3(0.0f, 1.1f, 1.0f), glm::vec3(0.0f, 0.9f, -6.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                                  glm::vec3(0.0f, 1.1f, 1.0f));
+            scoped.Ren.RenderWorldView(world, nearCam, &col, &dep, st, nullptr, vt, true);
+            device.WaitIdle();
+            ok &= Check(scoped.Ren.WasLastRenderSuccessful(), std::string(tag) + ": Check D Forward+ fallback render failed");
+            const uint32_t visNonNanite = countVisBufferPixels();
+            std::vector<uint32_t> pxNonNanite;
+            ok &= Check(ReadbackRGBA8Texture(device, col, pxNonNanite), std::string(tag) + ": Check D fallback readback failed");
+            const uint32_t litNonNanite = CountNonBlackPixels(pxNonNanite);
+            ok &= Check(visNonNanite == 0u && litNonNanite > 200u,
+                        std::string(tag) + ": Check D EnableNanite=false must bypass VisBuffer (vis=" +
+                        std::to_string(visNonNanite) + ") and render via Forward+ (lit=" + std::to_string(litNonNanite) + ")");
+        }
+
+        vt.reset();
+        col.Shutdown();
+        dep.Shutdown();
+        world.InstancedBatches.clear();
+        std::cout << (ok ? "[PASS]" : "[FAIL]") << " " << tag
+                  << ": GPU Nanite Foliage Full Parity (VisBuffer tint, BendMap WPO, NaniteMaxDistance->Impostor, Non-Nanite fallback)\n";
         return ok;
     }
 
@@ -1070,6 +1728,9 @@ namespace {
         std::filesystem::path impAlb, impNrm, impDep;
         ok &= Test_GPUImpostorBakeAndLivePass(device, tag, workDir, impAlb, impNrm, impDep);
         if (ok) {
+            ok &= Test_NaniteFoliageFullParityGPU(device, tag, workDir, impAlb, impNrm, impDep);
+        }
+        if (ok) {
             ok &= Test_OpenWorld1MGrassAnd100KTreesScorecard(
                 device, tag, workDir, impAlb, impNrm, impDep, width, height, timedFrames, exportJsonPath);
         }
@@ -1149,6 +1810,7 @@ int main(int argc, char** argv) {
         ok &= Test_ImpostorBakerTexturedAlphaCutoutCPU();
         ok &= Test_AssetLinterF007(workDir);
         ok &= Test_ZeroDiskProceduralGrass1MScaleCPU();
+        ok &= Test_NaniteFoliageSpeciesAndPreserveAreaCookCPU();
     }
 
     if (runGPU) {

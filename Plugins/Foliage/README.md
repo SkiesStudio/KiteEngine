@@ -28,9 +28,12 @@ Pure SDK-isolated plugin providing layered non-destructive foliage persistence, 
 - **Instancing & Decoupled Attributes (`Engine/SceneRendering`, `Engine/Renderer`)**:
   - `SceneExtraction_Resources` resolves `MeshPaths[0..3]`, `MaterialPath`, and octahedral impostor textures (`Impostor*Path`) for `world.InstancedBatches`.
   - Dirty-revision GPU sync (`BatchRevision`) avoids redundant per-frame uploads; dedicated `FoliageInstanceMeta` SSBO stores `ScaleToZeroStart`, `CullDistance`, `DitherWidth`, `GroundColorTint`, and `Seed` without colliding with Nanite `GPUInstanceData::ClusterAndReserved`.
-- **Forward+, VSM Shadows & Shading (`ForwardOpaquePass_IndirectAndPrepass.cpp`, `VSMShadowRaster.cpp`, `FoliageFadeCommon.hlsli`)**:
-  - Wires `world.InstancedBatches` through `GPUFrustumLODCull`, Forward+ indirect opaque/cutout draws, and M29 VSM shadow rasterization (`FoliageShadowPolicy`).
-  - `FoliageFadeCommon.hlsli` and `MaterialGraphHLSL` drive Bayer dithered LOD cross-fade, Scale-to-Zero distance fade, `GroundColorTint`, and `PerInstanceRandom`.
+- **Nanite 2.0 & VisBuffer Foliage Integration (`VisibilityBufferScenePass`, `BVHTraverseLevel.hlsl`, `VisMaterialGraphEvaluate.hlsl`)**:
+  - `FoliageSpeciesAsset` exposes `EnableNanite`, `NanitePreserveArea`, and `NanitePreserveAreaScale` (C-ABI `kInstancedBatchFlagDisableNanite`), with automatic `PreserveArea` CDAG cooking in `ProjectCooker` and live `VPAG` streaming for `world.InstancedBatches`.
+  - `VisibilityBufferScenePass` routes Nanite-enabled batches through Cluster-DAG selection and VisBuffer material evaluation (`t11, space8` `FoliageInstanceMeta` `GroundColorTint` & `PerInstanceRandom`, global `WindCB` `GrassBendMap` WPO via `SyncGrassBendBindlessTexture`, and `GPUFoliageInstanceMeta::NaniteMaxDistance` handoff into `FoliageImpostorPass` / full `CullDistance` discard), while `EnableNanite = false` batches fall back cleanly to `ForwardOpaquePass::CameraIndirectFoliageOnly` with zero VisBuffer ownership or double-draw.
+- **Forward+, VSM Shadows & Shading (`ForwardOpaquePass_IndirectAndPrepass.cpp`, `VSMClusterCull.hlsl`, `FoliageFadeCommon.hlsli`)**:
+  - Wires unhandled or non-Nanite `world.InstancedBatches` through `GPUFrustumLODCull` and Forward+ indirect opaque/cutout draws, and enforces M29 VSM shadow policies (`NearOnly` cascade skip `viewIdx >= 2u` and local-light `CullDistance` culling in `VSMClusterCull.hlsl`).
+  - `FoliageFadeCommon.hlsli`, `VisMaterialEvaluate.hlsl`, `VisMaterialGraphEvaluate.hlsl`, and `MaterialGraphHLSL` drive Bayer dithered LOD cross-fade, Scale-to-Zero distance fade, `GroundColorTint`, and `PerInstanceRandom`.
 - **GPU Compute Grass Bend Map (`PersistentGrassBendMap.cpp`, `GrassBendMapUpdateCS.hlsl`)**:
   - Scroll, decay, and stamp splatting execute in `GrassBendMapUpdateCS.hlsl` on the GPU, bound in the global frame descriptor set so `FoliageWindBend` samples deflection trails alongside M32 `EngineWind` `b12`.
 - **GPU Octahedral Impostors (`FoliageImpostorBaker.cpp`, `FoliageImpostorPass.cpp`, `FoliageImpostorPass.hlsl`)**:
