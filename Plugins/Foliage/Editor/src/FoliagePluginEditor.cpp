@@ -31,6 +31,7 @@ const Kite::SDK::PluginBusService* busService = nullptr;
 std::uint64_t g_EditorOwner = 0ull;
 constexpr const char* kFoliagePanelId = "kite.foliage/PaintMode";
 constexpr const char* kFoliageToolId = "kite.foliage/PaintTool";
+constexpr const char* kFoliageTemplateId = "kite.foliage/FoliageVolumeTemplate";
 
 struct FoliageEditorState {
     KiteFoliageEditor::FoliageBrushSettings Brush{};
@@ -253,20 +254,18 @@ void OnFoliageModeDeactivated(void*, const Kite::SDK::EditorPanelContextPOD* ctx
     g_EditorState.StrokeDabs.clear();
 }
 
-void DrawFoliageModePanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
+void DrawFoliageLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
     if (!panelService || g_EditorOwner == 0ull || !ctx) return;
 
     const std::uint64_t sceneId = ctx->ActiveSceneId;
     const std::uint64_t targetUUID = ctx->PrimaryTargetEntityUUID;
     auto* data = LookupFoliageVolume(sceneId, targetUUID);
     if (!data) {
-        if (panelService->TextColored) {
-            panelService->TextColored(panelService->User, g_EditorOwner, Kite::SDK::EditorPanelTone::Muted,
-                                      "No Foliage Volume component found in the active scene.");
-        }
-        if (panelService->Spacing) panelService->Spacing(panelService->User, g_EditorOwner);
-        if (panelService->Button && panelService->CreateEntityWithComponent && sceneId != 0ull &&
-            panelService->Button(panelService->User, g_EditorOwner, "+ Create Foliage Volume")) {
+        if (panelService->ViewportToolIconButton &&
+            panelService->ViewportToolIconButton(
+                panelService->User, g_EditorOwner, "##FoliageCreate",
+                "plus", "+", "Create Foliage Volume Entity", false) &&
+            panelService->CreateEntityWithComponent && sceneId != 0ull) {
             std::uint64_t createdUUID = 0ull;
             panelService->CreateEntityWithComponent(
                 panelService->User, g_EditorOwner, sceneId, "FoliageVolume", "kite.foliage/FoliageVolume", &createdUUID);
@@ -274,50 +273,76 @@ void DrawFoliageModePanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
         return;
     }
 
-    if (panelService->FindEntitiesWithComponent && panelService->SelectEntity) {
-        std::array<std::uint64_t, 16> uuids{};
-        std::uint32_t total = 0u;
-        if (panelService->FindEntitiesWithComponent(
-                panelService->User, g_EditorOwner, sceneId, "kite.foliage/FoliageVolume",
-                uuids.data(), static_cast<std::uint32_t>(uuids.size()), &total) == Kite::SDK::EditorPanelStatus::Ok &&
-            total > 1u) {
-            const std::uint32_t count = std::min<std::uint32_t>(total, static_cast<std::uint32_t>(uuids.size()));
-            std::int32_t currentIdx = 0;
-            std::vector<std::string> labels(count);
-            std::vector<const char*> ptrs(count);
-            for (std::uint32_t i = 0u; i < count; ++i) {
-                char buf[64]{};
-                std::snprintf(buf, sizeof(buf), "Foliage #%llu", static_cast<unsigned long long>(uuids[i]));
-                labels[i] = buf;
-                ptrs[i] = labels[i].c_str();
-                if (uuids[i] == targetUUID) currentIdx = static_cast<std::int32_t>(i);
-            }
-            if (panelService->Combo &&
-                panelService->Combo(panelService->User, g_EditorOwner, "Target Volume", &currentIdx, ptrs.data(), count) &&
-                currentIdx >= 0 && static_cast<std::uint32_t>(currentIdx) < count) {
-                panelService->SelectEntity(panelService->User, g_EditorOwner, sceneId, uuids[static_cast<std::uint32_t>(currentIdx)]);
-            }
-        }
-    }
-
-    static const char* const kBrushModes[] = {
-        "Paint", "Erase", "Density", "ReSeed", "Filter", "Single"
+    struct BrushToolItem {
+        const char* Id;
+        const char* IconName;
+        const char* ShortLabel;
+        const char* Tooltip;
     };
-    std::int32_t modeIdx = static_cast<std::int32_t>(g_EditorState.Brush.Mode);
-    if (panelService->SegmentedButtons &&
-        panelService->SegmentedButtons(panelService->User, g_EditorOwner, "##FoliageBrushMode",
-                                       &modeIdx, kBrushModes, 6u, 3u)) {
-        g_EditorState.Brush.Mode = static_cast<KiteFoliageEditor::FoliageBrushMode>(std::clamp(modeIdx, 0, 5));
+    static constexpr BrushToolItem kTools[6] = {
+        {"##FB_Paint",   "kite.foliage/paint",   "Pt", "Paint foliage instances (Hold Shift to Erase)"},
+        {"##FB_Erase",   "kite.foliage/erase",   "Er", "Erase foliage instances"},
+        {"##FB_Density", "kite.foliage/density", "Dn", "Scale foliage instance density"},
+        {"##FB_ReSeed",  "kite.foliage/reseed",  "Rs", "Re-seed foliage instances within brush"},
+        {"##FB_Filter",  "kite.foliage/filter",  "Fl", "Filter scatter by species ID"},
+        {"##FB_Single",  "kite.foliage/single",  "1x", "Place single foliage instance"},
+    };
+
+    for (std::int32_t i = 0; i < 6; ++i) {
+        const bool active = (static_cast<std::int32_t>(g_EditorState.Brush.Mode) == i);
+        if (panelService->ViewportToolIconButton &&
+            panelService->ViewportToolIconButton(
+                panelService->User, g_EditorOwner, kTools[i].Id,
+                kTools[i].IconName, kTools[i].ShortLabel, kTools[i].Tooltip, active)) {
+            g_EditorState.Brush.Mode = static_cast<KiteFoliageEditor::FoliageBrushMode>(i);
+        }
     }
 
-    if (panelService->SectionHeader &&
-        panelService->SectionHeader(panelService->User, g_EditorOwner, "Brush Settings", true)) {
-        if (panelService->SliderFloat) {
-            panelService->SliderFloat(panelService->User, g_EditorOwner, "Brush Radius (m)", &g_EditorState.Brush.RadiusMeters, 0.5f, 64.0f);
-            panelService->SliderFloat(panelService->User, g_EditorOwner, "Brush Density", &g_EditorState.Brush.Density, 0.05f, 5.0f);
-            panelService->SliderFloat(panelService->User, g_EditorOwner, "Scale Multiplier", &g_EditorState.Brush.ScaleMultiplier, 0.1f, 4.0f);
-            panelService->SliderFloat(panelService->User, g_EditorOwner, "Min Spacing (m)", &g_EditorState.Brush.MinSpacingMeters, 0.2f, 16.0f);
+    if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
+
+    if (panelService->ViewportToolIconButton &&
+        panelService->ViewportToolIconButton(
+            panelService->User, g_EditorOwner, "##FB_Volume",
+            "settings", "Vl", "Foliage Volume Settings, Filter & Actions", false)) {
+        if (panelService->OpenToolPopover) {
+            panelService->OpenToolPopover(panelService->User, g_EditorOwner, "FoliageVolumePopover");
         }
+    }
+    if (panelService->BeginToolPopover &&
+        panelService->BeginToolPopover(panelService->User, g_EditorOwner, "FoliageVolumePopover")) {
+        if (panelService->TextColored) {
+            panelService->TextColored(panelService->User, g_EditorOwner,
+                                      Kite::SDK::EditorPanelTone::Accent, "Foliage Volume");
+        }
+        if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
+
+        if (panelService->FindEntitiesWithComponent && panelService->SelectEntity) {
+            std::array<std::uint64_t, 16> uuids{};
+            std::uint32_t total = 0u;
+            if (panelService->FindEntitiesWithComponent(
+                    panelService->User, g_EditorOwner, sceneId, "kite.foliage/FoliageVolume",
+                    uuids.data(), static_cast<std::uint32_t>(uuids.size()), &total) == Kite::SDK::EditorPanelStatus::Ok &&
+                total > 1u) {
+                const std::uint32_t count = std::min<std::uint32_t>(total, static_cast<std::uint32_t>(uuids.size()));
+                std::int32_t currentIdx = 0;
+                std::vector<std::string> labels(count);
+                std::vector<const char*> ptrs(count);
+                for (std::uint32_t i = 0u; i < count; ++i) {
+                    char buf[64]{};
+                    std::snprintf(buf, sizeof(buf), "Foliage #%llu", static_cast<unsigned long long>(uuids[i]));
+                    labels[i] = buf;
+                    ptrs[i] = labels[i].c_str();
+                    if (uuids[i] == targetUUID) currentIdx = static_cast<std::int32_t>(i);
+                }
+                if (panelService->Combo &&
+                    panelService->Combo(panelService->User, g_EditorOwner, "Target Volume", &currentIdx, ptrs.data(), count) &&
+                    currentIdx >= 0 && static_cast<std::uint32_t>(currentIdx) < count) {
+                    panelService->SelectEntity(panelService->User, g_EditorOwner, sceneId,
+                                               uuids[static_cast<std::uint32_t>(currentIdx)]);
+                }
+            }
+        }
+
         std::int32_t seedInt = static_cast<std::int32_t>(g_EditorState.Brush.Seed);
         if (panelService->DragInt &&
             panelService->DragInt(panelService->User, g_EditorOwner, "Random Seed", &seedInt, 1.0f, 0, 999999)) {
@@ -330,10 +355,7 @@ void DrawFoliageModePanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
                                     g_EditorState.SpeciesFilterBuf, sizeof(g_EditorState.SpeciesFilterBuf))) {
             g_EditorState.Brush.SpeciesFilterId = g_EditorState.SpeciesFilterBuf;
         }
-    }
-
-    if (panelService->SectionHeader &&
-        panelService->SectionHeader(panelService->User, g_EditorOwner, "Volume Actions", true)) {
+        if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
         if (panelService->Button && panelService->Button(panelService->User, g_EditorOwner, "Re-bake Impostor")) {
             if (busService && busService->PublishPluginEvent && g_EditorOwner != 0ull) {
                 const char* spId = !data->SpeciesPalette.empty() ? data->SpeciesPalette.front().SpeciesId.c_str() : "Default";
@@ -343,11 +365,67 @@ void DrawFoliageModePanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
             }
         }
         if (panelService->TextColored) {
-            char telemetry[192]{};
-            std::snprintf(telemetry, sizeof(telemetry), "Cells: %zu | LastUndo: %zu B | Hold Shift to Erase",
+            char telemetry[128]{};
+            std::snprintf(telemetry, sizeof(telemetry), "Cells: %zu | LastUndo: %zu B",
                           data->Cells.size(), g_EditorState.LastUndoEstimatedBytes);
             panelService->TextColored(panelService->User, g_EditorOwner, Kite::SDK::EditorPanelTone::Muted, telemetry);
         }
+        if (panelService->EndToolPopover) panelService->EndToolPopover(panelService->User, g_EditorOwner);
+    }
+
+    if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
+
+    if (panelService->ViewportToolIconButton &&
+        panelService->ViewportToolIconButton(
+            panelService->User, g_EditorOwner, "##FB_Exit",
+            "select", "SL", "Exit Foliage Paint Mode (Esc)", false)) {
+        if (panelService->SetActiveMode) {
+            panelService->SetActiveMode(panelService->User, g_EditorOwner, nullptr);
+        }
+    }
+}
+
+void DrawFoliageBottomBar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
+    if (!panelService || g_EditorOwner == 0ull || !ctx) return;
+    auto* data = LookupFoliageVolume(ctx->ActiveSceneId, ctx->PrimaryTargetEntityUUID);
+    if (!data) {
+        if (panelService->TextColored) {
+            panelService->TextColored(panelService->User, g_EditorOwner,
+                                      Kite::SDK::EditorPanelTone::Muted,
+                                      "Select or create a Foliage Volume entity to paint.");
+        }
+        return;
+    }
+
+    static constexpr const char* kBrushDisplayNames[6] = {
+        "Paint", "Erase", "Density", "Re-Seed", "Species Filter", "Single Place"
+    };
+    const int modeIdx = std::clamp(static_cast<int>(g_EditorState.Brush.Mode), 0, 5);
+    if (panelService->TextColored) {
+        panelService->TextColored(panelService->User, g_EditorOwner,
+                                  Kite::SDK::EditorPanelTone::Accent, kBrushDisplayNames[modeIdx]);
+    }
+    if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
+
+    if (panelService->CompactSliderFloat) {
+        panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Radius",
+                                         &g_EditorState.Brush.RadiusMeters, 0.5f, 64.0f, 100.0f, "%.1f m");
+        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
+        panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Density",
+                                         &g_EditorState.Brush.Density, 0.05f, 5.0f, 85.0f, "%.2f");
+        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
+        panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Scale",
+                                         &g_EditorState.Brush.ScaleMultiplier, 0.1f, 4.0f, 80.0f, "%.2f");
+        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
+        panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Spacing",
+                                         &g_EditorState.Brush.MinSpacingMeters, 0.2f, 16.0f, 85.0f, "%.1f m");
+    }
+
+    if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 14.0f);
+    if (panelService->TextColored) {
+        panelService->TextColored(panelService->User, g_EditorOwner,
+                                  Kite::SDK::EditorPanelTone::Muted,
+                                  "LMB: Paint | Shift: Erase | Alt: Orbit | Esc: Exit");
     }
 }
 
@@ -457,6 +535,22 @@ KITE_PLUGIN_EXPORT bool kite_foliage_editor_request_impostor_rebake(std::uint64_
            Kite::SDK::PluginBusStatus::Ok;
 }
 
+namespace {
+struct FoliageIconAsset {
+    const char* Name;
+    const char* Path;
+};
+constexpr FoliageIconAsset kFoliageIconAssets[] = {
+    {"kite.foliage/foliage", "Resources/Icons/foliage.svg"},
+    {"kite.foliage/paint",   "Resources/Icons/paint.svg"},
+    {"kite.foliage/erase",   "Resources/Icons/erase.svg"},
+    {"kite.foliage/density", "Resources/Icons/density.svg"},
+    {"kite.foliage/reseed",  "Resources/Icons/reseed.svg"},
+    {"kite.foliage/filter",  "Resources/Icons/filter.svg"},
+    {"kite.foliage/single",  "Resources/Icons/single.svg"},
+};
+} // namespace
+
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif
@@ -501,8 +595,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         }
 
         if (panelService && panelService->RegisterIconFile) {
-            (void)panelService->RegisterIconFile(panelService->User, g_EditorOwner,
-                                                 "kite.foliage/foliage", "Resources/Icons/foliage.svg");
+            for (const auto& icon : kFoliageIconAssets) {
+                (void)panelService->RegisterIconFile(panelService->User, g_EditorOwner, icon.Name, icon.Path);
+            }
         }
         if (panelService && panelService->RegisterPanel) {
             Kite::SDK::EditorPanelDescPOD panel{};
@@ -516,12 +611,26 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             panel.LinkedViewportToolId = kFoliageToolId;
             panel.TargetComponentTypeId = "kite.foliage/FoliageVolume";
             panel.Kind = Kite::SDK::EditorPanelKind::ViewportMode;
-            panel.DefaultSlot = Kite::SDK::EditorPanelSlot::LeftToolDrawer;
+            panel.DefaultSlot = Kite::SDK::EditorPanelSlot::ViewportToolbar;
             panel.SortOrder = 20;
-            panel.Draw = &DrawFoliageModePanel;
+            panel.Draw = &DrawFoliageLeftToolbar;
             panel.OnActivated = &OnFoliageModeActivated;
             panel.OnDeactivated = &OnFoliageModeDeactivated;
+            panel.DrawViewportBottomBar = &DrawFoliageBottomBar;
             (void)panelService->RegisterPanel(panelService->User, g_EditorOwner, &panel);
+        }
+        if (panelService && panelService->RegisterEntityTemplate) {
+            Kite::SDK::EditorEntityTemplateDescPOD tmpl{};
+            tmpl.StructSize = sizeof(tmpl);
+            tmpl.Version = Kite::SDK::Version;
+            tmpl.TemplateId = kFoliageTemplateId;
+            tmpl.DisplayName = "Foliage Volume";
+            tmpl.Category = nullptr;
+            tmpl.IconName = "kite.foliage/foliage";
+            tmpl.ComponentTypeId = "kite.foliage/FoliageVolume";
+            tmpl.ActivatePanelId = kFoliagePanelId;
+            tmpl.SortOrder = 20;
+            (void)panelService->RegisterEntityTemplate(panelService->User, g_EditorOwner, &tmpl);
         }
         return true;
     } catch (...) {
@@ -530,11 +639,16 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if (panelService && panelService->UnregisterEntityTemplate && g_EditorOwner != 0ull) {
+        panelService->UnregisterEntityTemplate(panelService->User, g_EditorOwner, kFoliageTemplateId);
+    }
     if (panelService && panelService->UnregisterPanel && g_EditorOwner != 0ull) {
         panelService->UnregisterPanel(panelService->User, g_EditorOwner, kFoliagePanelId);
     }
     if (panelService && panelService->UnregisterIcon && g_EditorOwner != 0ull) {
-        panelService->UnregisterIcon(panelService->User, g_EditorOwner, "kite.foliage/foliage");
+        for (const auto& icon : kFoliageIconAssets) {
+            panelService->UnregisterIcon(panelService->User, g_EditorOwner, icon.Name);
+        }
     }
     if (viewportTools && viewportTools->UnregisterViewportTool && g_EditorOwner != 0ull) {
         viewportTools->UnregisterViewportTool(viewportTools->User, g_EditorOwner, kFoliageToolId);

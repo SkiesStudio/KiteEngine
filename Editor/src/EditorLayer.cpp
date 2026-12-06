@@ -774,17 +774,13 @@ void EditorLayer::OnImGuiRender() {
         RenderToolbar(contentTopY);
     }
 
-    const float railWidth = (!materialWorkspaceActive && m_PluginSession)
-        ? m_PluginActivityRail.GetRailWidth(&m_PluginSession->RuntimeServices())
-        : 0.0f;
-
     // 3. Fullscreen DockSpace Container (KeepAliveOnly preserves Scene layout behind active Studio tabs)
     const ImVec2 dockspacePos = materialWorkspaceActive
         ? ImVec2(mainViewport->WorkPos.x, contentTopY)
-        : ImVec2(mainViewport->WorkPos.x + railWidth, contentTopY + toolbarHeight);
+        : ImVec2(mainViewport->WorkPos.x, contentTopY + toolbarHeight);
     const ImVec2 dockspaceSize = materialWorkspaceActive
         ? ImVec2(mainViewport->WorkSize.x, std::max(1.0f, mainViewport->WorkSize.y - kWorkspaceTabBarHeight - statusBarHeight))
-        : ImVec2(std::max(1.0f, mainViewport->WorkSize.x - railWidth), std::max(1.0f, mainViewport->WorkSize.y - kWorkspaceTabBarHeight - toolbarHeight - statusBarHeight));
+        : ImVec2(std::max(1.0f, mainViewport->WorkSize.x), std::max(1.0f, mainViewport->WorkSize.y - kWorkspaceTabBarHeight - toolbarHeight - statusBarHeight));
 
     ImGui::SetNextWindowPos(dockspacePos);
     ImGui::SetNextWindowSize(dockspaceSize);
@@ -825,10 +821,9 @@ void EditorLayer::OnImGuiRender() {
         ImGuiID dock_left = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Left, 0.20f, nullptr, &dock_main);
         ImGuiID dock_right = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.28f, nullptr, &dock_main);
         ImGuiID dock_bottom = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Down, 0.28f, nullptr, &dock_main);
-        m_DockLeftId = dock_left;
         m_DockRightId = dock_right;
         m_DockBottomId = dock_bottom;
-        m_PluginActivityRail.ResetDockCache();
+        m_PluginPanelHost.ResetDockCache();
 
         // Unity Standard Layout: Hierarchy & UI Library on Left, Project & Console on Bottom, Inspector on Right
         ImGui::DockBuilderDockWindow("Hierarchy", dock_left);
@@ -884,27 +879,14 @@ void EditorLayer::OnImGuiRender() {
         m_HLSLStudioPanel.OnImGuiRender(&m_ShowHLSLStudio);
     }
 
-    // 10f. Plugin Activity Rail & Dockable Authoring Tool Drawers (M41)
+    // 10f. Plugin Dockable Utility Panels
     if (m_PluginSession && !WorkFrozen()) {
         const std::uint64_t activeSceneId = m_Scene ? m_Scene->GetInstanceId() : 0ull;
         const auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
         const std::uint64_t selUUID = selEnt ? static_cast<std::uint64_t>(selEnt.GetUUID()) : 0ull;
         const bool isPlay = (m_SceneState != SceneState::Edit);
-        if (railWidth > 0.0f) {
-            m_PluginActivityRail.RenderRail(
-                m_PluginSession->RuntimeServices(),
-                ImVec2(mainViewport->WorkPos.x, contentTopY + toolbarHeight),
-                dockspaceSize.y,
-                activeSceneId,
-                selUUID,
-                isPlay);
-        }
-        ImGuiID resolvedLeft = m_DockLeftId;
         ImGuiID resolvedRight = m_DockRightId;
         ImGuiID resolvedBottom = m_DockBottomId;
-        if (resolvedLeft == 0) {
-            if (ImGuiWindow* w = ImGui::FindWindowByName("Hierarchy")) resolvedLeft = w->DockId;
-        }
         if (resolvedRight == 0) {
             if (ImGuiWindow* w = ImGui::FindWindowByName("Inspector")) resolvedRight = w->DockId;
         }
@@ -912,9 +894,8 @@ void EditorLayer::OnImGuiRender() {
             if (ImGuiWindow* w = ImGui::FindWindowByName("Project")) resolvedBottom = w->DockId;
         }
         const Kite::u64 revBeforePanels = m_SceneHistory.GetWorkingRevision();
-        m_PluginActivityRail.RenderOpenPanels(
+        m_PluginPanelHost.RenderUtilityPanels(
             m_PluginSession->RuntimeServices(),
-            resolvedLeft,
             resolvedRight,
             resolvedBottom,
             activeSceneId,

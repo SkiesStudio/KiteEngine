@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Hermite Spline">
+  <title>Hermite Spline</title>
+  <path d="M4.5 16.5c5.5 0 9.5-9 15-9"/>
+  <path d="M4.5 16.5h6M19.5 7.5h-6"/>
+  <circle cx="4.5" cy="16.5" r="1.7" fill="currentColor" fill-opacity=".22"/>
+  <circle cx="19.5" cy="7.5" r="1.7" fill="currentColor" fill-opacity=".22"/>
+</svg>

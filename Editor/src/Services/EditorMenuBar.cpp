@@ -783,7 +783,7 @@ void EditorLayer::RenderMainMenuBar() {
                 const std::uint64_t activeSceneId = m_Scene ? m_Scene->GetInstanceId() : 0ull;
                 const auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
                 const std::uint64_t selUUID = selEnt ? static_cast<std::uint64_t>(selEnt.GetUUID()) : 0ull;
-                m_PluginActivityRail.DrawWindowMenuItems(
+                m_PluginPanelHost.DrawWindowMenuItems(
                     m_PluginSession->RuntimeServices(),
                     activeSceneId,
                     selUUID,

@@ -421,6 +421,33 @@ bool Test_PluginBusAsyncRebuildAndStreamingResidency() {
                     session, registry),
                 "Load FoliageEditor DLL");
 
+    {
+        std::vector<RegisteredEntityTemplateInfo> templates;
+        session.GetRegisteredEntityTemplates(templates);
+        bool foundTemplate = false;
+        for (const auto& tmpl : templates) {
+            if (tmpl.TemplateId == "kite.foliage/FoliageVolumeTemplate") {
+                foundTemplate = (tmpl.DisplayName == "Foliage Volume" &&
+                                 tmpl.ComponentTypeId == "kite.foliage/FoliageVolume" &&
+                                 tmpl.ActivatePanelId == "kite.foliage/PaintMode");
+            }
+        }
+        ok &= Check(foundTemplate,
+                    "FoliageEditor must register kite.foliage/FoliageVolumeTemplate activating kite.foliage/PaintMode");
+
+        std::vector<RegisteredEditorPanelInfo> panels;
+        session.GetRegisteredEditorPanels(panels);
+        bool foundToolbarPanel = false;
+        for (const auto& p : panels) {
+            if (p.PanelId == "kite.foliage/PaintMode") {
+                foundToolbarPanel = (p.DefaultSlot == SDK::EditorPanelSlot::ViewportToolbar &&
+                                     p.HasViewportBottomBar);
+            }
+        }
+        ok &= Check(foundToolbarPanel,
+                    "FoliageEditor must register kite.foliage/PaintMode in ViewportToolbar with bottom bar");
+    }
+
     using FnFindVol = void* (*)(std::uint64_t, std::uint64_t) noexcept;
     using FnRebuildAsync = bool (*)(void*, std::int32_t, std::int32_t, std::uint32_t) noexcept;
     using FnTickStream = void (*)(void*, float, float) noexcept;

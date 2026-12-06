@@ -88,6 +88,18 @@ SDK::EditorPanelStatus RegisterPanelImpl(void* user,
     if (desc->User && !desc->DestroyUser) {
         return SDK::EditorPanelStatus::InvalidArgument;
     }
+    if ((desc->Kind != SDK::EditorPanelKind::ViewportMode && desc->Kind != SDK::EditorPanelKind::UtilityPanel) ||
+        static_cast<std::uint32_t>(desc->DefaultSlot) > static_cast<std::uint32_t>(SDK::EditorPanelSlot::BottomDock)) {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
+    if (desc->Kind == SDK::EditorPanelKind::ViewportMode &&
+        desc->DefaultSlot != SDK::EditorPanelSlot::ViewportToolbar) {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
+    if (desc->Kind == SDK::EditorPanelKind::UtilityPanel &&
+        desc->DefaultSlot == SDK::EditorPanelSlot::ViewportToolbar) {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
     const std::string pluginId = Registry::PluginIdFor(state->Registrations, owner);
     const std::string panelId = desc->PanelId;
     if (pluginId.empty() || !panelId.starts_with(pluginId + "/") || panelId.size() <= pluginId.size() + 1u) {

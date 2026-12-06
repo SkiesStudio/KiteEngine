@@ -25,6 +25,7 @@ const Kite::SDK::RuntimeServices* s_Runtime = nullptr;
 const Kite::SDK::EditorPanelService* s_PanelService = nullptr;
 std::uint64_t s_Owner = 0ull;
 constexpr const char* kTelemetryPanelId = "kite.vehicle/TelemetryPanel";
+constexpr const char* kVehicleTemplateId = "kite.vehicle/VehicleTemplate";
 
 void DrawTelemetryPanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
     if (!s_PanelService || s_Owner == 0ull || !ctx) return;
@@ -264,10 +265,26 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         panel.Draw = &DrawTelemetryPanel;
         (void)s_PanelService->RegisterPanel(s_PanelService->User, s_Owner, &panel);
     }
+    if (s_PanelService && s_PanelService->RegisterEntityTemplate) {
+        Kite::SDK::EditorEntityTemplateDescPOD tmpl{};
+        tmpl.StructSize = sizeof(tmpl);
+        tmpl.Version = Kite::SDK::Version;
+        tmpl.TemplateId = kVehicleTemplateId;
+        tmpl.DisplayName = "Vehicle";
+        tmpl.Category = nullptr;
+        tmpl.IconName = "kite.vehicle/vehicle";
+        tmpl.ComponentTypeId = KiteVehicle::kChassisTypeId;
+        tmpl.ActivatePanelId = nullptr;
+        tmpl.SortOrder = 40;
+        (void)s_PanelService->RegisterEntityTemplate(s_PanelService->User, s_Owner, &tmpl);
+    }
     return true;
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if (s_PanelService && s_PanelService->UnregisterEntityTemplate && s_Owner != 0ull) {
+        s_PanelService->UnregisterEntityTemplate(s_PanelService->User, s_Owner, kVehicleTemplateId);
+    }
     if (s_PanelService && s_PanelService->UnregisterPanel && s_Owner != 0ull) {
         s_PanelService->UnregisterPanel(s_PanelService->User, s_Owner, kTelemetryPanelId);
     }

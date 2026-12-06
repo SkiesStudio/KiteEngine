@@ -85,7 +85,7 @@ struct RegisteredEditorPanelInfo {
     std::string LinkedViewportToolId;
     std::string TargetComponentTypeId;
     SDK::EditorPanelKind Kind = SDK::EditorPanelKind::UtilityPanel;
-    SDK::EditorPanelSlot DefaultSlot = SDK::EditorPanelSlot::LeftToolDrawer;
+    SDK::EditorPanelSlot DefaultSlot = SDK::EditorPanelSlot::ViewportToolbar;
     std::int32_t SortOrder = 0;
     std::uint64_t Owner = 0;
     bool Open = false;

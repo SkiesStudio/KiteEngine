@@ -312,6 +312,28 @@ int main() {
             ok &= Check(svc->RegisterPanel(svc->User, owner, &badPrefix) == Kite::SDK::EditorPanelStatus::InvalidArgument,
                         "RegisterPanel must enforce <plugin-id>/ prefix");
 
+            {
+                Kite::SDK::EditorPanelDescPOD badModeSlot{};
+                badModeSlot.StructSize = sizeof(badModeSlot);
+                badModeSlot.Version = Kite::SDK::Version;
+                badModeSlot.PanelId = "kite.test.panel/bad_mode_slot";
+                badModeSlot.Kind = Kite::SDK::EditorPanelKind::ViewportMode;
+                badModeSlot.DefaultSlot = Kite::SDK::EditorPanelSlot::RightDock;
+                badModeSlot.Draw = [](void*, const Kite::SDK::EditorPanelContextPOD*) {};
+                ok &= Check(svc->RegisterPanel(svc->User, owner, &badModeSlot) == Kite::SDK::EditorPanelStatus::InvalidArgument,
+                            "RegisterPanel must reject ViewportMode outside ViewportToolbar");
+
+                Kite::SDK::EditorPanelDescPOD badUtilSlot{};
+                badUtilSlot.StructSize = sizeof(badUtilSlot);
+                badUtilSlot.Version = Kite::SDK::Version;
+                badUtilSlot.PanelId = "kite.test.panel/bad_util_slot";
+                badUtilSlot.Kind = Kite::SDK::EditorPanelKind::UtilityPanel;
+                badUtilSlot.DefaultSlot = Kite::SDK::EditorPanelSlot::ViewportToolbar;
+                badUtilSlot.Draw = [](void*, const Kite::SDK::EditorPanelContextPOD*) {};
+                ok &= Check(svc->RegisterPanel(svc->User, owner, &badUtilSlot) == Kite::SDK::EditorPanelStatus::InvalidArgument,
+                            "RegisterPanel must reject UtilityPanel in ViewportToolbar");
+            }
+
             struct PanelUserData {
                 const Kite::SDK::EditorPanelService* Svc = nullptr;
                 std::uint64_t Owner = 0ull;

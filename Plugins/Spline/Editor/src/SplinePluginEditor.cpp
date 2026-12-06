@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -53,6 +54,7 @@ const Kite::SDK::EditorPanelService* panelService = nullptr;
 const Kite::SDK::WorldQueryService* worldQuery = nullptr;
 std::uint64_t g_EditorOwner = 0u;
 constexpr const char* kSplinePanelId = "kite.spline/EditMode";
+constexpr const char* kSplineTemplateId = "kite.spline/SplineTemplate";
 
 struct SplineEditorToolState {
     std::uint32_t SelectedPoint = 0u;
@@ -467,20 +469,18 @@ void OnSplineModeDeactivated(void*, const Kite::SDK::EditorPanelContextPOD* ctx)
     g_ToolState.DragStartSnapshot.clear();
 }
 
-void DrawSplineModePanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
+void DrawSplineLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
     if (!panelService || g_EditorOwner == 0u || !ctx) return;
 
     const std::uint64_t sceneId = ctx->ActiveSceneId;
     const std::uint64_t targetUUID = ctx->PrimaryTargetEntityUUID;
     void* value = FindSelectedSplineComponent(sceneId, targetUUID);
     if (!value) {
-        if (panelService->TextColored) {
-            panelService->TextColored(panelService->User, g_EditorOwner, Kite::SDK::EditorPanelTone::Muted,
-                                      "No Spline entity found in the active scene.");
-        }
-        if (panelService->Spacing) panelService->Spacing(panelService->User, g_EditorOwner);
-        if (panelService->Button && panelService->CreateEntityWithComponent && sceneId != 0ull &&
-            panelService->Button(panelService->User, g_EditorOwner, "+ Create Spline Entity")) {
+        if (panelService->ViewportToolIconButton &&
+            panelService->ViewportToolIconButton(
+                panelService->User, g_EditorOwner, "##SplineCreate",
+                "plus", "+", "Create Spline Entity", false) &&
+            panelService->CreateEntityWithComponent && sceneId != 0ull) {
             std::uint64_t createdUUID = 0ull;
             panelService->CreateEntityWithComponent(
                 panelService->User, g_EditorOwner, sceneId, "Spline", "kite.spline/Spline", &createdUUID);
@@ -488,48 +488,124 @@ void DrawSplineModePanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
         return;
     }
 
-    if (panelService->FindEntitiesWithComponent && panelService->SelectEntity) {
-        std::array<std::uint64_t, 16> uuids{};
-        std::uint32_t total = 0u;
-        if (panelService->FindEntitiesWithComponent(
-                panelService->User, g_EditorOwner, sceneId, "kite.spline/Spline",
-                uuids.data(), static_cast<std::uint32_t>(uuids.size()), &total) == Kite::SDK::EditorPanelStatus::Ok &&
-            total > 1u) {
-            const std::uint32_t count = std::min<std::uint32_t>(total, static_cast<std::uint32_t>(uuids.size()));
-            std::int32_t currentIdx = 0;
-            std::vector<std::string> labels(count);
-            std::vector<const char*> ptrs(count);
-            for (std::uint32_t i = 0u; i < count; ++i) {
-                char buf[64]{};
-                std::snprintf(buf, sizeof(buf), "Spline #%llu", static_cast<unsigned long long>(uuids[i]));
-                labels[i] = buf;
-                ptrs[i] = labels[i].c_str();
-                if (uuids[i] == targetUUID) currentIdx = static_cast<std::int32_t>(i);
-            }
-            if (panelService->Combo &&
-                panelService->Combo(panelService->User, g_EditorOwner, "Target Spline", &currentIdx, ptrs.data(), count) &&
-                currentIdx >= 0 && static_cast<std::uint32_t>(currentIdx) < count) {
-                panelService->SelectEntity(panelService->User, g_EditorOwner, sceneId, uuids[static_cast<std::uint32_t>(currentIdx)]);
-            }
-        }
-    }
-
-    if (panelService->TextColored) {
-        panelService->TextColored(panelService->User, g_EditorOwner, Kite::SDK::EditorPanelTone::Muted,
-                                  "Shift+Click viewport to append point | Drag handles to move");
-    }
-
     bool modified = false;
     const std::string before = CaptureSnapshot(value);
 
-    if (panelService->SectionHeader &&
-        panelService->SectionHeader(panelService->User, g_EditorOwner, "Curve & Profile", true)) {
-        static const char* const kModes[] = {"Linear", "Catmull", "Bezier", "Hermite"};
-        std::int32_t mode = static_cast<std::int32_t>(kite_spline_get_mode(value));
-        if (panelService->SegmentedButtons &&
-            panelService->SegmentedButtons(panelService->User, g_EditorOwner, "##SplineCurveMode", &mode, kModes, 4u, 2u)) {
-            kite_spline_set_mode(value, static_cast<std::uint32_t>(std::clamp(mode, 0, 3)));
+    struct CurveToolItem {
+        const char* Id;
+        const char* IconName;
+        const char* ShortLabel;
+        const char* Tooltip;
+    };
+    static constexpr CurveToolItem kCurveTools[4] = {
+        {"##SB_Linear",  "kite.spline/linear",  "Ln", "Linear Spline Interpolation"},
+        {"##SB_Catmull", "kite.spline/catmull", "Cm", "Catmull-Rom Smooth Spline"},
+        {"##SB_Bezier",  "kite.spline/bezier",  "Bz", "Cubic Bezier Spline (Tangent Handles)"},
+        {"##SB_Hermite", "kite.spline/hermite", "Hm", "Hermite Spline (Tangent Handles)"},
+    };
+
+    const std::uint32_t currentMode = std::min<std::uint32_t>(kite_spline_get_mode(value), 3u);
+    for (std::uint32_t i = 0u; i < 4u; ++i) {
+        const bool active = (currentMode == i);
+        if (panelService->ViewportToolIconButton &&
+            panelService->ViewportToolIconButton(
+                panelService->User, g_EditorOwner, kCurveTools[i].Id,
+                kCurveTools[i].IconName, kCurveTools[i].ShortLabel, kCurveTools[i].Tooltip, active)) {
+            kite_spline_set_mode(value, i);
             modified = true;
+        }
+    }
+
+    if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
+
+    if (panelService->ViewportToolIconButton &&
+        panelService->ViewportToolIconButton(
+            panelService->User, g_EditorOwner, "##SB_AddPt",
+            "kite.spline/add_point", "+P", "Append Control Point (or Shift+Click viewport)", false)) {
+        const std::uint32_t ptCount = kite_spline_get_point_count(value);
+        float lastPos[3]{0.0f, 0.0f, 0.0f};
+        if (ptCount > 0u) kite_spline_get_point(value, ptCount - 1u, lastPos, nullptr, nullptr, nullptr, nullptr);
+        lastPos[0] += 5.0f;
+        if (kite_spline_insert_point(value, ptCount, lastPos)) {
+            g_ToolState.SelectedPoint = ptCount;
+            modified = true;
+        }
+    }
+
+    if (panelService->ViewportToolIconButton &&
+        panelService->ViewportToolIconButton(
+            panelService->User, g_EditorOwner, "##SB_RemovePt",
+            "kite.spline/remove_point", "-P", "Remove Selected Control Point", false)) {
+        const std::uint32_t ptCount = kite_spline_get_point_count(value);
+        if (ptCount > 2u && g_ToolState.SelectedPoint < ptCount &&
+            kite_spline_remove_point(value, g_ToolState.SelectedPoint)) {
+            if (g_ToolState.SelectedPoint >= ptCount - 1u) {
+                g_ToolState.SelectedPoint = ptCount - 2u;
+            }
+            modified = true;
+        }
+    }
+
+    const bool closed = kite_spline_get_closed(value);
+    if (panelService->ViewportToolIconButton &&
+        panelService->ViewportToolIconButton(
+            panelService->User, g_EditorOwner, "##SB_Closed",
+            "kite.spline/closed_loop", "Lp", "Toggle Closed Spline Loop", closed)) {
+        kite_spline_set_closed(value, !closed);
+        modified = true;
+    }
+
+    if (panelService->ViewportToolIconButton &&
+        panelService->ViewportToolIconButton(
+            panelService->User, g_EditorOwner, "##SB_Snap",
+            "kite.spline/snap_terrain", "Sn", "Snap Placed & Dragged Points to Terrain",
+            g_ToolState.SnapToTerrain != 0u)) {
+        g_ToolState.SnapToTerrain = (g_ToolState.SnapToTerrain != 0u) ? 0u : 1u;
+    }
+
+    if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
+
+    if (panelService->ViewportToolIconButton &&
+        panelService->ViewportToolIconButton(
+            panelService->User, g_EditorOwner, "##SB_Settings",
+            "kite.spline/profile", "Pr", "Spline Profile, Deformer Mesh & Point Details", false)) {
+        if (panelService->OpenToolPopover) {
+            panelService->OpenToolPopover(panelService->User, g_EditorOwner, "SplineSettingsPopover");
+        }
+    }
+    if (panelService->BeginToolPopover &&
+        panelService->BeginToolPopover(panelService->User, g_EditorOwner, "SplineSettingsPopover")) {
+        if (panelService->TextColored) {
+            panelService->TextColored(panelService->User, g_EditorOwner,
+                                      Kite::SDK::EditorPanelTone::Accent, "Spline Profile & Point");
+        }
+        if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
+
+        if (panelService->FindEntitiesWithComponent && panelService->SelectEntity) {
+            std::array<std::uint64_t, 16> uuids{};
+            std::uint32_t total = 0u;
+            if (panelService->FindEntitiesWithComponent(
+                    panelService->User, g_EditorOwner, sceneId, "kite.spline/Spline",
+                    uuids.data(), static_cast<std::uint32_t>(uuids.size()), &total) == Kite::SDK::EditorPanelStatus::Ok &&
+                total > 1u) {
+                const std::uint32_t count = std::min<std::uint32_t>(total, static_cast<std::uint32_t>(uuids.size()));
+                std::int32_t currentIdx = 0;
+                std::vector<std::string> labels(count);
+                std::vector<const char*> ptrs(count);
+                for (std::uint32_t i = 0u; i < count; ++i) {
+                    char buf[64]{};
+                    std::snprintf(buf, sizeof(buf), "Spline #%llu", static_cast<unsigned long long>(uuids[i]));
+                    labels[i] = buf;
+                    ptrs[i] = labels[i].c_str();
+                    if (uuids[i] == targetUUID) currentIdx = static_cast<std::int32_t>(i);
+                }
+                if (panelService->Combo &&
+                    panelService->Combo(panelService->User, g_EditorOwner, "Target Spline", &currentIdx, ptrs.data(), count) &&
+                    currentIdx >= 0 && static_cast<std::uint32_t>(currentIdx) < count) {
+                    panelService->SelectEntity(panelService->User, g_EditorOwner, sceneId,
+                                               uuids[static_cast<std::uint32_t>(currentIdx)]);
+                }
+            }
         }
 
         static const char* const kProfiles[] = {"Flat", "Crowned", "Trench", "Custom"};
@@ -539,21 +615,16 @@ void DrawSplineModePanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
             kite_spline_set_profile(value, static_cast<std::uint32_t>(std::clamp(prof, 0, 3)));
             modified = true;
         }
-
-        std::uint8_t closed = kite_spline_get_closed(value) ? 1u : 0u;
-        if (panelService->Checkbox && panelService->Checkbox(panelService->User, g_EditorOwner, "Closed Loop", &closed)) {
-            kite_spline_set_closed(value, closed != 0u);
-            modified = true;
-        }
-        if (panelService->Checkbox) {
-            panelService->Checkbox(panelService->User, g_EditorOwner, "Snap to Terrain", &g_ToolState.SnapToTerrain);
-        }
         if (panelService->DragFloat) {
-            if (panelService->DragFloat(panelService->User, g_EditorOwner, "Default Width", kite_spline_width(value), 0.1f)) {
-                modified = true;
+            if (float* w = kite_spline_width(value)) {
+                if (panelService->DragFloat(panelService->User, g_EditorOwner, "Default Width", w, 0.1f)) {
+                    modified = true;
+                }
             }
-            if (panelService->DragFloat(panelService->User, g_EditorOwner, "Step Distance", kite_spline_step(value), 0.05f)) {
-                modified = true;
+            if (float* s = kite_spline_step(value)) {
+                if (panelService->DragFloat(panelService->User, g_EditorOwner, "Step Distance", s, 0.05f)) {
+                    modified = true;
+                }
             }
         }
         char meshBuf[256]{};
@@ -564,20 +635,12 @@ void DrawSplineModePanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
             kite_spline_set_deformer_mesh(value, meshBuf);
             modified = true;
         }
-    }
 
-    if (panelService->SectionHeader &&
-        panelService->SectionHeader(panelService->User, g_EditorOwner, "Control Points", true)) {
+        if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
+
         const std::uint32_t count = kite_spline_get_point_count(value);
         if (count > 0u) {
             if (g_ToolState.SelectedPoint >= count) g_ToolState.SelectedPoint = count - 1u;
-            std::int32_t ptIdx = static_cast<std::int32_t>(g_ToolState.SelectedPoint);
-            if (panelService->SliderInt &&
-                panelService->SliderInt(panelService->User, g_EditorOwner, "Selected Point",
-                                        &ptIdx, 0, static_cast<std::int32_t>(count - 1u))) {
-                g_ToolState.SelectedPoint = static_cast<std::uint32_t>(std::clamp(ptIdx, 0, static_cast<int>(count - 1u)));
-            }
-
             float pos[3]{}, tin[3]{}, tout[3]{};
             float width = 8.0f, roll = 0.0f;
             if (kite_spline_get_point(value, g_ToolState.SelectedPoint, pos, tin, tout, &width, &roll)) {
@@ -604,22 +667,102 @@ void DrawSplineModePanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
                 }
             }
         }
-
-        if (panelService->Button && panelService->Button(panelService->User, g_EditorOwner, "Add Point")) {
-            const std::uint32_t ptCount = kite_spline_get_point_count(value);
-            float lastPos[3]{0.0f, 0.0f, 0.0f};
-            if (ptCount > 0u) kite_spline_get_point(value, ptCount - 1u, lastPos, nullptr, nullptr, nullptr, nullptr);
-            lastPos[0] += 5.0f;
-            if (kite_spline_insert_point(value, ptCount, lastPos)) {
-                g_ToolState.SelectedPoint = ptCount;
-                modified = true;
-            }
-        }
-        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 6.0f);
-        if (panelService->Button && panelService->Button(panelService->User, g_EditorOwner, "Snap to Terrain")) {
+        if (panelService->Button && panelService->Button(panelService->User, g_EditorOwner, "Snap All Points to Terrain")) {
             SnapAllPointsToTerrain(sceneId, targetUUID, value);
             modified = true;
         }
+        if (panelService->EndToolPopover) panelService->EndToolPopover(panelService->User, g_EditorOwner);
+    }
+
+    if (panelService->Separator) panelService->Separator(panelService->User, g_EditorOwner);
+
+    if (panelService->ViewportToolIconButton &&
+        panelService->ViewportToolIconButton(
+            panelService->User, g_EditorOwner, "##SB_Exit",
+            "select", "SL", "Exit Spline Edit Mode (Esc)", false)) {
+        if (panelService->SetActiveMode) {
+            panelService->SetActiveMode(panelService->User, g_EditorOwner, nullptr);
+        }
+    }
+
+    if (modified) {
+        kite_spline_notify_modified(value);
+        PushUndoSnapshot(sceneId, targetUUID, "Edit Spline", before, CaptureSnapshot(value));
+    }
+}
+
+void DrawSplineBottomBar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
+    if (!panelService || g_EditorOwner == 0u || !ctx) return;
+    const std::uint64_t sceneId = ctx->ActiveSceneId;
+    const std::uint64_t targetUUID = ctx->PrimaryTargetEntityUUID;
+    void* value = FindSelectedSplineComponent(sceneId, targetUUID);
+    if (!value) {
+        if (panelService->TextColored) {
+            panelService->TextColored(panelService->User, g_EditorOwner,
+                                      Kite::SDK::EditorPanelTone::Muted,
+                                      "Select or create a Spline entity to edit.");
+        }
+        return;
+    }
+
+    bool modified = false;
+    const std::string before = CaptureSnapshot(value);
+
+    static constexpr const char* kCurveDisplayNames[4] = {
+        "Linear", "Catmull-Rom", "Bezier", "Hermite"
+    };
+    const int modeIdx = std::clamp(static_cast<int>(kite_spline_get_mode(value)), 0, 3);
+    if (panelService->TextColored) {
+        panelService->TextColored(panelService->User, g_EditorOwner,
+                                  Kite::SDK::EditorPanelTone::Accent, kCurveDisplayNames[modeIdx]);
+    }
+    if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
+
+    if (panelService->CompactSliderFloat) {
+        if (float* w = kite_spline_width(value)) {
+            if (panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Width",
+                                                 w, 0.5f, 50.0f, 95.0f, "%.1f m")) {
+                modified = true;
+            }
+            if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
+        }
+        if (float* s = kite_spline_step(value)) {
+            if (panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Step",
+                                                 s, 0.25f, 10.0f, 85.0f, "%.2f m")) {
+                modified = true;
+            }
+        }
+    }
+
+    const std::uint32_t count = kite_spline_get_point_count(value);
+    if (count > 0u) {
+        if (g_ToolState.SelectedPoint >= count) g_ToolState.SelectedPoint = count - 1u;
+        std::int32_t ptIdx = static_cast<std::int32_t>(g_ToolState.SelectedPoint);
+        if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
+        if (panelService->CompactSliderInt &&
+            panelService->CompactSliderInt(panelService->User, g_EditorOwner, "Point",
+                                           &ptIdx, 0, static_cast<std::int32_t>(count - 1u), 70.0f)) {
+            g_ToolState.SelectedPoint = static_cast<std::uint32_t>(std::clamp(ptIdx, 0, static_cast<int>(count - 1u)));
+        }
+
+        float pos[3]{}, tin[3]{}, tout[3]{};
+        float width = 8.0f, roll = 0.0f;
+        if (kite_spline_get_point(value, g_ToolState.SelectedPoint, pos, tin, tout, &width, &roll)) {
+            if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 10.0f);
+            if (panelService->CompactSliderFloat &&
+                panelService->CompactSliderFloat(panelService->User, g_EditorOwner, "Roll",
+                                                 &roll, -60.0f, 60.0f, 80.0f, "%.0f deg")) {
+                kite_spline_set_point(value, g_ToolState.SelectedPoint, pos, tin, tout, width, roll);
+                modified = true;
+            }
+        }
+    }
+
+    if (panelService->SameLine) panelService->SameLine(panelService->User, g_EditorOwner, 14.0f);
+    if (panelService->TextColored) {
+        panelService->TextColored(panelService->User, g_EditorOwner,
+                                  Kite::SDK::EditorPanelTone::Muted,
+                                  "Shift+Click: Add Point | Drag: Move | Alt: Orbit | Esc: Exit");
     }
 
     if (modified) {
@@ -663,6 +806,23 @@ void DrawWaterRibbon(void*, Kite::SDK::EntityRef, void* value) {
         kite_water_rebuild_now(value);
     }
 }
+
+struct SplineIconAsset {
+    const char* Name;
+    const char* Path;
+};
+constexpr SplineIconAsset kSplineIconAssets[] = {
+    {"kite.spline/spline",       "Resources/Icons/spline.svg"},
+    {"kite.spline/linear",       "Resources/Icons/linear.svg"},
+    {"kite.spline/catmull",      "Resources/Icons/catmull.svg"},
+    {"kite.spline/bezier",       "Resources/Icons/bezier.svg"},
+    {"kite.spline/hermite",      "Resources/Icons/hermite.svg"},
+    {"kite.spline/add_point",    "Resources/Icons/add_point.svg"},
+    {"kite.spline/remove_point", "Resources/Icons/remove_point.svg"},
+    {"kite.spline/snap_terrain", "Resources/Icons/snap_terrain.svg"},
+    {"kite.spline/closed_loop",  "Resources/Icons/closed_loop.svg"},
+    {"kite.spline/profile",      "Resources/Icons/profile.svg"},
+};
 
 } // namespace
 
@@ -713,8 +873,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         }
 
         if (panelService && panelService->RegisterIconFile) {
-            (void)panelService->RegisterIconFile(panelService->User, g_EditorOwner,
-                                                 "kite.spline/spline", "Resources/Icons/spline.svg");
+            for (const auto& icon : kSplineIconAssets) {
+                (void)panelService->RegisterIconFile(panelService->User, g_EditorOwner, icon.Name, icon.Path);
+            }
         }
         if (panelService && panelService->RegisterPanel) {
             Kite::SDK::EditorPanelDescPOD panel{};
@@ -728,11 +889,25 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             panel.LinkedViewportToolId = "kite.spline/SplineEditTool";
             panel.TargetComponentTypeId = "kite.spline/Spline";
             panel.Kind = Kite::SDK::EditorPanelKind::ViewportMode;
-            panel.DefaultSlot = Kite::SDK::EditorPanelSlot::LeftToolDrawer;
+            panel.DefaultSlot = Kite::SDK::EditorPanelSlot::ViewportToolbar;
             panel.SortOrder = 30;
-            panel.Draw = &DrawSplineModePanel;
+            panel.Draw = &DrawSplineLeftToolbar;
             panel.OnDeactivated = &OnSplineModeDeactivated;
+            panel.DrawViewportBottomBar = &DrawSplineBottomBar;
             (void)panelService->RegisterPanel(panelService->User, g_EditorOwner, &panel);
+        }
+        if (panelService && panelService->RegisterEntityTemplate) {
+            Kite::SDK::EditorEntityTemplateDescPOD tmpl{};
+            tmpl.StructSize = sizeof(tmpl);
+            tmpl.Version = Kite::SDK::Version;
+            tmpl.TemplateId = kSplineTemplateId;
+            tmpl.DisplayName = "Spline";
+            tmpl.Category = nullptr;
+            tmpl.IconName = "kite.spline/spline";
+            tmpl.ComponentTypeId = "kite.spline/Spline";
+            tmpl.ActivatePanelId = kSplinePanelId;
+            tmpl.SortOrder = 30;
+            (void)panelService->RegisterEntityTemplate(panelService->User, g_EditorOwner, &tmpl);
         }
         return true;
     } catch (...) {
@@ -741,11 +916,16 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if (panelService && panelService->UnregisterEntityTemplate && g_EditorOwner != 0u) {
+        panelService->UnregisterEntityTemplate(panelService->User, g_EditorOwner, kSplineTemplateId);
+    }
     if (panelService && panelService->UnregisterPanel && g_EditorOwner != 0u) {
         panelService->UnregisterPanel(panelService->User, g_EditorOwner, kSplinePanelId);
     }
     if (panelService && panelService->UnregisterIcon && g_EditorOwner != 0u) {
-        panelService->UnregisterIcon(panelService->User, g_EditorOwner, "kite.spline/spline");
+        for (const auto& icon : kSplineIconAssets) {
+            panelService->UnregisterIcon(panelService->User, g_EditorOwner, icon.Name);
+        }
     }
     if (viewportTools && viewportTools->UnregisterViewportTool && g_EditorOwner != 0u) {
         viewportTools->UnregisterViewportTool(viewportTools->User, g_EditorOwner, "kite.spline/SplineEditTool");

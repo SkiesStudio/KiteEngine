@@ -24,10 +24,9 @@ enum class EditorPanelKind : std::uint32_t {
 };
 
 enum class EditorPanelSlot : std::uint32_t {
-    LeftToolDrawer = 0,
+    ViewportToolbar = 0,
     RightDock = 1,
-    BottomDock = 2,
-    ViewportToolbar = 3
+    BottomDock = 2
 };
 
 enum class EditorPanelTone : std::uint32_t {
@@ -62,7 +61,7 @@ struct EditorPanelDescPOD {
     const char* LinkedViewportToolId = nullptr;  // Optional exclusive viewport tool for ViewportMode
     const char* TargetComponentTypeId = nullptr; // Optional component auto-discovery type ID
     EditorPanelKind Kind = EditorPanelKind::UtilityPanel;
-    EditorPanelSlot DefaultSlot = EditorPanelSlot::LeftToolDrawer;
+    EditorPanelSlot DefaultSlot = EditorPanelSlot::ViewportToolbar;
     std::int32_t SortOrder = 0;
     void* User = nullptr;
     void (*Draw)(void* user, const EditorPanelContextPOD* ctx) = nullptr;

@@ -137,7 +137,7 @@ struct PluginA {
         mode.LinkedViewportToolId = kToolId;
         mode.TargetComponentTypeId = kCompType;
         mode.Kind = Kite::SDK::EditorPanelKind::ViewportMode;
-        mode.DefaultSlot = Kite::SDK::EditorPanelSlot::LeftToolDrawer;
+        mode.DefaultSlot = Kite::SDK::EditorPanelSlot::ViewportToolbar;
         mode.SortOrder = 10;
         mode.Draw = [](void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
             s_LastPanelTarget = ctx ? ctx->PrimaryTargetEntityUUID : 0ull;
@@ -234,7 +234,7 @@ struct PluginB {
         mode.LinkedViewportToolId = kToolId;
         mode.TargetComponentTypeId = kCompType;
         mode.Kind = Kite::SDK::EditorPanelKind::ViewportMode;
-        mode.DefaultSlot = Kite::SDK::EditorPanelSlot::LeftToolDrawer;
+        mode.DefaultSlot = Kite::SDK::EditorPanelSlot::ViewportToolbar;
         mode.SortOrder = 20;
         mode.Draw = [](void*, const Kite::SDK::EditorPanelContextPOD*) {};
         mode.OnActivated = [](void*, const Kite::SDK::EditorPanelContextPOD*) {

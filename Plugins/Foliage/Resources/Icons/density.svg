@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Foliage Density">
+  <title>Foliage Density</title>
+  <circle cx="7" cy="8" r="2" fill="currentColor" fill-opacity=".22"/>
+  <circle cx="15" cy="7" r="2.3" fill="currentColor" fill-opacity=".22"/>
+  <circle cx="11" cy="14" r="2" fill="currentColor" fill-opacity=".22"/>
+  <circle cx="17.5" cy="15.5" r="1.8" fill="currentColor" fill-opacity=".22"/>
+  <circle cx="6.5" cy="17.5" r="1.6" fill="currentColor" fill-opacity=".22"/>
+</svg>

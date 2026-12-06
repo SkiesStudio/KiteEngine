@@ -423,6 +423,33 @@ bool Test_FullSplineDllLifecycle(Kite::PluginServiceSession& session,
                     session, registry),
                 "Load real KiteTestSplineEditorDll");
 
+    {
+        std::vector<Kite::RegisteredEntityTemplateInfo> templates;
+        session.GetRegisteredEntityTemplates(templates);
+        bool foundTemplate = false;
+        for (const auto& tmpl : templates) {
+            if (tmpl.TemplateId == "kite.spline/SplineTemplate") {
+                foundTemplate = (tmpl.DisplayName == "Spline" &&
+                                 tmpl.ComponentTypeId == "kite.spline/Spline" &&
+                                 tmpl.ActivatePanelId == "kite.spline/EditMode");
+            }
+        }
+        ok &= Check(foundTemplate,
+                    "SplineEditor must register kite.spline/SplineTemplate activating kite.spline/EditMode");
+
+        std::vector<Kite::RegisteredEditorPanelInfo> panels;
+        session.GetRegisteredEditorPanels(panels);
+        bool foundToolbarPanel = false;
+        for (const auto& p : panels) {
+            if (p.PanelId == "kite.spline/EditMode") {
+                foundToolbarPanel = (p.DefaultSlot == Kite::SDK::EditorPanelSlot::ViewportToolbar &&
+                                     p.HasViewportBottomBar);
+            }
+        }
+        ok &= Check(foundToolbarPanel,
+                    "SplineEditor must register kite.spline/EditMode in ViewportToolbar with bottom bar");
+    }
+
     Kite::PluginRuntime::NativePlugin consumerPlugin;
     ok &= Check(LoadMockConsumer(session, registry, consumerPlugin), "Load mock consumer plugin");
     if (!ok) return false;
