@@ -49,8 +49,11 @@ struct ViewportMouseStatePOD {
     std::uint8_t CtrlHeld = 0;
     std::uint8_t AltHeld = 0;
     std::uint8_t Hovered = 0;
-    std::uint8_t Reserved[3]{0, 0, 0};
+    std::uint8_t KeyFlags = 0;
+    std::uint8_t Reserved[2]{0, 0};
 };
+inline constexpr std::uint8_t kViewportKeyFlagDeletePressed = 1u << 0;
+inline constexpr std::uint8_t kViewportKeyFlagEscapePressed = 1u << 1;
 static_assert(std::is_standard_layout_v<ViewportMouseStatePOD> &&
               std::is_trivially_copyable_v<ViewportMouseStatePOD>);
 
@@ -113,7 +116,14 @@ struct EditorViewportToolService {
         char* pathBuffer, std::uint32_t bufferBytes, const char* extensionFilter) = nullptr;
     EditorViewportToolStatus (*PushPluginUndoCommand)(void* user, std::uint64_t owner,
         std::uint64_t sceneId, const char* label, const PluginUndoCallbacksPOD* callbacks) = nullptr;
+    EditorViewportToolStatus (*DrawOverlayLines)(void* user, std::uint64_t owner,
+        std::uint64_t sceneId, const DebugLineDesc* lines, std::uint32_t count) = nullptr;
+    bool (*ManipulatePointGizmo)(void* user, std::uint64_t owner,
+        std::uint64_t sceneId, std::uint32_t op, float* inOutWorldPos3,
+        std::uint8_t* outActive, std::uint8_t* outFinished) = nullptr;
 };
+inline constexpr std::uint32_t kEditorViewportToolServiceV1Size =
+    static_cast<std::uint32_t>(offsetof(EditorViewportToolService, DrawOverlayLines));
 static_assert(std::is_standard_layout_v<EditorViewportToolService> &&
               std::is_trivially_copyable_v<EditorViewportToolService>);
 

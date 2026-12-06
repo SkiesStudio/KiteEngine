@@ -21,6 +21,9 @@ public:
     bool Bind(std::string& error);
     void Stop();
     void SetSceneHostCallbacks(PluginSceneHostCallbacks callbacks);
+    void SetViewportGizmoContext(const float* view16, const float* proj16,
+                                 float rectX, float rectY, float rectW, float rectH,
+                                 bool enabled);
     bool DrawComponents(Entity entity);
     bool DrawAddComponents(Entity entity);
 private:

@@ -161,10 +161,24 @@ void EditorLayer::RenderSceneViewportWindow() {
             mouseState.CtrlHeld = (Kite::Input::IsKeyPressed(Kite::KeyCode::LeftControl) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightControl)) ? 1u : 0u;
             mouseState.AltHeld = (Kite::Input::IsKeyPressed(Kite::KeyCode::LeftAlt) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightAlt)) ? 1u : 0u;
             mouseState.Hovered = m_ViewportHovered ? 1u : 0u;
+            if (!ImGui::GetIO().WantTextInput) {
+                if (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
+                    mouseState.KeyFlags |= Kite::SDK::kViewportKeyFlagDeletePressed;
+                }
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                    mouseState.KeyFlags |= Kite::SDK::kViewportKeyFlagEscapePressed;
+                }
+            }
 
             const auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
             const std::uint64_t selectedUUID = selEnt ? static_cast<std::uint64_t>(selEnt.GetUUID()) : 0ull;
             const std::uint64_t sceneId = m_Scene->GetInstanceId();
+
+            const glm::mat4& gizView = m_CameraController->GetCamera().GetViewMatrix();
+            const glm::mat4& gizProj = m_CameraController->GetCamera().GetProjectionMatrixZO();
+            m_PluginSession->EditorServices().SetViewportGizmoContext(
+                glm::value_ptr(gizView), glm::value_ptr(gizProj),
+                viewportMin.x, viewportMin.y, viewportBounds.x, viewportBounds.y, true);
 
             const bool toolWantsCapture = m_PluginSession->RuntimeServices().QueryViewportToolCapture(sceneId, selectedUUID, mouseState);
             const bool cameraNavActive = (mouseState.AltHeld != 0u) || (mouseState.RightDown != 0u) || (mouseState.MiddleDown != 0u);
@@ -172,6 +186,7 @@ void EditorLayer::RenderSceneViewportWindow() {
             bool toolConsumedInput = false;
             const Kite::u64 revBeforeTool = m_SceneHistory.GetWorkingRevision();
             m_PluginSession->RuntimeServices().DispatchViewportToolFrame(sceneId, selectedUUID, mouseState, allowToolInput, &toolConsumedInput);
+            m_PluginSession->EditorServices().SetViewportGizmoContext(nullptr, nullptr, 0.0f, 0.0f, 0.0f, 0.0f, false);
             if (m_SceneHistory.GetWorkingRevision() != revBeforeTool) {
                 UpdateWindowTitle();
             }

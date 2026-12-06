@@ -579,6 +579,54 @@ SDK::EditorViewportToolStatus PushPluginUndoCommandImpl(void* user,
     return SDK::EditorViewportToolStatus::Ok;
 }
 
+SDK::EditorViewportToolStatus DrawOverlayLinesImpl(void* user,
+                                                   std::uint64_t owner,
+                                                   std::uint64_t sceneId,
+                                                   const SDK::DebugLineDesc* lines,
+                                                   std::uint32_t count) {
+    SDK::EditorViewportToolStatus status = SDK::EditorViewportToolStatus::Ok;
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidateServiceAccess(user, owner, state, status)) return status;
+    if (!SceneData::FindInstance(sceneId)) return SDK::EditorViewportToolStatus::InvalidScene;
+    if (count == 0u) return SDK::EditorViewportToolStatus::Ok;
+    if (!lines) return SDK::EditorViewportToolStatus::InvalidArgument;
+
+    for (std::uint32_t i = 0u; i < count; ++i) {
+        const SDK::DebugLineDesc& l = lines[i];
+        if (!ValidateFiniteVec3(l.From) || !ValidateFiniteVec3(l.To) || !ValidateFiniteVec4(l.Color)) {
+            return SDK::EditorViewportToolStatus::InvalidArgument;
+        }
+    }
+    for (std::uint32_t i = 0u; i < count; ++i) {
+        const SDK::DebugLineDesc& l = lines[i];
+        AppendOverlayLine(*state, sceneId, owner,
+                          glm::vec3(l.From[0], l.From[1], l.From[2]),
+                          glm::vec3(l.To[0], l.To[1], l.To[2]),
+                          l.Color, l.DepthTest != 0u);
+    }
+    return SDK::EditorViewportToolStatus::Ok;
+}
+
+bool ManipulatePointGizmoImpl(void* user,
+                              std::uint64_t owner,
+                              std::uint64_t sceneId,
+                              std::uint32_t op,
+                              float* inOutWorldPos3,
+                              std::uint8_t* outActive,
+                              std::uint8_t* outFinished) {
+    if (outActive) *outActive = 0u;
+    if (outFinished) *outFinished = 0u;
+    SDK::EditorViewportToolStatus status = SDK::EditorViewportToolStatus::Ok;
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidateServiceAccess(user, owner, state, status)) return false;
+    if (!SceneData::FindInstance(sceneId) || !ValidateFiniteVec3(inOutWorldPos3)) return false;
+    if (!state->ViewportToolHost.ManipulatePointGizmo) return false;
+    return Checked([&] {
+        return state->ViewportToolHost.ManipulatePointGizmo(
+            state->ViewportToolHost.User, op, inOutWorldPos3, outActive, outFinished);
+    });
+}
+
 } // namespace
 
 void InitEditorViewportToolService(PluginServiceSession::State& state) {
@@ -599,6 +647,8 @@ void InitEditorViewportToolService(PluginServiceSession::State& state) {
     state.ViewportToolApi.Combo = &ComboImpl;
     state.ViewportToolApi.AssetPicker = &AssetPickerImpl;
     state.ViewportToolApi.PushPluginUndoCommand = &PushPluginUndoCommandImpl;
+    state.ViewportToolApi.DrawOverlayLines = &DrawOverlayLinesImpl;
+    state.ViewportToolApi.ManipulatePointGizmo = &ManipulatePointGizmoImpl;
 }
 
 void ClearOwnerEditorViewportTools(PluginServiceSession::State& state, std::uint64_t owner) {

@@ -4,6 +4,10 @@
 #include <Kite/EditorWidgets.hpp>
 #include <Kite/JobSystem.hpp>
 #include <imgui.h>
+#include <ImGuizmo.h>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -93,6 +97,11 @@ struct PluginEditorServices::State : std::enable_shared_from_this<State> {
     ImVec2 LastPopoverAnchor{0.0f, 0.0f};
     bool HasPopoverAnchor = false;
     bool ActivePopoverPushedStyle = false;
+    float ViewportView[16]{};
+    float ViewportProj[16]{};
+    float ViewportRect[4]{};
+    bool ViewportGizmoReady = false;
+    bool PointGizmoWasUsing = false;
     bool Access() const {
         return Thread == std::this_thread::get_id() && JobSystem::GetActiveTaskDepth() == 0 && Alive && ImGui::GetCurrentContext();
     }
@@ -111,6 +120,23 @@ PluginEditorServices::~PluginEditorServices() { Stop(); }
 void PluginEditorServices::SetSceneHostCallbacks(PluginSceneHostCallbacks callbacks) {
     if (!m_State || m_State->Thread != std::this_thread::get_id()) return;
     m_State->SceneHostCallbacks = std::move(callbacks);
+}
+
+void PluginEditorServices::SetViewportGizmoContext(const float* view16, const float* proj16,
+                                                 float rectX, float rectY, float rectW, float rectH,
+                                                 bool enabled) {
+    if (!m_State || m_State->Thread != std::this_thread::get_id()) return;
+    if (enabled && view16 && proj16 && rectW > 0.0f && rectH > 0.0f) {
+        std::memcpy(m_State->ViewportView, view16, sizeof(m_State->ViewportView));
+        std::memcpy(m_State->ViewportProj, proj16, sizeof(m_State->ViewportProj));
+        m_State->ViewportRect[0] = rectX;
+        m_State->ViewportRect[1] = rectY;
+        m_State->ViewportRect[2] = rectW;
+        m_State->ViewportRect[3] = rectH;
+        m_State->ViewportGizmoReady = true;
+    } else {
+        m_State->ViewportGizmoReady = false;
+    }
 }
 
 bool PluginEditorServices::Bind(std::string& error) {
@@ -268,6 +294,35 @@ bool PluginEditorServices::Bind(std::string& error) {
             }
             if (extensionFilter && extensionFilter[0] != '\0' && ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Drop asset from Content Browser (%s)", extensionFilter);
+            }
+            state->Changed |= changed;
+            return changed;
+        });
+    };
+    toolHost.ManipulatePointGizmo = [](void* user, std::uint32_t op, float* inOutWorldPos3,
+                                       std::uint8_t* outActive, std::uint8_t* outFinished) -> bool {
+        if (outActive) *outActive = 0u;
+        if (outFinished) *outFinished = 0u;
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->Access() || !state->ViewportGizmoReady || !inOutWorldPos3) return false;
+            ImGuizmo::SetDrawlist();
+            ImGuizmo::SetRect(state->ViewportRect[0], state->ViewportRect[1],
+                              state->ViewportRect[2], state->ViewportRect[3]);
+            glm::mat4 mat = glm::translate(
+                glm::mat4(1.0f), glm::vec3(inOutWorldPos3[0], inOutWorldPos3[1], inOutWorldPos3[2]));
+            const ImGuizmo::OPERATION gizOp = (op == 1u) ? ImGuizmo::OPERATION::ROTATE : ImGuizmo::OPERATION::TRANSLATE;
+            const bool changed = ImGuizmo::Manipulate(
+                state->ViewportView, state->ViewportProj, gizOp, ImGuizmo::MODE::WORLD, glm::value_ptr(mat));
+            const bool nowUsing = ImGuizmo::IsUsing();
+            const bool nowOver = ImGuizmo::IsOver();
+            if (outActive) *outActive = (nowUsing || nowOver) ? 1u : 0u;
+            if (outFinished) *outFinished = (state->PointGizmoWasUsing && !nowUsing) ? 1u : 0u;
+            state->PointGizmoWasUsing = nowUsing;
+            if (changed) {
+                inOutWorldPos3[0] = mat[3][0];
+                inOutWorldPos3[1] = mat[3][1];
+                inOutWorldPos3[2] = mat[3][2];
             }
             state->Changed |= changed;
             return changed;

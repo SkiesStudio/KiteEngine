@@ -170,7 +170,8 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
                     nullptr,
                     glm::vec3(l.From[0], l.From[1], l.From[2]),
                     glm::vec3(l.To[0], l.To[1], l.To[2]),
-                    glm::vec4(l.Color[0], l.Color[1], l.Color[2], l.Color[3])
+                    glm::vec4(l.Color[0], l.Color[1], l.Color[2], l.Color[3]),
+                    l.DepthTest
                 });
             }
         }

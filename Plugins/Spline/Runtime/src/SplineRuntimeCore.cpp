@@ -369,14 +369,23 @@ void SplineUpdate(void*, void* value, Kite::SDK::EntityRef entity, Kite::SDK::Ph
     } else {
         (void)PollSplineTransformChange(data);
     }
-    Kite::SDK::Transform transform{};
-    if (!Services->GetTransform(Services->User, Owner, entity, &transform)) return;
-    for (std::size_t i = 1u; i < data.ControlPoints.size(); ++i) {
-        float from[3], to[3];
-        TransformPoint(transform, data.ControlPoints[i - 1u].Position.data(), from);
-        TransformPoint(transform, data.ControlPoints[i].Position.data(), to);
+    if (const auto* worldTable = GetOrBuildWorldSplineTable(entity.Scene, entity.Entity)) {
+        const auto& entries = worldTable->Entries();
         const float color[]{0.2f, 0.7f, 1.0f, 1.0f};
-        Services->DebugLine(Services->User, Owner, entity.Scene, from, to, color);
+        for (std::size_t i = 1u; i < entries.size(); ++i) {
+            Services->DebugLine(Services->User, Owner, entity.Scene,
+                                entries[i - 1u].Position, entries[i].Position, color);
+        }
+    } else {
+        Kite::SDK::Transform transform{};
+        if (!Services->GetTransform(Services->User, Owner, entity, &transform)) return;
+        for (std::size_t i = 1u; i < data.ControlPoints.size(); ++i) {
+            float from[3], to[3];
+            TransformPoint(transform, data.ControlPoints[i - 1u].Position.data(), from);
+            TransformPoint(transform, data.ControlPoints[i].Position.data(), to);
+            const float color[]{0.2f, 0.7f, 1.0f, 1.0f};
+            Services->DebugLine(Services->User, Owner, entity.Scene, from, to, color);
+        }
     }
 }
 
@@ -420,17 +429,27 @@ void SplineUpdateBatch(void*,
             flushScene();
             currentScene = sceneId;
         }
-        const Kite::SDK::Transform& t = g_ScratchTransforms[idx];
-        for (std::size_t p = 1u; p < value->ControlPoints.size(); ++p) {
-            Kite::SDK::DebugLineDesc desc{};
-            TransformPoint(t, value->ControlPoints[p - 1u].Position.data(), desc.From);
-            TransformPoint(t, value->ControlPoints[p].Position.data(), desc.To);
-            desc.Color[0] = 0.2f; desc.Color[1] = 0.7f; desc.Color[2] = 1.0f; desc.Color[3] = 1.0f;
-            desc.DepthTest = 1u;
-            g_ScratchLines.push_back(desc);
-        }
         if (const auto* worldTable = GetOrBuildWorldSplineTable(sceneId, entities[idx].Entity)) {
+            const auto& entries = worldTable->Entries();
+            for (std::size_t k = 1u; k < entries.size(); ++k) {
+                Kite::SDK::DebugLineDesc desc{};
+                std::memcpy(desc.From, entries[k - 1u].Position, sizeof(desc.From));
+                std::memcpy(desc.To, entries[k].Position, sizeof(desc.To));
+                desc.Color[0] = 0.2f; desc.Color[1] = 0.7f; desc.Color[2] = 1.0f; desc.Color[3] = 1.0f;
+                desc.DepthTest = 1u;
+                g_ScratchLines.push_back(desc);
+            }
             AppendSplineFrameTriads(*worldTable, g_ScratchFrameLines);
+        } else {
+            const Kite::SDK::Transform& t = g_ScratchTransforms[idx];
+            for (std::size_t p = 1u; p < value->ControlPoints.size(); ++p) {
+                Kite::SDK::DebugLineDesc desc{};
+                TransformPoint(t, value->ControlPoints[p - 1u].Position.data(), desc.From);
+                TransformPoint(t, value->ControlPoints[p].Position.data(), desc.To);
+                desc.Color[0] = 0.2f; desc.Color[1] = 0.7f; desc.Color[2] = 1.0f; desc.Color[3] = 1.0f;
+                desc.DepthTest = 1u;
+                g_ScratchLines.push_back(desc);
+            }
         }
     }
     flushScene();

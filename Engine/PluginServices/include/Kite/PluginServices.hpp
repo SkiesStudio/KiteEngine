@@ -27,6 +27,8 @@ struct EditorViewportToolHostCallbacks {
     bool (*Checkbox)(void* user, const char* label, std::uint8_t* value) = nullptr;
     bool (*Combo)(void* user, const char* label, std::int32_t* currentItem, const char* const* items, std::uint32_t itemCount) = nullptr;
     bool (*AssetPicker)(void* user, const char* label, char* pathBuffer, std::uint32_t bufferBytes, const char* extensionFilter) = nullptr;
+    bool (*ManipulatePointGizmo)(void* user, std::uint32_t op, float* inOutWorldPos3,
+                                 std::uint8_t* outActive, std::uint8_t* outFinished) = nullptr;
 };
 
 struct EditorPanelHostCallbacks {
