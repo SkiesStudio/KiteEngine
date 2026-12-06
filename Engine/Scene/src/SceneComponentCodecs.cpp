@@ -1072,7 +1072,22 @@ namespace Kite {
                             out = static_cast<uint64_t>((s == "Disk" || s == "1") ? AreaLightShape::Disk : AreaLightShape::Rectangle);
                             return true;
                         }),
-                MakeProperty<RectLightComponent, &RectLightComponent::ShadowPolicy>("ShadowPolicy", PropertyType::Int32),
+                MakeProperty<RectLightComponent, &RectLightComponent::ShadowPolicy>("ShadowPolicy", PropertyType::Enum)
+                    .WithEnumNames({ "UnshadowedAnalyticLTC", "VSMSoftArea", "AreaLightRTShadow" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string {
+                            return AreaLightShadowPolicyName(static_cast<AreaLightShadowPolicy>(v));
+                        },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            if (s == "VSMSoftArea" || s == "1") {
+                                out = static_cast<uint64_t>(AreaLightShadowPolicy::VSMSoftArea);
+                            } else if (s == "AreaLightRTShadow" || s == "2") {
+                                out = static_cast<uint64_t>(AreaLightShadowPolicy::AreaLightRTShadow);
+                            } else {
+                                out = static_cast<uint64_t>(AreaLightShadowPolicy::UnshadowedAnalyticLTC);
+                            }
+                            return true;
+                        }),
                 MakeProperty<RectLightComponent, &RectLightComponent::Color>("Color", PropertyType::Color3),
                 MakeProperty<RectLightComponent, &RectLightComponent::Intensity>("Intensity", PropertyType::Float)
                     .WithRange(0.0f, 1000.0f, 0.1f),
@@ -1084,9 +1099,13 @@ namespace Kite {
                     .WithRange(0.0f, 500.0f, 0.25f),
                 MakeProperty<RectLightComponent, &RectLightComponent::TwoSided>("TwoSided", PropertyType::Bool)
             };
+            AppendLocalShadowProperties<RectLightComponent, &RectLightComponent::Shadows>(desc.Properties);
             desc.PostDeserializeClampFn = [](void* component) {
                 auto& c = *static_cast<RectLightComponent*>(component);
-                c.ShadowPolicy = AreaLightShadowPolicy::UnshadowedAnalyticLTC;
+                const auto policyVal = static_cast<uint8_t>(c.ShadowPolicy);
+                c.ShadowPolicy = (policyVal <= static_cast<uint8_t>(AreaLightShadowPolicy::AreaLightRTShadow))
+                    ? static_cast<AreaLightShadowPolicy>(policyVal)
+                    : AreaLightShadowPolicy::UnshadowedAnalyticLTC;
                 c.Intensity = std::isfinite(c.Intensity) ? std::max(0.0f, c.Intensity) : 10.0f;
                 c.Width = std::isfinite(c.Width) ? std::max(0.01f, c.Width) : 2.0f;
                 c.Height = std::isfinite(c.Height) ? std::max(0.01f, c.Height) : 1.0f;

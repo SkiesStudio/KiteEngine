@@ -479,6 +479,7 @@ namespace Kite {
             0.0f,
             static_cast<float>(static_cast<uint32_t>(clampedFilter)));
         m_ReceiverConstants.Reserved[0].x = transitionFraction;
+        VSMResetRectLightViewIndices(m_ReceiverConstants);
 
         VSMLocalBudgetPolicy localPolicy{};
         localPolicy.MaxPhysicalPages = m_PoolConfig.MaxPhysicalPages;

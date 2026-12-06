@@ -282,8 +282,17 @@ namespace Kite {
             rlc.Shape = (shapeStr == "Disk" || shapeStr == "1") ? AreaLightShape::Disk : AreaLightShape::Rectangle;
         } else if (trimmed.rfind("ShadowPolicy:", 0) == 0) {
             try {
-                int policy = std::stoi(TrimLightingPersistenceText(trimmed.substr(13)));
-                rlc.ShadowPolicy = (policy == 0) ? AreaLightShadowPolicy::UnshadowedAnalyticLTC : AreaLightShadowPolicy::UnshadowedAnalyticLTC;
+                const std::string policyStr = TrimLightingPersistenceText(trimmed.substr(13));
+                if (policyStr == "VSMSoftArea" || policyStr == "1") {
+                    rlc.ShadowPolicy = AreaLightShadowPolicy::VSMSoftArea;
+                } else if (policyStr == "AreaLightRTShadow" || policyStr == "2") {
+                    rlc.ShadowPolicy = AreaLightShadowPolicy::AreaLightRTShadow;
+                } else {
+                    const int policy = std::stoi(policyStr);
+                    rlc.ShadowPolicy = (policy >= 0 && policy <= static_cast<int>(AreaLightShadowPolicy::AreaLightRTShadow))
+                        ? static_cast<AreaLightShadowPolicy>(policy)
+                        : AreaLightShadowPolicy::UnshadowedAnalyticLTC;
+                }
             } catch (...) {}
         } else if (trimmed.rfind("Color:", 0) == 0) {
             float r = 1, g = 1, b = 1;

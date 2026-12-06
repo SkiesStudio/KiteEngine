@@ -132,6 +132,7 @@ namespace Kite {
         bool Enabled = true;
         AreaLightShape Shape = AreaLightShape::Rectangle;
         AreaLightShadowPolicy ShadowPolicy = AreaLightShadowPolicy::UnshadowedAnalyticLTC;
+        LocalShadowSettings Shadows{ false, 0.001f, 0.004f, 0.015f, 1.5f, 0.05f };
         glm::vec3 Color{ 1.0f, 1.0f, 1.0f };
         float Intensity = 10.0f;
         float Width = 2.0f;

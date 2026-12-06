@@ -2,6 +2,7 @@
 
 #include <Kite/FroxelShaderConstants.hpp>
 #include <Kite/RenderWorld.hpp>
+#include <Kite/VirtualShadowMapData.hpp>
 #include <glm/glm.hpp>
 
 #include <algorithm>
@@ -445,8 +446,12 @@ namespace Kite {
             r.ColorAndParam0 = glm::vec4(glm::max(rl.Color, glm::vec3(0.0f)), w);
             r.AuxAndParam1 = glm::vec4(orthoUp, signedHeight);
             r.ViewPosAndBoundRadius = glm::vec4(glm::vec3(viewMatrix * glm::vec4(rl.Position, 1.0f)), boundRadius);
+            const uint32_t shadowSlot =
+                (i < kVSMMaxShadowedRectLights && rl.ShadowPolicy != AreaLightShadowPolicy::UnshadowedAnalyticLTC)
+                    ? static_cast<uint32_t>(i)
+                    : kClusterInvalidShadowSlot;
             const uint64_t key = (rl.EntityID != 0u) ? rl.EntityID : (0x8000000000000000ull | quantKey(rl.Position));
-            r.Meta = glm::uvec4(kClusterLightTypeRect, kClusterInvalidShadowSlot,
+            r.Meta = glm::uvec4(kClusterLightTypeRect, shadowSlot,
                                 static_cast<uint32_t>(key & 0xFFFFFFFFull),
                                 static_cast<uint32_t>(key >> 32u));
             const uint32_t idx = static_cast<uint32_t>(unorderedRecords.size());

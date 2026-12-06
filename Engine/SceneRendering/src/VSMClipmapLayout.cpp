@@ -261,6 +261,7 @@ namespace Kite {
         (void)viewportWidth;
         for (auto& v : ioReceiverConstants.SpotLightViewIndex) v = glm::uvec4(kVSMInvalidPageIndex);
         for (auto& v : ioReceiverConstants.PointLightBaseViewIndex) v = glm::uvec4(kVSMInvalidPageIndex);
+        VSMResetRectLightViewIndices(ioReceiverConstants);
 
         const uint32_t maxLocalViews = std::min(budgetPolicy.MaxActiveLocalViews, kVSMMaxLocalViews);
         if (maxLocalViews == 0u) {
@@ -326,29 +327,43 @@ namespace Kite {
             return VSMPagePriorityTier::LocalFar;
         };
 
+        enum class LocalKind : uint8_t {
+            Spot  = 0u,
+            Point = 1u,
+            Rect  = 2u
+        };
+
         struct LocalCandidate {
-            bool IsPoint = false;
+            LocalKind Kind = LocalKind::Spot;
             size_t Index = 0u;
             float ScreenPx = 0.0f;
             VSMPagePriorityTier Priority = VSMPagePriorityTier::LocalFar;
         };
         std::vector<LocalCandidate> candidates;
-        candidates.reserve(world.SpotLights.size() + world.PointLights.size());
+        candidates.reserve(world.SpotLights.size() + world.PointLights.size() + world.RectLights.size());
         uint32_t totalCandidateViews = 0u;
 
         for (size_t i = 0; i < world.SpotLights.size(); ++i) {
             const auto& spot = world.SpotLights[i];
             if (!spot.Shadows.CastShadows || spot.Range <= 0.1f) continue;
             const float screenPx = ProjectSphereDiameterPixels(spot.Position, spot.Range * 0.5f, camera, viewportHeight);
-            candidates.push_back({ false, i, screenPx, tierForPixels(screenPx) });
+            candidates.push_back({ LocalKind::Spot, i, screenPx, tierForPixels(screenPx) });
             totalCandidateViews += 1u;
         }
         for (size_t i = 0; i < world.PointLights.size(); ++i) {
             const auto& pt = world.PointLights[i];
             if (!pt.Shadows.CastShadows || pt.Radius <= 0.1f) continue;
             const float screenPx = ProjectSphereDiameterPixels(pt.Position, pt.Radius, camera, viewportHeight);
-            candidates.push_back({ true, i, screenPx, tierForPixels(screenPx) });
+            candidates.push_back({ LocalKind::Point, i, screenPx, tierForPixels(screenPx) });
             totalCandidateViews += 6u;
+        }
+        for (size_t i = 0; i < world.RectLights.size(); ++i) {
+            const auto& rl = world.RectLights[i];
+            if (rl.ShadowPolicy == AreaLightShadowPolicy::UnshadowedAnalyticLTC || rl.Range <= 0.1f) continue;
+            const float boundR = std::max(rl.Range, std::max(rl.Width, rl.Height)) * 0.5f;
+            const float screenPx = ProjectSphereDiameterPixels(rl.Position, boundR, camera, viewportHeight);
+            candidates.push_back({ LocalKind::Rect, i, screenPx, tierForPixels(screenPx) });
+            totalCandidateViews += 1u;
         }
 
         if (candidates.empty()) {
@@ -408,7 +423,7 @@ namespace Kite {
         };
 
         for (const auto& cand : candidates) {
-            if (!cand.IsPoint) {
+            if (cand.Kind == LocalKind::Spot) {
                 if (localViewsAdded >= maxLocalViews) continue;
                 const auto& spot = world.SpotLights[cand.Index];
                 const uint32_t dim = applyDimBudget(SelectLocalLightPageTableDim(cand.ScreenPx, maxSpotDim), cand.Priority);
@@ -428,7 +443,7 @@ namespace Kite {
                 if (viewIdx != kVSMInvalidPageIndex && cand.Index < 16u) {
                     ioReceiverConstants.SpotLightViewIndex[cand.Index / 4u][cand.Index % 4u] = viewIdx;
                 }
-            } else {
+            } else if (cand.Kind == LocalKind::Point) {
                 if ((localViewsAdded + 6u) > maxLocalViews) continue;
                 const auto& pt = world.PointLights[cand.Index];
                 const uint32_t dim = applyDimBudget(SelectLocalLightPageTableDim(cand.ScreenPx, maxPointDim), cand.Priority);
@@ -453,6 +468,33 @@ namespace Kite {
                 }
                 if (baseViewIdx != kVSMInvalidPageIndex && cand.Index < 16u) {
                     ioReceiverConstants.PointLightBaseViewIndex[cand.Index / 4u][cand.Index % 4u] = baseViewIdx;
+                }
+            } else {
+                if (localViewsAdded >= maxLocalViews) continue;
+                const auto& rl = world.RectLights[cand.Index];
+                const uint32_t dim = applyDimBudget(SelectLocalLightPageTableDim(cand.ScreenPx, maxSpotDim), cand.Priority);
+                const float maxDim = std::max(std::max(rl.Width, rl.Height), 0.05f);
+                constexpr float kRectShadowFovDeg = 124.0f;
+                const float halfTan = std::tan(glm::radians(kRectShadowFovDeg * 0.5f));
+                const float apexBackoff = std::max((0.5f * maxDim) / halfTan, 0.25f);
+                const glm::vec3 fwd = SafeNormalize(rl.Direction, glm::vec3(0.0f, 0.0f, -1.0f));
+                const glm::vec3 shadowEye = rl.Position - fwd * apexBackoff;
+                const float nearClip = std::max(0.04f, apexBackoff * 0.85f + std::min(rl.Shadows.NearPlane, 0.25f) * 0.15f);
+                const float farClip = apexBackoff + rl.Range;
+                const uint32_t viewIdx = pushLocalView(
+                    shadowEye,
+                    fwd,
+                    rl.Up,
+                    kRectShadowFovDeg,
+                    nearClip,
+                    farClip,
+                    std::max(rl.Shadows.NormalBias, 0.001f),
+                    dim,
+                    VSMViewType::RectLight,
+                    cand.Priority,
+                    static_cast<int32_t>(cand.Index));
+                if (viewIdx != kVSMInvalidPageIndex && cand.Index < kVSMMaxShadowedRectLights) {
+                    VSMSetRectLightViewIndex(ioReceiverConstants, static_cast<uint32_t>(cand.Index), viewIdx);
                 }
             }
         }

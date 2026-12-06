@@ -512,6 +512,7 @@ void KiteAccumulateSpotLight(
 void KiteAccumulateRectLight(
     KiteLocalLightEvalContext ctx,
     RectLightData rLight,
+    uint shadowSlot,
     inout float3 diffLo,
     inout float3 specLo) {
     LTCAreaLightResult ltc = EvaluateLTCAreaLightTerms(
@@ -528,6 +529,19 @@ void KiteAccumulateRectLight(
         ctx.F0,
         LOCAL_INTENSITY_SCALE);
     if (ltc.RangeAttenuation <= 0.0) return;
+
+    float areaShadowVis = 1.0;
+#ifdef KITE_VSM_ENABLED
+    if (shadowSlot < 8u && KiteVSMIsActive()) {
+        float3 toLight = rLight.PositionAndWidth.xyz - ctx.WorldPos;
+        float lenToLight = length(toLight);
+        float3 Larea = (lenToLight > 1e-4) ? (toLight / lenToLight) : -normalize(rLight.DirectionAndHeight.xyz);
+        float2 emitterSize = float2(max(rLight.PositionAndWidth.w, 0.01), max(abs(rLight.DirectionAndHeight.w), 0.01));
+        areaShadowVis = KiteVSMRectShadowVisibilityWithDerivs(
+            shadowSlot, ctx.WorldPos, ctx.N, Larea, emitterSize, ctx.ScreenPx, ctx.VSMdPdx, ctx.VSMdPdy);
+    }
+#endif
+    float3 shadowedRadiance = ltc.Radiance * areaShadowVis;
 
     float3 areaDiff = ltc.DiffuseLighting;
     float3 areaSpecular = ltc.SpecularLighting;
@@ -561,10 +575,10 @@ void KiteAccumulateRectLight(
         ctx.SheenColor,
         ctx.SheenRoughness,
         ctx.SpecularToggle);
-    diffLo += areaDiff * ltc.Radiance;
-    specLo += areaSpec * ltc.Radiance;
+    diffLo += areaDiff * shadowedRadiance;
+    specLo += areaSpec * shadowedRadiance;
     if (ctx.HasSSS) {
-        diffLo += ltc.DiffuseFormFactor * ctx.SSSTint * ctx.SSSGain * (1.0 - ctx.Metallic) * ltc.Radiance;
+        diffLo += ltc.DiffuseFormFactor * ctx.SSSTint * ctx.SSSGain * (1.0 - ctx.Metallic) * shadowedRadiance;
     }
 }
 
@@ -601,7 +615,7 @@ void KiteAccumulateClusteredRecord(
         rLight.DirectionAndHeight = float4(rec.DirectionAndIntensity.xyz, rec.AuxAndParam1.w);
         rLight.UpAndRange = float4(rec.AuxAndParam1.xyz, rec.PositionAndRange.w);
         rLight.ColorAndIntensity = float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w);
-        KiteAccumulateRectLight(ctx, rLight, diffLo, specLo);
+        KiteAccumulateRectLight(ctx, rLight, shadowSlot, diffLo, specLo);
     }
 }
 #endif
@@ -788,62 +802,10 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
                 specLo);
         }
 
-        // 8b. Rect / Disk Area Lights (Validated LTC Diffuse & Specular)
+        // 8b. Rect / Disk Area Lights (Validated LTC Diffuse & Specular + VSM Soft Shadows)
         uint numRectLights = min((uint)u_LightReserved[1].x, 2u);
         [loop] for (uint r = 0; r < numRectLights; ++r) {
-            RectLightData rLight = u_RectLights[r];
-            LTCAreaLightResult ltc = EvaluateLTCAreaLightTerms(
-                rLight.PositionAndWidth,
-                rLight.DirectionAndHeight,
-                rLight.UpAndRange,
-                rLight.ColorAndIntensity,
-                input.WorldPos,
-                N,
-                V,
-                albedo.rgb,
-                metallic,
-                roughness,
-                F0,
-                LOCAL_INTENSITY_SCALE);
-            if (ltc.RangeAttenuation <= 0.0) continue;
-
-            float3 areaDiff = ltc.DiffuseLighting;
-            float3 areaSpecular = ltc.SpecularLighting;
-            if (abs(anisotropy) > 0.00001) {
-                float3 anisotropicSpecular = EvaluateAnisotropicAreaSpecular(rLight, input.WorldPos, N, V,
-                    tangent, bitangent, roughness, anisotropy, F0, ltc.DiffuseFormFactor);
-                float anisotropyBlend = smoothstep(0.0, 0.1, abs(anisotropy));
-                areaSpecular = lerp(areaSpecular, anisotropicSpecular, anisotropyBlend * anisotropyBlend);
-            }
-            float3 areaSpec = areaSpecular * specularToggle * ggxEnergyCompensation;
-            float coat = coatStrength * specularToggle;
-            if (coat > 0.0) {
-                LTCAreaLightResult coatLTC = EvaluateLTCAreaLightTerms(
-                    rLight.PositionAndWidth, rLight.DirectionAndHeight, rLight.UpAndRange, rLight.ColorAndIntensity,
-                    input.WorldPos, N, V, 1.0, 1.0, coatRoughness, 0.04, LOCAL_INTENSITY_SCALE);
-                float3 attenuation = 1.0 - coat * coatLTC.SpecularAlbedo;
-                float3 atten2 = attenuation * attenuation;
-                areaDiff *= atten2;
-                areaSpec = areaSpec * atten2 + coat * coatLTC.SpecularLighting;
-            }
-            ApplyCharlieSheenAreaSplit(
-                areaDiff,
-                areaSpec,
-                rLight.PositionAndWidth,
-                rLight.DirectionAndHeight,
-                rLight.UpAndRange,
-                input.WorldPos,
-                N,
-                V,
-                ltc.DiffuseFormFactor,
-                surface.SheenColor,
-                surface.SheenRoughness,
-                specularToggle);
-            diffLo += areaDiff * ltc.Radiance;
-            specLo += areaSpec * ltc.Radiance;
-            if (hasSSS) {
-                diffLo += ltc.DiffuseFormFactor * sssTint * sssGain * (1.0 - metallic) * ltc.Radiance;
-            }
+            KiteAccumulateRectLight(localCtx, u_RectLights[r], r, diffLo, specLo);
         }
     }
 

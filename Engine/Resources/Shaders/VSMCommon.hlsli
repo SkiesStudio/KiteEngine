@@ -518,6 +518,152 @@ float KiteVSMPointShadowVisibility(uint pointLightIndex, float3 lightPos, float3
     return KiteVSMPointShadowVisibilityWithDerivs(pointLightIndex, lightPos, worldPos, N, L, screenPx, dPdx, dPdy);
 }
 
+uint KiteVSMGetRectLightViewIndex(uint rectLightIndex) {
+    if (rectLightIndex >= 8u) {
+        return 0xFFFFFFFFu;
+    }
+    uint slot = rectLightIndex >> 1u;
+    uint shift = (rectLightIndex & 1u) * 16u;
+    uint word = asuint(u_VSMReserved[1][slot]);
+    uint viewIdx = (word >> shift) & 0xFFFFu;
+    return (viewIdx != 0xFFFFu && viewIdx < u_VSMConfig.w) ? viewIdx : 0xFFFFFFFFu;
+}
+
+float KiteVSMLinearizePerspectiveDepth(float depthZO, float nearClip, float farClip) {
+    return (nearClip * farClip) / max(farClip - saturate(depthZO) * (farClip - nearClip), 1e-5);
+}
+
+bool KiteVSMSampleAreaView(uint viewIndex,
+                           float3 worldPos,
+                           float3 N,
+                           float3 L,
+                           float2 emitterSize,
+                           float2 screenPx,
+                           float3 dPdx,
+                           float3 dPdy,
+                           out float outVisibility) {
+    outVisibility = 1.0;
+    if (viewIndex >= u_VSMConfig.w) {
+        return false;
+    }
+    VSMViewDesc view = g_VSMViews[viewIndex];
+    uint dim = view.TableLayoutAndFlags.y;
+    if (dim == 0u || (view.TableLayoutAndFlags.w & 1u) == 0u) {
+        return false;
+    }
+
+    float NdotL = saturate(dot(N, L));
+    float texelWorld = max(view.ProjectionParams.x, 1e-4);
+    float normalScale = max(view.ProjectionParams.w, 1.0);
+    float normalOffsetDist = texelWorld * max(u_VSMBiasParams.z * 20.0, 0.35) * normalScale * (1.0 - NdotL);
+    float3 biasedPos = worldPos + N * normalOffsetDist;
+
+    float2 centerUV;
+    float receiverDepth;
+    if (!KiteVSMProjectToView(view, biasedPos, centerUV, receiverDepth)) {
+        return false;
+    }
+
+    float baseBias = clamp(u_VSMBiasParams.x, 0.00005, 0.0035) + texelWorld * 0.00025 * (1.0 - NdotL);
+    float2 rpdbSlope = KiteVSMComputeReceiverPlaneSlope(view, biasedPos, centerUV, receiverDepth, dPdx, dPdy);
+
+    float virtualDimF = float(max(dim * u_VSMPoolParams.y, 1u));
+    float invVirtualDim = 1.0 / virtualDimF;
+    float ign = KiteVSMInterleavedGradientNoise(screenPx) * 6.2831853;
+
+    float emitterScale = clamp(0.5 * (max(emitterSize.x, 0.01) + max(emitterSize.y, 0.01)), 0.05, 10.0);
+    float nearClip = max(view.ProjectionParams.y, 0.02);
+    float farClip = max(view.ProjectionParams.z, nearClip + 0.1);
+    float twoTanHalfFov = max((texelWorld * virtualDimF) / max(farClip, 0.1), 0.1);
+    float receiverLinearZ = KiteVSMLinearizePerspectiveDepth(receiverDepth, nearClip, farClip);
+    float emitterUVRadius = clamp(emitterScale / max(receiverLinearZ * twoTanHalfFov, 0.1),
+                                  1.5 * invVirtualDim, 18.0 * invVirtualDim);
+
+    uint filterMode = uint(u_VSMSoftShadowParams.w + 0.5);
+    if (filterMode == 0u) {
+        float storedDepth = 1.0;
+        if (!KiteVSMLookupDepth(view, centerUV, storedDepth)) {
+            return false;
+        }
+        outVisibility = ((receiverDepth - baseBias) <= storedDepth) ? 1.0 : 0.0;
+        return true;
+    }
+
+    // Blocker search scaled by area emitter footprint
+    float searchRadiusUV = clamp(emitterUVRadius * 1.15, 2.0 * invVirtualDim, 18.0 * invVirtualDim);
+    float blockerLinearSum = 0.0;
+    uint blockerCount = 0u;
+    uint mappedSearch = 0u;
+    [loop]
+    for (uint b = 0u; b < 8u; ++b) {
+        float2 offUV = KiteVSMVogelDiskSample(b, 8u, ign) * searchRadiusUV;
+        float rpdb = clamp(dot(rpdbSlope, offUV), -0.004, 0.004);
+        float storedDepth;
+        if (KiteVSMLookupDepth(view, centerUV + offUV, storedDepth)) {
+            ++mappedSearch;
+            if (storedDepth < (receiverDepth - baseBias + rpdb)) {
+                blockerLinearSum += KiteVSMLinearizePerspectiveDepth(storedDepth, nearClip, farClip);
+                ++blockerCount;
+            }
+        }
+    }
+    if (mappedSearch == 0u) {
+        return false;
+    }
+    if (blockerCount == 0u) {
+        outVisibility = 1.0;
+        return true;
+    }
+
+    float avgBlockerLinearZ = blockerLinearSum / float(blockerCount);
+    float penumbraWorld = emitterScale * max(receiverLinearZ - avgBlockerLinearZ, 0.0) / max(avgBlockerLinearZ, 0.05);
+    float pcfRadiusUV = clamp(penumbraWorld / max(receiverLinearZ * twoTanHalfFov, 0.1),
+                              1.0 * invVirtualDim, 20.0 * invVirtualDim);
+
+    float visSum = 0.0;
+    uint mappedTaps = 0u;
+    [loop]
+    for (uint s = 0u; s < 16u; ++s) {
+        float2 offUV = KiteVSMVogelDiskSample(s, 16u, ign + 0.7854) * pcfRadiusUV;
+        float rpdb = clamp(dot(rpdbSlope, offUV), -0.004, 0.004);
+        float storedDepth;
+        if (KiteVSMLookupDepth(view, centerUV + offUV, storedDepth)) {
+            ++mappedTaps;
+            visSum += ((receiverDepth - baseBias + rpdb) <= storedDepth) ? 1.0 : 0.0;
+        }
+    }
+    if (mappedTaps == 0u) {
+        return false;
+    }
+    outVisibility = visSum / float(mappedTaps);
+    return true;
+}
+
+float KiteVSMRectShadowVisibilityWithDerivs(uint rectLightIndex,
+                                            float3 worldPos,
+                                            float3 N,
+                                            float3 L,
+                                            float2 emitterSize,
+                                            float2 screenPx,
+                                            float3 dPdx,
+                                            float3 dPdy) {
+    if (!KiteVSMIsActive()) {
+        return 1.0;
+    }
+    uint viewIdx = KiteVSMGetRectLightViewIndex(rectLightIndex);
+    if (viewIdx == 0xFFFFFFFFu) {
+        return 1.0;
+    }
+    float vis = 1.0;
+    return KiteVSMSampleAreaView(viewIdx, worldPos, N, L, emitterSize, screenPx, dPdx, dPdy, vis) ? vis : 1.0;
+}
+
+float KiteVSMRectShadowVisibility(uint rectLightIndex, float3 worldPos, float3 N, float3 L, float2 emitterSize, float2 screenPx) {
+    float3 dPdx, dPdy;
+    KiteVSMComputeWorldDerivatives(screenPx, worldPos, dPdx, dPdy);
+    return KiteVSMRectShadowVisibilityWithDerivs(rectLightIndex, worldPos, N, L, emitterSize, screenPx, dPdx, dPdy);
+}
+
 float KiteVSMVolumetricSunShadow(float3 worldPos) {
     if (!KiteVSMIsActive()) {
         return 1.0;

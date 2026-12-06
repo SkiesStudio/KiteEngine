@@ -635,6 +635,7 @@ namespace Kite {
             rrl.TwoSided = rl.TwoSided;
             rrl.Shape = rl.Shape;
             rrl.ShadowPolicy = rl.ShadowPolicy;
+            rrl.Shadows = rl.Shadows;
             world.RectLights.push_back(rrl);
         }
 

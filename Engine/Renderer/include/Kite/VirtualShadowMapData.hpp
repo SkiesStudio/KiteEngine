@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <glm/glm.hpp>
 
 namespace Kite {
@@ -35,6 +36,8 @@ namespace Kite {
 
     inline constexpr uint32_t kVSMStandardZClearUInt       = 0x3F800000u; // asuint(1.0f)
     inline constexpr uint32_t kVSMInvalidPageIndex         = 0xFFFFFFFFu;
+    inline constexpr uint32_t kVSMMaxShadowedRectLights    = 8u;
+    inline constexpr uint32_t kVSMInvalidRectViewIndex16   = 0xFFFFu;
     inline constexpr uint32_t kVSMPageTableMaxEntries      =
         kVSMMaxDirectionalClipmaps * kVSMDirectionalPageTableDim * kVSMDirectionalPageTableDim +
         kVSMMaxLocalViews * kVSMLocalMaxPageTableDim * kVSMLocalMaxPageTableDim; // 147,456 entries
@@ -66,7 +69,8 @@ namespace Kite {
     enum class VSMViewType : uint32_t {
         DirectionalClipmap = 0u,
         SpotLight          = 1u,
-        PointLightFace     = 2u
+        PointLightFace     = 2u,
+        RectLight          = 3u
     };
 
     enum class VSMPagePriorityTier : uint32_t {
@@ -200,9 +204,45 @@ namespace Kite {
         };
         glm::vec4 ViewportParams{ 0.0f };       // x: width, y: height, z: 1/width, w: 1/height
         glm::vec4 SoftShadowParams{ 0.0f };     // x: angularRadius, y: smrtRays, z: coarseFallbackFlag, w: filterMode
-        glm::vec4 Reserved[2]{};                // Reserved[0].x: clipmapTransitionFraction [0..0.25]
+        glm::vec4 Reserved[2]{};                // Reserved[0].x: clipmapTransitionFraction [0..0.25]; Reserved[1]: 8x16-bit RectLight VSM view indices
     };
     static_assert(sizeof(VSMReceiverConstants) == 256u, "VSMReceiverConstants must be 256 bytes");
+
+    inline void VSMResetRectLightViewIndices(VSMReceiverConstants& constants) noexcept {
+        const uint32_t packed = 0xFFFFFFFFu;
+        float fill = 0.0f;
+        static_assert(sizeof(fill) == sizeof(packed));
+        std::memcpy(&fill, &packed, sizeof(fill));
+        constants.Reserved[1] = glm::vec4(fill);
+    }
+
+    inline void VSMSetRectLightViewIndex(VSMReceiverConstants& constants,
+                                         uint32_t rectIndex,
+                                         uint32_t viewIndex) noexcept {
+        if (rectIndex >= kVSMMaxShadowedRectLights) {
+            return;
+        }
+        const uint32_t slot = rectIndex >> 1u;
+        const uint32_t shift = (rectIndex & 1u) * 16u;
+        uint32_t word = 0xFFFFFFFFu;
+        std::memcpy(&word, &constants.Reserved[1][slot], sizeof(word));
+        const uint32_t val16 = (viewIndex < kVSMMaxTotalViews) ? (viewIndex & 0xFFFFu) : kVSMInvalidRectViewIndex16;
+        word = (word & ~(0xFFFFu << shift)) | (val16 << shift);
+        std::memcpy(&constants.Reserved[1][slot], &word, sizeof(word));
+    }
+
+    inline uint32_t VSMGetRectLightViewIndex(const VSMReceiverConstants& constants,
+                                             uint32_t rectIndex) noexcept {
+        if (rectIndex >= kVSMMaxShadowedRectLights) {
+            return kVSMInvalidPageIndex;
+        }
+        const uint32_t slot = rectIndex >> 1u;
+        const uint32_t shift = (rectIndex & 1u) * 16u;
+        uint32_t word = 0xFFFFFFFFu;
+        std::memcpy(&word, &constants.Reserved[1][slot], sizeof(word));
+        const uint32_t val16 = (word >> shift) & 0xFFFFu;
+        return (val16 != kVSMInvalidRectViewIndex16 && val16 < kVSMMaxTotalViews) ? val16 : kVSMInvalidPageIndex;
+    }
 
     struct alignas(16) VSMMarkPagesConstants {
         glm::mat4 InvViewProjectionZO{ 1.0f };

@@ -109,7 +109,7 @@ namespace Kite {
             const float safeIntensity = ArtistIntensity(std::isfinite(light.Intensity) ? std::abs(light.Intensity) : 0.0f);
             packed.SignedIntensity = light.TwoSided ? -safeIntensity : safeIntensity;
             packed.Shape = light.Shape;
-            packed.ShadowPolicy = AreaLightShadowPolicy::UnshadowedAnalyticLTC;
+            packed.ShadowPolicy = light.ShadowPolicy;
         }
         frame.RectCount=rectIndex;
 

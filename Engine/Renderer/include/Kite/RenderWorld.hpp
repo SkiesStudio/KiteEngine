@@ -339,6 +339,7 @@ namespace Kite {
     };
 
     struct RenderRectLight {
+        LocalShadowSettings Shadows{ false, 0.001f, 0.004f, 0.015f, 1.5f, 0.05f };
         uint64_t EntityID = 0;
         glm::vec3 Position{ 0.0f };
         glm::vec3 Direction{ 0.0f, 0.0f, -1.0f };
