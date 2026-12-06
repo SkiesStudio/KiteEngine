@@ -642,7 +642,6 @@ namespace Kite::Passes {
                 { b.SkyViewRes, Layout::ShaderResource },
                 { b.DynamicSkyCubeRes, Layout::ShaderResourceStorage, Access::Write }
             });
-            graph.MarkOutput(b.DynamicSkyCubeRes);
         }
         if (b.RunDynamicIBLConvolve && b.DynamicSkyCubeRes != UINT32_MAX &&
             b.DynamicIBLIrradRes != UINT32_MAX && b.DynamicIBLPrefilterRes != UINT32_MAX) {
@@ -651,8 +650,6 @@ namespace Kite::Passes {
                 { b.DynamicIBLIrradRes, Layout::ShaderResourceStorage, Access::Write },
                 { b.DynamicIBLPrefilterRes, Layout::ShaderResourceStorage, Access::Write }
             });
-            graph.MarkOutput(b.DynamicIBLIrradRes);
-            graph.MarkOutput(b.DynamicIBLPrefilterRes);
         }
     }
 

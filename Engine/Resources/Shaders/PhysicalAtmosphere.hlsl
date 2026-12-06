@@ -212,7 +212,7 @@ void AtmoIntegrateScattering(
 
         // Analytical segment integration: S * (1 - stepT) / max(extinction, eps)
         float3 safeExt = max(med.Extinction, 1e-7);
-        float3 integ = (stepTau > 1e-4) ? ((1.0 - stepT) / safeExt) : float3(dt, dt, dt);
+        float3 integ = select(stepTau > 1e-4, (1.0 - stepT) / safeExt, float3(dt, dt, dt));
         L += T * S * sunIlluminance * integ;
         T *= stepT;
     }
@@ -235,6 +235,7 @@ void AtmoIntegrateScattering(
     outTransmittance = saturate(T);
 }
 
+#ifndef KITE_ATMO_VOLUME_OUT
 // =============================================================================
 // Pass 1: Transmittance LUT (256 x 64)
 // =============================================================================
@@ -318,7 +319,7 @@ void CSMultiScatteringLUT(uint3 dtid : SV_DispatchThreadID) {
             float3 stepTau = med.Extinction * dt;
             float3 stepT = exp(-stepTau);
             float3 safeExt = max(med.Extinction, 1e-7);
-            float3 integ = (stepTau > 1e-4) ? ((1.0 - stepT) / safeExt) : float3(dt, dt, dt);
+            float3 integ = select(stepTau > 1e-4, (1.0 - stepT) / safeExt, float3(dt, dt, dt));
 
             float3 up = p / max(rS, 1e-4);
             float sampleMuSun = dot(up, sunDir);
@@ -384,6 +385,7 @@ void CSSkyViewLUT(uint3 dtid : SV_DispatchThreadID) {
     AtmoIntegrateScattering(eyePosKm, rayDir, -1.0, 32u, true, L, T);
     u_DstLUT[dtid.xy] = float4(min(L * max(u_SkyViewParams.x, 0.0), 65000.0), 1.0);
 }
+#endif // !KITE_ATMO_VOLUME_OUT
 
 // =============================================================================
 // Pass 4: Aerial Perspective Volume LUT (32 x 32 x 32)

@@ -301,9 +301,17 @@ namespace Kite {
         if (m_EnvironmentCoordinator) {
             if (s.atmosphere.UsePhysicalAtmosphere && settings.EnableDynamicSkyIBL &&
                 m_PhysicalAtmospherePass && m_PhysicalAtmospherePass->HasPublishedDynamicSkyIBL()) {
-                m_EnvironmentCoordinator->SetDynamicSkyIBL(
-                    m_PhysicalAtmospherePass->GetPublishedDynamicSkyIrradiance(),
-                    m_PhysicalAtmospherePass->GetPublishedDynamicSkyPrefilter());
+                const auto pubIrrad = m_PhysicalAtmospherePass->GetPublishedDynamicSkyIrradiance();
+                const auto pubPref = m_PhysicalAtmospherePass->GetPublishedDynamicSkyPrefilter();
+                m_EnvironmentCoordinator->SetDynamicSkyIBL(pubIrrad, pubPref);
+                if (pubIrrad && pubIrrad->IsValid()) {
+                    s.atmosphere.PublishedDynamicIBLIrradRes =
+                        graph.Import("PublishedDynamicSkyIrrad", pubIrrad->GetNative(), true);
+                }
+                if (pubPref && pubPref->IsValid()) {
+                    s.atmosphere.PublishedDynamicIBLPrefilterRes =
+                        graph.Import("PublishedDynamicSkyPrefilter", pubPref->GetNative(), true);
+                }
             } else {
                 m_EnvironmentCoordinator->ClearDynamicSkyIBL();
             }

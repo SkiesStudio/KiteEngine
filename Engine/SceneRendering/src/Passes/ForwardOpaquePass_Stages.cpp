@@ -445,6 +445,12 @@ namespace Kite::Passes {
             if (fs.Atmosphere->TransmittanceRes != UINT32_MAX) {
                 opaqueUses.push_back({fs.Atmosphere->TransmittanceRes, Layout::ShaderResource});
             }
+            if (fs.Atmosphere->PublishedDynamicIBLIrradRes != UINT32_MAX) {
+                opaqueUses.push_back({fs.Atmosphere->PublishedDynamicIBLIrradRes, Layout::ShaderResource});
+            }
+            if (fs.Atmosphere->PublishedDynamicIBLPrefilterRes != UINT32_MAX) {
+                opaqueUses.push_back({fs.Atmosphere->PublishedDynamicIBLPrefilterRes, Layout::ShaderResource});
+            }
         }
         if (fs.Atmosphere && fs.Atmosphere->UseCloudShadows && fs.Atmosphere->CloudShadowMapRes != UINT32_MAX) {
             opaqueUses.push_back({fs.Atmosphere->CloudShadowMapRes, Layout::ShaderResource});

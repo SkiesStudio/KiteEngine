@@ -280,6 +280,14 @@ namespace Kite::Passes {
                 uses.push_back({ vsmRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
             }
         }
+        if (b.FrameState && b.FrameState->Atmosphere && b.FrameState->Atmosphere->UsePhysicalAtmosphere) {
+            if (b.FrameState->Atmosphere->PublishedDynamicIBLIrradRes != UINT32_MAX) {
+                uses.push_back({ b.FrameState->Atmosphere->PublishedDynamicIBLIrradRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+            }
+            if (b.FrameState->Atmosphere->PublishedDynamicIBLPrefilterRes != UINT32_MAX) {
+                uses.push_back({ b.FrameState->Atmosphere->PublishedDynamicIBLPrefilterRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+            }
+        }
         if (b.FrameState && b.FrameState->Atmosphere && b.FrameState->Atmosphere->UseCloudShadows &&
             b.FrameState->Atmosphere->CloudShadowMapRes != UINT32_MAX) {
             uses.push_back({ b.FrameState->Atmosphere->CloudShadowMapRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });

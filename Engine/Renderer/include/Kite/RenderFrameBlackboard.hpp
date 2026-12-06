@@ -529,6 +529,8 @@ namespace Kite {
         RenderGraph::Resource DynamicSkyCubeRes = UINT32_MAX;
         RenderGraph::Resource DynamicIBLIrradRes = UINT32_MAX;
         RenderGraph::Resource DynamicIBLPrefilterRes = UINT32_MAX;
+        RenderGraph::Resource PublishedDynamicIBLIrradRes = UINT32_MAX;
+        RenderGraph::Resource PublishedDynamicIBLPrefilterRes = UINT32_MAX;
         RenderGraph::Resource CloudColorRes = UINT32_MAX;
         RenderGraph::Resource CloudPrevColorRes = UINT32_MAX;
         RenderGraph::Resource CloudTargetRes = UINT32_MAX;

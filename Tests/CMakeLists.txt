@@ -2437,6 +2437,29 @@ add_test(
 )
 set_tests_properties(KiteM36BBlackboardAndZeroAllocTests PROPERTIES LABELS "m36b;gpu;validation" TIMEOUT 300)
 
+add_executable(KitePhysicalAtmosphereAndCloudsTests
+    src/Test_PhysicalAtmosphereAndClouds.cpp
+)
+target_link_libraries(KitePhysicalAtmosphereAndCloudsTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KitePhysicalAtmosphereAndCloudsTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KitePhysicalAtmosphereAndCloudsTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KitePhysicalAtmosphereAndCloudsTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KitePhysicalAtmosphereAndCloudsTests
+    COMMAND KitePhysicalAtmosphereAndCloudsTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KitePhysicalAtmosphereAndCloudsTests PROPERTIES LABELS "m37;gpu;validation" TIMEOUT 300)
+
 add_executable(KiteM44LiveVPAGAndLWCTests
     src/Test_M44LiveVPAGAndLWC.cpp
 )

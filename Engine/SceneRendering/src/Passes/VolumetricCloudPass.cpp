@@ -759,7 +759,7 @@ namespace Kite::Passes {
         m_Owner->m_ActiveHistory->PrevViewProjZO = b.UnjitteredViewProjZO;
         ++m_Owner->m_ActiveHistory->FrameIndex;
 
-        return context.Commands->IsRecording() ? RenderPassResult{} : RenderPassResult::Failed("VolumetricClouds: command buffer failed");
+        return m_Recorder.Commands().IsRecording() ? RenderPassResult{} : RenderPassResult::Failed("VolumetricClouds: command buffer failed");
     }
 
     void VolumetricCloudPass::CloudRenderStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
