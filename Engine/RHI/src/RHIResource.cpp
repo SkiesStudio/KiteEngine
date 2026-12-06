@@ -973,9 +973,26 @@ namespace Kite::RHI {
         if (!resource) return false;
         if (!RHIRecordingState::EnsureAccessCache(resource)) return true;
         if (includeTextures) {
-            outTextures.insert(outTextures.end(),
-                               resource.m_Generation->CachedTextures.begin(),
-                               resource.m_Generation->CachedTextures.end());
+            constexpr uint32_t kWriteAccessBits = static_cast<uint32_t>(
+                nri::AccessBits::SHADER_RESOURCE_STORAGE |
+                nri::AccessBits::COLOR_ATTACHMENT_WRITE |
+                nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_WRITE |
+                nri::AccessBits::COPY_DESTINATION |
+                nri::AccessBits::RESOLVE_DESTINATION);
+            for (nri::Texture* tex : resource.m_Generation->CachedTextures) {
+                bool isWritableStorage = false;
+                for (const auto& entry : resource.m_Generation->CachedAccesses) {
+                    if (entry.Texture == tex &&
+                        (entry.Layout == nri::Layout::SHADER_RESOURCE_STORAGE ||
+                         (static_cast<uint32_t>(entry.Access) & kWriteAccessBits) != 0u)) {
+                        isWritableStorage = true;
+                        break;
+                    }
+                }
+                if (!isWritableStorage) {
+                    outTextures.push_back(tex);
+                }
+            }
         }
         outBuffers.insert(outBuffers.end(),
                           resource.m_Generation->CachedBuffers.begin(),

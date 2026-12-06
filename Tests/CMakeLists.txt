@@ -2153,6 +2153,38 @@ if(KITE_BUILD_EDITOR)
     set_tests_properties(M45FoliageProceduralGrassAndStreamingTests PROPERTIES LABELS "plugins;foliage;cpu;m45" TIMEOUT 120)
 endif()
 
+add_executable(KiteM45FoliageGPUInstancingTests
+    src/Test_M45FoliageGPUInstancing.cpp
+)
+target_link_libraries(KiteM45FoliageGPUInstancingTests PRIVATE Kite::Engine)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM45FoliageGPUInstancingTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM45FoliageGPUInstancingTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME M45FoliageGPUInstancingTests
+    COMMAND KiteM45FoliageGPUInstancingTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M45FoliageGPUInstancingTests PROPERTIES LABELS "foliage;gpu_instancing;cpu;m45" TIMEOUT 120)
+
+add_test(
+    NAME M45FoliageGPUInstancingTests_D3D12
+    COMMAND KiteM45FoliageGPUInstancingTests --gpu --backend d3d12
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M45FoliageGPUInstancingTests_D3D12 PROPERTIES LABELS "foliage;gpu_instancing;gpu;d3d12;m45;validation" TIMEOUT 180)
+
+add_test(
+    NAME M45FoliageGPUInstancingTests_Vulkan
+    COMMAND KiteM45FoliageGPUInstancingTests --gpu --backend vulkan
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M45FoliageGPUInstancingTests_Vulkan PROPERTIES LABELS "foliage;gpu_instancing;gpu;vulkan;m45;validation" TIMEOUT 180)
+
 if(KITE_BUILD_EDITOR)
     add_executable(KiteM40EditorIconRasterTests
         src/Test_M40EditorIconRaster.cpp

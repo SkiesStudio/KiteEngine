@@ -392,7 +392,7 @@ bool PersistentGrassBendMap::EnsureGpuResources() {
         nri::DescriptorRangeDesc space1Ranges[3]{};
         space1Ranges[0] = { 0u, 1u, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER, nri::DescriptorRangeBits::NONE };
         space1Ranges[1] = { 1u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER, nri::DescriptorRangeBits::NONE };
-        space1Ranges[2] = { 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::COMPUTE_SHADER, nri::DescriptorRangeBits::NONE };
+        space1Ranges[2] = { 2u, 1u, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::COMPUTE_SHADER, nri::DescriptorRangeBits::NONE };
 
         nri::DescriptorSetDesc setDesc{};
         setDesc.registerSpace = 1u;

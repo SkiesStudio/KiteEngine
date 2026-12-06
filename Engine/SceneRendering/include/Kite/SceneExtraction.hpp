@@ -35,7 +35,7 @@ namespace Kite {
         ViewportDebugDrawSettings DebugDraw{};
     };
 
-    bool ResolveRenderWorldResources(RenderWorld& world);
+    KITE_API bool ResolveRenderWorldResources(RenderWorld& world);
     bool RenderWorldNeedsResourceResolution(const RenderWorld& world, bool forNativeRHI);
     KITE_API std::optional<RenderVolumetricFog> ExtractVolumetricFog(const Scene& scene);
     KITE_API std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGrid(const Scene& scene);

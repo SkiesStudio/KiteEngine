@@ -43,7 +43,7 @@ struct GrassBendStampGPU {
 
 Texture2D<float2>                   g_PrevBendMap : register(t0, space1);
 StructuredBuffer<GrassBendStampGPU> g_Stamps      : register(t1, space1);
-RWTexture2D<float2>                 g_OutBendMap  : register(u0, space1);
+RWTexture2D<float2>                 g_OutBendMap  : register(u2, space1);
 
 [numthreads(8, 8, 1)]
 void CSMain(uint3 dtid : SV_DispatchThreadID) {
