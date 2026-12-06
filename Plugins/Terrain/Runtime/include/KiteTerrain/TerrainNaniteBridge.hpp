@@ -66,6 +66,14 @@ public:
         std::uint64_t owner,
         std::uint64_t sceneId,
         std::uint64_t tileId);
+
+    static bool TryResolveCookedTileVfsPath(
+        const Kite::SDK::AssetIOService* assetIO,
+        std::uint64_t owner,
+        const char* keyHex16,
+        std::uint32_t tileX,
+        std::uint32_t tileZ,
+        std::string& outVfsPath);
 };
 
 } // namespace KiteTerrain

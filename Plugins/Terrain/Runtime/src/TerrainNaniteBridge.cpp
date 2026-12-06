@@ -279,4 +279,38 @@ bool TerrainNaniteBridge::UnregisterChunkTile(
            Kite::SDK::ProceduralGeometryStatus::Ok;
 }
 
+bool TerrainNaniteBridge::TryResolveCookedTileVfsPath(
+    const Kite::SDK::AssetIOService* assetIO,
+    std::uint64_t owner,
+    const char* keyHex16,
+    std::uint32_t tileX,
+    std::uint32_t tileZ,
+    std::string& outVfsPath) {
+    outVfsPath.clear();
+    if (!assetIO || !assetIO->ReadVfsBinaryRange || owner == 0ull || !keyHex16 || keyHex16[0] == '\0') {
+        return false;
+    }
+    const std::string candidate = std::string("derived/nanite/terrain_") + keyHex16 +
+        "_t" + std::to_string(tileX) + "_" + std::to_string(tileZ) + ".kitebin";
+    char magic[4]{};
+    std::size_t got = 0u;
+    struct Probe { char* Magic; std::size_t* Got; } probe{ magic, &got };
+    const auto st = assetIO->ReadVfsBinaryRange(
+        assetIO->User, owner, candidate.c_str(), 0ull, 4ull,
+        [](void* u, const void* ptr, std::uint64_t sz) -> bool {
+            auto* p = static_cast<Probe*>(u);
+            if (!ptr || sz < 4ull) return false;
+            std::memcpy(p->Magic, ptr, 4u);
+            *p->Got = 4u;
+            return true;
+        },
+        &probe);
+    if (st != Kite::SDK::AssetIOStatus::Ok || got < 4u ||
+        magic[0] != 'K' || magic[1] != 'T' || magic[2] != 'D' || magic[3] != 'C') {
+        return false;
+    }
+    outVfsPath = candidate;
+    return true;
+}
+
 } // namespace KiteTerrain

@@ -1387,6 +1387,27 @@ namespace Kite {
                                         result.TotalAssetsCooked++;
                                     }
                                 }
+
+                                // M44-B2.1: Cook border-locked per-tile Nanite Landscape VPAG/CDAG into store-only KTPK v2
+                                const SHA256Digest naniteKey = TerrainCooker::ComputeTerrainNaniteProductKey(
+                                    terrUuid, normFile, hlodParsed.LayrAndHeightHash, profileHash);
+                                TerrainNaniteCookResult naniteRes{};
+                                if (TerrainCooker::CookTerrainNaniteTiles(hlodParsed, naniteKey, {}, naniteRes) && naniteRes.Success) {
+                                    for (const auto& tileRec : naniteRes.Tiles) {
+                                        if (tileRec.DerivedVfsPath.empty() || tileRec.CookedKitebinBytes.empty()) continue;
+                                        if (emittedDerivedPhysPaths.insert(tileRec.DerivedVfsPath).second) {
+                                            if (!writer.AddData(tileRec.DerivedVfsPath,
+                                                                tileRec.CookedKitebinBytes.data(),
+                                                                tileRec.CookedKitebinBytes.size(),
+                                                                UUID(terrUuid),
+                                                                static_cast<uint16_t>(AssetType::Mesh),
+                                                                false /* store-only uncompressed KTPK v2 for O(1) VPAG range reads */)) {
+                                                throw std::runtime_error("Failed to append store-only Nanite terrain tile: " + tileRec.DerivedVfsPath);
+                                            }
+                                            result.TotalAssetsCooked++;
+                                        }
+                                    }
+                                }
                             }
                         } else if (fExt == ".kitecell") {
                             const auto cellBytes = FileSystem::ReadBinaryFile(fileDisk);

@@ -1,6 +1,7 @@
 add_library(KiteCookerLib STATIC
     src/AnimationClipCooker.cpp
     src/AssetLinter.cpp
+    src/AssetLinter_Nanite.cpp
     src/CookGraphBuilder.cpp
     src/DerivedCacheStore.cpp
     src/FoliageCooker.cpp
@@ -13,6 +14,7 @@ add_library(KiteCookerLib STATIC
     src/ShaderPrewarmer.cpp
     src/SplineCooker.cpp
     src/TerrainCooker.cpp
+    src/TerrainCooker_Nanite.cpp
     src/TextureCooker.cpp
 )
 add_library(Kite::Cooker ALIAS KiteCookerLib)

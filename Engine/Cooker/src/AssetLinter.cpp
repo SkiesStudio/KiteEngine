@@ -47,6 +47,15 @@
 #include <unordered_map>
 #include <unordered_set>
 
+namespace Kite::Detail {
+    void ValidateNaniteLandscapeAndSplatAssets(
+        const CookSnapshot& snapshot,
+        const CookGraph& graph,
+        const ProjectCookProfileConfig& profile,
+        bool isShippingProfile,
+        std::vector<CookGraphDiagnostic>& outDiagnostics);
+}
+
 namespace Kite {
 
     namespace {
@@ -3688,6 +3697,8 @@ namespace Kite {
                 snapshot, graph, profile, resolvedProfileName, profileValid, projRelName, options, report.Diagnostics);
             ValidateVSMAndSkeletalNanite(
                 snapshot, graph, profile, resolvedProfileName, profileValid, projRelName, report.Diagnostics);
+            Detail::ValidateNaniteLandscapeAndSplatAssets(
+                snapshot, graph, profile, isShippingProfile, report.Diagnostics);
         }
         ValidateM36MaterialAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
 

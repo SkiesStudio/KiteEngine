@@ -2,6 +2,8 @@
 
 #include <Kite/CryptoHash.hpp>
 #include <Kite/PhysicsShapeCooker.hpp>
+#include <Kite/StaticClusterDAG.hpp>
+#include <Kite/VirtualGeometryPage.hpp>
 
 #include <glm/glm.hpp>
 
@@ -109,6 +111,34 @@ namespace Kite {
         std::string ErrorMessage;
     };
 
+    struct TerrainNaniteCookOptions {
+        int32_t QuantizeStepShift = kStaticClusterDAGDefaultQuantizeStepShift;
+        uint32_t TileChunkStride = 1u;
+        uint32_t TargetPageBytes = kVirtualGeometryDefaultTargetPageBytes;
+        uint32_t MaxPageBytes = kVirtualGeometryMaxPageBytes;
+        bool CompressStreamingPages = true;
+    };
+
+    struct TerrainNaniteTileRecord {
+        uint32_t TileX = 0u;
+        uint32_t TileZ = 0u;
+        std::string DerivedVfsPath;
+        std::vector<uint8_t> CookedKitebinBytes;
+        uint32_t PageCount = 0u;
+        uint32_t RootPageCount = 0u;
+        uint32_t StreamingPageCount = 0u;
+        uint32_t ClusterCount = 0u;
+        int32_t QuantizeStepShift = kStaticClusterDAGDefaultQuantizeStepShift;
+        bool BorderLocked = true;
+    };
+
+    struct TerrainNaniteCookResult {
+        bool Success = false;
+        SHA256Digest ProductKey{};
+        std::vector<TerrainNaniteTileRecord> Tiles;
+        std::string ErrorMessage;
+    };
+
     /**
      * @brief Headless Level-5 cooker utilities for .kiteterrain (KTDC TERR) and terrain-native-v2 payloads.
      */
@@ -152,6 +182,16 @@ namespace Kite {
         static bool CookTerrainHlodBinary(const ParsedTerrainKtdc& terrain,
                                           const SHA256Digest& productKey,
                                           TerrainHlodCookResult& outResult);
+
+        static SHA256Digest ComputeTerrainNaniteProductKey(uint64_t canonicalAssetUUID,
+                                                            const std::string& normalizedDataPath,
+                                                            const SHA256Digest& layrAndHeightHash,
+                                                            const SHA256Digest& cookProfileHash);
+
+        static bool CookTerrainNaniteTiles(const ParsedTerrainKtdc& terrain,
+                                           const SHA256Digest& productKey,
+                                           const TerrainNaniteCookOptions& options,
+                                           TerrainNaniteCookResult& outResult);
     };
 
 } // namespace Kite
