@@ -694,9 +694,9 @@ namespace {
             {std::move(sigSheenOpticalWPO), {}},
             {std::move(sigCoatAnisoWPO), {}},
             {std::move(sigExtendedWPO), {}},
-            {std::move(sigOpticalRefractionWPO), {}},
             {std::move(sigCoreCutout), {}},
-            {std::move(sigCoreCutoutWPO), {}}
+            {std::move(sigCoreCutoutWPO), {}},
+            {std::move(sigOpticalRefractionWPO), {}}
         };
         Add(registry, std::move(surface));
     }
