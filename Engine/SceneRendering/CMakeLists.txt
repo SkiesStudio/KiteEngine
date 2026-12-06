@@ -60,6 +60,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/PostProcessPass_Stages.cpp
     src/Passes/ReflectionCapturePass.cpp
     src/Passes/DDGIPass.cpp
+    src/Passes/DDGIPass_Plan.cpp
     src/Passes/ShadowPass.cpp
     src/Passes/SceneDrawListBuilder.cpp
     src/Passes/SceneDrawListBuilder_SortAndPrepare.cpp

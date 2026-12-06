@@ -13,7 +13,13 @@ Texture2D<float4> u_CaptureColor   : register(t0, space1);
 Texture2D<float>  u_CaptureDepth   : register(t1, space1);
 SamplerState      u_CaptureSampler : register(s0, space1);
 
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
 RWTexture2D<float4> u_IrradianceAtlas : register(u0, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
 RWTexture2D<float4> u_DistanceAtlas   : register(u1, space2);
 
 static const float3 g_FaceForward[6] = {
@@ -45,7 +51,7 @@ static const float3 g_FaceUp[6] = {
 };
 
 // Unprojects capture scratch pixel to world ray direction and clamped radial distance
-float4 UnprojectCaptureRay(uint captureSlot, uint face, uint2 localPx, out float outFrontFlag) {
+float4 UnprojectCaptureRay(uint captureSlot, uint face, uint2 localPx, uint cascadeIdx, out float outFrontFlag) {
     uint cols = max(uint(u_DDGIUpdateParams.z + 0.5), 1u);
     uint faceRes = max(uint(u_DDGIUpdateParams.w + 0.5), 1u);
     uint linearFace = captureSlot * 6u + face;
@@ -59,7 +65,7 @@ float4 UnprojectCaptureRay(uint captureSlot, uint face, uint2 localPx, out float
     float3 rayDir = unnormDir / max(rayLenPerUnitZ, 1e-6);
 
     float depth = u_CaptureDepth.Load(int3(px, 0));
-    float maxProbeDist = max(u_DDGIGridSpacing.w, 1.0);
+    float maxProbeDist = max(u_DDGICascadeOrigin[min(cascadeIdx, 2u)].w, 1.0);
     float n = max(u_DDGIClipParams.x, 1e-4);
     float f = max(u_DDGIClipParams.y, n + 1.0);
 
@@ -75,19 +81,79 @@ float4 UnprojectCaptureRay(uint captureSlot, uint face, uint2 localPx, out float
     return float4(rayDir, radialDist);
 }
 
+bool DDGIShouldClearProbe(uint globalProbeIdx, uint totalProbes, uint probesPerCascade, uint cascadeCount, int3 dims, out float outMaxDist) {
+    uint c = min(globalProbeIdx / max(probesPerCascade, 1u), 2u);
+    outMaxDist = max(u_DDGICascadeOrigin[c].w, 1.0);
+    if (u_DDGIFlags.z > 0.5) {
+        return true;
+    }
+    if (globalProbeIdx >= totalProbes) {
+        return false;
+    }
+    uint cascade = globalProbeIdx / max(probesPerCascade, 1u);
+    if (cascade >= cascadeCount) {
+        return false;
+    }
+    uint resetMask = uint(u_DDGIRelocationParams.z + 0.5);
+    if (((resetMask >> cascade) & 1u) != 0u || u_DDGICascadeScrollDelta[cascade].w > 0.5) {
+        return true;
+    }
+    int3 delta = int3(round(u_DDGICascadeScrollDelta[cascade].xyz));
+    if (all(delta == int3(0, 0, 0))) {
+        return false;
+    }
+    uint localIdx = globalProbeIdx % max(probesPerCascade, 1u);
+    int3 storageCoord = DDGIProbeIndexToCoord(localIdx, dims);
+    int3 scrollOffset = int3(round(u_DDGICascadeScrollOffset[cascade].xyz));
+    int3 localCoord = DDGIPositiveMod3(storageCoord - scrollOffset, dims);
+
+    if (delta.x > 0 && localCoord.x >= (dims.x - delta.x)) return true;
+    if (delta.x < 0 && localCoord.x < -delta.x) return true;
+    if (delta.y > 0 && localCoord.y >= (dims.y - delta.y)) return true;
+    if (delta.y < 0 && localCoord.y < -delta.y) return true;
+    if (delta.z > 0 && localCoord.z >= (dims.z - delta.z)) return true;
+    if (delta.z < 0 && localCoord.z < -delta.z) return true;
+    return false;
+}
+
 [numthreads(8, 8, 1)]
 void CSSeedClear(uint3 dispatchID : SV_DispatchThreadID) {
     uint irradW = uint(u_DDGIAtlasSize.x + 0.5);
     uint irradH = uint(u_DDGIAtlasSize.y + 0.5);
     uint distW = uint(u_DDGIAtlasSize.z + 0.5);
     uint distH = uint(u_DDGIAtlasSize.w + 0.5);
-    float maxDist = max(u_DDGIGridSpacing.w, 1.0);
+    uint atlasCols = max(uint(u_DDGIGridOrigin.w + 0.5), 1u);
+    uint atlasRows = max(uint(u_DDGIFlags.w + 0.5), 1u);
+    uint distTileHeightPx = atlasRows * DDGI_DISTANCE_TILE;
+    uint probesPerCascade = max(uint(u_DDGIGridDimensions.w + 0.5), 1u);
+    uint cascadeCount = clamp(uint(u_DDGIClipParams.z + 0.5), 1u, 3u);
+    uint totalProbes = max(uint(u_DDGIRelocationParams.w + 0.5), probesPerCascade);
+    int3 dims = max(int3(u_DDGIGridDimensions.xyz + 0.5), int3(1, 1, 1));
 
     if (dispatchID.x < irradW && dispatchID.y < irradH) {
-        u_IrradianceAtlas[dispatchID.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        uint2 tile = dispatchID.xy / DDGI_IRRADIANCE_TILE;
+        uint globalProbeIdx = tile.y * atlasCols + tile.x;
+        float dummyMaxDist = 10.0;
+        if (DDGIShouldClearProbe(globalProbeIdx, totalProbes, probesPerCascade, cascadeCount, dims, dummyMaxDist)) {
+            u_IrradianceAtlas[dispatchID.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        }
     }
     if (dispatchID.x < distW && dispatchID.y < distH) {
-        u_DistanceAtlas[dispatchID.xy] = float4(maxDist, maxDist * maxDist, 0.0, 0.0);
+        if (dispatchID.y < distTileHeightPx) {
+            uint2 tile = dispatchID.xy / DDGI_DISTANCE_TILE;
+            uint globalProbeIdx = tile.y * atlasCols + tile.x;
+            float maxDist = 10.0;
+            if (DDGIShouldClearProbe(globalProbeIdx, totalProbes, probesPerCascade, cascadeCount, dims, maxDist)) {
+                u_DistanceAtlas[dispatchID.xy] = float4(maxDist, maxDist * maxDist, 0.0, 0.0);
+            }
+        } else if (dispatchID.x < atlasCols) {
+            uint row = dispatchID.y - distTileHeightPx;
+            uint globalProbeIdx = row * atlasCols + dispatchID.x;
+            float dummyMaxDist = 10.0;
+            if (DDGIShouldClearProbe(globalProbeIdx, totalProbes, probesPerCascade, cascadeCount, dims, dummyMaxDist)) {
+                u_DistanceAtlas[dispatchID.xy] = float4(0.0, 0.0, 0.0, 0.0);
+            }
+        }
     }
 }
 
@@ -99,13 +165,15 @@ groupshared float4 gs_IrradTile[64];
 void CSUpdateIrradiance(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThreadID) {
     uint captureSlot = groupID.x;
     uint updateCount = uint(u_DDGIUpdateParams.y + 0.5);
-    uint probeCount = max(uint(u_DDGIGridDimensions.w + 0.5), 1u);
     if (captureSlot >= updateCount) {
         return;
     }
 
-    uint startProbe = uint(u_DDGIUpdateParams.x + 0.5);
-    uint probeIdx = (startProbe + captureSlot) % probeCount;
+    uint batchPacked = DDGIUnpackBatchSlot(captureSlot);
+    uint probeIdx = batchPacked & 0xFFFFu;
+    uint cascadeIdx = min((batchPacked >> 16u) & 0x3u, 2u);
+    bool slotReset = ((batchPacked >> 18u) & 1u) != 0u;
+
     uint atlasCols = max(uint(u_DDGIGridOrigin.w + 0.5), 1u);
     uint2 probeTile = DDGIProbeIndexToAtlasTile(probeIdx, atlasCols);
     uint2 tileOrigin = probeTile * DDGI_IRRADIANCE_TILE;
@@ -138,7 +206,7 @@ void CSUpdateIrradiance(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThre
             uint2 px = capTile * faceRes + localPx;
 
             float frontFlag = 1.0;
-            float4 rayDist = UnprojectCaptureRay(captureSlot, face, localPx, frontFlag);
+            float4 rayDist = UnprojectCaptureRay(captureSlot, face, localPx, cascadeIdx, frontFlag);
             float3 rad = max(u_CaptureColor.Load(int3(px, 0)).rgb, float3(0.0, 0.0, 0.0));
             if (any(isnan(rad)) || any(isinf(rad))) {
                 rad = float3(0.0, 0.0, 0.0);
@@ -173,7 +241,7 @@ void CSUpdateIrradiance(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThre
         uint2 writeCoord = tileOrigin + localID.xy;
         float4 prev = u_IrradianceAtlas[writeCoord];
         bool valid = frontSamples / 1536.0 > 1.0 - DDGI_BACKFACE_REJECT_RATIO;
-        bool resetSeed = (u_DDGIFlags.z > 0.5) || (prev.a <= 0.001);
+        bool resetSeed = slotReset || (u_DDGIFlags.z > 0.5) || (prev.a <= 0.001);
         float hysteresis = resetSeed ? 0.0 : clamp(u_DDGIParams.y, 0.0, 0.99);
         float3 blended = lerp(newIrrad, max(prev.rgb, float3(0.0, 0.0, 0.0)), hysteresis);
         gs_IrradTile[localLinear] = valid ? float4(blended, 1.0) : float4(0.0, 0.0, 0.0, 0.0);
@@ -192,13 +260,15 @@ groupshared float4 gs_DistTile[256];
 void CSUpdateDistanceMoments(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThreadID) {
     uint captureSlot = groupID.x;
     uint updateCount = uint(u_DDGIUpdateParams.y + 0.5);
-    uint probeCount = max(uint(u_DDGIGridDimensions.w + 0.5), 1u);
     if (captureSlot >= updateCount) {
         return;
     }
 
-    uint startProbe = uint(u_DDGIUpdateParams.x + 0.5);
-    uint probeIdx = (startProbe + captureSlot) % probeCount;
+    uint batchPacked = DDGIUnpackBatchSlot(captureSlot);
+    uint probeIdx = batchPacked & 0xFFFFu;
+    uint cascadeIdx = min((batchPacked >> 16u) & 0x3u, 2u);
+    bool slotReset = ((batchPacked >> 18u) & 1u) != 0u;
+
     uint atlasCols = max(uint(u_DDGIGridOrigin.w + 0.5), 1u);
     uint2 probeTile = DDGIProbeIndexToAtlasTile(probeIdx, atlasCols);
     uint2 tileOrigin = probeTile * DDGI_DISTANCE_TILE;
@@ -219,7 +289,7 @@ void CSUpdateDistanceMoments(uint3 groupID : SV_GroupID, uint3 localID : SV_Grou
 
     for (uint face = 0u; face < 6u; ++face) {
         float frontFlag = 1.0;
-        float4 rayDist = UnprojectCaptureRay(captureSlot, face, localID.xy, frontFlag);
+        float4 rayDist = UnprojectCaptureRay(captureSlot, face, localID.xy, cascadeIdx, frontFlag);
         // Reuse gs_FaceRayDist: xyz = rayDir, w = packed sign (+dist for front, -dist for backface)
         gs_FaceRayDist[localLinear] = float4(rayDist.xyz, (frontFlag >= 0.5) ? rayDist.w : -rayDist.w);
         GroupMemoryBarrierWithGroupSync();
@@ -247,14 +317,14 @@ void CSUpdateDistanceMoments(uint3 groupID : SV_GroupID, uint3 localID : SV_Grou
     }
 
     if (isInterior) {
-        float maxDist = max(u_DDGIGridSpacing.w, 1.0);
+        float maxDist = max(u_DDGICascadeOrigin[cascadeIdx].w, 1.0);
         float newMean = (weightSum > 1e-6) ? clamp(rSum / weightSum, 0.0, maxDist) : maxDist;
         float newMeanSq = (weightSum > 1e-6) ? clamp(rSqSum / weightSum, newMean * newMean, maxDist * maxDist) : (maxDist * maxDist);
         float backfaceRatio = saturate(backfaceCount / 1536.0);
 
         uint2 writeCoord = tileOrigin + localID.xy;
         float4 prev = u_DistanceAtlas[writeCoord];
-        bool resetSeed = (u_DDGIFlags.z > 0.5) || (prev.z <= 0.001) || prev.w >= DDGI_BACKFACE_REJECT_RATIO;
+        bool resetSeed = slotReset || (u_DDGIFlags.z > 0.5) || (prev.z <= 0.001) || prev.w >= DDGI_BACKFACE_REJECT_RATIO;
         float hysteresis = resetSeed ? 0.0 : clamp(u_DDGIParams.y, 0.0, 0.99);
 
         float mean = lerp(newMean, prev.x, hysteresis);

@@ -2,6 +2,7 @@
 
 #include "PassShaderUtils.hpp"
 #include <Kite/DDGIShaderConstants.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RenderPass.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
@@ -60,13 +61,18 @@ namespace Kite::Passes {
     struct DDGIPlan {
         bool Active = false;
         bool ResetSeed = false;
+        bool NeedsClearPass = false;
         bool HasHistory = false;
         bool HasSkyboxDraw = false;
         uint64_t StateHash = 0;
         uint32_t ProbeCount = 0;
+        uint32_t ProbesPerCascade = 0;
+        uint32_t CascadeCount = 1;
         uint32_t StartProbeCursor = 0;
         uint32_t UpdateCount = 0;
         uint32_t NextProbeCursor = 0;
+        uint32_t NextCascadeCursor = 0;
+        uint32_t PendingDirtyCount = 0;
         uint32_t CaptureCols = 0;
         uint32_t CaptureRows = 0;
         uint32_t CaptureWidth = 0;
@@ -75,6 +81,8 @@ namespace Kite::Passes {
         float CaptureFar = 100.0f;
         float ProbeMaxDistance = 0.0f;
         RHI::RHIDDGIAtlasExtent AtlasExtent{};
+        DDGIContract::DDGIScrollStep ScrollStep{};
+        std::array<uint32_t, DDGIContract::MaxCascades> NextCascadeCursors{};
         DDGIContract::DDGIShaderConstants Constants{};
         RHI::RHIBuffer* CaptureConstantsCB = nullptr;
         std::vector<DDGICaptureDraw> Draws;
@@ -207,6 +215,12 @@ namespace Kite::Passes {
             const DDGIPlan& plan,
             const DDGIGraphBindingInputs& inputs);
 
+        bool RecordSeedIfNeeded(
+            RHI::RHICommandBuffer& commands,
+            const DDGIPlan& plan,
+            PassRecorder& recorder,
+            uint32_t& outDispatchCount);
+
         bool RecordCapture(
             RHI::RHICommandBuffer& commands,
             const DDGIPlan& plan,
@@ -214,7 +228,7 @@ namespace Kite::Passes {
             PassRecorder& recorder,
             uint32_t& outDrawCount);
 
-        bool RecordSeedAndUpdate(
+        bool RecordUpdate(
             RHI::RHICommandBuffer& commands,
             const DDGIPlan& plan,
             PassRecorder& recorder,
@@ -225,6 +239,22 @@ namespace Kite::Passes {
         }
 
     private:
+        struct ViewDirtyState {
+            uint64_t ViewTargetsKey = 0;
+            uint64_t StateHash = 0;
+            uint32_t ProbeCount = 0;
+            std::vector<uint32_t> DirtyQueue;
+            size_t DirtyHead = 0;
+            std::vector<uint8_t> DirtyFlags;
+        };
+
+        ViewDirtyState& AcquireViewDirtyState(uint64_t viewTargetsKey, uint64_t stateHash, uint32_t totalProbes, bool resetSeed);
+        void EnqueuePerimeterDirtyProbes(
+            ViewDirtyState& state,
+            const glm::ivec3& dims,
+            uint32_t probesPerCascade,
+            uint32_t cascadeCount,
+            const DDGIContract::DDGIScrollStep& scrollStep);
         bool CompileShaders(const RHI::RHIDevice& device);
         bool CreatePipelineLayout();
         bool CreatePipelines();
@@ -245,6 +275,9 @@ namespace Kite::Passes {
         RHI::RHIDescriptorRing m_DescriptorRing;
         bool m_Initialized = false;
 
+        std::array<std::string, DDGIContract::HardMaxProbesPerFrame * DDGIContract::FacesPerProbe> m_CaptureSceneNames;
+        std::array<std::string, DDGIContract::HardMaxProbesPerFrame * DDGIContract::FacesPerProbe> m_CaptureSkyNames;
+        std::array<ViewDirtyState, 4> m_ViewDirtyStates;
         std::optional<DDGIFrameBinding> m_Frame;
         PassRecorder m_Recorder;
     };

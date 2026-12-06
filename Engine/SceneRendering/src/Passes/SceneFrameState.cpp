@@ -281,7 +281,10 @@ namespace Kite::Passes {
 
         const auto prevDDGI = ViewCtx->GetDDGIHistory();
         DDGIHistoryFrame filteredPrev = prevDDGI;
-        if (filteredPrev.StateHash != DDGIHash || filteredPrev.ProbeCount != CurrentGIFrame.ProbeCount) {
+        if (filteredPrev.StateHash != DDGIHash ||
+            filteredPrev.ProbeCount != CurrentGIFrame.ProbeCount ||
+            filteredPrev.ProbesPerCascade != CurrentGIFrame.ProbesPerCascade ||
+            filteredPrev.CascadeCount != CurrentGIFrame.CascadeCount) {
             filteredPrev = {};
         }
 
@@ -311,6 +314,7 @@ namespace Kite::Passes {
                                 hasSkyDraw ? &skyboxBase : nullptr, hasSkyDraw, ViewTargets.get(),
                                 std::move(ddgiDraws), DDGIPlanData) ||
             DDGIPlanData.ResetSeed != DDGIResetSeed ||
+            DDGIPlanData.NeedsClearPass != DDGINeedsClearPass ||
             !ddgiPass.PrepareGraphBindings(graph, DDGIPlanData, outGraphBindings)) {
             return false;
         }
@@ -346,9 +350,12 @@ namespace Kite::Passes {
             LastGIFrame->SamplingEnabled = true;
             LastGIFrame->UpdatedProbeCount = DDGIPlanData.UpdateCount;
             LastGIFrame->ProbeCursor = DDGIPlanData.StartProbeCursor;
+            LastGIFrame->CascadeCount = DDGIPlanData.CascadeCount;
+            LastGIFrame->ProbesPerCascade = DDGIPlanData.ProbesPerCascade;
+            LastGIFrame->PendingDirtyCount = DDGIPlanData.PendingDirtyCount;
             LastGIFrame->Diagnostic = DDGIPlanData.ResetSeed
-                ? "ddgi_experimental_seeded_and_sampling: world-space capture + diffuse GI active"
-                : "ddgi_experimental_active: world-space capture + diffuse GI sampling";
+                ? "ddgi_experimental_seeded_and_sampling: multi-cascade toroidal capture + diffuse GI active"
+                : "ddgi_experimental_active: multi-cascade toroidal capture + diffuse GI sampling";
         }
         return true;
     }

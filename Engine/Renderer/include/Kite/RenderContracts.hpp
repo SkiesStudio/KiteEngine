@@ -554,8 +554,10 @@ namespace Kite {
                                            const LightingFrame& lightingFrame);
     }
 
+    struct DDGIHistoryFrame;
+
     // =========================================================================
-    // 10. Experimental DDGI Acquisition, Atlas Layout & Budget Contract (M15 U7)
+    // 10. Experimental DDGI Acquisition, Atlas Layout & Budget Contract (M15 U7 / M37 Wave 1)
     // =========================================================================
     namespace DDGIContract {
         inline constexpr uint32_t IrradianceInterior = RHI::RHIViewTargets::DDGIIrradianceInterior;
@@ -590,26 +592,49 @@ namespace Kite {
             uint64_t TotalDeviceReportedBytes = 0;
         };
 
-        RHI::RHIDDGIAtlasExtent ComputeAtlasExtent(const glm::ivec3& dims);
-        bool ValidateGrid(const RenderDDGIProbeGrid& grid, std::string* outReason = nullptr);
-        glm::ivec3 ProbeIndexToCoord(uint32_t probeIndex, const glm::ivec3& dims);
-        uint32_t ProbeCoordToIndex(const glm::ivec3& coord, const glm::ivec3& dims);
-        glm::vec3 ProbeCoordToWorldPos(const glm::ivec3& coord, const RenderDDGIProbeGrid& grid);
-        glm::vec3 ProbeIndexToWorldPos(uint32_t probeIndex, const RenderDDGIProbeGrid& grid);
-        glm::ivec2 ProbeIndexToAtlasTile(uint32_t probeIndex, uint32_t atlasCols);
+        struct DDGIScrollStep {
+            std::array<glm::ivec3, MaxCascades> OriginCell{};
+            std::array<glm::ivec3, MaxCascades> ScrollOffset{};
+            std::array<glm::ivec3, MaxCascades> DeltaCell{};
+            std::array<bool, MaxCascades> FullReset{};
+            bool AnyInvalidation = false;
+        };
+
+        KITE_API RHI::RHIDDGIAtlasExtent ComputeAtlasExtent(const glm::ivec3& dims, uint32_t cascadeCount = 1u);
+        KITE_API bool ValidateGrid(const RenderDDGIProbeGrid& grid, std::string* outReason = nullptr);
+        KITE_API glm::ivec3 ProbeIndexToCoord(uint32_t probeIndex, const glm::ivec3& dims);
+        KITE_API uint32_t ProbeCoordToIndex(const glm::ivec3& coord, const glm::ivec3& dims);
+        KITE_API glm::vec3 ProbeCoordToWorldPos(const glm::ivec3& coord, const RenderDDGIProbeGrid& grid);
+        KITE_API glm::vec3 ProbeIndexToWorldPos(uint32_t probeIndex, const RenderDDGIProbeGrid& grid);
+        KITE_API glm::ivec2 ProbeIndexToAtlasTile(uint32_t probeIndex, uint32_t atlasCols);
+        KITE_API int32_t PositiveMod(int32_t value, int32_t modulus);
+        KITE_API glm::ivec3 PositiveMod3(const glm::ivec3& value, const glm::ivec3& dims);
+        KITE_API uint32_t ResolveEffectiveCascadeCount(const RenderDDGIProbeGrid& grid, std::string* outClampReason = nullptr);
+        KITE_API glm::vec3 ComputeCascadeSpacing(const RenderDDGIProbeGrid& grid, uint32_t cascadeIdx);
+        KITE_API glm::ivec3 ComputeCascadeOriginCell(const RenderDDGIProbeGrid& grid, uint32_t cascadeIdx, const glm::vec3& cameraPos);
+        KITE_API glm::vec3 ComputeCascadeWorldOrigin(const RenderDDGIProbeGrid& grid, uint32_t cascadeIdx, const glm::vec3& cameraPos);
+        KITE_API glm::ivec3 ComputeToroidalStorageCoord(const glm::ivec3& localCoord, const glm::ivec3& scrollOffset, const glm::ivec3& dims);
+        KITE_API uint32_t PackUpdateBatchSlot(uint32_t globalProbeIdx, uint32_t cascadeIdx, bool resetSlot);
+        KITE_API DDGIScrollStep EvaluateCascadeScrollStep(
+            const RenderDDGIProbeGrid& grid,
+            uint32_t cascadeCount,
+            const glm::vec3& cameraPos,
+            const DDGIHistoryFrame& previous);
         void ComputeCaptureScratchLayout(uint32_t maxProbesPerFrame, uint32_t& outCols, uint32_t& outRows,
                                          uint32_t& outWidth, uint32_t& outHeight);
         glm::ivec2 CaptureSlotToTile(uint32_t probeSlot, uint32_t faceIndex, uint32_t captureCols);
         uint32_t ComputeStaggeredUpdateCount(uint32_t probeCount, float updateFraction,
                                              uint32_t maxProbesPerFrame, bool resetSeed);
-        float ComputeProbeMaxDistance(const glm::vec3& gridSpacing);
+        KITE_API float ComputeProbeMaxDistance(const glm::vec3& gridSpacing);
         uint64_t ComputeStateHash(const RenderWorld& world, const SceneRenderSettings& settings);
         KITE_API DDGIMemoryBudget EstimateMemoryBudget(const glm::ivec3& dims,
                                               uint32_t maxProbesPerFrame = DefaultMaxProbesPerFrame,
-                                              bool queryDevice = false);
+                                              bool queryDevice = false,
+                                              uint32_t cascadeCount = 1u);
         void ResolveViewTargetOptions(const SceneRenderSettings& settings, bool isSubCapture,
                                       const RenderDDGIProbeGrid* authored,
-                                      bool& outEnable, std::array<uint32_t, 3>& outGridDims);
+                                      bool& outEnable, std::array<uint32_t, 3>& outGridDims,
+                                      uint32_t* outCascadeCount = nullptr);
     }
 
     // M15 Unit 8 (S8.1 / U8-A): Log-luminance histogram & eye adaptation contract

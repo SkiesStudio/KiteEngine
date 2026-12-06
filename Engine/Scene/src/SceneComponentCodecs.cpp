@@ -1220,7 +1220,31 @@ namespace Kite {
                 MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::ViewBias>("ViewBias", PropertyType::Float)
                     .WithRange(0.0f, 2.0f, 0.01f),
                 MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::NormalBias>("NormalBias", PropertyType::Float)
-                    .WithRange(0.0f, 2.0f, 0.01f)
+                    .WithRange(0.0f, 2.0f, 0.01f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::CascadeCount>("CascadeCount", PropertyType::Int32)
+                    .WithRange(1.0f, 3.0f, 1.0f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::CascadeSpacingScale>("CascadeSpacingScale", PropertyType::Float)
+                    .WithRange(1.5f, 8.0f, 0.25f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::FollowCamera>("FollowCamera", PropertyType::Bool),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::CascadeBlendFraction>("CascadeBlendFraction", PropertyType::Float)
+                    .WithRange(0.05f, 0.45f, 0.01f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::EnableProbeRelocation>("EnableProbeRelocation", PropertyType::Bool),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::EnableProbeClassification>("EnableProbeClassification", PropertyType::Bool),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::RelocationMinFrontfaceDist>("RelocationMinFrontfaceDist", PropertyType::Float)
+                    .WithRange(0.02f, 2.0f, 0.02f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::RelocationMaxOffsetFraction>("RelocationMaxOffsetFraction", PropertyType::Float)
+                    .WithRange(0.0f, 0.45f, 0.02f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::UseCoarseLODCapture>("UseCoarseLODCapture", PropertyType::Bool),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::BackendMode>("BackendMode", PropertyType::Enum)
+                    .WithEnumNames({ "RasterCapture", "RTDDGI" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string {
+                            return static_cast<DDGIBackendMode>(v) == DDGIBackendMode::RTDDGI ? "RTDDGI" : "RasterCapture";
+                        },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>((s == "RTDDGI" || s == "1") ? DDGIBackendMode::RTDDGI : DDGIBackendMode::RasterCapture);
+                            return true;
+                        })
             };
             RegisterReflectedCodec<DDGIProbeGridComponent>(codecs, std::move(desc));
         }

@@ -1,5 +1,6 @@
 #include <glm/gtc/packing.hpp>
 #include <Kite/RenderContracts.hpp>
+#include <Kite/ViewContext.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/Material.hpp>
@@ -1682,12 +1683,121 @@ namespace Kite {
             }
         }
 
-        RHI::RHIDDGIAtlasExtent ComputeAtlasExtent(const glm::ivec3& dims) {
+        RHI::RHIDDGIAtlasExtent ComputeAtlasExtent(const glm::ivec3& dims, uint32_t cascadeCount) {
             if (dims.x <= 0 || dims.y <= 0 || dims.z <= 0) return {};
             return RHI::RHIViewTargets::ComputeDDGIAtlasExtent(
                 static_cast<uint32_t>(dims.x),
                 static_cast<uint32_t>(dims.y),
-                static_cast<uint32_t>(dims.z));
+                static_cast<uint32_t>(dims.z),
+                cascadeCount);
+        }
+
+        int32_t PositiveMod(int32_t value, int32_t modulus) {
+            if (modulus <= 0) return 0;
+            const int32_t rem = value % modulus;
+            return rem < 0 ? (rem + modulus) : rem;
+        }
+
+        glm::ivec3 PositiveMod3(const glm::ivec3& value, const glm::ivec3& dims) {
+            return {
+                PositiveMod(value.x, dims.x),
+                PositiveMod(value.y, dims.y),
+                PositiveMod(value.z, dims.z)
+            };
+        }
+
+        uint32_t ResolveEffectiveCascadeCount(const RenderDDGIProbeGrid& grid, std::string* outClampReason) {
+            if (outClampReason) outClampReason->clear();
+            const uint32_t requested = static_cast<uint32_t>(std::clamp(grid.CascadeCount, 1, static_cast<int>(MaxCascades)));
+            if (grid.GridDimensions.x <= 0 || grid.GridDimensions.y <= 0 || grid.GridDimensions.z <= 0) {
+                return 1u;
+            }
+            const uint32_t maxProbes = std::clamp(static_cast<uint32_t>(grid.MaxProbesPerFrame), 1u, HardMaxProbesPerFrame);
+            for (uint32_t c = requested; c >= 1u; --c) {
+                const auto extent = ComputeAtlasExtent(grid.GridDimensions, c);
+                if (!extent.Valid) continue;
+                const auto budget = EstimateMemoryBudget(grid.GridDimensions, maxProbes, false, c);
+                if (budget.TotalLogicalBytes <= MaxAtlasBudgetBytes) {
+                    if (c < requested && outClampReason) {
+                        *outClampReason = "DDGI cascades clamped from " + std::to_string(requested) +
+                            " to " + std::to_string(c) + " within 64 MiB atlas budget";
+                    }
+                    return c;
+                }
+            }
+            if (requested > 1u && outClampReason) {
+                *outClampReason = "DDGI cascades clamped from " + std::to_string(requested) +
+                    " to 1 within 64 MiB atlas budget";
+            }
+            return 1u;
+        }
+
+        glm::vec3 ComputeCascadeSpacing(const RenderDDGIProbeGrid& grid, uint32_t cascadeIdx) {
+            const float scale = std::isfinite(grid.CascadeSpacingScale)
+                ? std::clamp(grid.CascadeSpacingScale, 1.5f, 8.0f)
+                : 3.0f;
+            const uint32_t clampedIdx = std::min(cascadeIdx, MaxCascades - 1u);
+            const float factor = std::pow(scale, static_cast<float>(clampedIdx));
+            return glm::max(grid.GridSpacing, glm::vec3(0.05f)) * factor;
+        }
+
+        glm::ivec3 ComputeCascadeOriginCell(const RenderDDGIProbeGrid& grid, uint32_t cascadeIdx, const glm::vec3& cameraPos) {
+            if (!grid.FollowCamera) {
+                return glm::ivec3(0);
+            }
+            const glm::vec3 spacing = ComputeCascadeSpacing(grid, cascadeIdx);
+            const glm::vec3 halfSpanCells = glm::vec3(glm::max(grid.GridDimensions - 1, glm::ivec3(0))) * 0.5f;
+            const glm::vec3 idealCellOrigin = (cameraPos - grid.GridOrigin) / spacing - halfSpanCells;
+            return glm::ivec3(glm::round(idealCellOrigin));
+        }
+
+        glm::vec3 ComputeCascadeWorldOrigin(const RenderDDGIProbeGrid& grid, uint32_t cascadeIdx, const glm::vec3& cameraPos) {
+            const glm::vec3 spacing = ComputeCascadeSpacing(grid, cascadeIdx);
+            const glm::ivec3 originCell = ComputeCascadeOriginCell(grid, cascadeIdx, cameraPos);
+            return grid.GridOrigin + glm::vec3(originCell) * spacing;
+        }
+
+        glm::ivec3 ComputeToroidalStorageCoord(const glm::ivec3& localCoord, const glm::ivec3& scrollOffset, const glm::ivec3& dims) {
+            return PositiveMod3(localCoord + scrollOffset, dims);
+        }
+
+        uint32_t PackUpdateBatchSlot(uint32_t globalProbeIdx, uint32_t cascadeIdx, bool resetSlot) {
+            return (globalProbeIdx & 0xFFFFu) |
+                   ((cascadeIdx & 0x3u) << 16u) |
+                   (resetSlot ? (1u << 18u) : 0u);
+        }
+
+        DDGIScrollStep EvaluateCascadeScrollStep(
+            const RenderDDGIProbeGrid& grid,
+            uint32_t cascadeCount,
+            const glm::vec3& cameraPos,
+            const DDGIHistoryFrame& previous) {
+            DDGIScrollStep step{};
+            const uint32_t activeCascades = std::clamp(cascadeCount, 1u, MaxCascades);
+            const glm::ivec3 dims = glm::max(grid.GridDimensions, glm::ivec3(1));
+            for (uint32_t c = 0u; c < activeCascades; ++c) {
+                const glm::ivec3 newOriginCell = ComputeCascadeOriginCell(grid, c, cameraPos);
+                step.OriginCell[c] = newOriginCell;
+                const bool hasPrev = previous.Valid && previous.CascadeCount == activeCascades &&
+                    c < previous.Cascades.size() && previous.Cascades[c].Initialized;
+                if (!hasPrev) {
+                    step.ScrollOffset[c] = PositiveMod3(newOriginCell, dims);
+                    step.DeltaCell[c] = glm::ivec3(0);
+                    step.FullReset[c] = true;
+                    step.AnyInvalidation = true;
+                    continue;
+                }
+                const glm::ivec3 delta = newOriginCell - previous.Cascades[c].OriginCell;
+                step.DeltaCell[c] = delta;
+                step.ScrollOffset[c] = PositiveMod3(previous.Cascades[c].ScrollOffset + delta, dims);
+                if (std::abs(delta.x) >= dims.x || std::abs(delta.y) >= dims.y || std::abs(delta.z) >= dims.z) {
+                    step.FullReset[c] = true;
+                    step.AnyInvalidation = true;
+                } else if (delta.x != 0 || delta.y != 0 || delta.z != 0) {
+                    step.AnyInvalidation = true;
+                }
+            }
+            return step;
         }
 
         bool ValidateGrid(const RenderDDGIProbeGrid& grid, std::string* outReason) {
@@ -1702,8 +1812,18 @@ namespace Kite {
                 return fail("DDGI grid origin/spacing must be finite with strictly positive spacing");
             if (grid.GridDimensions.x <= 0 || grid.GridDimensions.y <= 0 || grid.GridDimensions.z <= 0)
                 return fail("DDGI grid dimensions must be strictly positive");
-            const auto extent = ComputeAtlasExtent(grid.GridDimensions);
-            if (!extent.Valid)
+            if (grid.CascadeCount < 1 || grid.CascadeCount > static_cast<int>(MaxCascades))
+                return fail("DDGI cascade count must be in [1, 3]");
+            if (!std::isfinite(grid.CascadeSpacingScale) || grid.CascadeSpacingScale < 1.0f || grid.CascadeSpacingScale > 8.0f)
+                return fail("DDGI cascade spacing scale must be in [1.0, 8.0]");
+            if (!std::isfinite(grid.CascadeBlendFraction) || grid.CascadeBlendFraction <= 0.0f || grid.CascadeBlendFraction > 0.49f)
+                return fail("DDGI cascade blend fraction must be in (0, 0.49]");
+            if (!std::isfinite(grid.RelocationMinFrontfaceDist) || grid.RelocationMinFrontfaceDist < 0.0f)
+                return fail("DDGI relocation min frontface distance must be finite and non-negative");
+            if (!std::isfinite(grid.RelocationMaxOffsetFraction) || grid.RelocationMaxOffsetFraction < 0.0f || grid.RelocationMaxOffsetFraction > 0.49f)
+                return fail("DDGI relocation max offset fraction must be in [0, 0.49]");
+            const auto singleExtent = ComputeAtlasExtent(grid.GridDimensions, 1u);
+            if (!singleExtent.Valid)
                 return fail("DDGI grid exceeds bounded probe/atlas budget (max 16384 probes, max 8192 atlas extent)");
             if (!std::isfinite(grid.Hysteresis) || grid.Hysteresis < 0.0f || grid.Hysteresis > 0.99f)
                 return fail("DDGI hysteresis must be in [0, 0.99]");
@@ -1798,6 +1918,12 @@ namespace Kite {
                 mixVal(g.GridDimensions);
                 mixVal(g.GridSpacing);
                 mixVal(g.GridOrigin);
+                mixVal(g.CascadeCount);
+                mixVal(g.CascadeSpacingScale);
+                mixVal(g.FollowCamera);
+                mixVal(g.EnableProbeRelocation);
+                mixVal(g.EnableProbeClassification);
+                mixVal(g.BackendMode);
             }
             // Recapture moving geometry and changing radiance through the normal staggered
             // updates. Reset on changes to the light set, grid or material identity.
@@ -1863,9 +1989,9 @@ namespace Kite {
             return hash;
         }
 
-        DDGIMemoryBudget EstimateMemoryBudget(const glm::ivec3& dims, uint32_t maxProbesPerFrame, bool queryDevice) {
+        DDGIMemoryBudget EstimateMemoryBudget(const glm::ivec3& dims, uint32_t maxProbesPerFrame, bool queryDevice, uint32_t cascadeCount) {
             DDGIMemoryBudget budget;
-            budget.Extent = ComputeAtlasExtent(dims);
+            budget.Extent = ComputeAtlasExtent(dims, cascadeCount);
             if (!budget.Extent.Valid) return budget;
             constexpr uint64_t bytesPerRGBA16F = 8ull;
             budget.IrradianceBytes = static_cast<uint64_t>(budget.Extent.IrradianceWidth) *
@@ -1898,8 +2024,10 @@ namespace Kite {
 
         void ResolveViewTargetOptions(const SceneRenderSettings& settings, bool isSubCapture,
                                       const RenderDDGIProbeGrid* authored,
-                                      bool& outEnable, std::array<uint32_t, 3>& outGridDims) {
+                                      bool& outEnable, std::array<uint32_t, 3>& outGridDims,
+                                      uint32_t* outCascadeCount) {
             outGridDims = {0u, 0u, 0u};
+            if (outCascadeCount) *outCascadeCount = 1u;
             outEnable = settings.EnableDDGI && !isSubCapture && settings.MSAASamples == 1u &&
                 authored && authored->Enabled && ValidateGrid(*authored);
             if (!outEnable) return;
@@ -1908,6 +2036,9 @@ namespace Kite {
                 static_cast<uint32_t>(authored->GridDimensions.y),
                 static_cast<uint32_t>(authored->GridDimensions.z)
             };
+            if (outCascadeCount) {
+                *outCascadeCount = ResolveEffectiveCascadeCount(*authored);
+            }
         }
     } // namespace DDGIContract
 
@@ -2024,11 +2155,13 @@ namespace Kite {
             desc.EnableAutoExposure = resolvedSettings.EnableAutoExposure;
 
             std::array<uint32_t, 3> ddgiDims{0u, 0u, 0u};
+            uint32_t ddgiCascades = 1u;
             DDGIContract::ResolveViewTargetOptions(
-                resolvedSettings, input.IsSubCapture, input.DDGIProbeGrid, desc.EnableDDGI, ddgiDims);
+                resolvedSettings, input.IsSubCapture, input.DDGIProbeGrid, desc.EnableDDGI, ddgiDims, &ddgiCascades);
             desc.DDGIGridX = ddgiDims[0];
             desc.DDGIGridY = ddgiDims[1];
             desc.DDGIGridZ = ddgiDims[2];
+            desc.DDGICascadeCount = ddgiCascades;
 
             FroxelFogContract::ResolveViewTargetOptions(
                 resolvedSettings, input.IsSubCapture, desc.EnableDepth,

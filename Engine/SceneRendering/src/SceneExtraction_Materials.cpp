@@ -142,6 +142,16 @@ namespace Kite {
                 rgrid.Hysteresis = ddgi.Hysteresis;
                 rgrid.ViewBias = ddgi.ViewBias;
                 rgrid.NormalBias = ddgi.NormalBias;
+                rgrid.CascadeCount = ddgi.CascadeCount;
+                rgrid.CascadeSpacingScale = ddgi.CascadeSpacingScale;
+                rgrid.FollowCamera = ddgi.FollowCamera;
+                rgrid.CascadeBlendFraction = ddgi.CascadeBlendFraction;
+                rgrid.EnableProbeRelocation = ddgi.EnableProbeRelocation;
+                rgrid.EnableProbeClassification = ddgi.EnableProbeClassification;
+                rgrid.RelocationMinFrontfaceDist = ddgi.RelocationMinFrontfaceDist;
+                rgrid.RelocationMaxOffsetFraction = ddgi.RelocationMaxOffsetFraction;
+                rgrid.UseCoarseLODCapture = ddgi.UseCoarseLODCapture;
+                rgrid.BackendMode = ddgi.BackendMode;
                 return rgrid;
             }
             return std::nullopt;

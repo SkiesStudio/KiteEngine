@@ -97,23 +97,28 @@ namespace Kite::RHI {
         return true;
     }
 
-    RHIDDGIAtlasExtent RHIViewTargets::ComputeDDGIAtlasExtent(uint32_t gridX, uint32_t gridY, uint32_t gridZ) {
+    RHIDDGIAtlasExtent RHIViewTargets::ComputeDDGIAtlasExtent(uint32_t gridX, uint32_t gridY, uint32_t gridZ,
+                                                              uint32_t cascadeCount) {
         if (!gridX || !gridY || !gridZ ||
             gridX > MaxDDGIProbes || gridY > MaxDDGIProbes || gridZ > MaxDDGIProbes) return {};
-        const uint64_t total64 = static_cast<uint64_t>(gridX) * gridY * gridZ;
+        const uint32_t safeCascades = std::clamp(cascadeCount, 1u, MaxDDGICascades);
+        const uint64_t perCascade64 = static_cast<uint64_t>(gridX) * gridY * gridZ;
+        if (perCascade64 > MaxDDGIProbes) return {};
+        const uint64_t total64 = perCascade64 * safeCascades;
         if (total64 > MaxDDGIProbes) return {};
-        const uint32_t probeCount = static_cast<uint32_t>(total64);
-        const uint32_t cols = std::max(1u, static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<double>(probeCount)))));
-        const uint32_t rows = (probeCount + cols - 1u) / cols;
+        const uint32_t probesPerCascade = static_cast<uint32_t>(perCascade64);
+        const uint32_t totalProbes = static_cast<uint32_t>(total64);
+        const uint32_t cols = std::max(1u, static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<double>(totalProbes)))));
+        const uint32_t rows = (totalProbes + cols - 1u) / cols;
         const uint32_t irradW = cols * DDGIIrradianceTileSize;
         const uint32_t irradH = rows * DDGIIrradianceTileSize;
         const uint32_t distW = cols * DDGIDistanceTileSize;
-        const uint32_t distH = rows * DDGIDistanceTileSize;
+        const uint32_t distH = rows * DDGIDistanceTileSize + rows;
         if (irradW > MaxDDGIAtlasDimension || irradH > MaxDDGIAtlasDimension ||
             distW > MaxDDGIAtlasDimension || distH > MaxDDGIAtlasDimension) {
             return {};
         }
-        return { probeCount, cols, rows, irradW, irradH, distW, distH, true };
+        return { totalProbes, cols, rows, irradW, irradH, distW, distH, true, probesPerCascade, safeCascades };
     }
 
     RHIFroxelGridExtent RHIViewTargets::ComputeFroxelGridExtent(uint32_t width, uint32_t height, uint8_t qualityTier) {
@@ -233,7 +238,8 @@ namespace Kite::RHI {
             const uint32_t gx = (m_Desc.DDGIGridX == 0 && m_Desc.DDGIGridY == 0 && m_Desc.DDGIGridZ == 0) ? 1u : m_Desc.DDGIGridX;
             const uint32_t gy = (m_Desc.DDGIGridX == 0 && m_Desc.DDGIGridY == 0 && m_Desc.DDGIGridZ == 0) ? 1u : m_Desc.DDGIGridY;
             const uint32_t gz = (m_Desc.DDGIGridX == 0 && m_Desc.DDGIGridY == 0 && m_Desc.DDGIGridZ == 0) ? 1u : m_Desc.DDGIGridZ;
-            const auto ddgiExtent = ComputeDDGIAtlasExtent(gx, gy, gz);
+            const uint32_t cascades = std::clamp(m_Desc.DDGICascadeCount, 1u, MaxDDGICascades);
+            const auto ddgiExtent = ComputeDDGIAtlasExtent(gx, gy, gz, cascades);
             if (!ddgiExtent.Valid ||
                 !check2D(RHIViewTarget::DDGI, ddgiExtent.IrradianceWidth, ddgiExtent.IrradianceHeight, RHITextureFormat::RGBA16_FLOAT) ||
                 !Get(RHIViewTarget::DDGI)->GetUAV() ||
@@ -470,7 +476,8 @@ namespace Kite::RHI {
             const uint32_t gx = (desc.DDGIGridX == 0 && desc.DDGIGridY == 0 && desc.DDGIGridZ == 0) ? 1u : desc.DDGIGridX;
             const uint32_t gy = (desc.DDGIGridX == 0 && desc.DDGIGridY == 0 && desc.DDGIGridZ == 0) ? 1u : desc.DDGIGridY;
             const uint32_t gz = (desc.DDGIGridX == 0 && desc.DDGIGridY == 0 && desc.DDGIGridZ == 0) ? 1u : desc.DDGIGridZ;
-            const auto ddgiExtent = ComputeDDGIAtlasExtent(gx, gy, gz);
+            const uint32_t cascades = std::clamp(desc.DDGICascadeCount, 1u, MaxDDGICascades);
+            const auto ddgiExtent = ComputeDDGIAtlasExtent(gx, gy, gz, cascades);
             if (!ddgiExtent.Valid) return false;
             auto irradTex = std::make_unique<RHITexture>();
             auto irradDesc = RHITextureDesc::StorageTexture2D(

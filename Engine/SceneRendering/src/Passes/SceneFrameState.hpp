@@ -87,6 +87,8 @@ namespace Kite::Passes {
         uint64_t DDGIHash = 0;
         uint64_t DDGIStartMatGen = 0;
         bool DDGIResetSeed = false;
+        bool DDGINeedsClearPass = false;
+        DDGIContract::DDGIScrollStep DDGIScrollStep{};
         GIFrame CurrentGIFrame{};
 
         RHI::RHITexture* OpaqueSceneColor = nullptr;

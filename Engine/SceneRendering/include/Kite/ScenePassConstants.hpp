@@ -145,7 +145,7 @@ namespace Kite {
     static_assert(sizeof(RHIExposureConstants) == 256, "RHIExposureConstants must be 256 bytes aligned!");
 
     using RHIDDGIConstants = DDGIContract::DDGIShaderConstants;
-    static_assert(sizeof(RHIDDGIConstants) == 256);
+    static_assert(sizeof(RHIDDGIConstants) == 512);
 
     // 256-byte CBV aligned constants for TAA pass
     struct alignas(256) RHITAAConstants {

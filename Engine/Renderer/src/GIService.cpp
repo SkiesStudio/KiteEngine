@@ -23,20 +23,43 @@ namespace Kite {
                                               : ("ddgi_invalid_grid: " + reason + "; IBL diffuse fallback");
             return frame;
         }
-        const auto extent = DDGIContract::ComputeAtlasExtent(grid.GridDimensions);
+        std::string clampReason;
+        const uint32_t effectiveCascades = DDGIContract::ResolveEffectiveCascadeCount(grid, &clampReason);
+        const auto extent = DDGIContract::ComputeAtlasExtent(grid.GridDimensions, effectiveCascades);
         frame.GridDimensions = grid.GridDimensions;
         frame.GridSpacing = grid.GridSpacing;
         frame.GridOrigin = grid.GridOrigin;
         frame.EnergyMultiplier = energy;
         frame.ProbeCount = extent.ProbeCount;
+        frame.ProbesPerCascade = extent.ProbesPerCascade;
+        frame.CascadeCount = extent.CascadeCount;
+        frame.CascadeSpacingScale = std::clamp(grid.CascadeSpacingScale, 1.5f, 8.0f);
+        frame.FollowCamera = grid.FollowCamera;
+        frame.CascadeBlendFraction = std::clamp(grid.CascadeBlendFraction, 0.05f, 0.45f);
+        frame.EnableProbeRelocation = grid.EnableProbeRelocation;
+        frame.EnableProbeClassification = grid.EnableProbeClassification;
+        frame.RelocationMinFrontfaceDist = std::clamp(grid.RelocationMinFrontfaceDist, 0.02f, 2.0f);
+        frame.RelocationMaxOffsetFraction = std::clamp(grid.RelocationMaxOffsetFraction, 0.0f, 0.45f);
+        frame.UseCoarseLODCapture = grid.UseCoarseLODCapture;
+        frame.RequestedBackend = grid.BackendMode;
+        frame.EffectiveBackend = DDGIBackendMode::RasterCapture; // M16 RT-DDGI falls back cleanly until RT is enabled
         frame.MaxProbesPerFrame = std::clamp(static_cast<uint32_t>(grid.MaxProbesPerFrame), 1u, DDGIContract::HardMaxProbesPerFrame);
         frame.UpdateFraction = std::clamp(grid.UpdateFraction, 0.01f, 1.0f);
         frame.Hysteresis = std::clamp(grid.Hysteresis, 0.0f, 0.99f);
         frame.ViewBias = std::max(0.0f, grid.ViewBias);
         frame.NormalBias = std::max(0.0f, grid.NormalBias);
+        const auto budget = DDGIContract::EstimateMemoryBudget(
+            grid.GridDimensions, frame.MaxProbesPerFrame, false, frame.CascadeCount);
+        frame.AtlasBytes = budget.IrradianceBytes + budget.DistanceBytes;
         frame.Status = GIFrameStatus::Experimental;
         frame.UpdateScheduled = true;
         frame.Diagnostic = "ddgi_experimental_update_scheduled";
+        if (grid.BackendMode == DDGIBackendMode::RTDDGI) {
+            frame.Diagnostic += "; rt_ddgi_deferred_fallback: RasterCapture";
+        }
+        if (!clampReason.empty()) {
+            frame.Diagnostic += "; " + clampReason;
+        }
         return frame;
     }
 }

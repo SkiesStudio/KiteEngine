@@ -170,6 +170,16 @@ namespace Kite {
         float Hysteresis = 0.90f;
         float ViewBias = 0.15f;
         float NormalBias = 0.08f;
+        int CascadeCount = 3;
+        float CascadeSpacingScale = 3.0f;
+        bool FollowCamera = true;
+        float CascadeBlendFraction = 0.15f;
+        bool EnableProbeRelocation = true;
+        bool EnableProbeClassification = true;
+        float RelocationMinFrontfaceDist = 0.25f;
+        float RelocationMaxOffsetFraction = 0.45f;
+        bool UseCoarseLODCapture = true;
+        DDGIBackendMode BackendMode = DDGIBackendMode::RasterCapture;
 
         DDGIProbeGridComponent() = default;
         DDGIProbeGridComponent(const glm::ivec3& dims, const glm::vec3& spacing)

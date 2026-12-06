@@ -213,7 +213,17 @@ namespace Kite {
                 committed.StateHash = fs.DDGIPlanData.StateHash;
                 committed.NextProbeCursor = fs.DDGIPlanData.NextProbeCursor;
                 committed.ProbeCount = fs.DDGIPlanData.ProbeCount;
+                committed.ProbesPerCascade = fs.DDGIPlanData.ProbesPerCascade;
+                committed.CascadeCount = fs.DDGIPlanData.CascadeCount;
                 committed.UpdatedProbeCount = fs.DDGIPlanData.UpdateCount;
+                committed.PendingDirtyCount = fs.DDGIPlanData.PendingDirtyCount;
+                committed.NextCascadeCursor = fs.DDGIPlanData.NextCascadeCursor;
+                for (uint32_t c = 0u; c < fs.DDGIPlanData.CascadeCount && c < 3u; ++c) {
+                    committed.Cascades[c].OriginCell = fs.DDGIPlanData.ScrollStep.OriginCell[c];
+                    committed.Cascades[c].ScrollOffset = fs.DDGIPlanData.ScrollStep.ScrollOffset[c];
+                    committed.Cascades[c].RoundRobinCursor = fs.DDGIPlanData.NextCascadeCursors[c];
+                    committed.Cascades[c].Initialized = true;
+                }
                 committed.Valid = true;
                 viewCtx.CommitDDGIHistory(committed);
             }

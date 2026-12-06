@@ -157,15 +157,23 @@ namespace Kite {
         }
         lt.DDGIStartMatGen = view.MaterialGeneration;
         lt.DDGIHash = 0ull;
+        lt.DDGIScrollStep = {};
+        lt.DDGINeedsClearPass = false;
         DDGIHistoryFrame prevDDGI{};
         if (lt.UseDDGI) {
             lt.DDGIHash = DDGIContract::ComputeStateHash(world, settings);
             prevDDGI = viewCtx.GetDDGIHistory();
-            if (prevDDGI.StateHash != lt.DDGIHash || prevDDGI.ProbeCount != inputs.giFrame.ProbeCount) {
+            if (prevDDGI.StateHash != lt.DDGIHash ||
+                prevDDGI.ProbeCount != inputs.giFrame.ProbeCount ||
+                prevDDGI.ProbesPerCascade != inputs.giFrame.ProbesPerCascade ||
+                prevDDGI.CascadeCount != inputs.giFrame.CascadeCount) {
                 prevDDGI = {};
             }
+            lt.DDGIScrollStep = DDGIContract::EvaluateCascadeScrollStep(
+                *world.DDGIProbeGrid, inputs.giFrame.CascadeCount, camera.GetPosition(), prevDDGI);
         }
         lt.DDGIResetSeed = lt.UseDDGI && !prevDDGI.Valid;
+        lt.DDGINeedsClearPass = lt.UseDDGI && (lt.DDGIResetSeed || lt.DDGIScrollStep.AnyInvalidation);
         lt.DDGICaptureColorRes = lt.UseDDGI ? graph.Import("DDGICaptureColor", m_DDGIPass->GetCaptureColor().GetNative()) : output;
         lt.DDGICaptureDepthRes = lt.UseDDGI ? graph.Import("DDGICaptureDepth", m_DDGIPass->GetCaptureDepth().GetNative()) : base.SceneDepth;
         lt.DDGIOutput = lt.UseDDGI ? graph.Import("DDGIOutput", lt.DDGIIrradTex->GetNative(), !lt.DDGIResetSeed) : output;
@@ -568,9 +576,12 @@ namespace Kite {
         fs.DDGIHash = lt.DDGIHash;
         fs.DDGIStartMatGen = lt.DDGIStartMatGen;
         fs.DDGIResetSeed = lt.DDGIResetSeed;
+        fs.DDGINeedsClearPass = lt.DDGINeedsClearPass;
+        fs.DDGIScrollStep = lt.DDGIScrollStep;
         fs.CurrentGIFrame = inputs.giFrame;
         fs.DDGIPlanData.Active = lt.UseDDGI;
         fs.DDGIPlanData.ResetSeed = lt.DDGIResetSeed;
+        fs.DDGIPlanData.NeedsClearPass = lt.DDGINeedsClearPass;
         fs.OpaqueSceneColor = m_OpaqueSceneColor;
         fs.OpaqueSceneDepth = m_OpaqueSceneDepth;
         fs.FroxelIntegratedTex = pp.FroxelIntegratedTex;

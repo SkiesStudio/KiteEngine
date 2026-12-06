@@ -25,6 +25,8 @@ namespace Kite::RHI {
         uint32_t DistanceWidth = 0;
         uint32_t DistanceHeight = 0;
         bool Valid = false;
+        uint32_t ProbesPerCascade = 0;
+        uint32_t CascadeCount = 1;
         bool operator==(const RHIDDGIAtlasExtent&) const = default;
     };
     struct RHIFroxelGridExtent {
@@ -57,6 +59,7 @@ namespace Kite::RHI {
         bool EnableVolumetricFog = false;
         uint8_t FroxelQuality = 2; // 0: Low, 1: Medium, 2: High (160x90x64 reference), 3: Ultra
         uint32_t DDGIGridX = 0, DDGIGridY = 0, DDGIGridZ = 0;
+        uint32_t DDGICascadeCount = 1;
 
         uint32_t EffectiveInternalWidth() const { return InternalWidth ? InternalWidth : Width; }
         uint32_t EffectiveInternalHeight() const { return InternalHeight ? InternalHeight : Height; }
@@ -83,6 +86,7 @@ namespace Kite::RHI {
         static constexpr uint32_t DDGIDistanceInterior = 14;
         static constexpr uint32_t DDGIDistanceBorder = 1;
         static constexpr uint32_t DDGIDistanceTileSize = DDGIDistanceInterior + 2 * DDGIDistanceBorder; // 16x16
+        static constexpr uint32_t MaxDDGICascades = 3;
         static constexpr uint32_t MaxDDGIProbes = 16384; // Matches 32x16x32 reference grid
         static constexpr uint32_t MaxDDGIAtlasDimension = 8192;
 
@@ -103,8 +107,9 @@ namespace Kite::RHI {
         // Tier 2 (High) resolves to 160x90x64 at 720p/1080p/1440p; invalid inputs return {0, 0, 0}.
         KITE_API static RHIFroxelGridExtent ComputeFroxelGridExtent(uint32_t width, uint32_t height, uint8_t qualityTier);
         KITE_API static const RHIFroxelTierSpec* GetFroxelTierSpec(uint8_t qualityTier);
-        // Bounded 2D octahedral atlas layout for an active DDGI probe grid.
-        KITE_API static RHIDDGIAtlasExtent ComputeDDGIAtlasExtent(uint32_t gridX, uint32_t gridY, uint32_t gridZ);
+        // Bounded 2D octahedral atlas layout for an active multi-cascade DDGI probe grid.
+        KITE_API static RHIDDGIAtlasExtent ComputeDDGIAtlasExtent(uint32_t gridX, uint32_t gridY, uint32_t gridZ,
+                                                                 uint32_t cascadeCount = 1);
         // Validated 6-level Bloom mip dimensions for arbitrary/odd/small viewports.
         KITE_API static bool ComputeBloomExtent(uint32_t fullWidth, uint32_t fullHeight, uint32_t level,
                                        uint32_t& outWidth, uint32_t& outHeight);

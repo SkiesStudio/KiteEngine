@@ -2,6 +2,7 @@
 
 #include <Kite/Export.hpp>
 #include <Kite/TrackedTempArena.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RenderTransientGraph.hpp>
 #include <Kite/RenderTransientFrame.hpp>
@@ -394,6 +395,8 @@ namespace Kite {
         uint64_t DDGIStartMatGen = 0ull;
         uint64_t DDGIHash = 0ull;
         bool DDGIResetSeed = false;
+        bool DDGINeedsClearPass = false;
+        DDGIContract::DDGIScrollStep DDGIScrollStep{};
         RenderGraph::Resource DDGICaptureColorRes = UINT32_MAX;
         RenderGraph::Resource DDGICaptureDepthRes = UINT32_MAX;
         RenderGraph::Resource DDGIOutput = UINT32_MAX;

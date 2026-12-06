@@ -89,11 +89,23 @@ namespace Kite {
         bool Valid = false;
     };
 
+    struct DDGICascadeHistory {
+        glm::ivec3 OriginCell{ 0 };
+        glm::ivec3 ScrollOffset{ 0 };
+        uint32_t RoundRobinCursor = 0;
+        bool Initialized = false;
+    };
+
     struct DDGIHistoryFrame {
         uint64_t StateHash = 0;
         uint32_t NextProbeCursor = 0;
         uint32_t ProbeCount = 0;
         uint32_t UpdatedProbeCount = 0;
+        uint32_t ProbesPerCascade = 0;
+        uint32_t CascadeCount = 1;
+        uint32_t PendingDirtyCount = 0;
+        uint32_t NextCascadeCursor = 0;
+        std::array<DDGICascadeHistory, 3> Cascades{};
         bool Valid = false;
     };
 

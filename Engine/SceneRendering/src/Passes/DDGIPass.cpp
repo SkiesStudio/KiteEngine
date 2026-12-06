@@ -47,6 +47,14 @@ namespace Kite::Passes {
             Shutdown();
             return false;
         }
+        for (size_t i = 0; i < m_CaptureSceneNames.size(); ++i) {
+            m_CaptureSceneNames[i] = "DDGICapScene_" + std::to_string(i);
+            m_CaptureSkyNames[i] = "DDGICapSky_" + std::to_string(i);
+        }
+        for (auto& state : m_ViewDirtyStates) {
+            state = {};
+            state.DirtyQueue.reserve(256);
+        }
         RHIBufferRingDesc constRingDesc{};
         constRingDesc.BufferDesc = RHIBufferDesc::Constant(
             sizeof(RHIDDGIConstants), RHIMemoryLocation::HostUpload, "DDGIConstantsBuffer");
@@ -262,7 +270,7 @@ namespace Kite::Passes {
         if (!m_Frame->Plan) {
             return RenderPassResult::Failed("DDGIPass: missing frame plan");
         }
-        if (m_Frame->Plan->ResetSeed &&
+        if (m_Frame->Plan->NeedsClearPass &&
             !m_Recorder.PrepareUniform("DDGISeed", sizeof(RHIDDGIConstants))) {
             return RenderPassResult::Failed("DDGIPass: failed to prepare seed uniform");
         }
@@ -285,8 +293,9 @@ namespace Kite::Passes {
         uint32_t localDispatch = 0;
         uint32_t& drawRef = m_Frame->DrawCount ? *m_Frame->DrawCount : localDraw;
         uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
-        if (!RecordCapture(*context.Commands, *m_Frame->Plan, m_Frame->CaptureInputs, m_Recorder, drawRef) ||
-            !RecordSeedAndUpdate(*context.Commands, *m_Frame->Plan, m_Recorder, dispatchRef)) {
+        if (!RecordSeedIfNeeded(*context.Commands, *m_Frame->Plan, m_Recorder, dispatchRef) ||
+            !RecordCapture(*context.Commands, *m_Frame->Plan, m_Frame->CaptureInputs, m_Recorder, drawRef) ||
+            !RecordUpdate(*context.Commands, *m_Frame->Plan, m_Recorder, dispatchRef)) {
             return RenderPassResult::Failed("DDGIPass: recording failed");
         }
         return {};
@@ -296,186 +305,6 @@ namespace Kite::Passes {
         m_Recorder.EndRendering();
         m_Recorder.Reset();
         m_Frame.reset();
-    }
-
-    bool DDGIPass::BuildPlan(
-        ViewContext& viewCtx,
-        const RenderWorld& world,
-        const DDGIHistoryFrame& previous,
-        uint64_t stateHash,
-        const GIFrame& giFrame,
-        const RHI::RHISceneConstants& mainSceneConstants,
-        const RHISkyboxConstants* skyboxBaseConstants,
-        bool hasSkyboxDraw,
-        RHIViewTargets* viewTargets,
-        std::vector<DDGICaptureDraw>&& draws,
-        DDGIPlan& outPlan) {
-        outPlan = DDGIPlan{};
-        if (!giFrame.UpdateScheduled || !world.DDGIProbeGrid || !viewTargets) {
-            return true;
-        }
-        auto* irrad = viewTargets->GetDDGI();
-        auto* dist = viewTargets->GetDDGIDistance();
-        if (!irrad || !irrad->IsValid() || !irrad->GetUAV() || !irrad->GetSRV() ||
-            !dist || !dist->IsValid() || !dist->GetUAV() || !dist->GetSRV()) {
-            return false;
-        }
-        if (!EnsureScratchTargets()) {
-            return false;
-        }
-
-        const auto& grid = *world.DDGIProbeGrid;
-        const auto extent = DDGIContract::ComputeAtlasExtent(grid.GridDimensions);
-        if (!extent.Valid || extent.ProbeCount == 0 ||
-            irrad->GetWidth() != extent.IrradianceWidth || irrad->GetHeight() != extent.IrradianceHeight ||
-            dist->GetWidth() != extent.DistanceWidth || dist->GetHeight() != extent.DistanceHeight) {
-            return false;
-        }
-
-        const bool hasHistory = previous.Valid;
-        const bool resetSeed = !hasHistory;
-        const uint32_t startCursor = resetSeed ? 0u : (previous.NextProbeCursor % extent.ProbeCount);
-        const uint32_t updateCount = DDGIContract::ComputeStaggeredUpdateCount(
-            extent.ProbeCount, giFrame.UpdateFraction, giFrame.MaxProbesPerFrame, resetSeed);
-        if (updateCount == 0u) {
-            return false;
-        }
-
-        uint32_t capCols = 0, capRows = 0, capW = 0, capH = 0;
-        DDGIContract::ComputeCaptureScratchLayout(updateCount, capCols, capRows, capW, capH);
-
-        const float maxRayDist = DDGIContract::ComputeProbeMaxDistance(grid.GridSpacing);
-        const float captureNear = 0.05f;
-        const float captureFar = std::max(maxRayDist * 2.0f, 100.0f);
-
-        outPlan.Active = true;
-        outPlan.ResetSeed = resetSeed;
-        outPlan.HasHistory = hasHistory;
-        outPlan.HasSkyboxDraw = hasSkyboxDraw && skyboxBaseConstants != nullptr;
-        outPlan.StateHash = stateHash;
-        outPlan.ProbeCount = extent.ProbeCount;
-        outPlan.StartProbeCursor = startCursor;
-        outPlan.UpdateCount = updateCount;
-        outPlan.NextProbeCursor = (startCursor + updateCount) % extent.ProbeCount;
-        outPlan.CaptureCols = capCols;
-        outPlan.CaptureRows = capRows;
-        outPlan.CaptureWidth = capW;
-        outPlan.CaptureHeight = capH;
-        outPlan.CaptureNear = captureNear;
-        outPlan.CaptureFar = captureFar;
-        outPlan.ProbeMaxDistance = maxRayDist;
-        outPlan.AtlasExtent = extent;
-        outPlan.Draws = std::move(draws);
-
-        auto& cb = outPlan.Constants;
-        cb.ScreenSize = glm::vec4(
-            static_cast<float>(viewCtx.GetInput().Width),
-            static_cast<float>(viewCtx.GetInput().Height),
-            1.0f / static_cast<float>(std::max(1u, viewCtx.GetInput().Width)),
-            1.0f / static_cast<float>(std::max(1u, viewCtx.GetInput().Height)));
-        cb.AtlasSize = glm::vec4(
-            static_cast<float>(extent.IrradianceWidth),
-            static_cast<float>(extent.IrradianceHeight),
-            static_cast<float>(extent.DistanceWidth),
-            static_cast<float>(extent.DistanceHeight));
-        cb.GridDimensions = glm::vec4(
-            static_cast<float>(grid.GridDimensions.x),
-            static_cast<float>(grid.GridDimensions.y),
-            static_cast<float>(grid.GridDimensions.z),
-            static_cast<float>(extent.ProbeCount));
-        cb.GridOrigin = glm::vec4(grid.GridOrigin, static_cast<float>(extent.AtlasCols));
-        cb.GridSpacing = glm::vec4(grid.GridSpacing, maxRayDist);
-        cb.Params = glm::vec4(
-            giFrame.EnergyMultiplier,
-            giFrame.Hysteresis,
-            giFrame.ViewBias,
-            giFrame.NormalBias);
-        cb.UpdateParams = glm::vec4(
-            static_cast<float>(startCursor),
-            static_cast<float>(updateCount),
-            static_cast<float>(capCols),
-            static_cast<float>(DDGIContract::CaptureFaceResolution));
-        cb.Flags = glm::vec4(
-            1.0f, // Forward diffuse GI sampling enabled after DDGIUpdate completes
-            hasHistory ? 1.0f : 0.0f,
-            resetSeed ? 1.0f : 0.0f,
-            static_cast<float>(extent.AtlasRows));
-        cb.ClipParams = glm::vec4(captureNear, captureFar, 0.0f, 0.0f);
-
-        // Multi-bounce capture samples prior-frame DDGI irradiance only when steady-state history exists.
-        auto* captureConstsCB = viewCtx.PreparePassUniform("DDGICaptureConsts", sizeof(DDGIContract::DDGIShaderConstants));
-        if (!captureConstsCB) {
-            return false;
-        }
-        DDGIContract::DDGIShaderConstants captureConstants = cb;
-        captureConstants.Flags.x = hasHistory ? 1.0f : 0.0f;
-        // Apply the authored energy gain at the receiver without amplifying the feedback loop.
-        captureConstants.Params.x = 1.0f;
-        const auto& shadowView = mainSceneConstants.View;
-        captureConstants.CaptureShadowDepth = -glm::vec4(
-            shadowView[0][2], shadowView[1][2], shadowView[2][2], shadowView[3][2]);
-        if (!captureConstsCB->UpdateData(&captureConstants, sizeof(captureConstants))) {
-            return false;
-        }
-        outPlan.CaptureConstantsCB = captureConstsCB;
-
-        const uint32_t totalFaces = updateCount * DDGIContract::FacesPerProbe;
-        outPlan.Faces.reserve(totalFaces);
-        for (uint32_t slot = 0; slot < updateCount; ++slot) {
-            const uint32_t probeIdx = (startCursor + slot) % extent.ProbeCount;
-            const glm::vec3 probePos = DDGIContract::ProbeIndexToWorldPos(probeIdx, grid);
-            for (uint32_t face = 0; face < DDGIContract::FacesPerProbe; ++face) {
-                const uint32_t linearIdx = slot * DDGIContract::FacesPerProbe + face;
-                const glm::ivec2 tile = DDGIContract::CaptureSlotToTile(slot, face, capCols);
-                const PerspectiveCamera faceCam = ReflectionCaptureContract::BuildCubeFaceCamera(
-                    probePos, face, captureNear, captureFar);
-
-                auto* sceneCB = viewCtx.PreparePassUniform(
-                    "DDGICapScene_" + std::to_string(linearIdx), sizeof(RHISceneConstants));
-                if (!sceneCB) {
-                    return false;
-                }
-                RHISceneConstants faceScene = mainSceneConstants;
-                faceScene.View = faceCam.GetViewMatrix();
-                faceScene.Projection = faceCam.GetProjectionMatrixZO();
-                faceScene.ViewProjection = faceCam.GetViewProjectionMatrixZO();
-                faceScene.CameraPosition = glm::vec4(probePos, 1.0f); // Always linear HDR capture
-                if (!sceneCB->UpdateData(&faceScene, sizeof(RHISceneConstants))) {
-                    return false;
-                }
-
-                RHIBuffer* skyCB = nullptr;
-                if (outPlan.HasSkyboxDraw) {
-                    skyCB = viewCtx.PreparePassUniform(
-                        "DDGICapSky_" + std::to_string(linearIdx), sizeof(RHISkyboxConstants));
-                    if (!skyCB) {
-                        return false;
-                    }
-                    RHISkyboxConstants faceSky = *skyboxBaseConstants;
-                    faceSky.InvViewProjection = glm::inverse(
-                        faceCam.GetUnclippedProjectionMatrixZO() * faceCam.GetViewMatrix());
-                    faceSky.CameraPosition = glm::vec4(probePos, 1.0f);
-                    faceSky.Params.z = -1.0f; // Force linear HDR radiance into capture atlas
-                    faceSky.Params.w = 1.0f;
-                    if (faceSky.Reserved[0].x > 0.5f) {
-                        faceSky.Reserved[0].z = skyboxBaseConstants->Reserved[0].z;
-                    }
-                    if (!skyCB->UpdateData(&faceSky, sizeof(RHISkyboxConstants))) {
-                        return false;
-                    }
-                }
-
-                DDGICaptureFaceTarget target{};
-                target.ProbeSlot = slot;
-                target.FaceIndex = face;
-                target.TileX = static_cast<uint32_t>(tile.x);
-                target.TileY = static_cast<uint32_t>(tile.y);
-                target.SceneCB = sceneCB;
-                target.SkyCB = skyCB;
-                outPlan.Faces.push_back(target);
-            }
-        }
-        return true;
     }
 
     void DDGIPass::Declare(
@@ -496,6 +325,14 @@ namespace Kite::Passes {
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
 
+        if (plan.NeedsClearPass) {
+            const Access clearAccess = plan.ResetSeed ? Access::Write : Access::ReadWrite;
+            graph.AddPass("DDGISeed", {
+                {irradAtlas, Layout::ShaderResourceStorage, clearAccess},
+                {distAtlas, Layout::ShaderResourceStorage, clearAccess}
+            });
+        }
+
         std::vector<RenderGraph::Use> capUses{
             {captureColor, Layout::ColorAttachment, Access::Write, Load::Clear},
             {captureDepth, Layout::DepthStencilWrite, Access::Write, Load::Clear}
@@ -511,13 +348,6 @@ namespace Kite::Passes {
             capUses.push_back({localShadowAtlas, Layout::ShaderResource});
         }
         graph.AddPass("DDGICapture", std::move(capUses));
-
-        if (plan.ResetSeed) {
-            graph.AddPass("DDGISeed", {
-                {irradAtlas, Layout::ShaderResourceStorage, Access::Write},
-                {distAtlas, Layout::ShaderResourceStorage, Access::Write}
-            });
-        }
 
         graph.AddPass("DDGIUpdate", {
             {captureColor, Layout::ShaderResource},
@@ -628,7 +458,7 @@ namespace Kite::Passes {
         }
 
         // Only declare SRV descriptor set reads via DeclareRead; UAV storage sets use ShaderResourceStorage in Declare()
-        if (plan.ResetSeed && !graph.DeclareRead("DDGISeed", textureSet)) {
+        if (plan.NeedsClearPass && !graph.DeclareRead("DDGISeed", textureSet)) {
             return false;
         }
         return graph.DeclareRead("DDGIUpdate", textureSet);
@@ -807,7 +637,41 @@ namespace Kite::Passes {
         return cmd.IsRecording();
     }
 
-    bool DDGIPass::RecordSeedAndUpdate(
+    bool DDGIPass::RecordSeedIfNeeded(
+        RHICommandBuffer& cmd,
+        const DDGIPlan& plan,
+        PassRecorder& recorder,
+        uint32_t& outDispatchCount) {
+        if (!plan.Active || !plan.NeedsClearPass) {
+            return true;
+        }
+        auto* poolPtr = m_DescriptorRing.GetActivePool();
+        auto* textureSet = m_DescriptorRing.GetActiveSet(0);
+        auto* storageSet = m_DescriptorRing.GetActiveSet(1);
+        if (!IsInitialized() || !poolPtr || !textureSet || !storageSet) {
+            return false;
+        }
+        auto& pool = *poolPtr;
+
+        if (!recorder.BeginPass("DDGISeed") ||
+            !recorder.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {
+            return false;
+        }
+        cmd.SetPipeline(m_SeedPipeline);
+        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
+        cmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+        pool.Bind(cmd.GetNative());
+        if (!recorder.BindDescriptor(0, textureSet, nri::BindPoint::COMPUTE) ||
+            !recorder.BindDescriptor(1, storageSet, nri::BindPoint::COMPUTE)) {
+            return false;
+        }
+        cmd.Dispatch((plan.AtlasExtent.DistanceWidth + 7u) / 8u,
+                     (plan.AtlasExtent.DistanceHeight + 7u) / 8u, 1u);
+        ++outDispatchCount;
+        return cmd.IsRecording();
+    }
+
+    bool DDGIPass::RecordUpdate(
         RHICommandBuffer& cmd,
         const DDGIPlan& plan,
         PassRecorder& recorder,
@@ -822,24 +686,6 @@ namespace Kite::Passes {
             return false;
         }
         auto& pool = *poolPtr;
-
-        if (plan.ResetSeed) {
-            if (!recorder.BeginPass("DDGISeed") ||
-                !recorder.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {
-                return false;
-            }
-            cmd.SetPipeline(m_SeedPipeline);
-            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
-            cmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-            pool.Bind(cmd.GetNative());
-            if (!recorder.BindDescriptor(0, textureSet, nri::BindPoint::COMPUTE) ||
-                !recorder.BindDescriptor(1, storageSet, nri::BindPoint::COMPUTE)) {
-                return false;
-            }
-            cmd.Dispatch((plan.AtlasExtent.DistanceWidth + 7u) / 8u,
-                         (plan.AtlasExtent.DistanceHeight + 7u) / 8u, 1u);
-            ++outDispatchCount;
-        }
 
         if (!recorder.BeginPass("DDGIUpdate") ||
             !recorder.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {

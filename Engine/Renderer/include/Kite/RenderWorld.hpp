@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/Types.hpp>
 #include <Kite/LocalShadowSettings.hpp>
+#include <Kite/SceneRenderSettings.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/BuiltinMesh.hpp>
 #include <Kite/ShaderPropertyReflection.hpp>
@@ -431,6 +432,16 @@ namespace Kite {
         float Hysteresis = 0.90f;
         float ViewBias = 0.15f;
         float NormalBias = 0.08f;
+        int CascadeCount = 3;
+        float CascadeSpacingScale = 3.0f;
+        bool FollowCamera = true;
+        float CascadeBlendFraction = 0.15f;
+        bool EnableProbeRelocation = true;
+        bool EnableProbeClassification = true;
+        float RelocationMinFrontfaceDist = 0.25f;
+        float RelocationMaxOffsetFraction = 0.45f;
+        bool UseCoarseLODCapture = true;
+        DDGIBackendMode BackendMode = DDGIBackendMode::RasterCapture;
     };
 
     struct RenderSkyboxData {

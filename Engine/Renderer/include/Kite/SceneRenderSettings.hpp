@@ -14,6 +14,11 @@ namespace Kite {
         Ultra  = 3
     };
 
+    enum class DDGIBackendMode : uint8_t {
+        RasterCapture = 0,
+        RTDDGI        = 1 // Deferred M16 Ray Tracing upgrade seam; falls back to RasterCapture
+    };
+
     enum class RenderQualityPreset : uint8_t {
         Low    = 0,
         Medium = 1,
