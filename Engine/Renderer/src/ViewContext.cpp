@@ -1,4 +1,5 @@
 #include <Kite/ViewContext.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <Kite/RenderGraph.hpp>
 
 namespace Kite {
@@ -321,7 +322,13 @@ namespace Kite {
         const TemporalObjectKey key = MakeTemporalObjectKey(entityID, stableUUID);
         const auto objIt = entry->PrevWorldTransforms.find(key);
         if (objIt == entry->PrevWorldTransforms.end()) return std::nullopt;
-        return objIt->second;
+        return LWCContract::RebaseModelForOriginShift(objIt->second, entry->ViewOriginD, m_Input.ViewOriginD);
+    }
+
+    std::optional<glm::dvec3> ViewContext::GetPreviousTemporalObjectViewOriginD() const {
+        const auto* entry = FindValidTemporalObjectCacheEntry();
+        if (!entry) return std::nullopt;
+        return entry->ViewOriginD;
     }
 
     const TemporalSkinHistory* ViewContext::FindPreviousSkinState(uint32_t entityID,
@@ -361,6 +368,7 @@ namespace Kite {
         entry.SceneRevision = m_Input.SceneRevision;
         entry.SceneInstanceID = m_Input.SceneInstanceID;
         entry.Kind = m_Input.Kind;
+        entry.ViewOriginD = m_Input.ViewOriginD;
         entry.Valid = true;
         entry.PrevWorldTransforms.reserve(transforms.size());
         for (const auto& [key, worldTransform] : transforms) {

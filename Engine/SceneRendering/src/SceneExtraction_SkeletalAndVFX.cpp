@@ -144,7 +144,7 @@ namespace Kite::Detail::SceneExtract {
                 ? resolvedLOD.JointBounds
                 : mesh.Mesh->GetJointBounds();
 
-            skin.WorldTransform = motionResolver.ResolveWorld(entity);
+                skin.WorldTransform = motionResolver.ResolveWorld(entity);
             if (animator && animator->AnimatorInstance) {
                 skin.InstanceGeneration = animator->AnimatorInstance->GetInstanceGeneration();
                 skin.ContinuityEpoch = animator->ContinuityEpoch;
@@ -156,6 +156,10 @@ namespace Kite::Detail::SceneExtract {
 
                 if (cachedPose) {
                     skin.WorldTransform = cachedPose->WorldTransform;
+                    if (motionResolver.ApplyOrigin) {
+                        skin.WorldTransform[3] = glm::vec4(
+                            glm::vec3(motionResolver.ResolveWorldTranslationD(entity) - motionResolver.ViewOriginD), 1.0f);
+                    }
                     skin.BoneMatrices = cachedPose->SkinningMatrices;
                     skin.CurrPalette.resize(cachedPose->CurrPackedPalette.size());
                     if (!cachedPose->CurrPackedPalette.empty()) {
@@ -168,6 +172,10 @@ namespace Kite::Detail::SceneExtract {
                                     cachedPose->PrevPackedPalette.size() * sizeof(RenderPackedBoneMatrix3x4));
                     }
                     skin.PrevWorldTransform = cachedPose->PrevWorldTransform;
+                    if (motionResolver.ApplyOrigin) {
+                        const glm::vec3 poseDelta = glm::vec3(cachedPose->WorldTransform[3]) - glm::vec3(cachedPose->PrevWorldTransform[3]);
+                        skin.PrevWorldTransform[3] = glm::vec4(glm::vec3(skin.WorldTransform[3]) - poseDelta, 1.0f);
+                    }
                     skin.HasMotionHistory = cachedPose->HasMotionHistory;
                     globalsForBounds = &cachedPose->GlobalMatrices;
                 } else {
@@ -618,9 +626,12 @@ namespace Kite::Detail::SceneExtract {
         }
         for (const auto& tInst : vfxSystem.GetTransientInstances()) {
             if (!tInst.Handle.IsValid() || !tInst.Playing) continue;
+            const glm::vec3 relPos = motionResolver.ApplyOrigin
+                ? glm::vec3(glm::dvec3(tInst.LastWorldPosition) - motionResolver.ViewOriginD)
+                : tInst.LastWorldPosition;
             for (const auto& stack : tInst.Emitters) {
                 appendStack(static_cast<uint32_t>(entt::null), &tInst, stack,
-                            tInst.LastWorldPosition, tInst.LastWorldRotation, tInst.LastWorldScale,
+                            relPos, tInst.LastWorldRotation, tInst.LastWorldScale,
                             tInst.MaxRenderDistance);
             }
         }

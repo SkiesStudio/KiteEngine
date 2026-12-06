@@ -74,7 +74,8 @@ namespace Kite {
                                                                uint32_t levelIndex,
                                                                float clipmap0WorldExtent,
                                                                float depthRange,
-                                                               const VSMClipmapPrevState& prev) noexcept;
+                                                               const VSMClipmapPrevState& prev,
+                                                               const glm::dvec3& viewOriginD = glm::dvec3(0.0)) noexcept;
 
     KITE_API uint32_t InvalidateToroidalExposedStrips(uint32_t baseOffset,
                                                       uint32_t dim,

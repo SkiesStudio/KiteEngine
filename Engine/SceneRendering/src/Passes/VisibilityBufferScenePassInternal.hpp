@@ -9,6 +9,7 @@
 #include <Kite/LODSelection.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/Profiler.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <Kite/VisBufferInlineShaders.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/ViewContext.hpp>

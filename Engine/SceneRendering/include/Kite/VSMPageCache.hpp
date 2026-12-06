@@ -123,6 +123,8 @@ namespace Kite {
         std::unordered_map<uint64_t, QueuedAABB> m_DeformedBoundsByKey;
         std::vector<QueuedAABB> m_PendingVPAGUpgrades;
         std::vector<PrevLightSignature> m_PrevLightSignatures;
+        glm::dvec3 m_LastViewOriginD{ 0.0 };
+        bool m_HasLastViewOrigin = false;
     };
 
 } // namespace Kite

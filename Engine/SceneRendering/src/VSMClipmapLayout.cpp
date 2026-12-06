@@ -87,7 +87,8 @@ namespace Kite {
                                                       uint32_t levelIndex,
                                                       float clipmap0WorldExtent,
                                                       float depthRange,
-                                                      const VSMClipmapPrevState& prev) noexcept {
+                                                      const VSMClipmapPrevState& prev,
+                                                      const glm::dvec3& viewOriginD) noexcept {
         VSMClipmapLevelResult result{};
         const double safeExtent0 = static_cast<double>(std::max(clipmap0WorldExtent, 1.0f));
         const double safeDepthRange = static_cast<double>(std::max(depthRange, 32.0f));
@@ -102,6 +103,8 @@ namespace Kite {
         const glm::dvec3 up = (std::abs(lightD.y) > 0.98) ? glm::dvec3(0.0, 0.0, 1.0) : glm::dvec3(0.0, 1.0, 0.0);
         const glm::dmat4 lightView = glm::lookAtRH(glm::dvec3(0.0), -lightD, up);
 
+        // Keep toroidal snapping in true double-precision world space so viewOriginD shifts never
+        // perturb toroidal offsets, then shift the ortho bounds around lightOrigin for camera-relative shading.
         const glm::dvec3 camLightSpace = glm::dvec3(lightView * glm::dvec4(cameraWorldPos, 1.0));
         const glm::ivec2 originPages(
             static_cast<int32_t>(std::floor(camLightSpace.x / pageWorldSize)),
@@ -117,15 +120,20 @@ namespace Kite {
 
         const glm::dvec2 snappedXY = (glm::dvec2(originPages) + 0.5) * pageWorldSize;
         const double snappedZ = (static_cast<double>(originDepthPage) + 0.5) * pageWorldSize;
+        const glm::dvec3 lightOrigin = (viewOriginD != glm::dvec3(0.0))
+            ? glm::dvec3(lightView * glm::dvec4(viewOriginD, 1.0))
+            : glm::dvec3(0.0);
+        const glm::dvec2 relSnappedXY = snappedXY - glm::dvec2(lightOrigin.x, lightOrigin.y);
+        const double relSnappedZ = snappedZ - lightOrigin.z;
         const double halfDepth = safeDepthRange * 0.5;
-        const double nearPlane = -snappedZ - halfDepth;
-        const double farPlane = -snappedZ + halfDepth;
+        const double nearPlane = -relSnappedZ - halfDepth;
+        const double farPlane = -relSnappedZ + halfDepth;
 
         const glm::dmat4 ortho = glm::orthoRH_ZO(
-            snappedXY.x - halfExtent,
-            snappedXY.x + halfExtent,
-            snappedXY.y - halfExtent,
-            snappedXY.y + halfExtent,
+            relSnappedXY.x - halfExtent,
+            relSnappedXY.x + halfExtent,
+            relSnappedXY.y - halfExtent,
+            relSnappedXY.y + halfExtent,
             nearPlane,
             farPlane);
 

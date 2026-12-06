@@ -73,6 +73,8 @@ namespace Kite::Detail {
         uint64_t LayoutEpoch = 1ull;
         uint64_t LastTotalInstances = 0ull;
         uint64_t FrameSeq = 0ull;
+        glm::dvec3 LastViewOriginD{ 0.0 };
+        bool HasLastViewOrigin = false;
     };
 
     void BuildSingleInstancedBatchGPUData(const RenderInstancedBatch& batch,

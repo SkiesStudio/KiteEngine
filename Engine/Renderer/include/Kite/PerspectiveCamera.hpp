@@ -24,12 +24,19 @@ namespace Kite {
         bool IsOrthographic() const { return m_ProjectionType == CameraProjectionType::Orthographic; }
 
         KITE_API void SetPosition(const glm::vec3& position);
+        KITE_API void SetPositionD(const glm::dvec3& positionD);
         KITE_API void SetRotation(const glm::vec3& rotation); // Euler angles (Pitch, Yaw, Roll) in degrees
         KITE_API void SetOrientation(const glm::quat& orientation);
         KITE_API void SetWorldTransform(const glm::mat4& transform);
+        KITE_API void SetWorldTransformD(const glm::mat4& transform, const glm::dvec3& worldPositionD);
         KITE_API void SetViewMatrix(const glm::mat4& viewMatrix, const glm::vec3& position);
 
         const glm::vec3& GetPosition() const { return m_Position; }
+        const glm::dvec3& GetPositionD() const { return m_PositionD; }
+        glm::dvec3 GetWorldPositionD() const { return m_HasAppliedViewOrigin ? (m_AppliedViewOriginD + m_PositionD) : m_PositionD; }
+        const glm::dvec3& GetAppliedViewOriginD() const { return m_AppliedViewOriginD; }
+        bool HasAppliedViewOrigin() const { return m_HasAppliedViewOrigin; }
+        KITE_API PerspectiveCamera MakeRelativeToOrigin(const glm::dvec3& viewOriginD) const;
         const glm::vec3& GetRotation() const { return m_Rotation; }
         const glm::quat& GetOrientation() const { return m_Orientation; }
 
@@ -65,6 +72,9 @@ namespace Kite {
         bool m_HasCustomProjection = false;
 
         glm::vec3 m_Position{ 0.0f, 0.0f, 3.5f };
+        glm::dvec3 m_PositionD{ 0.0, 0.0, 3.5 };
+        glm::dvec3 m_AppliedViewOriginD{ 0.0 };
+        bool m_HasAppliedViewOrigin = false;
         glm::vec3 m_Rotation{ 0.0f, 0.0f, 0.0f }; // Degrees
         glm::quat m_Orientation{ 1.0f, 0.0f, 0.0f, 0.0f };
 

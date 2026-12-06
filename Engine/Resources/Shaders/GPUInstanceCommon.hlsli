@@ -77,6 +77,14 @@ float4 KiteInstanceTransformPrevPoint(GPUInstanceData inst, float3 localPos) {
            inst.PrevWorldCol3;
 }
 
+float3 KiteLWCToTileLocalPos(float3 translatedWorldPos, float4 viewOriginFrac) {
+    return translatedWorldPos + viewOriginFrac.xyz;
+}
+
+float3 KiteLWCToWorldPosApprox(float3 translatedWorldPos, float4 viewOriginTile, float4 viewOriginFrac) {
+    return (viewOriginTile.xyz * viewOriginTile.w + viewOriginFrac.xyz) + translatedWorldPos;
+}
+
 uint4 KiteLoadGeometryLODSlice(ByteAddressBuffer geometryArena, uint lodDescOffset, uint lodIndex) {
     uint clamped = min(lodIndex, 3u);
     return geometryArena.Load4(lodDescOffset + clamped * 16u);

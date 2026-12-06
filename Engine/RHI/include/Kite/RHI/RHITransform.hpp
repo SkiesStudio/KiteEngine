@@ -46,10 +46,13 @@ namespace Kite::RHI {
         glm::vec4 AmbientLight{ 0.25f, 0.28f, 0.35f, 1.0f }; // 16 bytes - xyz: Color, w: Intensity
         glm::vec4 SunDirection{ 0.45f, 0.85f, 0.25f, 1.2f }; // 16 bytes - xyz: Normalized Dir, w: Intensity
         glm::vec4 SunColor{ 1.0f, 0.98f, 0.92f, 1.0f };      // 16 bytes - rgba
+        glm::vec4 ViewOriginTile{ 0.0f, 0.0f, 0.0f, 1024.0f }; // 16 bytes - xyz: floor(ViewOriginD / tileSize), w: tileSizeMeters
+        glm::vec4 ViewOriginFrac{ 0.0f, 0.0f, 0.0f, 0.0f };    // 16 bytes - xyz: ViewOriginD - tile * tileSize, w: 1 if LWC active
+        glm::vec4 LWCReserved[14]{};                           // 224 bytes padding -> 512 bytes total
 
         static constexpr uint32_t GetByteSize() { return sizeof(RHISceneConstants); }
     };
-    static_assert(sizeof(RHISceneConstants) == 256, "RHISceneConstants must be 256 bytes aligned!");
+    static_assert(sizeof(RHISceneConstants) == 512, "RHISceneConstants must be 512 bytes aligned!");
 
     // Helper to compute combined ModelViewProjection matrix
     inline glm::mat4 ComputeMVP(const glm::mat4& viewProjection, const glm::mat4& model) {

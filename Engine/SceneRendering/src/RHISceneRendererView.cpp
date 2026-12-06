@@ -669,11 +669,15 @@ namespace Kite {
             viewTargets = implicit.Targets;
         }
 
+        const PerspectiveCamera activeCamera = (world.HasViewOrigin && world.ViewOriginD != glm::dvec3(0.0))
+            ? camera.MakeRelativeToOrigin(world.ViewOriginD)
+            : camera;
+
         if (!isSubCapture) {
             if (!EffectiveReflectionCaptureSource(world)) {
-                m_CaptureCoordinator->ScheduleDynamicReflectionCaptures(world, camera.GetPosition(), settings);
+                m_CaptureCoordinator->ScheduleDynamicReflectionCaptures(world, activeCamera.GetPosition(), settings);
             }
-            m_CaptureCoordinator->SchedulePlanarReflectionCaptures(world, camera, settings, viewTargets.get());
+            m_CaptureCoordinator->SchedulePlanarReflectionCaptures(world, activeCamera, settings, viewTargets.get());
         }
 
         ViewContext& viewCtx = ActiveViewContext();
@@ -695,7 +699,7 @@ namespace Kite {
         viewInput.OutputWidth = width;
         viewInput.OutputHeight = height;
         viewInput.RenderScale = settings.RenderScale;
-        viewInput.Camera = camera;
+        viewInput.Camera = activeCamera;
         viewInput.Settings = settings;
         viewInput.Targets = viewTargets;
         viewInput.FeatureGeneration = HashViewFeaturePolicy(settings) ^
@@ -704,6 +708,7 @@ namespace Kite {
         viewInput.SceneRevision = world.ViewSceneRevision.value_or(world.SceneRevision);
         viewInput.SceneInstanceID = world.SceneInstanceID;
         viewInput.ViewInstanceKey = viewInstanceKey;
+        viewInput.ViewOriginD = world.ViewOriginD;
         viewInput.CameraCut = cameraCut;
         viewInput.DeltaTime = (std::isfinite(deltaTime) && deltaTime > 0.0f) ? deltaTime : 0.0f;
         viewInput.MaterialGeneration = viewCtx.GetInput().MaterialGeneration;
@@ -740,7 +745,7 @@ namespace Kite {
             ? std::vector<ReflectionSampleBounds>{}
             : Passes::EnvironmentCoordinator::CollectReflectionSampleBounds(world);
         const auto reflectionFrame = m_ReflectionService.PrepareView(
-            world, camera.GetPosition(), {}, settings.EnableSSR, world.SceneRevision, reflectionSamplePoints);
+            world, activeCamera.GetPosition(), {}, settings.EnableSSR, world.SceneRevision, reflectionSamplePoints);
         m_LastReflectionFrame = reflectionFrame;
         const auto giFrame = m_GIService.Prepare(
             world, settings, backendPolicy.Supports(BackendFeature::Compute), world.SceneRevision);
@@ -788,7 +793,7 @@ namespace Kite {
             !m_DrawListBuilder->ResetCustomDescriptorPool() ||
             (m_VFXSimulationPass && !m_VFXSimulationPass->PrepareFrame(world)) ||
             (m_VFXViewPreparePass && m_VFXSimulationPass &&
-             !m_VFXViewPreparePass->PrepareView(world, camera, m_LastVFXViewKey, *m_VFXSimulationPass))) {
+             !m_VFXViewPreparePass->PrepareView(world, activeCamera, m_LastVFXViewKey, *m_VFXSimulationPass))) {
             viewCtx.AbandonFrame();
             return;
         }
@@ -838,10 +843,10 @@ namespace Kite {
             jitterY = (s_Halton3[viewCtx.GetFrameIndex() % 8] - 0.5f) / static_cast<float>(internalHeight) * settings.TAAJitterSpread;
         }
         viewCtx.SetJitter({ jitterX, jitterY });
-        const glm::mat4 unjitteredProjZO = camera.GetProjectionMatrixZO();
-        const glm::mat4 unjitteredViewProjZO = unjitteredProjZO * camera.GetViewMatrix();
+        const glm::mat4 unjitteredProjZO = activeCamera.GetProjectionMatrixZO();
+        const glm::mat4 unjitteredViewProjZO = unjitteredProjZO * activeCamera.GetViewMatrix();
         const glm::mat4 projZO = TAAContract::ApplyProjectionJitter(unjitteredProjZO, {jitterX, jitterY});
-        const glm::mat4 viewProjZO = projZO * camera.GetViewMatrix();
+        const glm::mat4 viewProjZO = projZO * activeCamera.GetViewMatrix();
         if (useMSAA) sceneTargetFormat = useToneMap ? nri::Format::RGBA16_SFLOAT : m_CurrentColorFormat;
         if (useMSAA) {
             m_CurrentMSAASamples = activeSampleCount;

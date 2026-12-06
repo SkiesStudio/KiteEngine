@@ -214,6 +214,7 @@ namespace Kite {
             vb.DepthFormat = base.DepthFormat;
             vb.Width = base.Width;
             vb.Height = base.Height;
+            vb.ViewOriginD = world.ViewOriginD;
             vb.PreserveDepth = base.PreserveDepth;
             vb.LinearHDROutput = (base.UseToneMap || base.CaptureLinearHdr);
             vb.ResolveInPlace = (base.ForwardOutSlot.Tex && base.ForwardOutSlot.Tex->IsValid() &&

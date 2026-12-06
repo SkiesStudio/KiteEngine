@@ -338,7 +338,10 @@ namespace Kite {
 
         bool anyFullClipmapInvalidation = extentOrCountChanged;
         uint32_t toroidalStripsInvalidated = 0u;
-        const glm::dvec3 camPosD(camera.GetPosition());
+        const glm::dvec3 viewOriginD = world.HasViewOrigin ? world.ViewOriginD : glm::dvec3(0.0);
+        const glm::dvec3 camPosD = camera.HasAppliedViewOrigin()
+            ? camera.GetWorldPositionD()
+            : (viewOriginD + glm::dvec3(camera.GetPosition()));
         for (uint32_t c = 0u; c < clipmapCount; ++c) {
             VSMClipmapPrevState prevState = m_PrevClipmaps[c];
             if (extentOrCountChanged) prevState.Valid = false;
@@ -348,7 +351,8 @@ namespace Kite {
                 c,
                 extent0,
                 depthRange,
-                prevState);
+                prevState,
+                viewOriginD);
             if (clip.FullInvalidation) {
                 anyFullClipmapInvalidation = true;
             } else if (clip.DeltaPages.x != 0 || clip.DeltaPages.y != 0) {

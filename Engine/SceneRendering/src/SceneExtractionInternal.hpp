@@ -136,11 +136,16 @@ namespace Kite::Detail::SceneExtract {
         const Scene* ScenePtr = nullptr;
         const entt::registry* Registry = nullptr;
         float PresentationAlpha = 1.0f;
+        glm::dvec3 ViewOriginD{ 0.0 };
+        bool ApplyOrigin = false;
 
         bool HasInterpolatedRigAncestor(entt::entity e) const;
+        glm::dvec3 ResolveWorldTranslationD(entt::entity e) const;
         glm::mat4 ResolveWorld(entt::entity e, int depth = 0) const;
         void ResolveMotion(entt::entity e, glm::mat4& outCurr, glm::mat4& outPrev, bool& outHasPrev, int depth = 0) const;
     };
+
+    std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGridWithOrigin(const Scene& scene, const glm::dvec3& viewOriginD);
 
     void ExtractProceduralAndFoliage(const Scene& scene,
                                      const SceneExtractionOptions& options,

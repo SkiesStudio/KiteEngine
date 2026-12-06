@@ -14,14 +14,18 @@
 namespace Kite::Detail::SceneExtract {
 
     void ExtractDebugOverlayLines(const Scene& scene, const SceneExtractionOptions& options, RenderWorld& world) {
+        const glm::dvec3 originD = world.HasViewOrigin ? world.ViewOriginD : glm::dvec3(0.0);
+        const auto shiftDebug = [&](const glm::vec3& p) {
+            return world.HasViewOrigin ? glm::vec3(glm::dvec3(p) - originD) : p;
+        };
         for (const auto& line : scene.ExtractExtensionDebug()) {
             if (!options.DebugDraw.IsChannelEnabled(line.Channel)) {
                 continue;
             }
             world.DebugLines.push_back({
                 line.CodeLease,
-                {line.From[0], line.From[1], line.From[2]},
-                {line.To[0], line.To[1], line.To[2]},
+                shiftDebug({line.From[0], line.From[1], line.From[2]}),
+                shiftDebug({line.To[0], line.To[1], line.To[2]}),
                 {line.Color[0], line.Color[1], line.Color[2], line.Color[3]},
                 line.DepthTest && options.DebugDraw.DepthTestEnabled});
         }
@@ -71,7 +75,7 @@ namespace Kite::Detail::SceneExtract {
                     const glm::vec4 col = mesh.Selected
                         ? glm::vec4(1.0f, 0.9f, 0.15f, 1.0f)
                         : glm::vec4(0.15f, 0.85f, 1.0f, 0.85f);
-                    emitWireBox(bounds.Min, bounds.Max, col, !mesh.Selected);
+                    emitWireBox(shiftDebug(bounds.Min), shiftDebug(bounds.Max), col, !mesh.Selected);
                 }
             }
             for (const auto& skin : world.Skins) {
@@ -161,7 +165,7 @@ namespace Kite::Detail::SceneExtract {
                         const float g = static_cast<float>((line.ColorABGR >> 8u) & 0xFFu) / 255.0f;
                         const float b = static_cast<float>((line.ColorABGR >> 16u) & 0xFFu) / 255.0f;
                         const float a = static_cast<float>((line.ColorABGR >> 24u) & 0xFFu) / 255.0f;
-                        pushLine(line.Start, line.End, glm::vec4(r, g, b, a), true);
+                        pushLine(shiftDebug(line.Start), shiftDebug(line.End), glm::vec4(r, g, b, a), true);
                     }
                 }
             }
@@ -202,12 +206,13 @@ namespace Kite::Detail::SceneExtract {
 
                 const glm::vec4 zoneCol(0.25f, 0.90f, 0.95f, 0.70f);
                 for (const auto& z : wf.GetSortedZones()) {
+                    const glm::vec3 zp = shiftDebug(z.WorldPos);
                     if (z.Shape == static_cast<uint32_t>(WindZoneShape::Spherical)) {
-                        emitWireCircle(z.WorldPos, z.Radius, {1.0f, 0.0f, 0.0f}, zoneCol, 20, true);
-                        emitWireCircle(z.WorldPos, z.Radius, {0.0f, 1.0f, 0.0f}, zoneCol, 20, true);
-                        emitWireCircle(z.WorldPos, z.Radius, {0.0f, 0.0f, 1.0f}, zoneCol, 20, true);
+                        emitWireCircle(zp, z.Radius, {1.0f, 0.0f, 0.0f}, zoneCol, 20, true);
+                        emitWireCircle(zp, z.Radius, {0.0f, 1.0f, 0.0f}, zoneCol, 20, true);
+                        emitWireCircle(zp, z.Radius, {0.0f, 0.0f, 1.0f}, zoneCol, 20, true);
                     } else {
-                        emitWireBox(z.WorldPos - z.HalfExtents, z.WorldPos + z.HalfExtents, zoneCol, true);
+                        emitWireBox(zp - z.HalfExtents, zp + z.HalfExtents, zoneCol, true);
                     }
                 }
             }

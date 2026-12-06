@@ -11,6 +11,7 @@
 #include <Kite/ComputeSkinningArena.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/GPUInstanceStream.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 
@@ -208,7 +209,11 @@ namespace Kite {
             }
         }
 
-        const auto previousFog = viewCtx.GetFroxelHistory();
+        auto previousFog = viewCtx.GetFroxelHistory();
+        if (previousFog.Valid && previousFog.ViewOriginD != world.ViewOriginD) {
+            previousFog.ViewProjection = LWCContract::RebaseViewProjectionForOriginShift(
+                previousFog.ViewProjection, previousFog.ViewOriginD, world.ViewOriginD);
+        }
         s.nextFog = {};
         pp.FogHistoryRead = nullptr;
         pp.FogHistoryWrite = nullptr;
@@ -233,6 +238,7 @@ namespace Kite {
                 const auto& viewMatrix = camera.GetViewMatrix();
                 s.nextFog.ViewProjection = inputs.viewProjZO;
                 s.nextFog.ViewDepthRow = -glm::vec4(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2], viewMatrix[3][2]);
+                s.nextFog.ViewOriginD = world.ViewOriginD;
                 s.nextFog.MediumKey = mediumKey;
                 s.nextFog.Slot = reuse ? (previousFog.Slot ^ 1u) : 0u;
                 s.nextFog.Valid = true;
@@ -426,6 +432,9 @@ namespace Kite {
         fs.Lighting = s.lightingFrame;
         fs.SceneConstants.ViewProjection = inputs.viewProjZO;
         fs.SceneConstants.Projection = inputs.projZO;
+        LWCContract::DecomposeViewOrigin(world.ViewOriginD, world.HasViewOrigin,
+                                         fs.SceneConstants.ViewOriginTile,
+                                         fs.SceneConstants.ViewOriginFrac);
         fs.World = &world;
         fs.Camera = &camera;
         fs.Settings = &settings;
@@ -602,11 +611,17 @@ namespace Kite {
                 continue;
             }
             fs.Skinning.SkinAllocations[skinIdx] = alloc;
-            fs.Skinning.MotionHistory[skinIdx] = hasPrevHistory
-                ? Passes::ResolvedSkinMotionHistory{
-                    cachedPrev ? cachedPrev->WorldTransform : skin.PrevWorldTransform,
-                    true }
-                : Passes::ResolvedSkinMotionHistory{ glm::mat4(0.0f), false };
+            if (cachedPrev) {
+                glm::mat4 prevSkinWorld = cachedPrev->WorldTransform;
+                if (const auto prevOriginD = viewCtx.GetPreviousTemporalObjectViewOriginD(); prevOriginD.has_value()) {
+                    prevSkinWorld = LWCContract::RebaseModelForOriginShift(prevSkinWorld, *prevOriginD, world.ViewOriginD);
+                }
+                fs.Skinning.MotionHistory[skinIdx] = { prevSkinWorld, true };
+            } else {
+                fs.Skinning.MotionHistory[skinIdx] = hasPrevHistory
+                    ? Passes::ResolvedSkinMotionHistory{ skin.PrevWorldTransform, true }
+                    : Passes::ResolvedSkinMotionHistory{ glm::mat4(0.0f), false };
+            }
             fs.Skinning.HasActiveSkins = true;
         }
         if (fs.Skinning.HasActiveSkins) {

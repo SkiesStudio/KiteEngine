@@ -32,6 +32,8 @@ cbuffer SceneConstants : register(b1, space0) {
     float4   u_AmbientLight;
     float4   u_SunDirection;
     float4   u_SunColor;
+    float4   u_ViewOriginTile;
+    float4   u_ViewOriginFrac;
 };
 
 #if defined(__spirv__)
@@ -275,7 +277,7 @@ void EvalVisProceduralPBR(
     if (shadingMode == 0u) {
         float3 dWPosDX = dLambdaDX.x * wPos0 + dLambdaDX.y * wPos1 + dLambdaDX.z * wPos2;
         float3 dWPosDY = dLambdaDY.x * wPos0 + dLambdaDY.y * wPos1 + dLambdaDY.z * wPos2;
-        float2 coord = worldPos.xz * tileScale;
+        float2 coord = KiteLWCToTileLocalPos(worldPos, u_ViewOriginFrac).xz * tileScale;
         float2 widthXZ = (abs(dWPosDX.xz) + abs(dWPosDY.xz)) * tileScale;
         float pattern = mat.BaseColor.a == mat.SecondaryColor.a
             ? (0.5 - 0.5 * CheckerStripeAverage(coord.x, widthXZ.x) * CheckerStripeAverage(coord.y, widthXZ.y))

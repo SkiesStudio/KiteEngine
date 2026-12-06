@@ -112,7 +112,7 @@ namespace Kite::Passes {
             ? *f.FrameState->TemporalSelection
             : f.TemporalSelection;
         const glm::mat4 prevUnjitteredVP = (f.FrameState && context.View)
-            ? context.View->Temporal().GetPreviousUnjitteredViewProjection()
+            ? context.View->Temporal().GetRebasedPreviousUnjitteredViewProjection(context.View->GetInput().ViewOriginD)
             : f.PreviousUnjitteredViewProjectionZO;
         const PostProcessRecordInputs inputs{
             *f.Settings, f.Targets, activeTemporal,

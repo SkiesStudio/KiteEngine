@@ -109,6 +109,17 @@ namespace Kite {
 
     void PerspectiveCamera::SetPosition(const glm::vec3& position) {
         m_Position = position;
+        m_PositionD = glm::dvec3(position);
+        m_AppliedViewOriginD = glm::dvec3(0.0);
+        m_HasAppliedViewOrigin = false;
+        RecalculateViewMatrix();
+    }
+
+    void PerspectiveCamera::SetPositionD(const glm::dvec3& positionD) {
+        m_PositionD = positionD;
+        m_Position = glm::vec3(positionD);
+        m_AppliedViewOriginD = glm::dvec3(0.0);
+        m_HasAppliedViewOrigin = false;
         RecalculateViewMatrix();
     }
 
@@ -133,7 +144,14 @@ namespace Kite {
     }
 
     void PerspectiveCamera::SetWorldTransform(const glm::mat4& transform) {
-        m_Position = glm::vec3(transform[3]);
+        SetWorldTransformD(transform, glm::dvec3(glm::vec3(transform[3])));
+    }
+
+    void PerspectiveCamera::SetWorldTransformD(const glm::mat4& transform, const glm::dvec3& worldPositionD) {
+        m_PositionD = worldPositionD;
+        m_Position = glm::vec3(worldPositionD);
+        m_AppliedViewOriginD = glm::dvec3(0.0);
+        m_HasAppliedViewOrigin = false;
         const glm::mat3 basis = OrthonormalizeBasis(glm::mat3(transform));
         m_Orientation = glm::normalize(glm::quat_cast(basis));
         m_Rotation = ExtractYXZEulerDegrees(basis);
@@ -146,12 +164,31 @@ namespace Kite {
 
     void PerspectiveCamera::SetViewMatrix(const glm::mat4& viewMatrix, const glm::vec3& position) {
         m_Position = position;
+        m_PositionD = glm::dvec3(position);
+        m_AppliedViewOriginD = glm::dvec3(0.0);
+        m_HasAppliedViewOrigin = false;
         m_ViewMatrix = viewMatrix;
         m_ViewProjectionMatrix = m_ProjectionMatrix * m_ViewMatrix;
         m_ViewProjectionMatrixZO = m_ProjectionMatrixZO * m_ViewMatrix;
         const glm::mat3 basis = OrthonormalizeBasis(glm::transpose(glm::mat3(viewMatrix)));
         m_Orientation = glm::normalize(glm::quat_cast(basis));
         m_Rotation = ExtractYXZEulerDegrees(basis);
+    }
+
+    PerspectiveCamera PerspectiveCamera::MakeRelativeToOrigin(const glm::dvec3& viewOriginD) const {
+        PerspectiveCamera copy = *this;
+        const glm::dvec3 worldPosD = GetWorldPositionD();
+        const glm::dvec3 relPosD = worldPosD - viewOriginD;
+        copy.m_PositionD = relPosD;
+        copy.m_Position = glm::vec3(relPosD);
+        copy.m_AppliedViewOriginD = viewOriginD;
+        copy.m_HasAppliedViewOrigin = true;
+        const glm::mat3 rotT = glm::mat3(copy.m_ViewMatrix);
+        copy.m_ViewMatrix = glm::mat4(rotT);
+        copy.m_ViewMatrix[3] = glm::vec4(-(rotT * copy.m_Position), 1.0f);
+        copy.m_ViewProjectionMatrix = copy.m_ProjectionMatrix * copy.m_ViewMatrix;
+        copy.m_ViewProjectionMatrixZO = copy.m_ProjectionMatrixZO * copy.m_ViewMatrix;
+        return copy;
     }
 
     void PerspectiveCamera::RecalculateViewMatrix() {

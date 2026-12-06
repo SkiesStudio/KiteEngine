@@ -38,6 +38,7 @@ namespace Kite {
 
     struct RenderCamera {
         glm::vec3 Position{ 0.0f, 0.0f, 5.0f };
+        glm::dvec3 WorldPositionD{ 0.0, 0.0, 5.0 };
         glm::mat4 ViewMatrix{ 1.0f };
         glm::mat4 ProjectionMatrix{ 1.0f };
         glm::mat4 ViewProjectionMatrix{ 1.0f };
@@ -592,6 +593,10 @@ namespace Kite {
             Skybox = RenderSkyboxData{};
             SceneTime = 0.0f;
             PrevSceneTime = 0.0f;
+            ViewOriginD = glm::dvec3(0.0);
+            PrevViewOriginD = glm::dvec3(0.0);
+            HasViewOrigin = false;
+            HasPrevViewOrigin = false;
             SceneRevision = 0;
             ViewSceneRevision.reset();
             SceneInstanceID = 0;
@@ -732,6 +737,10 @@ namespace Kite {
         RenderEntityUUIDTable EntityToStableUUID;
         float SceneTime = 0.0f;
         float PrevSceneTime = 0.0f;
+        glm::dvec3 ViewOriginD{ 0.0 };
+        glm::dvec3 PrevViewOriginD{ 0.0 };
+        bool HasViewOrigin = false;
+        bool HasPrevViewOrigin = false;
         uint64_t SceneRevision = 0;
         uint64_t SceneInstanceID = 0;
         uint64_t SceneLifetimeEpoch = 0;

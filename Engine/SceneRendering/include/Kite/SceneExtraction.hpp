@@ -9,6 +9,12 @@ namespace Kite {
     class Scene;
     struct SceneRenderSettings;
 
+    enum class CameraRelativeOriginMode : uint8_t {
+        AutoTileSnapped = 0, // Uses ViewOriginOverrideD, else Scene WorldOriginFrame if non-zero, else round(camPosD/1024)*1024
+        ExactCamera     = 1, // Always subtracts exact camera world position
+        Disabled        = 2  // Legacy raw world coordinates (ViewOriginD = 0)
+    };
+
     struct SceneExtractionOptions {
         const PerspectiveCamera* CameraOverride = nullptr;
         const std::unordered_set<uint32_t>* SelectedEntities = nullptr;
@@ -22,6 +28,9 @@ namespace Kite {
         std::optional<float> PrevSceneTimeOverride;
         std::optional<SkinningRoutePolicy> SkinningRouteOverride;
         std::optional<uint32_t> SkeletalLODOverride;
+        CameraRelativeOriginMode CameraRelativeMode = CameraRelativeOriginMode::AutoTileSnapped;
+        std::optional<glm::dvec3> ViewOriginOverrideD;
+        std::optional<glm::dvec3> PrevViewOriginOverrideD;
         std::string SkipTargetTextureId;
         ViewportDebugDrawSettings DebugDraw{};
     };

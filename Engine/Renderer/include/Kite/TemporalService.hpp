@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <optional>
@@ -25,7 +26,8 @@ namespace Kite {
 
         TemporalHistorySelection Begin(uint8_t historyCount, const glm::vec2& currentJitter = {});
         void Commit(const glm::mat4& currentViewProjection, bool historyWritten,
-                    const std::optional<glm::mat4>& currentUnjitteredViewProjection = std::nullopt);
+                    const std::optional<glm::mat4>& currentUnjitteredViewProjection = std::nullopt,
+                    const glm::dvec3& currentViewOriginD = glm::dvec3(0.0));
         void Invalidate() { Reset(); }
         // Late material resolution may invalidate contents after the graph has
         // imported history slots. Preserve those slot identities until commit.
@@ -39,6 +41,9 @@ namespace Kite {
         uint64_t GetCommittedFrameCount() const { return m_CommittedFrameCount; }
         const glm::mat4& GetPreviousViewProjection() const { return m_PreviousViewProjection; }
         const glm::mat4& GetPreviousUnjitteredViewProjection() const { return m_PreviousUnjitteredViewProjection; }
+        KITE_API glm::mat4 GetRebasedPreviousViewProjection(const glm::dvec3& currentViewOriginD) const;
+        KITE_API glm::mat4 GetRebasedPreviousUnjitteredViewProjection(const glm::dvec3& currentViewOriginD) const;
+        const glm::dvec3& GetPreviousViewOriginD() const { return m_PreviousViewOriginD; }
         const glm::vec2& GetPreviousJitter() const { return m_PreviousJitter; }
 
     private:
@@ -51,6 +56,8 @@ namespace Kite {
         glm::vec2 m_PreviousJitter{ 0.0f };
         glm::mat4 m_PreviousViewProjection{ 1.0f };
         glm::mat4 m_PreviousUnjitteredViewProjection{ 1.0f };
+        glm::dvec3 m_PreviousViewOriginD{ 0.0 };
+        bool m_HasPreviousViewOrigin = false;
         uint64_t m_CommittedFrameCount = 0;
     };
 }

@@ -68,6 +68,7 @@ namespace Kite {
         bool CameraCut = false;
         uint64_t SceneInstanceID = 0;
         uint64_t ViewInstanceKey = 0;
+        glm::dvec3 ViewOriginD{ 0.0 };
         float DeltaTime = 1.0f / 60.0f;
 
         glm::uvec2 InternalRenderExtent() const { return { Width, Height }; }
@@ -82,6 +83,7 @@ namespace Kite {
     struct FroxelHistoryFrame {
         glm::mat4 ViewProjection{1.0f};
         glm::vec4 ViewDepthRow{0.0f};
+        glm::dvec3 ViewOriginD{0.0};
         uint64_t MediumKey = 0;
         uint32_t Slot = 0;
         bool Valid = false;
@@ -203,6 +205,7 @@ namespace Kite {
         void CommitTemporalObjectTransforms(const std::vector<std::pair<TemporalObjectKey, glm::mat4>>& transforms,
                                             bool valid,
                                             std::vector<std::pair<TemporalObjectKey, TemporalSkinHistory>> skinStates = {});
+        std::optional<glm::dvec3> GetPreviousTemporalObjectViewOriginD() const;
         void InvalidateTemporalObjectTransforms();
         size_t GetCachedTemporalObjectCount() const;
 
@@ -276,6 +279,7 @@ namespace Kite {
             uint64_t SceneRevision = 0;
             uint64_t SceneInstanceID = 0;
             RenderViewKind Kind = RenderViewKind::Main;
+            glm::dvec3 ViewOriginD{ 0.0 };
             std::unordered_map<TemporalObjectKey, glm::mat4, TemporalObjectKeyHash> PrevWorldTransforms;
             std::unordered_map<TemporalObjectKey, TemporalSkinHistory, TemporalObjectKeyHash> PrevSkinStates;
             bool Valid = false;

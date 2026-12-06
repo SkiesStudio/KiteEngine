@@ -31,6 +31,8 @@ cbuffer SceneConstants : register(b1, space0) {
     float4   u_AmbientLight;
     float4   u_SunDirection;
     float4   u_SunColor;
+    float4   u_ViewOriginTile;
+    float4   u_ViewOriginFrac;
 };
 
 #if defined(__spirv__)

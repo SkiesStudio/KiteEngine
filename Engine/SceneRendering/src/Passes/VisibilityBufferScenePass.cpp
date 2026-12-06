@@ -426,6 +426,8 @@ namespace Kite::Passes {
         res.HasPrevCorrespondence = false;
         res.HasPrevViewProj = false;
         res.HasPrevUnjitteredViewProj = false;
+        res.PrevViewOriginD = glm::dvec3(0.0);
+        res.HasPrevViewOrigin = false;
         res.ActiveRouteEpoch = 0u;
         res.HiZTargetGeneration = 1ull;
         for (auto& gbuf : res.FallbackGBuffer) {
@@ -493,6 +495,7 @@ namespace Kite::Passes {
             it->second.HasPrevCorrespondence = false;
             it->second.HasPrevViewProj = false;
             it->second.HasPrevUnjitteredViewProj = false;
+            it->second.HasPrevViewOrigin = false;
             it->second.OcclusionHiZ.InvalidateHistory();
         }
     }
@@ -581,8 +584,14 @@ namespace Kite::Passes {
 
         const uint32_t currSlot = viewRes.CorrespondenceSlot & 1u;
         const uint32_t prevSlot = currSlot ^ 1u;
-        const glm::mat4 prevVP = viewRes.HasPrevViewProj ? viewRes.PrevViewProj : b.ViewProjectionZO;
-        const glm::mat4 prevUnjitteredVP = viewRes.HasPrevUnjitteredViewProj ? viewRes.PrevUnjitteredViewProj : b.UnjitteredViewProjectionZO;
+        const glm::mat4 rawPrevVP = viewRes.HasPrevViewProj ? viewRes.PrevViewProj : b.ViewProjectionZO;
+        const glm::mat4 rawPrevUnjitteredVP = viewRes.HasPrevUnjitteredViewProj ? viewRes.PrevUnjitteredViewProj : b.UnjitteredViewProjectionZO;
+        const glm::mat4 prevVP = (viewRes.HasPrevViewProj && viewRes.HasPrevViewOrigin)
+            ? LWCContract::RebaseViewProjectionForOriginShift(rawPrevVP, viewRes.PrevViewOriginD, b.ViewOriginD)
+            : rawPrevVP;
+        const glm::mat4 prevUnjitteredVP = (viewRes.HasPrevUnjitteredViewProj && viewRes.HasPrevViewOrigin)
+            ? LWCContract::RebaseViewProjectionForOriginShift(rawPrevUnjitteredVP, viewRes.PrevViewOriginD, b.ViewOriginD)
+            : rawPrevUnjitteredVP;
         const uint32_t routeTag = static_cast<uint32_t>(b.EffectiveRoute->GeometryRoute) + 1u;
         uint32_t resolveFlags = kVisResolveFlagDepthOwnerCheck |
                                 kVisResolveFlagWriteReceiverOutputs |

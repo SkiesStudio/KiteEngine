@@ -182,7 +182,7 @@ namespace Kite {
                         ctx.Settings, targets,
                         bs->TemporalSelection ? *bs->TemporalSelection : TemporalHistorySelection{},
                         bs->ViewProjZO, bs->UnjitteredViewProjZO,
-                        ctx.View->Temporal().GetPreviousUnjitteredViewProjection(),
+                        ctx.View->Temporal().GetRebasedPreviousUnjitteredViewProjection(ctx.View->GetInput().ViewOriginD),
                         base->BaseSceneTargetTexture, base->BaseSceneTargetRTV, bs->ColorTarget, bs->ColorRTV,
                         base->SceneTargetFormat, base->DisplayColorFormat, base->Width, base->Height,
                         outputExtent.x, outputExtent.y,

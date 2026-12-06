@@ -61,7 +61,7 @@ namespace Kite::Passes {
         velScene.CurrJitteredVP = i.ViewProjectionZO;
         velScene.CurrUnjitteredVP = i.UnjitteredViewProjectionZO;
         velScene.PrevUnjitteredVP = i.TemporalSelection.HistoryValid
-            ? viewCtx.Temporal().GetPreviousUnjitteredViewProjection()
+            ? viewCtx.Temporal().GetRebasedPreviousUnjitteredViewProjection(viewCtx.GetInput().ViewOriginD)
             : i.UnjitteredViewProjectionZO;
         velScene.InvCurrUnjitteredVP = glm::inverse(i.UnjitteredViewProjectionZO);
         velScene.VelocityParams = glm::vec4(

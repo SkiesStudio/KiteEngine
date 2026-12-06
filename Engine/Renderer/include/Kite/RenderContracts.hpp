@@ -17,6 +17,7 @@
 #include <Kite/RHI/RHIVertexLayout.hpp>
 #include <Kite/RHI/RHIViewTargets.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <array>
 #include <string>
 #include <string_view>
@@ -67,10 +68,10 @@ namespace Kite {
     // 2. Constant Buffer and Root Constant Contracts
     // =========================================================================
     namespace ConstantBufferContract {
-        // Frame constants: register b1, space 0 (256 bytes CBV aligned)
+        // Frame constants: register b1, space 0 (512 bytes CBV aligned: 256B legacy + 256B LWC tail)
         constexpr uint32_t FrameConstantsRegister = 1;
         constexpr uint32_t FrameConstantsSpace = 0;
-        constexpr size_t   FrameConstantsSize = 256;
+        constexpr size_t   FrameConstantsSize = 512;
 
         // Object root constants: space 0 (128 bytes push constants)
         constexpr uint32_t ObjectRootConstantsSpace = 0;
@@ -687,6 +688,59 @@ namespace Kite {
         RHI::RHIViewTargetDesc DeriveExpectedViewTargetDesc(
             const RHI::RHIViewTargetDesc& requiredDesc,
             const RHI::RHIViewTargetDesc& currentTargetDesc);
+    }
+
+    // =========================================================================
+    // Camera-Relative Large World Coordinates (LWC) Contract (M44-A1)
+    // =========================================================================
+    namespace LWCContract {
+        inline constexpr double kLWCTileSizeMeters = 1024.0;
+
+        inline glm::dvec3 SnapViewOriginToTile(const glm::dvec3& worldPosD,
+                                               double tileSize = kLWCTileSizeMeters) noexcept {
+            const double safeTile = (tileSize > 1.0) ? tileSize : kLWCTileSizeMeters;
+            return glm::round(worldPosD / safeTile) * safeTile;
+        }
+
+        inline void DecomposeViewOrigin(const glm::dvec3& originD,
+                                        bool active,
+                                        glm::vec4& outTile,
+                                        glm::vec4& outFrac,
+                                        double tileSize = kLWCTileSizeMeters) noexcept {
+            const double safeTile = (tileSize > 1.0) ? tileSize : kLWCTileSizeMeters;
+            const glm::dvec3 tileD = glm::floor(originD / safeTile);
+            const glm::dvec3 fracD = originD - tileD * safeTile;
+            outTile = glm::vec4(static_cast<float>(tileD.x),
+                                static_cast<float>(tileD.y),
+                                static_cast<float>(tileD.z),
+                                static_cast<float>(safeTile));
+            outFrac = glm::vec4(static_cast<float>(fracD.x),
+                                static_cast<float>(fracD.y),
+                                static_cast<float>(fracD.z),
+                                active ? 1.0f : 0.0f);
+        }
+
+        inline glm::mat4 RebaseViewProjectionForOriginShift(const glm::mat4& prevVP,
+                                                            const glm::dvec3& prevOriginD,
+                                                            const glm::dvec3& currOriginD) noexcept {
+            const glm::vec3 delta = glm::vec3(currOriginD - prevOriginD);
+            if (delta.x == 0.0f && delta.y == 0.0f && delta.z == 0.0f) {
+                return prevVP;
+            }
+            return prevVP * glm::translate(glm::mat4(1.0f), delta);
+        }
+
+        inline glm::mat4 RebaseModelForOriginShift(const glm::mat4& prevModel,
+                                                   const glm::dvec3& prevOriginD,
+                                                   const glm::dvec3& currOriginD) noexcept {
+            const glm::vec3 shift = glm::vec3(prevOriginD - currOriginD);
+            if (shift.x == 0.0f && shift.y == 0.0f && shift.z == 0.0f) {
+                return prevModel;
+            }
+            glm::mat4 out = prevModel;
+            out[3] += glm::vec4(shift, 0.0f);
+            return out;
+        }
     }
 
 } // namespace Kite

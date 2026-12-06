@@ -1,5 +1,6 @@
 #include <Kite/VSMPageCache.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <Kite/RHI/RHIMesh.hpp>
 #include <Kite/RHI/RHISkinnedMesh.hpp>
 
@@ -153,6 +154,8 @@ namespace Kite {
         m_DeformedBoundsByKey.clear();
         m_PendingVPAGUpgrades.clear();
         m_PrevLightSignatures.clear();
+        m_LastViewOriginD = glm::dvec3(0.0);
+        m_HasLastViewOrigin = false;
     }
 
     void VSMPageCache::SetDeformedCasterBounds(uint64_t casterKey,
@@ -316,6 +319,17 @@ namespace Kite {
                                                              std::vector<uint32_t>& ioPageTable) {
         VSMInvalidationSummary summary{};
 
+        const glm::dvec3 currOriginD = world.HasViewOrigin ? world.ViewOriginD : glm::dvec3(0.0);
+        const bool originShifted = m_HasLastViewOrigin && (m_LastViewOriginD != currOriginD);
+        if (originShifted) {
+            const glm::vec3 shiftToNewOrigin = glm::vec3(m_LastViewOriginD - currOriginD);
+            for (auto& [key, cached] : m_PrevShadowCasterBounds) {
+                (void)key;
+                cached.WorldMin += shiftToNewOrigin;
+                cached.WorldMax += shiftToNewOrigin;
+            }
+        }
+
         // 0. Check local / full light view changes relative to previous frame.
         const size_t prevCount = m_PrevLightSignatures.size();
         for (size_t vi = 0u; vi < views.size(); ++vi) {
@@ -328,10 +342,14 @@ namespace Kite {
                     viewMovedOrReindexed = true;
                 } else {
                     const auto& prev = m_PrevLightSignatures[vi];
+                    const glm::mat4 prevLVP = originShifted
+                        ? LWCContract::RebaseViewProjectionForOriginShift(
+                              prev.LightViewProjection, m_LastViewOriginD, currOriginD)
+                        : prev.LightViewProjection;
                     if (prev.Type != static_cast<VSMViewType>(v.TableLayoutAndFlags.z) ||
                         prev.TableDim != v.TableLayoutAndFlags.y ||
                         prev.TableOffset != v.TableLayoutAndFlags.x ||
-                        MatrixDiffers(prev.LightViewProjection, v.LightViewProjection)) {
+                        MatrixDiffers(prevLVP, v.LightViewProjection)) {
                         viewMovedOrReindexed = true;
                     }
                 }
@@ -509,6 +527,8 @@ namespace Kite {
                 }
             }
         }
+        m_LastViewOriginD = currOriginD;
+        m_HasLastViewOrigin = true;
         return summary;
     }
 

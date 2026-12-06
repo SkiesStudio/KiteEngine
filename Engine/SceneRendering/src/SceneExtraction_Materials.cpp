@@ -116,32 +116,36 @@ namespace Kite {
     }
 
     std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGrid(const Scene& scene) {
-        const auto& registry = scene.GetRegistry();
-        const bool isRuntime = scene.IsRuntimeActive();
-        const auto view = registry.view<TransformComponent, DDGIProbeGridComponent>();
-        for (const auto entity : view) {
-            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
-            const auto& ddgi = view.get<DDGIProbeGridComponent>(entity);
-            if (!ddgi.Enabled) continue;
-            const glm::mat4 worldMat = scene.GetWorldTransform(entity);
-            RenderDDGIProbeGrid rgrid;
-            rgrid.Enabled = true;
-            rgrid.GridDimensions = ddgi.GridDimensions;
-            rgrid.GridSpacing = ddgi.GridSpacing;
-            rgrid.GridOrigin = glm::vec3(worldMat[3]) + ddgi.GridOrigin;
-            rgrid.EnergyMultiplier = ddgi.EnergyMultiplier;
-            rgrid.RaysPerProbe = ddgi.RaysPerProbe;
-            rgrid.UpdateFraction = ddgi.UpdateFraction;
-            rgrid.MaxProbesPerFrame = ddgi.MaxProbesPerFrame;
-            rgrid.Hysteresis = ddgi.Hysteresis;
-            rgrid.ViewBias = ddgi.ViewBias;
-            rgrid.NormalBias = ddgi.NormalBias;
-            return rgrid;
-        }
-        return std::nullopt;
+        return Detail::SceneExtract::ExtractDDGIProbeGridWithOrigin(scene, glm::dvec3(0.0));
     }
 
     namespace Detail::SceneExtract {
+
+        std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGridWithOrigin(const Scene& scene, const glm::dvec3& viewOriginD) {
+            const auto& registry = scene.GetRegistry();
+            const bool isRuntime = scene.IsRuntimeActive();
+            const auto view = registry.view<TransformComponent, DDGIProbeGridComponent>();
+            for (const auto entity : view) {
+                if (!IsEntityVisible(registry, entity, isRuntime)) continue;
+                const auto& ddgi = view.get<DDGIProbeGridComponent>(entity);
+                if (!ddgi.Enabled) continue;
+                const glm::dvec3 worldPosD = view.get<TransformComponent>(entity).GetWorldTranslationD();
+                RenderDDGIProbeGrid rgrid;
+                rgrid.Enabled = true;
+                rgrid.GridDimensions = ddgi.GridDimensions;
+                rgrid.GridSpacing = ddgi.GridSpacing;
+                rgrid.GridOrigin = glm::vec3(worldPosD - viewOriginD + glm::dvec3(ddgi.GridOrigin));
+                rgrid.EnergyMultiplier = ddgi.EnergyMultiplier;
+                rgrid.RaysPerProbe = ddgi.RaysPerProbe;
+                rgrid.UpdateFraction = ddgi.UpdateFraction;
+                rgrid.MaxProbesPerFrame = ddgi.MaxProbesPerFrame;
+                rgrid.Hysteresis = ddgi.Hysteresis;
+                rgrid.ViewBias = ddgi.ViewBias;
+                rgrid.NormalBias = ddgi.NormalBias;
+                return rgrid;
+            }
+            return std::nullopt;
+        }
 
         template<typename T>
         void MixBytes(MaterialHash128& h, const T& val) {

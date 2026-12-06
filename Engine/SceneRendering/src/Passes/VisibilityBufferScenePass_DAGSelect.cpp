@@ -755,8 +755,14 @@ namespace Kite::Passes {
                 1u,
                 0u);
             PackMatrixColumns(b.ViewProjectionZO, cutCB.ViewProjCol0, cutCB.ViewProjCol1, cutCB.ViewProjCol2, cutCB.ViewProjCol3);
+            const glm::mat4 histPrevVP = histHiZValid
+                ? (viewRes.HasPrevViewOrigin
+                    ? LWCContract::RebaseViewProjectionForOriginShift(
+                        viewRes.OcclusionHiZ.GetHistoryViewProj(), viewRes.PrevViewOriginD, b.ViewOriginD)
+                    : viewRes.OcclusionHiZ.GetHistoryViewProj())
+                : b.ViewProjectionZO;
             PackMatrixColumns(
-                histHiZValid ? viewRes.OcclusionHiZ.GetHistoryViewProj() : b.ViewProjectionZO,
+                histPrevVP,
                 cutCB.PrevViewProjCol0, cutCB.PrevViewProjCol1, cutCB.PrevViewProjCol2, cutCB.PrevViewProjCol3);
             PackMatrixColumns(context.Camera->GetViewMatrix(), cutCB.ViewCol0, cutCB.ViewCol1, cutCB.ViewCol2, cutCB.ViewCol3);
             cutCB.HiZParams = glm::vec4(

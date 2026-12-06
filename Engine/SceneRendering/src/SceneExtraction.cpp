@@ -31,6 +31,7 @@
 #include <Kite/SceneAnimationSystem.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/ResolvedSurface.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/TrackedTempArena.hpp>
 #include <Kite/ImageSource.hpp>
@@ -100,40 +101,78 @@ namespace Kite {
             return false;
         }
 
+        glm::dvec3 PresentationMotionResolver::ResolveWorldTranslationD(entt::entity e) const {
+            if (!Registry || !Registry->valid(e)) {
+                return glm::dvec3(0.0);
+            }
+            if (const auto* tc = Registry->try_get<TransformComponent>(e)) {
+                return tc->GetWorldTranslationD();
+            }
+            return ScenePtr ? glm::dvec3(glm::vec3(ScenePtr->GetWorldTransform(e)[3])) : glm::dvec3(0.0);
+        }
+
         glm::mat4 PresentationMotionResolver::ResolveWorld(entt::entity e, int depth) const {
+            auto applyShift = [&](glm::mat4 mat) {
+                if (!ApplyOrigin) return mat;
+                if (Registry && Registry->valid(e) && !HasInterpolatedRigAncestor(e) &&
+                    !Registry->try_get<BoneSocketComponent>(e) && !Registry->try_get<AnimatorComponent>(e)) {
+                    mat[3] = glm::vec4(glm::vec3(ResolveWorldTranslationD(e) - ViewOriginD), 1.0f);
+                } else {
+                    mat[3] = glm::vec4(glm::vec3(glm::dvec3(glm::vec3(mat[3])) - ViewOriginD), 1.0f);
+                }
+                return mat;
+            };
             if (!ScenePtr || !Registry || !Registry->valid(e) || depth > 64) {
-                return ScenePtr ? ScenePtr->GetWorldTransform(e) : glm::mat4(1.0f);
+                return applyShift(ScenePtr ? ScenePtr->GetWorldTransform(e) : glm::mat4(1.0f));
             }
             if (const auto* bsc = Registry->try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
                 glm::mat4 socketWorld(1.0f);
                 if (SceneAnimationSystem::ResolvePresentationSocketTransform(*ScenePtr, e, PresentationAlpha, socketWorld)) {
-                    return socketWorld;
+                    return applyShift(socketWorld);
                 }
             }
             if (const auto* ac = Registry->try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
                 if (const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(*ScenePtr, e, PresentationAlpha)) {
-                    return cached->WorldTransform;
+                    return applyShift(cached->WorldTransform);
                 }
             }
             if (!HasInterpolatedRigAncestor(e)) {
                 glm::mat4 sampledWorld(1.0f);
                 if (ScenePtr->SamplePresentationWorldTransform(e, PresentationAlpha, sampledWorld)) {
-                    return sampledWorld;
+                    return applyShift(sampledWorld);
                 }
             }
             if (const auto* hc = Registry->try_get<HierarchyComponent>(e);
                 hc && hc->Parent != entt::null && Registry->valid(hc->Parent) && Registry->all_of<TransformComponent>(e)) {
-                const glm::mat4 parentWorld = ResolveWorld(hc->Parent, depth + 1);
-                return InheritedParentTransform(parentWorld, *hc) * Registry->get<TransformComponent>(e).GetTransform();
+                const PresentationMotionResolver rawSelf{ ScenePtr, Registry, PresentationAlpha, glm::dvec3(0.0), false };
+                const glm::mat4 parentWorld = rawSelf.ResolveWorld(hc->Parent, depth + 1);
+                return applyShift(InheritedParentTransform(parentWorld, *hc) * Registry->get<TransformComponent>(e).GetTransform());
             }
-            return ScenePtr->GetWorldTransform(e);
+            return applyShift(ScenePtr->GetWorldTransform(e));
         }
 
         void PresentationMotionResolver::ResolveMotion(entt::entity e, glm::mat4& outCurr, glm::mat4& outPrev, bool& outHasPrev, int depth) const {
+            auto finalizeMotion = [&]() {
+                if (!ApplyOrigin) return;
+                const bool exactDouble = Registry && Registry->valid(e) && !HasInterpolatedRigAncestor(e) &&
+                    !Registry->try_get<BoneSocketComponent>(e) && !Registry->try_get<AnimatorComponent>(e);
+                const glm::vec3 currRel = exactDouble
+                    ? glm::vec3(ResolveWorldTranslationD(e) - ViewOriginD)
+                    : glm::vec3(glm::dvec3(glm::vec3(outCurr[3])) - ViewOriginD);
+                if (outHasPrev) {
+                    const glm::vec3 delta = glm::vec3(outCurr[3]) - glm::vec3(outPrev[3]);
+                    outCurr[3] = glm::vec4(currRel, 1.0f);
+                    outPrev[3] = glm::vec4(currRel - delta, 1.0f);
+                } else {
+                    outCurr[3] = glm::vec4(currRel, 1.0f);
+                    outPrev[3] = glm::vec4(currRel, 1.0f);
+                }
+            };
             if (!ScenePtr || !Registry || !Registry->valid(e) || depth > 64) {
                 outCurr = ScenePtr ? ScenePtr->GetWorldTransform(e) : glm::mat4(1.0f);
                 outPrev = outCurr;
                 outHasPrev = false;
+                finalizeMotion();
                 return;
             }
             if (const auto* bsc = Registry->try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
@@ -142,6 +181,7 @@ namespace Kite {
                     outCurr = socketWorld;
                     outPrev = socketWorld;
                     outHasPrev = false;
+                    finalizeMotion();
                     return;
                 }
             }
@@ -150,6 +190,7 @@ namespace Kite {
                     outCurr = cached->WorldTransform;
                     outPrev = cached->PrevWorldTransform;
                     outHasPrev = true;
+                    finalizeMotion();
                     return;
                 }
             }
@@ -161,23 +202,27 @@ namespace Kite {
                     outCurr = sampledCurr;
                     outPrev = hasPair ? sampledPrev : sampledCurr;
                     outHasPrev = hasPair;
+                    finalizeMotion();
                     return;
                 }
             }
             if (const auto* hc = Registry->try_get<HierarchyComponent>(e);
                 hc && hc->Parent != entt::null && Registry->valid(hc->Parent) && Registry->all_of<TransformComponent>(e)) {
+                const PresentationMotionResolver rawSelf{ ScenePtr, Registry, PresentationAlpha, glm::dvec3(0.0), false };
                 glm::mat4 parentCurr(1.0f), parentPrev(1.0f);
                 bool parentHasPrev = false;
-                ResolveMotion(hc->Parent, parentCurr, parentPrev, parentHasPrev, depth + 1);
+                rawSelf.ResolveMotion(hc->Parent, parentCurr, parentPrev, parentHasPrev, depth + 1);
                 const glm::mat4 localMat = Registry->get<TransformComponent>(e).GetTransform();
                 outCurr = InheritedParentTransform(parentCurr, *hc) * localMat;
                 outPrev = InheritedParentTransform(parentPrev, *hc) * localMat;
                 outHasPrev = parentHasPrev;
+                finalizeMotion();
                 return;
             }
             outCurr = ScenePtr->GetWorldTransform(e);
             outPrev = outCurr;
             outHasPrev = false;
+            finalizeMotion();
         }
     }
 
@@ -242,24 +287,19 @@ namespace Kite {
         }
         world.SkipTargetTextureId = RuntimeRenderTargetRegistry::NormalizeTargetId(options.SkipTargetTextureId);
 
-        const PresentationMotionResolver motionResolver{ &scene, &registry, presentationAlpha };
+        const PresentationMotionResolver rawMotionResolver{ &scene, &registry, presentationAlpha, glm::dvec3(0.0), false };
 
-        // 1. Camera extraction
+        // 1. Camera extraction & Camera-Relative LWC Origin Selection
         bool hasFrustumCullMatrix = false;
         glm::mat4 cameraFrustumVPZO(1.0f);
+        bool hasExtractedCam = false;
+        PerspectiveCamera baseCam;
+        glm::dvec3 camWorldPosD(0.0);
         if (options.CameraOverride) {
-            world.Camera.Position = options.CameraOverride->GetPosition();
-            world.Camera.ViewMatrix = options.CameraOverride->GetViewMatrix();
-            world.Camera.ProjectionMatrix = options.CameraOverride->GetProjectionMatrix();
-            world.Camera.ViewProjectionMatrix = options.CameraOverride->GetViewProjectionMatrix();
-            world.Camera.NearClip = options.CameraOverride->GetNearClip();
-            world.Camera.FarClip = options.CameraOverride->GetFarClip();
-            world.Camera.FOV = options.CameraOverride->GetFOV();
-            world.Camera.AspectRatio = options.CameraOverride->GetAspectRatio();
-            cameraFrustumVPZO = options.CameraOverride->GetViewProjectionMatrixZO();
-            hasFrustumCullMatrix = true;
+            baseCam = *options.CameraOverride;
+            camWorldPosD = baseCam.GetWorldPositionD();
+            hasExtractedCam = true;
         } else {
-            // Find highest-priority active scene camera (tie-break Primary, then lowest UUID)
             auto cameraView = registry.view<TransformComponent, CameraComponent>();
             entt::entity bestEntity = entt::null;
             int bestPriority = std::numeric_limits<int>::min();
@@ -273,15 +313,10 @@ namespace Kite {
                     ? static_cast<uint64_t>(registry.get<IDComponent>(entity).ID)
                     : static_cast<uint64_t>(static_cast<uint32_t>(entity));
                 bool better = false;
-                if (bestEntity == entt::null) {
-                    better = true;
-                } else if (cam.Priority != bestPriority) {
-                    better = (cam.Priority > bestPriority);
-                } else if (cam.Primary != bestPrimary) {
-                    better = cam.Primary;
-                } else {
-                    better = (uuid < bestUUID);
-                }
+                if (bestEntity == entt::null) better = true;
+                else if (cam.Priority != bestPriority) better = (cam.Priority > bestPriority);
+                else if (cam.Primary != bestPrimary) better = cam.Primary;
+                else better = (uuid < bestUUID);
                 if (better) {
                     bestEntity = entity;
                     bestPriority = cam.Priority;
@@ -291,21 +326,56 @@ namespace Kite {
             }
             if (bestEntity != entt::null) {
                 const auto& cam = cameraView.get<CameraComponent>(bestEntity);
-                PerspectiveCamera extractedCam;
-                cam.ApplyToCamera(extractedCam, options.FallbackAspectRatio);
-                extractedCam.SetWorldTransform(motionResolver.ResolveWorld(bestEntity));
-                world.Camera.Position = extractedCam.GetPosition();
-                world.Camera.ViewMatrix = extractedCam.GetViewMatrix();
-                world.Camera.ProjectionMatrix = extractedCam.GetProjectionMatrix();
-                world.Camera.ViewProjectionMatrix = extractedCam.GetViewProjectionMatrix();
-                world.Camera.NearClip = extractedCam.GetNearClip();
-                world.Camera.FarClip = extractedCam.GetFarClip();
-                world.Camera.FOV = extractedCam.GetFOV();
-                world.Camera.AspectRatio = extractedCam.GetAspectRatio();
-                cameraFrustumVPZO = extractedCam.GetViewProjectionMatrixZO();
-                hasFrustumCullMatrix = true;
+                cam.ApplyToCamera(baseCam, options.FallbackAspectRatio);
+                camWorldPosD = rawMotionResolver.ResolveWorldTranslationD(bestEntity);
+                baseCam.SetWorldTransformD(rawMotionResolver.ResolveWorld(bestEntity), camWorldPosD);
+                hasExtractedCam = true;
             }
         }
+
+        glm::dvec3 viewOriginD(0.0);
+        bool hasViewOrigin = false;
+        if (options.ViewOriginOverrideD.has_value()) {
+            viewOriginD = *options.ViewOriginOverrideD;
+            hasViewOrigin = true;
+        } else if (options.CameraRelativeMode != CameraRelativeOriginMode::Disabled) {
+            const glm::dvec3 sceneOriginD = scene.GetWorldOriginFrame().OriginD;
+            if (sceneOriginD != glm::dvec3(0.0)) {
+                viewOriginD = sceneOriginD;
+                hasViewOrigin = true;
+            } else if (hasExtractedCam && options.CameraRelativeMode == CameraRelativeOriginMode::ExactCamera) {
+                viewOriginD = camWorldPosD;
+                hasViewOrigin = true;
+            } else if (hasExtractedCam) {
+                viewOriginD = LWCContract::SnapViewOriginToTile(camWorldPosD);
+                hasViewOrigin = (viewOriginD != glm::dvec3(0.0));
+            }
+        }
+        world.ViewOriginD = viewOriginD;
+        world.HasViewOrigin = hasViewOrigin;
+        if (options.PrevViewOriginOverrideD.has_value()) {
+            world.PrevViewOriginD = *options.PrevViewOriginOverrideD;
+            world.HasPrevViewOrigin = true;
+        }
+        if (hasExtractedCam) {
+            const PerspectiveCamera relCam = (hasViewOrigin && viewOriginD != glm::dvec3(0.0))
+                ? baseCam.MakeRelativeToOrigin(viewOriginD)
+                : baseCam;
+            world.Camera.Position = relCam.GetPosition();
+            world.Camera.WorldPositionD = camWorldPosD;
+            world.Camera.ViewMatrix = relCam.GetViewMatrix();
+            world.Camera.ProjectionMatrix = relCam.GetProjectionMatrix();
+            world.Camera.ViewProjectionMatrix = relCam.GetViewProjectionMatrix();
+            world.Camera.NearClip = relCam.GetNearClip();
+            world.Camera.FarClip = relCam.GetFarClip();
+            world.Camera.FOV = relCam.GetFOV();
+            world.Camera.AspectRatio = relCam.GetAspectRatio();
+            cameraFrustumVPZO = relCam.GetViewProjectionMatrixZO();
+            hasFrustumCullMatrix = true;
+        }
+        const PresentationMotionResolver motionResolver{
+            &scene, &registry, presentationAlpha, viewOriginD, hasViewOrigin && viewOriginD != glm::dvec3(0.0)
+        };
 
         // 2. Directional Light extraction
         auto dirLightView = registry.view<DirectionalLightComponent>();
@@ -572,7 +642,7 @@ namespace Kite {
         world.VolumetricFog = ExtractVolumetricFog(scene);
 
         // 4.4. DDGI Probe Grid extraction
-        world.DDGIProbeGrid = ExtractDDGIProbeGrid(scene);
+        world.DDGIProbeGrid = ExtractDDGIProbeGridWithOrigin(scene, motionResolver.ApplyOrigin ? viewOriginD : glm::dvec3(0.0));
 
         // 5. Skybox extraction
         auto skyboxView = registry.view<SkyboxComponent>();
@@ -803,7 +873,8 @@ namespace Kite {
                 RankedWindZone* ranked = scratch.AllocateArray<RankedWindZone>(zoneCount);
                 for (size_t i = 0; i < zoneCount; ++i) {
                     const auto& z = allZones[i];
-                    const glm::vec3 diff = z.WorldPos - world.Camera.Position;
+                    const glm::vec3 relPos = glm::vec3(glm::dvec3(z.WorldPos) - viewOriginD);
+                    const glm::vec3 diff = relPos - world.Camera.Position;
                     ranked[i] = RankedWindZone{
                         i,
                         z.Priority,
@@ -830,7 +901,7 @@ namespace Kite {
                 for (size_t i = 0; i < keepCount; ++i) {
                     const WindZoneSnapshot& src = allZones[ranked[i].Index];
                     RenderWindZoneGPU& dst = world.Wind.Zones[i];
-                    dst.WorldPosAndRadius = glm::vec4(src.WorldPos, src.Radius);
+                    dst.WorldPosAndRadius = glm::vec4(glm::vec3(glm::dvec3(src.WorldPos) - viewOriginD), src.Radius);
                     dst.WorldDirAndStrength = glm::vec4(src.WorldDir, src.Strength);
                     dst.HalfExtentsAndTurb = glm::vec4(src.HalfExtents, src.Turbulence);
                     dst.GustFrequency = src.GustFrequency;

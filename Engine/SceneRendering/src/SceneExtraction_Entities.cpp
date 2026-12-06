@@ -148,7 +148,10 @@ namespace Kite::Detail::SceneExtract {
                         } else {
                             q = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
                         }
-                        rmi.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(pm.Position[0], pm.Position[1], pm.Position[2])) *
+                        const glm::vec3 relProcPos = motionResolver.ApplyOrigin
+                            ? glm::vec3(glm::dvec3(pm.Position[0], pm.Position[1], pm.Position[2]) - motionResolver.ViewOriginD)
+                            : glm::vec3(pm.Position[0], pm.Position[1], pm.Position[2]);
+                        rmi.WorldTransform = glm::translate(glm::mat4(1.0f), relProcPos) *
                             glm::mat4_cast(q) *
                             glm::scale(glm::mat4(1.0f), glm::vec3(pm.Scale[0], pm.Scale[1], pm.Scale[2]));
                         rmi.PrevWorldTransform = rmi.WorldTransform;
@@ -345,11 +348,12 @@ namespace Kite::Detail::SceneExtract {
             const auto bendStamps = scene.ExtractExtensionFoliageBendStamps();
 
             world.FoliageBendStamps.reserve(bendStamps.size());
+            const glm::dvec3 originD = motionResolver.ApplyOrigin ? motionResolver.ViewOriginD : glm::dvec3(0.0);
             for (const auto& st : bendStamps) {
                 RenderFoliageBendStamp rbs;
                 rbs.OwnerId = st.OwnerId;
                 rbs.StampId = st.StampId;
-                rbs.Position = glm::vec3(st.Position[0], st.Position[1], st.Position[2]);
+                rbs.Position = glm::vec3(glm::dvec3(st.Position[0], st.Position[1], st.Position[2]) - originD);
                 rbs.Radius = st.Radius;
                 rbs.Velocity = glm::vec3(st.Velocity[0], st.Velocity[1], st.Velocity[2]);
                 rbs.Strength = st.Strength;
@@ -387,8 +391,8 @@ namespace Kite::Detail::SceneExtract {
                 rib.OwnerId = ib.OwnerId;
                 rib.BatchId = ib.BatchId;
                 rib.ContentRevision = ib.ContentRevision;
-                rib.BoundsMin = glm::vec3(ib.BoundsMin[0], ib.BoundsMin[1], ib.BoundsMin[2]);
-                rib.BoundsMax = glm::vec3(ib.BoundsMax[0], ib.BoundsMax[1], ib.BoundsMax[2]);
+                rib.BoundsMin = glm::vec3(glm::dvec3(ib.BoundsMin[0], ib.BoundsMin[1], ib.BoundsMin[2]) - originD);
+                rib.BoundsMax = glm::vec3(glm::dvec3(ib.BoundsMax[0], ib.BoundsMax[1], ib.BoundsMax[2]) - originD);
                 rib.ShadowPolicy = static_cast<RenderFoliageShadowPolicy>(ib.ShadowPolicy);
                 rib.Visible = ib.Visible;
                 rib.CullDistance = ib.CullDistance;
@@ -407,6 +411,13 @@ namespace Kite::Detail::SceneExtract {
                 static_assert(sizeof(RenderFoliageInstancePOD) == sizeof(ExtensionFoliageInstancePOD));
                 std::memcpy(copiedInstances->data(), ib.Instances->data(),
                             ib.Instances->size() * sizeof(RenderFoliageInstancePOD));
+                if (motionResolver.ApplyOrigin) {
+                    for (auto& pod : *copiedInstances) {
+                        pod.TransformRow0[3] = static_cast<float>(static_cast<double>(pod.TransformRow0[3]) - originD.x);
+                        pod.TransformRow1[3] = static_cast<float>(static_cast<double>(pod.TransformRow1[3]) - originD.y);
+                        pod.TransformRow2[3] = static_cast<float>(static_cast<double>(pod.TransformRow2[3]) - originD.z);
+                    }
+                }
                 foliageInstanceBytes += static_cast<uint64_t>(copiedInstances->size()) * sizeof(RenderFoliageInstancePOD);
                 rib.Instances = std::move(copiedInstances);
 

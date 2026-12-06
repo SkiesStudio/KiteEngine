@@ -219,6 +219,8 @@ namespace Kite::Passes {
         viewRes.HasPrevViewProj = true;
         viewRes.PrevUnjitteredViewProj = b.UnjitteredViewProjectionZO;
         viewRes.HasPrevUnjitteredViewProj = true;
+        viewRes.PrevViewOriginD = b.ViewOriginD;
+        viewRes.HasPrevViewOrigin = true;
         viewRes.HasPrevCorrespondence = true;
         viewRes.CorrespondenceSlot = currSlot ^ 1u;
         viewRes.ActiveRouteEpoch += 1u;

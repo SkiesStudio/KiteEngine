@@ -269,6 +269,9 @@ namespace Kite {
         }
         Detail::InstanceStreamViewMirror& vs = *mirrorPtr;
         ++vs.FrameSeq;
+        const bool viewOriginChanged = vs.HasLastViewOrigin && (vs.LastViewOriginD != world.ViewOriginD);
+        vs.LastViewOriginD = world.ViewOriginD;
+        vs.HasLastViewOrigin = true;
 
         const size_t prevShadowCount = vs.ShadowInstances.size();
         const uint64_t nextEpoch = vs.MutationEpoch + 1ull;
@@ -348,14 +351,14 @@ namespace Kite {
             }
             Detail::StaticSlotMeta& meta = vs.StaticMeta[staticCursor];
 
-            const bool transformMatches = (meshInst.TransformEpoch != 0ull)
+            const bool transformMatches = !viewOriginChanged && ((meshInst.TransformEpoch != 0ull)
                 ? (meta.LastTransformEpoch == meshInst.TransformEpoch &&
                    meta.HasMotionHistory == meshInst.HasMotionHistory &&
                    (!meshInst.HasMotionHistory || meta.LastPrevWorldTransform == meshInst.PrevWorldTransform))
                 : (meta.LastTransformEpoch == 0ull &&
                    meta.HasMotionHistory == meshInst.HasMotionHistory &&
                    meta.LastWorldTransform == meshInst.WorldTransform &&
-                   (!meshInst.HasMotionHistory || meta.LastPrevWorldTransform == meshInst.PrevWorldTransform));
+                   (!meshInst.HasMotionHistory || meta.LastPrevWorldTransform == meshInst.PrevWorldTransform)));
 
             const bool metaMatches =
                 slotOut < prevShadowCount &&
@@ -600,6 +603,7 @@ namespace Kite {
             const Detail::FoliageBatchKey key{ batch.OwnerId, batch.BatchId };
             auto& cached = vs.FoliageBatches[key];
             const bool batchValid =
+                !viewOriginChanged &&
                 !cached.Instances.empty() &&
                 cached.LastUsedFrame != 0ull &&
                 cached.ContentRevision == batch.ContentRevision &&

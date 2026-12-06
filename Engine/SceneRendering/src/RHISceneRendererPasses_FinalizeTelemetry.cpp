@@ -245,7 +245,7 @@ namespace Kite {
                 }
             }
         }
-        viewCtx.Temporal().Commit(inputs.viewProjZO, pp.UseTAA, inputs.unjitteredViewProjZO);
+        viewCtx.Temporal().Commit(inputs.viewProjZO, pp.UseTAA, inputs.unjitteredViewProjZO, world.ViewOriginD);
         viewCtx.CommitTemporalObjectTransforms(frameObjectTransforms, pp.UseTAA, std::move(frameSkinStates));
         viewCtx.CommitLODSelectionHistory();
         if (!base.CaptureActive && !base.PlanarActive) {
@@ -289,6 +289,8 @@ namespace Kite {
         if (m_LastRenderSucceeded && !base.CaptureActive && !base.PlanarActive && view.Kind == RenderViewKind::Main) {
             RenderWorld pickSnapshot;
             pickSnapshot.Camera = world.Camera;
+            pickSnapshot.ViewOriginD = world.ViewOriginD;
+            pickSnapshot.HasViewOrigin = world.HasViewOrigin;
             pickSnapshot.Meshes = world.Meshes;
             pickSnapshot.MeshTable = world.MeshTable;
             pickSnapshot.MaterialTable = world.MaterialTable;

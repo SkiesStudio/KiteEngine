@@ -99,6 +99,8 @@ cbuffer SceneConstants : register(b1, space0) {
     float4   u_AmbientLight;   // 16 bytes (Offset 208) - rgb: Ambient Light Color, w: Ambient Intensity
     float4   u_SunDirection;   // 16 bytes (Offset 224) - xyz: Sun Vector, w: Sun Illuminance
     float4   u_SunColor;       // 16 bytes (Offset 240) - rgb: Sun Light Color, w: Shadow Bias
+    float4   u_ViewOriginTile; // 16 bytes (Offset 256) - xyz: floor(ViewOriginD / tileSize), w: tileSizeMeters
+    float4   u_ViewOriginFrac; // 16 bytes (Offset 272) - xyz: frac inside tile, w: 1 if LWC active
 };
 
 // -----------------------------------------------------------------------------
@@ -366,7 +368,7 @@ float4 EvaluateForwardBaseAlbedo(PSInput input,
     outMaterialUV = input.TexCoord * tileScale + matExtra.xy;
     float4 albedo = colorPrimary;
     if (shadingMode == 0) {
-        float2 coord = input.WorldPos.xz * tileScale;
+        float2 coord = (input.WorldPos + u_ViewOriginFrac.xyz).xz * tileScale;
         float pattern = colorPrimary.a == colorSecondary.a ? FilterWorldChecker(coord)
             : glsl_mod(dot(floor(coord), float2(1.0, 1.0)), 2.0);
         albedo = lerp(colorPrimary, colorSecondary, pattern);

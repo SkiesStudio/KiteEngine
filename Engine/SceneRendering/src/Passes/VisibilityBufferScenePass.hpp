@@ -55,6 +55,8 @@ namespace Kite::Passes {
         bool HasPrevViewProj = false;
         glm::mat4 PrevUnjitteredViewProj{ 1.0f };
         bool HasPrevUnjitteredViewProj = false;
+        glm::dvec3 PrevViewOriginD{ 0.0 };
+        bool HasPrevViewOrigin = false;
         uint32_t ActiveRouteEpoch = 0u;
 
         bool IsValidFor(uint32_t width, uint32_t height, uint64_t epoch) const {
@@ -104,6 +106,7 @@ namespace Kite::Passes {
         nri::Format DepthFormat = nri::Format::D32_SFLOAT;
         uint32_t Width = 0u;
         uint32_t Height = 0u;
+        glm::dvec3 ViewOriginD{ 0.0 };
         bool PreserveDepth = false;
         bool LinearHDROutput = false;
         bool ResolveInPlace = false;
