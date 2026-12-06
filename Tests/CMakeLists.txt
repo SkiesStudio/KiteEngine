@@ -1835,3 +1835,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM30ReliabilityTests PROPERTIES LABELS "m30;reliability;gpu;validation" TIMEOUT 600)
+
+add_executable(KiteM30SoakTests
+    src/Test_M30SoakTests.cpp
+)
+target_include_directories(KiteM30SoakTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/ThirdParty/glfw/deps"
+)
+target_link_libraries(KiteM30SoakTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteM30SoakTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM30SoakTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM30SoakTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM30SoakTests
+    COMMAND KiteM30SoakTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM30SoakTests PROPERTIES LABELS "m30;soak;gpu;validation" TIMEOUT 300)
