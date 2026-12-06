@@ -1808,3 +1808,30 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM30ParityMatrixTests PROPERTIES LABELS "m30;parity;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM30ReliabilityTests
+    src/Test_M30ReliabilityAndDeviceLoss.cpp
+)
+target_include_directories(KiteM30ReliabilityTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/ThirdParty/glfw/deps"
+)
+target_link_libraries(KiteM30ReliabilityTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteM30ReliabilityTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_EDITOR AND TARGET KiteEditorUI)
+    target_link_libraries(KiteM30ReliabilityTests PRIVATE Kite::EditorUI)
+    target_compile_definitions(KiteM30ReliabilityTests PRIVATE KITE_M30_HAS_EDITOR_UI=1)
+endif()
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM30ReliabilityTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM30ReliabilityTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM30ReliabilityTests
+    COMMAND KiteM30ReliabilityTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM30ReliabilityTests PROPERTIES LABELS "m30;reliability;gpu;validation" TIMEOUT 600)
