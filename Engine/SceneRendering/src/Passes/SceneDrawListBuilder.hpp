@@ -116,6 +116,7 @@ namespace Kite::Passes {
         bool HandledByGPUIndirect = false;
         bool SkipStage1OrDepthPrepass = false;
         std::shared_ptr<const CustomReadyGeneration> CustomGeneration;
+        uint64_t TextureOverrideKey = 0ull;
         PackedMaterialResultData PackedConstants;
         std::vector<TextureRequest> TextureRequests;
         entt::entity DiagnosticEntity = entt::null;
@@ -472,8 +473,25 @@ namespace Kite::Passes {
             nri::DescriptorSet* Set = nullptr;
             uint32_t ActiveTexCount = UINT32_MAX;
         };
+        struct CachedSpace1SetKey {
+            uint64_t GenerationID = 0ull;
+            uint64_t TextureOverrideKey = 0ull;
+            const RHI::RHIPipelineLayout* Layout = nullptr;
+            uint32_t SetIndex = 0u;
+            bool operator==(const CachedSpace1SetKey&) const = default;
+        };
+        struct CachedSpace1SetKeyHash {
+            size_t operator()(const CachedSpace1SetKey& k) const noexcept {
+                size_t h = std::hash<uint64_t>{}(k.GenerationID);
+                h ^= std::hash<uint64_t>{}(k.TextureOverrideKey) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<const void*>{}(k.Layout) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint32_t>{}(k.SetIndex) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                return h;
+            }
+        };
         std::vector<std::vector<std::unique_ptr<CustomDrawResources>>> m_CustomDrawSlots;
         std::vector<std::unordered_map<const RHI::RHIPipelineLayout*, CachedSpace9Set>> m_CustomSpace9Sets;
+        std::vector<std::unordered_map<CachedSpace1SetKey, nri::DescriptorSet*, CachedSpace1SetKeyHash>> m_CustomSpace1Sets;
         RHI::RHIDescriptorRing m_CustomDescriptorRing;
         RHI::RHISampler m_CustomSampler;
         RHI::RHISampler m_CustomShadowSampler;

@@ -2284,6 +2284,30 @@ add_test(
 )
 set_tests_properties(KiteM30QualityPresetTests PROPERTIES LABELS "m30;cpu" TIMEOUT 120)
 
+add_executable(KiteMaterialInstanceTests
+    src/Test_MaterialInstance.cpp
+)
+target_link_libraries(KiteMaterialInstanceTests PRIVATE Kite::Engine)
+if(KITE_BUILD_EDITOR AND TARGET KiteEditorUI)
+    target_link_libraries(KiteMaterialInstanceTests PRIVATE Kite::EditorUI)
+    target_compile_definitions(KiteMaterialInstanceTests PRIVATE KITE_HAS_EDITOR_UI=1)
+endif()
+target_compile_definitions(KiteMaterialInstanceTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteMaterialInstanceTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteMaterialInstanceTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteMaterialInstanceTests
+    COMMAND KiteMaterialInstanceTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteMaterialInstanceTests PROPERTIES LABELS "m36;material;gpu" TIMEOUT 300)
+
 add_executable(KiteMaterialGraphNodesTests
     src/Test_MaterialGraphNodes.cpp
 )

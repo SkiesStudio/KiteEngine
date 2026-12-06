@@ -12,6 +12,7 @@
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MaterialInstance.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/PlatformUtils.hpp>
 #include <Kite/RenderContracts.hpp>
@@ -252,7 +253,8 @@ namespace Kite {
                         std::filesystem::path droppedPath = PathFromUtf8(pathStr ? pathStr : "");
                         std::string ext = PathToUtf8(droppedPath.extension());
                         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                        if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(droppedPath)) == AssetKind::Material) {
+                        const auto droppedKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(droppedPath)) : AssetKind::Unknown;
+                        if (droppedKind == AssetKind::Material || droppedKind == AssetKind::MaterialInstance) {
                             SceneHierarchyPanel::ApplyMaterialAssetToComponent(droppedPath, mat);
                         }
                     }
@@ -289,14 +291,32 @@ namespace Kite {
                         graphCache.Error.clear();
                         if (!canonicalKey.empty() && currentStat.Exists) {
                             MaterialGraphDiagnostic diag;
-                            if (MaterialGraph::Load(resolvedGraphPath, graphCache.Document, &diag)) graphCache.Loaded = true;
-                            else graphCache.Error = diag.Code + ": " + diag.Message;
+                            const auto fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedGraphPath);
+                            if (fmt == MaterialAssetFormat::Instance) {
+                                ResolvedMaterialInstance resolvedInst;
+                                if (MaterialInstanceResolver::ResolveFromPath(resolvedGraphPath, resolvedInst, &diag)) {
+                                    graphCache.Document = std::move(resolvedInst.EffectiveMasterGraph);
+                                    graphCache.Loaded = true;
+                                } else {
+                                    graphCache.Error = diag.Code + ": " + diag.Message;
+                                }
+                            } else if (MaterialGraph::Load(resolvedGraphPath, graphCache.Document, &diag)) {
+                                graphCache.Loaded = true;
+                            } else {
+                                graphCache.Error = diag.Code + ": " + diag.Message;
+                            }
                         } else {
                             graphCache.Error = "Material Graph asset file missing: " + mat.AssetPath;
                         }
                     }
 
-                    ImGui::TextColored(ImVec4(0.22f, 0.80f, 0.68f, 1.0f), "[MATERIAL GRAPH]");
+                    if (mat.HasAsset()) {
+                        const auto assetFmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedGraphPath);
+                        ImGui::TextColored(ImVec4(0.22f, 0.80f, 0.68f, 1.0f),
+                            assetFmt == MaterialAssetFormat::Instance ? "[MATERIAL INSTANCE]" : "[MATERIAL GRAPH]");
+                    } else {
+                        ImGui::TextColored(ImVec4(0.22f, 0.80f, 0.68f, 1.0f), "[MATERIAL GRAPH]");
+                    }
                     if (graphCache.Loaded) {
                         const auto& doc = graphCache.Document;
                         auto& openGraph = InspectorAccess::OnOpenMaterialGraph(panel);

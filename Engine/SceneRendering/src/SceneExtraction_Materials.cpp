@@ -23,6 +23,7 @@
 #include <Kite/MaterialCache.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MaterialInstance.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/MeshResourceResolver.hpp>
@@ -403,9 +404,16 @@ namespace Kite {
                 matComp.RHIMaterialAsset.reset();
                 matComp.UseCustomShader = false;
                 matComp.CustomShaderPath.clear();
+
+                ResolvedMaterialInstance resolvedInstance;
+                bool hasResolvedInstance = false;
+                bool instanceFailed = false;
+                MaterialGraphDiagnostic instanceDiag;
+
                 if (!matComp.AssetPath.empty() && matComp.AssetPath != "__studio_private_preview__") {
                     const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(matComp.AssetPath));
-                    if (MaterialGraphSession::InspectMaterialAssetFile(resolvedPath) == MaterialAssetFormat::Graph) {
+                    const MaterialAssetFormat fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedPath);
+                    if (fmt == MaterialAssetFormat::Graph) {
                         MaterialGraphDocument doc;
                         if (MaterialGraph::Load(resolvedPath, doc)) {
                             matComp.SurfaceType = StringToSurfaceType(doc.SurfaceType);
@@ -415,17 +423,74 @@ namespace Kite {
                                 : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                                 : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
                         }
+                    } else if (fmt == MaterialAssetFormat::Instance) {
+                        if (MaterialInstanceResolver::ResolveFromPath(resolvedPath, resolvedInstance, &instanceDiag)) {
+                            hasResolvedInstance = true;
+                            matComp.SurfaceType = StringToSurfaceType(resolvedInstance.EffectiveMasterGraph.SurfaceType);
+                            matComp.CullMode = StringToCullMode(resolvedInstance.EffectiveMasterGraph.CullMode);
+                            matComp.DepthWrite = resolvedInstance.EffectiveMasterGraph.DepthWrite;
+                            matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
+                                : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
+                                : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                        } else {
+                            instanceFailed = true;
+                        }
                     }
                 }
+
+                if (instanceFailed) {
+                    matComp.UseMaterialGraph = false;
+                    matComp.AlbedoColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+                    matComp.EmissionColor = glm::vec3(1.0f, 0.0f, 1.0f);
+                    matComp.EmissionIntensity = 1.0f;
+                    matComp.Roughness = 0.9f;
+                    matComp.Metallic = 0.0f;
+                    matComp.SyncToRHI();
+
+                    RenderMaterialData out;
+                    out.MaterialUUID = matComp.MaterialHandle;
+                    out.MaterialPath = matComp.AssetPath;
+                    out.MaterialInstancePath = matComp.AssetPath;
+                    out.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                    out.UseMaterialGraph = false;
+                    out.MaterialInstanceError = true;
+                    out.MaterialInstanceDiagnostic = instanceDiag.Code.empty()
+                        ? instanceDiag.Message
+                        : (instanceDiag.Code + ": " + instanceDiag.Message);
+                    out.AlbedoColor = matComp.AlbedoColor;
+                    out.SecondaryColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+                    out.Roughness = matComp.Roughness;
+                    out.Metallic = matComp.Metallic;
+                    out.Emission = matComp.EmissionIntensity;
+                    out.TileScale = glm::vec2(mc.TileScale);
+                    out.PatternMode = mc.PatternMode;
+                    return out;
+                }
+
                 matComp.SyncToRHI();
 
                 RenderMaterialData out;
                 out.MaterialUUID = matComp.MaterialHandle;
-                out.MaterialPath = matComp.AssetPath;
+                out.MaterialPath = hasResolvedInstance ? resolvedInstance.RootMasterPath : matComp.AssetPath;
+                if (hasResolvedInstance) {
+                    out.MaterialInstancePath = resolvedInstance.InstancePath;
+                    out.GraphPermutationKey = resolvedInstance.PermutationKey;
+                    for (const auto& [name, texPath] : resolvedInstance.EffectiveTextureOverrides) {
+                        out.GraphTextureOverrides.push_back({name, texPath, 0ull});
+                    }
+                }
                 out.RHIMaterialAsset = matComp.RHIMaterialAsset;
                 out.UseMaterialGraph = true;
-                out.GraphOverrides.reserve(srcComp.GraphInstance.Overrides.size());
+
+                std::map<std::string, MaterialValue> mergedScalars;
+                if (hasResolvedInstance) {
+                    mergedScalars = resolvedInstance.EffectiveScalarOverrides;
+                }
                 for (const auto& [name, val] : srcComp.GraphInstance.Overrides) {
+                    mergedScalars[name] = val;
+                }
+                out.GraphOverrides.reserve(mergedScalars.size());
+                for (const auto& [name, val] : mergedScalars) {
                     RenderGraphOverride ov;
                     ov.Name = name;
                     ov.Type = static_cast<RenderGraphOverrideType>(val.Type);

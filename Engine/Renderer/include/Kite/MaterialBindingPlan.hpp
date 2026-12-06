@@ -180,6 +180,7 @@ namespace Kite {
         TextureRole Role = TextureRole::LinearData;
         std::string ResolvedPath;
         std::shared_ptr<const RHI::RHITexture> Native;
+        std::shared_ptr<const RHI::RHITexture> FallbackNative;
         bool IsTextureArray = false;
         std::string SlotName;
     };

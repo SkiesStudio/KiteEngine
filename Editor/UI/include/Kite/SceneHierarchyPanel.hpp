@@ -10,6 +10,7 @@
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MaterialInstance.hpp>
 #include <Kite/DecalComponents.hpp>
 #include <Kite/FileSystem.hpp>
 #include <array>
@@ -67,6 +68,7 @@ namespace Kite {
         void SetOpenVFXAssetCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenVFXAssetCallback = std::move(callback); }
         void SetOpenHLSLStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenHLSLStudioCallback = callback; }
         void SetOpenMaterialGraphCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenMaterialGraphCallback = callback; }
+        void SetOpenMaterialInstanceCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenMaterialInstanceCallback = std::move(callback); }
         void SetOpenFlatMaterialInStudioCallback(std::function<void(const std::filesystem::path&, const MaterialComponent*)> callback) {
             m_OnOpenFlatMaterialInStudioCallback = std::move(callback);
         }
@@ -127,6 +129,8 @@ namespace Kite {
         MaterialAssetFormat m_LoadedMaterialFormat = MaterialAssetFormat::Unknown;
         MaterialComponent m_ActiveMaterialAsset;
         MaterialGraphDocument m_ActiveMaterialGraphAsset;
+        MaterialInstanceDocument m_ActiveMaterialInstanceAsset;
+        ResolvedMaterialInstance m_ActiveResolvedMaterialInstance;
         std::string m_MaterialGraphError;
         bool m_MaterialAssetLoaded = false;
         struct CachedGraphAssetView {
@@ -167,6 +171,7 @@ namespace Kite {
         std::function<void(const std::filesystem::path&)> m_OnOpenVFXAssetCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenHLSLStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenMaterialGraphCallback;
+        std::function<void(const std::filesystem::path&)> m_OnOpenMaterialInstanceCallback;
         std::function<void(const std::filesystem::path&, const MaterialComponent*)> m_OnOpenFlatMaterialInStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenAnimationStudioCallback;
         std::function<void(Entity)> m_CustomComponentDrawer;

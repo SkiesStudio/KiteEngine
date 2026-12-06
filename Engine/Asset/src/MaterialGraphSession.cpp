@@ -313,7 +313,13 @@ namespace {
         const std::string body = StripOptionalFileIdentity(source);
         if (body.empty()) return MaterialAssetFormat::Unknown;
         AssetDocument doc;
-        if (!AssetDSL::ParseSource(body, doc) || !doc.Root || doc.Kind != AssetKind::Material) {
+        if (!AssetDSL::ParseSource(body, doc) || !doc.Root) {
+            return MaterialAssetFormat::Unknown;
+        }
+        if (doc.Kind == AssetKind::MaterialInstance) {
+            return MaterialAssetFormat::Instance;
+        }
+        if (doc.Kind != AssetKind::Material) {
             return MaterialAssetFormat::Unknown;
         }
         if (doc.Root->GetString("type") == "Graph") {

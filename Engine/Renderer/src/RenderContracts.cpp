@@ -1828,11 +1828,20 @@ namespace Kite {
                 mixVal(matRec.UseCustomShader);
                 mixBytes(matRec.CustomShaderPath.data(), matRec.CustomShaderPath.size());
                 mixVal(matRec.UseMaterialGraph);
+                mixBytes(matRec.MaterialInstancePath.data(), matRec.MaterialInstancePath.size());
+                mixBytes(matRec.GraphPermutationKey.data(), matRec.GraphPermutationKey.size());
+                mixVal(matRec.MaterialInstanceError);
                 mixVal(matRec.GraphOverrides.size());
                 for (const auto& ov : matRec.GraphOverrides) {
                     mixBytes(ov.Name.data(), ov.Name.size());
                     mixVal(ov.Type);
                     mixVal(ov.Value);
+                }
+                mixVal(matRec.GraphTextureOverrides.size());
+                for (const auto& tov : matRec.GraphTextureOverrides) {
+                    mixBytes(tov.ParameterName.data(), tov.ParameterName.size());
+                    mixBytes(tov.TexturePath.data(), tov.TexturePath.size());
+                    mixVal(tov.ContentRevision);
                 }
                 mixBytes(matRec.AlbedoMapPath.data(), matRec.AlbedoMapPath.size());
                 mixBytes(matRec.EmissiveMapPath.data(), matRec.EmissiveMapPath.size());

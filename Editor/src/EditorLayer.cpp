@@ -194,6 +194,9 @@ void EditorLayer::OnAttach() {
     m_ContentBrowserPanel.SetOpenMaterialGraphCallback([this](const std::filesystem::path& path) {
         OpenMaterialGraphDocument(path);
     });
+    m_ContentBrowserPanel.SetOpenMaterialInstanceCallback([this](const std::filesystem::path& path) {
+        OpenMaterialInstanceDocument(path);
+    });
     m_ContentBrowserPanel.SetOpenFlatMaterialInStudioCallback([this](const std::filesystem::path& path) {
         OpenFlatMaterialInStudioTab(path, nullptr);
     });
@@ -295,6 +298,15 @@ void EditorLayer::OnAttach() {
     });
     m_SceneHierarchyPanel.SetOpenMaterialGraphCallback([this](const std::filesystem::path& path) {
         OpenMaterialGraphDocument(path);
+    });
+    m_SceneHierarchyPanel.SetOpenMaterialInstanceCallback([this](const std::filesystem::path& path) {
+        OpenMaterialInstanceDocument(path);
+    });
+    m_MaterialInstancePanel.SetOnOpenMasterCallback([this](const std::filesystem::path& path) {
+        OpenMaterialGraphDocument(path);
+    });
+    m_MaterialInstancePanel.SetOnSavedCallback([this](const std::filesystem::path&) {
+        m_ContentBrowserPanel.RefreshThumbnails();
     });
     m_SceneHierarchyPanel.SetOpenFlatMaterialInStudioCallback([this](const std::filesystem::path& path, const Kite::MaterialComponent* component) {
         OpenFlatMaterialInStudioTab(path, component);
@@ -891,6 +903,10 @@ void EditorLayer::OnImGuiRender() {
     // 10d. HLSL Shader Studio Panel (Phase 38.1 Step 4)
     if (m_ShowHLSLStudio) {
         m_HLSLStudioPanel.OnImGuiRender(&m_ShowHLSLStudio);
+    }
+
+    if (m_ShowMaterialInstanceEditor) {
+        m_MaterialInstancePanel.OnImGuiRender(&m_ShowMaterialInstanceEditor);
     }
 
     // 10f. Plugin Dockable Utility Panels

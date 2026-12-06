@@ -463,7 +463,8 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
 ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphReadyGeneration& generation,
     const ResolvedSurface& baseSurface,
     const MaterialGraphInstance& instance, const EngineMaterialValues& view,
-    std::span<const RenderProceduralTextureOverride> textureOverrides) {
+    std::span<const RenderProceduralTextureOverride> textureOverrides,
+    std::span<const RenderGraphTextureOverride> instanceTextureOverrides) {
     if (!generation.ID || generation.Program.ShaderKey.empty())
         return MaterialBindingError{"GraphSurfaceGeneration", {}, {}, "Graph surface requires a published program generation"};
     if (generation.Target.Native && (!generation.Native || !RHI::RHIDevice::Get().CanSubmit() ||
@@ -507,7 +508,8 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
             surface->Surface.Fallback = true;
             surface->Surface.Diagnostic = generation.Resources.Warnings.front().Code + ": " + generation.Resources.Warnings.front().Message;
         }
-        std::vector<std::shared_ptr<const RHI::RHITexture>> textures;
+        std::array<std::shared_ptr<const RHI::RHITexture>, 16> inlineTextures{};
+        std::vector<std::shared_ptr<const RHI::RHITexture>> overflowTextures;
         for (auto& texture : surface->Textures) {
             for (const auto& native : generation.Textures) {
                 if (texture.Address == native.Address) {
@@ -515,7 +517,35 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
                     if (texture.SlotName.empty()) {
                         texture.SlotName = native.SlotName;
                     }
+                    texture.FallbackNative = native.Texture;
                     texture.Native = native.Texture;
+
+                    std::string hlslParamName;
+                    for (const auto& graphTex : generation.Program.Graph.Textures) {
+                        if (graphTex.TextureSymbol == native.Symbol || graphTex.SlotName == texture.SlotName) {
+                            hlslParamName = graphTex.ParameterName;
+                            break;
+                        }
+                    }
+
+                    for (const auto& iov : instanceTextureOverrides) {
+                        if (!iov.ParameterName.empty() && !iov.TexturePath.empty() &&
+                            (iov.ParameterName == texture.SlotName ||
+                             iov.ParameterName == native.Symbol ||
+                             (!hlslParamName.empty() && iov.ParameterName == hlslParamName))) {
+                            texture.ResolvedPath = iov.TexturePath;
+                            texture.Native.reset();
+                            uint64_t pathHash = 14695981039346656037ull;
+                            for (unsigned char c : iov.TexturePath) {
+                                pathHash = (pathHash ^ c) * 1099511628211ull;
+                            }
+                            surface->Surface.Generation =
+                                (surface->Surface.Generation ^ (pathHash + iov.ContentRevision + 0x9e3779b97f4a7c15ull)) * 1099511628211ull;
+                            if (!surface->Surface.Generation) surface->Surface.Generation = 1;
+                            break;
+                        }
+                    }
+
                     for (const auto& ov : textureOverrides) {
                         if (ov.Texture && ov.Texture->IsValid() && !ov.SlotName.empty() &&
                             (ov.SlotName == texture.SlotName || ov.SlotName == native.Symbol)) {
@@ -533,9 +563,21 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
             }
         }
         if (generation.Target.Native) {
-            for (const auto& texture : surface->Textures) textures.push_back(texture.Native);
-            if (!FinalizeSurfaceTextureBindings(surface->Surface, textures, surface->Textures, surface->Surface.TextureFlags))
-                return MaterialBindingError{"GraphSurfaceTexture", {}, {}, surface->Surface.Diagnostic};
+            const bool allBound = std::all_of(surface->Textures.begin(), surface->Textures.end(),
+                [](const TextureRequest& t) { return t.Native && t.Native->IsValid(); });
+            if (allBound) {
+                std::span<std::shared_ptr<const RHI::RHITexture>> texSpan;
+                if (surface->Textures.size() <= inlineTextures.size()) {
+                    for (size_t i = 0; i < surface->Textures.size(); ++i) inlineTextures[i] = surface->Textures[i].Native;
+                    texSpan = std::span<std::shared_ptr<const RHI::RHITexture>>(inlineTextures.data(), surface->Textures.size());
+                } else {
+                    overflowTextures.reserve(surface->Textures.size());
+                    for (const auto& t : surface->Textures) overflowTextures.push_back(t.Native);
+                    texSpan = overflowTextures;
+                }
+                if (!FinalizeSurfaceTextureBindings(surface->Surface, texSpan, surface->Textures, surface->Surface.TextureFlags))
+                    return MaterialBindingError{"GraphSurfaceTexture", {}, {}, surface->Surface.Diagnostic};
+            }
         }
     }
     return result;

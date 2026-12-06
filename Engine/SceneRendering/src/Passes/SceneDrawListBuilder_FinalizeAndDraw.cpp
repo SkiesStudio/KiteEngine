@@ -11,12 +11,20 @@ namespace Kite::Passes {
                                                            ViewContext& viewCtx) const {
         if (!ctx.MaterialTextures) return false;
         std::array<std::shared_ptr<const RHITexture>, static_cast<size_t>(RHITextureSlot::Count)> builtinTextures;
-        std::vector<std::shared_ptr<const RHITexture>> customTextures;
+        std::array<std::shared_ptr<const RHITexture>, 16> inlineCustomTextures{};
+        std::vector<std::shared_ptr<const RHITexture>> overflowCustomTextures;
         for (auto& culled : list.CulledMaterialRecords) {
             if (culled.Transparent && !includeTransparent) continue;
             if (culled.UseCustomShader) {
+                std::span<std::shared_ptr<const RHITexture>> customSpan;
+                if (culled.TextureRequests.size() <= inlineCustomTextures.size()) {
+                    customSpan = std::span<std::shared_ptr<const RHITexture>>(inlineCustomTextures.data(), culled.TextureRequests.size());
+                } else {
+                    overflowCustomTextures.resize(culled.TextureRequests.size());
+                    customSpan = overflowCustomTextures;
+                }
                 if (!ResolveCustomTextureRequests(culled.Surface, culled.TextureRequests, ctx.MaterialTextures,
-                                                  ctx.FeedbackFilter, viewCtx, customTextures)) {
+                                                  ctx.FeedbackFilter, viewCtx, customSpan)) {
                     return false;
                 }
             } else {

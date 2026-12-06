@@ -87,6 +87,13 @@ std::vector<Kite::GuardedDocument> EditorLayer::CollectDocuments() {
         [this] { return m_HLSLStudioPanel.IsDirty(); },
         [this](std::string&) { return m_HLSLStudioPanel.SaveFile(); },
         [this](std::string&) { m_HLSLStudioPanel.DiscardChanges(); return true; }});
+    if (m_MaterialInstancePanel.IsLoaded()) {
+        documents.push_back({"material-instance", "Material Instance",
+            m_MaterialInstancePanel.CurrentPath().value_or(std::filesystem::path{}),
+            [this] { return m_MaterialInstancePanel.IsDirty(); },
+            [this](std::string& err) { return m_MaterialInstancePanel.Save(&err); },
+            [this](std::string&) { m_MaterialInstancePanel.Clear(); return true; }});
+    }
     for (const auto& tab : m_WorkspaceTabs) {
         const uint64_t tabID = tab.TabID;
         if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
@@ -298,6 +305,12 @@ void EditorLayer::OpenPrefabDocument(const std::filesystem::path& path) {
 void EditorLayer::OpenShaderDocument(const std::filesystem::path& path) {
     if (!CheckDocuments("open-hlsl", "Save or discard shader edits before opening another file.", [this, path] { OpenShaderDocument(path); }, "hlsl")) return;
     m_HLSLStudioPanel.OpenFile(path); m_ShowHLSLStudio = true; m_HLSLStudioPanel.SetOpen(true); m_HLSLStudioPanel.Focus();
+}
+void EditorLayer::OpenMaterialInstanceDocument(const std::filesystem::path& path) {
+    if (m_MaterialInstancePanel.OpenFile(path)) {
+        m_ShowMaterialInstanceEditor = true;
+        m_MaterialInstancePanel.SetOpen(true);
+    }
 }
 void EditorLayer::OpenVFXDocument(const std::filesystem::path& path) {
     const auto resolved = path.is_absolute() ? path : Kite::FileSystem::ResolveAssetPath(path);

@@ -242,7 +242,15 @@ namespace Kite::Passes {
                         }
                     }
 
-                    std::vector<std::shared_ptr<const RHITexture>> resolvedTextures;
+                    std::array<std::shared_ptr<const RHITexture>, 16> inlineTextures{};
+                    std::vector<std::shared_ptr<const RHITexture>> overflowTextures;
+                    std::span<std::shared_ptr<const RHITexture>> resolvedTextures;
+                    if (item.TextureRequests.size() <= inlineTextures.size()) {
+                        resolvedTextures = std::span<std::shared_ptr<const RHITexture>>(inlineTextures.data(), item.TextureRequests.size());
+                    } else {
+                        overflowTextures.resize(item.TextureRequests.size());
+                        resolvedTextures = overflowTextures;
+                    }
                     if (!ResolveCustomTextureRequests(item.Surface, item.TextureRequests, ctx.MaterialTextures,
                                                       ctx.FeedbackFilter, viewCtx, resolvedTextures)) {
                         return false;
@@ -412,7 +420,7 @@ namespace Kite::Passes {
                     auto* customPool = m_CustomDescriptorRing.GetActivePool();
                     if (!customPool || !customPool->IsValid()) return false;
                     resource.Generation = item.CustomGeneration;
-                    resource.Textures = std::move(resolvedTextures);
+                    resource.Textures.assign(resolvedTextures.begin(), resolvedTextures.end());
                     resource.Sets.clear();
                     resource.Stage1Sets.clear();
                     resource.Stage1Pipeline = nullptr;
@@ -485,12 +493,22 @@ namespace Kite::Passes {
                                             bool forStage1,
                                             bool safePrepassSpace4,
                                             const std::vector<nri::DescriptorSet*>* reuseNonSpace4 = nullptr) -> bool {
-                        for (size_t setIndex = 0; setIndex < targetLayoutDesc.DescriptorSets.size(); ++setIndex) {
+                        std::array<nri::DescriptorSet*, 16> inlineSets{};
+                        std::vector<nri::DescriptorSet*> overflowSets;
+                        const size_t setCount = targetLayoutDesc.DescriptorSets.size();
+                        std::span<nri::DescriptorSet*> setsSpan;
+                        if (setCount <= inlineSets.size()) {
+                            setsSpan = std::span<nri::DescriptorSet*>(inlineSets.data(), setCount);
+                        } else {
+                            overflowSets.assign(setCount, nullptr);
+                            setsSpan = overflowSets;
+                        }
+                        for (size_t setIndex = 0; setIndex < setCount; ++setIndex) {
                             const auto& description = targetLayoutDesc.DescriptorSets[setIndex];
                             if (reuseNonSpace4 && description.RegisterSpace != 4u &&
                                 !(forStage1 && description.RegisterSpace == 2u) &&
                                 setIndex < reuseNonSpace4->size()) {
-                                outSets.push_back((*reuseNonSpace4)[setIndex]);
+                                setsSpan[setIndex] = (*reuseNonSpace4)[setIndex];
                                 continue;
                             }
                             if (description.RegisterSpace == 9u && targetUsesBindless) {
@@ -511,12 +529,36 @@ namespace Kite::Passes {
                                     }
                                     cached.ActiveTexCount = currentTexCount;
                                 }
-                                outSets.push_back(cached.Set);
+                                setsSpan[setIndex] = cached.Set;
                                 continue;
                             }
-                            auto* set = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
-                            if (!set) return false;
-                            outSets.push_back(set);
+                            bool cacheSpace1AfterPopulate = false;
+                            CachedSpace1SetKey pendingSpace1Key{};
+                            size_t pendingSpace1RingSlot = 0;
+                            if (description.RegisterSpace == 1u && !targetUsesBindless) {
+                                pendingSpace1RingSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
+                                if (pendingSpace1RingSlot >= m_CustomSpace1Sets.size()) m_CustomSpace1Sets.resize(pendingSpace1RingSlot + 1u);
+                                pendingSpace1Key = CachedSpace1SetKey{
+                                    generation.GenerationID,
+                                    item.TextureOverrideKey,
+                                    &targetLayout,
+                                    static_cast<uint32_t>(setIndex)
+                                };
+                                auto existingIt = m_CustomSpace1Sets[pendingSpace1RingSlot].find(pendingSpace1Key);
+                                if (existingIt != m_CustomSpace1Sets[pendingSpace1RingSlot].end() && existingIt->second) {
+                                    setsSpan[setIndex] = existingIt->second;
+                                    continue;
+                                }
+                                auto* newSet = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
+                                if (!newSet) return false;
+                                setsSpan[setIndex] = newSet;
+                                cacheSpace1AfterPopulate = true;
+                            } else {
+                                auto* newSet = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
+                                if (!newSet) return false;
+                                setsSpan[setIndex] = newSet;
+                            }
+                            auto* set = setsSpan[setIndex];
                             for (size_t rangeIndex = 0; rangeIndex < description.Ranges.size(); ++rangeIndex) {
                                 const auto& range = description.Ranges[rangeIndex];
                                 nri::Descriptor* descriptor = nullptr;
@@ -629,7 +671,11 @@ namespace Kite::Passes {
                                     : customPool->UpdateTexture(set, static_cast<uint32_t>(rangeIndex), 0, descriptor);
                                 if (!updated) return false;
                             }
+                            if (cacheSpace1AfterPopulate) {
+                                m_CustomSpace1Sets[pendingSpace1RingSlot][pendingSpace1Key] = set;
+                            }
                         }
+                        outSets.assign(setsSpan.begin(), setsSpan.end());
                         return true;
                     };
 

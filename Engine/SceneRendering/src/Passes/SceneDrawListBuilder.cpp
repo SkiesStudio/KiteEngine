@@ -24,6 +24,7 @@ namespace Kite::Passes {
         }
         m_CustomDrawSlots.resize(m_CustomDescriptorRing.GetSlotCount());
         m_CustomSpace9Sets.resize(m_CustomDescriptorRing.GetSlotCount());
+        m_CustomSpace1Sets.resize(m_CustomDescriptorRing.GetSlotCount());
         m_ForwardArenas.resize(1);
         m_ActiveForwardArena = 0;
         for (const auto policy : {
@@ -46,6 +47,7 @@ namespace Kite::Passes {
         m_ActiveForwardArena = 0;
         m_CustomDrawSlots.clear();
         m_CustomSpace9Sets.clear();
+        m_CustomSpace1Sets.clear();
         m_CustomDescriptorRing.Shutdown();
         m_CustomSampler.Shutdown();
         m_CustomShadowSampler.Shutdown();
@@ -122,9 +124,15 @@ namespace Kite::Passes {
         if (m_CustomSpace9Sets.size() < m_CustomDescriptorRing.GetSlotCount()) {
             m_CustomSpace9Sets.resize(m_CustomDescriptorRing.GetSlotCount());
         }
+        if (m_CustomSpace1Sets.size() < m_CustomDescriptorRing.GetSlotCount()) {
+            m_CustomSpace1Sets.resize(m_CustomDescriptorRing.GetSlotCount());
+        }
         const size_t activeSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
         if (activeSlot < m_CustomSpace9Sets.size()) {
             m_CustomSpace9Sets[activeSlot].clear();
+        }
+        if (activeSlot < m_CustomSpace1Sets.size()) {
+            m_CustomSpace1Sets[activeSlot].clear();
         }
         return true;
     }
@@ -201,7 +209,7 @@ namespace Kite::Passes {
                             selected.Generation = std::move(directGen);
                         }
                     } else {
-                        selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints);
+                        selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints, mat.GraphPermutationKey);
                     }
                     if (selected.Generation && selected.Generation->Native) {
                         if (selected.Generation->Program.SurfaceType == "Transparent" ||
@@ -347,6 +355,9 @@ namespace Kite::Passes {
                     engine.DeltaTime = deltaTime;
                     return engine;
                 };
+                if (mat.MaterialInstanceError && !mat.MaterialInstanceDiagnostic.empty()) {
+                    diagnostic(mat.MaterialInstanceDiagnostic);
+                }
                 if (mat.UseMaterialGraph) {
                     SelectedMaterialGraph selected;
                     if (overrides && overrides->MaterialGraphGenerationOverride) {
@@ -357,7 +368,7 @@ namespace Kite::Passes {
                             selected.Diagnostic = "Preview Material Graph generation is not ready for the active device epoch.";
                         }
                     } else {
-                        selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints);
+                        selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints, mat.GraphPermutationKey);
                     }
                     diagnostic(selected.Diagnostic);
                     if (selected.Generation && selected.Generation->Native) {
@@ -386,7 +397,8 @@ namespace Kite::Passes {
                                 : (item.Surface.Surface == Kite::SurfaceType::Additive) ? 3100
                                 : (item.Surface.Surface == Kite::SurfaceType::Cutout) ? 2450 : 2000;
                             auto resolved = MaterialGraphRuntime::ResolveSurface(
-                                generation, item.Surface, instance, makeEngineValues(), mat.ProceduralTextureOverrides);
+                                generation, item.Surface, instance, makeEngineValues(),
+                                mat.ProceduralTextureOverrides, mat.GraphTextureOverrides);
                             if (auto* surface = std::get_if<ResolvedShaderSurface>(&resolved)) {
                                 if (surface->Surface.Fallback) {
                                     item.Surface.Fallback = true;
@@ -403,6 +415,23 @@ namespace Kite::Passes {
                                     item.TextureRequests = std::move(surface->Textures);
                                     item.CustomGeneration = generation.Native;
                                     item.UseCustomShader = true;
+                                    uint64_t texKeyHash = 0ull;
+                                    if (!mat.GraphTextureOverrides.empty() || !mat.ProceduralTextureOverrides.empty()) {
+                                        texKeyHash = 14695981039346656037ull;
+                                        auto mix = [&](std::string_view sv) {
+                                            for (unsigned char c : sv) texKeyHash = (texKeyHash ^ c) * 1099511628211ull;
+                                            texKeyHash = (texKeyHash ^ 0xFFu) * 1099511628211ull;
+                                        };
+                                        for (const auto& tov : mat.GraphTextureOverrides) {
+                                            mix(tov.ParameterName);
+                                            mix(tov.TexturePath);
+                                        }
+                                        for (const auto& pov : mat.ProceduralTextureOverrides) {
+                                            mix(pov.SlotName);
+                                            texKeyHash = (texKeyHash ^ pov.ContentRevision) * 1099511628211ull;
+                                        }
+                                    }
+                                    item.TextureOverrideKey = texKeyHash;
                                     if (!selected.Diagnostic.empty()) {
                                         item.Surface.Diagnostic = selected.Diagnostic;
                                         diagnostic(selected.Diagnostic);

@@ -193,6 +193,10 @@ namespace Kite::RHI {
         });
     }
 
+    bool RHIDescriptorPool::UpdateTextureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::span<nri::Descriptor* const> descriptors) {
+        return UpdateDescriptorRangeSpan(set, rangeIndex, baseSlot, descriptors.data(), static_cast<uint32_t>(descriptors.size()));
+    }
+
     bool RHIDescriptorPool::UpdateTextureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors) {
         return UpdateDescriptorRangeSpan(set, rangeIndex, baseSlot, descriptors.data(), static_cast<uint32_t>(descriptors.size()));
     }
@@ -207,6 +211,10 @@ namespace Kite::RHI {
         return UpdateDescriptorRangeSpan(set, rangeIndex, slot, &uav, 1u);
     }
 
+    bool RHIDescriptorPool::UpdateSamplerRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::span<nri::Descriptor* const> samplers) {
+        return UpdateDescriptorRangeSpan(set, rangeIndex, baseSlot, samplers.data(), static_cast<uint32_t>(samplers.size()));
+    }
+
     bool RHIDescriptorPool::UpdateSamplerRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& samplers) {
         return UpdateDescriptorRangeSpan(set, rangeIndex, baseSlot, samplers.data(), static_cast<uint32_t>(samplers.size()));
     }
@@ -214,6 +222,10 @@ namespace Kite::RHI {
     bool RHIDescriptorPool::UpdateSampler(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* sampler) {
         if (!set || !sampler) return false;
         return UpdateDescriptorRangeSpan(set, rangeIndex, slot, &sampler, 1u);
+    }
+
+    bool RHIDescriptorPool::UpdateBufferRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::span<nri::Descriptor* const> descriptors) {
+        return UpdateDescriptorRangeSpan(set, rangeIndex, baseSlot, descriptors.data(), static_cast<uint32_t>(descriptors.size()));
     }
 
     bool RHIDescriptorPool::UpdateBufferRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors) {

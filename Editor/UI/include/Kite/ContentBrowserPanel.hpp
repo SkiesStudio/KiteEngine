@@ -38,6 +38,7 @@ namespace Kite {
         static std::filesystem::path CreateNewScene(const std::filesystem::path& parentDir, const std::string& baseName = "New_Scene");
         static std::filesystem::path CreateNewMaterial(const std::filesystem::path& parentDir, const std::string& baseName = "New_Material");
         static std::filesystem::path CreateNewMaterialGraph(const std::filesystem::path& parentDir, const std::string& baseName = "New_MaterialGraph");
+        static std::filesystem::path CreateNewMaterialInstance(const std::filesystem::path& parentDir, const std::string& parentMaterialPath = "", const std::string& baseName = "New_MaterialInstance");
         static std::filesystem::path CreateNewTexture(const std::filesystem::path& parentDir, const std::string& baseName = "New_Texture");
         static std::filesystem::path CreateNewVFXAsset(const std::filesystem::path& parentDir, const std::string& baseName = "New_ParticleEmitter");
         static std::filesystem::path CreateNewCanvas(const std::filesystem::path& parentDir, const std::string& baseName = "New_Canvas");
@@ -93,6 +94,7 @@ namespace Kite {
         std::function<void(const std::filesystem::path&)> m_OnOpenHLSLStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenVFXCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenMaterialGraphCallback;
+        std::function<void(const std::filesystem::path&)> m_OnOpenMaterialInstanceCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenFlatMaterialInStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenAnimationStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnImportModelCallback;
@@ -102,6 +104,7 @@ namespace Kite {
         void SetOpenHLSLStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenHLSLStudioCallback = callback; }
         void SetOpenVFXCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenVFXCallback = callback; }
         void SetOpenMaterialGraphCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenMaterialGraphCallback = callback; }
+        void SetOpenMaterialInstanceCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenMaterialInstanceCallback = callback; }
         void SetOpenFlatMaterialInStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenFlatMaterialInStudioCallback = callback; }
         void SetOpenAnimationStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenAnimationStudioCallback = callback; }
         void SetImportModelCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnImportModelCallback = callback; }

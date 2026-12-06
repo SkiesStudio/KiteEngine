@@ -30,7 +30,8 @@ namespace Kite {
         AnimatorController,
         AnimationRetargetProfile,
         NavMesh,
-        FoliageSpecies
+        FoliageSpecies,
+        MaterialInstance
     };
 
     inline const char* AssetTypeToString(AssetType type) {
@@ -55,6 +56,7 @@ namespace Kite {
             case AssetType::AnimationRetargetProfile: return "AnimationRetargetProfile";
             case AssetType::NavMesh:         return "NavMesh";
             case AssetType::FoliageSpecies:  return "FoliageSpecies";
+            case AssetType::MaterialInstance: return "MaterialInstance";
             case AssetType::None:
             default:                         return "None";
         }
@@ -81,6 +83,7 @@ namespace Kite {
         if (typeStr == "AnimationRetargetProfile" || typeStr == "RetargetProfile") return AssetType::AnimationRetargetProfile;
         if (typeStr == "NavMesh")                                return AssetType::NavMesh;
         if (typeStr == "FoliageSpecies")                         return AssetType::FoliageSpecies;
+        if (typeStr == "MaterialInstance")                       return AssetType::MaterialInstance;
         return AssetType::None;
     }
 
@@ -109,6 +112,7 @@ namespace Kite {
                 case AssetKind::Prefab:          return AssetType::Prefab;
                 case AssetKind::NavMesh:         return AssetType::NavMesh;
                 case AssetKind::FoliageSpecies:  return AssetType::FoliageSpecies;
+                case AssetKind::MaterialInstance: return AssetType::MaterialInstance;
                 default:                         return AssetType::None;
             }
         }

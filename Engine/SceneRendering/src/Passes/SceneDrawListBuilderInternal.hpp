@@ -120,22 +120,28 @@ namespace Kite::Passes::Detail {
 
         /// Resolves custom-shader texture requests and finalizes surface generation identically for visible and culled items.
         inline bool ResolveCustomTextureRequests(ResolvedSurface& surface,
-                                          std::span<const TextureRequest> requests,
+                                          std::span<TextureRequest> requests,
                                           MaterialTextureCache* materialTextures,
                                           const CaptureFeedbackFilter& feedbackFilter,
                                           ViewContext& viewCtx,
-                                          std::vector<std::shared_ptr<const RHITexture>>& outTextures) {
-            outTextures.clear();
-            outTextures.reserve(requests.size());
-            for (const auto& request : requests) {
+                                          std::span<std::shared_ptr<const RHITexture>> outTextures) {
+            if (outTextures.size() < requests.size()) return false;
+            for (size_t i = 0; i < requests.size(); ++i) {
+                auto& request = requests[i];
                 std::shared_ptr<const RHITexture> texture = request.Native;
-                if (!texture && materialTextures) {
-                    std::string diagnostic;
-                    texture = materialTextures->Get(request.ResolvedPath, request.Role == TextureRole::Color, &diagnostic);
-                    if (!diagnostic.empty()) {
-                        surface.Fallback = true;
-                        surface.Diagnostic = std::move(diagnostic);
+                std::string overrideDiag;
+                if (!texture && materialTextures && !request.ResolvedPath.empty()) {
+                    texture = materialTextures->Get(request.ResolvedPath, request.Role == TextureRole::Color, &overrideDiag);
+                    if (!overrideDiag.empty()) {
+                        surface.Diagnostic = overrideDiag;
                     }
+                }
+                if (!texture && request.FallbackNative && request.FallbackNative->IsValid()) {
+                    texture = request.FallbackNative;
+                    viewCtx.Diagnostics().AddFallback("material_instance_texture_missing: fell back to parent master default");
+                } else if (!texture && !overrideDiag.empty()) {
+                    surface.Fallback = true;
+                    viewCtx.Diagnostics().AddFallback(overrideDiag);
                 }
                 if (texture && feedbackFilter.IsFeedbackTexture(*texture)) {
                     texture = texture->GetDesc().IsCubeMap
@@ -153,9 +159,10 @@ namespace Kite::Passes::Detail {
                             : RHIMaterial::GetDefaultWhiteTexture());
                 }
                 if (!texture || !texture->GetSRV()) return false;
-                outTextures.push_back(std::move(texture));
+                request.Native = texture;
+                outTextures[i] = std::move(texture);
             }
-            return FinalizeSurfaceTextureBindings(surface, outTextures, requests, surface.TextureFlags);
+            return FinalizeSurfaceTextureBindings(surface, outTextures.first(requests.size()), requests, surface.TextureFlags);
         }
 
         inline uint64_t HashTextureBindingPath(std::string_view path) noexcept {

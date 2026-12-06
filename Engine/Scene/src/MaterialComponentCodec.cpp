@@ -19,13 +19,15 @@ namespace Kite {
     static bool IsGraphMaterialAssetPath(const std::string& rawPath) {
         if (rawPath.empty()) return false;
         const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(rawPath));
-        return MaterialGraphSession::InspectMaterialAssetFile(resolved) == MaterialAssetFormat::Graph;
+        const auto fmt = MaterialGraphSession::InspectMaterialAssetFile(resolved);
+        return fmt == MaterialAssetFormat::Graph || fmt == MaterialAssetFormat::Instance;
     }
     static bool IsGraphMaterialHandle(UUID handle) {
         if (handle == 0) return false;
         const auto resolved = AssetManager::GetAssetPath(handle);
         if (resolved.empty()) return false;
-        return MaterialGraphSession::InspectMaterialAssetFile(FileSystem::ResolveAssetPath(resolved)) == MaterialAssetFormat::Graph;
+        const auto fmt = MaterialGraphSession::InspectMaterialAssetFile(FileSystem::ResolveAssetPath(resolved));
+        return fmt == MaterialAssetFormat::Graph || fmt == MaterialAssetFormat::Instance;
     }
     static const char* GraphOverrideTypeName(MaterialValueType type) {
         switch (type) {

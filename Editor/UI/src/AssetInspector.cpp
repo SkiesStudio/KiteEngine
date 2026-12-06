@@ -17,6 +17,7 @@
 #include <Kite/MaterialCache.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MaterialInstance.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/Window.hpp>
 #include <Kite/AudioEngine.hpp>
@@ -110,8 +111,10 @@ namespace Kite {
 
         const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) : AssetKind::Unknown;
         bool isPrefab = (dslKind == AssetKind::Prefab);
-        bool isMaterial = (dslKind == AssetKind::Material);
-        bool isMaterialGraph = isMaterial && (MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph);
+        bool isMaterial = (dslKind == AssetKind::Material || dslKind == AssetKind::MaterialInstance);
+        bool isMaterialGraph = (dslKind == AssetKind::Material) &&
+                               (MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph);
+        bool isMaterialInstance = (dslKind == AssetKind::MaterialInstance);
         bool isAnimationAsset = (dslKind == AssetKind::Skeleton || dslKind == AssetKind::SkeletalMesh ||
                                  dslKind == AssetKind::AnimationClip || dslKind == AssetKind::AnimatorController ||
                                  dslKind == AssetKind::AnimationRetargetProfile);
@@ -128,6 +131,7 @@ namespace Kite {
         const char* badgeLabel = "ASSET";
         if (isPrefab) badgeLabel = "PREFAB";
         else if (isVFXAsset) badgeLabel = "VFX EFFECT";
+        else if (isMaterialInstance) badgeLabel = "MAT INSTANCE";
         else if (isMaterialGraph) badgeLabel = "MAT GRAPH";
         else if (isMaterial) badgeLabel = "MATERIAL";
         else if (dslKind == AssetKind::Skeleton) badgeLabel = "SKELETON";
@@ -751,6 +755,18 @@ namespace Kite {
             PopulateGraphComponentMetadata(mat, doc, handle, ResolveStoredMaterialPath(resolved, handle));
             return true;
         }
+        if (format == MaterialAssetFormat::Instance) {
+            ResolvedMaterialInstance resolvedInst;
+            MaterialGraphDiagnostic diag;
+            if (!MaterialInstanceResolver::ResolveFromPath(resolved, resolvedInst, &diag)) {
+                if (outError) *outError = diag.Code + ": " + diag.Message;
+                return false;
+            }
+            UUID handle = AssetManager::GetAssetUUID(resolved);
+            PopulateGraphComponentMetadata(mat, resolvedInst.EffectiveMasterGraph, handle,
+                                           ResolveStoredMaterialPath(resolved, handle));
+            return true;
+        }
         auto asset = MaterialCache::GetMaterial(resolved);
         if (!asset) {
             auto direct = std::make_shared<Material>(PathToUtf8(resolved.stem()));
@@ -773,6 +789,8 @@ namespace Kite {
         if (m_LoadedMaterialPath != path) {
             m_ActiveMaterialAsset = MaterialComponent();
             m_ActiveMaterialGraphAsset = MaterialGraphDocument();
+            m_ActiveMaterialInstanceAsset = MaterialInstanceDocument();
+            m_ActiveResolvedMaterialInstance = ResolvedMaterialInstance();
             m_MaterialGraphError.clear();
             m_LoadedMaterialFormat = MaterialGraphSession::InspectMaterialAssetFile(path);
             if (m_LoadedMaterialFormat == MaterialAssetFormat::Graph) {
@@ -788,6 +806,20 @@ namespace Kite {
                     m_MaterialAssetLoaded = false;
                     m_MaterialGraphError = diag.Code.empty() ? "Failed to load Material Graph asset." : (diag.Code + ": " + diag.Message);
                 }
+            } else if (m_LoadedMaterialFormat == MaterialAssetFormat::Instance) {
+                MaterialGraphDiagnostic diag;
+                if (MaterialInstanceCodec::Load(path, m_ActiveMaterialInstanceAsset, &diag) &&
+                    MaterialInstanceResolver::ResolveFromPath(path, m_ActiveResolvedMaterialInstance, &diag)) {
+                    UUID handle = m_ActiveMaterialInstanceAsset.Identity
+                        ? UUID(m_ActiveMaterialInstanceAsset.Identity)
+                        : AssetManager::GetAssetUUID(path);
+                    PopulateGraphComponentMetadata(m_ActiveMaterialAsset, m_ActiveResolvedMaterialInstance.EffectiveMasterGraph,
+                                                   handle, ResolveStoredMaterialPath(FileSystem::ResolveAssetPath(path), handle));
+                    m_MaterialAssetLoaded = true;
+                } else {
+                    m_MaterialAssetLoaded = false;
+                    m_MaterialGraphError = diag.Code.empty() ? "Failed to resolve Material Instance asset." : (diag.Code + ": " + diag.Message);
+                }
             } else {
                 m_MaterialAssetLoaded = LoadMaterialAsset(path, m_ActiveMaterialAsset);
             }
@@ -797,12 +829,45 @@ namespace Kite {
             if (m_MaterialAssetLoaded && m_AssetPreviewPanel) m_AssetPreviewPanel->UpdateMaterialPreview(m_ActiveMaterialAsset);
         }
         if (!m_MaterialAssetLoaded) {
-            if (m_LoadedMaterialFormat == MaterialAssetFormat::Graph && !m_MaterialGraphError.empty()) {
+            if ((m_LoadedMaterialFormat == MaterialAssetFormat::Graph || m_LoadedMaterialFormat == MaterialAssetFormat::Instance) &&
+                !m_MaterialGraphError.empty()) {
                 ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.35f, 1.0f), "%s", m_MaterialGraphError.c_str());
             } else {
                 ImGui::TextWrapped("This material format cannot be edited here yet, or the file could not be read.");
             }
             if (ImGui::Button("Retry Loading Material")) m_LoadedMaterialPath.clear();
+            return;
+        }
+
+        if (m_LoadedMaterialFormat == MaterialAssetFormat::Instance) {
+            float availW = ImGui::GetContentRegionAvail().x;
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.56f, 0.48f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.68f, 0.58f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.11f, 0.44f, 0.38f, 1.0f));
+            if (ImGui::Button(KITE_ICON_PALETTE "  Open in Material Instance Editor", ImVec2(availW, 28.0f))) {
+                if (m_OnOpenMaterialInstanceCallback) {
+                    m_OnOpenMaterialInstanceCallback(path);
+                }
+            }
+            ImGui::PopStyleColor(3);
+            ImGui::Spacing();
+            if (ImGui::CollapsingHeader("Material Instance Summary", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::TextDisabled("Name: %s", m_ActiveMaterialInstanceAsset.Name.c_str());
+                ImGui::TextDisabled("Root Master: %s", m_ActiveResolvedMaterialInstance.RootMasterPath.c_str());
+                ImGui::Text("Scalar overrides: %zu | Texture overrides: %zu | Switch overrides: %zu",
+                            m_ActiveResolvedMaterialInstance.EffectiveScalarOverrides.size(),
+                            m_ActiveResolvedMaterialInstance.EffectiveTextureOverrides.size(),
+                            m_ActiveResolvedMaterialInstance.EffectiveStaticSwitchOverrides.size());
+            }
+            if (m_SelectedEntity && m_Scene && m_Scene->GetRegistry().valid((entt::entity)m_SelectedEntity)) {
+                ImGui::Spacing();
+                if (ImGui::Button("Apply to Selected Entity", ImVec2(availW, 26.0f))) {
+                    auto& mc = m_SelectedEntity.HasComponent<MaterialComponent>()
+                        ? m_SelectedEntity.GetComponent<MaterialComponent>()
+                        : m_SelectedEntity.AddComponent<MaterialComponent>();
+                    ApplyMaterialAssetToComponent(path, mc);
+                }
+            }
             return;
         }
 

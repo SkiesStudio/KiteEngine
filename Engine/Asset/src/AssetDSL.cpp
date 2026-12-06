@@ -54,6 +54,7 @@ namespace Kite {
         if (str == "Prefab") return AssetKind::Prefab;
         if (str == "NavMesh") return AssetKind::NavMesh;
         if (str == "FoliageSpecies") return AssetKind::FoliageSpecies;
+        if (str == "MaterialInstance") return AssetKind::MaterialInstance;
         return AssetKind::Unknown;
     }
 
@@ -75,6 +76,7 @@ namespace Kite {
             case AssetKind::Prefab: return "Prefab";
             case AssetKind::NavMesh: return "NavMesh";
             case AssetKind::FoliageSpecies: return "FoliageSpecies";
+            case AssetKind::MaterialInstance: return "MaterialInstance";
             case AssetKind::Unknown:
             default:
                 return "Unknown";

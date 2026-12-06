@@ -28,6 +28,7 @@ namespace Kite {
         std::string EntryPointPS = "PSMain";
         RHI::RHIType Backend = RHI::RHIType::Direct3D12;
         uint32_t InterfaceRevision = 1;
+        std::string PermutationKey;
 
         bool operator==(const CustomProgramKey& other) const = default;
     };
@@ -39,6 +40,9 @@ namespace Kite {
             h ^= std::hash<std::string>{}(k.EntryPointPS) + 0x9e3779b9 + (h << 6) + (h >> 2);
             h ^= std::hash<int>{}(static_cast<int>(k.Backend)) + 0x9e3779b9 + (h << 6) + (h >> 2);
             h ^= std::hash<uint32_t>{}(k.InterfaceRevision) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            if (!k.PermutationKey.empty()) {
+                h ^= std::hash<std::string>{}(k.PermutationKey) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            }
             return h;
         }
     };
@@ -244,7 +248,8 @@ namespace Kite {
 
         SelectedMaterialGraph SelectMaterialGraph(const std::string& rawAssetPath,
             const RHI::RHIDevice& device,
-            std::unordered_map<std::string, std::string>& frameFingerprints);
+            std::unordered_map<std::string, std::string>& frameFingerprints,
+            std::string_view permutationKey = {});
         bool PeekMaterialGraphFeatures(const std::string& rawAssetPath, RHI::RHIType backend,
             bool& outRefraction, bool& outSubsurface, bool& outAbsorptionOrDispersion) const;
         KITE_API void SetPublishedMaterialGraph(const std::string& rawAssetPath, const MaterialGraphDocument& document);
@@ -255,6 +260,9 @@ namespace Kite {
 
         void Clear();
         size_t GetEntryCount() const { return m_Entries.size(); }
+        size_t GetMaterialGraphEntryCount() const { return m_MaterialGraphEntries.size(); }
+        uint64_t GetMaterialGraphCompileCount() const { return m_MaterialGraphCompileCount; }
+        void ResetMaterialGraphCompileTelemetry() { m_MaterialGraphCompileCount = 0; }
         size_t GetFingerprintScanCountForDiagnostics() const { return m_FingerprintScanCount; }
 
         static uint64_t AllocateGenerationID() { return s_NextGenerationID.fetch_add(1); }
@@ -287,6 +295,7 @@ namespace Kite {
         uint64_t m_NextPublishedGraphRevision = 1;
         mutable std::unordered_map<CustomProgramKey, CachedFingerprintRecord, CustomProgramKeyHash> m_FingerprintCache;
         mutable size_t m_FingerprintScanCount = 0;
+        uint64_t m_MaterialGraphCompileCount = 0;
         CandidateBuilderFunc m_CandidateBuilder;
         static inline std::atomic<uint64_t> s_NextGenerationID{ 1 };
     };

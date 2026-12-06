@@ -82,7 +82,8 @@ namespace Kite {
         KITE_API static ShaderSurfaceResult ResolveSurface(const MaterialGraphReadyGeneration& generation,
             const ResolvedSurface& baseSurface,
             const MaterialGraphInstance& instance = {}, const EngineMaterialValues& view = {},
-            std::span<const RenderProceduralTextureOverride> textureOverrides = {});
+            std::span<const RenderProceduralTextureOverride> textureOverrides = {},
+            std::span<const RenderGraphTextureOverride> instanceTextureOverrides = {});
         // Populate the texture/sampler ranges of fresh caller-owned descriptor sets.
         // Caller packs/binds cbuffers and retains the generation while recording.
         KITE_API static bool WriteResourceDescriptors(const MaterialGraphReadyGeneration& generation,

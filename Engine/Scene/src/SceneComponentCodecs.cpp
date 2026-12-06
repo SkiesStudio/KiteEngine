@@ -421,12 +421,15 @@ namespace Kite {
                 auto& mat = EnsureComp<MaterialComponent>(ctx.Registry, ctx.Entity);
                 auto isGraphAssetPath = [](const std::string& raw) {
                     if (raw.empty()) return false;
-                    return MaterialGraphSession::InspectMaterialAssetFile(FileSystem::ResolveAssetPath(PathFromUtf8(raw))) == MaterialAssetFormat::Graph;
+                    const auto fmt = MaterialGraphSession::InspectMaterialAssetFile(FileSystem::ResolveAssetPath(PathFromUtf8(raw)));
+                    return fmt == MaterialAssetFormat::Graph || fmt == MaterialAssetFormat::Instance;
                 };
                 auto isGraphHandle = [](UUID handle) {
                     if (handle == 0) return false;
                     const auto p = AssetManager::GetAssetPath(handle);
-                    return !p.empty() && MaterialGraphSession::InspectMaterialAssetFile(FileSystem::ResolveAssetPath(p)) == MaterialAssetFormat::Graph;
+                    if (p.empty()) return false;
+                    const auto fmt = MaterialGraphSession::InspectMaterialAssetFile(FileSystem::ResolveAssetPath(p));
+                    return fmt == MaterialAssetFormat::Graph || fmt == MaterialAssetFormat::Instance;
                 };
 
                 if (const auto* p = FindProp(tree, "UseMaterialGraph")) {

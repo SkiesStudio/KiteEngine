@@ -16,6 +16,7 @@
 #include <Kite/UICanvasDesignerPanel.hpp>
 #include <Kite/HLSLStudioPanel.hpp>
 #include <Kite/MaterialGraphStudioPanel.hpp>
+#include <Kite/MaterialInstanceEditorPanel.hpp>
 #include <Kite/AnimationStudioPanel.hpp>
 #include <Kite/SkeletalMeshImporter.hpp>
 #include <Kite/PhysicsScene.hpp>
@@ -343,6 +344,7 @@ private:
     Kite::UIPalettePanel m_UIPalettePanel;
     Kite::RectTransformGizmo m_Viewport2DGizmo;
     Kite::HLSLStudioPanel m_HLSLStudioPanel;
+    Kite::MaterialInstanceEditorPanel m_MaterialInstancePanel;
 
     void SyncSavedCanvasToEditorScene(const std::filesystem::path& savedPath, const std::shared_ptr<const Kite::UIDocumentDef>& def);
 public:
@@ -379,6 +381,7 @@ private:
     bool m_ShowContentBrowser = true;
     bool m_ShowPrefabStudio = false;
     bool m_ShowHLSLStudio = false;
+    bool m_ShowMaterialInstanceEditor = false;
     bool m_ShowUIPalette = true;
     bool m_ShowPluginsPanel = false;
     bool m_ShowTelemetry = false;
@@ -418,6 +421,7 @@ private:
     void RelocateCleanDocuments(const std::filesystem::path& oldAssets, const std::filesystem::path& newAssets);
     void OpenPrefabDocument(const std::filesystem::path& path);
     void OpenShaderDocument(const std::filesystem::path& path);
+    void OpenMaterialInstanceDocument(const std::filesystem::path& path);
     void OpenVFXDocument(const std::filesystem::path& path);
     void OpenMaterialGraphDocument(const std::filesystem::path& path);
     bool OpenMaterialGraphResolved(const std::filesystem::path& resolvedPath);

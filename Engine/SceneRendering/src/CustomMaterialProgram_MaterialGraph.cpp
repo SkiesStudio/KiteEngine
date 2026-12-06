@@ -1,8 +1,28 @@
 #include "CustomMaterialProgramInternal.hpp"
+#include <Kite/MaterialInstance.hpp>
 
 namespace Kite {
     using namespace Kite::Detail;
 
+    namespace {
+        std::vector<std::pair<std::string, bool>> ParsePermutationSwitchKey(std::string_view key) {
+            std::vector<std::pair<std::string, bool>> switches;
+            size_t pos = 0;
+            while (pos < key.size()) {
+                size_t sep = key.find(';', pos);
+                if (sep == std::string_view::npos) sep = key.size();
+                std::string_view token = key.substr(pos, sep - pos);
+                size_t eq = token.find('=');
+                if (eq != std::string_view::npos && eq > 0) {
+                    std::string name(token.substr(0, eq));
+                    std::string_view valStr = token.substr(eq + 1);
+                    switches.emplace_back(std::move(name), (valStr == "1" || valStr == "true"));
+                }
+                pos = sep + 1;
+            }
+            return switches;
+        }
+    }
 
     void CustomProgramCache::Clear() {
         m_Entries.clear();
@@ -10,6 +30,7 @@ namespace Kite {
         m_PublishedGraphOverrides.clear();
         m_FingerprintCache.clear();
         m_FingerprintScanCount = 0;
+        m_MaterialGraphCompileCount = 0;
     }
 
     void CustomProgramCache::SetPublishedMaterialGraph(const std::string& rawAssetPath, const MaterialGraphDocument& document) {
@@ -17,10 +38,9 @@ namespace Kite {
         if (baseKey.ShaderPath.empty()) return;
         const uint64_t rev = m_NextPublishedGraphRevision++;
         m_PublishedGraphOverrides.insert_or_assign(baseKey.ShaderPath, PublishedMaterialGraphOverride{document, rev});
-        for (const RHI::RHIType backend : {RHI::RHIType::Direct3D12, RHI::RHIType::Vulkan, RHI::RHIType::None}) {
-            const auto it = m_MaterialGraphEntries.find(MakeProgramKey(rawAssetPath, backend));
-            if (it != m_MaterialGraphEntries.end() && it->second) {
-                it->second->LastAttemptFingerprint.clear();
+        for (auto& [k, entryPtr] : m_MaterialGraphEntries) {
+            if (k.ShaderPath == baseKey.ShaderPath && entryPtr) {
+                entryPtr->LastAttemptFingerprint.clear();
             }
         }
     }
@@ -29,10 +49,9 @@ namespace Kite {
         const CustomProgramKey baseKey = MakeProgramKey(rawAssetPath, RHI::RHIType::None);
         if (baseKey.ShaderPath.empty()) return;
         m_PublishedGraphOverrides.erase(baseKey.ShaderPath);
-        for (const RHI::RHIType backend : {RHI::RHIType::Direct3D12, RHI::RHIType::Vulkan, RHI::RHIType::None}) {
-            const auto it = m_MaterialGraphEntries.find(MakeProgramKey(rawAssetPath, backend));
-            if (it != m_MaterialGraphEntries.end() && it->second) {
-                it->second->LastAttemptFingerprint.clear();
+        for (auto& [k, entryPtr] : m_MaterialGraphEntries) {
+            if (k.ShaderPath == baseKey.ShaderPath && entryPtr) {
+                entryPtr->LastAttemptFingerprint.clear();
             }
         }
     }
@@ -56,12 +75,14 @@ namespace Kite {
     SelectedMaterialGraph CustomProgramCache::SelectMaterialGraph(
         const std::string& rawAssetPath,
         const RHI::RHIDevice& device,
-        std::unordered_map<std::string, std::string>& frameFingerprints)
+        std::unordered_map<std::string, std::string>& frameFingerprints,
+        std::string_view permutationKey)
     {
         if (rawAssetPath.empty()) {
             return SelectedMaterialGraph{ nullptr, "Material graph enabled but no asset path specified." };
         }
-        const CustomProgramKey key = MakeProgramKey(rawAssetPath, device.GetBackend());
+        CustomProgramKey key = MakeProgramKey(rawAssetPath, device.GetBackend());
+        key.PermutationKey = std::string(permutationKey);
         auto& entryPtr = m_MaterialGraphEntries[key];
         if (!entryPtr) entryPtr = std::make_shared<MaterialGraphCacheEntry>();
         auto& entry = *entryPtr;
@@ -69,8 +90,11 @@ namespace Kite {
         const auto resolvedNative = FileSystem::ResolveAssetPath(PathFromUtf8(key.ShaderPath));
         const auto publishedIt = m_PublishedGraphOverrides.find(key.ShaderPath);
         const bool hasPublished = (publishedIt != m_PublishedGraphOverrides.end());
+        const std::string fpCacheKey = key.PermutationKey.empty()
+            ? key.ShaderPath
+            : (key.ShaderPath + "|perm:" + key.PermutationKey);
 
-        auto [fpIt, inserted] = frameFingerprints.try_emplace(key.ShaderPath);
+        auto [fpIt, inserted] = frameFingerprints.try_emplace(fpCacheKey);
         if (inserted) {
             if (hasPublished) {
                 fpIt->second = "published:" + std::to_string(publishedIt->second.Revision);
@@ -79,6 +103,9 @@ namespace Kite {
                 }
             } else {
                 fpIt->second = ComputeFingerprint(resolvedNative, entry.Dependencies);
+            }
+            if (!key.PermutationKey.empty() && !fpIt->second.empty()) {
+                fpIt->second += "|perm:" + key.PermutationKey;
             }
         }
         const std::string fp = fpIt->second;
@@ -110,7 +137,17 @@ namespace Kite {
                 parsedDoc = true;
             } else {
                 const std::string source = FileSystem::ReadTextFile(resolvedNative);
-                if (MaterialGraphSession::InspectMaterialAssetSource(source) != MaterialAssetFormat::Graph) {
+                const MaterialAssetFormat matFmt = MaterialGraphSession::InspectMaterialAssetSource(source);
+                if (matFmt == MaterialAssetFormat::Instance) {
+                    ResolvedMaterialInstance resolvedInst;
+                    MaterialGraphDiagnostic diag;
+                    if (MaterialInstanceResolver::ResolveFromPath(resolvedNative, resolvedInst, &diag)) {
+                        doc = std::move(resolvedInst.EffectiveMasterGraph);
+                        parsedDoc = true;
+                    } else {
+                        entry.Diagnostic = diag.Code + ": " + diag.Message;
+                    }
+                } else if (matFmt != MaterialAssetFormat::Graph) {
                     entry.Diagnostic = "MG_FORMAT: Asset is not a Material Graph (type: \"Graph\"): " + key.ShaderPath;
                 } else {
                     MaterialGraphDiagnostic diag;
@@ -122,6 +159,9 @@ namespace Kite {
                 }
             }
             if (parsedDoc) {
+                if (!key.PermutationKey.empty()) {
+                    doc = MaterialGraph::ApplyStaticSwitchOverrides(doc, ParsePermutationSwitchKey(key.PermutationKey));
+                }
                 MaterialGraphTarget target;
                 target.Backend = device.GetBackend();
                 target.Native = (target.Backend == RHI::RHIType::Direct3D12 || target.Backend == RHI::RHIType::Vulkan);
@@ -132,7 +172,9 @@ namespace Kite {
                     entry.Runtime = std::make_unique<MaterialGraphRuntime>(doc.Identity, target);
                     entry.LastIdentity = doc.Identity;
                 }
+                const uint64_t prevCompiles = entry.Runtime->Stats().ShaderCompiles;
                 if (entry.Runtime->Reload(doc)) {
+                    m_MaterialGraphCompileCount += (entry.Runtime->Stats().ShaderCompiles - prevCompiles);
                     entry.ReadyGeneration = entry.Runtime->Ready();
                     entry.Diagnostic.clear();
                     entry.Dependencies.clear();
@@ -151,8 +193,12 @@ namespace Kite {
                     } else {
                         entry.LastAttemptFingerprint = ComputeFingerprint(resolvedNative, entry.Dependencies);
                     }
+                    if (!key.PermutationKey.empty() && !entry.LastAttemptFingerprint.empty()) {
+                        entry.LastAttemptFingerprint += "|perm:" + key.PermutationKey;
+                    }
                     fpIt->second = entry.LastAttemptFingerprint;
                 } else {
+                    m_MaterialGraphCompileCount += (entry.Runtime->Stats().ShaderCompiles - prevCompiles);
                     const auto& err = entry.Runtime->Diagnostic();
                     entry.Diagnostic = err.Code.empty() ? "Material graph compilation failed." : (err.Code + ": " + err.Message);
                 }

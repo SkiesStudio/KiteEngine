@@ -1,4 +1,5 @@
 #include "VisibilityBufferScenePassInternal.hpp"
+#include <Kite/MaterialTextureCache.hpp>
 
 namespace Kite::Passes {
     using namespace Kite::RHI;
@@ -52,7 +53,7 @@ namespace Kite::Passes {
                     mgGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(
                         b.FrameState->ViewOverrides->MaterialGraphGenerationOverride);
                 } else if (b.FrameState->ProgramCache && !matRec.MaterialPath.empty()) {
-                    mgGen = b.FrameState->ProgramCache->SelectMaterialGraph(matRec.MaterialPath, dev, tmpGraphFingerprints).Generation;
+                    mgGen = b.FrameState->ProgramCache->SelectMaterialGraph(matRec.MaterialPath, dev, tmpGraphFingerprints, matRec.GraphPermutationKey).Generation;
                 }
                 if (mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native) {
                     surf = (mgGen->Program.SurfaceType == "Cutout" || mgGen->Program.SurfaceType == "AlphaCutout") ? SurfaceType::Cutout
@@ -376,8 +377,29 @@ namespace Kite::Passes {
                 }
 
                 for (size_t ti = 0u; ti < item.TextureRequests.size() && ti < 8u; ++ti) {
-                    const auto& req = item.TextureRequests[ti];
+                    auto& req = item.TextureRequests[ti];
                     const uint32_t slot = std::min<uint32_t>(req.Address.RegisterIndex, 7u);
+                    if ((!req.Native || !req.Native->IsValid()) && !req.ResolvedPath.empty() && b.FrameState->MaterialTextures) {
+                        std::string diag;
+                        auto tex = b.FrameState->MaterialTextures->Get(req.ResolvedPath, req.Role == TextureRole::Color, &diag);
+                        if (tex && tex->IsValid()) {
+                            req.Native = std::move(tex);
+                        } else if (req.FallbackNative && req.FallbackNative->IsValid()) {
+                            req.Native = req.FallbackNative;
+                            if (b.FrameState->ViewCtx) {
+                                b.FrameState->ViewCtx->Diagnostics().AddFallback(
+                                    "material_instance_texture_missing: fell back to parent master default");
+                            }
+                        } else if (!diag.empty() && b.FrameState->ViewCtx) {
+                            b.FrameState->ViewCtx->Diagnostics().AddFallback(diag);
+                        }
+                    } else if ((!req.Native || !req.Native->IsValid()) && req.FallbackNative && req.FallbackNative->IsValid()) {
+                        req.Native = req.FallbackNative;
+                        if (b.FrameState->ViewCtx) {
+                            b.FrameState->ViewCtx->Diagnostics().AddFallback(
+                                "material_instance_texture_missing: fell back to parent master default");
+                        }
+                    }
                     if (req.Native && req.Native->IsValid()) {
                         const RHITexture* tex = req.Native.get();
                         const auto texH = tex->GetHandle();

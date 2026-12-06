@@ -14,6 +14,7 @@
 #include <Kite/HLSLStudioPanel.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MaterialInstance.hpp>
 #include <Kite/ParticleEffectSerializer.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsMaterial.hpp>
@@ -158,6 +159,14 @@ namespace Kite {
                 }
                 return false;
             }
+            if (kind == AssetKind::MaterialInstance) {
+                if (m_OnOpenMaterialInstanceCallback) {
+                    m_OnOpenMaterialInstanceCallback(path);
+                    SetStatusNotification("Opened Material Instance Editor: " + PathToUtf8(path.filename()));
+                    return true;
+                }
+                return false;
+            }
             if (kind == AssetKind::Prefab && m_OnOpenPrefabStudioCallback) {
                 m_OnOpenPrefabStudioCallback(path);
                 SetStatusNotification("Opened Prefab: " + PathToUtf8(path.filename()));
@@ -175,6 +184,22 @@ namespace Kite {
             }
         }
         return false;
+    }
+
+    std::filesystem::path ContentBrowserPanel::CreateNewMaterialInstance(
+        const std::filesystem::path& parentDir,
+        const std::string& parentMaterialPath,
+        const std::string& baseName) {
+        std::filesystem::path newPath = MakeUniqueAssetPath(parentDir, baseName, ".kiteasset");
+        if (newPath.empty()) return {};
+        MaterialInstanceDocument doc = MaterialInstanceCodec::Create(PathToUtf8(newPath.stem()), parentMaterialPath);
+        if (MaterialInstanceCodec::Save(newPath, doc)) {
+            if (!AssetManager::GetAssetDirectory().empty()) {
+                AssetManager::GetOrCreateMetadata(newPath);
+            }
+            return newPath;
+        }
+        return {};
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewTexture(const std::filesystem::path& parentDir, const std::string& baseName) {
@@ -539,6 +564,33 @@ namespace Kite {
                         if (auto& fn = ContentBrowserAccess::OnOpenMaterialGraph(panel)) fn(path);
                     } else if (auto& fn = ContentBrowserAccess::OnOpenFlatMaterialInStudio(panel)) {
                         fn(path);
+                    }
+                }
+                if (isGraph && ImGui::MenuItem("Create Material Instance")) {
+                    std::string storedRef = PathToUtf8(path);
+                    FileSystem::MakeAssetReference(path, storedRef);
+                    const auto instPath = ContentBrowserPanel::CreateNewMaterialInstance(
+                        path.parent_path(), storedRef, PathToUtf8(path.stem()) + "_Inst");
+                    if (!instPath.empty()) {
+                        panel.SetStatusNotification("Created Material Instance: " + PathToUtf8(instPath.filename()));
+                        panel.RefreshThumbnails();
+                        if (auto& fn = ContentBrowserAccess::OnOpenMaterialInstance(panel)) fn(instPath);
+                    }
+                }
+                ImGui::Separator();
+            } else if (assetKind == AssetKind::MaterialInstance) {
+                if (ImGui::MenuItem(KITE_ICON_PALETTE "  Open in Material Instance Editor")) {
+                    if (auto& fn = ContentBrowserAccess::OnOpenMaterialInstance(panel)) fn(path);
+                }
+                if (ImGui::MenuItem("Create Child Material Instance")) {
+                    std::string storedRef = PathToUtf8(path);
+                    FileSystem::MakeAssetReference(path, storedRef);
+                    const auto instPath = ContentBrowserPanel::CreateNewMaterialInstance(
+                        path.parent_path(), storedRef, PathToUtf8(path.stem()) + "_Child");
+                    if (!instPath.empty()) {
+                        panel.SetStatusNotification("Created Child Instance: " + PathToUtf8(instPath.filename()));
+                        panel.RefreshThumbnails();
+                        if (auto& fn = ContentBrowserAccess::OnOpenMaterialInstance(panel)) fn(instPath);
                     }
                 }
                 ImGui::Separator();

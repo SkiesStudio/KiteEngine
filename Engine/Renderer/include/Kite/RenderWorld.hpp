@@ -70,6 +70,14 @@ namespace Kite {
         bool operator==(const RenderProceduralTextureOverride&) const = default;
     };
 
+    struct RenderGraphTextureOverride {
+        std::string ParameterName;
+        std::string TexturePath;
+        uint64_t ContentRevision = 0;
+
+        bool operator==(const RenderGraphTextureOverride&) const = default;
+    };
+
     struct RenderMaterialData {
         // Runtime owners increment this after in-place native texture writes.
         // Path reloads and native generation replacement are tracked automatically.
@@ -97,8 +105,13 @@ namespace Kite {
         bool UseCustomShader = false;
         std::string CustomShaderPath;
         bool UseMaterialGraph = false;
+        std::string MaterialInstancePath;
+        std::string GraphPermutationKey;
         std::vector<RenderGraphOverride> GraphOverrides;
+        std::vector<RenderGraphTextureOverride> GraphTextureOverrides;
         std::vector<RenderProceduralTextureOverride> ProceduralTextureOverrides;
+        bool MaterialInstanceError = false;
+        std::string MaterialInstanceDiagnostic;
         bool SheenEnabled = false;
         glm::vec3 SheenColor{ 1.0f };
         float SheenRoughness = 0.5f;

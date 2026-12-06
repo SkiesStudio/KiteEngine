@@ -51,6 +51,7 @@ namespace Kite {
         static auto& OnOpenHLSLStudio(ContentBrowserPanel& p) { return p.m_OnOpenHLSLStudioCallback; }
         static auto& OnOpenVFX(ContentBrowserPanel& p) { return p.m_OnOpenVFXCallback; }
         static auto& OnOpenMaterialGraph(ContentBrowserPanel& p) { return p.m_OnOpenMaterialGraphCallback; }
+        static auto& OnOpenMaterialInstance(ContentBrowserPanel& p) { return p.m_OnOpenMaterialInstanceCallback; }
         static auto& OnOpenFlatMaterialInStudio(ContentBrowserPanel& p) { return p.m_OnOpenFlatMaterialInStudioCallback; }
         static auto& OnOpenAnimationStudio(ContentBrowserPanel& p) { return p.m_OnOpenAnimationStudioCallback; }
         static auto& OnImportModel(ContentBrowserPanel& p) { return p.m_OnImportModelCallback; }
