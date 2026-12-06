@@ -589,10 +589,13 @@ namespace Kite {
         bool RecordFramePasses(const FramePassInputs& inputs);
         bool PrepareFrameRouteAndPolicies(FrameRecordState& state);
         bool PlanFrameTransientIntermediates(FrameRecordState& state);
+        bool ScheduleTransientLifetimes(FrameRecordState& state, RenderTransientGraph& tgraph);
         bool PrepareFrameSlotsAndSkinning(FrameRecordState& state);
         bool BindFramePasses(FrameRecordState& state);
+        void PopulateSceneBindings(FrameRecordState& state);
         void BindPostProcessAndFeatures(FrameRecordState& state);
         bool ExecuteAndFinalizeFrame(FrameRecordState& state);
+        bool FinalizeSubmittedFrame(FrameRecordState& state);
 
         const std::optional<RenderWorld::SceneIdentity>& EffectiveReflectionCaptureSource(const RenderWorld& world) const {
             return (m_ActiveViewOverrides && m_ActiveViewOverrides->OverrideReflectionCaptureSource)

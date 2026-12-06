@@ -4,9 +4,12 @@ add_library(KiteSceneRendering OBJECT
     src/SceneExtraction_Materials.cpp
     src/SceneExtraction_Resources.cpp
     src/SceneExtraction_Entities.cpp
+    src/SceneExtraction_SkeletalAndVFX.cpp
     src/SceneExtraction_Debug.cpp
     src/RenderService.cpp
     src/RenderFeature.cpp
+    src/RenderFeature_VisibilityAndLighting.cpp
+    src/RenderFeature_AtmosphereAndPost.cpp
     src/RenderRollout.cpp
     src/RenderSnapshotQueue.cpp
     src/RenderWorker.cpp
@@ -19,9 +22,11 @@ add_library(KiteSceneRendering OBJECT
     src/RHISceneRendererPasses.cpp
     src/RHISceneRendererPasses_RouteAndTargets.cpp
     src/RHISceneRendererPasses_TransientPlan.cpp
+    src/RHISceneRendererPasses_TransientSchedule.cpp
     src/RHISceneRendererPasses_SlotsAndSkinning.cpp
     src/RHISceneRendererPasses_PassBindings.cpp
     src/RHISceneRendererPasses_ExecuteAndFinalize.cpp
+    src/RHISceneRendererPasses_FinalizeTelemetry.cpp
     src/Passes/EnvironmentCoordinator.cpp
     src/Passes/CaptureCoordinator.cpp
     src/Passes/CaptureCoordinator_Stamps.cpp
@@ -102,6 +107,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/VSMRenderPass.cpp
     src/Passes/VSMClusterCull.cpp
     src/Passes/VSMShadowRaster.cpp
+    src/Passes/VSMShadowRaster_StagePass.cpp
     src/ComputeSkinningArena.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp

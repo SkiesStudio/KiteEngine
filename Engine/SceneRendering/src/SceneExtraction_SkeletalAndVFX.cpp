@@ -1,0 +1,645 @@
+﻿#include <Kite/SceneExtraction.hpp>
+#include <Kite/PersistentGrassBendMap.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/LocalShadowMap.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/RuntimeRenderTargetRegistry.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Navigation/NavTypes.hpp>
+#include <Kite/Navigation/NavigationWorld.hpp>
+#include <Kite/SimulationClock.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DecalComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/WindField.hpp>
+#include <Kite/WindRenderTypes.hpp>
+#include <Kite/VFXMaterialBinding.hpp>
+#include <Kite/VFXRenderPlanner.hpp>
+#include <Kite/VFXProgramIR.hpp>
+#include <Kite/VFXHashPRNG.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MaterialInstance.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/SceneAnimationSystem.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/MemoryTelemetry.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/SkeletalClusterData.hpp>
+#include <Kite/SkeletalMeshLOD.hpp>
+#include <Kite/AnimationPose.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <limits>
+#include <mutex>
+#include <type_traits>
+#include <unordered_map>
+
+#include "SceneExtractionInternal.hpp"
+
+namespace Kite::Detail::SceneExtract {
+    void ExtractSkeletalAndVFX(const Scene& scene,
+                               const SceneExtractionOptions& options,
+                               bool isGameplayView,
+                               float presentationAlpha,
+                               const PresentationMotionResolver& motionResolver,
+                               RenderWorld& world) {
+        const auto& registry = scene.GetRegistry();
+        // Extract skinned instances strictly on CPU (GPU upload occurs in ResolveRenderWorldResources).
+        for (auto entity : registry.view<TransformComponent, SkeletalMeshComponent>()) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
+            if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
+            const auto& mesh = registry.get<SkeletalMeshComponent>(entity);
+            if (!mesh.Visible || !mesh.Mesh) continue;
+
+            auto* animator = registry.try_get<AnimatorComponent>(entity);
+            const bool lockSelectedLOD = options.SkeletalLODOverride.has_value() || mesh.ForcedLOD >= 0;
+            const uint32_t requestedLOD = options.SkeletalLODOverride.value_or(
+                mesh.ForcedLOD >= 0
+                    ? static_cast<uint32_t>(mesh.ForcedLOD)
+                    : ((animator && animator->AnimatorInstance) ? static_cast<uint32_t>(animator->CurrentLOD) : 0u));
+            const BoneLODPlan* activePlan = (animator && animator->ActiveLODPlan.TotalBoneCount > 0)
+                ? &animator->ActiveLODPlan
+                : nullptr;
+            const ResolvedSkeletalLODView resolvedLOD = mesh.Mesh->ResolveLODLevel(requestedLOD, activePlan);
+
+            RenderSkinInstance skin;
+            skin.EntityID = static_cast<uint32_t>(entity);
+            if (registry.all_of<IDComponent>(entity)) {
+                skin.StableUUID = registry.get<IDComponent>(entity).ID;
+            }
+            world.EntityToStableUUID.Set(skin.EntityID, skin.StableUUID);
+            if (registry.all_of<TagComponent>(entity)) {
+                skin.Tag = registry.get<TagComponent>(entity).Tag;
+            }
+            skin.MeshURI = mesh.AssetPath;
+            skin.RequestedLOD = requestedLOD;
+            skin.SelectedLOD = resolvedLOD.SelectedLOD;
+            skin.LockSelectedLOD = lockSelectedLOD;
+            skin.CompactPrefixPalette = resolvedLOD.CompactPrefixPalette;
+            skin.ActiveBoneCount = resolvedLOD.ActiveBoneCount;
+            skin.UsedLODFallback = resolvedLOD.FellBackToBase;
+            skin.LODDiagnostic = resolvedLOD.Diagnostic;
+            skin.RoutePolicy = options.SkinningRouteOverride.value_or(SkinningRoutePolicy::VertexShader);
+            skin.SourceSkinnedMesh = mesh.Mesh;
+            skin.Color = mesh.Color1;
+            skin.CastsShadows = mesh.CastShadows;
+            const uint32_t entityLayerBit = 1u << (GetEntityLayerIndex(registry, entity) & 31u);
+            skin.DecalReceiverMask = mesh.ReceiveDecals ? (mesh.DecalReceiverMask & entityLayerBit) : 0u;
+            skin.Selected = options.SelectedEntities && (options.SelectedEntities->find(skin.EntityID) != options.SelectedEntities->end());
+            skin.Visible = mesh.Visible;
+            skin.EnableNaniteDeformation = mesh.EnableNaniteDeformation;
+
+            const auto submeshes = resolvedLOD.Submeshes;
+            const auto slots = mesh.Mesh->GetMaterialSlots();
+            const size_t submeshCount = std::max<size_t>(1, submeshes.size());
+            skin.SubmeshMaterials.reserve(submeshCount);
+            for (size_t s = 0; s < submeshCount; ++s) {
+                const uint32_t slotIdx = submeshes.empty() ? 0u : submeshes[s].MaterialSlot;
+                const std::string slotId = (slotIdx < slots.size() && !slots[slotIdx].Id.empty())
+                    ? slots[slotIdx].Id
+                    : std::to_string(slotIdx);
+                std::string matRef;
+                if (const auto ovIt = mesh.MaterialOverrides.find(slotId);
+                    ovIt != mesh.MaterialOverrides.end() && !ovIt->second.empty()) {
+                    matRef = ovIt->second;
+                } else if (slotIdx < slots.size()) {
+                    matRef = slots[slotIdx].DefaultMaterialRef;
+                }
+                RenderMaterialData subMat = BuildSkinSubmeshMaterialSnapshot(mesh, matRef);
+                if (matRef.empty() && registry.all_of<MaterialComponent>(entity)) {
+                    MeshInstance3D dummyMc;
+                    dummyMc.TileScale = mesh.TileScale;
+                    dummyMc.PatternMode = mesh.PatternMode;
+                    subMat = BuildMaterialSnapshotUncached(registry.get<MaterialComponent>(entity), dummyMc);
+                }
+                skin.SubmeshMaterials.push_back(std::move(subMat));
+            }
+
+            const bool multiLODViewDynamic = !lockSelectedLOD && mesh.Mesh->GetLODCount() > 1u;
+            const uint32_t compactPrefix = (!multiLODViewDynamic && resolvedLOD.CompactPrefixPalette)
+                ? resolvedLOD.ActiveBoneCount
+                : 0u;
+            const std::span<const JointLocalBounds> jointBoundsForLOD = !resolvedLOD.JointBounds.empty()
+                ? resolvedLOD.JointBounds
+                : mesh.Mesh->GetJointBounds();
+
+            skin.WorldTransform = motionResolver.ResolveWorld(entity);
+            if (animator && animator->AnimatorInstance) {
+                skin.InstanceGeneration = animator->AnimatorInstance->GetInstanceGeneration();
+                skin.ContinuityEpoch = animator->ContinuityEpoch;
+
+                const auto skel = animator->AnimatorInstance->GetSkeleton();
+                const CachedPresentationPose* cachedPose =
+                    SceneAnimationSystem::GetOrSamplePresentationPose(scene, entity, presentationAlpha, compactPrefix);
+                const std::vector<glm::mat4>* globalsForBounds = nullptr;
+
+                if (cachedPose) {
+                    skin.WorldTransform = cachedPose->WorldTransform;
+                    skin.BoneMatrices = cachedPose->SkinningMatrices;
+                    skin.CurrPalette.resize(cachedPose->CurrPackedPalette.size());
+                    if (!cachedPose->CurrPackedPalette.empty()) {
+                        std::memcpy(skin.CurrPalette.data(), cachedPose->CurrPackedPalette.data(),
+                                    cachedPose->CurrPackedPalette.size() * sizeof(RenderPackedBoneMatrix3x4));
+                    }
+                    skin.PrevPalette.resize(cachedPose->PrevPackedPalette.size());
+                    if (!cachedPose->PrevPackedPalette.empty()) {
+                        std::memcpy(skin.PrevPalette.data(), cachedPose->PrevPackedPalette.data(),
+                                    cachedPose->PrevPackedPalette.size() * sizeof(RenderPackedBoneMatrix3x4));
+                    }
+                    skin.PrevWorldTransform = cachedPose->PrevWorldTransform;
+                    skin.HasMotionHistory = cachedPose->HasMotionHistory;
+                    globalsForBounds = &cachedPose->GlobalMatrices;
+                } else {
+                    skin.BoneMatrices = animator->AnimatorInstance->GetSkinningMatrices();
+                    if (compactPrefix > 0u && compactPrefix < skin.BoneMatrices.size()) {
+                        skin.BoneMatrices.resize(compactPrefix);
+                    }
+                    PackPaletteFromMatrices(skin.BoneMatrices, skin.CurrPalette);
+                    skin.PrevPalette = skin.CurrPalette;
+                    skin.PrevWorldTransform = skin.WorldTransform;
+                    skin.HasMotionHistory = false;
+                    globalsForBounds = &animator->AnimatorInstance->GetGlobalMatrices();
+                }
+
+                glm::vec3 localMin = resolvedLOD.BoundsMin;
+                glm::vec3 localMax = resolvedLOD.BoundsMax;
+                if (skel && !jointBoundsForLOD.empty() && globalsForBounds && !globalsForBounds->empty()) {
+                    glm::vec3 defMin(0.0f), defMax(0.0f);
+                    if (AnimationPose::ComputeDeformedBounds(*skel, jointBoundsForLOD,
+                                                             *globalsForBounds, defMin, defMax)) {
+                        localMin = defMin;
+                        localMax = defMax;
+                    }
+                }
+                TransformLocalAABBToWorld(localMin, localMax, skin.WorldTransform,
+                                          skin.WorldBoundsMin, skin.WorldBoundsMax);
+                skin.HasValidBounds = true;
+            } else {
+                const auto skel = mesh.Mesh->GetSkeleton();
+                const size_t totalBoneCount = std::max<size_t>(1, mesh.Mesh->GetBoneCount());
+                const size_t emitBoneCount = (compactPrefix > 0u && compactPrefix < totalBoneCount)
+                    ? static_cast<size_t>(compactPrefix)
+                    : totalBoneCount;
+                std::vector<glm::mat4> bindGlobals;
+                glm::vec3 localMin = resolvedLOD.BoundsMin;
+                glm::vec3 localMax = resolvedLOD.BoundsMax;
+                if (skel && skel->ComputeBindPoseGlobalTransforms(bindGlobals)) {
+                    // Apply bind-pose skinning so rigs carrying unit-conversion root transforms
+                    // (where GlobalBind * InverseBindMatrix != I) render at posed scale/orientation.
+                    const auto& bones = skel->GetBones();
+                    const size_t activeBones = std::min({ emitBoneCount, bindGlobals.size(), bones.size() });
+                    skin.BoneMatrices.assign(emitBoneCount, glm::mat4(1.0f));
+                    for (size_t i = 0; i < activeBones; ++i) {
+                        skin.BoneMatrices[i] = bindGlobals[i] * bones[i].InverseBindMatrix;
+                    }
+                    if (!jointBoundsForLOD.empty()) {
+                        glm::vec3 defMin(0.0f), defMax(0.0f);
+                        if (AnimationPose::ComputeDeformedBounds(*skel, jointBoundsForLOD,
+                                                                 bindGlobals, defMin, defMax)) {
+                            localMin = defMin;
+                            localMax = defMax;
+                        }
+                    }
+                    PackPaletteFromMatrices(skin.BoneMatrices, skin.CurrPalette);
+                } else {
+                    skin.BoneMatrices.assign(emitBoneCount, glm::mat4(1.0f));
+                    skin.CurrPalette.assign(emitBoneCount, RenderPackedBoneMatrix3x4{});
+                }
+                skin.PrevPalette = skin.CurrPalette;
+                skin.PrevWorldTransform = skin.WorldTransform;
+                skin.HasMotionHistory = false;
+                TransformLocalAABBToWorld(localMin, localMax,
+                                          skin.WorldTransform, skin.WorldBoundsMin, skin.WorldBoundsMax);
+                skin.HasValidBounds = true;
+            }
+
+            world.Skins.push_back(std::move(skin));
+        }
+        const auto& vfxSystem = scene.GetVFXSystem();
+        uint32_t nextStableOrder = 0;
+        auto appendStack = [&](uint32_t entityId,
+                               const VFXRuntimeInstance* parentInst,
+                               const VFXRuntimeEmitterStack& stack,
+                               const glm::vec3& pos,
+                               const glm::quat& rot,
+                               const glm::vec3& scale,
+                               float maxRenderDistance) {
+            const bool isGpuIndirect = (stack.ResolvedRoute == VFXExecutionRoute::GPU &&
+                                        stack.GpuPoolKey != 0ull &&
+                                        stack.GpuPoolCapacity > 0u);
+            if (!stack.Visible || !stack.Enabled || (!isGpuIndirect && !stack.System)) return;
+            const auto& ribbonOut = stack.RibbonBuilder.GetOutput();
+            const bool isRibbon = (stack.OutputKind == VFXOutputKind::Ribbon);
+            if (!isGpuIndirect) {
+                const auto& pool = stack.System->GetPool();
+                const uint32_t activeCount = pool.GetActiveCount();
+                if (isRibbon ? ribbonOut.Indices.empty() : (activeCount == 0)) return;
+            } else if (isRibbon) {
+                return;
+            }
+
+            EmitterResources resources = stack.Resources;
+            if (resources.MaterialPath.empty()) resources.MaterialPath = stack.Config.MaterialPath;
+
+            RenderVFXEmitterBatch batch{};
+            batch.EntityID = entityId;
+            if (entityId != static_cast<uint32_t>(entt::null)) {
+                if (const auto foundUuid = world.EntityToStableUUID.Find(entityId)) {
+                    batch.EntityUUID = static_cast<uint64_t>(*foundUuid);
+                }
+            }
+            batch.EmitterStableOrder = nextStableOrder++;
+            batch.HeaderIndex = static_cast<uint32_t>(world.VFX.EmitterHeaders.size());
+            batch.MaxRenderDistance = maxRenderDistance;
+            const auto transform = stack.GetWorldTransform(pos, rot, scale);
+            if (parentInst && VFXBounds::ValidateLocalBounds(parentInst->WorldBoundsMin, parentInst->WorldBoundsMax)) {
+                batch.BoundsMin = parentInst->WorldBoundsMin;
+                batch.BoundsMax = parentInst->WorldBoundsMax;
+                batch.HasValidBounds = true;
+            }
+            if (isRibbon) {
+                batch.GeometryMode = VFXGeometryMode::Ribbon;
+                batch.RibbonAxial = (stack.Config.Ribbon.Alignment == VFXRibbonAlignment::Axial);
+                batch.MaxMiterRatio = stack.Config.Ribbon.MaxMiterRatio;
+                batch.CustomAxis = batch.RibbonAxial ? stack.Config.Ribbon.AxialAxis : stack.Config.CustomAxis;
+                VFXRenderPlanner::PackRibbonOutput(
+                    ribbonOut, world.VFX.RibbonNodes, world.VFX.RibbonIndices,
+                    batch.RibbonNodeOffset, batch.RibbonNodeCount,
+                    batch.RibbonIndexOffset, batch.RibbonIndexCount);
+                if (batch.RibbonIndexCount == 0u) return;
+                if (ribbonOut.HasBounds) {
+                    if (batch.HasValidBounds) {
+                        batch.BoundsMin = glm::min(batch.BoundsMin, ribbonOut.BoundsMin);
+                        batch.BoundsMax = glm::max(batch.BoundsMax, ribbonOut.BoundsMax);
+                    } else {
+                        batch.BoundsMin = ribbonOut.BoundsMin;
+                        batch.BoundsMax = ribbonOut.BoundsMax;
+                        batch.HasValidBounds = true;
+                    }
+                }
+            } else {
+                uint32_t particleOffset = 0u;
+                uint32_t packedCount = 0u;
+                if (isGpuIndirect) {
+                    batch.IsGpuIndirect = true;
+                    batch.RequiresViewSort = false;
+                    batch.GpuPoolKey = stack.GpuPoolKey;
+                    batch.GpuPoolCapacity = stack.GpuPoolCapacity;
+                    batch.ParticleOffset = 0u;
+                    batch.ParticleCount = 1u;
+                    batch.CustomDataOffset = 0u;
+                    batch.CustomDataCount = 0u;
+                } else {
+                    const auto& pool = stack.System->GetPool();
+                    particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
+                    const uint32_t customOffset = static_cast<uint32_t>(world.VFX.CustomData.size());
+                    packedCount = VFXRenderPlanner::PackPoolParticles(pool, stack.Config, world.VFX.Particles, &world.VFX.CustomData);
+                    if (packedCount == 0) return;
+
+                    batch.ParticleOffset = particleOffset;
+                    batch.ParticleCount = packedCount;
+                    batch.CustomDataOffset = customOffset;
+                    batch.CustomDataCount = packedCount;
+                }
+                batch.GeometryMode = (stack.OutputKind == VFXOutputKind::Mesh)
+                    ? VFXGeometryMode::Mesh
+                    : VFXGeometryMode::Billboard;
+                batch.CustomAxis = stack.Config.CustomAxis;
+                batch.MeshPath = stack.MeshRef;
+                batch.CastShadows = stack.Config.CastShadows;
+                if (batch.GeometryMode == VFXGeometryMode::Mesh &&
+                    RHI::RHIDevice::Get().IsNativeReady() &&
+                    !batch.MeshPath.empty()) {
+                    batch.MeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(batch.MeshPath);
+                    if (batch.MeshAsset && batch.MeshAsset->IsValid()) {
+                        batch.MeshView = batch.MeshAsset->CaptureView();
+                    }
+                }
+
+                // Expand conservative bounds around live particles in world space so manually placed
+                // particles are retained even if beyond default local BoundsMin/Max, while preserving
+                // authored bounds when no particle has strayed outside.
+                const bool simLocal = (stack.Config.SimulationSpace == ParticleSimulationSpace::Local);
+                const glm::mat4 l2w = glm::translate(glm::mat4(1.0f), transform.Translation) *
+                                      glm::mat4_cast(transform.Rotation) *
+                                      glm::scale(glm::mat4(1.0f), transform.Scale);
+                if (isGpuIndirect) {
+                    const glm::vec3 halfExt(5.0f);
+                    const glm::vec3 pMin = transform.Translation - halfExt;
+                    const glm::vec3 pMax = transform.Translation + halfExt;
+                    if (!batch.HasValidBounds) {
+                        batch.BoundsMin = pMin;
+                        batch.BoundsMax = pMax;
+                        batch.HasValidBounds = true;
+                    } else {
+                        batch.BoundsMin = glm::min(batch.BoundsMin, pMin);
+                        batch.BoundsMax = glm::max(batch.BoundsMax, pMax);
+                    }
+                } else {
+                    for (uint32_t pi = 0; pi < packedCount; ++pi) {
+                        const VFXRenderParticle& rp = world.VFX.Particles[particleOffset + pi];
+                        const glm::vec3 wp = simLocal ? glm::vec3(l2w * glm::vec4(rp.Position, 1.0f)) : rp.Position;
+                        const float pad = std::max({std::abs(rp.ScaleX), std::abs(rp.ScaleY), std::abs(rp.ScaleZ), 0.1f});
+                        const glm::vec3 pMin = wp - glm::vec3(pad);
+                        const glm::vec3 pMax = wp + glm::vec3(pad);
+                        if (!batch.HasValidBounds) {
+                            batch.BoundsMin = pMin;
+                            batch.BoundsMax = pMax;
+                            batch.HasValidBounds = true;
+                        } else {
+                            batch.BoundsMin = glm::min(batch.BoundsMin, pMin);
+                            batch.BoundsMax = glm::max(batch.BoundsMax, pMax);
+                        }
+                    }
+                }
+            }
+
+            batch.Orientation = ToVFXOrientationMode(stack.Config.Orientation);
+            batch.SimulationSpace = ToVFXSimulationSpaceMode(stack.Config.SimulationSpace);
+            batch.SortLayer = stack.SortLayer != 0 ? stack.SortLayer : stack.Config.SortLayer;
+            batch.SortOrder = stack.SortOrder != 0 ? stack.SortOrder : stack.Config.SortOrder;
+            batch.IncludeInReflectionCaptures = stack.Config.IncludeInReflectionCaptures;
+            batch.HasLocalWorldRaycast = false;
+            batch.SubFrameBlending = stack.Config.SubFrameBlending;
+            batch.NearFadeEnabled = stack.Config.NearFadeEnabled;
+            batch.NearFadeStart = stack.Config.NearFadeStart;
+            batch.NearFadeEnd = stack.Config.NearFadeEnd;
+            batch.FarFadeEnabled = stack.Config.FarFadeEnabled;
+            batch.FarFadeStart = stack.Config.FarFadeStart;
+            batch.FarFadeEnd = stack.Config.FarFadeEnd;
+            batch.SoftnessDistance = stack.Config.SoftnessDistance;
+            batch.VelocityStretch = stack.Config.VelocityStretch;
+            batch.TextureCols = stack.Config.TextureCols;
+            batch.TextureRows = stack.Config.TextureRows;
+            batch.EmitterName = stack.Name;
+            batch.MaterialPath = resources.MaterialPath;
+            batch.TexturePath = resources.TexturePath;
+            batch.NormalMapPath = resources.NormalMapPath;
+            batch.UseTexture = resources.UseTexture;
+            batch.UseNormalMap = resources.UseNormalMap;
+
+            batch.Position = transform.Translation;
+            batch.Rotation = transform.Rotation;
+            batch.Scale = transform.Scale;
+
+            VFXEmitterHeader header{};
+            ResolveBatchMaterialAndHeader(batch, header, stack.Config, resources);
+            batch.IsOpaqueOrCutoutMesh = (batch.GeometryMode == VFXGeometryMode::Mesh && batch.Material.DepthWrite);
+            batch.RequiresViewSort = batch.IsGpuIndirect && !batch.IsOpaqueOrCutoutMesh &&
+                (batch.BlendMode == VFXBlendMode::AlphaBlend ||
+                 batch.BlendMode == VFXBlendMode::PremultipliedAlpha ||
+                 batch.BlendMode == VFXBlendMode::Multiply);
+            const uint32_t batchIndex = static_cast<uint32_t>(world.VFX.Batches.size());
+            const bool emitGpuStep = batch.IsGpuIndirect;
+            const bool batchRequiresSort = batch.RequiresViewSort;
+            world.VFX.EmitterHeaders.push_back(header);
+            world.VFX.Batches.push_back(std::move(batch));
+
+            if (emitGpuStep) {
+                RenderVFXGpuEmitterStep step{};
+                step.RequiresViewSort = batchRequiresSort;
+                step.PersistentPoolKey = stack.GpuPoolKey;
+                step.CustomShaderKey = stack.GpuCustomShaderKey;
+                step.LogicalTickID = stack.GpuLogicalTickID;
+                step.PoolCapacity = stack.GpuPoolCapacity;
+                step.BatchIndex = batchIndex;
+                step.BridgeSpawnOffset = static_cast<uint32_t>(world.VFX.GpuBridgeSpawns.size());
+                step.BridgeSpawnCount = static_cast<uint32_t>(stack.GpuBridgePositionsAndScales.size());
+                for (size_t bi = 0; bi < step.BridgeSpawnCount; ++bi) {
+                    VFXGpuBridgeSpawn bs{};
+                    const glm::vec4 ps = stack.GpuBridgePositionsAndScales[bi];
+                    const glm::vec4 vs = stack.GpuBridgeVelocitiesAndSalts[bi];
+                    bs.Position = glm::vec3(ps);
+                    bs.Scale = ps.w;
+                    bs.Velocity = glm::vec3(vs);
+                    std::memcpy(&bs.SeedSalt, &vs.w, sizeof(uint32_t));
+                    bs.Color = stack.GpuBridgeColors[bi];
+                    world.VFX.GpuBridgeSpawns.push_back(bs);
+                }
+                step.ResetPool = stack.GpuResetPending;
+                step.SimulateStep = (step.ResetPool ||
+                                     stack.GpuLogicalTickID > stack.GpuConsumedTickID ||
+                                     stack.GpuPendingDeltaTime > 0.0f ||
+                                     stack.GpuPendingSpawns > 0u ||
+                                     step.BridgeSpawnCount > 0u);
+
+                auto& params = step.Params;
+                params.LocalToWorld = header.LocalToWorld;
+                params.ConstantAccelAndGravity = glm::vec4(
+                    stack.Config.Modules.Forces ? stack.Config.ConstantAcceleration : glm::vec3(0.0f),
+                    stack.Config.Modules.Forces ? (stack.Config.GravityModifier * -9.81f) : 0.0f);
+                params.TimeAndDrag = glm::vec4(
+                    stack.GpuPendingDeltaTime,
+                    stack.GpuSimulationTime,
+                    stack.Config.Modules.Forces ? std::max(0.0f, stack.Config.Drag) : 0.0f,
+                    stack.Config.EmissionRate);
+                params.Ranges0 = glm::vec4(
+                    std::max(0.01f, stack.Config.Lifetime.Min),
+                    std::max(std::max(0.01f, stack.Config.Lifetime.Min), stack.Config.Lifetime.Max),
+                    stack.Config.InitialSpeed.Min,
+                    std::max(stack.Config.InitialSpeed.Min, stack.Config.InitialSpeed.Max));
+                params.Ranges1 = glm::vec4(
+                    stack.Config.StartSize.Min,
+                    std::max(stack.Config.StartSize.Min, stack.Config.StartSize.Max),
+                    stack.Config.EndSize.Min,
+                    std::max(stack.Config.EndSize.Min, stack.Config.EndSize.Max));
+                params.RotRanges = glm::vec4(
+                    stack.Config.StartRotation.Min,
+                    std::max(stack.Config.StartRotation.Min, stack.Config.StartRotation.Max),
+                    stack.Config.AngularVelocity.Min,
+                    std::max(stack.Config.AngularVelocity.Min, stack.Config.AngularVelocity.Max));
+                params.StartColor = stack.Config.Modules.Color
+                    ? (stack.Config.ColorOverLifetime.ColorKeys.empty()
+                        ? stack.Config.StartColor
+                        : glm::vec4(stack.Config.ColorOverLifetime.Evaluate(0.0f)))
+                    : glm::vec4(1.0f);
+                params.EndColor = stack.Config.Modules.Color
+                    ? stack.Config.ColorOverLifetime.Evaluate(1.0f)
+                    : glm::vec4(1.0f);
+
+                const glm::vec3 rawDir = stack.Config.Shape.Direction;
+                const float dirLen = glm::length(rawDir);
+                const glm::vec3 normDir = (dirLen > 1e-5f) ? (rawDir / dirLen) : glm::vec3(0.0f, 1.0f, 0.0f);
+                if (stack.Config.Shape.Type == ParticleEmitterShapeType::Box) {
+                    params.ShapeParams = glm::vec4(stack.Config.Shape.BoxExtents, stack.Config.Shape.LineLength);
+                } else {
+                    params.ShapeParams = glm::vec4(
+                        stack.Config.Shape.Radius,
+                        stack.Config.Shape.Radius,
+                        stack.Config.Shape.ConeAngle,
+                        stack.Config.Shape.LineLength);
+                }
+                params.ShapeDirAndSurface = glm::vec4(normDir, stack.Config.Shape.SurfaceOnly ? 1.0f : 0.0f);
+
+                const std::string& eid = stack.Id.empty() ? stack.Name : stack.Id;
+                const uint32_t emitterSalt = VFXHashPRNG::HashString32(eid);
+                params.CountsAndSeed = glm::uvec4(
+                    stack.GpuPoolCapacity,
+                    stack.GpuPendingSpawns,
+                    parentInst ? parentInst->Seed : 1u,
+                    emitterSalt);
+
+                uint32_t simFlags = 0u;
+                if (stack.Config.Modules.Size) simFlags |= 1u;
+                if (stack.Config.Modules.Color || stack.Config.Modules.Alpha) simFlags |= 2u;
+                if (step.ResetPool) simFlags |= 4u;
+                if (stack.Config.FollowSceneWind && stack.Config.Modules.Forces) simFlags |= 16u;
+                const uint32_t packedWindInf = static_cast<uint32_t>(
+                    std::clamp(stack.Config.WindInfluence, 0.0f, 16.0f) * 4095.0f + 0.5f);
+                simFlags |= (packedWindInf & 0xFFFFu) << 16u;
+                params.FlagsAndBridge = glm::uvec4(
+                    (stack.Config.SimulationSpace == ParticleSimulationSpace::Local) ? 1u : 0u,
+                    static_cast<uint32_t>(stack.Config.Shape.Type),
+                    step.BridgeSpawnCount,
+                    simFlags);
+
+                uint32_t flipFlags = (std::max(1u, stack.Config.TextureCols) & 0xFFu) |
+                                     ((std::max(1u, stack.Config.TextureRows) & 0xFFu) << 8u);
+                if (stack.Config.FlipbookLoopMode == ParticleFlipbookLoopMode::Clamp) flipFlags |= (1u << 16u);
+                if (stack.Config.SubFrameBlending) flipFlags |= (1u << 17u);
+                params.IndirectAndFlipbook = glm::uvec4(
+                    6u,
+                    std::max(1u, stack.Config.TotalFrames),
+                    static_cast<uint32_t>(std::max(0.0f, stack.Config.AnimationCycles) * 1000.0f),
+                    flipFlags);
+
+                uint32_t exposedCount = 0u;
+                if (parentInst) {
+                    const auto bindings = VFXEffectCompiler::BuildExposedParamBindings(parentInst->EffectiveDefinition);
+                    exposedCount = static_cast<uint32_t>(std::min<size_t>(bindings.size(), kVFXMaxExposedParamSlots));
+                    for (uint32_t bi = 0u; bi < exposedCount; ++bi) {
+                        const auto& binding = bindings[bi];
+                        glm::vec4 packedVal = binding.DefaultPacked;
+                        VFXTypedValue resolvedVal;
+                        if (parentInst->ResolvedBlackboard.GetValue(binding.ParamId, resolvedVal)) {
+                            packedVal = VFXEffectCompiler::PackExposedParamValue(resolvedVal);
+                        }
+                        if (binding.SlotIndex < kVFXMaxExposedParamSlots) {
+                            params.ExposedParams[binding.SlotIndex] = packedVal;
+                        }
+                    }
+                }
+                params.BridgeSliceAndReserved = glm::uvec4(step.BridgeSpawnOffset, exposedCount, 0u, 0u);
+
+                world.VFX.GpuEmitters.push_back(std::move(step));
+            }
+        };
+        auto appendSystem = [&](uint32_t entityId, const std::shared_ptr<ParticleSystem>& system) {
+            if (!system) return;
+            const auto& pool = system->GetPool();
+            const uint32_t activeCount = pool.GetActiveCount();
+            if (activeCount == 0) return;
+
+            const auto& cfg = system->GetConfig();
+            const uint32_t particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
+            const uint32_t customOffset = static_cast<uint32_t>(world.VFX.CustomData.size());
+            const uint32_t packedCount = VFXRenderPlanner::PackPoolParticles(pool, cfg, world.VFX.Particles, &world.VFX.CustomData);
+            if (packedCount == 0) return;
+
+            RenderVFXEmitterBatch batch{};
+            batch.EntityID = entityId;
+            if (const auto foundUuid = world.EntityToStableUUID.Find(entityId)) {
+                batch.EntityUUID = static_cast<uint64_t>(*foundUuid);
+            }
+            batch.EmitterStableOrder = nextStableOrder++;
+            batch.ParticleOffset = particleOffset;
+            batch.ParticleCount = packedCount;
+            batch.HeaderIndex = static_cast<uint32_t>(world.VFX.EmitterHeaders.size());
+            batch.CustomDataOffset = customOffset;
+            batch.CustomDataCount = packedCount;
+            batch.GeometryMode = VFXGeometryMode::Billboard;
+            batch.Orientation = ToVFXOrientationMode(cfg.Orientation);
+            batch.SimulationSpace = ToVFXSimulationSpaceMode(cfg.SimulationSpace);
+            batch.SortLayer = cfg.SortLayer;
+            batch.SortOrder = cfg.SortOrder;
+            batch.IncludeInReflectionCaptures = cfg.IncludeInReflectionCaptures;
+            batch.HasLocalWorldRaycast = false;
+            batch.SubFrameBlending = cfg.SubFrameBlending;
+            batch.NearFadeEnabled = cfg.NearFadeEnabled;
+            batch.NearFadeStart = cfg.NearFadeStart;
+            batch.NearFadeEnd = cfg.NearFadeEnd;
+            batch.FarFadeEnabled = cfg.FarFadeEnabled;
+            batch.FarFadeStart = cfg.FarFadeStart;
+            batch.FarFadeEnd = cfg.FarFadeEnd;
+            batch.SoftnessDistance = cfg.SoftnessDistance;
+            batch.VelocityStretch = cfg.VelocityStretch;
+            batch.TextureCols = cfg.TextureCols;
+            batch.TextureRows = cfg.TextureRows;
+            batch.CustomAxis = cfg.CustomAxis;
+            batch.EmitterName = cfg.Name;
+
+            EmitterResources res;
+            res.MaterialPath = cfg.MaterialPath;
+            VFXEmitterHeader header{};
+            ResolveBatchMaterialAndHeader(batch, header, cfg, res);
+            world.VFX.EmitterHeaders.push_back(header);
+            world.VFX.Batches.push_back(std::move(batch));
+        };
+        for (auto entity : registry.view<TransformComponent, VFXComponent>()) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
+            if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
+            const auto& vfx = registry.get<VFXComponent>(entity);
+            if (!vfx.Visible) continue;
+            const auto* inst = vfxSystem.GetInstance(vfx.RuntimeHandle);
+            if (!inst) continue;
+            if (registry.all_of<IDComponent>(entity)) {
+                world.EntityToStableUUID.Set(static_cast<uint32_t>(entity), registry.get<IDComponent>(entity).ID);
+            }
+            const auto owner = motionResolver.ResolveWorld(entity);
+            glm::vec3 scale(glm::length(glm::vec3(owner[0])), glm::length(glm::vec3(owner[1])), glm::length(glm::vec3(owner[2])));
+            auto axes = glm::mat3(owner);
+            for (int a = 0; a < 3; ++a) axes[a] /= std::max(scale[a], 0.0001f);
+            const glm::quat ownerRot = glm::quat_cast(axes);
+            const glm::vec3 ownerPos = glm::vec3(owner[3]);
+            for (const auto& stack : inst->Emitters) {
+                appendStack(static_cast<uint32_t>(entity), inst, stack, ownerPos, ownerRot, scale, vfx.MaxRenderDistance);
+            }
+        }
+        for (const auto& tInst : vfxSystem.GetTransientInstances()) {
+            if (!tInst.Handle.IsValid() || !tInst.Playing) continue;
+            for (const auto& stack : tInst.Emitters) {
+                appendStack(static_cast<uint32_t>(entt::null), &tInst, stack,
+                            tInst.LastWorldPosition, tInst.LastWorldRotation, tInst.LastWorldScale,
+                            tInst.MaxRenderDistance);
+            }
+        }
+        for (auto entity : registry.view<CharacterVFXComponent>()) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
+            if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
+            const auto& vfx = registry.get<CharacterVFXComponent>(entity);
+            if (!vfx.Enabled) continue;
+            if (registry.all_of<IDComponent>(entity)) {
+                world.EntityToStableUUID.Set(static_cast<uint32_t>(entity), registry.get<IDComponent>(entity).ID);
+            }
+            for (VFXInstanceHandle h : {vfx.FootstepHandle, vfx.LandingHandle}) {
+                const auto* inst = vfxSystem.GetInstance(h);
+                if (!inst) continue;
+                for (const auto& stack : inst->Emitters) {
+                    if (stack.Enabled) appendSystem(static_cast<uint32_t>(entity), stack.System);
+                }
+            }
+        }
+    }
+
+} // namespace Kite::Detail::SceneExtract

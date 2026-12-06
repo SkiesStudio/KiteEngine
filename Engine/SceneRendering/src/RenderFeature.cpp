@@ -1,20 +1,12 @@
 #include <Kite/RenderFeature.hpp>
+#include "RenderFeatureBuiltIns.hpp"
 #include "RHISceneRendererFrameState.hpp"
 
 #include "Passes/ClusterLightCullPass.hpp"
-#include "Passes/DDGIPass.hpp"
-#include "Passes/DecalBufferPass.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
-#include "Passes/FroxelFogPass.hpp"
-#include "Passes/GTAOPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
-#include "Passes/PlanarReflectionPass.hpp"
-#include "Passes/PostProcessPass.hpp"
-#include "Passes/ReflectionCapturePass.hpp"
-#include "Passes/ScreenSpaceReflectionPass.hpp"
-#include "Passes/SkyboxAndResolvePass.hpp"
-#include "Passes/SubsurfaceScatteringPass.hpp"
-#include "Passes/TransparentAndRefractionPass.hpp"
+#include "Passes/SceneDrawListBuilder.hpp"
+#include "Passes/SceneFrameState.hpp"
 #include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
@@ -22,25 +14,18 @@
 #include "Passes/VSMRenderPass.hpp"
 #include "Passes/VSMShadowRaster.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
-#include <Kite/ComputeSkinningArena.hpp>
+
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/MemoryTelemetry.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/ViewContext.hpp>
 
 #include <algorithm>
 
 namespace Kite {
 
     namespace {
-
-        BlackboardSceneBindings* GetBindings(const RenderFeatureContext& ctx) {
-            return ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
-        }
-
-        const BlackboardVisibility* GetVisibility(const RenderFeatureContext& ctx) {
-            return ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
-        }
-
-        const BlackboardShadow* GetShadow(const RenderFeatureContext& ctx) {
-            return ctx.Blackboard ? ctx.Blackboard->Find<BlackboardShadow>() : nullptr;
-        }
 
         void AddPass(RenderPassScheduler& scheduler, BlackboardSceneBindings& bs, IRenderPass& pass) {
             scheduler.AddBorrowed(pass);
@@ -52,17 +37,97 @@ namespace Kite {
             const char* GetName() const override { return "VirtualShadowFeature"; }
             RenderFeatureStage GetStage() const override { return RenderFeatureStage::Shadow; }
             bool IsEnabled(const RenderFeatureContext& ctx) const override {
-                const auto* bs = GetBindings(ctx);
-                const auto* sh = GetShadow(ctx);
+                const auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
+                const auto* sh = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardShadow>() : nullptr;
                 return bs && sh && sh->UseVSM && bs->VSMRenderPass != nullptr;
             }
-            void Setup(RenderFeatureContext& ctx) override { (void)ctx; }
+            void Setup(RenderFeatureContext& ctx) override {
+                auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
+                const auto* base = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardBaseTargets>() : nullptr;
+                const auto* vis = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
+                const auto* sh = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardShadow>() : nullptr;
+                if (!bs || !base || !vis || !sh || !ctx.Settings) return;
+
+                auto* fs = bs->SceneFrame;
+                auto* mgr = bs->ActiveVSMManager;
+                const bool shadowRasterActive =
+                    bs->VSMShadowRaster && bs->VSMShadowRaster->IsRasterReady() &&
+                    bs->VSMClusterCull && bs->VSMClusterCull->IsComputeReady();
+
+                if (bs->VSMRenderPass) {
+                    Passes::VSMMarkPagesBinding vsmBind{};
+                    vsmBind.Enabled = sh->UseVSM && (mgr != nullptr);
+                    if (vsmBind.Enabled) {
+                        vsmBind.ShadowRasterActive = shadowRasterActive;
+                        vsmBind.Manager = mgr;
+                        vsmBind.SceneDepthTex = base->SceneDepthWrapper;
+                        vsmBind.SceneDepthRes = base->SceneDepth;
+                        vsmBind.Width = base->Width;
+                        vsmBind.Height = base->Height;
+                        vsmBind.DispatchCount = fs ? &fs->DispatchCount : nullptr;
+                        if (vis->UseVisibilityBuffer) {
+                            vsmBind.AfterPasses.emplace_back(
+                                (bs->VisBinding && bs->VisBinding->EnableSWRasterAndDepthExport && bs->SceneDepthDSV != nullptr)
+                                    ? "VisBufferDepthExport"
+                                    : "VisBufferRaster");
+                        }
+                        if (vis->UseDecals) {
+                            vsmBind.AfterPasses.emplace_back("DecalProject");
+                        } else if (vis->UseForwardDepthPrepass) {
+                            vsmBind.AfterPasses.emplace_back("ForwardDepthPrepass");
+                        }
+                    }
+                    bs->VSMRenderPass->SetFrameInputs(vsmBind);
+                }
+                if (bs->VSMClusterCull) {
+                    Passes::VSMClusterCullBinding cullBind{};
+                    cullBind.Enabled = sh->UseVSM && (mgr != nullptr) && bs->VSMClusterCull->IsComputeReady();
+                    if (cullBind.Enabled && fs) {
+                        cullBind.Manager = mgr;
+                        cullBind.GeometryArenaBuffer = (fs->GeometryArena && fs->GeometryArena->IsValid())
+                            ? fs->GeometryArena->GetBuffer() : nullptr;
+                        cullBind.DeformedArenaBuffer = fs->DeformedSkinSlice.DeformedArenaBuffer;
+                        cullBind.InstancesBuffer = fs->InstanceSlice.Valid ? fs->InstanceSlice.Buffer : nullptr;
+                        cullBind.InstanceCount = fs->InstanceSlice.Valid ? fs->InstanceSlice.InstanceCount : 0u;
+                        cullBind.SWThresholdPx = ctx.Settings->NaniteSWThresholdPx;
+                        const uint32_t arenaDepth = (fs->GeometryArena && fs->GeometryArena->IsValid())
+                            ? fs->GeometryArena->GetMaxAdmittedBVHDepth() : 0u;
+                        const uint32_t minDepth = fs->DeformedSkinSlice.DeformedArenaBuffer ? 5u : 1u;
+                        cullBind.MaxActiveBVHDepth = std::clamp(std::max(arenaDepth + 1u, minDepth), 1u, kVSMMaxBVHDepth);
+                        cullBind.VPAGPageRequestBuffer = nullptr;
+                        cullBind.DispatchCount = &fs->DispatchCount;
+                    }
+                    bs->VSMClusterCull->SetFrameInputs(cullBind);
+                }
+                if (bs->VSMShadowRaster) {
+                    Passes::VSMShadowRasterBinding rastBind{};
+                    rastBind.Enabled = sh->UseVSM && (mgr != nullptr) && shadowRasterActive;
+                    if (rastBind.Enabled && fs && ctx.World) {
+                        rastBind.Manager = mgr;
+                        rastBind.ClusterCull = bs->VSMClusterCull;
+                        rastBind.World = ctx.World;
+                        rastBind.InstanceSlice = &fs->InstanceSlice;
+                        rastBind.GeometryArenaBuffer = (fs->GeometryArena && fs->GeometryArena->IsValid())
+                            ? fs->GeometryArena->GetBuffer() : nullptr;
+                        rastBind.DeformedArenaBuffer = fs->DeformedSkinSlice.DeformedArenaBuffer;
+                        rastBind.InstancesBuffer = fs->InstanceSlice.Valid ? fs->InstanceSlice.Buffer : nullptr;
+                        rastBind.WindCBV = fs->ForwardPass ? fs->ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
+                        rastBind.ProgramCache = fs->ProgramCache;
+                        rastBind.MaterialTextures = fs->MaterialTextures;
+                        rastBind.InstanceCount = fs->InstanceSlice.Valid ? fs->InstanceSlice.InstanceCount : 0u;
+                        rastBind.TimeSeconds = ctx.World->SceneTime;
+                        rastBind.ForceHWIndexedFallback = bs->ForceVSMHWIndexedFallback;
+                        rastBind.DispatchCount = &fs->DispatchCount;
+                    }
+                    bs->VSMShadowRaster->SetFrameInputs(rastBind);
+                }
+            }
             void RegisterPhasePasses(RenderFrameSchedulePhase phase,
                                      RenderFeatureContext& ctx,
                                      RenderPassScheduler& scheduler) override {
                 if (phase != RenderFrameSchedulePhase::VirtualShadow) return;
-                auto* bs = GetBindings(ctx);
-                const auto* sh = GetShadow(ctx);
+                auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
+                const auto* sh = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardShadow>() : nullptr;
                 if (!bs || !sh || !sh->UseVSM || !bs->VSMRenderPass) return;
                 AddPass(scheduler, *bs, bs->VSMRenderPass->MarkPagesStage());
                 AddPass(scheduler, *bs, bs->VSMRenderPass->DirtyPyramidStage());
@@ -73,70 +138,30 @@ namespace Kite {
                     }
                 }
             }
-        };
-
-        class VisibilityGeometryFeature final : public IRenderFeature {
-        public:
-            const char* GetName() const override { return "VisibilityGeometryFeature"; }
-            RenderFeatureStage GetStage() const override { return RenderFeatureStage::VisibilityGeometry; }
-            bool IsEnabled(const RenderFeatureContext& ctx) const override {
-                return GetBindings(ctx) != nullptr;
-            }
-            void Setup(RenderFeatureContext& ctx) override { (void)ctx; }
-            void RegisterPhasePasses(RenderFrameSchedulePhase phase,
-                                     RenderFeatureContext& ctx,
-                                     RenderPassScheduler& scheduler) override {
-                auto* bs = GetBindings(ctx);
-                const auto* vis = GetVisibility(ctx);
-                if (!bs || !vis) return;
-
-                if (phase == RenderFrameSchedulePhase::VisibilityAndSkinning) {
-                    if (bs->ComputeSkinningArenaPtr && bs->ComputeSkinningArenaPtr->HasActiveDispatches()) {
-                        AddPass(scheduler, *bs, bs->ComputeSkinningArenaPtr->StagePass());
-                    }
-                    if (vis->UseVisibilityBuffer && bs->VisibilityBufferScenePass) {
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->DAGSelectStage());
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->Phase1CullStage());
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->RasterStage());
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->HiZMaxStage());
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->Phase2RetestStage());
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->Phase2RasterStage());
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->SWRasterStage());
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->DepthExportStage());
-                        if (vis->UseDecals) {
-                            AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->Stage1ExtractStage());
-                        }
-                    }
-                    return;
+            void PublishDiagnostics(RenderFeatureContext& ctx) override {
+                if (!ctx.View || !ctx.Settings || !ctx.Blackboard) return;
+                const auto* bs = ctx.Blackboard->Find<BlackboardSceneBindings>();
+                const auto* sh = ctx.Blackboard->Find<BlackboardShadow>();
+                if (!bs || !sh || !sh->UseVSM || !bs->ActiveVSMManager || !bs->ActiveVSMManager->IsInitialized()) return;
+                RenderVSMDiagnostic vsmDiag{};
+                if (bs->EffectiveRoute) {
+                    vsmDiag.EffectiveShadowRoute = ShadowRouteName(bs->EffectiveRoute->ShadowRoute);
                 }
-
-                if (phase == RenderFrameSchedulePhase::DecalAndForwardDepthPrepass) {
-                    if (vis->UseDecals) {
-                        if (bs->DecalBufferPass) {
-                            AddPass(scheduler, *bs, bs->DecalBufferPass->TileCullStage());
-                            AddPass(scheduler, *bs, bs->DecalBufferPass->ProjectStage());
-                        }
-                    } else if (vis->NeedDecalZeroClear && bs->DecalBufferPass) {
-                        AddPass(scheduler, *bs, bs->DecalBufferPass->ClearCorrespondenceStage());
-                    }
-                    return;
-                }
-
-                if (phase == RenderFrameSchedulePhase::VisibilityResolve) {
-                    if (vis->UseVisibilityBuffer && bs->VisibilityBufferScenePass) {
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->BinClassifyStage());
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->MaterialEvaluateStage());
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->DeferredLightingStage());
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->CompositeStage());
-                    }
-                    return;
-                }
-
-                if (phase == RenderFrameSchedulePhase::NaniteVisualize) {
-                    if (vis->UseVisibilityBuffer && bs->VisibilityBufferScenePass && vis->EnableNaniteVisualize) {
-                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->NaniteVisualizeStage());
-                    }
-                }
+                vsmDiag.PhysicalPoolBytes = MemoryTelemetryRegistry::Get().GetDomainStats(MemoryDomain::VSMPhysicalPagePool).CurrentBytes;
+                vsmDiag.PhysicalPoolBudgetBytes = static_cast<uint64_t>(ctx.Settings->VSMPhysicalPoolBudgetMB) * 1024ull * 1024ull;
+                const auto& t = bs->ActiveVSMManager->GetTelemetry();
+                vsmDiag.Active = t.Active;
+                vsmDiag.ActiveDirectionalClipmaps = t.ActiveDirectionalClipmaps;
+                vsmDiag.ActiveLocalVSMViews = t.ActiveLocalVSMViews;
+                vsmDiag.RequestedPages = t.RequestedPagesThisFrame;
+                vsmDiag.CachedPagesReused = t.CachedPagesReused;
+                vsmDiag.DirtyPagesInvalidated = t.DirtyPagesInvalidated;
+                vsmDiag.PhysicalPagesAllocated = t.PhysicalPagesAllocated;
+                vsmDiag.PhysicalPoolCapacityPages = t.PhysicalPagesCapacity;
+                vsmDiag.OverflowDowngradedPages = t.OverflowDowngradedPages;
+                vsmDiag.CacheHitRate = t.CacheHitRate;
+                vsmDiag.PhysicalPoolBudgetBytes = static_cast<uint64_t>(t.PhysicalPoolBudgetMB) * 1024ull * 1024ull;
+                ctx.View->Diagnostics().SetVSMDiagnostic(std::move(vsmDiag));
             }
         };
 
@@ -145,15 +170,108 @@ namespace Kite {
             const char* GetName() const override { return "ForwardOpaqueFeature"; }
             RenderFeatureStage GetStage() const override { return RenderFeatureStage::ForwardOpaque; }
             bool IsEnabled(const RenderFeatureContext& ctx) const override {
-                const auto* bs = GetBindings(ctx);
+                const auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
                 return bs && bs->ForwardOpaquePass != nullptr;
             }
-            void Setup(RenderFeatureContext& ctx) override { (void)ctx; }
+            void DeclareTransients(RenderFeatureContext& ctx) override {
+                if (!ctx.Blackboard) return;
+                auto* tp = ctx.Blackboard->Find<BlackboardTransientPlan>();
+                const auto* base = ctx.Blackboard->Find<BlackboardBaseTargets>();
+                if (!tp || !tp->Graph || !base) return;
+                if (base->NeedsTransientOpaqueColor) {
+                    auto desc = RHI::RHITextureDesc::RenderTarget2D(
+                        tp->Width, tp->Height, tp->SceneColorFormat, "Transient_OpaqueColor");
+                    desc.Usage = RHI::RHITextureUsage::ShaderResource | RHI::RHITextureUsage::ColorAttachment |
+                                 RHI::RHITextureUsage::CopySource | RHI::RHITextureUsage::CopyDest;
+                    tp->ResOpaqueColor = tp->AddTexture("OpaqueColor", std::move(desc));
+                }
+                if (base->NeedsTransientOpaqueDepth) {
+                    auto desc = RHI::RHITextureDesc::DepthStencil2D(
+                        tp->Width, tp->Height, tp->DepthFormat, "Transient_OpaqueDepth");
+                    desc.Usage = RHI::RHITextureUsage::DepthStencil | RHI::RHITextureUsage::ShaderResource |
+                                 RHI::RHITextureUsage::CopySource | RHI::RHITextureUsage::CopyDest;
+                    tp->ResOpaqueDepth = tp->AddTexture("OpaqueDepth", std::move(desc));
+                }
+            }
+            void BindRealizedTransients(RenderFeatureContext& ctx) override {
+                if (!ctx.Blackboard) return;
+                const auto* tp = ctx.Blackboard->Find<BlackboardTransientPlan>();
+                auto* base = ctx.Blackboard->Find<BlackboardBaseTargets>();
+                if (!tp || !tp->Scope || !base) return;
+                if (tp->ResOpaqueColor != UINT32_MAX) base->OpaqueSceneColorTex = tp->Scope->GetTexture(tp->ResOpaqueColor);
+                if (tp->ResOpaqueDepth != UINT32_MAX) base->OpaqueSceneDepthTex = tp->Scope->GetTexture(tp->ResOpaqueDepth);
+            }
+            void Setup(RenderFeatureContext& ctx) override {
+                auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
+                const auto* base = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardBaseTargets>() : nullptr;
+                const auto* vis = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
+                const auto* lt = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardLighting>() : nullptr;
+                if (!bs || !base || !vis || !lt || !bs->ForwardOpaquePass || !ctx.Settings) return;
+
+                auto* fs = bs->SceneFrame;
+                if (fs) {
+                    bs->ForwardOpaquePass->LightingAndShadowsStage().SetFrameInputs({
+                        fs, bs->MaterialTextures, bs->LightingSvc, bs->ReflectionSvc,
+                        bs->Reflection, bs->OutLightingFrame, bs->OutReflectionFrame,
+                        bs->EffectiveReflectionSource
+                    });
+                }
+                if (bs->ClusterLightCullPass && fs) {
+                    bs->ClusterLightCullPass->SetFrameInputs({
+                        lt->UseClusteredLighting,
+                        bs->ClusterCuller,
+                        &fs->DispatchCount
+                    });
+                }
+                if (bs->GeometrySurfacePass && fs) {
+                    const bool copyVisNormalsToSurface =
+                        vis->UsePostOpaqueSurfaceNormal && vis->UseVisibilityBuffer && vis->VisReceiverNormalTex != nullptr;
+                    bs->GeometrySurfacePass->SurfaceNormalStage().SetFrameInputs({
+                        Passes::GeometrySurfaceMode::SurfaceNormals, vis->UseSurfaceNormal, vis->NormalPassName,
+                        base->SceneDepth, vis->UseSurfaceNormalPrepass ? lt->GTAODepth : base->SceneDepth,
+                        base->SceneNormal, {}, {}, {},
+                        vis->UseSurfaceNormalPrepass, &fs->DrawList, bs->DrawListBuilder,
+                        bs->OpaqueSceneNormal, base->OpaqueSceneDepthTex, nullptr, nullptr, nullptr,
+                        bs->SceneDepthDSV, base->DepthFormat, base->SampleCount, base->Width, base->Height,
+                        vis->UseSurfaceNormalPrepass, base->ReverseWinding, ctx.Settings->EnableParticles, bs->VFXTranslucentPass,
+                        bs->ViewProjZO, bs->UnjitteredViewProjZO,
+                        bs->TemporalSelection ? *bs->TemporalSelection : TemporalHistorySelection{},
+                        &bs->ForwardOpaquePass->GetDescriptorPool(), bs->ForwardOpaquePass->GetDefaultDescriptorSet(),
+                        bs->ForwardOpaquePass->GetSceneConstantBuffer().GetCBV(),
+                        bs->ForwardOpaquePass->GetDefaultInstanceBuffer().GetCBV(), bs->LastDrawCallCount, fs,
+                        nullptr, nullptr, nullptr, nullptr, nullptr,
+                        vis->UseVisibilityBuffer && (vis->UseDecals || !lt->UseGTAO),
+                        copyVisNormalsToSurface,
+                        copyVisNormalsToSurface,
+                        vis->VisReceiverNormalRes,
+                        vis->VisReceiverNormalTex
+                    });
+                }
+                if (fs) {
+                    const bool enableCamIndirect =
+                        !vis->UseVisibilityBuffer && bs->EffectiveRoute &&
+                        bs->EffectiveRoute->GeometryRoute == EffectiveGeometryRoute::GPUCulledIndexedIndirectLOD;
+                    bs->ForwardOpaquePass->SetFrameInputs({
+                        fs, base->ForwardOutSlot.Native, base->ForwardOutSlot.RTV,
+                        bs->SceneDepthTexture, bs->SceneDepthDSV, bs->ActivePipeline,
+                        base->ForwardOutSlot.Res, base->SceneDepth, lt->ReflectionEnvironment, lt->ReflectionResponse,
+                        lt->SSSDiffuseRes, lt->SSSControlRes, lt->SSSCrispRes, lt->DDGIOutput, lt->DDGIDistanceOutput, base->Output,
+                        base->SceneTargetFormat, base->DepthFormat, base->SampleCount, base->Width, base->Height,
+                        bs->ViewportPixelRect, base->PreserveColor, base->PreserveDepth || vis->UseVisibilityBuffer,
+                        base->ClearDepthSubRect && !vis->UseVisibilityBuffer,
+                        lt->UseSSR, lt->UsePlanarResolve, lt->UseSSS, lt->UseDDGI, vis->UseSurfaceNormal,
+                        bs->OpaqueSceneNormal && bs->OpaqueSceneNormal->IsValid() && vis->GeometrySurfaceReady,
+                        enableCamIndirect,
+                        vis->UseDecals,
+                        vis->UseForwardDepthPrepass
+                    });
+                }
+            }
             void RegisterPhasePasses(RenderFrameSchedulePhase phase,
                                      RenderFeatureContext& ctx,
                                      RenderPassScheduler& scheduler) override {
-                auto* bs = GetBindings(ctx);
-                const auto* vis = GetVisibility(ctx);
+                auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
+                const auto* vis = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
                 if (!bs || !vis || !bs->ForwardOpaquePass) return;
 
                 switch (phase) {
@@ -185,135 +303,58 @@ namespace Kite {
             }
         };
 
-        class LightingReflectionsFeature final : public IRenderFeature {
-        public:
-            const char* GetName() const override { return "LightingReflectionsFeature"; }
-            RenderFeatureStage GetStage() const override { return RenderFeatureStage::LightingReflections; }
-            bool IsEnabled(const RenderFeatureContext& ctx) const override {
-                return GetBindings(ctx) != nullptr;
-            }
-            void Setup(RenderFeatureContext& ctx) override { (void)ctx; }
-            void RegisterPhasePasses(RenderFrameSchedulePhase phase,
-                                     RenderFeatureContext& ctx,
-                                     RenderPassScheduler& scheduler) override {
-                auto* bs = GetBindings(ctx);
-                const auto* vis = GetVisibility(ctx);
-                const auto* lt = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardLighting>() : nullptr;
-                const auto* pp = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardPostProcess>() : nullptr;
-                if (!bs || !vis || !lt || !pp) return;
-
-                switch (phase) {
-                    case RenderFrameSchedulePhase::PrePassAOAndGI:
-                        if (!vis->UseDecals) {
-                            if (lt->UseGTAO && bs->GeometrySurfacePass) {
-                                AddPass(scheduler, *bs, bs->GeometrySurfacePass->SurfaceNormalStage());
-                            }
-                            if (bs->GTAOPass) {
-                                AddPass(scheduler, *bs, *bs->GTAOPass);
-                            }
-                        }
-                        if (bs->DDGIPass) {
-                            AddPass(scheduler, *bs, *bs->DDGIPass);
-                        }
-                        break;
-                    case RenderFrameSchedulePhase::CameraIndirectAndPreOpaque:
-                        if (vis->UseDecals && bs->GTAOPass) {
-                            AddPass(scheduler, *bs, *bs->GTAOPass);
-                        }
-                        break;
-                    case RenderFrameSchedulePhase::LightingAndReflections:
-                        if (bs->GeometrySurfacePass) {
-                            AddPass(scheduler, *bs, bs->GeometrySurfacePass->MotionVectorsStage());
-                            if (pp->UseVelocity && vis->UseVisibilityBuffer && bs->VisibilityBufferScenePass) {
-                                AddPass(scheduler, *bs, bs->GeometrySurfacePass->MotionVectorsVisCompositeStage());
-                            }
-                        }
-                        if (bs->SubsurfaceScatteringPass) {
-                            AddPass(scheduler, *bs, *bs->SubsurfaceScatteringPass);
-                        }
-                        if (bs->SSRPass) {
-                            AddPass(scheduler, *bs, *bs->SSRPass);
-                        }
-                        if (bs->PlanarReflectionPass) {
-                            AddPass(scheduler, *bs, *bs->PlanarReflectionPass);
-                        }
-                        break;
-                    case RenderFrameSchedulePhase::PhysicsDebugAndCapture:
-                        if (bs->ReflectionCapturePass) {
-                            AddPass(scheduler, *bs, *bs->ReflectionCapturePass);
-                        }
-                        break;
-                    default:
-                        break;
-                }
-            }
-        };
-
-        class AtmospherePostFeature final : public IRenderFeature {
-        public:
-            const char* GetName() const override { return "AtmospherePostFeature"; }
-            RenderFeatureStage GetStage() const override { return RenderFeatureStage::AtmospherePost; }
-            bool IsEnabled(const RenderFeatureContext& ctx) const override {
-                return GetBindings(ctx) != nullptr;
-            }
-            void Setup(RenderFeatureContext& ctx) override { (void)ctx; }
-            void RegisterPhasePasses(RenderFrameSchedulePhase phase,
-                                     RenderFeatureContext& ctx,
-                                     RenderPassScheduler& scheduler) override {
-                auto* bs = GetBindings(ctx);
-                if (!bs) return;
-
-                switch (phase) {
-                    case RenderFrameSchedulePhase::VolumetricsFog:
-                        if (bs->FroxelFogPass) {
-                            AddPass(scheduler, *bs, *bs->FroxelFogPass);
-                        }
-                        break;
-                    case RenderFrameSchedulePhase::TransparentAndRefraction:
-                        if (bs->TransparentAndRefractionPass) {
-                            AddPass(scheduler, *bs, *bs->TransparentAndRefractionPass);
-                        }
-                        break;
-                    case RenderFrameSchedulePhase::ParticlesAndPost:
-                        if (bs->SkyboxAndResolvePass) {
-                            AddPass(scheduler, *bs, bs->SkyboxAndResolvePass->ParticlesAndResolveStage());
-                        }
-                        if (bs->GeometrySurfacePass) {
-                            AddPass(scheduler, *bs, bs->GeometrySurfacePass->ReactiveMaskStage());
-                        }
-                        if (bs->PostProcessPass) {
-                            AddPass(scheduler, *bs, *bs->PostProcessPass);
-                        }
-                        break;
-                    case RenderFrameSchedulePhase::PhysicsDebugAndCapture:
-                        if (bs->SkyboxAndResolvePass) {
-                            AddPass(scheduler, *bs, bs->SkyboxAndResolvePass->PhysicsDebugOverlayStage());
-                        }
-                        break;
-                    case RenderFrameSchedulePhase::Export:
-                        if (bs->SkyboxAndResolvePass) {
-                            AddPass(scheduler, *bs, bs->SkyboxAndResolvePass->ExportStage());
-                        }
-                        break;
-                    default:
-                        break;
-                }
-            }
-        };
-
         class VFXFeature final : public IRenderFeature {
         public:
             const char* GetName() const override { return "VFXFeature"; }
             RenderFeatureStage GetStage() const override { return RenderFeatureStage::VFX; }
             bool IsEnabled(const RenderFeatureContext& ctx) const override {
-                const auto* bs = GetBindings(ctx);
+                const auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
                 return bs && (bs->VFXSimulationPass || bs->VFXViewPreparePass || bs->VFXTranslucentPass);
             }
-            void Setup(RenderFeatureContext& ctx) override { (void)ctx; }
+            void Setup(RenderFeatureContext& ctx) override {
+                auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
+                const auto* base = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardBaseTargets>() : nullptr;
+                const auto* lt = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardLighting>() : nullptr;
+                const auto* pp = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardPostProcess>() : nullptr;
+                if (!bs || !base || !lt || !pp || !ctx.Settings) return;
+
+                auto* fs = bs->SceneFrame;
+                if (bs->VFXSimulationPass && fs) {
+                    bs->VFXSimulationPass->SetFrameInputs({
+                        ctx.Settings->EnableParticles && bs->VFXSimulationPass->HasPendingOrActiveGpuWork(),
+                        &fs->DispatchCount
+                    });
+                }
+                if (bs->VFXViewPreparePass && fs) {
+                    bs->VFXViewPreparePass->SetFrameInputs({
+                        ctx.Settings->EnableParticles && bs->VFXViewPreparePass->HasPendingWork(),
+                        &fs->DispatchCount
+                    });
+                }
+                if (bs->VFXTranslucentPass) {
+                    bs->VFXTranslucentPass->ResetViewPreparation();
+                    bs->VFXTranslucentPass->PreTransparentStage().SetFrameInputs({
+                        pp->HasVFXPre, true, pp->VFXPreCopyDepth, base->CopyVFXDepth, pp->UseFog,
+                        base->SampleCount, base->Width, base->Height, bs->ViewportPixelRect, base->SceneTargetFormat, base->DepthFormat,
+                        base->BaseSceneColorRes, base->SceneDepth, pp->VFXPreDepthRes, pp->FogIntegrated, pp->FogResolved,
+                        lt->DDGIOutput, lt->DDGIDistanceOutput,
+                        base->BaseSceneTargetRTV, bs->SceneDepthDSV, bs->SceneDepthTexture, pp->VFXPreDepthTex,
+                        fs, bs->LastDrawCallCount
+                    });
+                    bs->VFXTranslucentPass->PostTransparentStage().SetFrameInputs({
+                        pp->HasVFXPost, false, pp->VFXPostCopyDepth, base->CopyVFXDepth, pp->UseFog,
+                        base->SampleCount, base->Width, base->Height, bs->ViewportPixelRect, base->SceneTargetFormat, base->DepthFormat,
+                        base->BaseSceneColorRes, base->SceneDepth, pp->VFXPostDepthRes, pp->FogIntegrated, pp->FogResolved,
+                        lt->DDGIOutput, lt->DDGIDistanceOutput,
+                        base->BaseSceneTargetRTV, bs->SceneDepthDSV, bs->SceneDepthTexture, pp->VFXPostDepthTex,
+                        fs, bs->LastDrawCallCount
+                    });
+                }
+            }
             void RegisterPhasePasses(RenderFrameSchedulePhase phase,
                                      RenderFeatureContext& ctx,
                                      RenderPassScheduler& scheduler) override {
-                auto* bs = GetBindings(ctx);
+                auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
                 if (!bs) return;
 
                 switch (phase) {
@@ -342,6 +383,18 @@ namespace Kite {
         };
 
     } // namespace
+
+    namespace Detail {
+        std::unique_ptr<IRenderFeature> CreateVirtualShadowFeature() {
+            return std::make_unique<VirtualShadowFeature>();
+        }
+        std::unique_ptr<IRenderFeature> CreateForwardOpaqueFeature() {
+            return std::make_unique<ForwardOpaqueFeature>();
+        }
+        std::unique_ptr<IRenderFeature> CreateVFXFeature() {
+            return std::make_unique<VFXFeature>();
+        }
+    } // namespace Detail
 
     void RenderFeatureRegistry::Register(std::unique_ptr<IRenderFeature> feature) {
         if (!feature) return;
@@ -431,12 +484,12 @@ namespace Kite {
 
     void RegisterBuiltInRenderFeatures(RenderFeatureRegistry& registry) {
         registry.Clear();
-        registry.Register(std::make_unique<VirtualShadowFeature>());
-        registry.Register(std::make_unique<VisibilityGeometryFeature>());
-        registry.Register(std::make_unique<ForwardOpaqueFeature>());
-        registry.Register(std::make_unique<LightingReflectionsFeature>());
-        registry.Register(std::make_unique<AtmospherePostFeature>());
-        registry.Register(std::make_unique<VFXFeature>());
+        registry.Register(Detail::CreateVirtualShadowFeature());
+        registry.Register(Detail::CreateVisibilityGeometryFeature());
+        registry.Register(Detail::CreateForwardOpaqueFeature());
+        registry.Register(Detail::CreateLightingReflectionsFeature());
+        registry.Register(Detail::CreateAtmospherePostFeature());
+        registry.Register(Detail::CreateVFXFeature());
     }
 
 } // namespace Kite

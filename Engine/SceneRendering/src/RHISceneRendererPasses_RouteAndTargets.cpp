@@ -1,13 +1,6 @@
 #include "RHISceneRendererPasses.hpp"
-#include "RHISceneRendererFrameState.hpp"
 #include "Passes/CaptureCoordinator.hpp"
-#include "Passes/ClusterLightCullPass.hpp"
 #include "Passes/DecalBufferPass.hpp"
-#include "Passes/VSMRenderPass.hpp"
-#include "Passes/VSMClusterCull.hpp"
-#include "Passes/VSMShadowRaster.hpp"
-#include "Passes/DDGIPass.hpp"
-#include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/GTAOPass.hpp"
@@ -15,99 +8,99 @@
 #include "Passes/HiZGenerationPass.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
 #include "Passes/PostProcessPass.hpp"
-#include "Passes/ReflectionCapturePass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
-#include "Passes/SceneFrameState.hpp"
 #include "Passes/ScreenSpaceReflectionPass.hpp"
-#include "Passes/ShadowPass.hpp"
-#include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
-#include "Passes/TransparentAndRefractionPass.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
-#include "Passes/VFXSimulationPass.hpp"
-#include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
-#include <Kite/ComputeSkinningArena.hpp>
-#include <Kite/DecalData.hpp>
+
 #include <Kite/GeometryVisibilityPolicy.hpp>
-#include <Kite/Log.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
-#include <Kite/MemoryTelemetry.hpp>
-#include <Kite/PhysicsScene.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
-#include <Kite/RenderContracts.hpp>
-#include <Kite/RHIPhysicsDebugRenderer.hpp>
-#include <Kite/VirtualShadowMapManager.hpp>
-#include <Kite/RHI/RHIBindless.hpp>
-#include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
-#include <Kite/GPUInstanceStream.hpp>
-#include <Kite/SceneLighting.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+
 #include <algorithm>
-#include <bit>
-#include <chrono>
-#include <cmath>
+#include <unordered_map>
 
 namespace Kite {
     using namespace RHI;
-    static_assert(MaxLightingPointLights == MAX_POINT_LIGHTS && MaxLightingSpotLights == MAX_SPOT_LIGHTS);
-    static_assert(MaxLightingRectLights == sizeof(RHIMultiLightBufferData{}.RectLights) / sizeof(RHIGPURectLight));
-
 
     bool RHISceneRenderer::PrepareFrameRouteAndPolicies(FrameRecordState& s) {
-        using Graph = RenderGraph;
-        const auto& [
-            world, reflectionFrame, physicsScene,
-            colorTarget, colorRTV, useMSAA, useToneMap, useFXAA,
-            activeSampleCount, sceneTargetTexture, sceneTargetRTV, sceneDepthTexture,
-            sceneDepthDSV, sceneTargetFormat, activePipeline,
-            projZO, viewProjZO, unjitteredViewProjZO, giFrame, capabilities,
-            clearMode, viewportPixelRect, requestRayTracing
-        ] = s.inputs;
+        const auto& inputs = s.inputs;
+        const auto& world = inputs.world;
         ViewContext& viewCtx = s.viewCtx;
         const auto& viewTargets = s.viewTargets;
         RenderGraph& graph = s.graph;
         const auto& view = viewCtx.GetInput();
         const auto& camera = view.Camera;
         const auto& settings = view.Settings;
-        const auto width = view.Width;
-        const auto height = view.Height;
-        const auto jitterX = view.Jitter.x;
-        const auto jitterY = view.Jitter.y;
+        const uint32_t width = view.Width;
+        const uint32_t height = view.Height;
 
-        const bool preserveColor = (clearMode != ViewClearMode::ClearColorAndDepth);
-        const bool preserveDepth = (clearMode == ViewClearMode::DontClear) ||
-            (clearMode == ViewClearMode::ClearDepthOnly && !viewportPixelRect.IsFullTarget(width, height));
-        const bool clearDepthSubRect = (clearMode == ViewClearMode::ClearDepthOnly &&
-            !viewportPixelRect.IsFullTarget(width, height));
+        auto& base = s.base;
+        auto& vis = s.vis;
+        auto& lt = s.lighting;
+        auto& pp = s.post;
+        auto& sh = s.shadow;
 
-        const auto sceneColor = graph.Import("SceneColor", sceneTargetTexture, preserveColor);
-        const auto sceneDepth = graph.Import("SceneDepth", sceneDepthTexture, preserveDepth);
-        const auto output = graph.Import("Output", colorTarget, preserveColor);
+        base = {};
+        vis = {};
+        sh = {};
+        lt = {};
+        pp = {};
+
+        base.Width = width;
+        base.Height = height;
+        base.SampleCount = inputs.activeSampleCount;
+        base.SceneTargetFormat = inputs.sceneTargetFormat;
+        base.DisplayColorFormat = m_CurrentColorFormat;
+        base.DepthFormat = m_CurrentDepthFormat;
+        base.UseMSAA = inputs.useMSAA;
+        base.UseToneMap = inputs.useToneMap;
+        base.UseFXAA = inputs.useFXAA;
+        base.DeviceEpoch = m_Device->GetEpoch();
+
+        base.PreserveColor = (inputs.clearMode != ViewClearMode::ClearColorAndDepth);
+        base.PreserveDepth = (inputs.clearMode == ViewClearMode::DontClear) ||
+            (inputs.clearMode == ViewClearMode::ClearDepthOnly && !inputs.viewportPixelRect.IsFullTarget(width, height));
+        base.ClearDepthSubRect = (inputs.clearMode == ViewClearMode::ClearDepthOnly &&
+            !inputs.viewportPixelRect.IsFullTarget(width, height));
+
+        base.SceneColor = graph.Import("SceneColor", inputs.sceneTargetTexture, base.PreserveColor);
+        base.SceneDepth = graph.Import("SceneDepth", inputs.sceneDepthTexture, base.PreserveDepth);
+        base.Output = graph.Import("Output", inputs.colorTarget, base.PreserveColor);
 
         const auto& capSession = m_CaptureCoordinator->GetCaptureSession();
         const auto& planarSession = m_CaptureCoordinator->GetPlanarSession();
-        const bool captureActive = capSession.Active &&
+        base.CaptureActive = capSession.Active &&
             capSession.CandidateCubemap && capSession.CandidateCubemap->IsValid() &&
             capSession.SourceFace && capSession.SourceFace->IsValid();
-        const bool planarActive = planarSession.Active &&
+        base.PlanarActive = planarSession.Active &&
             planarSession.TargetColor && planarSession.TargetColor->IsValid();
-        const bool reverseWinding = planarSession.Active && planarSession.ReverseWinding;
-        const bool captureLinearHdr = captureActive || planarActive;
-        const bool allowCaptureTransparent = (!captureActive || capSession.IncludeTransparent) &&
-                                             (!planarActive || planarSession.IncludeTransparent);
-        const bool allowCaptureParticlesAndOverlays =
-            (!captureActive || capSession.IncludeParticles || capSession.IncludeEditorOverlays) &&
-            (!planarActive || planarSession.IncludeParticles || planarSession.IncludeEditorOverlays);
+        base.ReverseWinding = planarSession.Active && planarSession.ReverseWinding;
+        base.CaptureLinearHdr = base.CaptureActive || base.PlanarActive;
+        base.AllowCaptureTransparent = (!base.CaptureActive || capSession.IncludeTransparent) &&
+                                       (!base.PlanarActive || planarSession.IncludeTransparent);
+        base.AllowCaptureParticlesAndOverlays =
+            (!base.CaptureActive || capSession.IncludeParticles || capSession.IncludeEditorOverlays) &&
+            (!base.PlanarActive || planarSession.IncludeParticles || planarSession.IncludeEditorOverlays);
 
-        const auto captureOriented = captureActive && capSession.FlipHorizontal &&
+        base.CaptureOriented = base.CaptureActive && capSession.FlipHorizontal &&
             capSession.OrientedFace && capSession.OrientedFace->IsValid()
-            ? graph.Import("CaptureOriented", capSession.OrientedFace->GetNative()) : output;
-        const auto captureCubemap = captureActive
-            ? graph.Import("CaptureCubemap", capSession.CandidateCubemap->GetNative(), true) : output;
-        const auto sceneNormal = m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid()
-            ? graph.Import("SceneNormal", m_OpaqueSceneNormal->GetNative()) : output;
-        const auto hdr = useToneMap ? graph.Import("HDR", m_IntermediateHDRTarget->GetNative()) : output;
+            ? graph.Import("CaptureOriented", capSession.OrientedFace->GetNative()) : base.Output;
+        base.CaptureCubemap = base.CaptureActive
+            ? graph.Import("CaptureCubemap", capSession.CandidateCubemap->GetNative(), true) : base.Output;
+        base.SceneNormal = m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid()
+            ? graph.Import("SceneNormal", m_OpaqueSceneNormal->GetNative()) : base.Output;
+        base.HDR = base.UseToneMap ? graph.Import("HDR", m_IntermediateHDRTarget->GetNative()) : base.Output;
+
+        base.OpaqueSceneColorTex = m_OpaqueSceneColor;
+        base.OpaqueSceneDepthTex = m_OpaqueSceneDepth;
+        base.IntermediateFXAATex = m_IntermediateFXAATarget;
+        lt.ScreenStorageTex = m_ScreenStorageTarget;
+        lt.SubsurfaceTempTex = m_SubsurfaceTempTarget;
+
         m_LastStage1ReceiverNormal = nullptr;
         m_LastStage1ReceiverMask = nullptr;
         m_LastDecalDBufferBaseColor = nullptr;
@@ -120,7 +113,7 @@ namespace Kite {
         m_LastOpaqueSceneNormal = nullptr;
 
         const size_t transientViewIdx = static_cast<size_t>(view.Kind);
-        if (!captureLinearHdr && viewTargets && transientViewIdx < m_TransientGenerationByView.size()) {
+        if (!base.CaptureLinearHdr && viewTargets && transientViewIdx < m_TransientGenerationByView.size()) {
             const uint64_t curGen = viewTargets->GetGeneration();
             const uint64_t prevGen = m_TransientGenerationByView[transientViewIdx];
             if (prevGen != 0 && prevGen != curGen) {
@@ -135,22 +128,22 @@ namespace Kite {
             }
             m_TransientGenerationByView[transientViewIdx] = curGen;
         }
-        const bool useTransientIntermediates = viewTargets->GetDesc().UseTransientIntermediates &&
-            !captureActive && !planarActive && activeSampleCount == 1;
-        RHITexture* sceneDepthWrapper = nullptr;
-        if (sceneDepthTexture) {
+        base.UseTransientIntermediates = viewTargets->GetDesc().UseTransientIntermediates &&
+            !base.CaptureActive && !base.PlanarActive && base.SampleCount == 1;
+
+        if (inputs.sceneDepthTexture) {
             if (auto* vtInternalDepth = viewTargets->Get(RHIViewTarget::InternalDepth);
-                vtInternalDepth && vtInternalDepth->IsValid() && vtInternalDepth->GetNative() == sceneDepthTexture) {
-                sceneDepthWrapper = vtInternalDepth;
+                vtInternalDepth && vtInternalDepth->IsValid() && vtInternalDepth->GetNative() == inputs.sceneDepthTexture) {
+                base.SceneDepthWrapper = vtInternalDepth;
             } else if (auto* vtDepth = viewTargets->Get(RHIViewTarget::Depth);
-                       vtDepth && vtDepth->IsValid() && vtDepth->GetNative() == sceneDepthTexture) {
-                sceneDepthWrapper = vtDepth;
+                       vtDepth && vtDepth->IsValid() && vtDepth->GetNative() == inputs.sceneDepthTexture) {
+                base.SceneDepthWrapper = vtDepth;
             } else if (m_ExternalDepthTarget && m_ExternalDepthTarget->IsValid() &&
-                       m_ExternalDepthTarget->GetNative() == sceneDepthTexture) {
-                sceneDepthWrapper = m_ExternalDepthTarget;
+                       m_ExternalDepthTarget->GetNative() == inputs.sceneDepthTexture) {
+                base.SceneDepthWrapper = m_ExternalDepthTarget;
             }
         }
-        const bool sceneDepthHasSRV = sceneDepthWrapper && sceneDepthWrapper->GetSRV() != nullptr;
+        base.SceneDepthHasSRV = base.SceneDepthWrapper && base.SceneDepthWrapper->GetSRV() != nullptr;
         const bool hasCommittedColor = m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid();
         const bool hasCommittedDepth = m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid();
 
@@ -159,7 +152,7 @@ namespace Kite {
             if (mat.UseMaterialGraph) {
                 if (m_ActiveViewOverrides && m_ActiveViewOverrides->MaterialGraphGenerationOverride) {
                     auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(m_ActiveViewOverrides->MaterialGraphGenerationOverride);
-                    if (directGen && directGen->DeviceEpoch == m_Device->GetEpoch() &&
+                    if (directGen && directGen->DeviceEpoch == base.DeviceEpoch &&
                         directGen->Program.SurfaceType == "Transparent" &&
                         directGen->Program.Graph.UsesRefraction) {
                         return true;
@@ -174,8 +167,9 @@ namespace Kite {
             const auto& material = mat.RHIMaterialAsset;
             return material && material->GetSurfaceType() == SurfaceType::Transparent && material->GetDesc().RefractionEnabled;
         };
-        const bool copyRefraction = allowCaptureTransparent && activeSampleCount == 1 && sceneDepthDSV && sceneDepthTexture &&
-            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+        base.CopyRefraction = base.AllowCaptureTransparent && base.SampleCount == 1 &&
+            inputs.sceneDepthDSV && inputs.sceneDepthTexture &&
+            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             (std::any_of(world.Meshes.begin(), world.Meshes.end(), [&](const auto& mesh) {
                 const auto* meshRec = world.FindMeshRecord(mesh);
                 return meshRec && meshRec->NativeView && meshRec->NativeView->IsValid() &&
@@ -185,21 +179,21 @@ namespace Kite {
                 if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) return false;
                 return std::any_of(skin.SubmeshMaterials.begin(), skin.SubmeshMaterials.end(), materialRequiresRefraction);
             }));
-        const bool hasSoftVFX = allowCaptureParticlesAndOverlays && settings.EnableParticles &&
+        const bool hasSoftVFX = base.AllowCaptureParticlesAndOverlays && settings.EnableParticles &&
             m_VFXTranslucentPass && !world.VFX.IsEmpty() && world.VFX.AnySoftParticles();
-        const bool copyVFXDepth = hasSoftVFX && activeSampleCount == 1 && sceneDepthDSV && sceneDepthTexture;
+        base.CopyVFXDepth = hasSoftVFX && base.SampleCount == 1 && inputs.sceneDepthDSV && inputs.sceneDepthTexture;
 
-        std::vector<uint32_t> activeDecalIndices;
-        DecalOverflowTelemetry decalTelemetry{};
+        s.activeDecalIndices.clear();
+        s.decalTelemetry = {};
         if (settings.EnableDecals && settings.MaxDecalsPerView > 0u && !world.Decals.empty()) {
-            const glm::mat4 decalFrustumVP = projZO * camera.GetViewMatrix();
+            const glm::mat4 decalFrustumVP = inputs.projZO * camera.GetViewMatrix();
             const glm::vec3 decalCamPos = camera.GetPosition();
             std::vector<DecalViewCandidateRank> decalCandidates;
             decalCandidates.reserve(world.Decals.size());
             for (uint32_t di = 0u; di < static_cast<uint32_t>(world.Decals.size()); ++di) {
                 const auto& d = world.Decals[di];
-                if (d.EditorOnly && ((captureActive && !capSession.IncludeEditorOverlays) ||
-                                     (planarActive && !planarSession.IncludeEditorOverlays))) {
+                if (d.EditorOnly && ((base.CaptureActive && !capSession.IncludeEditorOverlays) ||
+                                     (base.PlanarActive && !planarSession.IncludeEditorOverlays))) {
                     continue;
                 }
                 const glm::vec3 diff = d.BoundsCenter - decalCamPos;
@@ -218,14 +212,14 @@ namespace Kite {
                 decalCandidates.push_back({ di, rankOrder, distSq, stableKey });
             }
             if (!decalCandidates.empty()) {
-                activeDecalIndices = SelectHighestPriorityViewDecals(
-                    std::move(decalCandidates), settings.MaxDecalsPerView, &decalTelemetry);
-                std::sort(activeDecalIndices.begin(), activeDecalIndices.end());
+                s.activeDecalIndices = SelectHighestPriorityViewDecals(
+                    std::move(decalCandidates), settings.MaxDecalsPerView, &s.decalTelemetry);
+                std::sort(s.activeDecalIndices.begin(), s.activeDecalIndices.end());
             }
         }
 
-        const bool decalsRequestedForView = settings.EnableDecals && !activeDecalIndices.empty();
-        const bool explicitVisRequested =
+        const bool decalsRequestedForView = settings.EnableDecals && !s.activeDecalIndices.empty();
+        vis.ExplicitVisRequested =
             (settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
              settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader);
         bool earlyHasAdmittedMeshlets = false;
@@ -238,10 +232,10 @@ namespace Kite {
                 }
             }
         }
-        bool earlyHasNaniteDeformOptIn = false;
+        vis.EarlyHasNaniteDeformOptIn = false;
         for (const auto& skin : world.Skins) {
             if (!skin.Visible || !skin.EnableNaniteDeformation || !skin.NativeView || !skin.NativeView->IsValid()) continue;
-            earlyHasNaniteDeformOptIn = true;
+            vis.EarlyHasNaniteDeformOptIn = true;
             if (skin.NativeView->HasClusterMetadata()) {
                 earlyHasAdmittedMeshlets = true;
             }
@@ -249,15 +243,15 @@ namespace Kite {
         if (m_Device && !m_SimulateBindlessTierZeroForTest &&
             (settings.EnableBindlessMaterials ||
              decalsRequestedForView ||
-             explicitVisRequested ||
+             vis.ExplicitVisRequested ||
              (settings.GeometryRouteMode == GeometryVisibilityMode::Auto && earlyHasAdmittedMeshlets))) {
             auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
             if (!bindlessReg.IsInitialized() ||
-                bindlessReg.GetMaterialHeapBuffer().GetHandle().Epoch != m_Device->GetEpoch()) {
+                bindlessReg.GetMaterialHeapBuffer().GetHandle().Epoch != base.DeviceEpoch) {
                 bindlessReg.InitWithDesc({});
             }
         }
-        const uint32_t activeBindlessTier = m_SimulateBindlessTierZeroForTest
+        vis.ActiveBindlessTier = m_SimulateBindlessTierZeroForTest
             ? 0u
             : (RHI::RHIBindlessRegistry::Get().IsInitialized()
                 ? static_cast<uint32_t>(RHI::RHIBindlessRegistry::Get().GetTierBudget().Tier)
@@ -265,202 +259,208 @@ namespace Kite {
                     const auto budget = RHI::RHIBindlessRegistry::EvaluateTierBudget(m_Device->GetCapabilities());
                     return budget.Supported ? static_cast<uint32_t>(budget.Tier) : 0u;
                 }());
-        const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
-        const bool hasIsolatedVSMState =
+        s.backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
+        sh.HasIsolatedVSMState =
             (view.Kind == RenderViewKind::Main) ||
             (view.Kind == RenderViewKind::SecondaryCamera &&
              m_ActiveViewOverrides && m_ActiveViewOverrides->ViewInstanceKey != 0u);
         ViewRoutePolicyInput earlyRouteInput{};
         earlyRouteInput.ViewKind = view.Kind;
-        earlyRouteInput.EffectiveMSAASamples = activeSampleCount;
-        earlyRouteInput.HasDepth = (sceneDepthTexture != nullptr);
-        earlyRouteInput.IsSubCapture = captureActive || planarActive;
-        earlyRouteInput.HasAdmittedMeshletProducts = explicitVisRequested || earlyHasAdmittedMeshlets;
+        earlyRouteInput.EffectiveMSAASamples = base.SampleCount;
+        earlyRouteInput.HasDepth = (inputs.sceneDepthTexture != nullptr);
+        earlyRouteInput.IsSubCapture = base.CaptureActive || base.PlanarActive;
+        earlyRouteInput.HasAdmittedMeshletProducts = vis.ExplicitVisRequested || earlyHasAdmittedMeshlets;
         earlyRouteInput.HasSkeletalMeshes = !world.Skins.empty();
-        earlyRouteInput.HasNaniteDeformationOptInSkins = earlyHasNaniteDeformOptIn;
-        earlyRouteInput.HasIsolatedVSMState = hasIsolatedVSMState;
+        earlyRouteInput.HasNaniteDeformationOptInSkins = vis.EarlyHasNaniteDeformOptIn;
+        earlyRouteInput.HasIsolatedVSMState = sh.HasIsolatedVSMState;
         earlyRouteInput.RequestClusteredLighting = settings.EnableClusteredLighting;
         earlyRouteInput.RequestBindlessMaterials = settings.EnableBindlessMaterials;
-        earlyRouteInput.RequestRayTracing = requestRayTracing;
-        earlyRouteInput.ActiveDecalCount = static_cast<uint32_t>(activeDecalIndices.size());
-        earlyRouteInput.BindlessTier = activeBindlessTier;
-        const auto earlyRoute = ResolveEffectiveViewRoute(backendPolicy, settings, earlyRouteInput);
-        bool useDecals = decalsRequestedForView &&
-            earlyRoute.DecalRoute == EffectiveDecalRoute::NativeDBuffer &&
-            activeSampleCount == 1 && sceneDepthTexture != nullptr && sceneDepthDSV != nullptr &&
-            sceneDepthHasSRV && m_DecalBufferPass && m_DecalBufferPass->IsInitialized() &&
+        earlyRouteInput.RequestRayTracing = inputs.requestRayTracing;
+        earlyRouteInput.ActiveDecalCount = static_cast<uint32_t>(s.activeDecalIndices.size());
+        earlyRouteInput.BindlessTier = vis.ActiveBindlessTier;
+        s.earlyRoute = ResolveEffectiveViewRoute(s.backendPolicy, settings, earlyRouteInput);
+
+        vis.UseDecals = decalsRequestedForView &&
+            s.earlyRoute.DecalRoute == EffectiveDecalRoute::NativeDBuffer &&
+            base.SampleCount == 1 && inputs.sceneDepthTexture != nullptr && inputs.sceneDepthDSV != nullptr &&
+            base.SceneDepthHasSRV && m_DecalBufferPass && m_DecalBufferPass->IsInitialized() &&
             m_DecalBufferPass->SupportsComputeDecals();
 
-        const bool useGTAO = (settings.EnableGTAO || settings.EnableContactShadows) && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
-            (useDecals || (m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid())) &&
-            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+        lt.UseGTAO = (settings.EnableGTAO || settings.EnableContactShadows) &&
+            base.SampleCount == 1 && inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
+            (vis.UseDecals || (m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid())) &&
+            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             m_GTAOPass && m_GTAOPass->IsInitialized() &&
             viewTargets->GetGTAO() && viewTargets->GetGTAO()->IsValid() && viewTargets->GetGTAO()->GetUAV() != nullptr &&
             viewTargets->GetGTAOResolved() && viewTargets->GetGTAOResolved()->IsValid() && viewTargets->GetGTAOResolved()->GetUAV() != nullptr;
 
-        const uint32_t hiZLevelCount = viewTargets->GetHiZLevelCount();
-        bool useSSR = settings.EnableSSR && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
+        lt.HiZLevelCount = viewTargets->GetHiZLevelCount();
+        lt.UseSSR = settings.EnableSSR && base.SampleCount == 1 && inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
             m_SSRPass && m_SSRPass->IsInitialized() && m_HiZPass && m_HiZPass->IsInitialized() &&
-            (useTransientIntermediates
+            (base.UseTransientIntermediates
                 ? (viewTargets->GetDesc().EnableScreenStorage && viewTargets->GetDesc().EnableReflectionTerms)
                 : (hasCommittedColor && hasCommittedDepth &&
                    m_ScreenStorageTarget && m_ScreenStorageTarget->IsValid() && m_ScreenStorageTarget->GetUAV() != nullptr)) &&
-            hiZLevelCount >= RHIViewTargets::MinSSRHiZLevels &&
+            lt.HiZLevelCount >= RHIViewTargets::MinSSRHiZLevels &&
             viewTargets->Get(RHIViewTarget::ReflectionEnvironment) && viewTargets->Get(RHIViewTarget::ReflectionResponse);
-        if (useSSR && !useTransientIntermediates) {
+        if (lt.UseSSR && !base.UseTransientIntermediates) {
             for (uint32_t level = 0; level < SSRRaymarchContract::ColorPyramidLevels; ++level) {
                 auto* ssrColor = viewTargets->GetSSRColor(level);
                 if (!ssrColor || !ssrColor->IsValid()) {
-                    useSSR = false;
+                    lt.UseSSR = false;
                     break;
                 }
             }
         }
-        const bool useHiZVisual = settings.HiZVisualizationLevel >= 0 && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
+        lt.UseHiZVisual = settings.HiZVisualizationLevel >= 0 && base.SampleCount == 1 &&
+            inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
             m_HiZPass && m_HiZPass->IsInitialized() &&
-            m_HiZPass->IsVisualizeReady(sceneTargetFormat) &&
-            (useTransientIntermediates || hasCommittedDepth) && hiZLevelCount > 0;
-        const bool needHiZ = useSSR || useHiZVisual;
-        const uint32_t visLevel = useHiZVisual
-            ? std::clamp<uint32_t>(static_cast<uint32_t>(settings.HiZVisualizationLevel), 0u, hiZLevelCount - 1u)
+            m_HiZPass->IsVisualizeReady(base.SceneTargetFormat) &&
+            (base.UseTransientIntermediates || hasCommittedDepth) && lt.HiZLevelCount > 0;
+        lt.NeedHiZ = lt.UseSSR || lt.UseHiZVisual;
+        lt.VisLevel = lt.UseHiZVisual
+            ? std::clamp<uint32_t>(static_cast<uint32_t>(settings.HiZVisualizationLevel), 0u, lt.HiZLevelCount - 1u)
             : 0u;
-        if (settings.HiZVisualizationLevel >= 0 && !useHiZVisual) {
+        if (settings.HiZVisualizationLevel >= 0 && !lt.UseHiZVisual) {
             viewCtx.Diagnostics().AddFallback("hiz_visualization_unavailable: single-sample depth and Hi-Z targets required");
-        } else if (useHiZVisual && static_cast<uint32_t>(settings.HiZVisualizationLevel) >= viewTargets->GetHiZUsefulLevelCount()) {
+        } else if (lt.UseHiZVisual && static_cast<uint32_t>(settings.HiZVisualizationLevel) >= viewTargets->GetHiZUsefulLevelCount()) {
             viewCtx.Diagnostics().AddFallback("hiz_visualization_clamped_or_tail: requested level exceeds useful pyramid depth");
         }
 
         const auto& planarResolve = m_CaptureCoordinator->GetPlanarResolveState();
-        RHITexture* planarColorTex = (settings.EnablePlanarReflections && !captureActive && !planarActive && viewTargets)
+        lt.PlanarColorTex = (settings.EnablePlanarReflections && !base.CaptureActive && !base.PlanarActive && viewTargets)
             ? viewTargets->GetPlanarColor() : nullptr;
-        bool usePlanarResolve = settings.EnablePlanarReflections && !captureActive && !planarActive &&
-            activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
+        lt.UsePlanarResolve = settings.EnablePlanarReflections && !base.CaptureActive && !base.PlanarActive &&
+            base.SampleCount == 1 && inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
             m_PlanarReflectionPass && m_PlanarReflectionPass->IsInitialized() &&
-            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() &&
             viewTargets->Get(RHIViewTarget::ReflectionEnvironment) &&
             viewTargets->Get(RHIViewTarget::ReflectionResponse) &&
-            planarColorTex && planarColorTex->IsValid() &&
+            lt.PlanarColorTex && lt.PlanarColorTex->IsValid() &&
             planarResolve.ValidForResolve &&
-            planarResolve.PublishedColorHandle == planarColorTex->GetHandle();
-        if (settings.EnablePlanarReflections && !captureActive && !planarActive && activeSampleCount > 1) {
+            planarResolve.PublishedColorHandle == lt.PlanarColorTex->GetHandle();
+        if (settings.EnablePlanarReflections && !base.CaptureActive && !base.PlanarActive && base.SampleCount > 1) {
             viewCtx.Diagnostics().AddFallback("planar_reflection_unavailable: single-sample depth, normal, and reflection terms required");
         }
 
-        const bool wantsSSS = !captureActive && !planarActive &&
-            Passes::SubsurfaceScatteringPass::SceneRequiresSubsurfacePass(world, settings, activeSampleCount);
+        const bool wantsSSS = !base.CaptureActive && !base.PlanarActive &&
+            Passes::SubsurfaceScatteringPass::SceneRequiresSubsurfacePass(world, settings, base.SampleCount);
         auto* sssCompositePipeline = wantsSSS && m_SubsurfaceScatteringPass && m_SubsurfaceScatteringPass->IsInitialized()
-            ? m_SubsurfaceScatteringPass->GetOrCreateCompositePipeline(sceneTargetFormat) : nullptr;
-        bool useSSS = wantsSSS && sceneDepthTexture && sceneDepthDSV &&
+            ? m_SubsurfaceScatteringPass->GetOrCreateCompositePipeline(base.SceneTargetFormat) : nullptr;
+        lt.UseSSS = wantsSSS && inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
             sssCompositePipeline != nullptr &&
             m_ForwardOpaquePass && m_ForwardOpaquePass->HasValidSSSPixelShaders() &&
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() &&
             viewTargets->GetSubsurfaceDiffuse() && viewTargets->GetSubsurfaceDiffuse()->IsValid() &&
             viewTargets->GetSubsurfaceControl() && viewTargets->GetSubsurfaceControl()->IsValid() &&
             viewTargets->GetSubsurfaceCrisp() && viewTargets->GetSubsurfaceCrisp()->IsValid() &&
-            (useTransientIntermediates ||
+            (base.UseTransientIntermediates ||
              (hasCommittedColor && hasCommittedDepth &&
               viewTargets->GetSubsurfaceTemp() && viewTargets->GetSubsurfaceTemp()->IsValid()));
-        if (wantsSSS && !useSSS) {
+        if (wantsSSS && !lt.UseSSS) {
             viewCtx.Diagnostics().AddFallback("sss_targets_unavailable: single-sample depth, normal, and subsurface targets required");
         }
 
-        const bool geometrySurfaceReady = m_GeometrySurfacePass && m_GeometrySurfacePass->IsInitialized();
-        const bool hasValidNormalTarget = m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && geometrySurfaceReady;
-        const bool useSurfaceNormalPrepass = !useDecals && useGTAO && hasValidNormalTarget;
-        const bool usePostOpaqueSurfaceNormal = (useSSR || usePlanarResolve || useSSS) && hasValidNormalTarget && (useDecals || !useGTAO);
-        bool useSurfaceNormal = useSurfaceNormalPrepass || usePostOpaqueSurfaceNormal;
+        vis.GeometrySurfaceReady = m_GeometrySurfacePass && m_GeometrySurfacePass->IsInitialized();
+        const bool hasValidNormalTarget = m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && vis.GeometrySurfaceReady;
+        vis.UseSurfaceNormalPrepass = !vis.UseDecals && lt.UseGTAO && hasValidNormalTarget;
+        vis.UsePostOpaqueSurfaceNormal = (lt.UseSSR || lt.UsePlanarResolve || lt.UseSSS) && hasValidNormalTarget && (vis.UseDecals || !lt.UseGTAO);
+        vis.UseSurfaceNormal = vis.UseSurfaceNormalPrepass || vis.UsePostOpaqueSurfaceNormal;
         m_DrawListBuilder->FilterCustomCapabilities(
             world, m_CustomProgramCache, *m_Device,
-            useSSR, usePlanarResolve, useSSS, useSurfaceNormal,
+            lt.UseSSR, lt.UsePlanarResolve, lt.UseSSS, vis.UseSurfaceNormal,
             hasValidNormalTarget, viewCtx, m_ActiveViewOverrides);
-        if (useSurfaceNormalPrepass) {
-            useSurfaceNormal = true;
+        if (vis.UseSurfaceNormalPrepass) {
+            vis.UseSurfaceNormal = true;
         }
-        const bool useReflectionMRTAtSetup = useSSR || usePlanarResolve;
-        const char* normalPassName = useSurfaceNormalPrepass ? "SurfaceNormalPrepass" : "SurfaceNormal";
+        lt.UseReflectionMRTAtSetup = lt.UseSSR || lt.UsePlanarResolve;
+        vis.NormalPassName = vis.UseSurfaceNormalPrepass ? "SurfaceNormalPrepass" : "SurfaceNormal";
 
-        bool useBloom = settings.EnableBloom && activeSampleCount == 1 &&
+        pp.UseBloom = settings.EnableBloom && base.SampleCount == 1 &&
             m_PostProcessPass && m_PostProcessPass->IsBloomReady() &&
-            (useTransientIntermediates ? viewTargets->GetDesc().EnableBloom
-                                       : (hasCommittedColor && m_OpaqueSceneColor->GetSRV()));
-        if (useBloom && !useTransientIntermediates) {
+            (base.UseTransientIntermediates ? viewTargets->GetDesc().EnableBloom
+                                            : (hasCommittedColor && m_OpaqueSceneColor->GetSRV()));
+        if (pp.UseBloom && !base.UseTransientIntermediates) {
             for (uint32_t level = 0; level < 6u; ++level) {
                 auto* bloom = viewTargets->GetBloom(level);
                 if (!bloom || !bloom->IsValid() || !bloom->GetSRV() || !bloom->GetUAV() || !bloom->GetRTV()) {
-                    useBloom = false;
+                    pp.UseBloom = false;
                     break;
                 }
             }
         }
-        const bool useAutoExposure = settings.EnableAutoExposure && activeSampleCount == 1 &&
+        pp.UseAutoExposure = settings.EnableAutoExposure && base.SampleCount == 1 &&
             m_PostProcessPass && m_PostProcessPass->IsAutoExposureReady() &&
-            (useToneMap ? (m_IntermediateHDRTarget && m_IntermediateHDRTarget->IsValid())
-                        : (useTransientIntermediates || hasCommittedColor)) &&
+            (base.UseToneMap ? (m_IntermediateHDRTarget && m_IntermediateHDRTarget->IsValid())
+                             : (base.UseTransientIntermediates || hasCommittedColor)) &&
             viewTargets->GetExposure() && viewTargets->GetExposure()->IsValid() &&
             viewTargets->GetExposure()->GetUAV() && viewTargets->GetExposure()->GetSRV();
         const ExposureHistoryFrame prevExposureHistory = viewCtx.GetExposureHistory();
-        const bool resetAutoExposure = useAutoExposure && (!prevExposureHistory.Valid || !prevExposureHistory.AutoExposureEnabled);
+        pp.ResetAutoExposure = pp.UseAutoExposure && (!prevExposureHistory.Valid || !prevExposureHistory.AutoExposureEnabled);
 
-        auto lightingFrame = m_LightingService.BuildFrame(world, settings);
-        const auto froxelMedia = settings.EnableVolumetricFog
-            ? FroxelFogContract::ResolveMediaState(world, settings, lightingFrame)
+        s.lightingFrame = m_LightingService.BuildFrame(world, settings);
+        s.froxelMedia = settings.EnableVolumetricFog
+            ? FroxelFogContract::ResolveMediaState(world, settings, s.lightingFrame)
             : FroxelFogContract::FroxelMediaState{};
-        auto* froxelScatteringTex = viewTargets ? viewTargets->GetFroxelScattering() : nullptr;
-        auto* froxelIntegratedTex = viewTargets ? viewTargets->GetFroxelIntegrated() : nullptr;
-        const bool froxelTargetsReady = froxelScatteringTex && froxelScatteringTex->IsValid() &&
-            froxelScatteringTex->GetUAV() != nullptr && froxelScatteringTex->GetSRV() != nullptr &&
-            froxelIntegratedTex && froxelIntegratedTex->IsValid() &&
-            froxelIntegratedTex->GetUAV() != nullptr && froxelIntegratedTex->GetSRV() != nullptr;
+        pp.FroxelScatteringTex = viewTargets ? viewTargets->GetFroxelScattering() : nullptr;
+        pp.FroxelIntegratedTex = viewTargets ? viewTargets->GetFroxelIntegrated() : nullptr;
+        const bool froxelTargetsReady = pp.FroxelScatteringTex && pp.FroxelScatteringTex->IsValid() &&
+            pp.FroxelScatteringTex->GetUAV() != nullptr && pp.FroxelScatteringTex->GetSRV() != nullptr &&
+            pp.FroxelIntegratedTex && pp.FroxelIntegratedTex->IsValid() &&
+            pp.FroxelIntegratedTex->GetUAV() != nullptr && pp.FroxelIntegratedTex->GetSRV() != nullptr;
         const bool fogPipelinesReady = m_FroxelFogPass && m_FroxelFogPass->IsInitialized() &&
             m_ForwardOpaquePass->GetLightBuffer().IsValid() && m_ForwardOpaquePass->GetLightBuffer().GetCBV() != nullptr;
-        const bool injectFogShadows = m_FroxelFogPass && m_FroxelFogPass->SupportsShadowInjection();
-        const bool useFog = settings.EnableVolumetricFog && froxelMedia.Valid && activeSampleCount == 1 &&
-            sceneDepthTexture && sceneDepthDSV &&
-            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+        pp.InjectFogShadows = m_FroxelFogPass && m_FroxelFogPass->SupportsShadowInjection();
+        pp.UseFog = settings.EnableVolumetricFog && s.froxelMedia.Valid && base.SampleCount == 1 &&
+            inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
+            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             froxelTargetsReady && fogPipelinesReady && m_FroxelFogPass->EnsureDescriptorSets();
 
-        RHITexture* history0 = viewTargets ? viewTargets->Get(RHIViewTarget::History0) : nullptr;
-        RHITexture* history1 = viewTargets ? viewTargets->Get(RHIViewTarget::History1) : nullptr;
-        RHITexture* historyDepth = viewTargets ? viewTargets->Get(RHIViewTarget::TAAHistoryDepth) : nullptr;
-        const bool useTAA = settings.EnableTAA && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
-            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+        pp.History0 = viewTargets ? viewTargets->Get(RHIViewTarget::History0) : nullptr;
+        pp.History1 = viewTargets ? viewTargets->Get(RHIViewTarget::History1) : nullptr;
+        pp.HistoryDepth = viewTargets ? viewTargets->Get(RHIViewTarget::TAAHistoryDepth) : nullptr;
+        pp.UseTAA = settings.EnableTAA && base.SampleCount == 1 && inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
+            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             m_PostProcessPass && m_PostProcessPass->IsTAAReady() &&
-            history0 && history0->IsValid() && history1 && history1->IsValid() &&
-            historyDepth && historyDepth->IsValid() && historyDepth->GetSRV();
+            pp.History0 && pp.History0->IsValid() && pp.History1 && pp.History1->IsValid() &&
+            pp.HistoryDepth && pp.HistoryDepth->IsValid() && pp.HistoryDepth->GetSRV();
 
-        const bool anyPostOpaqueDepthConsumer = useSSS || needHiZ || usePlanarResolve || useFog || copyRefraction || copyVFXDepth || useTAA;
-        const bool postOpaqueNeedsOwnDepth = anyPostOpaqueDepthConsumer && (!sceneDepthHasSRV || copyRefraction || copyVFXDepth);
-        const bool needsTransientOpaqueDepth = useTransientIntermediates && (useSurfaceNormalPrepass || (useDecals && useGTAO) || postOpaqueNeedsOwnDepth);
-        const uint32_t preTransparentSwaps = (useSSS ? 1u : 0u) + (useSSR ? 1u : 0u) + (useFog ? 1u : 0u);
-        const bool needsTransientOpaqueColor = useTransientIntermediates &&
-            (preTransparentSwaps > 0u || usePlanarResolve || copyRefraction || useBloom ||
-             (!useToneMap && (useAutoExposure || useTAA)));
-        const bool needsTransientFXAA = useTransientIntermediates && useFXAA;
+        const bool anyPostOpaqueDepthConsumer = lt.UseSSS || lt.NeedHiZ || lt.UsePlanarResolve ||
+            pp.UseFog || base.CopyRefraction || base.CopyVFXDepth || pp.UseTAA;
+        base.PostOpaqueNeedsOwnDepth = anyPostOpaqueDepthConsumer &&
+            (!base.SceneDepthHasSRV || base.CopyRefraction || base.CopyVFXDepth);
+        base.NeedsTransientOpaqueDepth = base.UseTransientIntermediates &&
+            (vis.UseSurfaceNormalPrepass || (vis.UseDecals && lt.UseGTAO) || base.PostOpaqueNeedsOwnDepth);
+        base.PreTransparentSwaps = (lt.UseSSS ? 1u : 0u) + (lt.UseSSR ? 1u : 0u) + (pp.UseFog ? 1u : 0u);
+        base.NeedsTransientOpaqueColor = base.UseTransientIntermediates &&
+            (base.PreTransparentSwaps > 0u || lt.UsePlanarResolve || base.CopyRefraction || pp.UseBloom ||
+             (!base.UseToneMap && (pp.UseAutoExposure || pp.UseTAA)));
+        base.NeedsTransientFXAA = base.UseTransientIntermediates && base.UseFXAA;
 
-        std::array<RHITexture*, 4> ssrColorTargets{};
-        std::array<RHITexture*, 6> bloomTargets{};
-        if (!useTransientIntermediates) {
-            if (!captureLinearHdr) m_SubsurfaceTempTarget = viewTargets->GetSubsurfaceTemp();
-            for (uint32_t level = 0; level < 4u; ++level) ssrColorTargets[level] = viewTargets->GetSSRColor(level);
-            for (uint32_t level = 0; level < 6u; ++level) bloomTargets[level] = viewTargets->GetBloom(level);
+        if (!base.UseTransientIntermediates) {
+            if (!base.CaptureLinearHdr) {
+                m_SubsurfaceTempTarget = viewTargets->GetSubsurfaceTemp();
+                lt.SubsurfaceTempTex = m_SubsurfaceTempTarget;
+            }
+            for (uint32_t level = 0; level < 4u; ++level) lt.SSRColorTargets[level] = viewTargets->GetSSRColor(level);
+            for (uint32_t level = 0; level < 6u; ++level) pp.BloomTargets[level] = viewTargets->GetBloom(level);
         }
 
-        const bool isSubCaptureView = captureActive || planarActive;
-        const uint64_t viewKey = (!captureLinearHdr && m_ActiveViewOverrides && m_ActiveViewOverrides->ViewInstanceKey != 0u)
+        base.IsSubCaptureView = base.CaptureActive || base.PlanarActive;
+        base.ViewKey = (!base.CaptureLinearHdr && m_ActiveViewOverrides && m_ActiveViewOverrides->ViewInstanceKey != 0u)
             ? ((static_cast<uint64_t>(view.Kind) << 56u) ^ m_ActiveViewOverrides->ViewInstanceKey)
             : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&viewCtx));
-        if (!isSubCaptureView) {
-            m_LastViewKey = viewKey;
+        if (!base.IsSubCaptureView) {
+            m_LastViewKey = base.ViewKey;
         }
-        const DecalViewHistoryKey decalViewKey{ viewKey, width, height };
-        const uint64_t curEpoch = m_Device->GetEpoch();
+        const DecalViewHistoryKey decalViewKey{ base.ViewKey, width, height };
         ViewDecalCorrespondenceHistory* decalHist = nullptr;
-        if (!isSubCaptureView) {
+        if (!base.IsSubCaptureView) {
             if (auto it = m_DecalViewHistories.find(decalViewKey); it != m_DecalViewHistories.end()) {
                 decalHist = &it->second;
                 const bool sizeOrEpochMismatch =
-                    decalHist->Width != width || decalHist->Height != height || decalHist->DeviceEpoch != curEpoch ||
+                    decalHist->Width != width || decalHist->Height != height || decalHist->DeviceEpoch != base.DeviceEpoch ||
                     !decalHist->Hashes[0].IsValid() || !decalHist->Hashes[1].IsValid();
                 const bool hardViewReset = view.CameraCut ||
                     Any(viewCtx.GetResetReasons() & (ViewResetReason::Initial | ViewResetReason::Resize |
@@ -478,18 +478,13 @@ namespace Kite {
                 }
             }
         }
-        const bool needDecalZeroClear = !isSubCaptureView && !useDecals && (decalHist != nullptr) && decalHist->PrevHadActiveDecals &&
-            (activeSampleCount == 1) && m_DecalBufferPass && m_DecalBufferPass->IsInitialized();
-        const bool decalHashActiveThisFrame = useDecals || needDecalZeroClear;
+        s.decalHist = decalHist;
+        vis.NeedDecalZeroClear = !base.IsSubCaptureView && !vis.UseDecals && (decalHist != nullptr) &&
+            decalHist->PrevHadActiveDecals && (base.SampleCount == 1) &&
+            m_DecalBufferPass && m_DecalBufferPass->IsInitialized();
+        vis.DecalHashActiveThisFrame = vis.UseDecals || vis.NeedDecalZeroClear;
 
-        RHITexture* stage1GeomNormalTex = nullptr;
-        RHITexture* stage1LayerMaskTex = nullptr;
-        RHITexture* decalDBufferBaseColorTex = nullptr;
-        RHITexture* decalDBufferNormalTex = nullptr;
-        RHITexture* decalDBufferRoughMetalTex = nullptr;
-        RHITexture* decalCorrespondenceTex = nullptr;
-        RHITexture* prevDecalCorrespondenceTex = nullptr;
-        if (decalHashActiveThisFrame) {
+        if (vis.DecalHashActiveThisFrame) {
             auto ensureHashTex = [&](RHITexture& tex, const char* name) -> bool {
                 tex.Shutdown();
                 auto desc = RHITextureDesc::StorageTexture2D(width, height, kDecalCorrespondenceHashFormat, name);
@@ -497,145 +492,57 @@ namespace Kite {
                              RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
                 return tex.Init(desc);
             };
-            if (isSubCaptureView) {
+            if (base.IsSubCaptureView) {
                 if (!m_SubCaptureDecalHash.IsValid() ||
                     m_SubCaptureDecalHash.GetWidth() != width ||
                     m_SubCaptureDecalHash.GetHeight() != height ||
-                    m_SubCaptureDecalHash.GetHandle().Epoch != curEpoch) {
+                    m_SubCaptureDecalHash.GetHandle().Epoch != base.DeviceEpoch) {
                     if (!ensureHashTex(m_SubCaptureDecalHash, "SubCaptureDecalCorrHash")) {
                         return false;
                     }
                 }
-                decalCorrespondenceTex = &m_SubCaptureDecalHash;
-                prevDecalCorrespondenceTex = nullptr;
+                vis.DecalCorrespondenceTex = &m_SubCaptureDecalHash;
+                vis.PrevDecalCorrespondenceTex = nullptr;
             } else {
                 if (!decalHist) {
                     decalHist = &m_DecalViewHistories[decalViewKey];
+                    s.decalHist = decalHist;
                 }
                 if (!decalHist->Hashes[0].IsValid() || !decalHist->Hashes[1].IsValid() ||
-                    decalHist->Width != width || decalHist->Height != height || decalHist->DeviceEpoch != curEpoch) {
+                    decalHist->Width != width || decalHist->Height != height || decalHist->DeviceEpoch != base.DeviceEpoch) {
                     if (!ensureHashTex(decalHist->Hashes[0], "ViewDecalCorrHash0") ||
                         !ensureHashTex(decalHist->Hashes[1], "ViewDecalCorrHash1")) {
                         return false;
                     }
                     decalHist->Width = width;
                     decalHist->Height = height;
-                    decalHist->DeviceEpoch = curEpoch;
+                    decalHist->DeviceEpoch = base.DeviceEpoch;
                     decalHist->CurrSlot = 0u;
                     decalHist->HasPrevValid = false;
                     decalHist->PrevHadActiveDecals = false;
                 }
                 const uint32_t currSlot = decalHist->CurrSlot & 1u;
                 const uint32_t prevSlot = currSlot ^ 1u;
-                decalCorrespondenceTex = &decalHist->Hashes[currSlot];
-                prevDecalCorrespondenceTex = decalHist->HasPrevValid ? &decalHist->Hashes[prevSlot] : nullptr;
+                vis.DecalCorrespondenceTex = &decalHist->Hashes[currSlot];
+                vis.PrevDecalCorrespondenceTex = decalHist->HasPrevValid ? &decalHist->Hashes[prevSlot] : nullptr;
             }
         }
-        const bool wantVisBufferGBuffer = earlyRoute.VisibilityBufferActive &&
+        vis.WantVisBufferGBuffer = s.earlyRoute.VisibilityBufferActive &&
             (settings.GeometryRouteMode == GeometryVisibilityMode::Auto ||
              settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
              settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader) &&
-            !captureActive && !planarActive && activeSampleCount == 1 &&
-            sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV &&
-            sceneDepthWrapper != nullptr && sceneDepthWrapper->IsValid() && sceneDepthWrapper->GetSRV() != nullptr &&
-            viewportPixelRect.IsFullTarget(width, height) &&
+            !base.CaptureActive && !base.PlanarActive && base.SampleCount == 1 &&
+            inputs.sceneDepthTexture != nullptr && inputs.sceneDepthDSV != nullptr && base.SceneDepthHasSRV &&
+            base.SceneDepthWrapper != nullptr && base.SceneDepthWrapper->IsValid() && base.SceneDepthWrapper->GetSRV() != nullptr &&
+            inputs.viewportPixelRect.IsFullTarget(width, height) &&
             m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsValid() &&
             m_GeometryArena && m_GeometryArena->IsValid();
-        std::array<RHITexture*, 4> visGBufferTex{};
-        const bool wantVisBufferSW = wantVisBufferGBuffer &&
+        vis.WantVisBufferSW = vis.WantVisBufferGBuffer &&
             m_VisibilityBufferScenePass->IsSWRasterAvailable() &&
             settings.NaniteSWThresholdPx > 0.0f;
-        const bool swUsesBufferFallback = wantVisBufferSW &&
+        vis.SWUsesBufferFallback = vis.WantVisBufferSW &&
             (m_VisibilityBufferScenePass->UsesSWBufferFallback() ||
              (settings.ForceNaniteSWBufferFallback && m_VisibilityBufferScenePass->SupportsSWBufferFallback()));
-        RHITexture* visBuffer64ImageTex = nullptr;
-        RHIBuffer* visBuffer64Buf = nullptr;
-
-
-        s.preserveColor = preserveColor;
-        s.preserveDepth = preserveDepth;
-        s.clearDepthSubRect = clearDepthSubRect;
-        s.sceneColor = sceneColor;
-        s.sceneDepth = sceneDepth;
-        s.output = output;
-        s.captureActive = captureActive;
-        s.planarActive = planarActive;
-        s.reverseWinding = reverseWinding;
-        s.captureLinearHdr = captureLinearHdr;
-        s.allowCaptureTransparent = allowCaptureTransparent;
-        s.allowCaptureParticlesAndOverlays = allowCaptureParticlesAndOverlays;
-        s.captureOriented = captureOriented;
-        s.captureCubemap = captureCubemap;
-        s.sceneNormal = sceneNormal;
-        s.hdr = hdr;
-        s.useTransientIntermediates = useTransientIntermediates;
-        s.sceneDepthWrapper = sceneDepthWrapper;
-        s.sceneDepthHasSRV = sceneDepthHasSRV;
-        s.copyRefraction = copyRefraction;
-        s.copyVFXDepth = copyVFXDepth;
-        s.activeDecalIndices = std::move(activeDecalIndices);
-        s.decalTelemetry = decalTelemetry;
-        s.explicitVisRequested = explicitVisRequested;
-        s.earlyHasNaniteDeformOptIn = earlyHasNaniteDeformOptIn;
-        s.activeBindlessTier = activeBindlessTier;
-        s.backendPolicy = std::move(backendPolicy);
-        s.hasIsolatedVSMState = hasIsolatedVSMState;
-        s.earlyRoute = std::move(earlyRoute);
-        s.useDecals = useDecals;
-        s.useGTAO = useGTAO;
-        s.hiZLevelCount = hiZLevelCount;
-        s.useSSR = useSSR;
-        s.useHiZVisual = useHiZVisual;
-        s.needHiZ = needHiZ;
-        s.visLevel = visLevel;
-        s.planarColorTex = planarColorTex;
-        s.usePlanarResolve = usePlanarResolve;
-        s.useSSS = useSSS;
-        s.geometrySurfaceReady = geometrySurfaceReady;
-        s.useSurfaceNormalPrepass = useSurfaceNormalPrepass;
-        s.usePostOpaqueSurfaceNormal = usePostOpaqueSurfaceNormal;
-        s.useSurfaceNormal = useSurfaceNormal;
-        s.useReflectionMRTAtSetup = useReflectionMRTAtSetup;
-        s.normalPassName = normalPassName;
-        s.useBloom = useBloom;
-        s.useAutoExposure = useAutoExposure;
-        s.resetAutoExposure = resetAutoExposure;
-        s.lightingFrame = std::move(lightingFrame);
-        s.froxelMedia = std::move(froxelMedia);
-        s.froxelScatteringTex = froxelScatteringTex;
-        s.froxelIntegratedTex = froxelIntegratedTex;
-        s.injectFogShadows = injectFogShadows;
-        s.useFog = useFog;
-        s.history0 = history0;
-        s.history1 = history1;
-        s.historyDepth = historyDepth;
-        s.useTAA = useTAA;
-        s.postOpaqueNeedsOwnDepth = postOpaqueNeedsOwnDepth;
-        s.preTransparentSwaps = preTransparentSwaps;
-        s.needsTransientOpaqueDepth = needsTransientOpaqueDepth;
-        s.needsTransientOpaqueColor = needsTransientOpaqueColor;
-        s.needsTransientFXAA = needsTransientFXAA;
-        s.ssrColorTargets = std::move(ssrColorTargets);
-        s.bloomTargets = std::move(bloomTargets);
-        s.isSubCaptureView = isSubCaptureView;
-        s.viewKey = viewKey;
-        s.curEpoch = curEpoch;
-        s.decalHist = decalHist;
-        s.needDecalZeroClear = needDecalZeroClear;
-        s.decalHashActiveThisFrame = decalHashActiveThisFrame;
-        s.stage1GeomNormalTex = stage1GeomNormalTex;
-        s.stage1LayerMaskTex = stage1LayerMaskTex;
-        s.decalDBufferBaseColorTex = decalDBufferBaseColorTex;
-        s.decalDBufferNormalTex = decalDBufferNormalTex;
-        s.decalDBufferRoughMetalTex = decalDBufferRoughMetalTex;
-        s.decalCorrespondenceTex = decalCorrespondenceTex;
-        s.prevDecalCorrespondenceTex = prevDecalCorrespondenceTex;
-        s.wantVisBufferGBuffer = wantVisBufferGBuffer;
-        s.wantVisBufferSW = wantVisBufferSW;
-        s.swUsesBufferFallback = swUsesBufferFallback;
-        s.visGBufferTex = std::move(visGBufferTex);
-        s.visBuffer64ImageTex = visBuffer64ImageTex;
-        s.visBuffer64Buf = visBuffer64Buf;
         return true;
     }
 
