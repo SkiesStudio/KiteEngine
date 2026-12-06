@@ -214,6 +214,7 @@ void MSMain(
         float4 w0 = asfloat(g_GeometryArena.Load4(posByte + 0u));
         float4 w1 = asfloat(g_GeometryArena.Load4(posByte + 16u));
         float2 texCoord = asfloat(g_GeometryArena.Load2(posByte + 40u));
+        float4 vertColor = asfloat(g_GeometryArena.Load4(posByte + 48u));
 
         float3 localPos = w0.xyz;
         float3 localNormal = float3(w0.w, w1.x, w1.y);
@@ -228,11 +229,22 @@ void MSMain(
         float nLenSq = dot(nrmWS, nrmWS);
         nrmWS = (nLenSq > 1e-12) ? (nrmWS * rsqrt(nLenSq)) : float3(0.0, 1.0, 0.0);
 
+        uint h = inst.IdentityAndGeneration.x * 0x9E3779B1u ^ inst.IdentityAndGeneration.y * 0x85EBCA77u + 0xC2B2AE3Du;
+        h ^= h >> 16u;
+        h *= 0x7FEB352Du;
+        h ^= h >> 15u;
+
         KiteWPOInput wpoIn;
         wpoIn.LocalPos = localPos;
         wpoIn.WorldPos = worldPos.xyz;
         wpoIn.WorldNormal = nrmWS;
         wpoIn.TexCoord = texCoord;
+        wpoIn.VertexColor = vertColor;
+        wpoIn.UV1 = texCoord;
+        wpoIn.ObjectPos = inst.WorldCol3.xyz;
+        wpoIn.ObjectBounds = float4((inst.LocalBoundsMaxAndPad.xyz - inst.LocalBoundsMinAndScale.xyz) * 0.5, max(inst.WorldBoundsSphere.w, 0.001));
+        wpoIn.InstanceRandom = float(h & 0x00FFFFFFu) / 16777216.0;
+        wpoIn.CameraPos = u_CameraPos.xyz;
         worldPos.xyz += KiteEvaluateWPO(wpoIn, u_TimeParams.x, mat.TextureIndices1AndMeta.x);
         gs_ClipPos[gtid] = mul(u_ViewProjection, worldPos);
     }

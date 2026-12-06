@@ -73,6 +73,7 @@ struct Stage1WPOVertex {
     float3 Position;
     float3 Normal;
     float2 TexCoord;
+    float4 Color;
 };
 
 Stage1WPOVertex LoadStage1WPOArenaVertex(int vertexIndex) {
@@ -80,10 +81,12 @@ Stage1WPOVertex LoadStage1WPOArenaVertex(int vertexIndex) {
     float4 w0 = asfloat(g_GeometryArena.Load4(byteAddr + 0u));
     float4 w1 = asfloat(g_GeometryArena.Load4(byteAddr + 16u));
     float4 w2 = asfloat(g_GeometryArena.Load4(byteAddr + 32u));
+    float4 w3 = asfloat(g_GeometryArena.Load4(byteAddr + 48u));
     Stage1WPOVertex v;
     v.Position = w0.xyz;
     v.Normal   = float3(w0.w, w1.x, w1.y);
     v.TexCoord = w2.zw;
+    v.Color    = w3;
     return v;
 }
 
@@ -177,9 +180,9 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             KiteDecodedClusterVertex qv0 = KiteDecodeQuantizedClusterVertex(g_GeometryArena, rec.BaseIndex, qCluster, lIdx.x);
             KiteDecodedClusterVertex qv1 = KiteDecodeQuantizedClusterVertex(g_GeometryArena, rec.BaseIndex, qCluster, lIdx.y);
             KiteDecodedClusterVertex qv2 = KiteDecodeQuantizedClusterVertex(g_GeometryArena, rec.BaseIndex, qCluster, lIdx.z);
-            v0.Position = qv0.Position; v0.Normal = qv0.Normal; v0.TexCoord = qv0.UV0;
-            v1.Position = qv1.Position; v1.Normal = qv1.Normal; v1.TexCoord = qv1.UV0;
-            v2.Position = qv2.Position; v2.Normal = qv2.Normal; v2.TexCoord = qv2.UV0;
+            v0.Position = qv0.Position; v0.Normal = qv0.Normal; v0.TexCoord = qv0.UV0; v0.Color = float4(1.0, 1.0, 1.0, 1.0);
+            v1.Position = qv1.Position; v1.Normal = qv1.Normal; v1.TexCoord = qv1.UV0; v1.Color = float4(1.0, 1.0, 1.0, 1.0);
+            v2.Position = qv2.Position; v2.Normal = qv2.Normal; v2.TexCoord = qv2.UV0; v2.Color = float4(1.0, 1.0, 1.0, 1.0);
         } else {
             v0 = LoadStage1WPOArenaVertex(rec.BaseVertex);
             v1 = v0;
@@ -197,23 +200,48 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     float4 wPos1 = KiteInstanceTransformPoint(inst, v1.Position);
     float4 wPos2 = KiteInstanceTransformPoint(inst, v2.Position);
 
+    uint randH = inst.IdentityAndGeneration.x * 0x9E3779B1u ^ inst.IdentityAndGeneration.y * 0x85EBCA77u + 0xC2B2AE3Du;
+    randH ^= randH >> 16u;
+    randH *= 0x7FEB352Du;
+    randH ^= randH >> 15u;
+    float instRand = float(randH & 0x00FFFFFFu) / 16777216.0;
+    float4 instBounds = float4((inst.LocalBoundsMaxAndPad.xyz - inst.LocalBoundsMinAndScale.xyz) * 0.5, max(inst.WorldBoundsSphere.w, 0.001));
+
     KiteWPOInput wpoIn0;
     wpoIn0.LocalPos = v0.Position;
     wpoIn0.WorldPos = wPos0.xyz;
     wpoIn0.WorldNormal = Stage1WPOTransformNormal(inst, v0.Normal);
     wpoIn0.TexCoord = v0.TexCoord;
+    wpoIn0.VertexColor = v0.Color;
+    wpoIn0.UV1 = v0.TexCoord;
+    wpoIn0.ObjectPos = inst.WorldCol3.xyz;
+    wpoIn0.ObjectBounds = instBounds;
+    wpoIn0.InstanceRandom = instRand;
+    wpoIn0.CameraPos = float3(0.0, 0.0, 0.0);
 
     KiteWPOInput wpoIn1;
     wpoIn1.LocalPos = v1.Position;
     wpoIn1.WorldPos = wPos1.xyz;
     wpoIn1.WorldNormal = Stage1WPOTransformNormal(inst, v1.Normal);
     wpoIn1.TexCoord = v1.TexCoord;
+    wpoIn1.VertexColor = v1.Color;
+    wpoIn1.UV1 = v1.TexCoord;
+    wpoIn1.ObjectPos = inst.WorldCol3.xyz;
+    wpoIn1.ObjectBounds = instBounds;
+    wpoIn1.InstanceRandom = instRand;
+    wpoIn1.CameraPos = float3(0.0, 0.0, 0.0);
 
     KiteWPOInput wpoIn2;
     wpoIn2.LocalPos = v2.Position;
     wpoIn2.WorldPos = wPos2.xyz;
     wpoIn2.WorldNormal = Stage1WPOTransformNormal(inst, v2.Normal);
     wpoIn2.TexCoord = v2.TexCoord;
+    wpoIn2.VertexColor = v2.Color;
+    wpoIn2.UV1 = v2.TexCoord;
+    wpoIn2.ObjectPos = inst.WorldCol3.xyz;
+    wpoIn2.ObjectBounds = instBounds;
+    wpoIn2.InstanceRandom = instRand;
+    wpoIn2.CameraPos = float3(0.0, 0.0, 0.0);
 
     wPos0.xyz += KiteEvaluateWPO(wpoIn0, u_TimeParams.x, mat.TextureIndices1AndMeta.x);
     wPos1.xyz += KiteEvaluateWPO(wpoIn1, u_TimeParams.x, mat.TextureIndices1AndMeta.x);

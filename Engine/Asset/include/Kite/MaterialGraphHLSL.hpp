@@ -43,6 +43,7 @@ namespace Kite {
         std::string Fallback = "Error";
         bool IsTextureArray = false;
         std::string SlotName;
+        std::string ParameterName;
     };
 
     struct MaterialHLSLSource {
@@ -64,6 +65,7 @@ namespace Kite {
         bool UsesBindlessCompute = false;
         bool UsesDualCoatAndSheen = false;
         bool UsesWPO = false;
+        bool UsesSceneDepth = false;
         std::vector<MaterialHLSLParamField> ComputeParamLayout;
         uint32_t ComputeParamPayloadBytes = 64u;
         uint64_t ComputeLayoutHash = 0ull;
@@ -115,6 +117,7 @@ namespace Kite {
         std::optional<std::string> FallbackProperty;
         bool UsesTexture2DArray = false;
         std::vector<MaterialHLSLTextureSlotSpec> TextureSlots;
+        std::optional<std::string> ParameterNameProperty;
     };
 
     // Trusted compiler extensions. Emit callbacks run synchronously; their owning

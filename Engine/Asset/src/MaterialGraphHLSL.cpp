@@ -42,6 +42,131 @@ namespace {
                type == "SoftParticleFade" || type == "CameraDistanceFade";
     }
 
+    bool IsPixelOnlyGraphNode(std::string_view type) {
+        return type == "ScreenPosition" || type == "SceneDepth" || type == "PixelDepth" ||
+               type == "IsFrontFace" || type == "DitherTemporalAA" || type == "ParallaxOcclusionMapping";
+    }
+
+    std::string BuildDitherHelperHLSL() {
+        return
+            "#ifndef KITE_M36_DITHER_HELPER\n"
+            "#define KITE_M36_DITHER_HELPER 1\n"
+            "float KiteEvaluateDitherTemporalAA(float alpha, float offset, float2 pixelPos, float timeSec) {\n"
+            "    float phase = frac(timeSec * 23.13) * 0.61803398875;\n"
+            "    float ign = frac(52.9829189 * frac(dot(pixelPos + phase * 17.0, float2(0.06711056, 0.00583715))));\n"
+            "    float threshold = frac(ign + offset);\n"
+            "    return alpha - threshold;\n"
+            "}\n"
+            "#endif\n";
+    }
+
+    std::string BuildNoiseHelpersHLSL() {
+        return
+            "#ifndef KITE_M36_NOISE_HELPERS\n"
+            "#define KITE_M36_NOISE_HELPERS 1\n"
+            "float2 KiteHash22(float2 p) {\n"
+            "    float3 p3 = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));\n"
+            "    p3 += dot(p3, p3.yzx + 33.33);\n"
+            "    return frac((p3.xx + p3.yz) * p3.zy);\n"
+            "}\n"
+            "float3 KiteHash33(float3 p3) {\n"
+            "    p3 = frac(p3 * float3(0.1031, 0.1030, 0.0973));\n"
+            "    p3 += dot(p3, p3.yxz + 33.33);\n"
+            "    return frac((p3.xxy + p3.yxx) * p3.zyx);\n"
+            "}\n"
+            "float KiteSimplexNoise2D(float2 v) {\n"
+            "    const float K1 = 0.366025404; // (sqrt(3)-1)/2\n"
+            "    const float K2 = 0.211324865; // (3-sqrt(3))/6\n"
+            "    float2 i = floor(v + (v.x + v.y) * K1);\n"
+            "    float2 a = v - i + (i.x + i.y) * K2;\n"
+            "    float m = step(a.y, a.x);\n"
+            "    float2 o = float2(m, 1.0 - m);\n"
+            "    float2 b = a - o + K2;\n"
+            "    float2 c = a - 1.0 + 2.0 * K2;\n"
+            "    float3 h = max(0.5 - float3(dot(a, a), dot(b, b), dot(c, c)), 0.0);\n"
+            "    float2 g0 = KiteHash22(i) * 2.0 - 1.0;\n"
+            "    float2 g1 = KiteHash22(i + o) * 2.0 - 1.0;\n"
+            "    float2 g2 = KiteHash22(i + 1.0) * 2.0 - 1.0;\n"
+            "    float3 n = h * h * h * h * float3(dot(a, g0), dot(b, g1), dot(c, g2));\n"
+            "    return saturate(0.5 + 35.0 * dot(n, float3(1.0, 1.0, 1.0)));\n"
+            "}\n"
+            "float KiteSimplexNoise3D(float3 p) {\n"
+            "    float3 i = floor(p + dot(p, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)));\n"
+            "    float3 x0 = p - i + dot(i, float3(1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0));\n"
+            "    float3 g = step(x0.yzx, x0.xyz);\n"
+            "    float3 l = 1.0 - g;\n"
+            "    float3 i1 = min(g.xyz, l.zxy);\n"
+            "    float3 i2 = max(g.xyz, l.zxy);\n"
+            "    float3 x1 = x0 - i1 + 1.0 / 6.0;\n"
+            "    float3 x2 = x0 - i2 + 1.0 / 3.0;\n"
+            "    float3 x3 = x0 - 0.5;\n"
+            "    float4 m = max(0.6 - float4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);\n"
+            "    m = m * m;\n"
+            "    float4 m4 = m * m;\n"
+            "    float3 grad0 = KiteHash33(i) * 2.0 - 1.0;\n"
+            "    float3 grad1 = KiteHash33(i + i1) * 2.0 - 1.0;\n"
+            "    float3 grad2 = KiteHash33(i + i2) * 2.0 - 1.0;\n"
+            "    float3 grad3 = KiteHash33(i + 1.0) * 2.0 - 1.0;\n"
+            "    float4 proj = float4(dot(x0, grad0), dot(x1, grad1), dot(x2, grad2), dot(x3, grad3));\n"
+            "    return saturate(0.5 + 21.0 * dot(m4, proj));\n"
+            "}\n"
+            "float2 KiteVoronoi2D(float2 x, float jitter) {\n"
+            "    float2 n = floor(x);\n"
+            "    float2 f = frac(x);\n"
+            "    float minD = 8.0;\n"
+            "    float cellId = 0.0;\n"
+            "    for (int j = -1; j <= 1; ++j) {\n"
+            "        for (int i = -1; i <= 1; ++i) {\n"
+            "            float2 g = float2(float(i), float(j));\n"
+            "            float2 o = KiteHash22(n + g);\n"
+            "            float2 r = g + (0.5 + (o - 0.5) * jitter) - f;\n"
+            "            float d = dot(r, r);\n"
+            "            if (d < minD) { minD = d; cellId = o.x; }\n"
+            "        }\n"
+            "    }\n"
+            "    return float2(sqrt(minD), cellId);\n"
+            "}\n"
+            "float2 KiteVoronoi3D(float3 x, float jitter) {\n"
+            "    float3 n = floor(x);\n"
+            "    float3 f = frac(x);\n"
+            "    float minD = 8.0;\n"
+            "    float cellId = 0.0;\n"
+            "    for (int k = -1; k <= 1; ++k) {\n"
+            "        for (int j = -1; j <= 1; ++j) {\n"
+            "            for (int i = -1; i <= 1; ++i) {\n"
+            "                float3 g = float3(float(i), float(j), float(k));\n"
+            "                float3 o = KiteHash33(n + g);\n"
+            "                float3 r = g + (0.5 + (o - 0.5) * jitter) - f;\n"
+            "                float d = dot(r, r);\n"
+            "                if (d < minD) { minD = d; cellId = o.x; }\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "    return float2(sqrt(minD), cellId);\n"
+            "}\n"
+            "float KiteFBM2D(float2 p, float lacunarity, float gain, uint octaves) {\n"
+            "    float sum = 0.0; float amp = 0.5; float norm = 0.0;\n"
+            "    for (uint i = 0u; i < octaves; ++i) {\n"
+            "        sum += amp * KiteSimplexNoise2D(p);\n"
+            "        norm += amp;\n"
+            "        p *= max(lacunarity, 1.0);\n"
+            "        amp *= clamp(gain, 0.0, 1.0);\n"
+            "    }\n"
+            "    return sum / max(norm, 1e-5);\n"
+            "}\n"
+            "float KiteFBM3D(float3 p, float lacunarity, float gain, uint octaves) {\n"
+            "    float sum = 0.0; float amp = 0.5; float norm = 0.0;\n"
+            "    for (uint i = 0u; i < octaves; ++i) {\n"
+            "        sum += amp * KiteSimplexNoise3D(p);\n"
+            "        norm += amp;\n"
+            "        p *= max(lacunarity, 1.0);\n"
+            "        amp *= clamp(gain, 0.0, 1.0);\n"
+            "    }\n"
+            "    return sum / max(norm, 1e-5);\n"
+            "}\n"
+            "#endif\n";
+    }
+
     bool CollectWPONodeIds(const MaterialGraphIR& ir, std::unordered_set<uint64_t>& outNodeIds, MaterialGraphDiagnostic* outError = nullptr) {
         outNodeIds.clear();
         std::unordered_map<uint64_t, const MaterialIRNode*> nodeMap;
@@ -85,14 +210,26 @@ namespace {
         }
         for (const auto& n : ir.Nodes) {
             if (!outNodeIds.contains(n.ID)) continue;
-            if (n.Type == "SampleTexture2D") {
+            if (n.Type == "SampleTexture2D" || n.Type == "TextureParameter2D" || n.Type == "TriplanarSample") {
                 if (outError) {
                     *outError = {"MG_WPO_IMPLICIT_SAMPLE",
-                        "WorldPositionOffset cannot use implicit-derivative SampleTexture2D; use SampleTexture2DLOD (SampleLevel(..., 0)) instead",
+                        "WorldPositionOffset cannot use implicit-derivative texture node '" + n.Type + "'; use SampleTexture2DLOD instead",
                         {}, n.ID, "WorldPositionOffset", "Validation"};
                 } else {
                     Fail("MG_WPO_IMPLICIT_SAMPLE",
-                        "WorldPositionOffset cannot use implicit-derivative SampleTexture2D; use SampleTexture2DLOD (SampleLevel(..., 0)) instead",
+                        "WorldPositionOffset cannot use implicit-derivative texture node '" + n.Type + "'; use SampleTexture2DLOD instead",
+                        n.ID, "WorldPositionOffset");
+                }
+                return false;
+            }
+            if (IsPixelOnlyGraphNode(n.Type)) {
+                if (outError) {
+                    *outError = {"MG_WPO_PIXEL_ONLY_NODE",
+                        "Pixel-stage node '" + n.Type + "' cannot drive WorldPositionOffset (vertex stage)",
+                        {}, n.ID, "WorldPositionOffset", "Validation"};
+                } else {
+                    Fail("MG_WPO_PIXEL_ONLY_NODE",
+                        "Pixel-stage node '" + n.Type + "' cannot drive WorldPositionOffset (vertex stage)",
                         n.ID, "WorldPositionOffset");
                 }
                 return false;
@@ -251,12 +388,33 @@ namespace {
             }
         }
         bool hasAnyTextureNode = false;
+        bool usesNoiseHelpers = false;
+        bool usesDitherHelper = false;
+        bool usesSceneDepth = false;
         for (const auto& node : ir.Nodes) {
             const auto* l = lowerings.Find(node.Type);
             if (l && (l->TexturePathProperty || !l->TextureSlots.empty())) {
                 hasAnyTextureNode = true;
-                break;
             }
+            if (node.Type == "SimplexNoise" || node.Type == "VoronoiNoise" || node.Type == "FBM") {
+                usesNoiseHelpers = true;
+            }
+            if (node.Type == "DitherTemporalAA") {
+                usesDitherHelper = true;
+            }
+            if (node.Type == "SceneDepth") {
+                usesSceneDepth = true;
+            }
+        }
+        source.UsesSceneDepth = usesSceneDepth;
+        if (usesSceneDepth) {
+            declarations << "#ifndef KITE_GRAPH_USES_SCENE_DEPTH\n#define KITE_GRAPH_USES_SCENE_DEPTH 1\n#endif\n";
+        }
+        if (usesNoiseHelpers) {
+            declarations << BuildNoiseHelpersHLSL();
+        }
+        if (usesDitherHelper) {
+            declarations << BuildDitherHelperHLSL();
         }
         if (emitBindlessCompute) {
             declarations << "#ifndef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9\n#define KITE_MATERIAL_GRAPH_BINDLESS_SPACE9 1\n#endif\n";
@@ -356,10 +514,14 @@ namespace {
             }
             if (lowering->TexturePathProperty) {
                 const auto binding = static_cast<uint32_t>(source.Textures.size());
+                std::string paramName;
+                if (lowering->ParameterNameProperty) {
+                    paramName = StringProperty(node, *lowering->ParameterNameProperty);
+                }
                 texture = MaterialHLSLTexture{node.ID, StringProperty(node, *lowering->TexturePathProperty),
                     StringProperty(node, lowering->ColorSpaceProperty), StringProperty(node, lowering->SamplerProperty),
                     "mg_t" + std::to_string(binding), "mg_s" + std::to_string(binding), binding, "Error",
-                    lowering->UsesTexture2DArray, {}};
+                    lowering->UsesTexture2DArray, {}, std::move(paramName)};
                 if ((!texture->IsTextureArray || !texture->Path.empty()) && !MaterialGraphInternal::CanonicalAssetPath(texture->Path)) Fail("MG_HLSL_RESOURCE", "Texture lowering requires a canonical root-relative path", node.ID, *lowering->TexturePathProperty);
                 if (texture->Sampler != "LinearRepeat" && texture->Sampler != "LinearClamp" && texture->Sampler != "PointRepeat" && texture->Sampler != "PointClamp")
                     Fail("MG_HLSL_SAMPLER", "Unsupported texture sampler", node.ID, lowering->SamplerProperty);
@@ -413,8 +575,30 @@ namespace {
                 function << "    " << TypeName(type) << ' ' << symbol << " = " << expression->second << ";\n";
                 outputs.emplace(std::pair{node.ID, name}, symbol);
                 if (emitBindlessCompute && type == MaterialValueType::Float2) {
-                    if (node.Type == "InputUV" && name == "uv") {
+                    if ((node.Type == "InputUV" || node.Type == "UV1") && name == "uv") {
                         outputUVGrads.emplace(std::pair{node.ID, name}, std::pair<std::string, std::string>{"graphUVdx", "graphUVdy"});
+                    } else if (node.Type == "Panner" && name == "uv") {
+                        auto uvGradIt = inputUVGrads.find("uv");
+                        if (uvGradIt != inputUVGrads.end()) {
+                            outputUVGrads.emplace(std::pair{node.ID, name}, uvGradIt->second);
+                        }
+                    } else if (node.Type == "RotateUV" && name == "uv") {
+                        auto uvGradIt = inputUVGrads.find("uv");
+                        if (uvGradIt != inputUVGrads.end()) {
+                            const std::string sSym = nodeTemp + "_gs";
+                            const std::string cSym = nodeTemp + "_gc";
+                            const std::string dxSym = nodeTemp + "_dx";
+                            const std::string dySym = nodeTemp + "_dy";
+                            function << "    float " << sSym << ", " << cSym << ";\n";
+                            function << "    sincos(" << inputs.at("angle") << ", " << sSym << ", " << cSym << ");\n";
+                            function << "    float2 " << dxSym << " = float2((" << uvGradIt->second.first << ").x * " << cSym
+                                     << " - (" << uvGradIt->second.first << ").y * " << sSym << ", (" << uvGradIt->second.first << ").x * " << sSym
+                                     << " + (" << uvGradIt->second.first << ").y * " << cSym << ");\n";
+                            function << "    float2 " << dySym << " = float2((" << uvGradIt->second.second << ").x * " << cSym
+                                     << " - (" << uvGradIt->second.second << ").y * " << sSym << ", (" << uvGradIt->second.second << ").x * " << sSym
+                                     << " + (" << uvGradIt->second.second << ").y * " << cSym << ");\n";
+                            outputUVGrads.emplace(std::pair{node.ID, name}, std::pair<std::string, std::string>{dxSym, dySym});
+                        }
                     } else if (node.Type == "TilingAndOffset" && name == "uv") {
                         auto uvGradIt = inputUVGrads.find("uv");
                         if (uvGradIt != inputUVGrads.end()) {
@@ -450,6 +634,33 @@ namespace {
                             function << "    float2 " << dxSym << " = (" << g.first << ") * (" << s << ");\n";
                             function << "    float2 " << dySym << " = (" << g.second << ") * (" << s << ");\n";
                             outputUVGrads.emplace(std::pair{node.ID, name}, std::pair<std::string, std::string>{dxSym, dySym});
+                        }
+                    } else if (node.Type == "StaticSwitch" && name == "result") {
+                        bool takeTrue = false;
+                        for (const auto& [pn, pv] : node.Properties) {
+                            if (pn == "defaultValue") takeTrue = std::get<bool>(pv);
+                        }
+                        if (auto gIt = inputUVGrads.find(takeTrue ? "true" : "false"); gIt != inputUVGrads.end()) {
+                            outputUVGrads.emplace(std::pair{node.ID, name}, gIt->second);
+                        }
+                    } else if (node.Type == "Branch" && name == "result") {
+                        auto gT = inputUVGrads.find("true");
+                        auto gF = inputUVGrads.find("false");
+                        if (gT != inputUVGrads.end() || gF != inputUVGrads.end()) {
+                            const std::string tx = (gT != inputUVGrads.end()) ? gT->second.first : "float2(0.0, 0.0)";
+                            const std::string ty = (gT != inputUVGrads.end()) ? gT->second.second : "float2(0.0, 0.0)";
+                            const std::string fx = (gF != inputUVGrads.end()) ? gF->second.first : "float2(0.0, 0.0)";
+                            const std::string fy = (gF != inputUVGrads.end()) ? gF->second.second : "float2(0.0, 0.0)";
+                            const std::string dxSym = nodeTemp + "_dx";
+                            const std::string dySym = nodeTemp + "_dy";
+                            function << "    float2 " << dxSym << " = ((" << inputs.at("condition") << ") > 0.5 ? (" << tx << ") : (" << fx << "));\n";
+                            function << "    float2 " << dySym << " = ((" << inputs.at("condition") << ") > 0.5 ? (" << ty << ") : (" << fy << "));\n";
+                            outputUVGrads.emplace(std::pair{node.ID, name}, std::pair<std::string, std::string>{dxSym, dySym});
+                        }
+                    } else if (node.Type == "Swizzle" && name == "out") {
+                        auto gIt = inputUVGrads.find("in");
+                        if (gIt != inputUVGrads.end()) {
+                            outputUVGrads.emplace(std::pair{node.ID, name}, gIt->second);
                         }
                     }
                 }
@@ -576,6 +787,12 @@ namespace {
                   << "    float3 WorldPos;\n"
                   << "    float3 WorldNormal;\n"
                   << "    float2 TexCoord;\n"
+                  << "    float4 VertexColor;\n"
+                  << "    float2 UV1;\n"
+                  << "    float3 ObjectPos;\n"
+                  << "    float4 ObjectBounds;\n"
+                  << "    float  InstanceRandom;\n"
+                  << "    float3 CameraPos;\n"
                   << "};\n#endif\n";
         if (usesWPO) {
             wpoStream << "#ifndef KITE_MATERIAL_GRAPH_HAS_WPO\n#define KITE_MATERIAL_GRAPH_HAS_WPO 1\n#endif\n";
@@ -608,9 +825,17 @@ namespace {
                 wpoStream << computeParamLoads.str();
             }
             wpoStream << "    float2 graphUV = wpoIn.TexCoord;\n"
-                      << "    float g_KiteGraphTime = time;\n"
+                      << "    float  g_KiteGraphTime = time;\n"
                       << "    float3 g_KiteGraphWorldPos = wpoIn.WorldPos;\n"
-                      << "    float3 g_KiteGraphWorldNormal = wpoIn.WorldNormal;\n";
+                      << "    float3 g_KiteGraphWorldNormal = wpoIn.WorldNormal;\n"
+                      << "    float4 g_KiteGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);\n"
+                      << "    float3 g_KiteGraphViewDir = normalize(wpoIn.CameraPos - wpoIn.WorldPos + float3(0.0, 0.0, 1e-5));\n"
+                      << "    float4 g_KiteGraphVertexColor = wpoIn.VertexColor;\n"
+                      << "    float2 g_KiteGraphUV1 = wpoIn.UV1;\n"
+                      << "    float3 g_KiteGraphCameraPos = wpoIn.CameraPos;\n"
+                      << "    float3 g_KiteGraphObjectPos = wpoIn.ObjectPos;\n"
+                      << "    float4 g_KiteGraphObjectBounds = wpoIn.ObjectBounds;\n"
+                      << "    float  g_KiteGraphInstanceRandom = wpoIn.InstanceRandom;\n";
 
             std::map<std::pair<uint64_t, std::string>, std::string> wpoOutputs;
             for (const auto& node : ir.Nodes) {

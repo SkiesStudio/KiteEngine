@@ -80,7 +80,15 @@ struct VSOutput {
     nointerpolation uint DrawRecordIndex : TEXCOORD0;
 };
 
-VSOutput BuildVisWPOOutput(float3 localPos, float3 localNormal, float2 texCoord, uint drawRecordIndex) {
+float KiteHashInstanceRandomWPO(uint2 identityXY) {
+    uint h = identityXY.x * 0x9E3779B1u ^ identityXY.y * 0x85EBCA77u + 0xC2B2AE3Du;
+    h ^= h >> 16u;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15u;
+    return float(h & 0x00FFFFFFu) / 16777216.0;
+}
+
+VSOutput BuildVisWPOOutput(float3 localPos, float3 localNormal, float2 texCoord, float4 vertexColor, uint drawRecordIndex) {
     VisDrawRecord rec = g_VisDrawRecords[drawRecordIndex];
     GPUInstanceData inst = g_Instances[rec.InstanceIndex];
     GPUBindlessMaterialRecord mat = g_BindlessMaterials[rec.MaterialIndex];
@@ -101,6 +109,12 @@ VSOutput BuildVisWPOOutput(float3 localPos, float3 localNormal, float2 texCoord,
     wpoIn.WorldPos = worldPos.xyz;
     wpoIn.WorldNormal = nrmWS;
     wpoIn.TexCoord = texCoord;
+    wpoIn.VertexColor = vertexColor;
+    wpoIn.UV1 = texCoord;
+    wpoIn.ObjectPos = inst.WorldCol3.xyz;
+    wpoIn.ObjectBounds = float4((inst.LocalBoundsMaxAndPad.xyz - inst.LocalBoundsMinAndScale.xyz) * 0.5, max(inst.WorldBoundsSphere.w, 0.001));
+    wpoIn.InstanceRandom = KiteHashInstanceRandomWPO(inst.IdentityAndGeneration.xy);
+    wpoIn.CameraPos = u_CameraPos.xyz;
     worldPos.xyz += KiteEvaluateWPO(wpoIn, u_TimeParams.x, mat.TextureIndices1AndMeta.x);
 
     VSOutput o;
@@ -110,9 +124,9 @@ VSOutput BuildVisWPOOutput(float3 localPos, float3 localNormal, float2 texCoord,
 }
 
 VSOutput VSMain(VSInput input) {
-    return BuildVisWPOOutput(input.Position, input.Normal, input.TexCoord, u_VisRasterPush.DrawRecordIndex);
+    return BuildVisWPOOutput(input.Position, input.Normal, input.TexCoord, input.Color, u_VisRasterPush.DrawRecordIndex);
 }
 
 VSOutput VSIndirectMain(VSIndirectInput input) {
-    return BuildVisWPOOutput(input.Position, input.Normal, input.TexCoord, input.DrawRecordIndex);
+    return BuildVisWPOOutput(input.Position, input.Normal, input.TexCoord, input.Color, input.DrawRecordIndex);
 }

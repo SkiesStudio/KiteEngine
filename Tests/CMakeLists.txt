@@ -2283,3 +2283,21 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM30QualityPresetTests PROPERTIES LABELS "m30;cpu" TIMEOUT 120)
+
+add_executable(KiteMaterialGraphNodesTests
+    src/Test_MaterialGraphNodes.cpp
+)
+target_link_libraries(KiteMaterialGraphNodesTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteMaterialGraphNodesTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+kite_stage_runtime_dlls(KiteMaterialGraphNodesTests WITH_DXC)
+if(MSVC)
+    target_compile_options(KiteMaterialGraphNodesTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteMaterialGraphNodesTests
+    COMMAND KiteMaterialGraphNodesTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteMaterialGraphNodesTests PROPERTIES LABELS "m36;material;cpu" TIMEOUT 180)

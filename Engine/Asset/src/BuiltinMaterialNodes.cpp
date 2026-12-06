@@ -15,6 +15,25 @@ namespace {
         return property;
     }
 
+    MaterialNodePropertyDefinition BoolProperty(std::string name, bool defaultVal = false) {
+        MaterialNodePropertyDefinition property;
+        property.Name = std::move(name);
+        property.Kind = MaterialPropertyKind::Boolean;
+        property.Required = false;
+        property.Default = defaultVal;
+        return property;
+    }
+
+    MaterialNodePropertyDefinition NumberProperty(std::string name, float defaultVal, bool required = false) {
+        MaterialNodePropertyDefinition property;
+        property.Name = std::move(name);
+        property.Kind = MaterialPropertyKind::Number;
+        property.NumberType = Type::Float;
+        property.Required = required;
+        property.Default = MaterialValue{Type::Float, {defaultVal}};
+        return property;
+    }
+
     void Add(MaterialNodeRegistry& registry, MaterialNodeDefinition definition) {
         MaterialGraphDiagnostic error;
         if (!registry.Register(std::move(definition), &error)) throw std::logic_error(error.Message);
@@ -40,6 +59,65 @@ namespace {
             {"windVector", Type::Float3, {}}
         }}};
         Add(registry, std::move(sceneWind));
+
+        MaterialNodeDefinition vertexColor; vertexColor.Type = "VertexColor";
+        vertexColor.Signatures = {{{}, {
+            {"rgba", Type::Float4, {}},
+            {"rgb", Type::Float3, {}},
+            {"r", Type::Float, {}},
+            {"g", Type::Float, {}},
+            {"b", Type::Float, {}},
+            {"a", Type::Float, {}}
+        }}};
+        Add(registry, std::move(vertexColor));
+
+        MaterialNodeDefinition uv1; uv1.Type = "UV1";
+        uv1.Signatures = {{{}, {{"uv", Type::Float2, {}}}}};
+        Add(registry, std::move(uv1));
+
+        MaterialNodeDefinition worldNormal; worldNormal.Type = "WorldNormal";
+        worldNormal.Signatures = {{{}, {{"normal", Type::Float3, {}}}}};
+        Add(registry, std::move(worldNormal));
+
+        MaterialNodeDefinition worldTangent; worldTangent.Type = "WorldTangent";
+        worldTangent.Signatures = {{{}, {{"tangent", Type::Float3, {}}, {"sign", Type::Float, {}}}}};
+        Add(registry, std::move(worldTangent));
+
+        MaterialNodeDefinition viewDir; viewDir.Type = "ViewDirection";
+        viewDir.Signatures = {{{}, {{"direction", Type::Float3, {}}}}};
+        Add(registry, std::move(viewDir));
+
+        MaterialNodeDefinition camPos; camPos.Type = "CameraPosition";
+        camPos.Signatures = {{{}, {{"position", Type::Float3, {}}}}};
+        Add(registry, std::move(camPos));
+
+        MaterialNodeDefinition objPos; objPos.Type = "ObjectPosition";
+        objPos.Signatures = {{{}, {{"position", Type::Float3, {}}}}};
+        Add(registry, std::move(objPos));
+
+        MaterialNodeDefinition objBounds; objBounds.Type = "ObjectBounds";
+        objBounds.Signatures = {{{}, {{"center", Type::Float3, {}}, {"extent", Type::Float3, {}}, {"radius", Type::Float, {}}}}};
+        Add(registry, std::move(objBounds));
+
+        MaterialNodeDefinition instRandom; instRandom.Type = "InstanceRandom";
+        instRandom.Signatures = {{{}, {{"value", Type::Float, {}}}}};
+        Add(registry, std::move(instRandom));
+
+        MaterialNodeDefinition screenPos; screenPos.Type = "ScreenPosition";
+        screenPos.Signatures = {{{}, {{"uv", Type::Float2, {}}, {"pixel", Type::Float2, {}}, {"xyzw", Type::Float4, {}}}}};
+        Add(registry, std::move(screenPos));
+
+        MaterialNodeDefinition sceneDepth; sceneDepth.Type = "SceneDepth";
+        sceneDepth.Signatures = {{{}, {{"depth", Type::Float, {}}}}};
+        Add(registry, std::move(sceneDepth));
+
+        MaterialNodeDefinition pixelDepth; pixelDepth.Type = "PixelDepth";
+        pixelDepth.Signatures = {{{}, {{"depth", Type::Float, {}}}}};
+        Add(registry, std::move(pixelDepth));
+
+        MaterialNodeDefinition frontFace; frontFace.Type = "IsFrontFace";
+        frontFace.Signatures = {{{}, {{"isFrontFace", Type::Float, {}}}}};
+        Add(registry, std::move(frontFace));
 
         MaterialNodeDefinition parameter; parameter.Type = "ParameterRef";
         parameter.ParameterAttribute = "parameter";
@@ -71,16 +149,43 @@ namespace {
         Add(registry, std::move(node));
     }
 
+    void RegisterUnary(MaterialNodeRegistry& registry, std::string nodeType, float defaultX = 0.0f) {
+        const std::vector<Type> types{Type::Float, Type::Float2, Type::Float3, Type::Float4};
+        MaterialNodeDefinition node; node.Type = std::move(nodeType);
+        for (auto type : types)
+            node.Signatures.push_back({{Input("x", type, defaultX)}, {{"result", type, {}}}});
+        Add(registry, std::move(node));
+    }
+
     void RegisterArithmetic(MaterialNodeRegistry& registry) {
         const std::vector<Type> types{Type::Float, Type::Float2, Type::Float3, Type::Float4};
+        const std::vector<Type> vecTypes{Type::Float2, Type::Float3, Type::Float4};
         RegisterBinaryArithmetic(registry, "Multiply", 0.0f, 1.0f);
         RegisterBinaryArithmetic(registry, "Add", 0.0f, 0.0f);
         RegisterBinaryArithmetic(registry, "Subtract", 0.0f, 0.0f);
+        RegisterBinaryArithmetic(registry, "Divide", 1.0f, 1.0f);
+        RegisterBinaryArithmetic(registry, "Modulo", 0.0f, 1.0f);
+        RegisterBinaryArithmetic(registry, "Min", 0.0f, 0.0f);
+        RegisterBinaryArithmetic(registry, "Max", 0.0f, 0.0f);
 
-        MaterialNodeDefinition oneMinus; oneMinus.Type = "OneMinus";
+        RegisterUnary(registry, "OneMinus", 0.0f);
+        RegisterUnary(registry, "Abs", 0.0f);
+        RegisterUnary(registry, "Sign", 0.0f);
+        RegisterUnary(registry, "Floor", 0.0f);
+        RegisterUnary(registry, "Ceil", 0.0f);
+        RegisterUnary(registry, "Round", 0.0f);
+        RegisterUnary(registry, "Frac", 0.0f);
+        RegisterUnary(registry, "Saturate", 0.0f);
+        RegisterUnary(registry, "Sin", 0.0f);
+        RegisterUnary(registry, "Cos", 0.0f);
+        RegisterUnary(registry, "Sqrt", 1.0f);
+        RegisterUnary(registry, "Exp", 0.0f);
+        RegisterUnary(registry, "Log", 1.0f);
+
+        MaterialNodeDefinition atan2Node; atan2Node.Type = "Atan2";
         for (auto type : types)
-            oneMinus.Signatures.push_back({{Input("x", type, 0.0f)}, {{"result", type, {}}}});
-        Add(registry, std::move(oneMinus));
+            atan2Node.Signatures.push_back({{Input("y", type, 0.0f), Input("x", type, 1.0f)}, {{"result", type, {}}}});
+        Add(registry, std::move(atan2Node));
 
         MaterialNodeDefinition clampNode; clampNode.Type = "Clamp";
         for (auto type : types)
@@ -97,15 +202,89 @@ namespace {
             lerp.Signatures.push_back({{Input("a", type, 0), Input("b", type, 1), Input("alpha", Type::Float, 0)}, {{"result", type, {}}}});
         Add(registry, std::move(lerp));
 
-        MaterialNodeDefinition sinNode; sinNode.Type = "Sin";
-        for (auto type : types)
-            sinNode.Signatures.push_back({{Input("x", type, 0.0f)}, {{"result", type, {}}}});
-        Add(registry, std::move(sinNode));
+        MaterialNodeDefinition stepNode; stepNode.Type = "Step";
+        for (auto x : types) {
+            stepNode.Signatures.push_back({{Input("edge", x, 0.5f), Input("x", x, 0.0f)}, {{"result", x, {}}}});
+            if (x != Type::Float)
+                stepNode.Signatures.push_back({{Input("edge", Type::Float, 0.5f), Input("x", x, 0.0f)}, {{"result", x, {}}}});
+        }
+        Add(registry, std::move(stepNode));
 
-        MaterialNodeDefinition cosNode; cosNode.Type = "Cos";
+        MaterialNodeDefinition smoothstepNode; smoothstepNode.Type = "Smoothstep";
+        for (auto x : types) {
+            smoothstepNode.Signatures.push_back({{Input("min", x, 0.0f), Input("max", x, 1.0f), Input("x", x, 0.5f)}, {{"result", x, {}}}});
+            if (x != Type::Float)
+                smoothstepNode.Signatures.push_back({{Input("min", Type::Float, 0.0f), Input("max", Type::Float, 1.0f), Input("x", x, 0.5f)}, {{"result", x, {}}}});
+        }
+        Add(registry, std::move(smoothstepNode));
+
+        MaterialNodeDefinition remapNode; remapNode.Type = "Remap";
+        for (auto x : types) {
+            remapNode.Signatures.push_back({{Input("x", x, 0.5f), Input("inMin", x, 0.0f), Input("inMax", x, 1.0f), Input("outMin", x, 0.0f), Input("outMax", x, 1.0f)}, {{"result", x, {}}}});
+            if (x != Type::Float)
+                remapNode.Signatures.push_back({{Input("x", x, 0.5f), Input("inMin", Type::Float, 0.0f), Input("inMax", Type::Float, 1.0f), Input("outMin", Type::Float, 0.0f), Input("outMax", Type::Float, 1.0f)}, {{"result", x, {}}}});
+        }
+        Add(registry, std::move(remapNode));
+
+        // Vector Math
+        MaterialNodeDefinition dotNode; dotNode.Type = "Dot";
+        for (auto type : vecTypes)
+            dotNode.Signatures.push_back({{Input("a", type, 0.0f), Input("b", type, 0.0f)}, {{"result", Type::Float, {}}}});
+        Add(registry, std::move(dotNode));
+
+        MaterialNodeDefinition crossNode; crossNode.Type = "Cross";
+        crossNode.Signatures.push_back({{Input("a", Type::Float3, 0.0f), Input("b", Type::Float3, 0.0f)}, {{"result", Type::Float3, {}}}});
+        Add(registry, std::move(crossNode));
+
+        MaterialNodeDefinition normalizeNode; normalizeNode.Type = "Normalize";
+        for (auto type : vecTypes)
+            normalizeNode.Signatures.push_back({{Input("x", type, 0.0f)}, {{"result", type, {}}}});
+        Add(registry, std::move(normalizeNode));
+
+        MaterialNodeDefinition lengthNode; lengthNode.Type = "Length";
+        for (auto type : vecTypes)
+            lengthNode.Signatures.push_back({{Input("x", type, 0.0f)}, {{"result", Type::Float, {}}}});
+        Add(registry, std::move(lengthNode));
+
+        MaterialNodeDefinition distNode; distNode.Type = "Distance";
+        for (auto type : vecTypes)
+            distNode.Signatures.push_back({{Input("a", type, 0.0f), Input("b", type, 0.0f)}, {{"result", Type::Float, {}}}});
+        Add(registry, std::move(distNode));
+
+        MaterialNodeDefinition reflectNode; reflectNode.Type = "Reflect";
+        for (auto type : {Type::Float2, Type::Float3})
+            reflectNode.Signatures.push_back({{Input("incident", type, 0.0f), Input("normal", type, 0.0f)}, {{"result", type, {}}}});
+        Add(registry, std::move(reflectNode));
+
+        MaterialNodeDefinition refractNode; refractNode.Type = "Refract";
+        refractNode.Signatures.push_back({{Input("incident", Type::Float3, 0.0f), Input("normal", Type::Float3, 0.0f), Input("ior", Type::Float, 1.5f)}, {{"result", Type::Float3, {}}}});
+        Add(registry, std::move(refractNode));
+
+        MaterialNodeDefinition transformVec; transformVec.Type = "TransformVector";
+        auto fromSp = StringProperty("fromSpace", {"Object", "World", "Tangent"});
+        fromSp.Required = false; fromSp.Default = std::string("Object");
+        auto toSp = StringProperty("toSpace", {"Object", "World", "Tangent"});
+        toSp.Required = false; toSp.Default = std::string("World");
+        transformVec.Properties = {std::move(fromSp), std::move(toSp)};
+        transformVec.Signatures.push_back({{Input("vector", Type::Float3, 0.0f)}, {{"result", Type::Float3, {}}}});
+        Add(registry, std::move(transformVec));
+
+        // Control Flow & Screen Dither
+        MaterialNodeDefinition branchNode; branchNode.Type = "Branch";
         for (auto type : types)
-            cosNode.Signatures.push_back({{Input("x", type, 0.0f)}, {{"result", type, {}}}});
-        Add(registry, std::move(cosNode));
+            branchNode.Signatures.push_back({{Input("condition", Type::Float, 0.0f), Input("true", type, 1.0f), Input("false", type, 0.0f)}, {{"result", type, {}}}});
+        Add(registry, std::move(branchNode));
+
+        MaterialNodeDefinition staticSwitch; staticSwitch.Type = "StaticSwitch";
+        auto switchName = StringProperty("name"); switchName.Required = true; switchName.DiagnosticCode = "MG_PROPERTY";
+        staticSwitch.Properties = {std::move(switchName), BoolProperty("defaultValue", false)};
+        for (auto type : types)
+            staticSwitch.Signatures.push_back({{Input("true", type, 1.0f), Input("false", type, 0.0f)}, {{"result", type, {}}}});
+        Add(registry, std::move(staticSwitch));
+
+        MaterialNodeDefinition ditherTAA; ditherTAA.Type = "DitherTemporalAA";
+        ditherTAA.Signatures.push_back({{Input("alpha", Type::Float, 1.0f), Input("offset", Type::Float, 0.0f)}, {{"result", Type::Float, {}}}});
+        Add(registry, std::move(ditherTAA));
     }
 
     void RegisterChannels(MaterialNodeRegistry& registry) {
@@ -123,6 +302,17 @@ namespace {
              {{"rgba", Type::Float4, {}}, {"rgb", Type::Float3, {}}, {"rg", Type::Float2, {}}}}
         };
         Add(registry, std::move(combine));
+
+        MaterialNodeDefinition swizzle; swizzle.Type = "Swizzle";
+        auto maskProp = StringProperty("mask"); maskProp.Required = false; maskProp.Default = std::string("xyz");
+        swizzle.Properties = {std::move(maskProp)};
+        const std::vector<Type> swizzleTypes{Type::Float, Type::Float2, Type::Float3, Type::Float4};
+        for (auto inT : swizzleTypes) {
+            for (auto outT : swizzleTypes) {
+                swizzle.Signatures.push_back({{Input("in", inT, 0.0f)}, {{"out", outT, {}}}});
+            }
+        }
+        Add(registry, std::move(swizzle));
     }
 
     void RegisterTexture(MaterialNodeRegistry& registry) {
@@ -145,6 +335,90 @@ namespace {
         textureLod.Properties = {std::move(pathLod), std::move(spaceLod), std::move(samplerLod), std::move(fallbackLod)};
         textureLod.Signatures = {{{Input("uv", Type::Float2, 0.0f), Input("lod", Type::Float, 0.0f)}, {{"rgba", Type::Float4, {}}, {"rgb", Type::Float3, {}}, {"a", Type::Float, {}}}}};
         Add(registry, std::move(textureLod));
+
+        MaterialNodeDefinition texParam; texParam.Type = "TextureParameter2D"; texParam.Revision = 1;
+        auto paramNameProp = StringProperty("parameterName"); paramNameProp.Required = true; paramNameProp.DiagnosticCode = "MG_PARAMETER";
+        auto pathParam = StringProperty("texturePath"); pathParam.AssetPath = true; pathParam.DiagnosticCode = "MG_RESOURCE_PATH";
+        auto spaceParam = StringProperty("colorSpace", {"sRGB", "Linear"}); spaceParam.DiagnosticCode = "MG_RESOURCE";
+        auto samplerParam = StringProperty("sampler", {"LinearRepeat", "LinearClamp", "PointRepeat", "PointClamp"}); samplerParam.DiagnosticCode = "MG_RESOURCE";
+        auto fallbackParam = StringProperty("fallback", {"Error", "White", "FlatNormal", "Magenta"});
+        fallbackParam.Required = false; fallbackParam.Default = std::string("Error"); fallbackParam.DiagnosticCode = "MG_RESOURCE";
+        texParam.Properties = {std::move(paramNameProp), std::move(pathParam), std::move(spaceParam), std::move(samplerParam), std::move(fallbackParam)};
+        texParam.Signatures = {{{Input("uv", Type::Float2, 0)}, {{"rgba", Type::Float4, {}}, {"rgb", Type::Float3, {}}, {"a", Type::Float, {}}}}};
+        Add(registry, std::move(texParam));
+
+        MaterialNodeDefinition triplanar; triplanar.Type = "TriplanarSample"; triplanar.Revision = 1;
+        auto triParamName = StringProperty("parameterName"); triParamName.Required = false; triParamName.Default = std::string("");
+        auto triPath = StringProperty("texturePath"); triPath.AssetPath = true; triPath.DiagnosticCode = "MG_RESOURCE_PATH";
+        auto triSpace = StringProperty("colorSpace", {"sRGB", "Linear"}); triSpace.DiagnosticCode = "MG_RESOURCE";
+        auto triSampler = StringProperty("sampler", {"LinearRepeat", "LinearClamp", "PointRepeat", "PointClamp"}); triSampler.DiagnosticCode = "MG_RESOURCE";
+        auto triFallback = StringProperty("fallback", {"Error", "White", "FlatNormal", "Magenta"});
+        triFallback.Required = false; triFallback.Default = std::string("Error"); triFallback.DiagnosticCode = "MG_RESOURCE";
+        triplanar.Properties = {
+            std::move(triParamName), std::move(triPath), std::move(triSpace), std::move(triSampler),
+            std::move(triFallback), BoolProperty("isNormalMap", false), BoolProperty("useWorldContext", true)
+        };
+        triplanar.Signatures = {{{
+            Input("position", Type::Float3, 0.0f),
+            Input("normal", Type::Float3, 0.0f),
+            Input("tiling", Type::Float, 1.0f),
+            Input("blendSharpness", Type::Float, 4.0f)
+        }, {{"rgba", Type::Float4, {}}, {"rgb", Type::Float3, {}}, {"normalWS", Type::Float3, {}}}}};
+        Add(registry, std::move(triplanar));
+
+        MaterialNodeDefinition pom; pom.Type = "ParallaxOcclusionMapping"; pom.Revision = 1;
+        auto pomParamName = StringProperty("parameterName"); pomParamName.Required = false; pomParamName.Default = std::string("");
+        auto pomPath = StringProperty("texturePath"); pomPath.AssetPath = true; pomPath.DiagnosticCode = "MG_RESOURCE_PATH";
+        auto pomSpace = StringProperty("colorSpace", {"Linear", "sRGB"}); pomSpace.Required = false; pomSpace.Default = std::string("Linear"); pomSpace.DiagnosticCode = "MG_RESOURCE";
+        auto pomSampler = StringProperty("sampler", {"LinearRepeat", "LinearClamp", "PointRepeat", "PointClamp"}); pomSampler.Required = false; pomSampler.Default = std::string("LinearRepeat"); pomSampler.DiagnosticCode = "MG_RESOURCE";
+        auto pomFallback = StringProperty("fallback", {"Error", "White", "FlatNormal", "Magenta"});
+        pomFallback.Required = false; pomFallback.Default = std::string("White"); pomFallback.DiagnosticCode = "MG_RESOURCE";
+        pom.Properties = {std::move(pomParamName), std::move(pomPath), std::move(pomSpace), std::move(pomSampler), std::move(pomFallback)};
+        pom.Signatures = {{{
+            Input("uv", Type::Float2, 0.0f),
+            Input("heightScale", Type::Float, 0.05f),
+            Input("minSteps", Type::Float, 4.0f),
+            Input("maxSteps", Type::Float, 16.0f),
+            Input("referencePlane", Type::Float, 0.5f)
+        }, {{"uv", Type::Float2, {}}, {"parallaxDepth", Type::Float, {}}}}};
+        Add(registry, std::move(pom));
+
+        MaterialNodeDefinition rotateUV; rotateUV.Type = "RotateUV";
+        rotateUV.Signatures = {{
+            {Input("uv", Type::Float2, 0.0f), Input("center", Type::Float2, 0.5f), Input("angle", Type::Float, 0.0f)},
+            {{"uv", Type::Float2, {}}}
+        }};
+        Add(registry, std::move(rotateUV));
+
+        MaterialNodeDefinition panner; panner.Type = "Panner";
+        panner.Properties = {BoolProperty("useEngineTime", true)};
+        panner.Signatures = {{
+            {Input("uv", Type::Float2, 0.0f), Input("speed", Type::Float2, 0.0f), Input("time", Type::Float, 0.0f)},
+            {{"uv", Type::Float2, {}}}
+        }};
+        Add(registry, std::move(panner));
+
+        MaterialNodeDefinition simplex; simplex.Type = "SimplexNoise";
+        simplex.Signatures = {
+            {{Input("position", Type::Float2, 0.0f), Input("scale", Type::Float, 1.0f)}, {{"value", Type::Float, {}}}},
+            {{Input("position", Type::Float3, 0.0f), Input("scale", Type::Float, 1.0f)}, {{"value", Type::Float, {}}}}
+        };
+        Add(registry, std::move(simplex));
+
+        MaterialNodeDefinition voronoi; voronoi.Type = "VoronoiNoise";
+        voronoi.Signatures = {
+            {{Input("position", Type::Float2, 0.0f), Input("scale", Type::Float, 1.0f), Input("jitter", Type::Float, 1.0f)}, {{"distance", Type::Float, {}}, {"cellId", Type::Float, {}}}},
+            {{Input("position", Type::Float3, 0.0f), Input("scale", Type::Float, 1.0f), Input("jitter", Type::Float, 1.0f)}, {{"distance", Type::Float, {}}, {"cellId", Type::Float, {}}}}
+        };
+        Add(registry, std::move(voronoi));
+
+        MaterialNodeDefinition fbm; fbm.Type = "FBM";
+        fbm.Properties = {NumberProperty("octaves", 4.0f, false)};
+        fbm.Signatures = {
+            {{Input("position", Type::Float2, 0.0f), Input("scale", Type::Float, 1.0f), Input("lacunarity", Type::Float, 2.0f), Input("gain", Type::Float, 0.5f)}, {{"value", Type::Float, {}}}},
+            {{Input("position", Type::Float3, 0.0f), Input("scale", Type::Float, 1.0f), Input("lacunarity", Type::Float, 2.0f), Input("gain", Type::Float, 0.5f)}, {{"value", Type::Float, {}}}}
+        };
+        Add(registry, std::move(fbm));
         MaterialNodeDefinition unpack; unpack.Type = "UnpackNormal";
         auto rgb = Input("rgb", Type::Float3, 0); rgb.Default->Components = {0.5f,0.5f,1};
         unpack.Signatures = {{{std::move(rgb)}, {{"normal",Type::Float3,{}}}}};
@@ -335,6 +609,8 @@ namespace {
         };
 
         auto sigCore = makeCoreInputs();
+        auto sigCoreCutout = makeCoreInputs();
+        sigCoreCutout.push_back(Input("Opacity", Type::Float, 1.0f));
         auto sigSheenOptical = makeCoreInputs();
         appendSheenSSSOptical(sigSheenOptical);
         auto sigCoatAniso = makeCoreInputs();
@@ -353,6 +629,7 @@ namespace {
         };
 
         auto sigCoreWPO = withWPO(sigCore);
+        auto sigCoreCutoutWPO = withWPO(sigCoreCutout);
         auto sigSheenOpticalWPO = withWPO(sigSheenOptical);
         auto sigCoatAnisoWPO = withWPO(sigCoatAniso);
         auto sigExtendedWPO = withWPO(sigExtended);
@@ -368,7 +645,9 @@ namespace {
             {std::move(sigSheenOpticalWPO), {}},
             {std::move(sigCoatAnisoWPO), {}},
             {std::move(sigExtendedWPO), {}},
-            {std::move(sigOpticalRefractionWPO), {}}
+            {std::move(sigOpticalRefractionWPO), {}},
+            {std::move(sigCoreCutout), {}},
+            {std::move(sigCoreCutoutWPO), {}}
         };
         Add(registry, std::move(surface));
     }

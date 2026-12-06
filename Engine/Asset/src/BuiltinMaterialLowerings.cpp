@@ -4,6 +4,53 @@
 
 namespace Kite {
 namespace {
+    std::string GetStringProp(const MaterialIRNode& node, std::string_view key, std::string_view fallback = "") {
+        for (const auto& [name, val] : node.Properties) {
+            if (name == key) {
+                if (const auto* s = std::get_if<std::string>(&val)) return *s;
+            }
+        }
+        return std::string(fallback);
+    }
+
+    bool GetBoolProp(const MaterialIRNode& node, std::string_view key, bool fallback = false) {
+        for (const auto& [name, val] : node.Properties) {
+            if (name == key) {
+                if (const auto* b = std::get_if<bool>(&val)) return *b;
+            }
+        }
+        return fallback;
+    }
+
+    float GetFloatProp(const MaterialIRNode& node, std::string_view key, float fallback = 0.0f) {
+        for (const auto& [name, val] : node.Properties) {
+            if (name == key) {
+                if (const auto* mv = std::get_if<MaterialValue>(&val)) {
+                    if (!mv->Components.empty()) return mv->Components[0];
+                }
+            }
+        }
+        return fallback;
+    }
+
+    std::pair<std::string, std::string> ResolveTextureAndSamplerExpr(const MaterialHLSLNodeContext& context) {
+        if (context.UseBindlessSpace9) {
+            const uint32_t slot = context.BindlessTextureSlot;
+            const char vecIdx = (slot < 4u) ? '0' : '1';
+            static constexpr const char* kComponents[4] = { "x", "y", "z", "w" };
+            const std::string texIdxExpr = std::string("mg_BindlessTex") + vecIdx + "." + kComponents[slot % 4u];
+            const std::string smpIdxExpr = std::string("mg_BindlessSmp") + vecIdx + "." + kComponents[slot % 4u];
+            return {
+                "g_BindlessTextures2D[NonUniformResourceIndex(" + texIdxExpr + ")]",
+                "g_BindlessSamplers[NonUniformResourceIndex(" + smpIdxExpr + ")]"
+            };
+        }
+        return {
+            context.TextureSymbol ? *context.TextureSymbol : std::string(),
+            context.SamplerSymbol ? *context.SamplerSymbol : std::string()
+        };
+    }
+
     bool UV(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Outputs["uv"] = "graphUV"; return true;
     }
@@ -12,6 +59,67 @@ namespace {
     }
     bool InputWorldPosition(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Outputs["position"] = "g_KiteGraphWorldPos"; return true;
+    }
+    bool VertexColorNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs = {
+            {"rgba", "g_KiteGraphVertexColor"},
+            {"rgb", "g_KiteGraphVertexColor.rgb"},
+            {"r", "g_KiteGraphVertexColor.r"},
+            {"g", "g_KiteGraphVertexColor.g"},
+            {"b", "g_KiteGraphVertexColor.b"},
+            {"a", "g_KiteGraphVertexColor.a"}
+        };
+        return true;
+    }
+    bool UV1Node(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["uv"] = "g_KiteGraphUV1"; return true;
+    }
+    bool WorldNormalNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["normal"] = "g_KiteGraphWorldNormal"; return true;
+    }
+    bool WorldTangentNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs = {
+            {"tangent", "g_KiteGraphWorldTangent.xyz"},
+            {"sign", "g_KiteGraphWorldTangent.w"}
+        };
+        return true;
+    }
+    bool ViewDirectionNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["direction"] = "g_KiteGraphViewDir"; return true;
+    }
+    bool CameraPositionNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["position"] = "g_KiteGraphCameraPos"; return true;
+    }
+    bool ObjectPositionNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["position"] = "g_KiteGraphObjectPos"; return true;
+    }
+    bool ObjectBoundsNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs = {
+            {"center", "g_KiteGraphObjectPos"},
+            {"extent", "g_KiteGraphObjectBounds.xyz"},
+            {"radius", "g_KiteGraphObjectBounds.w"}
+        };
+        return true;
+    }
+    bool InstanceRandomNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["value"] = "g_KiteGraphInstanceRandom"; return true;
+    }
+    bool ScreenPositionNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs = {
+            {"uv", "g_KiteGraphScreenPos.xy"},
+            {"pixel", "g_KiteGraphScreenPos.zw"},
+            {"xyzw", "g_KiteGraphScreenPos"}
+        };
+        return true;
+    }
+    bool SceneDepthNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["depth"] = "g_KiteGraphSceneDepth"; return true;
+    }
+    bool PixelDepthNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["depth"] = "g_KiteGraphPixelDepth"; return true;
+    }
+    bool IsFrontFaceNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["isFrontFace"] = "g_KiteGraphIsFrontFace"; return true;
     }
     bool SceneWind(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         const std::string vecVar = context.Temporary + "_vec";
@@ -56,6 +164,210 @@ namespace {
     }
     bool Subtract(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Outputs["result"] = '(' + context.Inputs.at("a") + " - " + context.Inputs.at("b") + ')'; return true;
+    }
+    bool Divide(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto type = context.Node.Outputs[0].second;
+        const auto typeName = MaterialGraphInternal::HLSLTypeName(type);
+        const auto eps = MaterialGraphInternal::FormatHLSLScalarBroadcast(type, 1e-6f);
+        const std::string bVar = context.Temporary + "_b";
+        const std::string safeBVar = context.Temporary + "_safeB";
+        output.Statements =
+            "    " + typeName + " " + bVar + " = " + context.Inputs.at("b") + ";\n"
+            "    " + typeName + " " + safeBVar + " = select(abs(" + bVar + ") >= " + eps + ", " + bVar + ", select(" + bVar + " < 0.0, -" + eps + ", " + eps + "));\n";
+        output.Outputs["result"] = "((" + context.Inputs.at("a") + ") / " + safeBVar + ")";
+        return true;
+    }
+    bool Modulo(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto type = context.Node.Outputs[0].second;
+        const auto typeName = MaterialGraphInternal::HLSLTypeName(type);
+        const auto eps = MaterialGraphInternal::FormatHLSLScalarBroadcast(type, 1e-6f);
+        const std::string bVar = context.Temporary + "_b";
+        output.Statements =
+            "    " + typeName + " " + bVar + " = " + context.Inputs.at("b") + ";\n"
+            "    " + typeName + " " + context.Temporary + " = fmod(" + context.Inputs.at("a") + ", select(abs(" + bVar + ") >= " + eps + ", " + bVar + ", " + eps + "));\n";
+        output.Outputs["result"] = context.Temporary;
+        return true;
+    }
+    bool MinNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "min(" + context.Inputs.at("a") + ", " + context.Inputs.at("b") + ")"; return true;
+    }
+    bool MaxNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "max(" + context.Inputs.at("a") + ", " + context.Inputs.at("b") + ")"; return true;
+    }
+    bool AbsNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "abs(" + context.Inputs.at("x") + ")"; return true;
+    }
+    bool SignNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "float" + (MaterialGraphInternal::Width(context.Node.Outputs[0].second) > 1 ? std::to_string(MaterialGraphInternal::Width(context.Node.Outputs[0].second)) : std::string()) + "(sign(" + context.Inputs.at("x") + "))";
+        return true;
+    }
+    bool FloorNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "floor(" + context.Inputs.at("x") + ")"; return true;
+    }
+    bool CeilNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "ceil(" + context.Inputs.at("x") + ")"; return true;
+    }
+    bool RoundNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "round(" + context.Inputs.at("x") + ")"; return true;
+    }
+    bool FracNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "frac(" + context.Inputs.at("x") + ")"; return true;
+    }
+    bool SaturateNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "saturate(" + context.Inputs.at("x") + ")"; return true;
+    }
+    bool SqrtNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto zero = MaterialGraphInternal::FormatHLSLScalarBroadcast(context.Node.Outputs[0].second, 0.0f);
+        output.Outputs["result"] = "sqrt(max(" + context.Inputs.at("x") + ", " + zero + "))";
+        return true;
+    }
+    bool ExpNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "exp(" + context.Inputs.at("x") + ")"; return true;
+    }
+    bool LogNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto eps = MaterialGraphInternal::FormatHLSLScalarBroadcast(context.Node.Outputs[0].second, 1e-6f);
+        output.Outputs["result"] = "log(max(" + context.Inputs.at("x") + ", " + eps + "))";
+        return true;
+    }
+    bool Atan2Node(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto type = context.Node.Outputs[0].second;
+        const auto typeName = MaterialGraphInternal::HLSLTypeName(type);
+        const auto eps = MaterialGraphInternal::FormatHLSLScalarBroadcast(type, 1e-6f);
+        const std::string yVar = context.Temporary + "_y";
+        const std::string xVar = context.Temporary + "_x";
+        output.Statements =
+            "    " + typeName + " " + yVar + " = " + context.Inputs.at("y") + ";\n"
+            "    " + typeName + " " + xVar + " = " + context.Inputs.at("x") + ";\n"
+            "    " + typeName + " " + context.Temporary + " = atan2(" + yVar + ", select(abs(" + xVar + ") + abs(" + yVar + ") >= " + eps + ", " + xVar + ", " + eps + "));\n";
+        output.Outputs["result"] = context.Temporary;
+        return true;
+    }
+    bool StepNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "step(" + context.Inputs.at("edge") + ", " + context.Inputs.at("x") + ")"; return true;
+    }
+    bool SmoothstepNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto type = context.Node.Outputs[0].second;
+        const auto typeName = MaterialGraphInternal::HLSLTypeName(type);
+        const auto minVar = context.Temporary + "_mn";
+        const auto maxVar = context.Temporary + "_mx";
+        const auto eps = MaterialGraphInternal::FormatHLSLScalarBroadcast(type, 1e-5f);
+        output.Statements =
+            "    " + typeName + " " + minVar + " = " + context.Inputs.at("min") + ";\n"
+            "    " + typeName + " " + maxVar + " = max(" + context.Inputs.at("max") + ", " + minVar + " + " + eps + ");\n"
+            "    " + typeName + " " + context.Temporary + " = smoothstep(" + minVar + ", " + maxVar + ", " + context.Inputs.at("x") + ");\n";
+        output.Outputs["result"] = context.Temporary;
+        return true;
+    }
+    bool RemapNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto type = context.Node.Outputs[0].second;
+        const auto typeName = MaterialGraphInternal::HLSLTypeName(type);
+        const auto eps = MaterialGraphInternal::FormatHLSLScalarBroadcast(type, 1e-6f);
+        const auto inMinV = context.Temporary + "_i0";
+        const auto inMaxV = context.Temporary + "_i1";
+        const auto denV = context.Temporary + "_den";
+        const auto tV = context.Temporary + "_t";
+        output.Statements =
+            "    " + typeName + " " + inMinV + " = " + context.Inputs.at("inMin") + ";\n"
+            "    " + typeName + " " + inMaxV + " = " + context.Inputs.at("inMax") + ";\n"
+            "    " + typeName + " " + denV + " = " + inMaxV + " - " + inMinV + ";\n"
+            "    " + typeName + " " + tV + " = ((" + context.Inputs.at("x") + ") - " + inMinV + ") / select(abs(" + denV + ") >= " + eps + ", " + denV + ", " + eps + ");\n"
+            "    " + typeName + " " + context.Temporary + " = lerp(" + context.Inputs.at("outMin") + ", " + context.Inputs.at("outMax") + ", " + tV + ");\n";
+        output.Outputs["result"] = context.Temporary;
+        return true;
+    }
+    bool DotNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "dot(" + context.Inputs.at("a") + ", " + context.Inputs.at("b") + ")"; return true;
+    }
+    bool CrossNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "cross(" + context.Inputs.at("a") + ", " + context.Inputs.at("b") + ")"; return true;
+    }
+    bool NormalizeNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto type = context.Node.Outputs[0].second;
+        const auto typeName = MaterialGraphInternal::HLSLTypeName(type);
+        const std::string vVar = context.Temporary + "_v";
+        const std::string lVar = context.Temporary + "_l";
+        std::string fallback = MaterialGraphInternal::FormatHLSLScalarBroadcast(type, 0.0f);
+        if (type == MaterialValueType::Float3) fallback = "float3(0.0, 0.0, 1.0)";
+        else if (type == MaterialValueType::Float2) fallback = "float2(1.0, 0.0)";
+        else if (type == MaterialValueType::Float4) fallback = "float4(0.0, 0.0, 1.0, 0.0)";
+        output.Statements =
+            "    " + typeName + " " + vVar + " = " + context.Inputs.at("x") + ";\n"
+            "    float " + lVar + " = dot(" + vVar + ", " + vVar + ");\n"
+            "    " + typeName + " " + context.Temporary + " = (" + lVar + " > 1e-12) ? (" + vVar + " * rsqrt(" + lVar + ")) : " + fallback + ";\n";
+        output.Outputs["result"] = context.Temporary;
+        return true;
+    }
+    bool LengthNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "length(" + context.Inputs.at("x") + ")"; return true;
+    }
+    bool DistanceNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "distance(" + context.Inputs.at("a") + ", " + context.Inputs.at("b") + ")"; return true;
+    }
+    bool ReflectNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "reflect(" + context.Inputs.at("incident") + ", normalize(" + context.Inputs.at("normal") + "))"; return true;
+    }
+    bool RefractNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "refract(normalize(" + context.Inputs.at("incident") + "), normalize(" + context.Inputs.at("normal") + "), 1.0 / max(" + context.Inputs.at("ior") + ", 1.0))";
+        return true;
+    }
+    bool TransformVectorNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const std::string fromSp = GetStringProp(context.Node, "fromSpace", "Object");
+        const std::string toSp = GetStringProp(context.Node, "toSpace", "World");
+        const std::string inVar = context.Temporary + "_in";
+        std::ostringstream ss;
+        ss << "    float3 " << inVar << " = " << context.Inputs.at("vector") << ";\n";
+        if (fromSp == toSp) {
+            ss << "    float3 " << context.Temporary << " = " << inVar << ";\n";
+        } else {
+            // Convert source -> World first, then World -> target
+            const std::string wsVar = context.Temporary + "_ws";
+            if (fromSp == "World") {
+                ss << "    float3 " << wsVar << " = " << inVar << ";\n";
+            } else if (fromSp == "Object") {
+                if (context.UseBindlessCompute) {
+                    // Notice compute context handles Tangent/World; Object space approximates via Tangent frame if no u_Model.
+                    ss << "    float3 " << wsVar << " = " << inVar << ";\n";
+                } else {
+                    ss << "    float3 " << wsVar << " = mul((float3x3)u_Model, " << inVar << ");\n";
+                }
+            } else { // Tangent -> World
+                ss << "    float3 " << wsVar << " = KiteEvaluateWorldNormalFromTBN(g_KiteGraphWorldNormal, g_KiteGraphWorldTangent, " << inVar << ");\n";
+            }
+            if (toSp == "World") {
+                ss << "    float3 " << context.Temporary << " = " << wsVar << ";\n";
+            } else if (toSp == "Tangent") {
+                ss << "    float3 " << context.Temporary << "_n, " << context.Temporary << "_t, " << context.Temporary << "_b;\n"
+                   << "    KiteComputeOrthonormalTBN(g_KiteGraphWorldNormal, g_KiteGraphWorldTangent, "
+                   << context.Temporary << "_n, " << context.Temporary << "_t, " << context.Temporary << "_b);\n"
+                   << "    float3 " << context.Temporary << " = float3(dot(" << wsVar << ", " << context.Temporary << "_t), dot("
+                   << wsVar << ", " << context.Temporary << "_b), dot(" << wsVar << ", " << context.Temporary << "_n));\n";
+            } else { // World -> Object (normalize axes)
+                if (context.UseBindlessCompute) {
+                    ss << "    float3 " << context.Temporary << " = " << wsVar << ";\n";
+                } else {
+                    ss << "    float3 " << context.Temporary << " = mul(" << wsVar << ", (float3x3)u_Model);\n";
+                }
+            }
+        }
+        output.Statements = ss.str();
+        output.Outputs["result"] = context.Temporary;
+        return true;
+    }
+    bool BranchNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "((" + context.Inputs.at("condition") + ") > 0.5 ? (" +
+            context.Inputs.at("true") + ") : (" + context.Inputs.at("false") + "))";
+        return true;
+    }
+    bool StaticSwitchNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const bool takeTrue = GetBoolProp(context.Node, "defaultValue", false);
+        output.Outputs["result"] = context.Inputs.at(takeTrue ? "true" : "false");
+        return true;
+    }
+    bool DitherTemporalAANode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "KiteEvaluateDitherTemporalAA(" +
+            context.Inputs.at("alpha") + ", " + context.Inputs.at("offset") +
+            ", g_KiteGraphScreenPos.zw, g_KiteGraphTime)";
+        return true;
     }
     bool OneMinus(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         const auto type = context.Node.Outputs[0].second;
@@ -191,6 +503,171 @@ namespace {
             "    float3 " + uVar + " = " + detailVar + " * float3(-1.0, -1.0, 1.0);\n"
             "    float3 " + context.Temporary + " = KiteSafeNormal(" + tVar + " * dot(" + tVar + ", " + uVar + ") / max(" + tVar + ".z, 1e-5) - " + uVar + ", float3(0.0, 0.0, 1.0));\n";
         output.Outputs["normal"] = context.Temporary;
+        return true;
+    }
+    bool SwizzleNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const std::string mask = GetStringProp(context.Node, "mask", "xyz");
+        output.Statements = "    " + MaterialGraphInternal::HLSLTypeName(context.Node.Inputs[0].Type) + " " +
+            context.Temporary + " = " + context.Inputs.at("in") + ";\n";
+        output.Outputs["out"] = context.Temporary + "." + mask;
+        return true;
+    }
+    bool RotateUVNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const std::string cVar = context.Temporary + "_c";
+        const std::string dVar = context.Temporary + "_d";
+        const std::string sVar = context.Temporary + "_sn";
+        const std::string kVar = context.Temporary + "_cs";
+        output.Statements =
+            "    float2 " + cVar + " = " + context.Inputs.at("center") + ";\n"
+            "    float2 " + dVar + " = (" + context.Inputs.at("uv") + ") - " + cVar + ";\n"
+            "    float " + sVar + ", " + kVar + ";\n"
+            "    sincos(" + context.Inputs.at("angle") + ", " + sVar + ", " + kVar + ");\n"
+            "    float2 " + context.Temporary + " = float2(" + dVar + ".x * " + kVar + " - " + dVar + ".y * " + sVar + ", " +
+            dVar + ".x * " + sVar + " + " + dVar + ".y * " + kVar + ") + " + cVar + ";\n";
+        output.Outputs["uv"] = context.Temporary;
+        return true;
+    }
+    bool PannerNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const bool useEngineTime = GetBoolProp(context.Node, "useEngineTime", true);
+        const std::string tExpr = useEngineTime ? "g_KiteGraphTime" : context.Inputs.at("time");
+        output.Statements = "    float2 " + context.Temporary + " = (" + context.Inputs.at("uv") + ") + (" +
+            context.Inputs.at("speed") + ") * (" + tExpr + ");\n";
+        output.Outputs["uv"] = context.Temporary;
+        return true;
+    }
+    bool SimplexNoiseNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const bool is3D = (context.Node.Inputs[0].Type == MaterialValueType::Float3);
+        const std::string pExpr = "(" + context.Inputs.at("position") + ") * (" + context.Inputs.at("scale") + ")";
+        output.Outputs["value"] = is3D
+            ? ("KiteSimplexNoise3D(" + pExpr + ")")
+            : ("KiteSimplexNoise2D(" + pExpr + ")");
+        return true;
+    }
+    bool VoronoiNoiseNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const bool is3D = (context.Node.Inputs[0].Type == MaterialValueType::Float3);
+        const std::string pExpr = "(" + context.Inputs.at("position") + ") * (" + context.Inputs.at("scale") + ")";
+        output.Statements = "    float2 " + context.Temporary + " = " +
+            (is3D ? ("KiteVoronoi3D(" + pExpr) : ("KiteVoronoi2D(" + pExpr)) +
+            ", saturate(" + context.Inputs.at("jitter") + "));\n";
+        output.Outputs = {
+            {"distance", context.Temporary + ".x"},
+            {"cellId", context.Temporary + ".y"}
+        };
+        return true;
+    }
+    bool FBMNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const bool is3D = (context.Node.Inputs[0].Type == MaterialValueType::Float3);
+        const int octaves = std::clamp(static_cast<int>(std::lround(GetFloatProp(context.Node, "octaves", 4.0f))), 1, 8);
+        const std::string pExpr = "(" + context.Inputs.at("position") + ") * (" + context.Inputs.at("scale") + ")";
+        output.Outputs["value"] = (is3D ? std::string("KiteFBM3D(") : std::string("KiteFBM2D(")) +
+            pExpr + ", " + context.Inputs.at("lacunarity") + ", " + context.Inputs.at("gain") + ", " +
+            std::to_string(octaves) + "u)";
+        return true;
+    }
+    bool TriplanarSampleNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto [texExpr, smpExpr] = ResolveTextureAndSamplerExpr(context);
+        if (texExpr.empty() || smpExpr.empty()) return false;
+        const bool isNormalMap = GetBoolProp(context.Node, "isNormalMap", false);
+        const bool useWorldCtx = GetBoolProp(context.Node, "useWorldContext", true);
+        const std::string posExpr = useWorldCtx ? "g_KiteGraphWorldPos" : context.Inputs.at("position");
+        const std::string nrmExpr = useWorldCtx ? "g_KiteGraphWorldNormal" : ("KiteSafeNormal(" + context.Inputs.at("normal") + ", g_KiteGraphWorldNormal)");
+        const std::string p = context.Temporary;
+        std::ostringstream ss;
+        ss << "    float3 " << p << "_pos = " << posExpr << ";\n"
+           << "    float3 " << p << "_wn = " << nrmExpr << ";\n"
+           << "    float  " << p << "_tile = " << context.Inputs.at("tiling") << ";\n"
+           << "    float3 " << p << "_w = pow(max(abs(" << p << "_wn), 1e-4), max(" << context.Inputs.at("blendSharpness") << ", 0.5));\n"
+           << "    " << p << "_w /= max(" << p << "_w.x + " << p << "_w.y + " << p << "_w.z, 1e-5);\n"
+           << "    float2 " << p << "_uvX = " << p << "_pos.zy * " << p << "_tile;\n"
+           << "    float2 " << p << "_uvY = " << p << "_pos.xz * " << p << "_tile;\n"
+           << "    float2 " << p << "_uvZ = " << p << "_pos.xy * " << p << "_tile;\n";
+        if (context.UseBindlessCompute) {
+            ss << "    float3 " << p << "_dpdx = g_KiteGraphWorldPosDX * " << p << "_tile;\n"
+               << "    float3 " << p << "_dpdy = g_KiteGraphWorldPosDY * " << p << "_tile;\n"
+               << "    float4 " << p << "_sx = " << texExpr << ".SampleGrad(" << smpExpr << ", " << p << "_uvX, " << p << "_dpdx.zy, " << p << "_dpdy.zy);\n"
+               << "    float4 " << p << "_sy = " << texExpr << ".SampleGrad(" << smpExpr << ", " << p << "_uvY, " << p << "_dpdx.xz, " << p << "_dpdy.xz);\n"
+               << "    float4 " << p << "_sz = " << texExpr << ".SampleGrad(" << smpExpr << ", " << p << "_uvZ, " << p << "_dpdx.xy, " << p << "_dpdy.xy);\n";
+        } else {
+            ss << "    float4 " << p << "_sx = " << texExpr << ".Sample(" << smpExpr << ", " << p << "_uvX);\n"
+               << "    float4 " << p << "_sy = " << texExpr << ".Sample(" << smpExpr << ", " << p << "_uvY);\n"
+               << "    float4 " << p << "_sz = " << texExpr << ".Sample(" << smpExpr << ", " << p << "_uvZ);\n";
+        }
+        ss << "    float4 " << p << "_rgba = " << p << "_sx * " << p << "_w.x + " << p << "_sy * " << p << "_w.y + " << p << "_sz * " << p << "_w.z;\n";
+        if (isNormalMap) {
+            ss << "    float3 " << p << "_nx = float3(" << p << "_sx.xy * 2.0 - 1.0, 0.0);\n"
+               << "    " << p << "_nx.z = sqrt(saturate(1.0 - dot(" << p << "_nx.xy, " << p << "_nx.xy)));\n"
+               << "    float3 " << p << "_ny = float3(" << p << "_sy.xy * 2.0 - 1.0, 0.0);\n"
+               << "    " << p << "_ny.z = sqrt(saturate(1.0 - dot(" << p << "_ny.xy, " << p << "_ny.xy)));\n"
+               << "    float3 " << p << "_nz = float3(" << p << "_sz.xy * 2.0 - 1.0, 0.0);\n"
+               << "    " << p << "_nz.z = sqrt(saturate(1.0 - dot(" << p << "_nz.xy, " << p << "_nz.xy)));\n"
+               << "    float3 " << p << "_tnX = float3(" << p << "_nx.xy + " << p << "_wn.zy, abs(" << p << "_nx.z) * " << p << "_wn.x);\n"
+               << "    float3 " << p << "_tnY = float3(" << p << "_ny.xy + " << p << "_wn.xz, abs(" << p << "_ny.z) * " << p << "_wn.y);\n"
+               << "    float3 " << p << "_tnZ = float3(" << p << "_nz.xy + " << p << "_wn.xy, abs(" << p << "_nz.z) * " << p << "_wn.z);\n"
+               << "    float3 " << p << "_nrmWS = KiteSafeNormal(" << p << "_tnX.zyx * " << p << "_w.x + " << p << "_tnY.xzy * " << p << "_w.y + " << p << "_tnZ.xyz * " << p << "_w.z, " << p << "_wn);\n";
+        } else {
+            ss << "    float3 " << p << "_nrmWS = " << p << "_wn;\n";
+        }
+        output.Statements = ss.str();
+        output.Outputs = {
+            {"rgba", p + "_rgba"},
+            {"rgb", p + "_rgba.rgb"},
+            {"normalWS", p + "_nrmWS"}
+        };
+        return true;
+    }
+    bool ParallaxOcclusionMappingNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto [texExpr, smpExpr] = ResolveTextureAndSamplerExpr(context);
+        if (texExpr.empty() || smpExpr.empty()) return false;
+        const std::string p = context.Temporary;
+        std::string duvdx = "ddx(" + p + "_uv0)";
+        std::string duvdy = "ddy(" + p + "_uv0)";
+        if (context.UseBindlessCompute) {
+            duvdx = "float2(0.0, 0.0)";
+            duvdy = "float2(0.0, 0.0)";
+            if (context.InputUVGrads) {
+                if (auto it = context.InputUVGrads->find("uv"); it != context.InputUVGrads->end()) {
+                    duvdx = it->second.first;
+                    duvdy = it->second.second;
+                }
+            }
+        }
+        std::ostringstream ss;
+        ss << "    float2 " << p << "_uv0 = " << context.Inputs.at("uv") << ";\n"
+           << "    float2 " << p << "_dx = " << duvdx << ";\n"
+           << "    float2 " << p << "_dy = " << duvdy << ";\n"
+           << "    float3 " << p << "_n, " << p << "_t, " << p << "_b;\n"
+           << "    KiteComputeOrthonormalTBN(g_KiteGraphWorldNormal, g_KiteGraphWorldTangent, " << p << "_n, " << p << "_t, " << p << "_b);\n"
+           << "    float3 " << p << "_viewTS = KiteSafeNormal(float3(dot(g_KiteGraphViewDir, " << p << "_t), dot(g_KiteGraphViewDir, " << p << "_b), dot(g_KiteGraphViewDir, " << p << "_n)), float3(0.0, 0.0, 1.0));\n"
+           << "    uint   " << p << "_steps = uint(clamp(lerp(clamp(" << context.Inputs.at("maxSteps") << ", 2.0, 32.0), clamp(" << context.Inputs.at("minSteps") << ", 2.0, 32.0), abs(" << p << "_viewTS.z)), 2.0, 32.0));\n"
+           << "    float  " << p << "_hScale = clamp(" << context.Inputs.at("heightScale") << ", 0.0, 0.25);\n"
+           << "    float  " << p << "_refPlane = clamp(" << context.Inputs.at("referencePlane") << ", 0.0, 1.0);\n"
+           << "    float2 " << p << "_parallaxDir = -" << p << "_viewTS.xy / max(abs(" << p << "_viewTS.z), 0.15) * " << p << "_hScale;\n"
+           << "    float2 " << p << "_baseUV = " << p << "_uv0 - " << p << "_parallaxDir * (1.0 - " << p << "_refPlane);\n"
+           << "    float2 " << p << "_deltaUV = " << p << "_parallaxDir / float(" << p << "_steps);\n"
+           << "    float  " << p << "_layerDepth = 1.0 / float(" << p << "_steps);\n"
+           << "    float2 " << p << "_curUV = " << p << "_baseUV;\n"
+           << "    float  " << p << "_curRayD = 0.0;\n"
+           << "    float  " << p << "_curMapD = 1.0 - " << texExpr << ".SampleGrad(" << smpExpr << ", " << p << "_curUV, " << p << "_dx, " << p << "_dy).r;\n"
+           << "    float  " << p << "_prevMapD = " << p << "_curMapD;\n"
+           << "    [loop] for (uint " << p << "_i = 0u; " << p << "_i < " << p << "_steps; ++" << p << "_i) {\n"
+           << "        if (" << p << "_curRayD >= " << p << "_curMapD) break;\n"
+           << "        " << p << "_prevMapD = " << p << "_curMapD;\n"
+           << "        " << p << "_curUV += " << p << "_deltaUV;\n"
+           << "        " << p << "_curRayD += " << p << "_layerDepth;\n"
+           << "        " << p << "_curMapD = 1.0 - " << texExpr << ".SampleGrad(" << smpExpr << ", " << p << "_curUV, " << p << "_dx, " << p << "_dy).r;\n"
+           << "    }\n"
+           << "    float2 " << p << "_prevUV = " << p << "_curUV - " << p << "_deltaUV;\n"
+           << "    float  " << p << "_afterD = " << p << "_curMapD - " << p << "_curRayD;\n"
+           << "    float  " << p << "_beforeD = " << p << "_prevMapD - (" << p << "_curRayD - " << p << "_layerDepth);\n"
+           << "    float  " << p << "_den = " << p << "_afterD - " << p << "_beforeD;\n"
+           << "    float  " << p << "_w = (abs(" << p << "_den) > 1e-5) ? saturate(" << p << "_afterD / " << p << "_den) : 0.0;\n"
+           << "    float2 " << p << "_outUV = lerp(" << p << "_curUV, " << p << "_prevUV, " << p << "_w);\n"
+           << "    float  " << p << "_outDepth = lerp(" << p << "_curRayD, " << p << "_curRayD - " << p << "_layerDepth, " << p << "_w);\n";
+        output.Statements = ss.str();
+        output.Outputs = {
+            {"uv", p + "_outUV"},
+            {"parallaxDepth", p + "_outDepth"}
+        };
         return true;
     }
     bool Fresnel(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
@@ -502,22 +979,73 @@ namespace {
             add({"InputTime", 1, 1, InputTime, {}, {}, {}});
             add({"InputWorldPosition", 1, 1, InputWorldPosition, {}, {}, {}});
             add({"SceneWind", 1, 1, SceneWind, {}, {}, {}});
+            add({"VertexColor", 1, 1, VertexColorNode, {}, {}, {}});
+            add({"UV1", 1, 1, UV1Node, {}, {}, {}});
+            add({"WorldNormal", 1, 1, WorldNormalNode, {}, {}, {}});
+            add({"WorldTangent", 1, 1, WorldTangentNode, {}, {}, {}});
+            add({"ViewDirection", 1, 1, ViewDirectionNode, {}, {}, {}});
+            add({"CameraPosition", 1, 1, CameraPositionNode, {}, {}, {}});
+            add({"ObjectPosition", 1, 1, ObjectPositionNode, {}, {}, {}});
+            add({"ObjectBounds", 1, 1, ObjectBoundsNode, {}, {}, {}});
+            add({"InstanceRandom", 1, 1, InstanceRandomNode, {}, {}, {}});
+            add({"ScreenPosition", 1, 1, ScreenPositionNode, {}, {}, {}});
+            add({"SceneDepth", 1, 1, SceneDepthNode, {}, {}, {}});
+            add({"PixelDepth", 1, 1, PixelDepthNode, {}, {}, {}});
+            add({"IsFrontFace", 1, 1, IsFrontFaceNode, {}, {}, {}});
             add({"ParameterRef", 1, 1, Parameter, {}, {}, {}});
             add({"Constant", 1, 1, Constant, {}, {}, {}});
             add({"Multiply", 1, 1, Multiply, {}, {}, {}});
             add({"Add", 1, 1, Add, {}, {}, {}});
             add({"Subtract", 1, 1, Subtract, {}, {}, {}});
+            add({"Divide", 1, 1, Divide, {}, {}, {}});
+            add({"Modulo", 1, 1, Modulo, {}, {}, {}});
+            add({"Min", 1, 1, MinNode, {}, {}, {}});
+            add({"Max", 1, 1, MaxNode, {}, {}, {}});
             add({"OneMinus", 1, 1, OneMinus, {}, {}, {}});
+            add({"Abs", 1, 1, AbsNode, {}, {}, {}});
+            add({"Sign", 1, 1, SignNode, {}, {}, {}});
+            add({"Floor", 1, 1, FloorNode, {}, {}, {}});
+            add({"Ceil", 1, 1, CeilNode, {}, {}, {}});
+            add({"Round", 1, 1, RoundNode, {}, {}, {}});
+            add({"Frac", 1, 1, FracNode, {}, {}, {}});
+            add({"Saturate", 1, 1, SaturateNode, {}, {}, {}});
             add({"Clamp", 1, 1, Clamp, {}, {}, {}});
             add({"Power", 1, 1, Power, {}, {}, {}});
             add({"Lerp", 1, 1, Lerp, {}, {}, {}});
+            add({"Step", 1, 1, StepNode, {}, {}, {}});
+            add({"Smoothstep", 1, 1, SmoothstepNode, {}, {}, {}});
+            add({"Remap", 1, 1, RemapNode, {}, {}, {}});
             add({"Sin", 1, 1, Sin, {}, {}, {}});
             add({"Cos", 1, 1, Cos, {}, {}, {}});
+            add({"Sqrt", 1, 1, SqrtNode, {}, {}, {}});
+            add({"Exp", 1, 1, ExpNode, {}, {}, {}});
+            add({"Log", 1, 1, LogNode, {}, {}, {}});
+            add({"Atan2", 1, 1, Atan2Node, {}, {}, {}});
+            add({"Dot", 1, 1, DotNode, {}, {}, {}});
+            add({"Cross", 1, 1, CrossNode, {}, {}, {}});
+            add({"Normalize", 1, 1, NormalizeNode, {}, {}, {}});
+            add({"Length", 1, 1, LengthNode, {}, {}, {}});
+            add({"Distance", 1, 1, DistanceNode, {}, {}, {}});
+            add({"Reflect", 1, 1, ReflectNode, {}, {}, {}});
+            add({"Refract", 1, 1, RefractNode, {}, {}, {}});
+            add({"TransformVector", 1, 1, TransformVectorNode, {}, {}, {}});
+            add({"Branch", 1, 1, BranchNode, {}, {}, {}});
+            add({"StaticSwitch", 1, 1, StaticSwitchNode, {}, {}, {}});
+            add({"DitherTemporalAA", 1, 1, DitherTemporalAANode, {}, {}, {}});
             add({"Split", 1, 1, Split, {}, {}, {}});
             add({"Combine", 1, 1, Combine, {}, {}, {}});
+            add({"Swizzle", 1, 1, SwizzleNode, {}, {}, {}});
             add({"TilingAndOffset", 1, 1, TilingAndOffset, {}, {}, {}});
+            add({"RotateUV", 1, 1, RotateUVNode, {}, {}, {}});
+            add({"Panner", 1, 1, PannerNode, {}, {}, {}});
+            add({"SimplexNoise", 1, 1, SimplexNoiseNode, {}, {}, {}});
+            add({"VoronoiNoise", 1, 1, VoronoiNoiseNode, {}, {}, {}});
+            add({"FBM", 1, 1, FBMNode, {}, {}, {}});
             add({"SampleTexture2D", 2, 2, Texture, "texturePath", "colorSpace", "sampler", "fallback"});
             add({"SampleTexture2DLOD", 1, 1, TextureLOD, "texturePath", "colorSpace", "sampler", "fallback"});
+            add({"TextureParameter2D", 1, 1, Texture, "texturePath", "colorSpace", "sampler", "fallback", false, {}, std::string("parameterName")});
+            add({"TriplanarSample", 1, 1, TriplanarSampleNode, "texturePath", "colorSpace", "sampler", "fallback", false, {}, std::string("parameterName")});
+            add({"ParallaxOcclusionMapping", 1, 1, ParallaxOcclusionMappingNode, "texturePath", "colorSpace", "sampler", "fallback", false, {}, std::string("parameterName")});
             add({"UnpackNormal", 1, 1, UnpackNormal, {}, {}, {}});
             add({"BlendNormal", 1, 1, BlendNormal, {}, {}, {}});
             add({"Fresnel", 1, 1, Fresnel, {}, {}, {}});

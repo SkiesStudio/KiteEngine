@@ -173,6 +173,26 @@ static float4 g_KiteGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);
 static float3 g_KiteGraphViewDir = float3(0.0, 0.0, 1.0);
 static float  g_KiteGraphTime = 0.0;
 static float3 g_KiteGraphWorldPos = float3(0.0, 0.0, 0.0);
+static float3 g_KiteGraphWorldPosDX = float3(0.0, 0.0, 0.0);
+static float3 g_KiteGraphWorldPosDY = float3(0.0, 0.0, 0.0);
+static float4 g_KiteGraphVertexColor = float4(1.0, 1.0, 1.0, 1.0);
+static float2 g_KiteGraphUV1 = float2(0.0, 0.0);
+static float3 g_KiteGraphCameraPos = float3(0.0, 0.0, 0.0);
+static float3 g_KiteGraphObjectPos = float3(0.0, 0.0, 0.0);
+static float4 g_KiteGraphObjectBounds = float4(0.5, 0.5, 0.5, 0.8660254);
+static float  g_KiteGraphInstanceRandom = 0.0;
+static float4 g_KiteGraphScreenPos = float4(0.0, 0.0, 0.0, 0.0);
+static float  g_KiteGraphSceneDepth = 0.0;
+static float  g_KiteGraphPixelDepth = 0.0;
+static float  g_KiteGraphIsFrontFace = 1.0;
+
+float KiteHashInstanceRandom(uint2 identityXY) {
+    uint h = identityXY.x * 0x9E3779B1u ^ identityXY.y * 0x85EBCA77u + 0xC2B2AE3Du;
+    h ^= h >> 16u;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15u;
+    return float(h & 0x00FFFFFFu) / 16777216.0;
+}
 
 float3 KiteComputeWorldNormalFromInstance(GPUInstanceData inst, float3 localN) {
     float3 aCol = inst.WorldCol0.xyz;
@@ -246,6 +266,7 @@ float3 KiteEvaluateWorldNormalFromTBN(float3 worldNormal, float4 worldTangent, f
 }
 
 #include "WindCommon.hlsli"
+#include "KiteDepthCommon.hlsli"
 
 // @KITE_GRAPH_DECLARATIONS@
 // @KITE_GRAPH_FUNCTION@
@@ -410,21 +431,42 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float4 wPos2 = KiteInstanceTransformPoint(inst, v2.Position);
 #ifdef KITE_MATERIAL_GRAPH_HAS_WPO
     {
+        float3 camPosWPO = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
+        float4 instBounds = float4((inst.LocalBoundsMaxAndPad.xyz - inst.LocalBoundsMinAndScale.xyz) * 0.5, max(inst.WorldBoundsSphere.w, 0.001));
+        float  instRand = KiteHashInstanceRandom(inst.IdentityAndGeneration.xy);
         KiteWPOInput wpoIn0;
         wpoIn0.LocalPos = v0.Position;
         wpoIn0.WorldPos = wPos0.xyz;
         wpoIn0.WorldNormal = KiteComputeWorldNormalFromInstance(inst, v0.Normal);
         wpoIn0.TexCoord = v0.TexCoord;
+        wpoIn0.VertexColor = v0.Color;
+        wpoIn0.UV1 = v0.TexCoord;
+        wpoIn0.ObjectPos = inst.WorldCol3.xyz;
+        wpoIn0.ObjectBounds = instBounds;
+        wpoIn0.InstanceRandom = instRand;
+        wpoIn0.CameraPos = camPosWPO;
         KiteWPOInput wpoIn1;
         wpoIn1.LocalPos = v1.Position;
         wpoIn1.WorldPos = wPos1.xyz;
         wpoIn1.WorldNormal = KiteComputeWorldNormalFromInstance(inst, v1.Normal);
         wpoIn1.TexCoord = v1.TexCoord;
+        wpoIn1.VertexColor = v1.Color;
+        wpoIn1.UV1 = v1.TexCoord;
+        wpoIn1.ObjectPos = inst.WorldCol3.xyz;
+        wpoIn1.ObjectBounds = instBounds;
+        wpoIn1.InstanceRandom = instRand;
+        wpoIn1.CameraPos = camPosWPO;
         KiteWPOInput wpoIn2;
         wpoIn2.LocalPos = v2.Position;
         wpoIn2.WorldPos = wPos2.xyz;
         wpoIn2.WorldNormal = KiteComputeWorldNormalFromInstance(inst, v2.Normal);
         wpoIn2.TexCoord = v2.TexCoord;
+        wpoIn2.VertexColor = v2.Color;
+        wpoIn2.UV1 = v2.TexCoord;
+        wpoIn2.ObjectPos = inst.WorldCol3.xyz;
+        wpoIn2.ObjectBounds = instBounds;
+        wpoIn2.InstanceRandom = instRand;
+        wpoIn2.CameraPos = camPosWPO;
         wPos0.xyz += KiteEvaluateWPO(wpoIn0, u_ResolveTimeParams.x, mat.TextureIndices1AndMeta.x);
         wPos1.xyz += KiteEvaluateWPO(wpoIn1, u_ResolveTimeParams.x, mat.TextureIndices1AndMeta.x);
         wPos2.xyz += KiteEvaluateWPO(wpoIn2, u_ResolveTimeParams.x, mat.TextureIndices1AndMeta.x);
@@ -475,7 +517,8 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float3 geomN = KiteSafeNormal(nrmWS, float3(0.0, 1.0, 0.0));
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
     float3 V = KiteSafeNormal(camPos - worldPos, geomN);
-    if (dot(geomN, V) < 0.0) {
+    bool frontFacing = dot(geomN, V) >= 0.0;
+    if (!frontFacing) {
         geomN = -geomN;
     }
     g_KiteGraphWorldNormal = geomN;
@@ -483,6 +526,21 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     g_KiteGraphViewDir = V;
     g_KiteGraphTime = u_ResolveTimeParams.x;
     g_KiteGraphWorldPos = worldPos;
+    g_KiteGraphWorldPosDX = dLambdaDX.x * wPos0.xyz + dLambdaDX.y * wPos1.xyz + dLambdaDX.z * wPos2.xyz;
+    g_KiteGraphWorldPosDY = dLambdaDY.x * wPos0.xyz + dLambdaDY.y * wPos1.xyz + dLambdaDY.z * wPos2.xyz;
+    g_KiteGraphVertexColor = lambda.x * v0.Color + lambda.y * v1.Color + lambda.z * v2.Color;
+    g_KiteGraphUV1 = rawUV;
+    g_KiteGraphCameraPos = camPos;
+    g_KiteGraphObjectPos = inst.WorldCol3.xyz;
+    g_KiteGraphObjectBounds = float4(
+        (inst.LocalBoundsMaxAndPad.xyz - inst.LocalBoundsMinAndScale.xyz) * 0.5,
+        max(inst.WorldBoundsSphere.w, 0.001));
+    g_KiteGraphInstanceRandom = KiteHashInstanceRandom(inst.IdentityAndGeneration.xy);
+    g_KiteGraphScreenPos = float4(pixelCenter * u_ResolveViewportParams.zw, pixelCenter);
+    float rawSceneZ = g_SceneDepth.Load(int3(px, 0));
+    g_KiteGraphSceneDepth = KiteLinearizeSceneDepth(rawSceneZ, u_ResolveProjection);
+    g_KiteGraphPixelDepth = KiteLinearizeSceneDepth(visDepthZO, u_ResolveProjection);
+    g_KiteGraphIsFrontFace = frontFacing ? 1.0 : 0.0;
 
     MaterialSurface surf = KiteEvaluateMaterialCompute(rawUV, dUVdx, dUVdy, mat.TextureIndices1AndMeta.x);
 
@@ -550,21 +608,42 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         float4 prevW2 = KiteInstanceTransformPrevPoint(inst, prevLocal2);
 #ifdef KITE_MATERIAL_GRAPH_HAS_WPO
         {
+            float3 prevCamPosWPO = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
+            float4 prevInstBounds = float4((inst.LocalBoundsMaxAndPad.xyz - inst.LocalBoundsMinAndScale.xyz) * 0.5, max(inst.WorldBoundsSphere.w, 0.001));
+            float  prevInstRand = KiteHashInstanceRandom(inst.IdentityAndGeneration.xy);
             KiteWPOInput prevWpoIn0;
             prevWpoIn0.LocalPos = v0.Position;
             prevWpoIn0.WorldPos = prevW0.xyz;
             prevWpoIn0.WorldNormal = KiteComputePrevWorldNormalFromInstance(inst, v0.Normal);
             prevWpoIn0.TexCoord = v0.TexCoord;
+            prevWpoIn0.VertexColor = v0.Color;
+            prevWpoIn0.UV1 = v0.TexCoord;
+            prevWpoIn0.ObjectPos = inst.PrevWorldCol3.xyz;
+            prevWpoIn0.ObjectBounds = prevInstBounds;
+            prevWpoIn0.InstanceRandom = prevInstRand;
+            prevWpoIn0.CameraPos = prevCamPosWPO;
             KiteWPOInput prevWpoIn1;
             prevWpoIn1.LocalPos = v1.Position;
             prevWpoIn1.WorldPos = prevW1.xyz;
             prevWpoIn1.WorldNormal = KiteComputePrevWorldNormalFromInstance(inst, v1.Normal);
             prevWpoIn1.TexCoord = v1.TexCoord;
+            prevWpoIn1.VertexColor = v1.Color;
+            prevWpoIn1.UV1 = v1.TexCoord;
+            prevWpoIn1.ObjectPos = inst.PrevWorldCol3.xyz;
+            prevWpoIn1.ObjectBounds = prevInstBounds;
+            prevWpoIn1.InstanceRandom = prevInstRand;
+            prevWpoIn1.CameraPos = prevCamPosWPO;
             KiteWPOInput prevWpoIn2;
             prevWpoIn2.LocalPos = v2.Position;
             prevWpoIn2.WorldPos = prevW2.xyz;
             prevWpoIn2.WorldNormal = KiteComputePrevWorldNormalFromInstance(inst, v2.Normal);
             prevWpoIn2.TexCoord = v2.TexCoord;
+            prevWpoIn2.VertexColor = v2.Color;
+            prevWpoIn2.UV1 = v2.TexCoord;
+            prevWpoIn2.ObjectPos = inst.PrevWorldCol3.xyz;
+            prevWpoIn2.ObjectBounds = prevInstBounds;
+            prevWpoIn2.InstanceRandom = prevInstRand;
+            prevWpoIn2.CameraPos = prevCamPosWPO;
             prevW0.xyz += KiteEvaluateWPO(prevWpoIn0, u_ResolveTimeParams.y, mat.TextureIndices1AndMeta.x);
             prevW1.xyz += KiteEvaluateWPO(prevWpoIn1, u_ResolveTimeParams.y, mat.TextureIndices1AndMeta.x);
             prevW2.xyz += KiteEvaluateWPO(prevWpoIn2, u_ResolveTimeParams.y, mat.TextureIndices1AndMeta.x);

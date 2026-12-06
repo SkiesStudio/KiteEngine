@@ -130,6 +130,11 @@ namespace Kite {
         if (result.empty()) {
             throw std::runtime_error("Missing PBRCommon.hlsli in RHIShaderLibrary");
         }
+        std::string depthCommon = lib.LoadShaderSource("KiteDepthCommon.hlsli");
+        if (depthCommon.empty()) {
+            throw std::runtime_error("Missing KiteDepthCommon.hlsli in RHIShaderLibrary");
+        }
+        result += "\n" + depthCommon;
         result += "\n#line 1 \"mg_surface_template\"\n";
         std::string body = lib.LoadShaderSource("MaterialSurface.hlsl");
         if (body.empty()) {

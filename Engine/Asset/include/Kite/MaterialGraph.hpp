@@ -108,6 +108,7 @@ namespace Kite {
     public:
         KITE_API bool Register(MaterialNodeDefinition definition, MaterialGraphDiagnostic* error = nullptr);
         KITE_API const MaterialNodeDefinition* Find(std::string_view type) const;
+        const std::map<std::string, MaterialNodeDefinition, std::less<>>& Definitions() const noexcept { return m_Definitions; }
         KITE_API static const MaterialNodeRegistry& Builtins();
     private:
         std::map<std::string, MaterialNodeDefinition, std::less<>> m_Definitions;
@@ -191,5 +192,10 @@ namespace Kite {
         KITE_API static bool Save(const std::filesystem::path& path, const MaterialGraphDocument& document,
                          MaterialGraphDiagnostic* error = nullptr,
                          const MaterialNodeRegistry& registry = MaterialNodeRegistry::Builtins());
+        // Applies compile-time StaticSwitch boolean overrides onto a copy of document,
+        // leaving non-matching nodes and authored metadata intact.
+        KITE_API static MaterialGraphDocument ApplyStaticSwitchOverrides(
+            const MaterialGraphDocument& document,
+            const std::vector<std::pair<std::string, bool>>& overrides);
     };
 }

@@ -399,6 +399,32 @@ namespace {
             return matches(node.Inputs, s.Inputs) && matches(node.Outputs, s.Outputs);
         });
         if (signature == definition->Signatures.end()) Fail("MG_PIN", "Declared pins do not match a registered node signature", node.Source, node.ID);
+        if (node.Type == "Swizzle") {
+            std::string mask = "xyz";
+            for (const auto& [pname, pval] : resolved.Properties) {
+                if (pname == "mask") mask = std::get<std::string>(pval);
+            }
+            if (mask.empty() || mask.size() > 4u) {
+                Fail("MG_SWIZZLE", "Swizzle mask must be 1 to 4 components (x/y/z/w or r/g/b/a)", node.Source, node.ID, "mask");
+            }
+            const bool rgba = (mask[0] == 'r' || mask[0] == 'g' || mask[0] == 'b' || mask[0] == 'a');
+            const size_t inW = MaterialGraphInternal::Width(signature->Inputs[0].Type.value());
+            for (char ch : mask) {
+                const bool isRgba = (ch == 'r' || ch == 'g' || ch == 'b' || ch == 'a');
+                const bool isXyzw = (ch == 'x' || ch == 'y' || ch == 'z' || ch == 'w');
+                if ((rgba && !isRgba) || (!rgba && !isXyzw)) {
+                    Fail("MG_SWIZZLE", "Swizzle mask mixes xyzw and rgba or has invalid component", node.Source, node.ID, "mask");
+                }
+                const size_t idx = (ch == 'x' || ch == 'r') ? 0u : (ch == 'y' || ch == 'g') ? 1u : (ch == 'z' || ch == 'b') ? 2u : 3u;
+                if (idx >= inW) {
+                    Fail("MG_SWIZZLE", "Swizzle component out of range for input vector width", node.Source, node.ID, "mask");
+                }
+            }
+            const auto outW = MaterialGraphInternal::Width(signature->Outputs[0].Type.value());
+            if (outW != mask.size()) {
+                Fail("MG_SWIZZLE", "Swizzle output pin width does not match mask length", node.Source, node.ID, "mask");
+            }
+        }
         auto resolvedPins = [&](const auto& pins) {
             std::vector<PinSpec> result;
             for (const auto& pin : pins) result.emplace_back(pin.Name, pin.Type ? *pin.Type : *parameterType);
@@ -487,9 +513,30 @@ namespace {
         if (order.size() != nodes.size()) Fail("MG_CYCLE", "Material graph contains a cycle (including unused nodes)", doc.Source);
         std::set<uint64_t> reachable;
         std::vector<uint64_t> stack{ir.OutputNode};
+        auto resolveStaticSwitchActivePin = [&](const ResolvedNode& resolved) {
+            bool takeTrue = false;
+            for (const auto& [pname, pval] : resolved.Properties) {
+                if (pname == "defaultValue") {
+                    if (const auto* b = std::get_if<bool>(&pval)) {
+                        takeTrue = *b;
+                    }
+                    break;
+                }
+            }
+            return std::string(takeTrue ? "true" : "false");
+        };
         while (!stack.empty()) {
             auto id = stack.back(); stack.pop_back();
-            if (reachable.insert(id).second) for (auto dependency : dependencies[id]) stack.push_back(dependency);
+            if (!reachable.insert(id).second) continue;
+            const auto& sourceNode = *nodes.at(id);
+            if (sourceNode.Type == "StaticSwitch") {
+                const std::string activePin = resolveStaticSwitchActivePin(resolvedNodes.at(id));
+                if (auto conn = incoming.find({id, activePin}); conn != incoming.end()) {
+                    stack.push_back(conn->second->From.NodeID);
+                }
+            } else {
+                for (auto dependency : dependencies[id]) stack.push_back(dependency);
+            }
         }
         std::set<std::string> usedParameters;
         for (auto id : order) if (reachable.contains(id)) {
@@ -499,13 +546,23 @@ namespace {
             node.ID = id; node.Type = source.Type; node.DefinitionRevision = resolved.Definition->Revision;
             node.Attributes = resolved.Attributes; node.Properties = resolved.Properties;
             if (resolved.Parameter) usedParameters.insert(*resolved.Parameter);
+            const std::optional<std::string> activeSwitchPin = (source.Type == "StaticSwitch")
+                ? std::optional<std::string>(resolveStaticSwitchActivePin(resolved))
+                : std::nullopt;
             for (const auto& pin : source.Inputs) {
                 MaterialIRInput input; input.Name = pin.Name; input.Type = pin.Type;
-                if (auto connection = incoming.find({id, pin.Name}); connection != incoming.end()) {
-                    input.Connection = connection->second->From;
-                    const auto* output = FindPin(nodes.at(input.Connection->NodeID)->Outputs, input.Connection->Pin);
-                    if (output->Type != input.Type) input.Conversion = MaterialInputConversion::ScalarSplat;
-                } else input.Default = pin.Default;
+                const bool followConnection = !activeSwitchPin.has_value() || pin.Name == *activeSwitchPin;
+                if (followConnection) {
+                    if (auto connection = incoming.find({id, pin.Name}); connection != incoming.end()) {
+                        input.Connection = connection->second->From;
+                        const auto* output = FindPin(nodes.at(input.Connection->NodeID)->Outputs, input.Connection->Pin);
+                        if (output->Type != input.Type) input.Conversion = MaterialInputConversion::ScalarSplat;
+                    } else input.Default = pin.Default;
+                } else {
+                    input.Default = pin.Default
+                        ? pin.Default
+                        : MaterialValue{pin.Type, std::vector<float>(MaterialGraphInternal::Width(pin.Type), 0.0f)};
+                }
                 node.Inputs.push_back(std::move(input));
             }
             for (const auto& pin : source.Outputs) node.Outputs.emplace_back(pin.Name, pin.Type);
@@ -628,5 +685,41 @@ namespace {
             std::string message;
             if (!FileSystem::WriteIdentifiedTextFile(path, source, &message, document.Identity)) Fail("MG_IO", message);
         });
+    }
+
+    MaterialGraphDocument MaterialGraph::ApplyStaticSwitchOverrides(
+        const MaterialGraphDocument& document,
+        const std::vector<std::pair<std::string, bool>>& overrides) {
+        MaterialGraphDocument result = document;
+        if (overrides.empty()) return result;
+        for (auto& node : result.Nodes) {
+            if (node.Type != "StaticSwitch") continue;
+            std::string switchName;
+            for (const auto& prop : node.Properties) {
+                if (prop.Name == "name") {
+                    if (const auto* s = std::get_if<std::string>(&prop.Value)) {
+                        switchName = *s;
+                    }
+                    break;
+                }
+            }
+            if (switchName.empty()) continue;
+            for (const auto& [ovName, ovVal] : overrides) {
+                if (ovName != switchName) continue;
+                bool updated = false;
+                for (auto& prop : node.Properties) {
+                    if (prop.Name == "defaultValue") {
+                        prop.Value = ovVal;
+                        updated = true;
+                        break;
+                    }
+                }
+                if (!updated) {
+                    node.Properties.push_back({"defaultValue", ovVal, {}});
+                }
+                break;
+            }
+        }
+        return result;
     }
 }

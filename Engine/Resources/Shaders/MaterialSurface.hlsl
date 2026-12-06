@@ -116,12 +116,41 @@ cbuffer EngineRefraction : register(b9, space0) {
 #include "WindCommon.hlsli"
 
 // Per-invocation surface context populated before KiteEvaluateMaterial(float2)
-// so context-aware nodes such as Fresnel keep the 1-arg surface ABI compatible.
+// so context-aware nodes keep the 1-arg surface ABI compatible.
 static float3 g_KiteGraphWorldNormal = float3(0.0, 1.0, 0.0);
 static float4 g_KiteGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);
 static float3 g_KiteGraphViewDir = float3(0.0, 0.0, 1.0);
 static float  g_KiteGraphTime = 0.0;
 static float3 g_KiteGraphWorldPos = float3(0.0, 0.0, 0.0);
+static float4 g_KiteGraphVertexColor = float4(1.0, 1.0, 1.0, 1.0);
+static float2 g_KiteGraphUV1 = float2(0.0, 0.0);
+static float3 g_KiteGraphCameraPos = float3(0.0, 0.0, 0.0);
+static float3 g_KiteGraphObjectPos = float3(0.0, 0.0, 0.0);
+static float4 g_KiteGraphObjectBounds = float4(0.5, 0.5, 0.5, 0.8660254);
+static float  g_KiteGraphInstanceRandom = 0.0;
+static float4 g_KiteGraphScreenPos = float4(0.0, 0.0, 0.0, 0.0);
+static float  g_KiteGraphSceneDepth = 0.0;
+static float  g_KiteGraphPixelDepth = 0.0;
+static float  g_KiteGraphIsFrontFace = 1.0;
+
+float KiteHashObjectRandom(float3 objPos) {
+    uint3 q = asuint(round(objPos * 100.0));
+    uint h = q.x * 1664525u + q.y * 1013904223u + q.z * 22695477u + 1u;
+    h ^= h >> 16u;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15u;
+    return float(h & 0x00FFFFFFu) / 16777216.0;
+}
+
+float4 KiteComputeObjectBoundsFromModel(float4x4 modelMat) {
+    float3 center = mul(modelMat, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    float3 ext = float3(
+        length(mul((float3x3)modelMat, float3(0.5, 0.0, 0.0))),
+        length(mul((float3x3)modelMat, float3(0.0, 0.5, 0.0))),
+        length(mul((float3x3)modelMat, float3(0.0, 0.0, 0.5))));
+    (void)center;
+    return float4(ext, length(ext));
+}
 
 struct KiteParticleContext {
     float4 Color;
@@ -204,6 +233,7 @@ struct VSInput {
     float3 Normal : NORMAL;
     float4 Tangent : TANGENT;
     float2 TexCoord : TEXCOORD0;
+    float4 Color : COLOR0;
 };
 struct PSInput {
     float4 Position : SV_Position;
@@ -211,6 +241,8 @@ struct PSInput {
     float3 Normal : NORMAL0;
     float4 Tangent : TANGENT0;
     float2 TexCoord : TEXCOORD0;
+    float4 VertexColor : COLOR1;
+    float2 UV1 : TEXCOORD7;
 #ifdef KITE_PARTICLE_VERTEX
     float4 ParticleColor      : COLOR0;
     float2 ParticleAge        : TEXCOORD1;
@@ -235,12 +267,20 @@ PSInput VSMain(VSInput input) {
     float sign = dot(a, cross(b,c)) < 0 ? -1.0 : 1.0;
     float3 normal = (cross(b,c)*input.Normal.x + cross(c,a)*input.Normal.y + cross(a,b)*input.Normal.z)*sign;
     output.Normal = KiteSafeNormal(normal, float3(0,1,0));
+    output.VertexColor = input.Color;
+    output.UV1 = input.TexCoord;
 #ifdef KITE_MATERIAL_GRAPH_HAS_WPO
     KiteWPOInput wpoIn;
     wpoIn.LocalPos = input.Position;
     wpoIn.WorldPos = world.xyz;
     wpoIn.WorldNormal = output.Normal;
     wpoIn.TexCoord = input.TexCoord;
+    wpoIn.VertexColor = input.Color;
+    wpoIn.UV1 = input.TexCoord;
+    wpoIn.ObjectPos = mul(u_Model, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    wpoIn.ObjectBounds = KiteComputeObjectBoundsFromModel(u_Model);
+    wpoIn.InstanceRandom = KiteHashObjectRandom(wpoIn.ObjectPos);
+    wpoIn.CameraPos = u_CameraPosition.xyz;
     world.xyz += KiteEvaluateWPO(wpoIn, u_Time);
 #endif
     output.Position = mul(u_ViewProjection, world);
@@ -290,11 +330,13 @@ PSInput VSMainSkinned(SkinnedVSInput input) {
     tangent = tangent - output.Normal * dot(output.Normal, tangent);
     output.Tangent = float4(KiteSafeNormal(tangent, float3(1, 0, 0)), skinnedTangent.w * signDet);
     output.TexCoord = input.TexCoord;
+    output.VertexColor = input.Color;
+    output.UV1 = input.TexCoord1;
     return output;
 }
 #endif
 
-void KiteSetGraphSurfaceContext(PSInput input) {
+void KiteSetGraphSurfaceContext(PSInput input, bool isFrontFace = true) {
     KiteResetParticleContext(input.TexCoord);
     float3 geomNormal = KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
@@ -307,6 +349,36 @@ void KiteSetGraphSurfaceContext(PSInput input) {
     g_KiteGraphViewDir = viewDir;
     g_KiteGraphTime = u_Time;
     g_KiteGraphWorldPos = input.WorldPos;
+    g_KiteGraphVertexColor = input.VertexColor;
+    g_KiteGraphUV1 = input.UV1;
+    g_KiteGraphCameraPos = u_CameraPosition.xyz;
+    g_KiteGraphObjectPos = mul(u_Model, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    g_KiteGraphObjectBounds = KiteComputeObjectBoundsFromModel(u_Model);
+    g_KiteGraphInstanceRandom = KiteHashObjectRandom(g_KiteGraphObjectPos);
+    float2 rcpScreen = u_FogScreenSize.zw;
+    if (rcpScreen.x <= 0.0 || rcpScreen.y <= 0.0) {
+#ifdef KITE_GRAPH_USES_SCENE_DEPTH
+        uint sdW = 1u, sdH = 1u;
+        u_OpaqueSceneDepth.GetDimensions(sdW, sdH);
+        rcpScreen = float2(1.0 / float(max(sdW, 1u)), 1.0 / float(max(sdH, 1u)));
+#else
+        rcpScreen = float2(1.0 / 1280.0, 1.0 / 720.0);
+#endif
+    }
+    g_KiteGraphScreenPos = float4(input.Position.xy * rcpScreen, input.Position.xy);
+    g_KiteGraphPixelDepth = KiteLinearizeSceneDepth(input.Position.z, u_Projection);
+    g_KiteGraphIsFrontFace = isFrontFace ? 1.0 : 0.0;
+#ifdef KITE_GRAPH_USES_SCENE_DEPTH
+    {
+        uint sdW = 1u, sdH = 1u;
+        u_OpaqueSceneDepth.GetDimensions(sdW, sdH);
+        int2 depthPx = clamp(int2(input.Position.xy), int2(0, 0), int2(int(max(sdW, 1u)) - 1, int(max(sdH, 1u)) - 1));
+        float rawSceneZ = u_OpaqueSceneDepth.Load(int3(depthPx, 0));
+        g_KiteGraphSceneDepth = KiteLinearizeSceneDepth(rawSceneZ, u_Projection);
+    }
+#else
+    g_KiteGraphSceneDepth = g_KiteGraphPixelDepth;
+#endif
 }
 
 uint KiteResolveGraphSurfaceType(MaterialSurface surface) {
@@ -327,8 +399,8 @@ float KiteResolveGraphOpacity(MaterialSurface surface) {
 #endif
 }
 
-ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
-    KiteSetGraphSurfaceContext(input);
+ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace = true) {
+    KiteSetGraphSurfaceContext(input, isFrontFace);
     MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
     const uint effectiveSurfaceType = KiteResolveGraphSurfaceType(surface);
     const float alpha = KiteResolveGraphOpacity(surface);
@@ -390,20 +462,20 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
     return eval;
 }
 
-ReflectionSurfaceOutput EvaluateReflectionSurface(PSInput input) {
-    ForwardSurfaceEval eval = EvaluateForwardSurface(input);
+ReflectionSurfaceOutput EvaluateReflectionSurface(PSInput input, bool isFrontFace = true) {
+    ForwardSurfaceEval eval = EvaluateForwardSurface(input, isFrontFace);
     return MakeMaterialReflectionSurfaceOutput(eval.Color, eval.Environment, eval.Response, eval.Roughness, eval.ReflectionEnabled);
 }
 
-float4 PSMain(PSInput input) : SV_Target0 { return EvaluateForwardSurface(input).Color; }
-ReflectionSurfaceOutput PSReflectionMain(PSInput input) { return EvaluateReflectionSurface(input); }
-SubsurfaceSurfaceOutput PSSSSMain(PSInput input) {
-    ForwardSurfaceEval eval = EvaluateForwardSurface(input);
+float4 PSMain(PSInput input, bool isFrontFace : SV_IsFrontFace) : SV_Target0 { return EvaluateForwardSurface(input, isFrontFace).Color; }
+ReflectionSurfaceOutput PSReflectionMain(PSInput input, bool isFrontFace : SV_IsFrontFace) { return EvaluateReflectionSurface(input, isFrontFace); }
+SubsurfaceSurfaceOutput PSSSSMain(PSInput input, bool isFrontFace : SV_IsFrontFace) {
+    ForwardSurfaceEval eval = EvaluateForwardSurface(input, isFrontFace);
     return MakeSubsurfaceSurfaceOutput(eval.Color, eval.DiffuseSSS, eval.ControlSSS,
         eval.CrispSpecularAndEmissive, u_SubsurfaceObjectKey);
 }
-ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input) {
-    ForwardSurfaceEval eval = EvaluateForwardSurface(input);
+ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input, bool isFrontFace : SV_IsFrontFace) {
+    ForwardSurfaceEval eval = EvaluateForwardSurface(input, isFrontFace);
     return MakeReflectionSubsurfaceSurfaceOutput(eval.Color, eval.Environment, eval.Response, eval.Roughness,
         eval.ReflectionEnabled, eval.DiffuseSSS, eval.ControlSSS, eval.CrispSpecularAndEmissive, u_SubsurfaceObjectKey);
 }
@@ -411,8 +483,8 @@ ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input) {
 // Material Graphs use this companion entry point for the screen-space normal
 // producer. It evaluates the same authored graph function and TBN path as the
 // color pass, so GTAO/SSR never silently fall back to the default descriptor.
-float4 PSNormalMain(PSInput input) : SV_Target0 {
-    KiteSetGraphSurfaceContext(input);
+float4 PSNormalMain(PSInput input, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    KiteSetGraphSurfaceContext(input, isFrontFace);
     MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
     const uint effectiveSurfaceType = KiteResolveGraphSurfaceType(surface);
     if (effectiveSurfaceType == 1u && KiteResolveGraphOpacity(surface) < 0.5) {
@@ -432,8 +504,8 @@ struct Stage1ReceiverOutput {
     uint   LayerMask       : SV_Target1;
 };
 
-Stage1ReceiverOutput PSReceiverPrepMain(PSInput input) {
-    KiteSetGraphSurfaceContext(input);
+Stage1ReceiverOutput PSReceiverPrepMain(PSInput input, bool isFrontFace : SV_IsFrontFace) {
+    KiteSetGraphSurfaceContext(input, isFrontFace);
     MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
     if (KiteResolveGraphSurfaceType(surface) == 1u && KiteResolveGraphOpacity(surface) < 0.5) {
         discard;
@@ -447,8 +519,8 @@ Stage1ReceiverOutput PSReceiverPrepMain(PSInput input) {
 #endif
 
 #ifdef KITE_DEPTH_ONLY_PREPASS
-void PSDepthOnlyMain(PSInput input) {
-    KiteSetGraphSurfaceContext(input);
+void PSDepthOnlyMain(PSInput input, bool isFrontFace : SV_IsFrontFace) {
+    KiteSetGraphSurfaceContext(input, isFrontFace);
     MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
     if (KiteResolveGraphSurfaceType(surface) == 1u && KiteResolveGraphOpacity(surface) < 0.5) {
         discard;
@@ -567,6 +639,8 @@ PSInput VSMainParticleBillboard(uint vertexID : SV_VertexID, uint instanceID : S
     output.ParticleCustomData = customData;
     output.ParticleFlipbookUV = float4(uv0, uv1);
     output.ParticleAux = float4(ageBlend.y, dot(worldPos - u_VFXCameraPosAndTime.xyz, camFwd), quadUV.x, quadUV.y);
+    output.VertexColor = color;
+    output.UV1 = uv0;
     return output;
 }
 
@@ -627,6 +701,8 @@ PSInput VSMainParticleRibbon(uint vertexID : SV_VertexID) {
     output.ParticleCustomData = float4(0.0, 0.0, 0.0, 0.0);
     output.ParticleFlipbookUV = float4(ribbonUV, ribbonUV);
     output.ParticleAux = float4(0.0, dot(worldPos - camPos, camFwd), float(sideBit), node.VCoord);
+    output.VertexColor = col;
+    output.UV1 = ribbonUV;
     return output;
 }
 #endif
@@ -687,6 +763,8 @@ PSInput VSMainParticleMesh(ParticleMeshVSInput input, uint instanceID : SV_Insta
     output.ParticleCustomData = customData;
     output.ParticleFlipbookUV = float4(uv0, uv1);
     output.ParticleAux = float4(ageBlend.y, dot(worldPos - camPos, camFwd), input.TexCoord.x, input.TexCoord.y);
+    output.VertexColor = color;
+    output.UV1 = uv0;
     return output;
 }
 #endif
@@ -704,13 +782,28 @@ float3 KiteResolveParticleVertexNormal(PSInput input) {
     return geomNormal;
 }
 
-void KiteSetParticleGraphContext(PSInput input) {
+void KiteSetParticleGraphContext(PSInput input, bool isFrontFace = true) {
     float3 geomNormal = KiteResolveParticleVertexNormal(input);
     float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
     float3 viewDir = KiteSafeNormal(camPos - input.WorldPos, geomNormal);
     g_KiteGraphWorldNormal = geomNormal;
     g_KiteGraphWorldTangent = input.Tangent;
     g_KiteGraphViewDir = viewDir;
+    g_KiteGraphTime = u_Time;
+    g_KiteGraphWorldPos = input.WorldPos;
+    g_KiteGraphVertexColor = input.ParticleColor;
+    g_KiteGraphUV1 = input.UV1;
+    g_KiteGraphCameraPos = camPos;
+    g_KiteGraphObjectPos = mul(u_Model, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    g_KiteGraphObjectBounds = KiteComputeObjectBoundsFromModel(u_Model);
+    g_KiteGraphInstanceRandom = input.ParticleRandom.x;
+    float2 partRcp = (u_VFXCameraNearFarScreen.z > 0.0 && u_VFXCameraNearFarScreen.w > 0.0)
+        ? u_VFXCameraNearFarScreen.zw
+        : float2(1.0 / 1280.0, 1.0 / 720.0);
+    g_KiteGraphScreenPos = float4(input.Position.xy * partRcp, input.Position.xy);
+    g_KiteGraphPixelDepth = KiteLinearizeSceneDepth(input.Position.z, u_Projection);
+    g_KiteGraphSceneDepth = g_KiteGraphPixelDepth;
+    g_KiteGraphIsFrontFace = isFrontFace ? 1.0 : 0.0;
 
     g_KiteParticleContext.Color = input.ParticleColor;
     g_KiteParticleContext.Age = input.ParticleAge;
