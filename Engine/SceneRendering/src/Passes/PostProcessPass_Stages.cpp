@@ -1,4 +1,5 @@
 #include "PostProcessPassInternal.hpp"
+#include <Kite/ColorGradingLUT.hpp>
 #include <array>
 
 namespace Kite::Passes {
@@ -79,9 +80,19 @@ namespace Kite::Passes {
                 }
             }
         }
-        if (f.UseToneMap &&
-            !m_Recorder.PrepareUniform("ToneMapping", sizeof(RHIToneMappingConstants))) {
-            return RenderPassResult::Failed("PostProcessPass: failed to prepare ToneMapping uniform");
+        if (f.UseToneMap) {
+            if (f.Settings) {
+                SyncColorGradingLUT(f.Settings->ColorLUTPath);
+            }
+            if (!m_Recorder.PrepareUniform("ToneMapping", sizeof(RHIToneMappingConstants))) {
+                return RenderPassResult::Failed("PostProcessPass: failed to prepare ToneMapping uniform");
+            }
+            if (context.Graph) {
+                nri::Descriptor* lutSRV = GetActiveColorLUTSRV();
+                if (!lutSRV || !context.Graph->DeclareRead("ToneMapping", lutSRV)) {
+                    return RenderPassResult::Failed("PostProcessPass: failed to declare ToneMapping 3D LUT read");
+                }
+            }
         }
         if (f.UseToneMap && f.UseAutoExposure && context.Graph && f.Targets && f.Targets->GetExposure() &&
             !context.Graph->DeclareRead("ToneMapping", f.Targets->GetExposure()->GetSRV())) {
@@ -300,12 +311,32 @@ namespace Kite::Passes {
                 AutoExposureContract::MaxLogLuminance,
                 std::max(settings.AutoExposureSpeed, 0.0f),
                 (std::isfinite(i.DeltaTime) && i.DeltaTime > 0.0f) ? i.DeltaTime : 0.0f);
+            float minExp = settings.AutoExposureMin;
+            float maxExp = settings.AutoExposureMax;
+            float keyValue = settings.AutoExposureKeyValue;
+            float fallbackExp = settings.Exposure;
+            if (settings.UsePhysicalCameraExposure) {
+                ComputeAutoExposureBoundsFromEV100(
+                    settings.AutoExposureMinEV100,
+                    settings.AutoExposureMaxEV100,
+                    settings.ExposureCompensationEV,
+                    minExp,
+                    maxExp);
+                const float ev100 = ComputePhysicalCameraEV100(
+                    settings.CameraAperture,
+                    settings.CameraShutterSpeed,
+                    settings.CameraISO);
+                fallbackExp = ComputePhysicalExposureMultiplier(ev100, settings.ExposureCompensationEV);
+                keyValue *= std::exp2(std::clamp(
+                    std::isfinite(settings.ExposureCompensationEV) ? settings.ExposureCompensationEV : 0.0f,
+                    -8.0f, 8.0f));
+            }
             exposureConstants.ExposureLimits = glm::vec4(
-                settings.AutoExposureMin,
-                settings.AutoExposureMax,
-                settings.AutoExposureKeyValue,
+                minExp,
+                maxExp,
+                keyValue,
                 i.ResetAutoExposure ? 1.0f : 0.0f);
-            exposureConstants.ExposureFallback = glm::vec4(settings.Exposure, 0.0f, 0.0f, 0.0f);
+            exposureConstants.ExposureFallback = glm::vec4(fallbackExp, 0.0f, 0.0f, 0.0f);
 
             if (!beginPass("AutoExposureHistogramClear")) return false;
             if (!passUniform().UpdateData(&exposureConstants, sizeof(RHIExposureConstants))) return false;
@@ -612,10 +643,9 @@ namespace Kite::Passes {
         auto* toneMapInputTex = i.ToneMapInputTarget ? i.ToneMapInputTarget : i.IntermediateHDRTarget;
         if (useToneMap && toneMapInputTex && toneMapInputTex->IsValid()) {
             if (!beginPass("ToneMapping")) return false;
-            RHIToneMappingConstants toneConstants{};
-            toneConstants.Params = glm::vec4(settings.Exposure, settings.Gamma, static_cast<float>(settings.ToneMappingMode), settings.WhitePoint);
-            toneConstants.ColorGrading = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f);
-            toneConstants.Reserved[0].x = useAutoExposure ? 1.0f : 0.0f;
+            nri::Descriptor* activeLUTSRV = GetActiveColorLUTSRV();
+            const RHIToneMappingConstants toneConstants =
+                BuildToneMappingConstants(settings, useAutoExposure, activeLUTSRV != nullptr);
 
             nri::Texture* toneOutTexture = colorTarget;
             nri::Descriptor* toneOutRTV = colorRTV;
@@ -631,7 +661,8 @@ namespace Kite::Passes {
                                    outW, outH,
                                    i.ColorOutputFormat,
                                    toneConstants, &passUniform(),
-                                   useAutoExposure && viewTargets ? viewTargets->GetExposure()->GetSRV() : nullptr)) {
+                                   useAutoExposure && viewTargets ? viewTargets->GetExposure()->GetSRV() : nullptr,
+                                   activeLUTSRV)) {
                 return false;
             }
             ++i.DrawCallCount;

@@ -70,6 +70,33 @@ namespace Kite {
         mix(settings.TAAFeedbackMin);
         mix(settings.TAAFeedbackMax);
         mix(settings.WhitePoint);
+        mix(settings.AgXPunchy);
+        mix(settings.UseExactSRGBOETF);
+        mix(settings.ColorContrast);
+        mix(settings.ColorSaturation);
+        mix(settings.VignetteIntensity);
+        mix(settings.WhiteBalanceTemperature);
+        mix(settings.WhiteBalanceTint);
+        mix(settings.ColorLift.x);
+        mix(settings.ColorLift.y);
+        mix(settings.ColorLift.z);
+        mix(settings.ColorGamma.x);
+        mix(settings.ColorGamma.y);
+        mix(settings.ColorGamma.z);
+        mix(settings.ColorGain.x);
+        mix(settings.ColorGain.y);
+        mix(settings.ColorGain.z);
+        mix(settings.ColorLUTIntensity);
+        for (unsigned char c : settings.ColorLUTPath) {
+            mix(c);
+        }
+        mix(settings.UsePhysicalCameraExposure);
+        mix(settings.CameraAperture);
+        mix(settings.CameraShutterSpeed);
+        mix(settings.CameraISO);
+        mix(settings.ExposureCompensationEV);
+        mix(settings.AutoExposureMinEV100);
+        mix(settings.AutoExposureMaxEV100);
         mix(settings.BloomThreshold);
         mix(settings.BloomIntensity);
         mix(settings.BloomKnee);

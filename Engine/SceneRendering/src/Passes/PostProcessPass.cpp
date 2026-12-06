@@ -1,4 +1,5 @@
 #include "PostProcessPassInternal.hpp"
+#include <Kite/ColorGradingLUT.hpp>
 
 namespace Kite::Passes {
     using namespace RHI;
@@ -29,6 +30,11 @@ namespace Kite::Passes {
         m_ToneMappingConstantRing.Shutdown();
         m_ToneMappingDescriptorRing.Shutdown();
         m_ToneMappingSampler.Shutdown();
+        m_CustomColorLUT.Shutdown();
+        m_IdentityColorLUT.Shutdown();
+        m_LoadedColorLUTPath.clear();
+        m_LastColorLUTDiagnostic.clear();
+        m_HasProgrammaticColorLUT = false;
         m_ToneMappingVertexShader = {};
         m_ToneMappingPixelShader = {};
 
@@ -96,7 +102,7 @@ namespace Kite::Passes {
 
         nri::DescriptorRangeDesc ranges[2]{};
         ranges[0].baseRegisterIndex = 0;
-        ranges[0].descriptorNum = 2;
+        ranges[0].descriptorNum = 3; // t0: HDR scene, t1: AutoExposure, t2: 32x32x32 3D Color LUT
         ranges[0].descriptorType = nri::DescriptorType::TEXTURE;
         ranges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
         ranges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
@@ -147,7 +153,27 @@ namespace Kite::Passes {
             sizeof(RHIToneMappingConstants), RHIMemoryLocation::HostUpload, "ToneMappingConstantsBuffer");
         toneCBDesc.MinSlots = 3;
         toneCBDesc.MaxSlots = 8;
-        return m_ToneMappingConstantRing.Init(toneCBDesc);
+        if (!m_ToneMappingConstantRing.Init(toneCBDesc)) {
+            return false;
+        }
+
+        const auto identityLut = CreateIdentityColorGradingLUT(kCanonicalColorLUTSize);
+        std::vector<uint16_t> identityHalfRGBA;
+        if (!BakeColorGradingLUTToRGBA16F(identityLut, identityHalfRGBA, kCanonicalColorLUTSize)) {
+            KITE_CORE_WARN("PostProcessPass: Failed to bake identity 3D Color LUT.");
+            return false;
+        }
+        const auto lutDesc = RHITextureDesc::Volume3D(
+            kCanonicalColorLUTSize, kCanonicalColorLUTSize, kCanonicalColorLUTSize,
+            RHITextureFormat::RGBA16_FLOAT, "PostProcess_IdentityColorLUT_32");
+        if (!m_IdentityColorLUT.Init(lutDesc) ||
+            !m_IdentityColorLUT.UploadVolume3D(identityHalfRGBA.data(),
+                                                identityHalfRGBA.size() * sizeof(uint16_t),
+                                                nri::StageBits::FRAGMENT_SHADER)) {
+            KITE_CORE_WARN("PostProcessPass: Failed to upload identity 3D Color LUT.");
+            return false;
+        }
+        return true;
     }
 
     bool PostProcessPass::InitFXAA(const RHIDevice& device) {
@@ -641,6 +667,176 @@ namespace Kite::Passes {
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }
 
+    RHIToneMappingConstants PostProcessPass::BuildToneMappingConstants(const SceneRenderSettings& settings,
+                                                                       bool useAutoExposure,
+                                                                       bool hasColorLUT) {
+        RHIToneMappingConstants constants{};
+        float baseExposure = (std::isfinite(settings.Exposure) && settings.Exposure > 0.0f)
+            ? settings.Exposure : 1.0f;
+        float evCompScale = std::exp2(std::clamp(
+            std::isfinite(settings.ExposureCompensationEV) ? settings.ExposureCompensationEV : 0.0f,
+            -8.0f, 8.0f));
+        if (settings.UsePhysicalCameraExposure) {
+            const float ev100 = ComputePhysicalCameraEV100(
+                settings.CameraAperture, settings.CameraShutterSpeed, settings.CameraISO);
+            baseExposure = ComputePhysicalExposureMultiplier(ev100, settings.ExposureCompensationEV);
+            // If AutoExposure is also active, EV compensation will scale adapted exposure in shader;
+            // if manual physical camera is active, baseExposure already includes ExposureCompensationEV.
+            if (!useAutoExposure) {
+                evCompScale = 1.0f;
+            }
+        } else if (!useAutoExposure && std::abs(settings.ExposureCompensationEV) <= 1e-4f) {
+            evCompScale = 1.0f;
+        }
+
+        const int clampedMode = std::clamp(settings.ToneMappingMode, 0, kMaxToneMappingMode);
+        const float safeGamma = (std::isfinite(settings.Gamma) && settings.Gamma > 0.0f) ? settings.Gamma : 2.2f;
+        const float safeWhite = (std::isfinite(settings.WhitePoint) && settings.WhitePoint > 0.0f) ? settings.WhitePoint : 4.0f;
+        constants.Params = glm::vec4(baseExposure, safeGamma, static_cast<float>(clampedMode), safeWhite);
+
+        const float lutIntensity = hasColorLUT
+            ? std::clamp(std::isfinite(settings.ColorLUTIntensity) ? settings.ColorLUTIntensity : 0.0f, 0.0f, 1.0f)
+            : 0.0f;
+        constants.ColorGrading = glm::vec4(
+            std::clamp(std::isfinite(settings.ColorContrast) ? settings.ColorContrast : 1.0f, 0.25f, 2.5f),
+            std::clamp(std::isfinite(settings.ColorSaturation) ? settings.ColorSaturation : 1.0f, 0.0f, 2.5f),
+            std::clamp(std::isfinite(settings.VignetteIntensity) ? settings.VignetteIntensity : 0.0f, 0.0f, 1.0f),
+            lutIntensity);
+
+        constants.FlagsAndWhiteBalance = glm::vec4(
+            useAutoExposure ? 1.0f : 0.0f,
+            settings.AgXPunchy ? 1.0f : 0.0f,
+            std::clamp(std::isfinite(settings.WhiteBalanceTemperature) ? settings.WhiteBalanceTemperature : 6500.0f, 2000.0f, 12000.0f),
+            std::clamp(std::isfinite(settings.WhiteBalanceTint) ? settings.WhiteBalanceTint : 0.0f, -1.0f, 1.0f));
+
+        constants.ColorLift = glm::vec4(
+            glm::clamp(settings.ColorLift, glm::vec3(-0.5f), glm::vec3(0.5f)),
+            evCompScale);
+        constants.ColorGamma = glm::vec4(
+            glm::clamp(settings.ColorGamma, glm::vec3(0.2f), glm::vec3(3.0f)),
+            static_cast<float>(kCanonicalColorLUTSize));
+        constants.ColorGain = glm::vec4(
+            glm::clamp(settings.ColorGain, glm::vec3(0.0f), glm::vec3(4.0f)),
+            settings.UseExactSRGBOETF ? 1.0f : 0.0f);
+        return constants;
+    }
+
+    bool PostProcessPass::SetColorGradingLUTFromCubeText(std::string_view cubeText, std::string* outError) {
+        ColorGradingLUTData parsed;
+        std::string parseError;
+        if (!ParseCubeLUTText(cubeText, parsed, &parseError)) {
+            m_CustomColorLUT.Shutdown();
+            m_HasProgrammaticColorLUT = false;
+            m_LoadedColorLUTPath.clear();
+            m_LastColorLUTDiagnostic = "color_lut_load_failed:" + parseError;
+            KITE_CORE_WARN("PostProcessPass: {}", m_LastColorLUTDiagnostic);
+            if (outError) *outError = parseError;
+            return false;
+        }
+        std::vector<uint16_t> baked;
+        if (!BakeColorGradingLUTToRGBA16F(parsed, baked, kCanonicalColorLUTSize)) {
+            const std::string err = "Failed to resample .cube LUT to 32x32x32 RGBA16F";
+            m_CustomColorLUT.Shutdown();
+            m_HasProgrammaticColorLUT = false;
+            m_LoadedColorLUTPath.clear();
+            m_LastColorLUTDiagnostic = "color_lut_load_failed:" + err;
+            if (outError) *outError = err;
+            return false;
+        }
+        const auto lutDesc = RHITextureDesc::Volume3D(
+            kCanonicalColorLUTSize, kCanonicalColorLUTSize, kCanonicalColorLUTSize,
+            RHITextureFormat::RGBA16_FLOAT, "PostProcess_CustomColorLUT_32");
+        RHITexture uploaded;
+        if (!uploaded.Init(lutDesc) ||
+            !uploaded.UploadVolume3D(baked.data(), baked.size() * sizeof(uint16_t), nri::StageBits::FRAGMENT_SHADER)) {
+            const std::string err = "Failed to upload custom 3D Color LUT to GPU";
+            m_CustomColorLUT.Shutdown();
+            m_HasProgrammaticColorLUT = false;
+            m_LoadedColorLUTPath.clear();
+            m_LastColorLUTDiagnostic = "color_lut_load_failed:" + err;
+            if (outError) *outError = err;
+            return false;
+        }
+        m_CustomColorLUT = std::move(uploaded);
+        m_HasProgrammaticColorLUT = true;
+        m_LoadedColorLUTPath.clear();
+        m_LastColorLUTDiagnostic.clear();
+        if (outError) outError->clear();
+        return true;
+    }
+
+    bool PostProcessPass::LoadColorGradingLUTFile(const std::filesystem::path& path, std::string* outError) {
+        ColorGradingLUTData parsed;
+        std::string loadError;
+        if (!LoadCubeLUTFile(path, parsed, &loadError)) {
+            m_CustomColorLUT.Shutdown();
+            m_HasProgrammaticColorLUT = false;
+            m_LastColorLUTDiagnostic = "color_lut_load_failed:" + loadError;
+            KITE_CORE_WARN("PostProcessPass: {}", m_LastColorLUTDiagnostic);
+            if (outError) *outError = loadError;
+            return false;
+        }
+        std::vector<uint16_t> baked;
+        if (!BakeColorGradingLUTToRGBA16F(parsed, baked, kCanonicalColorLUTSize)) {
+            const std::string err = "Failed to resample .cube LUT to 32x32x32 RGBA16F";
+            m_CustomColorLUT.Shutdown();
+            m_HasProgrammaticColorLUT = false;
+            m_LastColorLUTDiagnostic = "color_lut_load_failed:" + err;
+            if (outError) *outError = err;
+            return false;
+        }
+        const auto lutDesc = RHITextureDesc::Volume3D(
+            kCanonicalColorLUTSize, kCanonicalColorLUTSize, kCanonicalColorLUTSize,
+            RHITextureFormat::RGBA16_FLOAT, "PostProcess_CustomColorLUT_32");
+        RHITexture uploaded;
+        if (!uploaded.Init(lutDesc) ||
+            !uploaded.UploadVolume3D(baked.data(), baked.size() * sizeof(uint16_t), nri::StageBits::FRAGMENT_SHADER)) {
+            const std::string err = "Failed to upload custom 3D Color LUT to GPU";
+            m_CustomColorLUT.Shutdown();
+            m_HasProgrammaticColorLUT = false;
+            m_LastColorLUTDiagnostic = "color_lut_load_failed:" + err;
+            if (outError) *outError = err;
+            return false;
+        }
+        m_CustomColorLUT = std::move(uploaded);
+        m_HasProgrammaticColorLUT = false;
+        m_LoadedColorLUTPath = path.string();
+        m_LastColorLUTDiagnostic.clear();
+        if (outError) outError->clear();
+        return true;
+    }
+
+    bool PostProcessPass::SyncColorGradingLUT(const std::string& path) {
+        if (path.empty()) {
+            if (!m_HasProgrammaticColorLUT && !m_LoadedColorLUTPath.empty()) {
+                m_CustomColorLUT.Shutdown();
+                m_LoadedColorLUTPath.clear();
+                m_LastColorLUTDiagnostic.clear();
+            }
+            return true;
+        }
+        if (path == m_LoadedColorLUTPath && !m_HasProgrammaticColorLUT) {
+            return m_CustomColorLUT.IsValid();
+        }
+        m_LoadedColorLUTPath = path;
+        m_HasProgrammaticColorLUT = false;
+        return LoadColorGradingLUTFile(path, nullptr);
+    }
+
+    void PostProcessPass::ClearColorGradingLUT() {
+        m_CustomColorLUT.Shutdown();
+        m_LoadedColorLUTPath.clear();
+        m_LastColorLUTDiagnostic.clear();
+        m_HasProgrammaticColorLUT = false;
+    }
+
+    nri::Descriptor* PostProcessPass::GetActiveColorLUTSRV() const {
+        if (m_CustomColorLUT.IsValid() && m_CustomColorLUT.GetSRV()) {
+            return m_CustomColorLUT.GetSRV();
+        }
+        return m_IdentityColorLUT.IsValid() ? m_IdentityColorLUT.GetSRV() : nullptr;
+    }
+
     bool PostProcessPass::RenderToneMapping(RHICommandBuffer& cmd,
                                             nri::Descriptor* inputHDR_SRV,
                                             nri::Texture* outputTarget,
@@ -649,7 +845,8 @@ namespace Kite::Passes {
                                             nri::Format outFormat,
                                             const RHIToneMappingConstants& constants,
                                             RHIBuffer* frameConstants,
-                                            nri::Descriptor* exposureSRV) {
+                                            nri::Descriptor* exposureSRV,
+                                            nri::Descriptor* colorLUTSRV) {
         if (!IsInitialized() || !inputHDR_SRV || !outputTarget || !outputRTV || width == 0 || height == 0) return false;
 
         auto* constantBuffer = frameConstants ? frameConstants : m_ToneMappingConstantRing.AcquireIdle();
@@ -659,11 +856,13 @@ namespace Kite::Passes {
         }
         auto* tonePool = m_ToneMappingDescriptorRing.GetActivePool();
         auto* toneSet = m_ToneMappingDescriptorRing.GetActiveSet(0);
-        if (!tonePool || !tonePool->IsValid() || !toneSet) {
+        nri::Descriptor* activeLUT = colorLUTSRV ? colorLUTSRV : GetActiveColorLUTSRV();
+        if (!tonePool || !tonePool->IsValid() || !toneSet || !activeLUT) {
             return false;
         }
         if (!tonePool->UpdateTexture(toneSet, 0, 0, inputHDR_SRV) ||
-            !tonePool->UpdateTexture(toneSet, 0, 1, exposureSRV ? exposureSRV : inputHDR_SRV)) {
+            !tonePool->UpdateTexture(toneSet, 0, 1, exposureSRV ? exposureSRV : inputHDR_SRV) ||
+            !tonePool->UpdateTexture(toneSet, 0, 2, activeLUT)) {
             return false;
         }
         if (m_ToneMappingSampler.IsValid() &&

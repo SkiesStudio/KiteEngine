@@ -27,10 +27,34 @@ namespace Kite::RenderSettingsSync {
         cfg.FogOverride = std::clamp(cfg.FogOverride, -1, 1);
         cfg.DDGIOverride = std::clamp(cfg.DDGIOverride, -1, 1);
 
-        cfg.ToneMappingMode = std::clamp(cfg.ToneMappingMode, 0, 3);
+        cfg.ToneMappingMode = std::clamp(cfg.ToneMappingMode, 0, kMaxToneMappingMode);
         cfg.Exposure = ClampFinite(cfg.Exposure, 0.05f, 16.0f, 1.0f);
         cfg.Gamma = ClampFinite(cfg.Gamma, 1.0f, 4.0f, 2.2f);
         cfg.WhitePoint = ClampFinite(cfg.WhitePoint, 0.5f, 32.0f, 4.0f);
+        cfg.ColorContrast = ClampFinite(cfg.ColorContrast, 0.25f, 2.5f, 1.0f);
+        cfg.ColorSaturation = ClampFinite(cfg.ColorSaturation, 0.0f, 2.5f, 1.0f);
+        cfg.VignetteIntensity = ClampFinite(cfg.VignetteIntensity, 0.0f, 1.0f, 0.0f);
+        cfg.WhiteBalanceTemperature = ClampFinite(cfg.WhiteBalanceTemperature, 2000.0f, 12000.0f, 6500.0f);
+        cfg.WhiteBalanceTint = ClampFinite(cfg.WhiteBalanceTint, -1.0f, 1.0f, 0.0f);
+        cfg.ColorLift = glm::vec3(
+            ClampFinite(cfg.ColorLift.x, -0.5f, 0.5f, 0.0f),
+            ClampFinite(cfg.ColorLift.y, -0.5f, 0.5f, 0.0f),
+            ClampFinite(cfg.ColorLift.z, -0.5f, 0.5f, 0.0f));
+        cfg.ColorGamma = glm::vec3(
+            ClampFinite(cfg.ColorGamma.x, 0.2f, 3.0f, 1.0f),
+            ClampFinite(cfg.ColorGamma.y, 0.2f, 3.0f, 1.0f),
+            ClampFinite(cfg.ColorGamma.z, 0.2f, 3.0f, 1.0f));
+        cfg.ColorGain = glm::vec3(
+            ClampFinite(cfg.ColorGain.x, 0.0f, 4.0f, 1.0f),
+            ClampFinite(cfg.ColorGain.y, 0.0f, 4.0f, 1.0f),
+            ClampFinite(cfg.ColorGain.z, 0.0f, 4.0f, 1.0f));
+        cfg.ColorLUTIntensity = ClampFinite(cfg.ColorLUTIntensity, 0.0f, 1.0f, 0.0f);
+        cfg.CameraAperture = ClampFinite(cfg.CameraAperture, 0.7f, 64.0f, 4.0f);
+        cfg.CameraShutterSpeed = ClampFinite(cfg.CameraShutterSpeed, 1.0f / 8000.0f, 30.0f, 1.0f / 125.0f);
+        cfg.CameraISO = ClampFinite(cfg.CameraISO, 25.0f, 102400.0f, 100.0f);
+        cfg.ExposureCompensationEV = ClampFinite(cfg.ExposureCompensationEV, -8.0f, 8.0f, 0.0f);
+        cfg.AutoExposureMinEV100 = ClampFinite(cfg.AutoExposureMinEV100, -10.0f, 20.0f, -4.0f);
+        cfg.AutoExposureMaxEV100 = ClampFinite(cfg.AutoExposureMaxEV100, cfg.AutoExposureMinEV100 + 0.5f, 24.0f, 16.0f);
         cfg.AutoExposureMin = ClampFinite(cfg.AutoExposureMin, 0.001f, 16.0f, 0.1f);
         cfg.AutoExposureMax = std::clamp(
             std::isfinite(cfg.AutoExposureMax) ? cfg.AutoExposureMax : 10.0f,
@@ -101,6 +125,25 @@ namespace Kite::RenderSettingsSync {
         dst.Exposure = clamped.Exposure;
         dst.Gamma = clamped.Gamma;
         dst.WhitePoint = clamped.WhitePoint;
+        dst.AgXPunchy = clamped.AgXPunchy;
+        dst.UseExactSRGBOETF = clamped.UseExactSRGBOETF;
+        dst.ColorContrast = clamped.ColorContrast;
+        dst.ColorSaturation = clamped.ColorSaturation;
+        dst.VignetteIntensity = clamped.VignetteIntensity;
+        dst.WhiteBalanceTemperature = clamped.WhiteBalanceTemperature;
+        dst.WhiteBalanceTint = clamped.WhiteBalanceTint;
+        dst.ColorLift = clamped.ColorLift;
+        dst.ColorGamma = clamped.ColorGamma;
+        dst.ColorGain = clamped.ColorGain;
+        dst.ColorLUTIntensity = clamped.ColorLUTIntensity;
+        dst.ColorLUTPath = clamped.ColorLUTPath;
+        dst.UsePhysicalCameraExposure = clamped.UsePhysicalCameraExposure;
+        dst.CameraAperture = clamped.CameraAperture;
+        dst.CameraShutterSpeed = clamped.CameraShutterSpeed;
+        dst.CameraISO = clamped.CameraISO;
+        dst.ExposureCompensationEV = clamped.ExposureCompensationEV;
+        dst.AutoExposureMinEV100 = clamped.AutoExposureMinEV100;
+        dst.AutoExposureMaxEV100 = clamped.AutoExposureMaxEV100;
         dst.EnableAutoExposure = clamped.EnableAutoExposure;
         dst.AutoExposureMin = clamped.AutoExposureMin;
         dst.AutoExposureMax = clamped.AutoExposureMax;
@@ -156,6 +199,25 @@ namespace Kite::RenderSettingsSync {
         dst.Exposure = src.Exposure;
         dst.Gamma = src.Gamma;
         dst.WhitePoint = src.WhitePoint;
+        dst.AgXPunchy = src.AgXPunchy;
+        dst.UseExactSRGBOETF = src.UseExactSRGBOETF;
+        dst.ColorContrast = src.ColorContrast;
+        dst.ColorSaturation = src.ColorSaturation;
+        dst.VignetteIntensity = src.VignetteIntensity;
+        dst.WhiteBalanceTemperature = src.WhiteBalanceTemperature;
+        dst.WhiteBalanceTint = src.WhiteBalanceTint;
+        dst.ColorLift = src.ColorLift;
+        dst.ColorGamma = src.ColorGamma;
+        dst.ColorGain = src.ColorGain;
+        dst.ColorLUTIntensity = src.ColorLUTIntensity;
+        dst.ColorLUTPath = src.ColorLUTPath;
+        dst.UsePhysicalCameraExposure = src.UsePhysicalCameraExposure;
+        dst.CameraAperture = src.CameraAperture;
+        dst.CameraShutterSpeed = src.CameraShutterSpeed;
+        dst.CameraISO = src.CameraISO;
+        dst.ExposureCompensationEV = src.ExposureCompensationEV;
+        dst.AutoExposureMinEV100 = src.AutoExposureMinEV100;
+        dst.AutoExposureMaxEV100 = src.AutoExposureMaxEV100;
         dst.EnableAutoExposure = src.EnableAutoExposure;
         dst.AutoExposureMin = src.AutoExposureMin;
         dst.AutoExposureMax = src.AutoExposureMax;

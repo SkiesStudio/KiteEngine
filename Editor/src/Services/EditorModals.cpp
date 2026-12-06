@@ -913,10 +913,10 @@ void EditorLayer::RenderProjectSettingsModal() {
                 ImGui::Spacing();
                 ImGui::TextColored(Kite::EditorTheme::AccentPrimaryHover, "Exposure & Anti-Aliasing");
                 changed |= ImGui::Checkbox("Tone Mapping##ProjToneMap", &m_EnableToneMapping);
-                const char* tmLabels[] = { "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass" };
-                changed |= ImGui::Combo("Tone Mapper##ProjToneMode", &m_ToneMappingMode, tmLabels, 4);
+                const char* tmLabels[] = { "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass", "AgX", "ACES 2.0" };
+                changed |= ImGui::Combo("Tone Mapper##ProjToneMode", &m_ToneMappingMode, tmLabels, 6);
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("ACES Filmic is the calibrated M30 Tier-A default (AgX & ACES 2.0 scheduled for M37).");
+                    ImGui::SetTooltip("ACES Filmic is the calibrated M30 Tier-A default (AgX & ACES 2.0 enabled in M37).");
                 }
                 changed |= ImGui::SliderFloat("Render Scale (DRS)##ProjRenderScale", &m_RenderScale,
                     Kite::RHI::RHIViewTargets::MinRenderScale, Kite::RHI::RHIViewTargets::MaxRenderScale, "%.2f");

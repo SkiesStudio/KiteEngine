@@ -24,6 +24,7 @@ add_library(KiteRenderer OBJECT
     src/RenderPass.cpp
     src/LightingService.cpp
     src/IESProfile.cpp
+    src/ColorGradingLUT.cpp
     src/ReflectionService.cpp
     src/GIService.cpp
     src/ResolvedSurface.cpp

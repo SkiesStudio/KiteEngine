@@ -607,6 +607,8 @@ namespace Kite {
             out.MSAASamples = 1u;
             out.EnableToneMapping = false;
             out.ToneMappingMode = 3; // Linear bypass (shaders also observe capture linear HDR mode)
+            out.UsePhysicalCameraExposure = false;
+            out.ColorLUTIntensity = 0.0f;
             out.EnableFXAA = false;
             out.EnableBloom = false;
             out.EnableAutoExposure = false;
@@ -1298,6 +1300,8 @@ namespace Kite {
             out.MSAASamples = 1u;
             out.EnableToneMapping = false;
             out.ToneMappingMode = 3; // Linear HDR output preserved in PlanarColor RGBA16F
+            out.UsePhysicalCameraExposure = false;
+            out.ColorLUTIntensity = 0.0f;
             out.EnableFXAA = false;
             out.EnableBloom = false;
             out.EnableAutoExposure = false;

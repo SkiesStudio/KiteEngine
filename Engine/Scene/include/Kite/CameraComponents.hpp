@@ -35,7 +35,7 @@ namespace Kite {
         bool OverrideExposure = false;
         float Exposure = 1.0f;
         bool OverrideToneMappingMode = false;
-        int ToneMappingMode = 0; // 0: ACES Filmic, 1: Reinhard, 2: Uncharted 2, 3: Linear Bypass
+        int ToneMappingMode = 0; // 0: ACES Filmic, 1: Reinhard, 2: Uncharted 2, 3: Linear Bypass, 4: AgX, 5: ACES 2.0
         bool OverrideBloomIntensity = false;
         float BloomIntensity = 0.8f;
         bool OverrideBloomThreshold = false;
@@ -49,7 +49,7 @@ namespace Kite {
 
         void ApplyTo(SceneRenderSettings& settings) const {
             if (OverrideExposure) settings.Exposure = std::clamp(Exposure, 0.01f, 32.0f);
-            if (OverrideToneMappingMode) settings.ToneMappingMode = std::clamp(ToneMappingMode, 0, 3);
+            if (OverrideToneMappingMode) settings.ToneMappingMode = std::clamp(ToneMappingMode, 0, kMaxToneMappingMode);
             if (OverrideBloomIntensity) settings.BloomIntensity = std::clamp(BloomIntensity, 0.0f, 10.0f);
             if (OverrideBloomThreshold) settings.BloomThreshold = std::clamp(BloomThreshold, 0.0f, 32.0f);
             if (OverrideBloomTint) settings.BloomTint = glm::clamp(BloomTint, glm::vec3(0.0f), glm::vec3(8.0f));

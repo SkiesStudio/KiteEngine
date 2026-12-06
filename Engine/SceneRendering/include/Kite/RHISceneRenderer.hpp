@@ -472,6 +472,12 @@ namespace Kite {
                                const RHIToneMappingConstants& constants, RHI::RHIBuffer* frameConstants = nullptr,
                                nri::Descriptor* exposureSRV = nullptr);
 
+        KITE_API bool SetColorGradingLUTFromCubeText(std::string_view cubeText, std::string* outError = nullptr);
+        KITE_API bool LoadColorGradingLUTFile(const std::filesystem::path& path, std::string* outError = nullptr);
+        KITE_API void ClearColorGradingLUT();
+        KITE_API bool HasCustomColorGradingLUT() const;
+        KITE_API std::string GetLastColorLUTDiagnostic() const;
+
         nri::Pipeline* GetToneMappingPipeline() const;
         nri::Pipeline* GetHDRToneMappingPipeline() const;
         nri::Pipeline* GetOrCreateToneMappingPipeline(nri::Format colorFormat);

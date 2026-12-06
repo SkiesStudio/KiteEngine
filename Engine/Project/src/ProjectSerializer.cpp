@@ -33,10 +33,34 @@ namespace Kite {
         cfg.FogTemporalWeight = ClampFiniteFloat(cfg.FogTemporalWeight, 0.0f, 0.9f, 0.8f);
         cfg.FogOverride = std::clamp(cfg.FogOverride, -1, 1);
         cfg.DDGIOverride = std::clamp(cfg.DDGIOverride, -1, 1);
-        cfg.ToneMappingMode = std::clamp(cfg.ToneMappingMode, 0, 3);
+        cfg.ToneMappingMode = std::clamp(cfg.ToneMappingMode, 0, 5);
         cfg.Exposure = ClampFiniteFloat(cfg.Exposure, 0.05f, 16.0f, 1.0f);
         cfg.Gamma = ClampFiniteFloat(cfg.Gamma, 1.0f, 4.0f, 2.2f);
         cfg.WhitePoint = ClampFiniteFloat(cfg.WhitePoint, 0.5f, 32.0f, 4.0f);
+        cfg.ColorContrast = ClampFiniteFloat(cfg.ColorContrast, 0.25f, 2.5f, 1.0f);
+        cfg.ColorSaturation = ClampFiniteFloat(cfg.ColorSaturation, 0.0f, 2.5f, 1.0f);
+        cfg.VignetteIntensity = ClampFiniteFloat(cfg.VignetteIntensity, 0.0f, 1.0f, 0.0f);
+        cfg.WhiteBalanceTemperature = ClampFiniteFloat(cfg.WhiteBalanceTemperature, 2000.0f, 12000.0f, 6500.0f);
+        cfg.WhiteBalanceTint = ClampFiniteFloat(cfg.WhiteBalanceTint, -1.0f, 1.0f, 0.0f);
+        cfg.ColorLift = glm::vec3(
+            ClampFiniteFloat(cfg.ColorLift.x, -0.5f, 0.5f, 0.0f),
+            ClampFiniteFloat(cfg.ColorLift.y, -0.5f, 0.5f, 0.0f),
+            ClampFiniteFloat(cfg.ColorLift.z, -0.5f, 0.5f, 0.0f));
+        cfg.ColorGamma = glm::vec3(
+            ClampFiniteFloat(cfg.ColorGamma.x, 0.2f, 3.0f, 1.0f),
+            ClampFiniteFloat(cfg.ColorGamma.y, 0.2f, 3.0f, 1.0f),
+            ClampFiniteFloat(cfg.ColorGamma.z, 0.2f, 3.0f, 1.0f));
+        cfg.ColorGain = glm::vec3(
+            ClampFiniteFloat(cfg.ColorGain.x, 0.0f, 4.0f, 1.0f),
+            ClampFiniteFloat(cfg.ColorGain.y, 0.0f, 4.0f, 1.0f),
+            ClampFiniteFloat(cfg.ColorGain.z, 0.0f, 4.0f, 1.0f));
+        cfg.ColorLUTIntensity = ClampFiniteFloat(cfg.ColorLUTIntensity, 0.0f, 1.0f, 0.0f);
+        cfg.CameraAperture = ClampFiniteFloat(cfg.CameraAperture, 0.7f, 64.0f, 4.0f);
+        cfg.CameraShutterSpeed = ClampFiniteFloat(cfg.CameraShutterSpeed, 1.0f / 8000.0f, 30.0f, 1.0f / 125.0f);
+        cfg.CameraISO = ClampFiniteFloat(cfg.CameraISO, 25.0f, 102400.0f, 100.0f);
+        cfg.ExposureCompensationEV = ClampFiniteFloat(cfg.ExposureCompensationEV, -8.0f, 8.0f, 0.0f);
+        cfg.AutoExposureMinEV100 = ClampFiniteFloat(cfg.AutoExposureMinEV100, -10.0f, 20.0f, -4.0f);
+        cfg.AutoExposureMaxEV100 = ClampFiniteFloat(cfg.AutoExposureMaxEV100, cfg.AutoExposureMinEV100 + 0.5f, 24.0f, 16.0f);
         cfg.AutoExposureMin = ClampFiniteFloat(cfg.AutoExposureMin, 0.001f, 16.0f, 0.1f);
         cfg.AutoExposureMax = std::clamp(
             std::isfinite(cfg.AutoExposureMax) ? cfg.AutoExposureMax : 10.0f,
@@ -86,6 +110,31 @@ namespace Kite {
         out << "    Exposure: " << rs.Exposure << "\n";
         out << "    Gamma: " << rs.Gamma << "\n";
         out << "    WhitePoint: " << rs.WhitePoint << "\n";
+        out << "    AgXPunchy: " << (rs.AgXPunchy ? "true" : "false") << "\n";
+        out << "    UseExactSRGBOETF: " << (rs.UseExactSRGBOETF ? "true" : "false") << "\n";
+        out << "    ColorContrast: " << rs.ColorContrast << "\n";
+        out << "    ColorSaturation: " << rs.ColorSaturation << "\n";
+        out << "    VignetteIntensity: " << rs.VignetteIntensity << "\n";
+        out << "    WhiteBalanceTemperature: " << rs.WhiteBalanceTemperature << "\n";
+        out << "    WhiteBalanceTint: " << rs.WhiteBalanceTint << "\n";
+        out << "    ColorLiftR: " << rs.ColorLift.x << "\n";
+        out << "    ColorLiftG: " << rs.ColorLift.y << "\n";
+        out << "    ColorLiftB: " << rs.ColorLift.z << "\n";
+        out << "    ColorGammaR: " << rs.ColorGamma.x << "\n";
+        out << "    ColorGammaG: " << rs.ColorGamma.y << "\n";
+        out << "    ColorGammaB: " << rs.ColorGamma.z << "\n";
+        out << "    ColorGainR: " << rs.ColorGain.x << "\n";
+        out << "    ColorGainG: " << rs.ColorGain.y << "\n";
+        out << "    ColorGainB: " << rs.ColorGain.z << "\n";
+        out << "    ColorLUTIntensity: " << rs.ColorLUTIntensity << "\n";
+        if (!rs.ColorLUTPath.empty()) out << "    ColorLUTPath: " << rs.ColorLUTPath << "\n";
+        out << "    UsePhysicalCameraExposure: " << (rs.UsePhysicalCameraExposure ? "true" : "false") << "\n";
+        out << "    CameraAperture: " << rs.CameraAperture << "\n";
+        out << "    CameraShutterSpeed: " << rs.CameraShutterSpeed << "\n";
+        out << "    CameraISO: " << rs.CameraISO << "\n";
+        out << "    ExposureCompensationEV: " << rs.ExposureCompensationEV << "\n";
+        out << "    AutoExposureMinEV100: " << rs.AutoExposureMinEV100 << "\n";
+        out << "    AutoExposureMaxEV100: " << rs.AutoExposureMaxEV100 << "\n";
         out << "    EnableAutoExposure: " << (rs.EnableAutoExposure ? "true" : "false") << "\n";
         out << "    AutoExposureMin: " << rs.AutoExposureMin << "\n";
         out << "    AutoExposureMax: " << rs.AutoExposureMax << "\n";
@@ -769,6 +818,31 @@ namespace Kite {
                             else if (key == "Exposure") rs.Exposure = std::stof(val);
                             else if (key == "Gamma") rs.Gamma = std::stof(val);
                             else if (key == "WhitePoint") rs.WhitePoint = std::stof(val);
+                            else if (key == "AgXPunchy") rs.AgXPunchy = parseBool(val);
+                            else if (key == "UseExactSRGBOETF") rs.UseExactSRGBOETF = parseBool(val);
+                            else if (key == "ColorContrast") rs.ColorContrast = std::stof(val);
+                            else if (key == "ColorSaturation") rs.ColorSaturation = std::stof(val);
+                            else if (key == "VignetteIntensity") rs.VignetteIntensity = std::stof(val);
+                            else if (key == "WhiteBalanceTemperature") rs.WhiteBalanceTemperature = std::stof(val);
+                            else if (key == "WhiteBalanceTint") rs.WhiteBalanceTint = std::stof(val);
+                            else if (key == "ColorLiftR") rs.ColorLift.x = std::stof(val);
+                            else if (key == "ColorLiftG") rs.ColorLift.y = std::stof(val);
+                            else if (key == "ColorLiftB") rs.ColorLift.z = std::stof(val);
+                            else if (key == "ColorGammaR") rs.ColorGamma.x = std::stof(val);
+                            else if (key == "ColorGammaG") rs.ColorGamma.y = std::stof(val);
+                            else if (key == "ColorGammaB") rs.ColorGamma.z = std::stof(val);
+                            else if (key == "ColorGainR") rs.ColorGain.x = std::stof(val);
+                            else if (key == "ColorGainG") rs.ColorGain.y = std::stof(val);
+                            else if (key == "ColorGainB") rs.ColorGain.z = std::stof(val);
+                            else if (key == "ColorLUTIntensity") rs.ColorLUTIntensity = std::stof(val);
+                            else if (key == "ColorLUTPath") rs.ColorLUTPath = val;
+                            else if (key == "UsePhysicalCameraExposure") rs.UsePhysicalCameraExposure = parseBool(val);
+                            else if (key == "CameraAperture") rs.CameraAperture = std::stof(val);
+                            else if (key == "CameraShutterSpeed") rs.CameraShutterSpeed = std::stof(val);
+                            else if (key == "CameraISO") rs.CameraISO = std::stof(val);
+                            else if (key == "ExposureCompensationEV") rs.ExposureCompensationEV = std::stof(val);
+                            else if (key == "AutoExposureMinEV100") rs.AutoExposureMinEV100 = std::stof(val);
+                            else if (key == "AutoExposureMaxEV100") rs.AutoExposureMaxEV100 = std::stof(val);
                             else if (key == "EnableAutoExposure") rs.EnableAutoExposure = parseBool(val);
                             else if (key == "AutoExposureMin") rs.AutoExposureMin = std::stof(val);
                             else if (key == "AutoExposureMax") rs.AutoExposureMax = std::stof(val);

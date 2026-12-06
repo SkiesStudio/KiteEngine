@@ -563,6 +563,101 @@ namespace Kite::RHI {
         return cmd.SubmitAsync(outToken, rhiDevice.GetGraphicsQueue());
     }
 
+    bool RHITexture::UploadVolume3D(const void* data,
+                                    size_t dataBytes,
+                                    nri::StageBits afterStages) {
+        (void)afterStages;
+        if (!IsValid() || !m_Desc.Is3D() || !data ||
+            m_Desc.Width == 0u || m_Desc.Height == 0u || m_Desc.Depth == 0u) {
+            return false;
+        }
+        const uint32_t rowPitch = ComputeTextureRowPitchBytes(m_Desc.Format, m_Desc.Width);
+        const uint64_t slicePitch = ComputeTextureSliceSizeBytes(m_Desc.Format, m_Desc.Width, m_Desc.Height);
+        if (rowPitch == 0u || slicePitch == 0ull ||
+            dataBytes < static_cast<size_t>(slicePitch) * static_cast<size_t>(m_Desc.Depth)) {
+            return false;
+        }
+
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.CanSubmit()) {
+            return false;
+        }
+        const auto& core = rhiDevice.GetNRICore();
+        const auto& alignDesc = core.GetDeviceDesc(*rhiDevice.GetNRIDevice()).memoryAlignment;
+        const uint32_t rowAlign = (std::max)(1u, static_cast<uint32_t>(alignDesc.uploadBufferTextureRow));
+        const uint32_t sliceAlign = (std::max)(1u, static_cast<uint32_t>(alignDesc.uploadBufferTextureSlice));
+
+        const uint32_t rowsY = IsBlockCompressed(m_Desc.Format)
+            ? (std::max)(1u, (m_Desc.Height + 3u) / 4u)
+            : (std::max)(1u, m_Desc.Height);
+        const uint32_t alignedRowPitch = ((rowPitch + rowAlign - 1u) / rowAlign) * rowAlign;
+        const size_t rawSliceBytes = static_cast<size_t>(alignedRowPitch) * rowsY;
+        const size_t alignedSlicePitch = ((rawSliceBytes + sliceAlign - 1u) / sliceAlign) * sliceAlign;
+        const size_t totalStagingBytes = alignedSlicePitch * static_cast<size_t>(m_Desc.Depth);
+        if (alignedSlicePitch == 0u || totalStagingBytes == 0u) {
+            return false;
+        }
+
+        std::vector<uint8_t> staged(totalStagingBytes, 0u);
+        const auto* srcBytes = static_cast<const uint8_t*>(data);
+        for (uint32_t z = 0u; z < m_Desc.Depth; ++z) {
+            const size_t srcSliceOff = static_cast<size_t>(z) * static_cast<size_t>(slicePitch);
+            const size_t dstSliceOff = static_cast<size_t>(z) * alignedSlicePitch;
+            for (uint32_t y = 0u; y < rowsY; ++y) {
+                const size_t srcOff = srcSliceOff + static_cast<size_t>(y) * rowPitch;
+                if (srcOff + rowPitch > dataBytes) {
+                    break;
+                }
+                std::memcpy(staged.data() + dstSliceOff + static_cast<size_t>(y) * alignedRowPitch,
+                            srcBytes + srcOff,
+                            rowPitch);
+            }
+        }
+
+        RHIBufferDesc stagingDesc{};
+        stagingDesc.Size = totalStagingBytes;
+        stagingDesc.Usage = RHIBufferUsage::None;
+        stagingDesc.MemoryLocation = RHIMemoryLocation::HostUpload;
+        stagingDesc.DebugName = "TexVolume3DUploadStaging";
+        RHIBuffer staging;
+        if (!staging.Init(stagingDesc, staged.data())) {
+            return false;
+        }
+
+        RHICommandBuffer cmd;
+        if (!cmd.Init(rhiDevice.GetGraphicsQueue()) || !cmd.Begin()) {
+            return false;
+        }
+        cmd.KeepAlive(staging.AcquireLease());
+        cmd.KeepAlive(m_Lease);
+
+        nri::TextureRegionDesc region = {};
+        region.width = static_cast<nri::Dim_t>(m_Desc.Width);
+        region.height = static_cast<nri::Dim_t>(m_Desc.Height);
+        region.depth = static_cast<nri::Dim_t>(m_Desc.Depth);
+        region.planes = nri::PlaneBits::COLOR;
+
+        nri::TextureDataLayoutDesc layout = {};
+        layout.offset = 0;
+        layout.rowPitch = alignedRowPitch;
+        layout.slicePitch = static_cast<uint32_t>(alignedSlicePitch);
+
+        cmd.UploadBufferToTexture(*m_Texture, region, *staging.GetNative(), layout);
+        cmd.TransitionTexture(m_Texture, RHIResourceLayout::CopyDest, RHIResourceLayout::ShaderResource);
+        if (!cmd.End()) {
+            return false;
+        }
+        RHICompletionToken token{};
+        if (!cmd.SubmitAsync(token, rhiDevice.GetGraphicsQueue())) {
+            return false;
+        }
+        if (!rhiDevice.WaitForCompletion(token)) {
+            return false;
+        }
+        rhiDevice.GetResources().DefineViewAccess(m_SRV, nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE);
+        return true;
+    }
+
     uint64_t RHITexture::GetNativeSRVHandle() const {
         if (!IsValid() || !m_SRV) return 0;
         const auto& core = RHIDevice::Get().GetNRICore();

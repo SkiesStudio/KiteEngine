@@ -737,10 +737,35 @@ namespace Kite {
                                              RHITexture* inputHDR,
                                              RHITexture* outputTarget,
                                              const SceneRenderSettings& settings) {
-        RHIToneMappingConstants constants{};
-        constants.Params = glm::vec4(settings.Exposure, settings.Gamma, static_cast<float>(settings.ToneMappingMode), settings.WhitePoint);
-        constants.ColorGrading = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f);
+        if (!m_PostProcessPass) return false;
+        if (!settings.ColorLUTPath.empty()) {
+            m_PostProcessPass->SyncColorGradingLUT(settings.ColorLUTPath);
+        }
+        const RHIToneMappingConstants constants = Passes::PostProcessPass::BuildToneMappingConstants(
+            settings, false, m_PostProcessPass->GetActiveColorLUTSRV() != nullptr);
         return RenderToneMapping(cmd, inputHDR, outputTarget, constants);
+    }
+
+    bool RHISceneRenderer::SetColorGradingLUTFromCubeText(std::string_view cubeText, std::string* outError) {
+        return m_PostProcessPass && m_PostProcessPass->SetColorGradingLUTFromCubeText(cubeText, outError);
+    }
+
+    bool RHISceneRenderer::LoadColorGradingLUTFile(const std::filesystem::path& path, std::string* outError) {
+        return m_PostProcessPass && m_PostProcessPass->LoadColorGradingLUTFile(path, outError);
+    }
+
+    void RHISceneRenderer::ClearColorGradingLUT() {
+        if (m_PostProcessPass) {
+            m_PostProcessPass->ClearColorGradingLUT();
+        }
+    }
+
+    bool RHISceneRenderer::HasCustomColorGradingLUT() const {
+        return m_PostProcessPass && m_PostProcessPass->HasCustomColorGradingLUT();
+    }
+
+    std::string RHISceneRenderer::GetLastColorLUTDiagnostic() const {
+        return m_PostProcessPass ? m_PostProcessPass->GetLastColorLUTDiagnostic() : std::string{};
     }
 
     bool RHISceneRenderer::RenderToneMapping(RHICommandBuffer& cmd,

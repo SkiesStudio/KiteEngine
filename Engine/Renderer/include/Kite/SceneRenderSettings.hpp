@@ -5,8 +5,20 @@
 #include <Kite/Types.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <string>
 
 namespace Kite {
+    enum class ToneMappingOperator : int {
+        ACESFilmic   = 0,
+        Reinhard     = 1,
+        Uncharted2   = 2,
+        LinearBypass = 3,
+        AgX          = 4,
+        ACES2        = 5
+    };
+
+    inline constexpr int kMaxToneMappingMode = 5;
+
     enum class FroxelFogQuality : uint8_t {
         Low    = 0,
         Medium = 1,
@@ -108,9 +120,29 @@ namespace Kite {
         float PhysicsDepthBias = 0.0001f;
         float PhysicsAlphaMultiplier = 1.0f;
         float Exposure = 1.0f;
-        int ToneMappingMode = 0; // 0: ACES Filmic, 1: Reinhard, 2: Uncharted 2, 3: Linear Bypass
+        int ToneMappingMode = 0; // 0: ACES Filmic, 1: Reinhard, 2: Uncharted 2, 3: Linear Bypass, 4: AgX, 5: ACES 2.0
         float Gamma = 2.2f;
         float WhitePoint = 4.0f; // Configurable white point for Extended Reinhard & Uncharted 2
+        // M37 Wave 3 (C37-10): Cinema Color Pipeline & Physical Camera EV100 Exposure
+        bool AgXPunchy = false;
+        bool UseExactSRGBOETF = true;
+        float ColorContrast = 1.0f;
+        float ColorSaturation = 1.0f;
+        float VignetteIntensity = 0.0f;
+        float WhiteBalanceTemperature = 6500.0f;
+        float WhiteBalanceTint = 0.0f;
+        glm::vec3 ColorLift{ 0.0f, 0.0f, 0.0f };
+        glm::vec3 ColorGamma{ 1.0f, 1.0f, 1.0f };
+        glm::vec3 ColorGain{ 1.0f, 1.0f, 1.0f };
+        float ColorLUTIntensity = 0.0f;
+        std::string ColorLUTPath;
+        bool UsePhysicalCameraExposure = false;
+        float CameraAperture = 4.0f;
+        float CameraShutterSpeed = 1.0f / 125.0f;
+        float CameraISO = 100.0f;
+        float ExposureCompensationEV = 0.0f;
+        float AutoExposureMinEV100 = -4.0f;
+        float AutoExposureMaxEV100 = 16.0f;
         float FXAASubpixQuality = 0.75f;
         float FXAAEdgeThreshold = 0.166f;
         float FXAAEdgeThresholdMin = 0.0833f;

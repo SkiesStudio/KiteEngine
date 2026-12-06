@@ -19,9 +19,12 @@
 #include <Kite/RHI/RHITexture.hpp>
 #include <Kite/RHI/RHIViewTargets.hpp>
 #include <array>
+#include <filesystem>
 #include <glm/mat4x4.hpp>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace Kite::Passes {
@@ -160,8 +163,21 @@ namespace Kite::Passes {
         bool IsToneMappingReady() const {
             return m_ToneMappingPipelineLayout.IsValid() && m_ToneMappingPipelineSDR != nullptr &&
                    m_ToneMappingPipelineHDR != nullptr && m_ToneMappingDescriptorRing.IsValid() &&
-                   m_ToneMappingDescriptorRing.GetActiveSet(0) != nullptr && m_ToneMappingConstantRing.IsValid();
+                   m_ToneMappingDescriptorRing.GetActiveSet(0) != nullptr && m_ToneMappingConstantRing.IsValid() &&
+                   m_IdentityColorLUT.IsValid() && m_IdentityColorLUT.GetSRV() != nullptr;
         }
+
+        static RHIToneMappingConstants BuildToneMappingConstants(const SceneRenderSettings& settings,
+                                                                 bool useAutoExposure,
+                                                                 bool hasColorLUT);
+
+        bool SetColorGradingLUTFromCubeText(std::string_view cubeText, std::string* outError = nullptr);
+        bool LoadColorGradingLUTFile(const std::filesystem::path& path, std::string* outError = nullptr);
+        bool SyncColorGradingLUT(const std::string& path);
+        void ClearColorGradingLUT();
+        nri::Descriptor* GetActiveColorLUTSRV() const;
+        bool HasCustomColorGradingLUT() const { return m_CustomColorLUT.IsValid(); }
+        const std::string& GetLastColorLUTDiagnostic() const { return m_LastColorLUTDiagnostic; }
         bool IsFXAAReady() const {
             return m_FXAAPipelineLayout.IsValid() && m_FXAAPipelineSDR != nullptr &&
                    m_FXAAPipelineHDR != nullptr && m_FXAADescriptorRing.IsValid() &&
@@ -213,7 +229,8 @@ namespace Kite::Passes {
                                nri::Format outFormat,
                                const RHIToneMappingConstants& constants,
                                RHI::RHIBuffer* frameConstants = nullptr,
-                               nri::Descriptor* exposureSRV = nullptr);
+                               nri::Descriptor* exposureSRV = nullptr,
+                               nri::Descriptor* colorLUTSRV = nullptr);
         bool RenderFXAA(RHI::RHICommandBuffer& cmd,
                         nri::Descriptor* inputSRV,
                         nri::Texture* outputTarget,
@@ -253,6 +270,11 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_ToneMappingPixelShader;
         RHI::RHISampler m_ToneMappingSampler;
         RHI::RHIDescriptorRing m_ToneMappingDescriptorRing;
+        RHI::RHITexture m_IdentityColorLUT;
+        RHI::RHITexture m_CustomColorLUT;
+        std::string m_LoadedColorLUTPath;
+        std::string m_LastColorLUTDiagnostic;
+        bool m_HasProgrammaticColorLUT = false;
 
         // FXAA
         RHI::RHIPipelineLayout m_FXAAPipelineLayout;

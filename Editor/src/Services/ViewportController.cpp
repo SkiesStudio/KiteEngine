@@ -883,18 +883,53 @@ void EditorLayer::RenderFXPopup() {
     }
     fxChanged |= ImGui::Checkbox("Tone Mapping", &m_EnableToneMapping);
     fxTooltip("Applies HDR-to-display tone mapping in PostProcessPass.");
-    static constexpr const char* kToneMapLabels[] = { "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass" };
-    fxChanged |= ImGui::Combo("Tone Mapper##FXToneMode", &m_ToneMappingMode, kToneMapLabels, 4);
-    fxTooltip("Selects HDR tone mapping curve. ACES Filmic is the M30 production default (AgX & ACES 2.0 scheduled for M37).");
+    static constexpr const char* kToneMapLabels[] = {
+        "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass", "AgX", "ACES 2.0"
+    };
+    fxChanged |= ImGui::Combo("Tone Mapper##FXToneMode", &m_ToneMappingMode, kToneMapLabels, 6);
+    fxTooltip("Selects HDR tone mapping curve (ACES Filmic, Reinhard, Uncharted 2, Linear Bypass, AgX, ACES 2.0).");
+    if (m_ToneMappingMode == static_cast<int>(Kite::ToneMappingOperator::AgX)) {
+        fxChanged |= ImGui::Checkbox("AgX Punchy Look##FXAgXPunchy", &m_AgXPunchy);
+        fxTooltip("Applies stronger AgX contrast & saturation curve for punchier highlights.");
+    }
+    fxChanged |= ImGui::Checkbox("Exact sRGB OETF##FXExactSRGB", &m_UseExactSRGBOETF);
+    fxTooltip("Uses IEC 61966-2-1 piecewise sRGB display transfer instead of approximate 2.2 power gamma.");
     if (ImGui::SliderFloat("Exposure##FXExposure", &m_Exposure, 0.05f, 16.0f, "%.2f")) {
         fxChanged = true;
     }
-    fxTooltip("Manual linear EV multiplier [0.05..16] (superseded when Auto-Exposure is enabled).");
+    fxTooltip("Manual linear EV multiplier [0.05..16] (superseded when Auto-Exposure or Physical EV100 is enabled).");
     fxChanged |= ImGui::Checkbox("Auto-Exposure", &m_EnableAutoExposure);
     fxTooltip("Histogram-based automatic luminance adaptation.");
     if (m_EnableAutoExposure) {
         if (ImGui::SliderFloat("AE Speed##FXAESpeed", &m_AutoExposureSpeed, 0.05f, 32.0f, "%.2f")) fxChanged = true;
         if (ImGui::SliderFloat("AE Key##FXAEKey", &m_AutoExposureKeyValue, 0.01f, 2.0f, "%.3f")) fxChanged = true;
+    }
+    if (ImGui::TreeNode("Cinema Color & Physical EV100##FXCinemaColor")) {
+        fxChanged |= ImGui::Checkbox("Physical Camera EV100##FXPhysCam", &m_UsePhysicalCameraExposure);
+        if (m_UsePhysicalCameraExposure) {
+            fxChanged |= ImGui::SliderFloat("Aperture (f/)##FXAperture", &m_CameraAperture, 1.0f, 32.0f, "%.1f");
+            fxChanged |= ImGui::SliderFloat("Shutter (s)##FXShutter", &m_CameraShutterSpeed, 1.0f / 4000.0f, 1.0f, "%.4f", ImGuiSliderFlags_Logarithmic);
+            fxChanged |= ImGui::SliderFloat("ISO##FXISO", &m_CameraISO, 50.0f, 12800.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+            fxChanged |= ImGui::SliderFloat("AE Min EV100##FXAEMinEV", &m_AutoExposureMinEV100, -10.0f, 16.0f, "%.1f");
+            fxChanged |= ImGui::SliderFloat("AE Max EV100##FXAEMaxEV", &m_AutoExposureMaxEV100, -4.0f, 24.0f, "%.1f");
+        }
+        fxChanged |= ImGui::SliderFloat("EV Compensation##FXEVComp", &m_ExposureCompensationEV, -8.0f, 8.0f, "%.2f");
+        fxChanged |= ImGui::SliderFloat("WB Temp (K)##FXWBTemp", &m_WhiteBalanceTemperature, 2000.0f, 12000.0f, "%.0f");
+        fxChanged |= ImGui::SliderFloat("WB Tint##FXWBTint", &m_WhiteBalanceTint, -1.0f, 1.0f, "%.2f");
+        fxChanged |= ImGui::SliderFloat("Contrast##FXContrast", &m_ColorContrast, 0.25f, 2.5f, "%.2f");
+        fxChanged |= ImGui::SliderFloat("Saturation##FXSaturation", &m_ColorSaturation, 0.0f, 2.5f, "%.2f");
+        fxChanged |= ImGui::SliderFloat("Vignette##FXVignette", &m_VignetteIntensity, 0.0f, 1.0f, "%.2f");
+        fxChanged |= ImGui::DragFloat3("Lift##FXLift", &m_ColorLift.x, 0.005f, -0.5f, 0.5f, "%.3f");
+        fxChanged |= ImGui::DragFloat3("Gamma##FXGammaVec", &m_ColorGamma.x, 0.01f, 0.2f, 3.0f, "%.2f");
+        fxChanged |= ImGui::DragFloat3("Gain##FXGain", &m_ColorGain.x, 0.01f, 0.0f, 4.0f, "%.2f");
+        fxChanged |= ImGui::SliderFloat("3D LUT Blend##FXLUTBlend", &m_ColorLUTIntensity, 0.0f, 1.0f, "%.2f");
+        char lutPathBuf[260]{};
+        std::snprintf(lutPathBuf, sizeof(lutPathBuf), "%s", m_ColorLUTPath.c_str());
+        if (ImGui::InputText(".cube LUT Path##FXLUTPath", lutPathBuf, sizeof(lutPathBuf))) {
+            m_ColorLUTPath = lutPathBuf;
+            fxChanged = true;
+        }
+        ImGui::TreePop();
     }
     bool ddgiEnabled = IsViewportDDGIEnabled();
     if (ImGui::Checkbox("Experimental DDGI", &ddgiEnabled)) { m_ViewportDDGIOverride = ddgiEnabled; fxChanged = true; }
@@ -1105,7 +1140,7 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
     }
     if (state.Skybox.has_value()) m_EnableSkybox = *state.Skybox;
     if (state.ToneMapping.has_value()) m_EnableToneMapping = *state.ToneMapping;
-    if (state.ToneMappingMode.has_value()) m_ToneMappingMode = std::clamp(*state.ToneMappingMode, 0, 3);
+    if (state.ToneMappingMode.has_value()) m_ToneMappingMode = std::clamp(*state.ToneMappingMode, 0, Kite::kMaxToneMappingMode);
     if (state.Exposure.has_value()) m_Exposure = std::isfinite(*state.Exposure) ? std::clamp(*state.Exposure, 0.05f, 16.0f) : 1.0f;
     if (state.FXAA.has_value()) m_EnableFXAA = *state.FXAA;
     if (state.PlanarScale.has_value()) {

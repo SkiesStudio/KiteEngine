@@ -247,6 +247,22 @@ namespace Kite::RHI {
             return desc;
         }
 
+        static RHITextureDesc Volume3D(uint32_t width, uint32_t height, uint32_t depth,
+                                       RHITextureFormat format = RHITextureFormat::RGBA16_FLOAT,
+                                       const std::string& name = "VolumeTexture3D") {
+            RHITextureDesc desc;
+            desc.Width = (std::max)(1u, width);
+            desc.Height = (std::max)(1u, height);
+            desc.Depth = (std::max)(1u, depth);
+            desc.MipLevels = 1;
+            desc.ArrayLayers = 1;
+            desc.IsVolume = true;
+            desc.Format = format;
+            desc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
+            desc.DebugName = name;
+            return desc;
+        }
+
         static RHITextureDesc StorageTexture3D(uint32_t width, uint32_t height, uint32_t depth, RHITextureFormat format = RHITextureFormat::RGBA16_FLOAT, const std::string& name = "StorageTexture3D") {
             RHITextureDesc desc;
             desc.Width = width;
@@ -330,6 +346,9 @@ namespace Kite::RHI {
                                                 uint32_t rowPitchBytes,
                                                 RHICompletionToken& outToken,
                                                 uint32_t arrayLayer = 0u);
+        KITE_API bool UploadVolume3D(const void* data,
+                                     size_t dataBytes,
+                                     nri::StageBits afterStages = nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER);
 
         // Returns native platform descriptor handle (e.g. D3D12_CPU_DESCRIPTOR_HANDLE ptr for SRV)
         KITE_API uint64_t GetNativeSRVHandle() const;

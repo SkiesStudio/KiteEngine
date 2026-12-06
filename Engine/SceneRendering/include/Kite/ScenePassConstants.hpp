@@ -23,9 +23,13 @@ namespace Kite {
 
     // 256-byte CBV aligned constants for Tone Mapping post-processing pass
     struct alignas(256) RHIToneMappingConstants {
-        glm::vec4 Params{ 1.0f, 2.2f, 0.0f, 4.0f };       // x: Exposure, y: Gamma, z: ToneMappingMode, w: WhitePoint
-        glm::vec4 ColorGrading{ 1.0f, 1.0f, 0.0f, 0.0f }; // x: Contrast, y: Saturation, z: VignetteIntensity, w: Reserved
-        glm::vec4 Reserved[14]{};                         // 224 bytes padding -> Total: 256 bytes
+        glm::vec4 Params{ 1.0f, 2.2f, 0.0f, 4.0f };                  // x: Exposure, y: Gamma, z: ToneMappingMode (0..5), w: WhitePoint
+        glm::vec4 ColorGrading{ 1.0f, 1.0f, 0.0f, 0.0f };            // x: Contrast, y: Saturation, z: VignetteIntensity, w: ColorLUTIntensity
+        glm::vec4 FlagsAndWhiteBalance{ 0.0f, 0.0f, 6500.0f, 0.0f }; // x: UseAutoExposure, y: AgXPunchy, z: WBTempK, w: WBTint
+        glm::vec4 ColorLift{ 0.0f, 0.0f, 0.0f, 1.0f };               // xyz: Lift, w: ExposureCompensationScale
+        glm::vec4 ColorGamma{ 1.0f, 1.0f, 1.0f, 32.0f };             // xyz: Gamma, w: LUTDimension
+        glm::vec4 ColorGain{ 1.0f, 1.0f, 1.0f, 1.0f };               // xyz: Gain, w: UseExactSRGBOETF (>= 0.5)
+        glm::vec4 Reserved[10]{};                                    // 160 bytes padding -> Total: 256 bytes
     };
     static_assert(sizeof(RHIToneMappingConstants) == 256, "RHIToneMappingConstants must be 256 bytes aligned!");
 
