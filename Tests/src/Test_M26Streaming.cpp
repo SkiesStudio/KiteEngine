@@ -2520,10 +2520,16 @@ namespace {
 
         streamer.Shutdown();
         device.WaitIdle();
-        ok &= Check(telemetry.GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes == 0ull &&
-                    telemetry.GetDomainStats(MemoryDomain::RHI_Buffers).CurrentBytes == rhiBufBaselineAfterReset &&
-                    !device.GetFirstError().has_value(),
-                    std::string(backendName) + " Sub-test 16: VRAM leak or RHI error detected after reset recovery");
+        const uint64_t poolCurAfter = telemetry.GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes;
+        const uint64_t rhiBufAfter = telemetry.GetDomainStats(MemoryDomain::RHI_Buffers).CurrentBytes;
+        const bool hasDevErr = device.GetFirstError().has_value();
+        ok &= Check(poolCurAfter == 0ull &&
+                    rhiBufAfter == rhiBufBaselineAfterReset &&
+                    !hasDevErr,
+                    std::string(backendName) + " Sub-test 16: VRAM leak or RHI error detected after reset recovery (poolCur=" +
+                    std::to_string(poolCurAfter) + ", rhiBufAfter=" + std::to_string(rhiBufAfter) +
+                    ", baseline=" + std::to_string(rhiBufBaselineAfterReset) +
+                    ", devErr=" + (hasDevErr ? device.GetFirstError()->Operation : "none") + ")");
 
         std::cout << (ok ? "[PASS]" : "[FAIL]") << " [" << backendName
                   << "] Sub-test 16: Simulated GPU device reset recovery (epoch "

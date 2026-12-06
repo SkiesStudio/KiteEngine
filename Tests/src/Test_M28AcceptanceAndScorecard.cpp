@@ -23,6 +23,7 @@
 #include <Kite/RHI/RHITexture.hpp>
 #include <Kite/RHI/RHIViewTargets.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include "Test_MinimalRenderSettings.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -468,7 +469,7 @@ namespace {
             cam.SetPosition({ 0.0f, 0.35f, 1.2f });
             cam.SetPerspective(55.0f, aspect, 0.1f, 100.0f);
 
-            SceneRenderSettings s{};
+            SceneRenderSettings s = Kite::TestSupport::MakeMinimalRenderSettings();
             s.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
             s.EnableClusteredLighting = true;
             s.EnableBindlessMaterials = true;
@@ -628,6 +629,7 @@ namespace {
             cam.SetPerspective(55.0f, aspect, 0.1f, 100.0f);
 
             ViewRequest req{};
+            req.Settings = Kite::TestSupport::MakeMinimalRenderSettings();
             req.Kind = RenderViewKind::Main;
             req.Width = opts.Width;
             req.Height = opts.Height;
@@ -860,6 +862,7 @@ namespace {
             cam.SetPerspective(55.0f, aspect, 0.1f, 100.0f);
 
             ViewRequest req{};
+            req.Settings = Kite::TestSupport::MakeMinimalRenderSettings();
             req.Kind = RenderViewKind::Main;
             req.Width = opts.Width;
             req.Height = opts.Height;

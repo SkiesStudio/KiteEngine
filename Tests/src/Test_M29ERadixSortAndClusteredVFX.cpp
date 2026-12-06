@@ -3,6 +3,7 @@
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include "Test_MinimalRenderSettings.hpp"
 #include <Kite/VFXRenderTypes.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
@@ -275,7 +276,7 @@ namespace {
             return Check(false, std::string(tag) + ": RHIViewTargets::Configure failed");
         }
 
-        SceneRenderSettings baseSettings{};
+        SceneRenderSettings baseSettings = Kite::TestSupport::MakeMinimalRenderSettings();
         baseSettings.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
         baseSettings.EnableParticles = true;
         baseSettings.EnableClusteredLighting = false;

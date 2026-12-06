@@ -11,6 +11,7 @@
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include "Test_MinimalRenderSettings.hpp"
 #include <Kite/StaticClusterDAG.hpp>
 #include <Kite/VirtualGeometryPage.hpp>
 #include <Kite/VirtualGeometryStreamer.hpp>
@@ -692,7 +693,7 @@ namespace {
                 const uint32_t warmupCount = isPrimarySoak ? 8u : 4u;
                 const uint32_t steadyCheckFrame = isPrimarySoak ? std::min(100u, measuredCount / 4u) : (measuredCount / 2u);
 
-                SceneRenderSettings settings{};
+                SceneRenderSettings settings = Kite::TestSupport::MakeMinimalRenderSettings();
                 settings.GeometryRouteMode = route.RouteMode;
                 settings.NaniteSWThresholdPx = route.SWThresholdPx;
                 settings.ForceNaniteSWBufferFallback = route.ForceBufferFallback;
@@ -713,6 +714,8 @@ namespace {
                 cpuSamples.reserve(measuredCount);
                 gpuSamples.reserve(measuredCount);
 
+                MemoryTelemetrySnapshot steadySnap{};
+                MemoryTelemetrySnapshot finalSnap{};
                 uint64_t steadyBaseBytes = 0ull;
                 uint64_t finalBytes = 0ull;
                 uint64_t poolPeakBytes = 0ull;
@@ -826,11 +829,14 @@ namespace {
                                         ": Expected >= 5% non-black pixels (got " + std::to_string(nonBlackPixels) + ")");
                     }
 
-                    const uint64_t memBytes = MemoryTelemetryRegistry::Get().GetSnapshot().TotalPhysicalBytes;
+                    const auto snap = MemoryTelemetryRegistry::Get().GetSnapshot();
+                    const uint64_t memBytes = snap.TotalPhysicalBytes;
                     if (f == steadyCheckFrame) {
+                        steadySnap = snap;
                         steadyBaseBytes = memBytes;
                     }
                     if (f + 1u == measuredCount) {
+                        finalSnap = snap;
                         finalBytes = memBytes;
                     }
 
@@ -896,9 +902,19 @@ namespace {
                                         std::to_string(cell.ResolveCombinedGpuP50Ms) + " ms) must beat M23 v1 19.6 ms baseline");
                     }
                     // Steady-state PhysicalBacking bytes delta must be bounded (allow 0 growth aside from small page table telemetry if any)
+                    std::string domainDeltas;
+                    if (cell.SteadyStateMemoryDeltaBytes > static_cast<int64_t>(kVirtualGeometryPhysicalSlotBytes)) {
+                        for (size_t di = 0; di < steadySnap.Domains.size(); ++di) {
+                            const int64_t d = static_cast<int64_t>(finalSnap.Domains[di].CurrentBytes) -
+                                              static_cast<int64_t>(steadySnap.Domains[di].CurrentBytes);
+                            if (d != 0) {
+                                domainDeltas += " " + finalSnap.Domains[di].Name + "=" + std::to_string(d);
+                            }
+                        }
+                    }
                     cellOk &= Check(cell.SteadyStateMemoryDeltaBytes <= static_cast<int64_t>(kVirtualGeometryPhysicalSlotBytes),
                                     std::string(tag) + ": Steady-state memory growth detected: " +
-                                    std::to_string(cell.SteadyStateMemoryDeltaBytes) + " bytes");
+                                    std::to_string(cell.SteadyStateMemoryDeltaBytes) + " bytes" + domainDeltas);
                 }
 
                 cell.Passed = cellOk;

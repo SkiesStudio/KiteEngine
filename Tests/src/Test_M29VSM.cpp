@@ -8,6 +8,7 @@
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include "Test_MinimalRenderSettings.hpp"
 #include <Kite/ViewRequest.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
@@ -301,7 +302,7 @@ namespace {
             cam.SetPosition({ 0.0f, 1.2f, 2.2f });
             cam.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
 
-            SceneRenderSettings settings{};
+            SceneRenderSettings settings = Kite::TestSupport::MakeMinimalRenderSettings();
             settings.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
             settings.EnableClusteredLighting = true;
             settings.EnableBindlessMaterials = true;

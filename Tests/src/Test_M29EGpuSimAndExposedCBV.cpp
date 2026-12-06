@@ -5,6 +5,7 @@
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include "Test_MinimalRenderSettings.hpp"
 #include <Kite/VFXCompileQueue.hpp>
 #include <Kite/VFXGraph.hpp>
 #include <Kite/VFXProgramIR.hpp>
@@ -158,7 +159,7 @@ namespace {
         cam.SetPosition(glm::vec3(0.0f, 1.0f, 12.0f));
         cam.SetPerspective(60.0f, 1.0f, 0.1f, 500.0f);
 
-        SceneRenderSettings settings{};
+        SceneRenderSettings settings = Kite::TestSupport::MakeMinimalRenderSettings();
         settings.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
         settings.EnableClusteredLighting = false;
         settings.EnableBindlessMaterials = true;

@@ -22,6 +22,7 @@
 #include <Kite/RHI/RHIViewTargets.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include "Test_MinimalRenderSettings.hpp"
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/UI/Canvas2D.hpp>
 
@@ -441,7 +442,7 @@ namespace {
         cam.SetPosition({ 0.0f, 0.2f, 0.8f });
         cam.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
 
-        SceneRenderSettings settings{};
+        SceneRenderSettings settings = Kite::TestSupport::MakeMinimalRenderSettings();
         settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
         settings.EnableClusteredLighting = true;
         settings.EnableBindlessMaterials = true;
@@ -662,7 +663,7 @@ namespace {
         cam.SetPosition({ 0.0f, 0.2f, 0.8f });
         cam.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
 
-        SceneRenderSettings settings{};
+        SceneRenderSettings settings = Kite::TestSupport::MakeMinimalRenderSettings();
         settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
         settings.EnableClusteredLighting = true;
         settings.EnableBindlessMaterials = true;
@@ -1064,6 +1065,7 @@ namespace {
             cam.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
 
             ViewRequest req{};
+            req.Settings = Kite::TestSupport::MakeMinimalRenderSettings();
             req.Kind = RenderViewKind::Main;
             req.Width = 256u;
             req.Height = 256u;

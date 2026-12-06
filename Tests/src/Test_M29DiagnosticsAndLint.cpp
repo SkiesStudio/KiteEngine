@@ -14,6 +14,7 @@
 #include <Kite/RenderDiagnostics.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include "Test_MinimalRenderSettings.hpp"
 #include <Kite/ShaderPrewarmer.hpp>
 #include <Kite/SkeletalClusterData.hpp>
 #include <Kite/SkeletalMesh.hpp>
@@ -708,7 +709,7 @@ namespace {
             const glm::vec3 camTarget{ 0.0f, 0.65f, -1.8f };
             cam.SetViewMatrix(glm::lookAt(camEye, camTarget, { 0.0f, 1.0f, 0.0f }), camEye);
 
-            SceneRenderSettings settings{};
+            SceneRenderSettings settings = Kite::TestSupport::MakeMinimalRenderSettings();
             settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityMeshShader;
             settings.EnableClusteredLighting = true;
             settings.EnableBindlessMaterials = true;

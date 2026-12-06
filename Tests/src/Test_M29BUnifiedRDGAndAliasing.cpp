@@ -13,6 +13,7 @@
 #include <Kite/Scene.hpp>
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/ViewRequest.hpp>
+#include "Test_MinimalRenderSettings.hpp"
 #include <Kite/RHI/RHIBarrier.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
@@ -944,6 +945,7 @@ namespace {
         ExtractRenderWorldInto(scene, world, {});
 
         ViewRequest req{};
+        req.Settings = Kite::TestSupport::MakeMinimalRenderSettings();
         req.Kind = RenderViewKind::Main;
         req.Width = W;
         req.Height = H;
