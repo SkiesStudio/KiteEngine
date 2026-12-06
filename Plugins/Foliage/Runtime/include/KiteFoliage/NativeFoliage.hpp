@@ -80,7 +80,18 @@ struct NativeFoliageVolume {
     FoliageVfsIndex VfsIndex{};
     std::shared_ptr<std::atomic<bool>> VolumeAlive = std::make_shared<std::atomic<bool>>(true);
     FoliagePhysicsPool PhysicsPool{};
+    std::vector<struct ProceduralGrassTile> ProceduralGrassTiles;
     std::uint64_t ContentRevision = 1ull;
+    std::uint64_t LastSyncedContentRevision = 0ull;
+    std::uint64_t TotalGpuBatchUploads = 0ull;
+};
+
+struct ProceduralGrassTile {
+    std::int32_t TileX = 0;
+    std::int32_t TileZ = 0;
+    float TileSizeMeters = 16.0f;
+    std::vector<FoliageCellSpeciesGroup> Species;
+    bool Resident = false;
 };
 
 } // namespace KiteFoliage

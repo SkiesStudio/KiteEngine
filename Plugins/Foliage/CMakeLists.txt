@@ -4,6 +4,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/FoliageContainer.cpp
         Runtime/src/FoliagePersistence.cpp
         Runtime/src/FoliageScatterEngine.cpp
+        Runtime/src/FoliageProceduralGrass.cpp
         Runtime/src/FoliageCellManager.cpp
         Runtime/src/FoliagePhysicsPool.cpp
     )
