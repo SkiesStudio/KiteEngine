@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M41`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M42`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
 
 Each active milestone owns two canonical planning documents:
 
@@ -9,7 +9,7 @@ Each active milestone owns two canonical planning documents:
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Active Milestones (`M24`–`M41`)
+## Active Milestones (`M24`–`M42`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
@@ -36,6 +36,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M39 Visual FX 2.0 (Full GPU Parity, Depth Collision, Half-Res, Particle Lights & Beams) *(Era 6 — Post-M29B/M29E/M30/M32)* | 68 | [Plan](MILESTONE_39_VFX_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_39_VFX_SYSTEM_2_0/ARCHITECTURE.md) |
 | M40 Editor UI Architecture Extraction, `nanosvg` Icon Pipeline & High-Depth Visual Overhaul *(Post-M24/M25 — Zero Hard M26–M39 Deps)* | 69 | [Plan](MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/PLAN.md) | [Architecture](MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/ARCHITECTURE.md) |
 | M41 Plugin Editor UI Platform, Activity Rail, Exclusive Viewport Modes & Authoring Tool Drawers *(Post-M40 & M33–M35 — Zero Hard M29–M30/M36–M39 Deps)* | 70 | [Plan](MILESTONE_41_PLUGIN_EDITOR_UI_AND_TOOL_MODES/PLAN.md) | [Architecture](MILESTONE_41_PLUGIN_EDITOR_UI_AND_TOOL_MODES/ARCHITECTURE.md) |
+| M42 Spline System 2.0 (Math Correctness, Interactive Viewport Authoring, Chunked Extrusion/Scatter & Runtime Parity) *(Post-M33–M35 & M41 — Zero Hard M29–M30/M36–M39 Deps)* | 71 | [Plan](MILESTONE_42_SPLINE_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_42_SPLINE_SYSTEM_2_0/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 
