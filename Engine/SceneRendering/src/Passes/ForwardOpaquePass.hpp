@@ -306,6 +306,7 @@ namespace Kite::Passes {
             RHI::RHIResourceHandle BoundSkinningPaletteSRV{};
             RHI::RHIResourceHandle BoundIndirectInstanceSRV{};
             RHI::RHIResourceHandle BoundIndirectMaterialSRV{};
+            RHI::RHIResourceHandle BoundIndirectFoliageMetaSRV{};
             std::array<RHI::RHIResourceHandle, 3> BoundIBL{};
             std::array<RHI::RHIResourceHandle, 4> BoundClusterLightSRVs{};
             RHI::RHICompletionToken LastUsedToken{};
@@ -385,6 +386,7 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_DisabledFogConstantBuffer;
         RHI::RHIBuffer m_FallbackInstanceDataBuffer;
         RHI::RHIBuffer m_FallbackIndirectMaterialBuffer;
+        RHI::RHIBuffer m_FallbackFoliageMetaBuffer;
         RHI::RHIBuffer m_FallbackVSMCB;
         RHI::RHITexture m_FallbackVSMTexture;
         RHI::RHIBuffer m_FallbackVSMBuffer;

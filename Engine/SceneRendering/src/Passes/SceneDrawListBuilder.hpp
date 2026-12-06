@@ -357,6 +357,14 @@ namespace Kite::Passes {
                                    ViewContext& viewCtx,
                                    std::string* outError);
 
+        bool PrepareExternalBuiltinMaterial(RenderGraph& graph,
+                                            const RenderMaterialData& matData,
+                                            const SceneDrawPrepareContext& ctx,
+                                            uint32_t& outDrawResourceIndex,
+                                            ResolvedSurface& outSurface,
+                                            RHI::RHIObjectPushConstants& outPushConsts,
+                                            std::string* outError);
+
         bool FinalizeCulledMaterialRecords(SceneDrawList& list,
                                            bool includeTransparent,
                                            const SceneDrawPrepareContext& ctx,

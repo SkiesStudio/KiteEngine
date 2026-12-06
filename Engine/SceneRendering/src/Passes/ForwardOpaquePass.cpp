@@ -40,6 +40,8 @@ namespace Kite::Passes {
                 1u, sizeof(GPUInstanceData), false, RHIMemoryLocation::HostUpload, "ForwardIndirectFallbackInst")) ||
             !m_FallbackIndirectMaterialBuffer.Init(RHIBufferDesc::Structured(
                 1u, sizeof(ForwardIndirectInstanceMaterial), false, RHIMemoryLocation::HostUpload, "ForwardIndirectFallbackMat")) ||
+            !m_FallbackFoliageMetaBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(GPUFoliageInstanceMeta), false, RHIMemoryLocation::HostUpload, "ForwardIndirectFallbackFoliageMeta")) ||
             !m_FallbackVSMCB.Init(RHIBufferDesc::Constant(
                 sizeof(VSMReceiverConstants), RHIMemoryLocation::HostUpload, "ForwardFallbackVSMCB")) ||
             !m_FallbackVSMBuffer.Init(RHIBufferDesc::Structured(
@@ -77,10 +79,12 @@ namespace Kite::Passes {
         {
             const GPUInstanceData dummyInst{};
             const ForwardIndirectInstanceMaterial dummyMat{};
+            const GPUFoliageInstanceMeta dummyMeta{};
             const VSMReceiverConstants zeroVsmCB{};
             std::vector<uint8_t> zerosBuf(1024u, 0u);
             if (!m_FallbackInstanceDataBuffer.UpdateData(&dummyInst, sizeof(dummyInst)) ||
                 !m_FallbackIndirectMaterialBuffer.UpdateData(&dummyMat, sizeof(dummyMat)) ||
+                !m_FallbackFoliageMetaBuffer.UpdateData(&dummyMeta, sizeof(dummyMeta)) ||
                 !m_FallbackVSMCB.UpdateData(&zeroVsmCB, sizeof(zeroVsmCB)) ||
                 !m_FallbackVSMBuffer.UpdateData(zerosBuf.data(), zerosBuf.size())) {
                 Shutdown();
@@ -131,9 +135,9 @@ namespace Kite::Passes {
         m_Initialized = true;
         if (device.GetCapabilities().SupportsComputeShaders) {
             GPUIndirectCullerDesc cullerDesc{};
-            cullerDesc.MaxDrawCount = 16384u;
+            cullerDesc.MaxDrawCount = 131072u;
             cullerDesc.MaxViews = 64u;
-            cullerDesc.MaxCandidatesPerView = 16384u;
+            cullerDesc.MaxCandidatesPerView = 65536u;
             cullerDesc.RequestedCountMode = RHIIndirectCountMode::Auto;
             cullerDesc.FrameSlotCount = 3u;
             cullerDesc.DebugName = "CameraGPUIndirectCuller";
@@ -317,16 +321,19 @@ namespace Kite::Passes {
             }
         }
         if (m_IndirectPipelineLayout.IsValid() && m_FallbackInstanceDataBuffer.IsValid() &&
-            m_FallbackIndirectMaterialBuffer.IsValid()) {
+            m_FallbackIndirectMaterialBuffer.IsValid() && m_FallbackFoliageMetaBuffer.IsValid()) {
             slot.IndirectSpace8Set = slot.DescriptorPool.AllocateDescriptorSet(m_IndirectPipelineLayout, 7);
             if (!slot.IndirectSpace8Set ||
                 !slot.DescriptorPool.UpdateBufferRange(
                     slot.IndirectSpace8Set, 0, 0,
-                    { m_FallbackInstanceDataBuffer.GetSRV(), m_FallbackIndirectMaterialBuffer.GetSRV() })) {
+                    { m_FallbackInstanceDataBuffer.GetSRV(),
+                      m_FallbackIndirectMaterialBuffer.GetSRV(),
+                      m_FallbackFoliageMetaBuffer.GetSRV() })) {
                 return false;
             }
             slot.BoundIndirectInstanceSRV = m_FallbackInstanceDataBuffer.GetHandle();
             slot.BoundIndirectMaterialSRV = m_FallbackIndirectMaterialBuffer.GetHandle();
+            slot.BoundIndirectFoliageMetaSRV = m_FallbackFoliageMetaBuffer.GetHandle();
         }
         slot.BoundLocalAtlas = {};
         slot.BoundCascadeAtlas = {};
@@ -575,6 +582,7 @@ namespace Kite::Passes {
         m_DisabledFogConstantBuffer.Shutdown();
         m_FallbackInstanceDataBuffer.Shutdown();
         m_FallbackIndirectMaterialBuffer.Shutdown();
+        m_FallbackFoliageMetaBuffer.Shutdown();
         m_FallbackVSMCB.Shutdown();
         m_FallbackVSMTexture.Shutdown();
         m_FallbackVSMBuffer.Shutdown();
@@ -621,6 +629,7 @@ namespace Kite::Passes {
             slot.BoundSkinningPaletteSRV = {};
             slot.BoundIndirectInstanceSRV = {};
             slot.BoundIndirectMaterialSRV = {};
+            slot.BoundIndirectFoliageMetaSRV = {};
             slot.BoundClusterLightSRVs = {};
             slot.BoundIBL = {};
             slot.LastUsedToken = {};
@@ -789,7 +798,7 @@ namespace Kite::Passes {
 
         nri::DescriptorRangeDesc indirectInstanceRange{};
         indirectInstanceRange.baseRegisterIndex = 0;
-        indirectInstanceRange.descriptorNum = 2; // t0: g_ForwardInstances (VS), t1: g_ForwardIndirectMaterials (PS)
+        indirectInstanceRange.descriptorNum = 3; // t0: g_ForwardInstances (VS/PS), t1: g_ForwardIndirectMaterials (PS), t2: g_ForwardFoliageMeta (VS/PS)
         indirectInstanceRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
         indirectInstanceRange.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         indirectInstanceRange.flags = nri::DescriptorRangeBits::NONE;

@@ -125,18 +125,19 @@ namespace Kite::Passes {
             }
         };
 
-        auto makeCompatKey = [](const DrawItem& item) -> IndirectMaterialCompatKey {
-            const RHIMaterialConstants mc = item.Surface.ToMaterialConstants();
+        auto makeCompatKeyFromSurface = [](const ResolvedSurface& surf,
+                                           const RHIObjectPushConstants& pushConsts) -> IndirectMaterialCompatKey {
+            const RHIMaterialConstants mc = surf.ToMaterialConstants();
             IndirectMaterialCompatKey k{};
-            k.Surface = item.SurfaceType;
-            k.Cull = item.CullMode;
-            k.DepthWrite = item.DepthWrite;
-            k.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
+            k.Surface = surf.Surface;
+            k.Cull = surf.Cull;
+            k.DepthWrite = surf.DepthWrite;
+            k.SubsurfaceObjectKey = 0.0f;
             k.UV = mc.UVTransform;
             k.MaterialSurface = mc.Surface;
             k.CoatAnisotropy = mc.CoatAnisotropy;
             k.Flags = mc.Flags;
-            k.Flags.x = item.Surface.TextureFlags;
+            k.Flags.x = surf.TextureFlags;
             k.DetailUV = mc.DetailUVTransform;
             k.DetailParameters = mc.DetailParameters;
             k.Refraction = mc.Refraction;
@@ -144,9 +145,10 @@ namespace Kite::Passes {
             k.Sheen = mc.Sheen;
             k.Subsurface = mc.Subsurface;
             k.Absorption = mc.Absorption;
+            (void)pushConsts;
             for (size_t s = 0; s < k.TextureHandles.size(); ++s) {
                 if ((k.Flags.x & (1u << s)) != 0u) {
-                    const auto& binding = item.Surface.Textures[s];
+                    const auto& binding = surf.Textures[s];
                     if (binding.Native) {
                         const auto h = binding.Native->GetHandle();
                         k.TextureHandles[s] = (static_cast<uint64_t>(h.Slot) << 32) | h.Generation;
@@ -154,6 +156,15 @@ namespace Kite::Passes {
                     k.TexturePaths[s] = binding.Path;
                 }
             }
+            return k;
+        };
+
+        auto makeCompatKey = [&](const DrawItem& item) -> IndirectMaterialCompatKey {
+            IndirectMaterialCompatKey k = makeCompatKeyFromSurface(item.Surface, item.PushConsts);
+            k.Surface = item.SurfaceType;
+            k.Cull = item.CullMode;
+            k.DepthWrite = item.DepthWrite;
+            k.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
             return k;
         };
 
@@ -165,6 +176,8 @@ namespace Kite::Passes {
             IndirectMaterialCompatKey CompatKey{};
             RHIObjectPushConstants PushConsts{};
             std::vector<size_t> QueueIndices;
+            std::vector<std::pair<uint32_t, uint32_t>> FoliageRanges;
+            uint32_t FoliageInstanceCount = 0u;
             uint32_t MinInst = UINT32_MAX;
             uint32_t MaxInst = 0u;
         };
@@ -173,7 +186,9 @@ namespace Kite::Passes {
         std::vector<ForwardIndirectInstanceMaterial> indirectMaterials(fs.InstanceSlice.InstanceCount);
         constexpr size_t kMaxBuckets = 64u;
         constexpr uint32_t kMaxIndirectDraws = 16384u;
+        constexpr uint32_t kMaxFoliageCandidatesPerView = 65536u;
         uint32_t totalEligible = 0u;
+        uint32_t totalFoliageEligible = 0u;
         const size_t matCount = m_Owner->m_DrawListBuilder->GetMaterialDrawCount();
 
         for (size_t qi = 0u; qi < fs.DrawList.OpaqueQueue.size() && totalEligible < kMaxIndirectDraws; ++qi) {
@@ -226,6 +241,77 @@ namespace Kite::Passes {
             };
             ++totalEligible;
         }
+
+        // M45-C1.2: Wire resolved world.InstancedBatches into Forward+ GPU indirect buckets
+        if (!fs.World->InstancedBatches.empty() && !fs.InstanceSlice.WorldInstancedBatchRanges.empty()) {
+            const auto prepareCtx = fs.BuildDrawPrepareContext();
+            const auto& instRanges = fs.InstanceSlice.WorldInstancedBatchRanges;
+            for (size_t bi = 0u; bi < fs.World->InstancedBatches.size() && bi < instRanges.size(); ++bi) {
+                const auto& batch = fs.World->InstancedBatches[bi];
+                const auto& range = instRanges[bi];
+                if (!batch.Visible || range.InstanceCount == 0u || !range.ArenaHandle.Valid ||
+                    range.FirstInstance + range.InstanceCount > fs.InstanceSlice.InstanceCount) {
+                    continue;
+                }
+                ResolvedSurface folSurf{};
+                RHIObjectPushConstants folPush{};
+                uint32_t folDrawIdx = 0u;
+                std::string prepErr;
+                if (!m_Owner->m_DrawListBuilder->PrepareExternalBuiltinMaterial(
+                        *context.Graph, batch.Material, prepareCtx, folDrawIdx, folSurf, folPush, &prepErr)) {
+                    continue;
+                }
+                if (folSurf.Surface != SurfaceType::Opaque && folSurf.Surface != SurfaceType::Cutout) {
+                    continue;
+                }
+                const IndirectMaterialCompatKey batchKey = makeCompatKeyFromSurface(folSurf, folPush);
+                const ForwardIndirectInstanceMaterial packedMat{
+                    folPush.ColorPrimary, folPush.ColorSecondary, folPush.Params, folPush.MaterialExtra
+                };
+
+                uint32_t offset = 0u;
+                while (offset < range.InstanceCount) {
+                    const uint32_t sliceCount = std::min(kMaxFoliageCandidatesPerView, range.InstanceCount - offset);
+                    const uint32_t sliceFirst = range.FirstInstance + offset;
+                    const uint32_t sliceLast = sliceFirst + sliceCount - 1u;
+                    offset += sliceCount;
+
+                    size_t targetGroup = groups.size();
+                    for (size_t gi = 0u; gi < groups.size(); ++gi) {
+                        if (groups[gi].CompatKey.Matches(batchKey)) {
+                            const uint32_t nextMin = std::min(groups[gi].MinInst, sliceFirst);
+                            const uint32_t nextMax = std::max(groups[gi].MaxInst, sliceLast);
+                            if (nextMax - nextMin + 1u <= kMaxFoliageCandidatesPerView) {
+                                targetGroup = gi;
+                                break;
+                            }
+                        }
+                    }
+                    if (targetGroup == groups.size()) {
+                        if (groups.size() >= kMaxBuckets) break;
+                        BucketGroup ng{};
+                        ng.Surface = folSurf.Surface;
+                        ng.Cull = folSurf.Cull;
+                        ng.DepthWrite = folSurf.DepthWrite;
+                        ng.DrawResourceIndex = folDrawIdx;
+                        ng.CompatKey = batchKey;
+                        ng.PushConsts = folPush;
+                        groups.push_back(std::move(ng));
+                    }
+                    auto& g = groups[targetGroup];
+                    g.FoliageRanges.emplace_back(sliceFirst, sliceCount);
+                    g.FoliageInstanceCount += sliceCount;
+                    g.MinInst = std::min(g.MinInst, sliceFirst);
+                    g.MaxInst = std::max(g.MaxInst, sliceLast);
+                    for (uint32_t ii = 0u; ii < sliceCount; ++ii) {
+                        const uint32_t idx = sliceFirst + ii;
+                        claimedInstances[idx] = 1u;
+                        indirectMaterials[idx] = packedMat;
+                    }
+                    totalFoliageEligible += sliceCount;
+                }
+            }
+        }
         if (groups.empty()) {
             return {};
         }
@@ -252,7 +338,7 @@ namespace Kite::Passes {
         uint32_t decCursor = 0u;
         for (size_t gi = 0u; gi < groups.size(); ++gi) {
             const auto& g = groups[gi];
-            if (g.QueueIndices.empty()) continue;
+            if (g.QueueIndices.empty() && g.FoliageInstanceCount == 0u) continue;
             const bool useStage1Bucket = fs.UseDecals && g.DepthWrite;
             const bool useDepthPrepassBucket = !fs.UseDecals && fs.UseForwardDepthPrepass && g.DepthWrite;
             const bool prepassEqual = useStage1Bucket || useDepthPrepassBucket;
@@ -280,9 +366,14 @@ namespace Kite::Passes {
                 instanceTags[instIdx] = tag;
                 markedQueueIndices.push_back(qi);
             }
+            for (const auto& [rFirst, rCount] : g.FoliageRanges) {
+                for (uint32_t ii = 0u; ii < rCount; ++ii) {
+                    instanceTags[rFirst + ii] = tag;
+                }
+            }
             const uint32_t candBase = g.MinInst;
             const uint32_t candCount = g.MaxInst - g.MinInst + 1u;
-            const uint32_t argCap = static_cast<uint32_t>(g.QueueIndices.size());
+            const uint32_t argCap = static_cast<uint32_t>(g.QueueIndices.size() + g.FoliageInstanceCount);
             const uint32_t slotId = static_cast<uint32_t>(cullViews.size());
             GPUCullViewDesc cv = GPUIndirectCuller::BuildCameraCullView(
                 viewMat, projZO, nearClip,
@@ -335,30 +426,45 @@ namespace Kite::Passes {
             return {};
         }
 
+        const bool hasLiveMeta = fs.InstanceSlice.FoliageMetaBuffer && fs.InstanceSlice.FoliageMetaBuffer->IsValid();
         const auto instHandle = fs.InstanceSlice.Buffer->GetHandle();
         const auto matHandle = activeSlot.IndirectMaterialBuffer.GetHandle();
+        const auto metaHandle = hasLiveMeta
+            ? fs.InstanceSlice.FoliageMetaBuffer->GetHandle()
+            : m_Owner->m_FallbackFoliageMetaBuffer.GetHandle();
+        nri::Descriptor* metaSRV = hasLiveMeta
+            ? fs.InstanceSlice.FoliageMetaBuffer->GetSRV()
+            : m_Owner->m_FallbackFoliageMetaBuffer.GetSRV();
         if (activeSlot.BoundIndirectInstanceSRV != instHandle ||
-            activeSlot.BoundIndirectMaterialSRV != matHandle) {
+            activeSlot.BoundIndirectMaterialSRV != matHandle ||
+            activeSlot.BoundIndirectFoliageMetaSRV != metaHandle) {
             if (!activeSlot.DescriptorPool.UpdateBufferRange(
                     activeSlot.IndirectSpace8Set, 0, 0,
-                    { fs.InstanceSlice.Buffer->GetSRV(), activeSlot.IndirectMaterialBuffer.GetSRV() })) {
+                    { fs.InstanceSlice.Buffer->GetSRV(), activeSlot.IndirectMaterialBuffer.GetSRV(), metaSRV })) {
                 m_Owner->m_CameraIndirectCuller.StampCompletion({});
                 return RenderPassResult::Failed("CameraIndirectCull: failed to update instance space8 descriptors");
             }
             activeSlot.BoundIndirectInstanceSRV = instHandle;
             activeSlot.BoundIndirectMaterialSRV = matHandle;
+            activeSlot.BoundIndirectFoliageMetaSRV = metaHandle;
         }
 
         auto& graph = *context.Graph;
+        const RHIResourceLease metaLease = hasLiveMeta
+            ? fs.InstanceSlice.FoliageMetaLease
+            : m_Owner->m_FallbackFoliageMetaBuffer.AcquireLease();
         if (!m_Owner->m_CameraIndirectCuller.DeclareCullPass(graph, "CameraIndirectCull") ||
             !m_Owner->m_CameraIndirectCuller.DeclareDrawPassReads(graph, "OpaqueAndSky") ||
             !graph.DeclareRead("OpaqueAndSky", activeSlot.IndirectSpace8Set) ||
+            (metaLease.IsLive() && !graph.DeclareBuffer("OpaqueAndSky", metaLease, RHI::RHIAccess::ShaderResourceRead)) ||
             (fs.UseDecals &&
              (!m_Owner->m_CameraIndirectCuller.DeclareDrawPassReads(graph, "PreOpaqueReceiverPrep") ||
-              !graph.DeclareRead("PreOpaqueReceiverPrep", activeSlot.IndirectSpace8Set))) ||
+              !graph.DeclareRead("PreOpaqueReceiverPrep", activeSlot.IndirectSpace8Set) ||
+              (metaLease.IsLive() && !graph.DeclareBuffer("PreOpaqueReceiverPrep", metaLease, RHI::RHIAccess::ShaderResourceRead)))) ||
             (fs.UseForwardDepthPrepass &&
              (!m_Owner->m_CameraIndirectCuller.DeclareDrawPassReads(graph, "ForwardDepthPrepass") ||
-              !graph.DeclareRead("ForwardDepthPrepass", activeSlot.IndirectSpace8Set)))) {
+              !graph.DeclareRead("ForwardDepthPrepass", activeSlot.IndirectSpace8Set) ||
+              (metaLease.IsLive() && !graph.DeclareBuffer("ForwardDepthPrepass", metaLease, RHI::RHIAccess::ShaderResourceRead))))) {
             m_Owner->m_CameraIndirectCuller.StampCompletion({});
             return RenderPassResult::Failed("CameraIndirectCull: RenderGraph declaration failed");
         }
@@ -367,7 +473,7 @@ namespace Kite::Passes {
             fs.DrawList.OpaqueQueue[qi].HandledByGPUIndirect = true;
         }
         m_Owner->m_IndirectBuckets = std::move(preparedBuckets);
-        m_Owner->m_CameraIndirectCandidateCount = static_cast<uint32_t>(markedQueueIndices.size());
+        m_Owner->m_CameraIndirectCandidateCount = static_cast<uint32_t>(markedQueueIndices.size() + totalFoliageEligible);
         m_Owner->m_CameraIndirectActive = true;
         m_Owner->m_CameraIndirectPreparedThisFrame = true;
         return {};

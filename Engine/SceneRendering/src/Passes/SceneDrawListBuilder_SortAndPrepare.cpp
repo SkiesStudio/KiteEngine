@@ -933,4 +933,80 @@ namespace Kite::Passes {
         return true;
     }
 
+    bool SceneDrawListBuilder::PrepareExternalBuiltinMaterial(RenderGraph& graph,
+                                                              const RenderMaterialData& matData,
+                                                              const SceneDrawPrepareContext& ctx,
+                                                              uint32_t& outDrawResourceIndex,
+                                                              ResolvedSurface& outSurface,
+                                                              RHI::RHIObjectPushConstants& outPushConsts,
+                                                              std::string* outError) {
+        if (!ctx.Device || !ctx.ForwardPipelineLayout || !ctx.ForwardDescriptorPool || !ctx.MaterialTextures) {
+            if (outError) *outError = "invalid scene draw preparation context";
+            return false;
+        }
+        BuiltinMaterialBindContext builtinCtx;
+        builtinCtx.MaterialTextures = ctx.MaterialTextures;
+        builtinCtx.FeedbackFilter = ctx.FeedbackFilter;
+        builtinCtx.ForwardDescriptorPool = ctx.ForwardDescriptorPool;
+        builtinCtx.IrradianceSRV = ctx.IrradianceSRV;
+        builtinCtx.PrefilterSRV = ctx.PrefilterSRV;
+        builtinCtx.BrdfLUTSRV = ctx.BrdfLUTSRV;
+        builtinCtx.OpaqueSceneColor = ctx.OpaqueSceneColor;
+        builtinCtx.OpaqueSceneDepth = ctx.OpaqueSceneDepth;
+        builtinCtx.CascadeShadowSRV = ctx.CascadeShadowSRV;
+        builtinCtx.LocalShadowSRV = ctx.LocalShadowSRV;
+        builtinCtx.Width = ctx.Width;
+        builtinCtx.Height = ctx.Height;
+
+        outSurface = MaterialResolver::Resolve(matData);
+        if (!outSurface.Valid) {
+            outSurface = ResolvedSurface{};
+            outSurface.Valid = true;
+            outSurface.Fallback = true;
+        }
+        outPushConsts = RHI::RHIObjectPushConstants{};
+        outSurface.ApplyToPushConstants(outPushConsts);
+
+        auto& materialDraws = ActiveMaterialDraws();
+        if (m_MaterialDrawCursor == materialDraws.size()) {
+            auto resource = std::make_unique<MaterialDrawResources>();
+            if (!resource->Constants.Init(RHIBufferDesc::Constant(
+                    sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "ExternalFoliageMaterialConstants"))) {
+                if (outError) *outError = "material constant buffer init failed";
+                return false;
+            }
+            resource->Set = ctx.ForwardDescriptorPool->AllocateDescriptorSet(*ctx.ForwardPipelineLayout, 0);
+            if (!resource->Set) {
+                if (outError) *outError = "material descriptor capacity exhausted";
+                return false;
+            }
+            materialDraws.push_back(std::move(resource));
+        }
+
+        outDrawResourceIndex = static_cast<uint32_t>(m_MaterialDrawCursor);
+        auto& resource = *materialDraws[m_MaterialDrawCursor++];
+        if (!PopulateBuiltinMaterialResource(
+                outSurface, resource, false, builtinCtx, &outPushConsts, 0.0f,
+                glm::vec4(0.0f), 0xFFFFFFFFu, false, 0xFFFFFFFFu)) {
+            if (outError) *outError = "external builtin material descriptor update failed";
+            return false;
+        }
+        if (!graph.DeclareRead("OpaqueAndSky", resource.Constants.GetCBV()) ||
+            !graph.DeclareRead("OpaqueAndSky", resource.Set)) {
+            if (outError) *outError = graph.GetError();
+            return false;
+        }
+        if ((ctx.Stage1PreOpaqueActive || ctx.DepthPrepassActive) && outSurface.DepthWrite) {
+            const std::string_view kStage1PassName = ctx.Stage1PreOpaqueActive
+                ? std::string_view("PreOpaqueReceiverPrep")
+                : std::string_view("ForwardDepthPrepass");
+            if (!graph.DeclareRead(kStage1PassName, resource.Constants.GetCBV()) ||
+                !graph.DeclareRead(kStage1PassName, resource.Set)) {
+                if (outError) *outError = graph.GetError();
+                return false;
+            }
+        }
+        return true;
+    }
+
 } // namespace Kite::Passes

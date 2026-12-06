@@ -439,7 +439,8 @@ namespace Kite::Passes {
                 for (size_t bi = 0u; bi < f.World->InstancedBatches.size() && bi < instRanges.size(); ++bi) {
                     const auto& batch = f.World->InstancedBatches[bi];
                     const auto& range = instRanges[bi];
-                    if (!batch.Visible || range.InstanceCount == 0u ||
+                    if (!batch.Visible || batch.ShadowPolicy == RenderFoliageShadowPolicy::None ||
+                        range.InstanceCount == 0u ||
                         range.FirstInstance + range.InstanceCount > f.InstanceCount) {
                         continue;
                     }

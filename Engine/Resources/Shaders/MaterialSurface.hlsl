@@ -118,6 +118,7 @@ cbuffer EngineRefraction : register(b9, space0) {
 #include "VSMCommon.hlsli"
 #include "SurfaceLightingCommon.hlsli"
 #include "WindCommon.hlsli"
+#include "FoliageFadeCommon.hlsli"
 
 // Per-invocation surface context populated before KiteEvaluateMaterial(float2)
 // so context-aware nodes keep the 1-arg surface ABI compatible.
@@ -132,6 +133,7 @@ static float3 g_KiteGraphCameraPos = float3(0.0, 0.0, 0.0);
 static float3 g_KiteGraphObjectPos = float3(0.0, 0.0, 0.0);
 static float4 g_KiteGraphObjectBounds = float4(0.5, 0.5, 0.5, 0.8660254);
 static float  g_KiteGraphInstanceRandom = 0.0;
+static float4 g_KiteGraphGroundColorTint = float4(1.0, 1.0, 1.0, 1.0);
 static float4 g_KiteGraphScreenPos = float4(0.0, 0.0, 0.0, 0.0);
 static float  g_KiteGraphSceneDepth = 0.0;
 static float  g_KiteGraphPixelDepth = 0.0;

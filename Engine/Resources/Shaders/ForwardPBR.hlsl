@@ -4,6 +4,7 @@
 #define KITE_FROXEL_CONSTANTS_REGISTER b7
 #include "FroxelFogCommon.hlsli"
 #include "LODDitherCommon.hlsli"
+#include "FoliageFadeCommon.hlsli"
 #include "ClusteredLightingCommon.hlsli"
 // =============================================================================
 // ForwardPBR.hlsl - Unified D3D12 (DXIL) & Vulkan 1.3 (SPIR-V) PBR Forward+ Pipeline
@@ -75,6 +76,7 @@ struct GPUForwardIndirectMaterial {
 };
 StructuredBuffer<GPUInstanceData>            g_ForwardInstances         : register(t0, space8);
 StructuredBuffer<GPUForwardIndirectMaterial> g_ForwardIndirectMaterials : register(t1, space8);
+StructuredBuffer<GPUFoliageInstanceMeta>     g_ForwardFoliageMeta       : register(t2, space8);
 #endif
 
 #ifndef KITE_SKINNED_VERTEX
@@ -299,7 +301,16 @@ struct VSInputIndirect {
 PSInput VSMainIndirectArena(VSInputIndirect input) {
     PSInput output;
     GPUInstanceData inst = g_ForwardInstances[input.InstanceIndex];
-    float4 worldPos    = KiteInstanceTransformPoint(inst, input.Position);
+    float3 localPos = input.Position;
+    if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
+        GPUFoliageInstanceMeta fmeta = g_ForwardFoliageMeta[input.InstanceIndex];
+        if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u && fmeta.CullDistance > 0.0) {
+            float camDist = length(inst.WorldBoundsSphere.xyz - u_CameraPosition.xyz);
+            float scaleZero = KiteEvaluateFoliageScaleToZero(camDist, fmeta.ScaleToZeroStart, fmeta.CullDistance);
+            localPos *= scaleZero;
+        }
+    }
+    float4 worldPos    = KiteInstanceTransformPoint(inst, localPos);
     output.PositionCS  = mul(u_ViewProjection, worldPos);
     output.WorldPos    = worldPos.xyz;
     // Cofactors implement inverse-transpose without requiring a second matrix.
@@ -478,6 +489,32 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         KiteApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
     }
 
+#ifdef KITE_INDIRECT_ARENA_FORWARD
+    {
+        const GPUInstanceData fInst = g_ForwardInstances[input.InstanceIndex];
+        if ((fInst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
+            const GPUFoliageInstanceMeta fmeta = g_ForwardFoliageMeta[input.InstanceIndex];
+            if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u) {
+                if (!ddgiCapture && fmeta.CullDistance > 0.0 && fmeta.DitherTransitionWidth > 1e-3) {
+                    const float camDist = length(fInst.WorldBoundsSphere.xyz - u_CameraPosition.xyz);
+                    const float fadeCov = KiteEvaluateFoliageDitherCrossFade(
+                        camDist, fmeta.CullDistance - 0.5 * fmeta.DitherTransitionWidth,
+                        fmeta.DitherTransitionWidth, true);
+                    if (KiteShouldDiscardFoliageDither(uint2(input.PositionCS.xy), fadeCov)) {
+                        discard;
+                    }
+                }
+                const float4 groundTint = KiteUnpackRGBA8(fmeta.GroundColorTintRGBA8);
+                if (groundTint.a > 0.0) {
+                    const float rootWeight = saturate(1.0 - input.VertexColor.b) * 0.5 + 0.25;
+                    albedo.rgb *= lerp(float3(1.0, 1.0, 1.0), groundTint.rgb, rootWeight * groundTint.a);
+                }
+                albedo.rgb *= lerp(0.92, 1.08, saturate(fmeta.PerInstanceRandom));
+            }
+        }
+    }
+#endif
+
     // Cutout alpha test (SurfaceType == 1): discard fragment if alpha < cutoff
     int surfaceType = (int)(matExtra.w + 0.5);
     float alphaCutoff = saturate(matExtra.z);
@@ -635,6 +672,20 @@ Stage1ReceiverOutput PSReceiverPrepMain(PSInput input) {
     KiteApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
 
 #ifdef KITE_INDIRECT_ARENA_FORWARD
+    const GPUInstanceData fInst = g_ForwardInstances[input.InstanceIndex];
+    if ((fInst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
+        const GPUFoliageInstanceMeta fmeta = g_ForwardFoliageMeta[input.InstanceIndex];
+        if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u &&
+            fmeta.CullDistance > 0.0 && fmeta.DitherTransitionWidth > 1e-3) {
+            const float camDist = length(fInst.WorldBoundsSphere.xyz - u_CameraPosition.xyz);
+            const float fadeCov = KiteEvaluateFoliageDitherCrossFade(
+                camDist, fmeta.CullDistance - 0.5 * fmeta.DitherTransitionWidth,
+                fmeta.DitherTransitionWidth, true);
+            if (KiteShouldDiscardFoliageDither(uint2(input.PositionCS.xy), fadeCov)) {
+                discard;
+            }
+        }
+    }
     const GPUForwardIndirectMaterial fwdMat = g_ForwardIndirectMaterials[input.InstanceIndex];
     const float4 colorPrimary   = fwdMat.ColorPrimary;
     const float4 colorSecondary = fwdMat.ColorSecondary;
@@ -680,6 +731,20 @@ void PSDepthOnlyMain(PSInput input) {
     KiteApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
 
 #ifdef KITE_INDIRECT_ARENA_FORWARD
+    const GPUInstanceData fInst = g_ForwardInstances[input.InstanceIndex];
+    if ((fInst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
+        const GPUFoliageInstanceMeta fmeta = g_ForwardFoliageMeta[input.InstanceIndex];
+        if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u &&
+            fmeta.CullDistance > 0.0 && fmeta.DitherTransitionWidth > 1e-3) {
+            const float camDist = length(fInst.WorldBoundsSphere.xyz - u_CameraPosition.xyz);
+            const float fadeCov = KiteEvaluateFoliageDitherCrossFade(
+                camDist, fmeta.CullDistance - 0.5 * fmeta.DitherTransitionWidth,
+                fmeta.DitherTransitionWidth, true);
+            if (KiteShouldDiscardFoliageDither(uint2(input.PositionCS.xy), fadeCov)) {
+                discard;
+            }
+        }
+    }
     const GPUForwardIndirectMaterial fwdMat = g_ForwardIndirectMaterials[input.InstanceIndex];
     const float4 colorPrimary   = fwdMat.ColorPrimary;
     const float4 colorSecondary = fwdMat.ColorSecondary;
