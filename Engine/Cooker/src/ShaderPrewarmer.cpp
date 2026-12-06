@@ -810,14 +810,15 @@ namespace Kite {
                 return result;
             }
 
-            // VisibilityBuffer Raster, Mesh Shader, Two-Stage Resolve (+ Binned Families) loaded raw via RHIShaderLibrary
-            RHI::LoadedShaderSource visRasterLoaded, visMeshLoaded, visMatEvalLoaded, visDeferredLightLoaded, visStage1ExtractLoaded;
+            // VisibilityBuffer Raster, Mesh Shader, Two-Stage Resolve (+ Binned Families & Deferred Tile Binning) loaded raw via RHIShaderLibrary
+            RHI::LoadedShaderSource visRasterLoaded, visMeshLoaded, visMatEvalLoaded, visDeferredLightLoaded, visStage1ExtractLoaded, visDeferredClassifyLoaded;
             std::string visLoadErr;
             const bool hasVisRaster = shaderLibrary.LoadShader("VisBufferRaster.hlsl", visRasterLoaded, &visLoadErr);
             const bool hasVisMesh = shaderLibrary.LoadShader("VisBufferMeshShader.hlsl", visMeshLoaded, &visLoadErr);
             const bool hasVisMatEval = shaderLibrary.LoadShader("VisMaterialEvaluate.hlsl", visMatEvalLoaded, &visLoadErr);
             const bool hasVisDeferredLight = shaderLibrary.LoadShader("VisDeferredLighting.hlsl", visDeferredLightLoaded, &visLoadErr);
             const bool hasVisStage1Extract = shaderLibrary.LoadShader("VisBufferStage1Extract.hlsl", visStage1ExtractLoaded, &visLoadErr);
+            const bool hasVisDeferredClassify = shaderLibrary.LoadShader("VisDeferredTileClassify.hlsl", visDeferredClassifyLoaded, &visLoadErr);
 
             auto prewarmVisEntries = [&](RHI::RHIShaderFormat fmt,
                                          const RHI::LoadedShaderSource& loaded,
@@ -848,6 +849,20 @@ namespace Kite {
                 bool IncludeBinnedFamilies;
             };
             for (const auto fmt : targetFormats) {
+                if (hasVisDeferredClassify) {
+                    for (const char* waveFlag : { "1", "0" }) {
+                        const std::vector<RHI::RHIShaderMacro> dcMacros = {
+                            { "KITE_VIS_WAVE_FAST_PATH", waveFlag }
+                        };
+                        if (!prewarmVisEntries(fmt, visDeferredClassifyLoaded, "VisDeferredTileClassify.hlsl", {
+                                { "CSDefBinClear", RHI::RHIShaderStage::Compute, dcMacros },
+                                { "CSDefBinClassify", RHI::RHIShaderStage::Compute, dcMacros },
+                                { "CSDefBinFinalize", RHI::RHIShaderStage::Compute, dcMacros }
+                            }, "VisDeferredTileClassify")) {
+                            return result;
+                        }
+                    }
+                }
                 const std::vector<VisVariantSpec> variants = (fmt == RHI::RHIShaderFormat::SPIRV)
                     ? std::vector<VisVariantSpec>{
                         { "64", "1", true  },
@@ -904,8 +919,17 @@ namespace Kite {
                         }
                     }
                     if (hasVisDeferredLight) {
-                        const std::vector<EngineShaderEntrySpec> dlEntries = {
+                        std::vector<EngineShaderEntrySpec> dlEntries = {
                             { "CSMain", RHI::RHIShaderStage::Compute, visMacros }
+                        };
+                        if (std::string_view(v.WaveFast) == "1") {
+                            auto dlSimpleMacros = visMacros;
+                            dlSimpleMacros.push_back({ "KITE_VIS_SIMPLE_PBR_FAST_PATH", "1" });
+                            auto dlExtMacros = visMacros;
+                            dlExtMacros.push_back({ "KITE_VIS_SIMPLE_PBR_FAST_PATH", "0" });
+                            dlEntries.push_back({ "CSMainSimplePBR", RHI::RHIShaderStage::Compute, std::move(dlSimpleMacros) });
+                            dlEntries.push_back({ "CSMainFullExtended", RHI::RHIShaderStage::Compute, std::move(dlExtMacros) });
+                        }
                         };
                         if (!prewarmVisEntries(fmt, visDeferredLightLoaded, "VisDeferredLighting.hlsl", dlEntries, "VisDeferredLighting")) {
                             return result;

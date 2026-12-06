@@ -239,6 +239,7 @@ namespace Kite {
                     if (vis->UseVisibilityBuffer && bs->VisibilityBufferScenePass) {
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->BinClassifyStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->MaterialEvaluateStage());
+                        AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->DeferredTileClassifyStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->DeferredLightingStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->CompositeStage());
                     }

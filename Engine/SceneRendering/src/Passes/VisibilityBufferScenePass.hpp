@@ -299,6 +299,20 @@ namespace Kite::Passes {
             PassRecorder m_Recorder;
         };
 
+        class DeferredTileClassifyStagePass final : public IRenderPass {
+        public:
+            explicit DeferredTileClassifyStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisDeferredTileClassify"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
         class DeferredLightingStagePass final : public IRenderPass {
         public:
             explicit DeferredLightingStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
@@ -371,6 +385,7 @@ namespace Kite::Passes {
         Stage1ExtractStagePass& Stage1ExtractStage() { return m_Stage1ExtractStage; }
         BinClassifyStagePass& BinClassifyStage() { return m_BinClassifyStage; }
         MaterialEvaluateStagePass& MaterialEvaluateStage() { return m_MaterialEvaluateStage; }
+        DeferredTileClassifyStagePass& DeferredTileClassifyStage() { return m_DeferredTileClassifyStage; }
         DeferredLightingStagePass& DeferredLightingStage() { return m_DeferredLightingStage; }
         CompositeStagePass& CompositeStage() { return m_CompositeStage; }
         NaniteVisualizeStagePass& NaniteVisualizeStage() { return m_NaniteVisualizeStage; }
@@ -385,6 +400,7 @@ namespace Kite::Passes {
         const ReceiverSurfaceStats& GetLastStats() const { return m_LastStats; }
         void SetLastStats(const ReceiverSurfaceStats& stats) { m_LastStats = stats; }
         bool WasLastBinnedResolveUsed() const { return m_LastUsedBinnedResolve; }
+        bool WasLastDeferredTileBinningUsed() const { return m_LastUsedDeferredTileBinning; }
         bool WasLastTwoPhaseHiZUsed() const { return m_LastUsedTwoPhaseHiZ; }
         bool WasLastSWRasterActive() const { return m_LastSWRasterActive; }
         bool WasLastMeshShaderUsed() const { return m_LastUsedMeshShader; }
@@ -497,6 +513,8 @@ namespace Kite::Passes {
         bool m_NaniteVisualizeAvailable = false;
         bool m_BinnedResolveActive = false;
         bool m_LastUsedBinnedResolve = false;
+        bool m_DeferredTileBinningActive = false;
+        bool m_LastUsedDeferredTileBinning = false;
         bool m_LastUsedTwoPhaseHiZ = false;
         bool m_LastSWRasterActive = false;
         bool m_LastUsedMeshShader = false;
@@ -552,6 +570,7 @@ namespace Kite::Passes {
         Stage1ExtractStagePass m_Stage1ExtractStage;
         BinClassifyStagePass m_BinClassifyStage;
         MaterialEvaluateStagePass m_MaterialEvaluateStage;
+        DeferredTileClassifyStagePass m_DeferredTileClassifyStage;
         DeferredLightingStagePass m_DeferredLightingStage;
         CompositeStagePass m_CompositeStage;
         NaniteVisualizeStagePass m_NaniteVisualizeStage;

@@ -235,11 +235,216 @@ namespace Kite::Passes {
         m_Recorder.Reset();
     }
 
+    namespace {
+
+        uint32_t ComputeDeferredTileFeatureFlags(const SceneFrameState& fs,
+                                                 const VisResolveDispatchInputs& in) {
+            bool forceExtended = false;
+            bool checkInstanceChannels = false;
+
+            if (fs.Lighting.RectCount > 0u || (fs.World && !fs.World->RectLights.empty())) {
+                forceExtended = true;
+            }
+
+            auto inspectChannel = [&](uint32_t mask) {
+                if (mask == 0u) {
+                    forceExtended = true;
+                } else if (mask != 0xFFFFFFFFu) {
+                    checkInstanceChannels = true;
+                }
+            };
+
+            if (fs.Lighting.Sun.CookieBindlessIndex != 0u) {
+                forceExtended = true;
+            }
+            inspectChannel(fs.Lighting.Sun.LightChannelMask);
+
+            const uint32_t pointCount = std::min<uint32_t>(fs.Lighting.PointCount, static_cast<uint32_t>(fs.Lighting.PointLights.size()));
+            for (uint32_t i = 0u; i < pointCount; ++i) {
+                const auto& pl = fs.Lighting.PointLights[i];
+                if (pl.IESBindlessIndex != 0u || pl.CookieBindlessIndex != 0u) {
+                    forceExtended = true;
+                }
+                inspectChannel(pl.LightChannelMask);
+            }
+
+            const uint32_t spotCount = std::min<uint32_t>(fs.Lighting.SpotCount, static_cast<uint32_t>(fs.Lighting.SpotLights.size()));
+            for (uint32_t i = 0u; i < spotCount; ++i) {
+                const auto& sl = fs.Lighting.SpotLights[i];
+                if (sl.IESBindlessIndex != 0u || sl.CookieBindlessIndex != 0u) {
+                    forceExtended = true;
+                }
+                inspectChannel(sl.LightChannelMask);
+            }
+
+            const uint32_t rectCount = std::min<uint32_t>(fs.Lighting.RectCount, static_cast<uint32_t>(fs.Lighting.RectLights.size()));
+            for (uint32_t i = 0u; i < rectCount; ++i) {
+                const auto& rl = fs.Lighting.RectLights[i];
+                if (rl.CookieBindlessIndex != 0u) {
+                    forceExtended = true;
+                }
+                inspectChannel(rl.LightChannelMask);
+            }
+
+            if (fs.World) {
+                if (fs.World->DirectionalLight) {
+                    if (!fs.World->DirectionalLight->CookieTexturePath.empty()) {
+                        forceExtended = true;
+                    }
+                    inspectChannel(fs.World->DirectionalLight->LightChannelMask);
+                }
+                for (const auto& dl : fs.World->AdditionalDirectionalLights) {
+                    if (!dl.CookieTexturePath.empty()) {
+                        forceExtended = true;
+                    }
+                    inspectChannel(dl.LightChannelMask);
+                }
+                for (const auto& pl : fs.World->PointLights) {
+                    if (pl.IESBindlessIndex != 0u || !pl.IESProfilePath.empty()) {
+                        forceExtended = true;
+                    }
+                    inspectChannel(pl.LightChannelMask);
+                }
+                for (const auto& sl : fs.World->SpotLights) {
+                    if (sl.IESBindlessIndex != 0u || sl.CookieBindlessIndex != 0u ||
+                        !sl.IESProfilePath.empty() || !sl.CookieTexturePath.empty()) {
+                        forceExtended = true;
+                    }
+                    inspectChannel(sl.LightChannelMask);
+                }
+                for (const auto& rl : fs.World->RectLights) {
+                    inspectChannel(rl.LightChannelMask);
+                }
+                if (!forceExtended && !checkInstanceChannels) {
+                    for (const auto& inst : fs.World->Meshes) {
+                        if (inst.LightChannelMask != 0xFFFFFFFFu) {
+                            checkInstanceChannels = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (fs.UseDDGI && in.DDGIIrradianceSRV != nullptr && in.DDGIDistanceSRV != nullptr) {
+                forceExtended = true;
+            }
+            if (fs.EnvCoordinator && fs.EnvCoordinator->HasActiveReflectionProbe()) {
+                for (uint32_t i = 0u; i < 4u; ++i) {
+                    if (in.ReflectionProbeCubeSRVs[i] != nullptr || in.ReflectionProbeOctSRVs[i] != nullptr) {
+                        forceExtended = true;
+                        break;
+                    }
+                }
+            }
+
+            uint32_t flags = 0u;
+            if (forceExtended) {
+                flags |= kVisDeferredClassifyFlagForceExtendedGlobal;
+            }
+            if (checkInstanceChannels) {
+                flags |= kVisDeferredClassifyFlagCheckInstanceChannels;
+            }
+            return flags;
+        }
+
+    } // namespace
+
+    // -------------------------------------------------------------------------
+    // DeferredTileClassifyStagePass ("VisDeferredTileClassify")
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::DeferredTileClassifyStagePass::Configure(const RenderPassContext&) {
+        m_Owner->m_DeferredTileBinningActive = false;
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return { RenderPassStatus::Disabled, "VisDeferredTileClassify: disabled" };
+        }
+        const auto* fs = m_Owner->m_Binding->FrameState;
+        const bool enabledBySetting = fs && fs->Settings && fs->Settings->EnableDeferredLightingTileBinning;
+        if (!enabledBySetting || !m_Owner->m_Pass.IsDeferredTileBinningAvailable()) {
+            return { RenderPassStatus::Disabled, "VisDeferredTileClassify: tile binning disabled or unavailable" };
+        }
+        if (!m_Owner->IsValid() || !m_Owner->m_Pass.IsTwoStageResolveAvailable() ||
+            !m_Owner->m_ActiveViewRes || !fs || !m_Owner->m_Binding->GBuffer[2]) {
+            return RenderPassResult::Failed("VisDeferredTileClassify: missing view resources or GBuffer2");
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::DeferredTileClassifyStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes ||
+            !m_Owner->m_Pass.IsDeferredTileBinningAvailable()) {
+            return;
+        }
+        const auto& b = *m_Owner->m_Binding;
+        if (!b.FrameState || !b.FrameState->Settings || !b.FrameState->Settings->EnableDeferredLightingTileBinning) {
+            return;
+        }
+        const auto hdrRes = b.ResolveInPlace ? b.ForwardOutColor : b.ScratchResolveColor;
+        std::vector<RenderGraph::Use> uses = {
+            { b.VisBufferTarget, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { b.GBufferRes[2], RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { hdrRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None }
+        };
+        if (b.FrameState && (b.FrameState->UseSSR || b.FrameState->UsePlanarResolve) &&
+            b.ReflectionEnvironmentTex && b.ReflectionEnvironmentTex->IsValid() && b.ReflectionEnvironmentTex->GetUAV() != nullptr &&
+            b.ReflectionResponseTex && b.ReflectionResponseTex->IsValid() && b.ReflectionResponseTex->GetUAV() != nullptr) {
+            uses.push_back({ b.ReflectionEnvironment, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
+            uses.push_back({ b.ReflectionResponse, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
+        } else if (m_Owner->m_Pass.GetFallbackFloatUAVTexture().IsValid()) {
+            const auto fbRes = graph.Import("VisFallbackReflUAV", m_Owner->m_Pass.GetFallbackFloatUAVTexture().GetNative(), false);
+            uses.push_back({ fbRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
+        }
+        graph.AddPass(GetName(), std::move(uses));
+    }
+
+    RenderPassResult VisibilityBufferScenePass::DeferredTileClassifyStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            !m_Owner->m_ActiveViewRes || !m_Owner->m_FramePrepared || !m_Owner->m_Binding->FrameState) {
+            return RenderPassResult::Failed("VisDeferredTileClassify: frame not prepared");
+        }
+        m_Recorder.Reset(&context);
+        const auto& fs = *m_Owner->m_Binding->FrameState;
+        const uint32_t featureFlags = ComputeDeferredTileFeatureFlags(fs, m_Owner->m_PreparedResolveInputs);
+        const uint32_t capOverride = fs.Settings ? fs.Settings->DeferredLightingTileCapacityOverride : 0u;
+        if (!m_Owner->m_Pass.PrepareDeferredTileBinning(m_Owner->m_PreparedResolveInputs, featureFlags, capOverride)) {
+            return RenderPassResult::Failed("VisDeferredTileClassify: PrepareDeferredTileBinning failed: " +
+                                            m_Owner->m_Pass.GetDeferredBinningDiagnostic());
+        }
+        if (!m_Owner->m_Pass.DeclareDeferredTileClassifyReads(*context.Graph, GetName(), m_Owner->m_PreparedResolveInputs)) {
+            return RenderPassResult::Failed("VisDeferredTileClassify: DeclareDeferredTileClassifyReads failed");
+        }
+        m_Owner->m_DeferredTileBinningActive = true;
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::DeferredTileClassifyStagePass::Record(const RenderPassContext& context) {
+        KITE_PROFILE_SCOPE("VisDeferredTileClassify::Record");
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
+            return RenderPassResult::Failed("VisDeferredTileClassify: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VisDeferredTileClassify: BeginPass failed");
+        }
+        if (!m_Owner->m_Pass.RecordDeferredTileClassify(*context.Commands, m_Owner->m_PreparedResolveInputs)) {
+            return RenderPassResult::Failed("VisDeferredTileClassify: RecordDeferredTileClassify failed: " +
+                                            m_Owner->m_Pass.GetDeferredBinningDiagnostic());
+        }
+        if (m_Owner->m_Binding->FrameState) {
+            m_Owner->m_Binding->FrameState->DispatchCount += 3u;
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::DeferredTileClassifyStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
     // -------------------------------------------------------------------------
     // DeferredLightingStagePass ("VisDeferredLighting")
     // -------------------------------------------------------------------------
     RenderPassResult VisibilityBufferScenePass::DeferredLightingStagePass::Configure(const RenderPassContext&) {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            m_Owner->m_LastUsedDeferredTileBinning = false;
             return { RenderPassStatus::Disabled, "VisDeferredLighting: disabled" };
         }
         if (!m_Owner->IsValid() || !m_Owner->m_Pass.IsTwoStageResolveAvailable() ||
@@ -253,7 +458,10 @@ namespace Kite::Passes {
     void VisibilityBufferScenePass::DeferredLightingStagePass::Declare(RenderGraph& graph) {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes) return;
         const auto& b = *m_Owner->m_Binding;
-        const bool preserveBin = m_Owner->m_Pass.HasBinnedResolvePipelines();
+        const bool preserveBin = m_Owner->m_Pass.HasBinnedResolvePipelines() ||
+                                 (m_Owner->m_Pass.IsDeferredTileBinningAvailable() &&
+                                  b.FrameState && b.FrameState->Settings &&
+                                  b.FrameState->Settings->EnableDeferredLightingTileBinning);
         const auto hdrAccess = (b.ResolveInPlace || preserveBin) ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write;
         const auto hdrRes = b.ResolveInPlace ? b.ForwardOutColor : b.ScratchResolveColor;
         std::vector<RenderGraph::Use> uses = {
@@ -305,6 +513,10 @@ namespace Kite::Passes {
         if (!m_Owner->m_Pass.DeclareDeferredLightingReads(*context.Graph, GetName(), m_Owner->m_PreparedResolveInputs)) {
             return RenderPassResult::Failed("VisDeferredLighting: DeclareDeferredLightingReads failed");
         }
+        if (m_Owner->m_DeferredTileBinningActive &&
+            !m_Owner->m_Pass.DeclareDeferredBinnedIndirectReads(*context.Graph, GetName())) {
+            return RenderPassResult::Failed("VisDeferredLighting: DeclareDeferredBinnedIndirectReads failed");
+        }
         if (fs.ClusterCuller && !fs.ClusterCuller->DeclareConsumerReads(*context.Graph, GetName(), fs.UseClusteredLighting)) {
             return RenderPassResult::Failed("VisDeferredLighting: DeclareConsumerReads on ClusterLightCuller failed");
         }
@@ -320,11 +532,24 @@ namespace Kite::Passes {
         if (!m_Recorder.BeginPass(GetName())) {
             return RenderPassResult::Failed("VisDeferredLighting: BeginPass failed");
         }
-        if (!m_Owner->m_Pass.RecordDeferredLighting(*context.Commands, m_Owner->m_PreparedResolveInputs)) {
-            return RenderPassResult::Failed("VisDeferredLighting: RecordDeferredLighting failed: " + m_Owner->m_Pass.GetDiagnostic());
-        }
-        if (m_Owner->m_Binding->FrameState) {
-            m_Owner->m_Binding->FrameState->DispatchCount += 1u;
+        if (m_Owner->m_DeferredTileBinningActive) {
+            if (!m_Owner->m_Pass.RecordBinnedDeferredLighting(*context.Commands, m_Owner->m_PreparedResolveInputs)) {
+                return RenderPassResult::Failed("VisDeferredLighting: RecordBinnedDeferredLighting failed: " +
+                                                m_Owner->m_Pass.GetDiagnostic());
+            }
+            if (m_Owner->m_Binding->FrameState) {
+                m_Owner->m_Binding->FrameState->DispatchCount += 2u;
+            }
+            m_Owner->m_LastUsedDeferredTileBinning = true;
+        } else {
+            if (!m_Owner->m_Pass.RecordDeferredLighting(*context.Commands, m_Owner->m_PreparedResolveInputs)) {
+                return RenderPassResult::Failed("VisDeferredLighting: RecordDeferredLighting failed: " +
+                                                m_Owner->m_Pass.GetDiagnostic());
+            }
+            if (m_Owner->m_Binding->FrameState) {
+                m_Owner->m_Binding->FrameState->DispatchCount += 1u;
+            }
+            m_Owner->m_LastUsedDeferredTileBinning = false;
         }
         return {};
     }

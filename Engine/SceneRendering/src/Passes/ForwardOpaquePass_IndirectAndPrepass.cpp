@@ -533,10 +533,14 @@ namespace Kite::Passes {
             ? m_DrawListBuilder->DeclarePreOpaqueBatches(graph, passName, fs.DrawList)
             : m_DrawListBuilder->DeclareOpaqueBatches(graph, passName, fs.DrawList);
         if (!isPreOpaque) {
-            if (!UpdateActiveVSMDescriptors(fs.UseVSM ? fs.ActiveVSMManager : nullptr) ||
-                !UpdateActiveBindlessDescriptors()) {
+            if (!UpdateActiveVSMDescriptors(fs.UseVSM ? fs.ActiveVSMManager : nullptr)) {
                 return false;
             }
+        }
+        if (!UpdateActiveBindlessDescriptors()) {
+            return false;
+        }
+        {
             auto& bindless = RHIBindlessRegistry::Get();
             if (bindless.IsInitialized()) {
                 if (bindless.GetMaterialHeapBuffer().IsValid() &&

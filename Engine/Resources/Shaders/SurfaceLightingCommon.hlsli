@@ -492,13 +492,20 @@ void KiteAccumulatePointOrDir(
     float NdotL = max(dot(ctx.N, L), 0.0);
     float pWrap = 0.0;
     float NdotL_Diff = saturate((dot(ctx.N, L) + pWrap) / ((1.0 + pWrap) * (1.0 + pWrap)));
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     if (ctx.HasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
+#endif
     if (NdotL <= 0.0 && NdotL_Diff <= 0.0) return;
 
     float3 H = KiteSafeNormal(ctx.V + L, ctx.N);
+#if defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) && (KITE_VIS_SIMPLE_PBR_FAST_PATH != 0)
+    float  NDF = DistributionGGX(ctx.N, H, ctx.Roughness);
+    float  G   = GeometrySmith(ctx.N, ctx.V, L, ctx.Roughness);
+#else
     float  NDF = MaterialDistribution(ctx.N, H, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
     float  G   = MaterialGeometry(ctx.N, ctx.V, L, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
+#endif
     float3 F   = FresnelSchlick(max(dot(H, ctx.V), 0.0), ctx.F0);
 
     float3 numerator   = NDF * G * F;
@@ -511,8 +518,10 @@ void KiteAccumulatePointOrDir(
 
     float3 pointDiff = diffuse * NdotL_Diff;
     float3 pointSpec = specular * NdotL;
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     ApplyClearcoatSplit(pointDiff, pointSpec, ctx.N, ctx.V, L, NdotL, ctx.CoatStrength, ctx.CoatRoughness, ctx.SpecularToggle);
     ApplyCharlieSheenDirectSplit(pointDiff, pointSpec, ctx.N, H, NdotL, ctx.NdotV, ctx.SheenColor, ctx.SheenRoughness, ctx.SpecularToggle);
+#endif
     diffLo += pointDiff * radiance;
     specLo += pointSpec * radiance;
 }
@@ -579,13 +588,20 @@ void KiteAccumulateSpotLight(
         }
     }
     float3 radiance = max(colorAndInner.rgb, 0.0) * cookieColor * (dirAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE * iesFactor) * shadowVis;
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     if (ctx.HasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
+#endif
     if (NdotL <= 0.0) return;
 
     float3 H = KiteSafeNormal(ctx.V + L, ctx.N);
+#if defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) && (KITE_VIS_SIMPLE_PBR_FAST_PATH != 0)
+    float  NDF = DistributionGGX(ctx.N, H, ctx.Roughness);
+    float  G   = GeometrySmith(ctx.N, ctx.V, L, ctx.Roughness);
+#else
     float  NDF = MaterialDistribution(ctx.N, H, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
     float  G   = MaterialGeometry(ctx.N, ctx.V, L, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
+#endif
     float3 F   = FresnelSchlick(max(dot(H, ctx.V), 0.0), ctx.F0);
 
     float3 numerator   = NDF * G * F;
@@ -598,8 +614,10 @@ void KiteAccumulateSpotLight(
 
     float3 spotDiff = diffuse * NdotL;
     float3 spotSpec = specular * NdotL;
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     ApplyClearcoatSplit(spotDiff, spotSpec, ctx.N, ctx.V, L, NdotL, ctx.CoatStrength, ctx.CoatRoughness, ctx.SpecularToggle);
     ApplyCharlieSheenDirectSplit(spotDiff, spotSpec, ctx.N, H, NdotL, ctx.NdotV, ctx.SheenColor, ctx.SheenRoughness, ctx.SpecularToggle);
+#endif
     diffLo += spotDiff * radiance;
     specLo += spotSpec * radiance;
 }
@@ -718,6 +736,7 @@ void KiteAccumulateClusteredRecord(
             rec.AuxAndParam1.w, shadowSlot,
             lightMask, iesIdx, cookieIdx,
             diffLo, specLo);
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     } else if (lType == KITE_CLUSTER_LIGHT_TYPE_RECT) {
         RectLightData rLight;
         rLight.PositionAndWidth = float4(rec.PositionAndRange.xyz, rec.ColorAndParam0.w);
@@ -726,6 +745,9 @@ void KiteAccumulateClusteredRecord(
         rLight.ColorAndIntensity = float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w);
         KiteAccumulateRectLight(ctx, rLight, shadowSlot, lightMask, cookieIdx, diffLo, specLo);
     }
+#else
+    }
+#endif
 }
 #endif
 
@@ -816,14 +838,21 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     float sunWrap = 0.0;
     float NdotL_Sun_Diff = saturate((dot(N, sunDir) + sunWrap) / ((1.0 + sunWrap) * (1.0 + sunWrap)));
 
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     if (sunChannelMatch && hasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, sunDir, metallic, sssTint, sssGain) * sunRadiance;
+#endif
     if (sunChannelMatch && (NdotL_Sun > 0.0 || NdotL_Sun_Diff > 0.0)) {
         float3 H = KiteSafeNormal(V + sunDir, N);
         float sunAngularRadius = hasMultiLightSun ? clamp(u_SunLight.ShadowParams.z, 0.0, SUN_MAX_ANGULAR_RADIUS) : SUN_DEFAULT_ANGULAR_RADIUS;
         float sunConvolvedRoughness = sqrt(saturate(roughness * roughness + sunAngularRadius * sunAngularRadius));
+#if defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) && (KITE_VIS_SIMPLE_PBR_FAST_PATH != 0)
+        float  NDF = DistributionGGX(N, H, sunConvolvedRoughness);
+        float  G   = GeometrySmith(N, V, sunDir, sunConvolvedRoughness);
+#else
         float  NDF = MaterialDistribution(N, H, tangent, bitangent, sunConvolvedRoughness, anisotropy);
         float  G   = MaterialGeometry(N, V, sunDir, tangent, bitangent, sunConvolvedRoughness, anisotropy);
+#endif
         float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
 
         float3 numerator   = NDF * G * F;
@@ -836,8 +865,10 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
 
         float3 sunDiff = diffuse * NdotL_Sun_Diff;
         float3 sunSpec = specular * NdotL_Sun;
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
         ApplyClearcoatSplit(sunDiff, sunSpec, N, V, sunDir, NdotL_Sun, coatStrength, coatRoughness, specularToggle);
         ApplyCharlieSheenDirectSplit(sunDiff, sunSpec, N, H, NdotL_Sun, NdotV, surface.SheenColor, surface.SheenRoughness, specularToggle);
+#endif
         diffLo += sunDiff * sunRadiance;
         specLo += sunSpec * sunRadiance;
     }
@@ -940,6 +971,7 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
                 specLo);
         }
 
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
         // 8b. Rect / Disk Area Lights (Validated LTC Diffuse & Specular + VSM Soft Shadows)
         uint numRectLights = min((uint)u_LightReserved[1].x, 2u);
         [loop] for (uint r = 0; r < numRectLights; ++r) {
@@ -948,6 +980,7 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
             uint rectCookieIdx = hasValidRectMeta ? u_RectLightChannelAndCookie[r].y : 0u;
             KiteAccumulateRectLight(localCtx, u_RectLights[r], r, rectMask, rectCookieIdx, diffLo, specLo);
         }
+#endif
     }
 
     // 9. Ambient Lighting: Image-Based Lighting (IBL), Multi-Probe Parallax, DDGI & Sky Fallback
@@ -969,6 +1002,25 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     float envIntensity = max(u_LightReserved[0].y, 0.0);
     float3 diffuseAO = ComputeMultiBounceAO(ao, albedo.rgb, saturate(u_LightReserved[1].w));
     float specAO = ComputeSpecularOcclusion(NdotV, ao, roughness);
+#if defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) && (KITE_VIS_SIMPLE_PBR_FAST_PATH != 0)
+    if (hasSplitSumIBL) {
+        float3 irradiance = u_IrradianceMap.SampleLevel(u_EnvironmentSampler, RotateEnvironmentDirection(N), 0.0).rgb;
+        diffuseAmbient = irradiance * albedo.rgb * ambientKD * envIntensity;
+
+        float3 skyPrefilter = u_PrefilterMap.SampleLevel(u_EnvironmentSampler, RotateEnvironmentDirection(R), roughness * MAX_REFLECTION_LOD).rgb * envIntensity;
+        specularAmbient = skyPrefilter * (ambientF * envBRDF.x + envBRDF.y) * ggxEnergyCompensation * specAO * envToggle;
+        reflectionEnvironment = specularAmbient;
+        reflectionResponse = (ambientF * envBRDF.x + envBRDF.y) * ggxEnergyCompensation * specAO * envToggle;
+    } else {
+        float3 ambientColor = u_SunLight.AmbientColor.rgb;
+        diffuseAmbient = ambientColor * albedo.rgb * ambientKD * envIntensity;
+        float3 analyticalSpec = ambientColor * ambientF * (1.0 - roughness * 0.5) * envToggle * ggxEnergyCompensation * (1.0 - saturate(u_LightReserved[0].z)) * envIntensity;
+        specularAmbient = analyticalSpec * specAO;
+        reflectionResponse = (ambientF * envBRDF.x + envBRDF.y) * ggxEnergyCompensation * envToggle * specAO;
+        reflectionEnvironment = specularAmbient;
+    }
+    diffuseAmbient *= diffuseAO;
+#else
     float4 ddgiSample = float4(0.0, 0.0, 0.0, 0.0);
     float3 ddgiDiffuse = float3(0.0, 0.0, 0.0);
     if (metallic < 0.9999) {
@@ -1029,6 +1081,7 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         float3 sssAmbient = sssEnv * albedo.rgb * sssTint * sssGain * 0.5 * (1.0 - metallic);
         diffuseAmbient += sssAmbient * envIntensity * diffuseAO;
     }
+#endif
 
     // 10. Total Radiance Accumulation (Linear HDR Radiance)
     float3 ambient = diffuseAmbient + specularAmbient;
@@ -1039,6 +1092,7 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     float4 controlSSS = hasSSS ? float4(sssTint, clamp(surface.SubsurfaceRadius, 0.01, 16.0)) : float4(0.0, 0.0, 0.0, 0.0);
     color = clamp(color, 0.0, 65000.0);
 
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     if (input.ApplyForwardFog && !input.HasRefractionBackdrop && u_FogParams.x > 0.0) {
         float2 fogUV = input.PositionCS.xy * u_FogScreenSize.zw;
         float4 fogSample = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, KITE_FOG_SAMPLER,
@@ -1049,6 +1103,7 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         diffuseTotal = clamp(diffuseTotal * fogSample.a, 0.0, 65000.0);
         crispSpecEmissive = clamp(crispSpecEmissive * fogSample.a + (suppressAdd ? 0.0 : fogSample.rgb), 0.0, 65000.0);
     }
+#endif
 
     // 11. Tone Mapping & Color Polish (ACES Filmic Operator & Gamma Correction)
     // If u_CameraPosition.w > 0.0 (HDR Post-Processing Mode): Output pure linear HDR radiance

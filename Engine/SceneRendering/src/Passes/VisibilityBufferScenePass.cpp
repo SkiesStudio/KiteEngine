@@ -17,6 +17,7 @@ namespace Kite::Passes {
           m_Stage1ExtractStage(*this),
           m_BinClassifyStage(*this),
           m_MaterialEvaluateStage(*this),
+          m_DeferredTileClassifyStage(*this),
           m_DeferredLightingStage(*this),
           m_CompositeStage(*this),
           m_NaniteVisualizeStage(*this) {}
@@ -385,6 +386,8 @@ namespace Kite::Passes {
         m_SWRasterActiveForFrame = false;
         m_NaniteVisualizeAvailable = false;
         m_BinnedResolveActive = false;
+        m_DeferredTileBinningActive = false;
+        m_LastUsedDeferredTileBinning = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;
         m_DeclaredWPOMask = 0u;
@@ -553,6 +556,7 @@ namespace Kite::Passes {
         m_HasEligibleDraws = false;
         m_SWRasterActiveForFrame = false;
         m_BinnedResolveActive = false;
+        m_DeferredTileBinningActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;
         m_DeclaredWPOMask = 0u;
@@ -611,6 +615,7 @@ namespace Kite::Passes {
         m_HasEligibleDraws = false;
         m_SWRasterActiveForFrame = false;
         m_BinnedResolveActive = false;
+        m_DeferredTileBinningActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;
         m_DeclaredWPOMask = 0u;

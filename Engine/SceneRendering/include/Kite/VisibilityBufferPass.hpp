@@ -442,6 +442,9 @@ namespace Kite {
         KITE_API bool RecordDeferredLighting(RHI::RHICommandBuffer& commands,
                                              const VisResolveDispatchInputs& inputs);
 
+        KITE_API bool RecordBinnedDeferredLighting(RHI::RHICommandBuffer& commands,
+                                                   const VisResolveDispatchInputs& inputs);
+
         bool DeclareBinClassifyReads(RenderGraph& graph,
                                      std::string_view classifyPassName,
                                      const VisResolveDispatchInputs& inputs) const;
@@ -477,7 +480,11 @@ namespace Kite {
 
         // M37B-A0.1: VisDeferredLighting 8x8 Shading-Tile Binning
         KITE_API bool EnsureDeferredTileBinningInitialized();
-        bool IsDeferredTileBinningAvailable() const { return m_DeferredBinningAvailable; }
+        bool IsDeferredTileBinningAvailable() const {
+            return m_DeferredBinningAvailable &&
+                   m_DeferredLightSimplePSO != nullptr &&
+                   m_DeferredLightExtendedPSO != nullptr;
+        }
         const std::string& GetDeferredBinningDiagnostic() const { return m_DeferredBinningDiagnostic; }
         bool HasPreparedDeferredTileBinning() const { return m_PreparedDeferredBinning; }
         bool PrepareDeferredTileBinning(const VisResolveDispatchInputs& inputs,
@@ -569,6 +576,12 @@ namespace Kite {
         bool EnsureWaveClearInitialized();
         bool EnsureBinningSlotBuffers(SlotResources& slot, size_t slotIndex, uint32_t minTileCapacity);
         bool EnsureDeferredBinSlotBuffers(SlotResources& slot, size_t slotIndex, uint32_t minTileCapacity);
+        bool BindAndUpdateDeferredLightingState(RHI::RHICommandBuffer& commands,
+                                                SlotResources& slot,
+                                                RHI::RHIDescriptorPool& pool,
+                                                const VisResolveDispatchInputs& inputs,
+                                                const RHI::RHIBuffer& tileListBuf,
+                                                const RHI::RHIBuffer& tileTelemetryBuf);
         bool UpdateMatEvalBindings(SlotResources& slot,
                                    RHI::RHIDescriptorPool& pool,
                                    const VisResolveDispatchInputs& inputs,
@@ -644,6 +657,8 @@ namespace Kite {
         RHI::RHIShaderBytecode m_CutoutMeshRasterPS;
         RHI::RHIShaderBytecode m_MatEvalCS;
         RHI::RHIShaderBytecode m_DeferredLightCS;
+        RHI::RHIShaderBytecode m_DeferredLightSimpleCS;
+        RHI::RHIShaderBytecode m_DeferredLightExtendedCS;
         RHI::RHIShaderBytecode m_Stage1ExtractCS;
         RHI::RHIShaderBytecode m_WaveClearCS;
         RHI::RHIShaderBytecode m_BinClearCS;
@@ -655,6 +670,8 @@ namespace Kite {
         std::array<RHI::RHIShaderBytecode, kVisBinFamilyCount> m_BinnedMatEvalCS{};
         nri::Pipeline* m_MatEvalPSO = nullptr;
         nri::Pipeline* m_DeferredLightPSO = nullptr;
+        nri::Pipeline* m_DeferredLightSimplePSO = nullptr;
+        nri::Pipeline* m_DeferredLightExtendedPSO = nullptr;
         nri::Pipeline* m_Stage1ExtractPSO = nullptr;
         nri::Pipeline* m_WaveClearPSO = nullptr;
         nri::Pipeline* m_BinClearPSO = nullptr;

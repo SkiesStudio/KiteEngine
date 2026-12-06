@@ -115,6 +115,10 @@ namespace Kite {
         return m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->GetPass().ReadbackBinnedTelemetry(outTelemetry);
     }
 
+    bool RHISceneRenderer::ReadbackLastDeferredTileTelemetry(VisDeferredTileTelemetry& outTelemetry) const {
+        return m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->GetPass().ReadbackDeferredTileTelemetry(outTelemetry);
+    }
+
     bool RHISceneRenderer::ReadbackLastVisibilityWaveTelemetry(std::array<uint32_t, 4>& outCounters) const {
         outCounters = {};
         if (!m_VisibilityBufferScenePass) {

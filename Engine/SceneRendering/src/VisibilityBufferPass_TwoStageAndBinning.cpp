@@ -298,19 +298,12 @@ namespace Kite {
         return ok;
     }
 
-    bool VisibilityBufferPass::RecordDeferredLighting(RHI::RHICommandBuffer& commands,
-                                                      const VisResolveDispatchInputs& inputs) {
-        if (!IsTwoStageResolveAvailable() || !commands.IsRecording() || m_ActiveSlot >= m_Slots.size()) return false;
-        if (!m_PreparedFrame && !BeginFrame()) return false;
-        if (!inputs.SceneDepth || !inputs.OutHDRColor ||
-            !inputs.GBuffer[0] || !inputs.GBuffer[1] || !inputs.GBuffer[2] || !inputs.GBuffer[3]) {
-            m_Diagnostic = "VIS_DEFERRED_LIGHT: missing required GBuffer, depth, or HDR output.";
-            return false;
-        }
-        auto& slot = m_Slots[m_ActiveSlot];
-        auto* pool = m_DescriptorRing.GetActivePool();
-        if (!pool) return false;
-
+    bool VisibilityBufferPass::BindAndUpdateDeferredLightingState(RHI::RHICommandBuffer& commands,
+                                                                  SlotResources& slot,
+                                                                  RHI::RHIDescriptorPool& pool,
+                                                                  const VisResolveDispatchInputs& inputs,
+                                                                  const RHI::RHIBuffer& tileListBuf,
+                                                                  const RHI::RHIBuffer& tileTelemetryBuf) {
         if (!slot.DeferredLightCB.UpdateData(&inputs.ResolveConstants, sizeof(VisResolveConstants))) {
             m_Diagnostic = "VIS_DEFERRED_LIGHT: failed uploading VisResolveConstants.";
             return false;
@@ -393,8 +386,8 @@ namespace Kite {
         const std::array<nri::Descriptor*, 4> space8BufSRVs = {
             (inputs.Instances && inputs.Instances->IsValid()) ? inputs.Instances->GetSRV() : m_FallbackZeroUIntBuf.GetSRV(),
             recBuf.GetSRV(),
-            m_FallbackZeroUIntBuf.GetSRV(),
-            m_FallbackZeroUIntBuf.GetSRV()
+            tileListBuf.GetSRV(),
+            tileTelemetryBuf.GetSRV()
         };
 
         auto& bindless = RHI::RHIBindlessRegistry::Get();
@@ -404,7 +397,7 @@ namespace Kite {
             if (activeBudget.MaxTextures2D <= m_Space9Budget.MaxTextures2D &&
                 activeBudget.MaxTexturesCube <= m_Space9Budget.MaxTexturesCube &&
                 activeBudget.MaxSamplers <= m_Space9Budget.MaxSamplers) {
-                space9Updated = bindless.PopulateSpace9DescriptorSet(*pool, slot.DeferredLightSpace9Set);
+                space9Updated = bindless.PopulateSpace9DescriptorSet(pool, slot.DeferredLightSpace9Set);
             }
         }
         if (!space9Updated) {
@@ -416,23 +409,23 @@ namespace Kite {
             std::vector<nri::Descriptor*> fbSamplers(sampCount, m_FallbackLinearSampler.GetNative());
             const std::array<nri::Descriptor*, 2> fbHeaps = { m_FallbackZeroUIntBuf.GetSRV(), m_FallbackZeroUIntBuf.GetSRV() };
             space9Updated =
-                pool->UpdateTextureRange(slot.DeferredLightSpace9Set, 0u, 0u, fbTex2Ds) &&
-                pool->UpdateTextureRange(slot.DeferredLightSpace9Set, 1u, 0u, fbCubes) &&
-                pool->UpdateBufferRange(slot.DeferredLightSpace9Set, 2u, 0u, fbHeaps) &&
-                pool->UpdateSamplerRange(slot.DeferredLightSpace9Set, 3u, 0u, fbSamplers);
+                pool.UpdateTextureRange(slot.DeferredLightSpace9Set, 0u, 0u, fbTex2Ds) &&
+                pool.UpdateTextureRange(slot.DeferredLightSpace9Set, 1u, 0u, fbCubes) &&
+                pool.UpdateBufferRange(slot.DeferredLightSpace9Set, 2u, 0u, fbHeaps) &&
+                pool.UpdateSamplerRange(slot.DeferredLightSpace9Set, 3u, 0u, fbSamplers);
         }
 
-        if (!pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 0u, 0u, dlHdrUAV) ||
-            !pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 1u, 0u, dlReflUAVs) ||
-            !pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 2u, 0u, dlSRVs) ||
-            !pool->UpdateBufferRange(slot.DeferredLightSpace2Set, 3u, 0u, dlVsmCBVs) ||
-            !pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 4u, 0u, dlVsmTexSRVs) ||
-            !pool->UpdateBufferRange(slot.DeferredLightSpace2Set, 5u, 0u, dlVsmBufSRVs) ||
-            !pool->UpdateBufferRange(slot.DeferredLightSpace3Set, 0u, 0u, space3SRVs) ||
-            !pool->UpdateTextureRange(slot.DeferredLightSpace4Set, 0u, 0u, space4SRVs) ||
-            !pool->UpdateTextureRange(slot.DeferredLightSpace5Set, 0u, 0u, space5SRVs) ||
-            !pool->UpdateTextureRange(slot.DeferredLightSpace8Set, 0u, 0u, space8VisTex) ||
-            !pool->UpdateBufferRange(slot.DeferredLightSpace8Set, 1u, 0u, space8BufSRVs) ||
+        if (!pool.UpdateTextureRange(slot.DeferredLightSpace2Set, 0u, 0u, dlHdrUAV) ||
+            !pool.UpdateTextureRange(slot.DeferredLightSpace2Set, 1u, 0u, dlReflUAVs) ||
+            !pool.UpdateTextureRange(slot.DeferredLightSpace2Set, 2u, 0u, dlSRVs) ||
+            !pool.UpdateBufferRange(slot.DeferredLightSpace2Set, 3u, 0u, dlVsmCBVs) ||
+            !pool.UpdateTextureRange(slot.DeferredLightSpace2Set, 4u, 0u, dlVsmTexSRVs) ||
+            !pool.UpdateBufferRange(slot.DeferredLightSpace2Set, 5u, 0u, dlVsmBufSRVs) ||
+            !pool.UpdateBufferRange(slot.DeferredLightSpace3Set, 0u, 0u, space3SRVs) ||
+            !pool.UpdateTextureRange(slot.DeferredLightSpace4Set, 0u, 0u, space4SRVs) ||
+            !pool.UpdateTextureRange(slot.DeferredLightSpace5Set, 0u, 0u, space5SRVs) ||
+            !pool.UpdateTextureRange(slot.DeferredLightSpace8Set, 0u, 0u, space8VisTex) ||
+            !pool.UpdateBufferRange(slot.DeferredLightSpace8Set, 1u, 0u, space8BufSRVs) ||
             !space9Updated) {
             m_Diagnostic = "VIS_DEFERRED_LIGHT: failed updating descriptor sets.";
             return false;
@@ -455,7 +448,7 @@ namespace Kite {
             commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
         }
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_DeferredLightLayout);
-        pool->Bind(commands.GetNative());
+        pool.Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.DeferredLightSpace2Set, nri::BindPoint::COMPUTE);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.DeferredLightSpace3Set, nri::BindPoint::COMPUTE);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 2u, slot.DeferredLightSpace4Set, nri::BindPoint::COMPUTE);
@@ -471,6 +464,26 @@ namespace Kite {
         commands.SetRootDescriptor(5u, inputs.ReflectionProbeCBV ? inputs.ReflectionProbeCBV : m_FallbackProbeCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
         commands.SetRootDescriptor(6u, inputs.FroxelFogCBV ? inputs.FroxelFogCBV : m_FallbackFroxelCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
         commands.SetRootDescriptor(7u, inputs.DDGICBV ? inputs.DDGICBV : m_FallbackDDGICB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+        return true;
+    }
+
+    bool VisibilityBufferPass::RecordDeferredLighting(RHI::RHICommandBuffer& commands,
+                                                      const VisResolveDispatchInputs& inputs) {
+        if (!IsTwoStageResolveAvailable() || !commands.IsRecording() || m_ActiveSlot >= m_Slots.size()) return false;
+        if (!m_PreparedFrame && !BeginFrame()) return false;
+        if (!inputs.SceneDepth || !inputs.OutHDRColor ||
+            !inputs.GBuffer[0] || !inputs.GBuffer[1] || !inputs.GBuffer[2] || !inputs.GBuffer[3]) {
+            m_Diagnostic = "VIS_DEFERRED_LIGHT: missing required GBuffer, depth, or HDR output.";
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool) return false;
+
+        if (!BindAndUpdateDeferredLightingState(commands, slot, *pool, inputs,
+                                                m_FallbackZeroUIntBuf, m_FallbackZeroUIntBuf)) {
+            return false;
+        }
 
         commands.SetPipeline(m_DeferredLightPSO);
         VisDeferredLightPushConstants defPush{};
@@ -479,6 +492,63 @@ namespace Kite {
         const uint32_t h = std::max(1u, static_cast<uint32_t>(inputs.ResolveConstants.ViewportParams.y));
         commands.Dispatch((w + kVisBinTileSize - 1u) / kVisBinTileSize,
                           (h + kVisBinTileSize - 1u) / kVisBinTileSize, 1u);
+        return true;
+    }
+
+    bool VisibilityBufferPass::RecordBinnedDeferredLighting(RHI::RHICommandBuffer& commands,
+                                                            const VisResolveDispatchInputs& inputs) {
+        if (!IsTwoStageResolveAvailable() || !IsDeferredTileBinningAvailable() || !m_PreparedDeferredBinning ||
+            !commands.IsRecording() || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        if (!inputs.SceneDepth || !inputs.OutHDRColor ||
+            !inputs.GBuffer[0] || !inputs.GBuffer[1] || !inputs.GBuffer[2] || !inputs.GBuffer[3]) {
+            m_Diagnostic = "VIS_DEFERRED_LIGHT_BINNED: missing required GBuffer, depth, or HDR output.";
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool) return false;
+
+        if (!BindAndUpdateDeferredLightingState(commands, slot, *pool, inputs,
+                                                slot.DeferredBinTileListBuffer,
+                                                slot.DeferredBinTelemetryBuffer)) {
+            return false;
+        }
+
+        commands.KeepAlive(slot.DeferredBinArgsBuffer.AcquireLease());
+        commands.KeepAlive(slot.DeferredBinTileListBuffer.AcquireLease());
+        commands.KeepAlive(slot.DeferredBinTelemetryBuffer.AcquireLease());
+
+        // 1. Low-VGPR SimpleStandardPBR tiles
+        {
+            VisDeferredLightPushConstants simplePush{};
+            simplePush.TileListOffset = kVisDeferredBinSlotSimple * m_PreparedDeferredTileCapacity;
+            simplePush.TileCapacity = m_PreparedDeferredTileCapacity;
+            simplePush.ModeFlags = kVisDeferredBinSlotSimple;
+            commands.SetPipeline(m_DeferredLightSimplePSO);
+            commands.SetRootConstants(0u, &simplePush, sizeof(simplePush), nri::BindPoint::COMPUTE);
+            if (!commands.RecordDispatchIndirect(slot.DeferredBinArgsBuffer,
+                                                 static_cast<uint64_t>(kVisDeferredBinSlotSimple) * sizeof(VisBinDispatchArg))) {
+                m_Diagnostic = "VIS_DEFERRED_LIGHT_BINNED: RecordDispatchIndirect failed for SimplePBR slot.";
+                return false;
+            }
+        }
+
+        // 2. FullExtended tiles (or overflow fallback full-screen grid)
+        {
+            VisDeferredLightPushConstants extPush{};
+            extPush.TileListOffset = kVisDeferredBinSlotExtended * m_PreparedDeferredTileCapacity;
+            extPush.TileCapacity = m_PreparedDeferredTileCapacity;
+            extPush.ModeFlags = kVisDeferredBinSlotExtended;
+            commands.SetPipeline(m_DeferredLightExtendedPSO);
+            commands.SetRootConstants(0u, &extPush, sizeof(extPush), nri::BindPoint::COMPUTE);
+            if (!commands.RecordDispatchIndirect(slot.DeferredBinArgsBuffer,
+                                                 static_cast<uint64_t>(kVisDeferredBinSlotExtended) * sizeof(VisBinDispatchArg))) {
+                m_Diagnostic = "VIS_DEFERRED_LIGHT_BINNED: RecordDispatchIndirect failed for FullExtended slot.";
+                return false;
+            }
+        }
         return true;
     }
 
@@ -855,21 +925,21 @@ namespace Kite {
                                       RenderGraph::Access::Write, false, "VisDefBinArgs") &&
                   graph.DeclareBuffer(classifyPassName, slot.DeferredBinTileListBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
                                       RenderGraph::Access::Write, false, "VisDefBinTileList") &&
-                  graph.DeclareBuffer(classifyPassName, slot.DeferredBinTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                  graph.DeclareBuffer(classifyPassName, slot.DeferredBinTelemetryBuffer.AcquireLease(),
+                                      RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::CopySource,
                                       RenderGraph::Access::Write, false, "VisDefBinTelemetry");
+        if (slot.DeferredBinTelemetryReadback.IsValid()) {
+            ok = ok && graph.DeclareBuffer(classifyPassName, slot.DeferredBinTelemetryReadback.AcquireLease(),
+                                           RHI::RHIAccess::CopyDest, RenderGraph::Access::Write, false, "VisDefBinTelemetryRB");
+        }
         if (instBuf.IsValid()) {
             ok = ok && graph.DeclareBuffer(classifyPassName, instBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         }
         if (recBuf.IsValid()) {
             ok = ok && graph.DeclareBuffer(classifyPassName, recBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         }
-        if (inputs.VisBuffer && inputs.VisBuffer->IsValid()) {
-            ok = ok && graph.DeclareRead(classifyPassName, inputs.VisBuffer->GetSRV());
-        } else {
+        if (!inputs.VisBuffer || !inputs.VisBuffer->IsValid()) {
             ok = ok && graph.DeclareRead(classifyPassName, m_FallbackUIntSRV.GetSRV());
-        }
-        if (inputs.GBuffer[2] && inputs.GBuffer[2]->IsValid()) {
-            ok = ok && graph.DeclareRead(classifyPassName, inputs.GBuffer[2]->GetSRV());
         }
         return ok;
     }

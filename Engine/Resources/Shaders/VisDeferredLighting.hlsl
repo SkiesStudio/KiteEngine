@@ -88,6 +88,15 @@ cbuffer CascadeReceiver : register(b4, space0) {
     float4   u_CascadeBias;
 };
 
+#if defined(__spirv__)
+[[vk::push_constant]]
+VisDeferredLightPushConstants u_DefLightPush;
+#else
+cbuffer VisDeferredLightPushCB : register(b9, space0) {
+    VisDeferredLightPushConstants u_DefLightPush;
+};
+#endif
+
 SamplerState           u_Sampler            : register(s0, space0);
 SamplerState           u_EnvironmentSampler : register(s1, space0);
 SamplerComparisonState u_ShadowSampler      : register(s2, space0);
@@ -156,10 +165,13 @@ struct VisDrawRecord {
     uint GeometryGeneration;
 };
 
-Texture2D<uint>                   g_VisBuffer      : register(t0, space8);
-StructuredBuffer<GPUInstanceData> g_Instances      : register(t4, space8);
-StructuredBuffer<VisDrawRecord>   g_VisDrawRecords : register(t5, space8);
+Texture2D<uint>                   g_VisBuffer             : register(t0, space8);
+StructuredBuffer<GPUInstanceData> g_Instances             : register(t4, space8);
+StructuredBuffer<VisDrawRecord>   g_VisDrawRecords        : register(t5, space8);
+StructuredBuffer<uint>            g_DeferredTileLists     : register(t6, space8);
+StructuredBuffer<uint>            g_DeferredTileTelemetry : register(t7, space8);
 
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
 #ifndef KITE_BINDLESS_CUBE_CAPACITY
 #define KITE_BINDLESS_CUBE_CAPACITY 64
 #endif
@@ -167,6 +179,7 @@ TextureCube  g_BindlessTexturesCube[KITE_BINDLESS_CUBE_CAPACITY] : register(t16,
 Texture2D    g_BindlessTextures2D[] : register(t2048, space9);
 SamplerState g_BindlessSamplers[]   : register(s2600, space9);
 #define KITE_LIGHT_PROFILES_BINDLESS 1
+#endif
 
 #include "PBRCommon.hlsli"
 #define KITE_VSM_ENABLED 1
@@ -179,15 +192,12 @@ SamplerState g_BindlessSamplers[]   : register(s2600, space9);
 #define KITE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK 8u
 #define KITE_VIS_RESOLVE_FLAG_WRITE_REFLECTION_OUTPUTS 16u
 
-[numthreads(KITE_VIS_BIN_TILE_SIZE, KITE_VIS_BIN_TILE_SIZE, 1)]
-void CSMain(uint3 dtid : SV_DispatchThreadID) {
-    uint width = uint(u_ResolveViewportParams.x);
-    uint height = uint(u_ResolveViewportParams.y);
-    if (dtid.x >= width || dtid.y >= height) {
+void EvaluateDeferredPixel(uint2 pixelCoord, uint width, uint height) {
+    if (pixelCoord.x >= width || pixelCoord.y >= height) {
         return;
     }
 
-    int2 px = int2(dtid.xy);
+    int2 px = int2(pixelCoord);
     bool depthOwnerCheck = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) != 0u;
     bool writeScratchMask = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK) != 0u;
     bool writeReflection = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_REFLECTION_OUTPUTS) != 0u;
@@ -214,7 +224,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     float4 gb1 = g_GBuffer1.Load(int3(px, 0));
     float depthZO = g_SceneDepth.Load(int3(px, 0));
 
-    float2 pixelCenter = float2(dtid.xy) + 0.5;
+    float2 pixelCenter = float2(pixelCoord) + 0.5;
     float2 ndc = float2(
         (pixelCenter.x * u_ResolveViewportParams.z) * 2.0 - 1.0,
         1.0 - (pixelCenter.y * u_ResolveViewportParams.w) * 2.0);
@@ -231,8 +241,8 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
     float3 V = normalize(camPos - worldPos);
 
-    float3 tangent;
-    float3 bitangent;
+    float3 tangent = float3(1.0, 0.0, 0.0);
+    float3 bitangent = float3(0.0, 0.0, 1.0);
     MaterialSurface surface = (MaterialSurface)0;
     surface.SheenRoughness = -1.0;
     surface.BaseColor = albedo;
@@ -242,6 +252,8 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     surface.Emission = emissive;
     surface.AO = ao;
 
+    uint lightChannelMask = 0xFFFFFFFFu;
+#if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     if (shadingModelID == KITE_VIS_SHADING_MODEL_CLEARCOAT_ANISO) {
         float4 gb3 = g_GBuffer3.Load(int3(px, 0));
         bool negBitangent = (gbFlags & KITE_VIS_GBUFFER_FLAG_ANISO_SIGN_NEG) != 0u;
@@ -260,7 +272,6 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
 
     uint packedVisID = g_VisBuffer.Load(int3(px, 0));
     uint visDrawPlus1 = packedVisID >> 7u;
-    uint lightChannelMask = 0xFFFFFFFFu;
     if (visDrawPlus1 > 0u && (visDrawPlus1 - 1u) < u_ResolveConfigParams.x) {
         VisDrawRecord rec = g_VisDrawRecords[visDrawPlus1 - 1u];
         GPUInstanceData inst = g_Instances[rec.InstanceIndex];
@@ -268,6 +279,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             lightChannelMask = inst.IdentityAndGeneration.z;
         }
     }
+#endif
 
     float viewDepth = -mul(u_View, float4(worldPos, 1.0)).z;
     KiteSurfaceLightingInput lightInput;
@@ -300,4 +312,32 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             eval.ReflectionEnabled > 0.001 ? packedReflRoughness : -packedReflRoughness);
         out_ReflectionResponse[px] = float4(clamp(eval.Response, 0.0, 65000.0), 1.0);
     }
+}
+
+[numthreads(KITE_VIS_BIN_TILE_SIZE, KITE_VIS_BIN_TILE_SIZE, 1)]
+void CSMain(uint3 dtid : SV_DispatchThreadID) {
+    EvaluateDeferredPixel(dtid.xy, uint(u_ResolveViewportParams.x), uint(u_ResolveViewportParams.y));
+}
+
+[numthreads(KITE_VIS_BIN_TILE_SIZE, KITE_VIS_BIN_TILE_SIZE, 1)]
+void CSMainSimplePBR(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+    uint telemFlags = g_DeferredTileTelemetry[7];
+    if ((telemFlags & KITE_VIS_DEFERRED_TELEM_FLAG_GLOBAL_FALLBACK) != 0u) {
+        return;
+    }
+    uint packedTile = g_DeferredTileLists[u_DefLightPush.TileListOffset + gid.x];
+    uint2 tileCoord = uint2(packedTile & 0xFFFFu, packedTile >> 16u);
+    uint2 px = tileCoord * KITE_VIS_BIN_TILE_SIZE + gtid.xy;
+    EvaluateDeferredPixel(px, uint(u_ResolveViewportParams.x), uint(u_ResolveViewportParams.y));
+}
+
+[numthreads(KITE_VIS_BIN_TILE_SIZE, KITE_VIS_BIN_TILE_SIZE, 1)]
+void CSMainFullExtended(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+    uint telemFlags = g_DeferredTileTelemetry[7];
+    uint2 tileCoord = ((telemFlags & KITE_VIS_DEFERRED_TELEM_FLAG_GLOBAL_FALLBACK) != 0u)
+        ? gid.xy
+        : uint2(g_DeferredTileLists[u_DefLightPush.TileListOffset + gid.x] & 0xFFFFu,
+                g_DeferredTileLists[u_DefLightPush.TileListOffset + gid.x] >> 16u);
+    uint2 px = tileCoord * KITE_VIS_BIN_TILE_SIZE + gtid.xy;
+    EvaluateDeferredPixel(px, uint(u_ResolveViewportParams.x), uint(u_ResolveViewportParams.y));
 }

@@ -412,6 +412,7 @@ namespace Kite {
         KITE_API bool WasLastVisibilityTwoPhaseHiZUsed() const;
         KITE_API uint32_t GetLastVisibilityDAGCandidateCount() const;
         KITE_API bool ReadbackLastVisibilityBinnedTelemetry(struct VisBinTelemetry& outTelemetry) const;
+        KITE_API bool ReadbackLastDeferredTileTelemetry(struct VisDeferredTileTelemetry& outTelemetry) const;
         KITE_API bool ReadbackLastVisibilityWaveTelemetry(std::array<uint32_t, 4>& outCounters) const;
         KITE_API const RHI::RHITexture* GetLastVisBufferTexture() const;
         KITE_API const RHI::RHITexture* GetLastReceiverNormalTexture() const;

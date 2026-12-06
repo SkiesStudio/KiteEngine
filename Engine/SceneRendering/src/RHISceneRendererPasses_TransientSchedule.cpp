@@ -123,6 +123,9 @@ namespace Kite {
                 matUses.push_back({ tp.ResDBufferRoughMetal, TUsage::ShaderResource, TAccess::Read });
             }
             addSeqPass("VisMaterialEvaluate", std::move(matUses));
+            addSeqPass("VisDeferredTileClassify", {
+                { tp.ResVisGBuffers[2], TUsage::ShaderResource, TAccess::Read }
+            });
 
             std::vector<TGraph::Use> lightUses;
             for (size_t gi = 0u; gi < 4u; ++gi) {

@@ -112,6 +112,8 @@ namespace Kite {
         m_Stage1ExtractWPOPSOs.clear();
         m_MatEvalPSO = nullptr;
         m_DeferredLightPSO = nullptr;
+        m_DeferredLightSimplePSO = nullptr;
+        m_DeferredLightExtendedPSO = nullptr;
         m_Stage1ExtractPSO = nullptr;
         m_WaveClearPSO = nullptr;
         m_BinClearPSO = nullptr;
@@ -135,6 +137,8 @@ namespace Kite {
         m_CutoutMeshRasterPS = {};
         m_MatEvalCS = {};
         m_DeferredLightCS = {};
+        m_DeferredLightSimpleCS = {};
+        m_DeferredLightExtendedCS = {};
         m_Stage1ExtractCS = {};
         m_WaveClearCS = {};
         m_BinClearCS = {};
@@ -813,6 +817,12 @@ namespace Kite {
         const size_t idxRasterPS = pushJob(rasterSrc, "VisBufferRaster.hlsl", "PSMain", RHI::RHIShaderStage::Fragment);
         const size_t idxMatEvalCS = pushJob(matEvalSrc, "VisMaterialEvaluate.hlsl", "CSMain", RHI::RHIShaderStage::Compute);
         const size_t idxDeferredCS = pushJob(deferredLightSrc, "VisDeferredLighting.hlsl", "CSMain", RHI::RHIShaderStage::Compute);
+        const RHI::RHIShaderMacro simpleFastMacro{ "KITE_VIS_SIMPLE_PBR_FAST_PATH", "1" };
+        const std::array<RHI::RHIShaderMacro, 1> simpleFastMacros{ simpleFastMacro };
+        const RHI::RHIShaderMacro extendedMacro{ "KITE_VIS_SIMPLE_PBR_FAST_PATH", "0" };
+        const std::array<RHI::RHIShaderMacro, 1> extendedMacros{ extendedMacro };
+        const size_t idxDeferredSimpleCS = pushJob(deferredLightSrc, "VisDeferredLighting.hlsl", "CSMainSimplePBR", RHI::RHIShaderStage::Compute, "6_0", simpleFastMacros);
+        const size_t idxDeferredExtendedCS = pushJob(deferredLightSrc, "VisDeferredLighting.hlsl", "CSMainFullExtended", RHI::RHIShaderStage::Compute, "6_0", extendedMacros);
         const size_t idxStage1CS = pushJob(stage1ExtractSrc, "VisBufferStage1Extract.hlsl", "CSMain", RHI::RHIShaderStage::Compute);
 
         const RHI::RHIShaderMacro cutoutMacro{ "KITE_VIS_CUTOUT", "1" };
@@ -951,6 +961,22 @@ namespace Kite {
         if (!m_DeferredLightPSO) {
             m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating VisDeferredLighting compute pipeline.";
             return false;
+        }
+        m_DeferredLightSimplePSO = nullptr;
+        m_DeferredLightExtendedPSO = nullptr;
+        if (results[idxDeferredSimpleCS].Success && results[idxDeferredSimpleCS].Bytecode.IsValid() &&
+            results[idxDeferredExtendedCS].Success && results[idxDeferredExtendedCS].Bytecode.IsValid()) {
+            m_DeferredLightSimpleCS = std::move(results[idxDeferredSimpleCS].Bytecode);
+            m_DeferredLightExtendedCS = std::move(results[idxDeferredExtendedCS].Bytecode);
+            RHI::RHIComputePipelineDesc simpleCp{};
+            simpleCp.Layout = &m_DeferredLightLayout;
+            simpleCp.ComputeShader = m_DeferredLightSimpleCS;
+            m_DeferredLightSimplePSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(simpleCp);
+
+            RHI::RHIComputePipelineDesc extCp{};
+            extCp.Layout = &m_DeferredLightLayout;
+            extCp.ComputeShader = m_DeferredLightExtendedCS;
+            m_DeferredLightExtendedPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(extCp);
         }
         RHI::RHIComputePipelineDesc s1cp{};
         s1cp.Layout = &m_Stage1ExtractLayout;
