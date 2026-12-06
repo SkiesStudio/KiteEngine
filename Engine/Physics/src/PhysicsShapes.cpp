@@ -603,6 +603,7 @@ namespace Kite {
             JPH::Quat rot;
             biNoLock.GetPositionAndRotation(jid, pos, rot);
             outPoses[i].Position = ToGlm(pos);
+            outPoses[i].PositionD = ToGlmDVec3(pos);
             outPoses[i].Rotation = ToGlm(rot);
             outPoses[i].Valid = true;
         }

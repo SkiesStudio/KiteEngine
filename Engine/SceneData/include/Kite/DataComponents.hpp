@@ -2,6 +2,7 @@
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/SceneComponentCodec.hpp>
+#include <Kite/WorldPartition.hpp>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -33,20 +34,51 @@ namespace Kite {
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
         glm::vec3 Scale{ 1.0f };
 
+        // M43-A0.1 CPU Large World Coordinates (LWC) — kept synchronized with float Translation.
+        glm::dvec3 TranslationD{ 0.0 };
+        bool UseDoubleTranslation = false;
+        glm::dvec3 WorldTranslationD{ 0.0 };
+
         glm::mat4 LocalMatrix{ 1.0f };
         glm::mat4 WorldMatrix{ 1.0f };
         uint64_t TransformEpoch = 1ull;
 
         TransformComponent() = default;
         TransformComponent(const glm::vec3& translation)
-            : Translation(translation) {}
+            : Translation(translation), TranslationD(translation), WorldTranslationD(translation) {}
+        TransformComponent(const glm::dvec3& translationD)
+            : Translation(glm::vec3(translationD))
+            , TranslationD(translationD)
+            , UseDoubleTranslation(true)
+            , WorldTranslationD(translationD) {}
         TransformComponent(const glm::vec3& translation, const glm::vec3& scale)
-            : Translation(translation), Scale(scale) {}
+            : Translation(translation), Scale(scale), TranslationD(translation), WorldTranslationD(translation) {}
         TransformComponent(const glm::vec3& translation, const glm::quat& rotation, const glm::vec3& scale)
-            : Translation(translation), Rotation(rotation), Scale(scale) {}
+            : Translation(translation), Rotation(rotation), Scale(scale), TranslationD(translation), WorldTranslationD(translation) {}
+
+        void SetTranslationD(const glm::dvec3& posD) noexcept {
+            TranslationD = posD;
+            Translation = glm::vec3(posD);
+            UseDoubleTranslation = true;
+        }
+
+        glm::dvec3 GetLocalTranslationD() const noexcept {
+            if (UseDoubleTranslation) {
+                // Honor direct float mutations when legacy code mutates Translation directly.
+                if (Translation != glm::vec3(TranslationD)) {
+                    return glm::dvec3(Translation);
+                }
+                return TranslationD;
+            }
+            return glm::dvec3(Translation);
+        }
+
+        glm::dvec3 GetWorldTranslationD() const noexcept {
+            return WorldTranslationD;
+        }
 
         glm::mat4 GetLocalTransform() const {
-            return glm::translate(glm::mat4(1.0f), Translation)
+            return glm::translate(glm::mat4(1.0f), glm::vec3(GetLocalTranslationD()))
                 * glm::mat4_cast(Rotation)
                 * glm::scale(glm::mat4(1.0f), Scale);
         }

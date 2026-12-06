@@ -6,12 +6,14 @@
 namespace Kite::SDK::Contracts {
 
 inline constexpr const char* kTerrainSurfaceInterfaceV1 = "kite.terrain.surface/v1";
+inline constexpr const char* kTerrainWorldGridInterfaceV1 = "kite.terrain.worldgrid/v1";
 inline constexpr const char* kTerrainFlowmapInterfaceV1 = "kite.terrain.flowmap/v1";
 inline constexpr const char* kSplineCurveInterfaceV1 = "kite.spline.curve/v1";
 inline constexpr const char* kSplineJunctionInterfaceV1 = "kite.spline.junction/v1";
 inline constexpr const char* kTerrainModifiedEventTopic = "world.terrain.modified";
 inline constexpr const char* kSplineModifiedEventTopic = "world.spline.modified";
 inline constexpr const char* kSplineFollowerEventTopic = "world.spline.follower.event";
+inline constexpr const char* kFoliageExclusionCorridorTopic = "world.terrain.foliage_exclusion";
 
 struct TerrainSurfaceSampleV1 {
     std::uint32_t StructSize;
@@ -159,5 +161,31 @@ struct SplineFollowerEventV1 {
 };
 static_assert(std::is_standard_layout_v<SplineFollowerEventV1> &&
               std::is_trivially_copyable_v<SplineFollowerEventV1>);
+
+struct TerrainWorldGridInterfaceV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    void* User;
+    bool (*SampleSurfaceD)(void* user, std::uint64_t sceneId, double worldX, double worldZ,
+        TerrainSurfaceSampleV1* outSample);
+    std::uint32_t (*GetResidentTileCount)(void* user, std::uint64_t sceneId);
+    bool (*GetTileOriginD)(void* user, std::uint64_t sceneId, std::int32_t tileX, std::int32_t tileZ,
+        double* outOriginXZ2);
+};
+static_assert(std::is_standard_layout_v<TerrainWorldGridInterfaceV1> &&
+              std::is_trivially_copyable_v<TerrainWorldGridInterfaceV1>);
+
+struct FoliageExclusionCorridorV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint64_t SceneId;
+    std::uint64_t SourceEntityId;
+    float HalfWidthMeters;
+    float VerticalClearanceMeters;
+    float BoundsMin[3];
+    float BoundsMax[3];
+};
+static_assert(std::is_standard_layout_v<FoliageExclusionCorridorV1> &&
+              std::is_trivially_copyable_v<FoliageExclusionCorridorV1>);
 
 } // namespace Kite::SDK::Contracts

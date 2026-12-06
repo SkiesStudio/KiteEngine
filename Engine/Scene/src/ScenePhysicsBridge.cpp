@@ -101,6 +101,20 @@ namespace Kite {
             return IsFiniteVec3(outPos) && IsFiniteQuat(outRot);
         }
 
+        bool ComputeEntityWorldPoseAndScaleD(SceneData& scene, entt::entity entityID,
+                                             glm::dvec3& outPosD, glm::quat& outRot,
+                                             glm::vec3* outAbsScale = nullptr) {
+            const auto world = scene.RecomputeWorldTransform(entityID);
+            if (!IsFiniteMatrix(world)) return false;
+            outRot = ExtractRotationFromMatrix(world, outAbsScale);
+            if (const auto* tc = scene.GetRegistry().try_get<TransformComponent>(entityID)) {
+                outPosD = tc->GetWorldTranslationD();
+            } else {
+                outPosD = glm::dvec3(world[3]);
+            }
+            return std::isfinite(outPosD.x) && std::isfinite(outPosD.y) && std::isfinite(outPosD.z) && IsFiniteQuat(outRot);
+        }
+
         bool ComputeEntityWorldPose(SceneData& scene, entt::entity entityID,
                                     glm::vec3& outPos, glm::quat& outRot) {
             return ComputeEntityWorldPoseAndScale(scene, entityID, outPos, outRot, nullptr);
@@ -580,22 +594,22 @@ namespace Kite {
             if (rb.MotionType != BodyMotionType::Kinematic || rb.RuntimeBodyID.IsInvalid()) continue;
             if (!IsEntityActive(registry, entity, isRuntime) || !physicsScene->IsBodyInSimulation(rb.RuntimeBodyID)) continue;
 
-            glm::vec3 targetPos(0.0f);
+            glm::dvec3 targetPosD(0.0);
             glm::quat targetRot(1.0f, 0.0f, 0.0f, 0.0f);
-            if (!ComputeEntityWorldPose(scene, entity, targetPos, targetRot)) continue;
+            if (!ComputeEntityWorldPoseAndScaleD(scene, entity, targetPosD, targetRot)) continue;
 
-            const glm::vec3 currentPos = physicsScene->GetBodyPosition(rb.RuntimeBodyID);
+            const glm::dvec3 currentPosD = physicsScene->GetBodyPositionD(rb.RuntimeBodyID);
             const glm::quat currentRot = glm::normalize(physicsScene->GetBodyRotation(rb.RuntimeBodyID));
-            const glm::vec3 posDelta = targetPos - currentPos;
-            const float posDeltaSq = glm::dot(posDelta, posDelta);
+            const glm::dvec3 posDeltaD = targetPosD - currentPosD;
+            const double posDeltaSq = glm::dot(posDeltaD, posDeltaD);
             const float rotDot = std::abs(glm::dot(targetRot, currentRot));
 
-            if (posDeltaSq > kTeleportThresholdSq) {
-                physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, targetPos, targetRot, true);
+            if (posDeltaSq > static_cast<double>(kTeleportThresholdSq)) {
+                physicsScene->SetBodyPositionAndRotationD(rb.RuntimeBodyID, targetPosD, targetRot, true);
                 physicsScene->SetLinearVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
                 physicsScene->SetAngularVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
-            } else if (posDeltaSq > 1e-10f || rotDot < (1.0f - 1e-6f)) {
-                physicsScene->MoveKinematic(rb.RuntimeBodyID, targetPos, targetRot, fixedDt);
+            } else if (posDeltaSq > 1e-10 || rotDot < (1.0f - 1e-6f)) {
+                physicsScene->MoveKinematicD(rb.RuntimeBodyID, targetPosD, targetRot, fixedDt);
             } else {
                 const glm::vec3 curLinVel = physicsScene->GetLinearVelocity(rb.RuntimeBodyID);
                 const glm::vec3 curAngVel = physicsScene->GetAngularVelocity(rb.RuntimeBodyID);
@@ -691,7 +705,21 @@ namespace Kite {
             const auto local = glm::inverse(inherited) *
                 (glm::translate(glm::mat4(1.0f), pose.Position) * glm::mat4_cast(pose.Rotation));
             auto& transform = registry.get<TransformComponent>(entity);
-            transform.Translation = glm::vec3(local[3]);
+            glm::dvec3 parentWorldPosD(inherited[3]);
+            if (const auto* hc = registry.try_get<HierarchyComponent>(entity);
+                hc && hc->Parent != entt::null && registry.valid(hc->Parent) && hc->InheritTransform) {
+                if (const auto* ptc = registry.try_get<TransformComponent>(hc->Parent)) {
+                    parentWorldPosD = ptc->GetWorldTranslationD();
+                }
+            }
+            const glm::dmat3 invInheritedRotScale = glm::inverse(glm::dmat3(inherited));
+            const glm::dvec3 localPosD = invInheritedRotScale * (pose.PositionD - parentWorldPosD);
+            if (transform.UseDoubleTranslation || glm::length(localPosD) > 2048.0) {
+                transform.SetTranslationD(localPosD);
+            } else {
+                transform.Translation = glm::vec3(localPosD);
+                transform.TranslationD = localPosD;
+            }
             transform.Rotation = ExtractRotationFromMatrix(local);
         });
     }
@@ -716,13 +744,13 @@ namespace Kite {
         for (auto entity : entities) {
             const auto& rb = view.get<RigidBody3D>(entity);
             if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
-                glm::vec3 worldPos(0.0f);
+                glm::dvec3 worldPosD(0.0);
                 glm::quat worldRot(1.0f, 0.0f, 0.0f, 0.0f);
-                if (!ComputeEntityWorldPose(scene, entity, worldPos, worldRot)) continue;
+                if (!ComputeEntityWorldPoseAndScaleD(scene, entity, worldPosD, worldRot)) continue;
                 const bool activate = (rb.MotionType != BodyMotionType::Static) &&
                     IsEntityActive(registry, entity, isRuntime) &&
                     physicsScene->IsBodyInSimulation(rb.RuntimeBodyID);
-                physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, worldPos, worldRot, activate);
+                physicsScene->SetBodyPositionAndRotationD(rb.RuntimeBodyID, worldPosD, worldRot, activate);
                 physicsScene->ClearQueuedImpulses(rb.RuntimeBodyID);
                 if (rb.MotionType != BodyMotionType::Static) {
                     physicsScene->SetLinearVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
@@ -865,14 +893,15 @@ namespace Kite {
         rb.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) return;
 
-        glm::vec3 position(0.0f);
+        glm::dvec3 positionD(0.0);
         glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
         glm::vec3 absScale(1.0f);
-        if (!ComputeEntityWorldPoseAndScale(scene, entityID, position, rotation, &absScale)) {
+        if (!ComputeEntityWorldPoseAndScaleD(scene, entityID, positionD, rotation, &absScale)) {
             KITE_CORE_WARN("ScenePhysicsBridge: skipping physics body creation for entity {0} with non-finite transform",
                            static_cast<u32>(entityID));
             return;
         }
+        const glm::vec3 position(positionD);
 
         const bool isRuntime = scene.IsRuntimeSimulationActive();
         const auto* runtimeScene = scene.GetRuntimeScene();
@@ -929,6 +958,8 @@ namespace Kite {
 
         BodyDesc bodyDesc;
         bodyDesc.Position = position;
+        bodyDesc.PositionD = positionD;
+        bodyDesc.UseDoublePosition = true;
         bodyDesc.Rotation = rotation;
         bodyDesc.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         bodyDesc.IsKinematic = (rb.MotionType == BodyMotionType::Kinematic);

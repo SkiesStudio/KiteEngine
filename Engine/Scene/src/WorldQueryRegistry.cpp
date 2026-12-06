@@ -32,8 +32,15 @@ namespace Kite {
             WorldQueryRegistry::SplineExtendedCallbacks Callbacks;
         };
 
+        struct TerrainProviderDEntry {
+            uint64_t OwnerId = 0;
+            uint64_t ProviderId = 0;
+            WorldQueryRegistry::TerrainSurfaceProviderDFn Fn;
+        };
+
         std::mutex g_WorldQueryMutex;
         std::vector<TerrainProviderEntry> g_TerrainProviders;
+        std::vector<TerrainProviderDEntry> g_TerrainProvidersD;
         std::vector<SplineProviderEntry> g_SplineProviders;
         std::vector<FoliageProviderEntry> g_FoliageProviders;
         std::vector<SplineExtProviderEntry> g_SplineExtProviders;
@@ -69,13 +76,31 @@ namespace Kite {
         return true;
     }
 
+    bool WorldQueryRegistry::RegisterTerrainSurfaceProviderD(uint64_t ownerId, uint64_t providerId,
+                                                             TerrainSurfaceProviderDFn fn) {
+        if (!fn) return false;
+        std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
+        for (auto& e : g_TerrainProvidersD) {
+            if (e.OwnerId == ownerId && e.ProviderId == providerId) {
+                e.Fn = std::move(fn);
+                return true;
+            }
+        }
+        g_TerrainProvidersD.push_back({ ownerId, providerId, std::move(fn) });
+        return true;
+    }
+
     bool WorldQueryRegistry::UnregisterTerrainSurfaceProvider(uint64_t ownerId, uint64_t providerId) {
         std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
         const size_t before = g_TerrainProviders.size();
+        const size_t beforeD = g_TerrainProvidersD.size();
         std::erase_if(g_TerrainProviders, [&](const TerrainProviderEntry& e) {
             return e.OwnerId == ownerId && e.ProviderId == providerId;
         });
-        return g_TerrainProviders.size() != before;
+        std::erase_if(g_TerrainProvidersD, [&](const TerrainProviderDEntry& e) {
+            return e.OwnerId == ownerId && e.ProviderId == providerId;
+        });
+        return g_TerrainProviders.size() != before || g_TerrainProvidersD.size() != beforeD;
     }
 
     bool WorldQueryRegistry::RegisterSplineCurveProvider(uint64_t ownerId, uint64_t providerId,
@@ -106,6 +131,7 @@ namespace Kite {
     void WorldQueryRegistry::UnregisterAllProvidersForOwner(uint64_t ownerId) {
         std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
         std::erase_if(g_TerrainProviders, [&](const TerrainProviderEntry& e) { return e.OwnerId == ownerId; });
+        std::erase_if(g_TerrainProvidersD, [&](const TerrainProviderDEntry& e) { return e.OwnerId == ownerId; });
         std::erase_if(g_SplineProviders, [&](const SplineProviderEntry& e) { return e.OwnerId == ownerId; });
         std::erase_if(g_FoliageProviders, [&](const FoliageProviderEntry& e) { return e.OwnerId == ownerId; });
         std::erase_if(g_SplineExtProviders, [&](const SplineExtProviderEntry& e) { return e.OwnerId == ownerId; });
@@ -192,6 +218,24 @@ namespace Kite {
             }
         }
         return {};
+    }
+
+    TerrainSurfaceSample WorldQueryRegistry::SampleTerrainSurfaceD(uint64_t sceneId, double worldX, double worldZ) {
+        std::vector<TerrainProviderDEntry> snapshotD;
+        {
+            std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
+            snapshotD = g_TerrainProvidersD;
+        }
+        std::sort(snapshotD.begin(), snapshotD.end(), [](const TerrainProviderDEntry& a, const TerrainProviderDEntry& b) {
+            return std::tie(a.OwnerId, a.ProviderId) < std::tie(b.OwnerId, b.ProviderId);
+        });
+        for (const auto& provider : snapshotD) {
+            TerrainSurfaceSample sample{};
+            if (provider.Fn && provider.Fn(sceneId, worldX, worldZ, sample) && sample.Valid) {
+                return sample;
+            }
+        }
+        return SampleTerrainSurface(sceneId, static_cast<float>(worldX), static_cast<float>(worldZ));
     }
 
     SplineQuerySample WorldQueryRegistry::SampleSplineAtDistance(uint64_t sceneId, uint64_t entityUuid, float distance) {

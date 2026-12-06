@@ -63,6 +63,8 @@ namespace Kite {
     public:
         using TerrainSurfaceProviderFn = std::function<bool(
             uint64_t sceneId, float worldX, float worldZ, TerrainSurfaceSample& outSample)>;
+        using TerrainSurfaceProviderDFn = std::function<bool(
+            uint64_t sceneId, double worldX, double worldZ, TerrainSurfaceSample& outSample)>;
         using SplineAtDistanceFn = std::function<bool(
             uint64_t sceneId, uint64_t entityUuid, float distance, SplineQuerySample& outSample)>;
         using SplineClosestPointFn = std::function<bool(
@@ -84,6 +86,8 @@ namespace Kite {
 
         KITE_API static bool RegisterTerrainSurfaceProvider(uint64_t ownerId, uint64_t providerId,
                                                             TerrainSurfaceProviderFn fn);
+        KITE_API static bool RegisterTerrainSurfaceProviderD(uint64_t ownerId, uint64_t providerId,
+                                                             TerrainSurfaceProviderDFn fn);
         KITE_API static bool UnregisterTerrainSurfaceProvider(uint64_t ownerId, uint64_t providerId);
         KITE_API static bool RegisterSplineCurveProvider(uint64_t ownerId, uint64_t providerId,
                                                          SplineAtDistanceFn atDistFn,
@@ -99,6 +103,8 @@ namespace Kite {
 
         [[nodiscard]] KITE_API static TerrainSurfaceSample SampleTerrainSurface(
             uint64_t sceneId, float worldX, float worldZ);
+        [[nodiscard]] KITE_API static TerrainSurfaceSample SampleTerrainSurfaceD(
+            uint64_t sceneId, double worldX, double worldZ);
         [[nodiscard]] KITE_API static SplineQuerySample SampleSplineAtDistance(
             uint64_t sceneId, uint64_t entityUuid, float distance);
         [[nodiscard]] KITE_API static SplineQuerySample ClosestPointOnSpline(

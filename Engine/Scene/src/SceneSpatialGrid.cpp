@@ -8,6 +8,10 @@
 
 namespace Kite {
     namespace {
+        bool IsFiniteD(const glm::dvec3& value) {
+            return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+        }
+
         bool IsFinite(const glm::vec3& value) {
             return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
         }
@@ -39,7 +43,7 @@ namespace Kite {
     }
 
     glm::dvec3 SceneSpatialGrid::ComputeExtent(const SpatialEntity& entity) {
-        const glm::dvec3 position(entity.Position);
+        const glm::dvec3 position = entity.EffectivePositionD();
         return glm::max(
             glm::abs(glm::dvec3(entity.Bounds.Min) - position),
             glm::abs(glm::dvec3(entity.Bounds.Max) - position));
@@ -71,17 +75,21 @@ namespace Kite {
 
     void SceneSpatialGrid::Upsert(const SpatialEntity& entity) {
         if (entity.Handle == entt::null) return;
-        if (!IsFinite(entity.Position) || !IsValidBounds(entity.Bounds)) {
+        const glm::dvec3 posD = entity.EffectivePositionD();
+        if (!IsFinite(entity.Position) || !IsFiniteD(posD) || !IsValidBounds(entity.Bounds)) {
             Remove(entity.Handle);
             return;
         }
-        const auto cell = FindCell(entity.Position);
+        const auto cell = FindCell(posD);
         const auto existing = m_Locations.find(entity.Handle);
         glm::dvec3 oldExtent(0.0);
         bool hadOld = false;
         if (existing != m_Locations.end() && existing->second.Cell == cell) {
             auto& entry = m_Cells.at(cell)[existing->second.Index];
-            if (entry.Position == entity.Position && entry.StableID == entity.StableID &&
+            if (entry.Position == entity.Position &&
+                entry.UseDoublePosition == entity.UseDoublePosition &&
+                (!entry.UseDoublePosition || entry.PositionD == entity.PositionD) &&
+                entry.StableID == entity.StableID &&
                 entry.Bounds.Min == entity.Bounds.Min && entry.Bounds.Max == entity.Bounds.Max) return;
             oldExtent = ComputeExtent(entry);
             hadOld = true;
@@ -192,11 +200,16 @@ namespace Kite {
         std::vector<SpatialEntity>& output) const {
         output.clear();
         if (!IsFinite(center) || !std::isfinite(radius) || radius < 0.0f) return;
-        const glm::dvec3 origin(center);
-        const double range = radius;
-        VisitCells(origin - range, origin + range, [&](const SpatialEntity& entity) {
-            const auto delta = glm::dvec3(entity.Position) - origin;
-            if (glm::dot(delta, delta) <= range * range) output.push_back(entity);
+        QueryRadiusD(glm::dvec3(center), static_cast<double>(radius), output);
+    }
+
+    void SceneSpatialGrid::QueryRadiusD(const glm::dvec3& centerD, double radius,
+        std::vector<SpatialEntity>& output) const {
+        output.clear();
+        if (!IsFiniteD(centerD) || !std::isfinite(radius) || radius < 0.0) return;
+        VisitCells(centerD - radius, centerD + radius, [&](const SpatialEntity& entity) {
+            const auto delta = entity.EffectivePositionD() - centerD;
+            if (glm::dot(delta, delta) <= radius * radius) output.push_back(entity);
         });
         SortCandidates(output);
     }
@@ -214,7 +227,7 @@ namespace Kite {
         const glm::dvec3 boxMin = glm::min(a, b) - range;
         const glm::dvec3 boxMax = glm::max(a, b) + range;
         VisitCells(boxMin, boxMax, [&](const SpatialEntity& entity) {
-            const glm::dvec3 p(entity.Position);
+            const glm::dvec3 p = entity.EffectivePositionD();
             const double t = (abLenSq > 0.0) ? std::clamp(glm::dot(p - a, ab) / abLenSq, 0.0, 1.0) : 0.0;
             const glm::dvec3 closest = a + t * ab;
             const glm::dvec3 delta = p - closest;

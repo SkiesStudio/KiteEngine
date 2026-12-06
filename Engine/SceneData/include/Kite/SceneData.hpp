@@ -4,6 +4,7 @@
 #include <Kite/UUID.hpp>
 #include <Kite/ComponentCodec.hpp>
 #include <Kite/SceneExtension.hpp>
+#include <Kite/WorldPartition.hpp>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -88,6 +89,8 @@ namespace Kite {
             const std::function<void(entt::entity, const glm::mat4&)>& editLocal);
         uint64_t GetTransformRevision() const { return m_TransformRevision; }
         uint64_t GetEffectiveTransformRevision() const { return m_EffectiveTransformRevision; }
+        const WorldOriginFrame& GetWorldOriginFrame() const noexcept { return m_WorldOrigin; }
+        KITE_API void SetWorldOrigin(const glm::dvec3& originD) noexcept;
 
         // Reparenting API with cycle check and World Position Stays logic
         KITE_API void SetParent(Entity child, Entity parent, bool keepWorldPosition = true);
@@ -172,6 +175,7 @@ namespace Kite {
         u32 m_SceneGeneration = 1;
         uint64_t m_TransformRevision = 1;
         uint64_t m_EffectiveTransformRevision = 1;
+        WorldOriginFrame m_WorldOrigin{};
         std::shared_ptr<SceneLifetime> m_Lifetime = std::make_shared<SceneLifetime>();
         std::thread::id m_OwnerThread = std::this_thread::get_id();
         uint32_t m_IterationDepth = 0;

@@ -551,6 +551,21 @@ namespace Kite {
         bi.MoveKinematic(bodyID, ToJoltRVec3(targetPosition), ToJolt(SanitizeQuatLocal(targetRotation)), deltaTime);
     }
 
+    void PhysicsScene::MoveKinematicD(BodyID bodyID, const glm::dvec3& targetPosition,
+                                      const glm::quat& targetRotation, f32 deltaTime) {
+        if (!IsBodyAlive(bodyID) || !IsFiniteDVec3Local(targetPosition) || !std::isfinite(deltaTime) || deltaTime <= 0.0f)
+            return;
+        auto& bi = m_PhysicsSystem.GetBodyInterface();
+        if (!bi.IsAdded(bodyID))
+            return;
+        {
+            JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+            if (!lock.Succeeded() || lock.GetBody().IsStatic())
+                return;
+        }
+        bi.MoveKinematic(bodyID, ToJoltRVec3(targetPosition), ToJolt(SanitizeQuatLocal(targetRotation)), deltaTime);
+    }
+
     glm::vec3 PhysicsScene::GetLinearVelocity(BodyID bodyID) const {
         if (!IsBodyAlive(bodyID))
             return glm::vec3(0.0f);
@@ -702,6 +717,9 @@ namespace Kite {
     }
     void PhysicsScene::MoveKinematic(PhysicsBodyHandle handle, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime) {
         MoveKinematic(JPH::BodyID(handle.Raw), targetPosition, targetRotation, deltaTime);
+    }
+    void PhysicsScene::MoveKinematicD(PhysicsBodyHandle handle, const glm::dvec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime) {
+        MoveKinematicD(JPH::BodyID(handle.Raw), targetPosition, targetRotation, deltaTime);
     }
     glm::vec3 PhysicsScene::GetLinearVelocity(PhysicsBodyHandle handle) const { return GetLinearVelocity(JPH::BodyID(handle.Raw)); }
     glm::vec3 PhysicsScene::GetAngularVelocity(PhysicsBodyHandle handle) const { return GetAngularVelocity(JPH::BodyID(handle.Raw)); }

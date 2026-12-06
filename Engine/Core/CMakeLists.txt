@@ -11,6 +11,7 @@ add_library(KiteCore OBJECT
     src/Compression.cpp
     src/CryptoHash.cpp
     src/SectionedBinaryContainer.cpp
+    src/WorldPartitionContainer.cpp
     src/Compression.cpp
     src/CookManifest.cpp
     src/CookedTexture.cpp

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/UUID.hpp>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -19,32 +20,39 @@ namespace Kite {
         UUID StableID{0};
         glm::vec3 Position{};
         SpatialBounds Bounds;
+        glm::dvec3 PositionD{ 0.0 };
+        bool UseDoublePosition = false;
+
+        glm::dvec3 EffectivePositionD() const noexcept {
+            return UseDoublePosition ? PositionD : glm::dvec3(Position);
+        }
     };
 
     class SceneSpatialGrid {
     public:
-        explicit SceneSpatialGrid(float cellSize = 64.0f);
+        KITE_API explicit SceneSpatialGrid(float cellSize = 64.0f);
 
-        void Upsert(const SpatialEntity& entity);
-        void Remove(entt::entity entity);
-        void Clear();
+        KITE_API void Upsert(const SpatialEntity& entity);
+        KITE_API void Remove(entt::entity entity);
+        KITE_API void Clear();
 
         // Closed radius test against the center of each entity.
-        void QueryRadius(const glm::vec3& center, float radius, std::vector<SpatialEntity>& output) const;
+        KITE_API void QueryRadius(const glm::vec3& center, float radius, std::vector<SpatialEntity>& output) const;
+        KITE_API void QueryRadiusD(const glm::dvec3& centerD, double radius, std::vector<SpatialEntity>& output) const;
         // Closed radius test along the swept segment [start, end] against entity centers.
-        void QuerySegmentRadius(const glm::vec3& start, const glm::vec3& end, float radius,
+        KITE_API void QuerySegmentRadius(const glm::vec3& start, const glm::vec3& end, float radius,
             std::vector<SpatialEntity>& output) const;
         // Inward-facing world-space planes and a finite world-space enclosing box.
-        void QueryFrustum(const SpatialBounds& enclosingBox, std::span<const glm::vec4> planes,
+        KITE_API void QueryFrustum(const SpatialBounds& enclosingBox, std::span<const glm::vec4> planes,
             std::vector<SpatialEntity>& output) const;
 
         size_t GetEntityCount() const { return m_Locations.size(); }
         uint64_t GetRevision() const { return m_Revision; }
-        glm::vec3 GetMaximumExtent() const;
+        KITE_API glm::vec3 GetMaximumExtent() const;
 
     private:
         struct CellHash {
-            size_t operator()(const glm::ivec3& cell) const noexcept;
+            KITE_API size_t operator()(const glm::ivec3& cell) const noexcept;
         };
 
         struct Location {
@@ -52,10 +60,10 @@ namespace Kite {
             size_t Index = 0;
         };
 
-        static glm::dvec3 ComputeExtent(const SpatialEntity& entity);
-        void RecomputeMaximumExtentIfDirty() const;
-        glm::ivec3 FindCell(const glm::dvec3& position) const;
-        void RemoveFromCell(Location location);
+        KITE_API static glm::dvec3 ComputeExtent(const SpatialEntity& entity);
+        KITE_API void RecomputeMaximumExtentIfDirty() const;
+        KITE_API glm::ivec3 FindCell(const glm::dvec3& position) const;
+        KITE_API void RemoveFromCell(Location location);
         template<typename Visitor>
         void VisitCells(const glm::dvec3& minimum, const glm::dvec3& maximum, Visitor&& visit) const;
 

@@ -272,17 +272,34 @@ namespace Kite {
             current = parent;
         }
         glm::mat4 world(1.0f);
+        glm::dvec3 worldPosD(0.0);
         bool anyMatrixChanged = false;
         for (auto it = path.rbegin(); it != path.rend(); ++it) {
             if (m_Registry.all_of<HierarchyComponent>(*it)) {
-                world = InheritedParentTransform(world, m_Registry.get<HierarchyComponent>(*it));
+                const auto& hc = m_Registry.get<HierarchyComponent>(*it);
+                if (!hc.InheritTransform) {
+                    worldPosD = glm::dvec3(0.0);
+                }
+                world = InheritedParentTransform(world, hc);
             }
             auto& transform = m_Registry.get<TransformComponent>(*it);
+            const glm::dvec3 localPosD = transform.GetLocalTranslationD();
+            if (transform.UseDoubleTranslation && transform.Translation != glm::vec3(transform.TranslationD)) {
+                transform.TranslationD = localPosD;
+                transform.UseDoubleTranslation = false;
+            } else if (!transform.UseDoubleTranslation) {
+                transform.TranslationD = localPosD;
+            }
             const glm::mat4 nextLocal = transform.GetLocalTransform();
-            const glm::mat4 nextWorld = world * nextLocal;
-            if (!(nextLocal == transform.LocalMatrix && nextWorld == transform.WorldMatrix)) {
+            glm::mat4 nextWorld = world * nextLocal;
+            const glm::dvec3 nextWorldPosD = worldPosD + glm::dvec3(glm::dmat3(world) * localPosD);
+            nextWorld[3] = glm::vec4(glm::vec3(nextWorldPosD), 1.0f);
+            if (!(nextLocal == transform.LocalMatrix &&
+                  nextWorld == transform.WorldMatrix &&
+                  nextWorldPosD == transform.WorldTranslationD)) {
                 transform.LocalMatrix = nextLocal;
                 transform.WorldMatrix = nextWorld;
+                transform.WorldTranslationD = nextWorldPosD;
                 ++transform.TransformEpoch;
                 auto& propagation = m_Registry.ctx().get<TransformPropagationState>();
                 if (!propagation.Changes.empty() && !propagation.PublishedChanges.contains(*it)) {
@@ -292,6 +309,7 @@ namespace Kite {
                 anyMatrixChanged = true;
             }
             world = transform.WorldMatrix;
+            worldPosD = transform.WorldTranslationD;
         }
         if (!path.empty()) {
             ++m_TransformRevision;
@@ -334,15 +352,25 @@ namespace Kite {
         if (IsOwnerThread()) m_Registry.ctx().get<TransformPropagationState>().HierarchyDirty = true;
     }
 
+    void SceneData::SetWorldOrigin(const glm::dvec3& originD) noexcept {
+        if (m_WorldOrigin.OriginD != originD) {
+            m_WorldOrigin.OriginD = originD;
+            ++m_WorldOrigin.Generation;
+        }
+    }
+
     bool SceneData::SetLocalTransform(entt::entity entityID, const glm::vec3& translation,
         const glm::quat& rotation, const glm::vec3& scale) {
         if (!IsOwnerThread() || !m_Registry.valid(entityID)) return false;
         auto* transform = m_Registry.try_get<TransformComponent>(entityID);
         if (!transform) return false;
-        if (transform->Translation == translation && transform->Rotation == rotation && transform->Scale == scale) {
+        if (!transform->UseDoubleTranslation &&
+            transform->Translation == translation && transform->Rotation == rotation && transform->Scale == scale) {
             return true;
         }
         transform->Translation = translation;
+        transform->TranslationD = glm::dvec3(translation);
+        transform->UseDoubleTranslation = false;
         transform->Rotation = rotation;
         transform->Scale = scale;
         MarkTransformDirty(entityID);

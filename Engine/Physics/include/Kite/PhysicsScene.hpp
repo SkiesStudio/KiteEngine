@@ -487,6 +487,7 @@ namespace Kite {
 
     struct BodyPoseResult {
         glm::vec3 Position{ 0.0f };
+        glm::dvec3 PositionD{ 0.0 };
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
         bool Valid = false;
     };
@@ -576,6 +577,7 @@ namespace Kite {
         KITE_API void SetBodyPositionAndRotation(BodyID bodyID, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
         KITE_API void SetBodyPositionAndRotationD(BodyID bodyID, const glm::dvec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
         KITE_API void MoveKinematic(BodyID bodyID, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
+        KITE_API void MoveKinematicD(BodyID bodyID, const glm::dvec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
         KITE_API glm::vec3 GetLinearVelocity(BodyID bodyID) const;
         KITE_API glm::vec3 GetAngularVelocity(BodyID bodyID) const;
         KITE_API glm::vec3 GetPointVelocity(BodyID bodyID, const glm::vec3& worldPosition) const;
@@ -660,6 +662,7 @@ namespace Kite {
         KITE_API void SetBodyPositionAndRotation(PhysicsBodyHandle handle, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
         KITE_API void SetBodyPositionAndRotationD(PhysicsBodyHandle handle, const glm::dvec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
         KITE_API void MoveKinematic(PhysicsBodyHandle handle, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
+        KITE_API void MoveKinematicD(PhysicsBodyHandle handle, const glm::dvec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
         KITE_API glm::vec3 GetLinearVelocity(PhysicsBodyHandle handle) const;
         KITE_API glm::vec3 GetAngularVelocity(PhysicsBodyHandle handle) const;
         KITE_API glm::vec3 GetPointVelocity(PhysicsBodyHandle handle, const glm::vec3& worldPosition) const;

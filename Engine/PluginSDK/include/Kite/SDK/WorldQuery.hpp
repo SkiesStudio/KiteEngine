@@ -84,6 +84,8 @@ static_assert(std::is_standard_layout_v<WorldSplineExtendedProviderPOD> &&
 
 using WorldTerrainQueryFn = bool (*)(void* providerUser, std::uint64_t sceneId,
     float worldX, float worldZ, WorldTerrainSamplePOD* outSample);
+using WorldTerrainQueryDFn = bool (*)(void* providerUser, std::uint64_t sceneId,
+    double worldX, double worldZ, WorldTerrainSamplePOD* outSample);
 using WorldSplineDistanceFn = bool (*)(void* providerUser, std::uint64_t sceneId,
     std::uint64_t entityId, float distance, WorldSplineSamplePOD* outSample);
 using WorldSplineClosestFn = bool (*)(void* providerUser, std::uint64_t sceneId,
@@ -155,11 +157,19 @@ struct WorldQueryService {
         std::uint64_t entityId, std::uint32_t index, const float* localPos3, float width, float rollDeg);
     WorldQueryStatus (*RebuildSpline)(void* user, std::uint64_t owner, std::uint64_t sceneId,
         std::uint64_t entityId);
+    WorldQueryStatus (*GetWorldOriginD)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        double* outOriginXYZ3);
+    WorldQueryStatus (*SampleTerrainSurfaceD)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        double worldX, double worldZ, WorldTerrainSamplePOD* outSample);
+    WorldQueryStatus (*RegisterTerrainSurfaceProviderD)(void* user, std::uint64_t owner, std::uint64_t providerId,
+        WorldTerrainQueryDFn fn, void* providerUser);
 };
 inline constexpr std::uint32_t kWorldQueryServiceV1Size =
     static_cast<std::uint32_t>(offsetof(WorldQueryService, RegisterFoliageInteractionProvider));
 inline constexpr std::uint32_t kWorldQueryServiceV2Size =
     static_cast<std::uint32_t>(offsetof(WorldQueryService, RegisterSplineExtendedProvider));
+inline constexpr std::uint32_t kWorldQueryServiceV3Size =
+    static_cast<std::uint32_t>(offsetof(WorldQueryService, GetWorldOriginD));
 static_assert(std::is_standard_layout_v<WorldQueryService> &&
               std::is_trivially_copyable_v<WorldQueryService>);
 

@@ -502,6 +502,73 @@ void InitWorldQueryService(PluginServiceSession::State& state) {
         if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
         return WorldQueryRegistry::RebuildSpline(sceneId, entityId) ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
     };
+
+    state.WorldQueryApi.GetWorldOriginD = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                             double* outOriginXYZ3) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!outOriginXYZ3) return SDK::WorldQueryStatus::InvalidArgument;
+        SceneData* sd = SceneData::FindInstance(sceneId);
+        if (!sd) return SDK::WorldQueryStatus::NotFound;
+        const auto& origin = sd->GetWorldOriginFrame().OriginD;
+        outOriginXYZ3[0] = origin.x;
+        outOriginXYZ3[1] = origin.y;
+        outOriginXYZ3[2] = origin.z;
+        return SDK::WorldQueryStatus::Ok;
+    };
+
+    state.WorldQueryApi.SampleTerrainSurfaceD = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                   double worldX, double worldZ,
+                                                   SDK::WorldTerrainSamplePOD* outSample) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!outSample || outSample->StructSize != sizeof(SDK::WorldTerrainSamplePOD))
+            return SDK::WorldQueryStatus::InvalidArgument;
+        if (outSample->Version != SDK::Version) return SDK::WorldQueryStatus::UnsupportedVersion;
+        if (!std::isfinite(worldX) || !std::isfinite(worldZ)) return SDK::WorldQueryStatus::InvalidArgument;
+
+        const TerrainSurfaceSample sample = WorldQueryRegistry::SampleTerrainSurfaceD(sceneId, worldX, worldZ);
+        outSample->Valid = sample.Valid ? 1u : 0u;
+        outSample->IsHole = sample.IsHole ? 1u : 0u;
+        outSample->Height = sample.Height;
+        outSample->Normal[0] = sample.Normal.x;
+        outSample->Normal[1] = sample.Normal.y;
+        outSample->Normal[2] = sample.Normal.z;
+        outSample->SurfaceTagId = sample.SurfaceTagId;
+        outSample->DominantLayerIndex = sample.DominantLayerIndex;
+        return sample.Valid ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.RegisterTerrainSurfaceProviderD = [](void* user, std::uint64_t owner, std::uint64_t providerId,
+                                                              SDK::WorldTerrainQueryDFn fn, void* providerUser) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!fn) return SDK::WorldQueryStatus::InvalidArgument;
+        auto ctx = st->EnsureOwner(owner);
+        if (!ctx || !ctx->Code) return SDK::WorldQueryStatus::InactiveScope;
+
+        const bool ok = WorldQueryRegistry::RegisterTerrainSurfaceProviderD(
+            owner, providerId,
+            [weakState = st->weak_from_this(), codeLease = ctx->Code, owner, fn, providerUser](
+                uint64_t sceneId, double worldX, double worldZ, TerrainSurfaceSample& outSample) -> bool {
+                auto locked = weakState.lock();
+                if (!locked || !locked->Access(owner) || !codeLease) return false;
+                SDK::WorldTerrainSamplePOD pod{};
+                pod.StructSize = sizeof(pod);
+                pod.Version = SDK::Version;
+                if (!Checked([&] { return fn(providerUser, sceneId, worldX, worldZ, &pod); }) || pod.Valid == 0u) {
+                    return false;
+                }
+                outSample.Valid = true;
+                outSample.IsHole = (pod.IsHole != 0u);
+                outSample.Height = pod.Height;
+                outSample.Normal = { pod.Normal[0], pod.Normal[1], pod.Normal[2] };
+                outSample.SurfaceTagId = pod.SurfaceTagId;
+                outSample.DominantLayerIndex = pod.DominantLayerIndex;
+                return true;
+            });
+        return ok ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::InvalidArgument;
+    };
 }
 
 } // namespace Kite::PluginServicesDetail

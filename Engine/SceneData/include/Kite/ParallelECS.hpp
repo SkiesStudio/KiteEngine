@@ -182,10 +182,20 @@ namespace Kite {
                 auto updateFlat = [&registry, &editLocal, changes](entt::entity entityID, uint32_t worker) -> bool {
                     if (editLocal) editLocal(entityID, glm::mat4(1.0f));
                     auto& transform = registry.get<TransformComponent>(entityID);
+                    const glm::dvec3 localPosD = transform.GetLocalTranslationD();
+                    if (transform.UseDoubleTranslation && transform.Translation != glm::vec3(transform.TranslationD)) {
+                        transform.TranslationD = localPosD;
+                        transform.UseDoubleTranslation = false;
+                    } else if (!transform.UseDoubleTranslation) {
+                        transform.TranslationD = localPosD;
+                    }
                     const glm::mat4 nextLocal = transform.GetLocalTransform();
-                    if (!(nextLocal == transform.LocalMatrix && nextLocal == transform.WorldMatrix)) {
+                    if (!(nextLocal == transform.LocalMatrix &&
+                          nextLocal == transform.WorldMatrix &&
+                          localPosD == transform.WorldTranslationD)) {
                         transform.LocalMatrix = nextLocal;
                         transform.WorldMatrix = nextLocal;
+                        transform.WorldTranslationD = localPosD;
                         ++transform.TransformEpoch;
                         if (changes) (*changes)[worker].push_back(entityID);
                         return true;
@@ -252,7 +262,7 @@ namespace Kite {
             if (editLocal || !JobSystem::IsInitialized() || rootCount < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
                 bool changed = hierarchyRepaired;
                 for (uint32_t i = 0; i < rootCount; ++i) {
-                    if (UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), editLocal,
+                    if (UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), glm::dvec3(0.0), editLocal,
                         nullptr, changes ? &(*changes)[0] : nullptr)) changed = true;
                 }
                 return changed;
@@ -264,7 +274,7 @@ namespace Kite {
             JobSystem::ParallelForRange(rootCount, [&registry, rootData, &anyChanged, changes](uint32_t start, uint32_t end, uint32_t threadNum) {
                 bool localChanged = false;
                 for (uint32_t i = start; i < end; ++i) {
-                    if (UpdateEntitySubtree(registry, rootData[i], glm::mat4(1.0f), {},
+                    if (UpdateEntitySubtree(registry, rootData[i], glm::mat4(1.0f), glm::dvec3(0.0), {},
                         nullptr, changes ? &(*changes)[threadNum] : nullptr)) localChanged = true;
                 }
                 if (localChanged) anyChanged.store(true, std::memory_order_relaxed);
@@ -277,7 +287,12 @@ namespace Kite {
             uint32_t minBatchSize, uint64_t& visited,
             const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {},
             TransformChangeBuffers* changes = nullptr) {
-            thread_local std::vector<std::pair<entt::entity, glm::mat4>> roots;
+            struct DirtyRootEntry {
+                entt::entity Entity;
+                glm::mat4 Inherited;
+                glm::dvec3 InheritedPosD;
+            };
+            thread_local std::vector<DirtyRootEntry> roots;
             roots.clear();
             roots.reserve(dirty.size());
             for (const auto entity : dirty) {
@@ -293,15 +308,17 @@ namespace Kite {
                 const auto* transform = registry.try_get<TransformComponent>(immediateParent);
                 const glm::mat4 inherited = transform
                     ? InheritedParentTransform(transform->WorldMatrix, *hierarchy) : glm::mat4(1.0f);
-                roots.emplace_back(entity, inherited);
+                const glm::dvec3 inheritedPosD = (transform && hierarchy && hierarchy->InheritTransform)
+                    ? transform->WorldTranslationD : glm::dvec3(0.0);
+                roots.push_back({ entity, inherited, inheritedPosD });
             }
 
             const auto count = static_cast<uint32_t>(roots.size());
             if (count == 0) return false;
             if (editLocal || !JobSystem::IsInitialized() || count < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
                 bool changed = false;
-                for (const auto& [entity, inherited] : roots) {
-                    changed |= UpdateEntitySubtree(registry, entity, inherited, editLocal, &visited,
+                for (const auto& r : roots) {
+                    changed |= UpdateEntitySubtree(registry, r.Entity, r.Inherited, r.InheritedPosD, editLocal, &visited,
                         changes ? &(*changes)[0] : nullptr);
                 }
                 return changed;
@@ -313,8 +330,8 @@ namespace Kite {
                 uint64_t localVisited = 0;
                 bool localChanged = false;
                 for (auto i = start; i < end; ++i) {
-                    const auto& [entity, inherited] = work[i];
-                    localChanged |= UpdateEntitySubtree(registry, entity, inherited, {}, &localVisited,
+                    const auto& r = work[i];
+                    localChanged |= UpdateEntitySubtree(registry, r.Entity, r.Inherited, r.InheritedPosD, {}, &localVisited,
                         changes ? &(*changes)[threadNum] : nullptr);
                 }
                 nodeCount.fetch_add(localVisited, std::memory_order_relaxed);
@@ -400,25 +417,43 @@ namespace Kite {
         template<typename...>
         struct always_false : std::false_type {};
 
-        static bool UpdateEntitySubtree(entt::registry& registry, entt::entity entityID, const glm::mat4& parentWorld,
+        static bool UpdateEntitySubtree(entt::registry& registry, entt::entity entityID,
+            const glm::mat4& parentWorld, const glm::dvec3& parentWorldPosD,
             const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {}, uint64_t* visited = nullptr,
             std::vector<entt::entity>* changes = nullptr) {
+            struct PendingNode {
+                entt::entity Entity;
+                glm::mat4 ParentWorld;
+                glm::dvec3 ParentWorldPosD;
+            };
             bool anyChanged = false;
-            thread_local std::vector<std::pair<entt::entity, glm::mat4>> pending;
+            thread_local std::vector<PendingNode> pending;
             pending.clear();
-            pending.emplace_back(entityID, parentWorld);
+            pending.push_back({ entityID, parentWorld, parentWorldPosD });
             while (!pending.empty()) {
-                auto [current, parent] = pending.back();
+                auto [current, parent, pPosD] = pending.back();
                 pending.pop_back();
                 if (!registry.valid(current) || !registry.all_of<TransformComponent>(current)) continue;
                 if (visited) ++*visited;
                 if (editLocal) editLocal(current, parent);
                 auto& transform = registry.get<TransformComponent>(current);
+                const glm::dvec3 localPosD = transform.GetLocalTranslationD();
+                if (transform.UseDoubleTranslation && transform.Translation != glm::vec3(transform.TranslationD)) {
+                    transform.TranslationD = localPosD;
+                    transform.UseDoubleTranslation = false;
+                } else if (!transform.UseDoubleTranslation) {
+                    transform.TranslationD = localPosD;
+                }
                 const glm::mat4 nextLocal = transform.GetLocalTransform();
-                const glm::mat4 nextWorld = parent * nextLocal;
-                if (!(nextLocal == transform.LocalMatrix && nextWorld == transform.WorldMatrix)) {
+                glm::mat4 nextWorld = parent * nextLocal;
+                const glm::dvec3 nextWorldPosD = pPosD + glm::dvec3(glm::dmat3(parent) * localPosD);
+                nextWorld[3] = glm::vec4(glm::vec3(nextWorldPosD), 1.0f);
+                if (!(nextLocal == transform.LocalMatrix &&
+                      nextWorld == transform.WorldMatrix &&
+                      nextWorldPosD == transform.WorldTranslationD)) {
                     transform.LocalMatrix = nextLocal;
                     transform.WorldMatrix = nextWorld;
+                    transform.WorldTranslationD = nextWorldPosD;
                     ++transform.TransformEpoch;
                     if (changes) changes->push_back(current);
                     anyChanged = true;
@@ -426,7 +461,11 @@ namespace Kite {
                 if (!registry.all_of<HierarchyComponent>(current)) continue;
                 for (auto child : registry.get<HierarchyComponent>(current).Children) {
                     const auto& hierarchy = registry.get<HierarchyComponent>(child);
-                    pending.emplace_back(child, InheritedParentTransform(transform.WorldMatrix, hierarchy));
+                    pending.push_back({
+                        child,
+                        InheritedParentTransform(transform.WorldMatrix, hierarchy),
+                        hierarchy.InheritTransform ? transform.WorldTranslationD : glm::dvec3(0.0)
+                    });
                 }
             }
             return anyChanged;

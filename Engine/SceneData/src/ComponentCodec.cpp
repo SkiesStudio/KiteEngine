@@ -793,12 +793,26 @@ namespace Kite {
             desc.Tier = ReflectionTier::HookedReflected;
             desc.CanRemove = false;
             desc.CanAddInInspector = false;
+            const PropertyFlags kHiddenLwcFlags =
+                PropertyFlags::Serialized | PropertyFlags::PrefabOverridable | PropertyFlags::HiddenInInspector;
             desc.Properties = {
                 MakeProperty<TransformComponent, &TransformComponent::Translation>("Translation", PropertyType::Vec3),
                 MakeProperty<TransformComponent, &TransformComponent::Rotation>("Rotation", PropertyType::Quat),
-                MakeProperty<TransformComponent, &TransformComponent::Scale>("Scale", PropertyType::Vec3)
+                MakeProperty<TransformComponent, &TransformComponent::Scale>("Scale", PropertyType::Vec3),
+                MakeProperty<TransformComponent, &TransformComponent::UseDoubleTranslation>("UseDoubleTranslation", PropertyType::Bool, kHiddenLwcFlags),
+                MakeSubProperty<TransformComponent, &TransformComponent::TranslationD, &glm::dvec3::x>("TranslationDX", PropertyType::Double, kHiddenLwcFlags),
+                MakeSubProperty<TransformComponent, &TransformComponent::TranslationD, &glm::dvec3::y>("TranslationDY", PropertyType::Double, kHiddenLwcFlags),
+                MakeSubProperty<TransformComponent, &TransformComponent::TranslationD, &glm::dvec3::z>("TranslationDZ", PropertyType::Double, kHiddenLwcFlags)
             };
             desc.PostReadFn = [](const ComponentReadContext& ctx, void*) {
+                if (auto* tc = ctx.Registry.try_get<TransformComponent>(ctx.Entity)) {
+                    if (tc->UseDoubleTranslation) {
+                        tc->Translation = glm::vec3(tc->TranslationD);
+                    } else {
+                        tc->TranslationD = glm::dvec3(tc->Translation);
+                    }
+                    tc->WorldTranslationD = tc->TranslationD;
+                }
                 ctx.Registry.patch<TransformComponent>(ctx.Entity);
             };
             RegisterReflectedCodec<TransformComponent>(*this, std::move(desc));
@@ -901,6 +915,24 @@ namespace Kite {
                 return true;
             };
             RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+        }
+
+        // 8B. WorldStreamingSourceComponent (M43-A0.2 PureReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "WorldStreamingSourceComponent";
+            desc.DisplayName = "World Streaming Source";
+            desc.Category = "World";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.CanRemove = true;
+            desc.CanAddInInspector = true;
+            desc.Properties = {
+                MakeProperty<WorldStreamingSourceComponent, &WorldStreamingSourceComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<WorldStreamingSourceComponent, &WorldStreamingSourceComponent::RadiusScale>("RadiusScale", PropertyType::Float),
+                MakeProperty<WorldStreamingSourceComponent, &WorldStreamingSourceComponent::Priority>("Priority", PropertyType::Int32),
+                MakeProperty<WorldStreamingSourceComponent, &WorldStreamingSourceComponent::FollowMainCamera>("FollowMainCamera", PropertyType::Bool)
+            };
+            RegisterReflectedCodec<WorldStreamingSourceComponent>(*this, std::move(desc));
         }
 
         // Transient & Passive Level 0 components (CopyComponent only; SupportsPropertyTree() == false)
