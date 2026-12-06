@@ -269,6 +269,7 @@ bool ScatterCellWithSampler(std::int32_t cellX,
         grp.CullDistance = sp.CullDistance;
         grp.ScaleToZeroStart = sp.ScaleToZeroStart;
         grp.DitherTransitionWidth = sp.DitherTransitionWidth;
+        grp.EnableNanite = sp.EnableNanite;
         grp.SpecHash = sp.SpecHash;
 
         const std::uint64_t seed =
@@ -329,6 +330,7 @@ bool ScatterCellWithSampler(std::int32_t cellX,
         grp.CullDistance = sp.CullDistance;
         grp.ScaleToZeroStart = sp.ScaleToZeroStart;
         grp.DitherTransitionWidth = sp.DitherTransitionWidth;
+        grp.EnableNanite = sp.EnableNanite;
         grp.SpecHash = sp.SpecHash;
 
         const std::uint64_t seed =

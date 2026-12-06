@@ -123,6 +123,8 @@ enum class FoliageShadowPolicy : std::uint8_t {
     None = 2
 };
 
+inline constexpr std::uint8_t kInstancedBatchFlagDisableNanite = 1u << 0;
+
 struct InstancedBatchDescPOD {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -133,7 +135,8 @@ struct InstancedBatchDescPOD {
     std::uint32_t LODCount;
     FoliageShadowPolicy ShadowPolicy;
     std::uint8_t Visible;
-    std::uint8_t Reserved[2];
+    std::uint8_t RenderFlags;
+    std::uint8_t Reserved[1];
     float BoundsMin[3];
     float BoundsMax[3];
     float CullDistance;

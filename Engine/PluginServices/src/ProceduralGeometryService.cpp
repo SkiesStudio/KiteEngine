@@ -469,6 +469,7 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         std::copy_n(desc->BoundsMax, 3, stored.BoundsMax.begin());
         stored.ShadowPolicy = static_cast<ExtensionFoliageShadowPolicy>(desc->ShadowPolicy);
         stored.Visible = (desc->Visible != 0u);
+        stored.EnableNanite = (desc->RenderFlags & SDK::kInstancedBatchFlagDisableNanite) == 0u;
         stored.CullDistance = desc->CullDistance;
         stored.ScaleToZeroStart = desc->ScaleToZeroStart;
         stored.DitherTransitionWidth = desc->DitherTransitionWidth;

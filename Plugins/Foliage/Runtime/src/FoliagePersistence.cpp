@@ -130,7 +130,7 @@ bool ReadVfsExactRange(const Kite::SDK::AssetIOService* assetIO,
 void SerializeSpecSection(const std::vector<FoliageSpeciesRuntimeDesc>& palette,
                           std::vector<std::uint8_t>& outSec) {
     outSec.clear();
-    const std::uint32_t magic = 0x53504532u; // '2EPS'
+    const std::uint32_t magic = 0x53504533u; // '3EPS' (M45-E1.1 Nanite controls)
     const std::uint32_t count = static_cast<std::uint32_t>(palette.size());
     AppendPOD(outSec, magic);
     AppendPOD(outSec, count);
@@ -184,6 +184,11 @@ void SerializeSpecSection(const std::vector<FoliageSpeciesRuntimeDesc>& palette,
         AppendPOD(outSec, destFlag);
         AppendStr(outSec, sp.DynamicFellingPrefabPath);
         AppendPOD(outSec, sp.SpecHash);
+        const std::uint8_t naniteFlag = sp.EnableNanite ? 1u : 0u;
+        const std::uint8_t preserveAreaFlag = sp.NanitePreserveArea ? 1u : 0u;
+        AppendPOD(outSec, naniteFlag);
+        AppendPOD(outSec, preserveAreaFlag);
+        AppendPOD(outSec, std::clamp(sp.NanitePreserveAreaScale, 0.5f, 2.0f));
     }
 }
 
@@ -194,10 +199,12 @@ bool DeserializeSpecSection(const std::uint8_t* data,
     std::size_t cursor = 0u;
     std::uint32_t magic = 0u;
     std::uint32_t count = 0u;
-    if (!ReadPOD(data, size, cursor, magic) || magic != 0x53504532u ||
+    if (!ReadPOD(data, size, cursor, magic) ||
+        (magic != 0x53504532u && magic != 0x53504533u) ||
         !ReadPOD(data, size, cursor, count) || count > 4096u) {
         return false;
     }
+    const bool hasNaniteFields = (magic == 0x53504533u);
     outPalette.resize(count);
     for (std::uint32_t i = 0u; i < count; ++i) {
         auto& sp = outPalette[i];
@@ -258,6 +265,19 @@ bool DeserializeSpecSection(const std::uint8_t* data,
         sp.EnableTrunkCollider = (trunkFlag != 0u);
         sp.EnableNavObstacle = (navFlag != 0u);
         sp.Destructible = (destFlag != 0u);
+        if (hasNaniteFields) {
+            std::uint8_t naniteFlag = 1u;
+            std::uint8_t preserveAreaFlag = 1u;
+            float areaScale = 1.0f;
+            if (!ReadPOD(data, size, cursor, naniteFlag) ||
+                !ReadPOD(data, size, cursor, preserveAreaFlag) ||
+                !ReadPOD(data, size, cursor, areaScale)) {
+                return false;
+            }
+            sp.EnableNanite = (naniteFlag != 0u);
+            sp.NanitePreserveArea = (preserveAreaFlag != 0u);
+            sp.NanitePreserveAreaScale = std::clamp(areaScale, 0.5f, 2.0f);
+        }
     }
     return true;
 }
@@ -385,6 +405,7 @@ void EnsureSpeciesGroupFromDesc(FoliageSpatialCell& cell,
         g.CullDistance = tmpl->CullDistance;
         g.ScaleToZeroStart = tmpl->ScaleToZeroStart;
         g.DitherTransitionWidth = tmpl->DitherTransitionWidth;
+        g.EnableNanite = tmpl->EnableNanite;
         g.SpecHash = tmpl->SpecHash;
     }
     cell.Species.push_back(std::move(g));

@@ -60,6 +60,7 @@ struct FoliageCellSpeciesGroup {
     float CullDistance = 250.0f;
     float ScaleToZeroStart = 200.0f;
     float DitherTransitionWidth = 8.0f;
+    bool EnableNanite = true;
     std::uint64_t SpecHash = 0ull;
     std::vector<Kite::SDK::FoliageInstancePOD> Instances;
     std::vector<std::uint64_t> VisibilityBitmask;

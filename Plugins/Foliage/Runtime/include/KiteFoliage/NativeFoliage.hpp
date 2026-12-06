@@ -58,6 +58,9 @@ struct FoliageSpeciesRuntimeDesc {
     bool EnableNavObstacle = false;
     bool Destructible = false;
     std::string DynamicFellingPrefabPath;
+    bool EnableNanite = true;
+    bool NanitePreserveArea = true;
+    float NanitePreserveAreaScale = 1.0f;
     std::uint64_t SpecHash = 0ull;
 };
 

@@ -135,6 +135,10 @@ std::string FoliageContainer::SerializeSpeciesAssetDSL(const FoliageSpeciesRunti
     if (!sp.DynamicFellingPrefabPath.empty()) {
         ss << "    dynamicFellingPrefabPath: \"" << EscapeToken(sp.DynamicFellingPrefabPath) << "\"\n";
     }
+    ss << "    enableNanite: " << (sp.EnableNanite ? "true" : "false") << "\n";
+    ss << "    nanitePreserveArea: " << (sp.NanitePreserveArea ? "true" : "false") << "\n";
+    ss << "    nanitePreserveAreaScale: " << std::setprecision(4)
+       << std::clamp(sp.NanitePreserveAreaScale, 0.5f, 2.0f) << "\n";
     ss << "}\n";
     return ss.str();
 }
@@ -226,6 +230,9 @@ bool FoliageContainer::ParseSpeciesAssetDSL(const char* text,
         else if (k == "enableNavObstacle") outSpecies.EnableNavObstacle = (vRaw == "true" || vRaw == "1");
         else if (k == "destructible") outSpecies.Destructible = (vRaw == "true" || vRaw == "1");
         else if (k == "dynamicFellingPrefabPath") outSpecies.DynamicFellingPrefabPath = Unquote(vRaw);
+        else if (k == "enableNanite") outSpecies.EnableNanite = (vRaw == "true" || vRaw == "1");
+        else if (k == "nanitePreserveArea") outSpecies.NanitePreserveArea = (vRaw == "true" || vRaw == "1");
+        else if (k == "nanitePreserveAreaScale") outSpecies.NanitePreserveAreaScale = std::clamp(std::strtof(vStr.c_str(), nullptr), 0.5f, 2.0f);
     }
     outSpecies.SpecHash = ComputeSpeciesSpecHash(outSpecies);
     return !outSpecies.SpeciesId.empty();
@@ -270,7 +277,10 @@ std::string FoliageContainer::SerializeNativeVolumePayloadV2(const NativeFoliage
            << "Species." << i << ".Physics=" << (sp.EnableTrunkCollider ? 1u : 0u) << "|"
            << sp.TrunkColliderRadius << "|" << sp.TrunkColliderHeight << "|"
            << (sp.EnableNavObstacle ? 1u : 0u) << "|" << (sp.Destructible ? 1u : 0u) << "|"
-           << EscapeToken(sp.DynamicFellingPrefabPath) << "|" << sp.SpecHash << "\n";
+           << EscapeToken(sp.DynamicFellingPrefabPath) << "|" << sp.SpecHash << "\n"
+           << "Species." << i << ".Nanite=" << (sp.EnableNanite ? 1u : 0u) << "|"
+           << (sp.NanitePreserveArea ? 1u : 0u) << "|"
+           << std::clamp(sp.NanitePreserveAreaScale, 0.5f, 2.0f) << "\n";
     }
     std::vector<const FoliageCellOverride*> nonEmpty;
     for (const auto& ov : d.Overrides) {
@@ -380,6 +390,10 @@ void FoliageContainer::ParseNativeVolumePayload(NativeFoliageVolume& d, const ch
                 sp.Destructible = (u32(f[4]) != 0u);
                 sp.DynamicFellingPrefabPath = UnescapeToken(f[5]);
                 sp.SpecHash = u64(f[6]);
+            } else if (sub == "Nanite" && f.size() >= 3u) {
+                sp.EnableNanite = (u32(f[0]) != 0u);
+                sp.NanitePreserveArea = (u32(f[1]) != 0u);
+                sp.NanitePreserveAreaScale = std::clamp(flt(f[2]), 0.5f, 2.0f);
             }
         } else if (k == "OverrideCount") {
             d.Overrides.assign(std::min<std::size_t>(u32(vRaw), 262144u), FoliageCellOverride{});

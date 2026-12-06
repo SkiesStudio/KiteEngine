@@ -245,6 +245,22 @@ void DrawSelectedSpeciesEditor(KiteFoliage::NativeFoliageVolume& vol,
         changed |= EditAssetPathField(ps, owner, "Felling Prefab", sp.DynamicFellingPrefabPath, ".kiteprefab");
     }
 
+    if (!ps->SectionHeader || ps->SectionHeader(ps->User, owner, "Nanite Virtualized Geometry", false)) {
+        std::uint8_t naniteOn = sp.EnableNanite ? 1u : 0u;
+        if (ps->Checkbox && ps->Checkbox(ps->User, owner, "Enable Nanite", &naniteOn)) {
+            sp.EnableNanite = (naniteOn != 0u);
+            changed = true;
+        }
+        std::uint8_t preserveArea = sp.NanitePreserveArea ? 1u : 0u;
+        if (ps->Checkbox && ps->Checkbox(ps->User, owner, "Preserve Foliage Area", &preserveArea)) {
+            sp.NanitePreserveArea = (preserveArea != 0u);
+            changed = true;
+        }
+        if (ps->SliderFloat) {
+            changed |= ps->SliderFloat(ps->User, owner, "Preserve Area Scale", &sp.NanitePreserveAreaScale, 0.5f, 2.0f);
+        }
+    }
+
     if (changed) {
         ++vol.ContentRevision;
         kite_foliage_mark_content_dirty(&vol);

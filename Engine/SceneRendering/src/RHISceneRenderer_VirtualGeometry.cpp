@@ -331,6 +331,44 @@ namespace Kite {
             }
         }
 
+        std::vector<uint32_t> batchAssetIDs(world.InstancedBatches.size(), 0u);
+        for (size_t bi = 0u; bi < world.InstancedBatches.size(); ++bi) {
+            const auto& batch = world.InstancedBatches[bi];
+            if (!batch.Visible || !batch.EnableNanite) continue;
+            const std::string candidate = !batch.StreamingKitebinPath.empty()
+                ? batch.StreamingKitebinPath
+                : (EndsWithCaseInsensitive(batch.MeshPaths[0], ".kitebin") ? batch.MeshPaths[0] : std::string{});
+            if (candidate.empty()) continue;
+            if (const auto cachedIt = m_VPAGPathCache.find(candidate); cachedIt != m_VPAGPathCache.end()) {
+                batchAssetIDs[bi] = cachedIt->second;
+                continue;
+            }
+            if (!m_VirtualGeometryStreamer) {
+                VirtualGeometryOpenedStream probeStream{};
+                if (!VirtualGeometryPageBuilder::OpenStreamFromFile(candidate, probeStream)) {
+                    m_VPAGPathCache.emplace(candidate, 0u);
+                    continue;
+                }
+                auto streamer = std::make_unique<VirtualGeometryStreamer>();
+                if (!streamer->Init(MakeDefaultVGStreamerDesc(
+                        settings.VirtualGeometryPoolBudgetMB,
+                        settings.VirtualGeometryMaxPageUploadsPerFrame))) {
+                    KITE_CORE_WARN("RHISceneRenderer: VirtualGeometryStreamer init failed: {0}", streamer->GetDiagnostic());
+                    m_VPAGPathCache.emplace(candidate, 0u);
+                    continue;
+                }
+                m_VirtualGeometryStreamer = std::move(streamer);
+            }
+            uint32_t registeredID = 0u;
+            std::string regErr;
+            if (RegisterVirtualGeometryAsset(candidate, registeredID, &regErr) && registeredID != 0u) {
+                m_VPAGPathCache.emplace(candidate, registeredID);
+                batchAssetIDs[bi] = registeredID;
+            } else {
+                m_VPAGPathCache.emplace(candidate, 0u);
+            }
+        }
+
         if (!m_VirtualGeometryStreamer || !m_VirtualGeometryStreamer->IsValid() ||
             m_VirtualGeometryStreamer->GetStats().RegisteredAssetCount == 0u) {
             deactivatePasses();
@@ -371,6 +409,23 @@ namespace Kite {
             if (m_VirtualGeometryStreamer->GetAssetStreamingDesc(assetID, desc)) {
                 descs[gpuIdx] = desc;
                 hasVPAG[gpuIdx] = 1u;
+            }
+        }
+
+        const auto& batchRanges = s.instanceSlice.WorldInstancedBatchRanges;
+        for (size_t bi = 0u; bi < batchAssetIDs.size() && bi < batchRanges.size(); ++bi) {
+            const uint32_t assetID = batchAssetIDs[bi];
+            const auto& range = batchRanges[bi];
+            if (assetID == 0u || range.InstanceCount == 0u || range.FirstInstance >= instCount) {
+                continue;
+            }
+            GPUInstanceStreamingDesc desc{};
+            if (m_VirtualGeometryStreamer->GetAssetStreamingDesc(assetID, desc)) {
+                const uint32_t endInst = std::min(instCount, range.FirstInstance + range.InstanceCount);
+                for (uint32_t gpuIdx = range.FirstInstance; gpuIdx < endInst; ++gpuIdx) {
+                    descs[gpuIdx] = desc;
+                    hasVPAG[gpuIdx] = 1u;
+                }
             }
         }
 

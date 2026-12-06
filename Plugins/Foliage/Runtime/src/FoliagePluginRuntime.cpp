@@ -229,6 +229,7 @@ void SyncSpeciesGroupBatch(Data& data,
     desc.LODCount = std::clamp<std::uint32_t>(sp.LODCount, 1u, 4u);
     desc.ShadowPolicy = sp.ShadowPolicy;
     desc.Visible = visible ? 1u : 0u;
+    desc.RenderFlags = sp.EnableNanite ? 0u : Kite::SDK::kInstancedBatchFlagDisableNanite;
     std::copy_n(boundsMin, 3, desc.BoundsMin);
     std::copy_n(boundsMax, 3, desc.BoundsMax);
     desc.CullDistance = sp.CullDistance;

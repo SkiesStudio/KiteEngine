@@ -217,6 +217,7 @@ bool FoliageProceduralGrassStreamer::GenerateTileSync(const ScatterEnvironmentCo
         grp.CullDistance = sp.CullDistance;
         grp.ScaleToZeroStart = sp.ScaleToZeroStart;
         grp.DitherTransitionWidth = sp.DitherTransitionWidth;
+        grp.EnableNanite = sp.EnableNanite;
         grp.SpecHash = sp.SpecHash;
 
         std::uint64_t rngState =

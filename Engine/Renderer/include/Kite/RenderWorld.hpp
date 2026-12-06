@@ -623,11 +623,13 @@ namespace Kite {
         glm::vec3 BoundsMax{ 0.0f };
         RenderFoliageShadowPolicy ShadowPolicy = RenderFoliageShadowPolicy::Full;
         bool Visible = true;
+        bool EnableNanite = true;
         float CullDistance = 250.0f;
         float ScaleToZeroStart = 200.0f;
         float DitherTransitionWidth = 8.0f;
         std::string SpeciesId;
         std::string MaterialPath;
+        std::string StreamingKitebinPath;
         RenderMaterialData Material;
         std::array<std::string, 4> MeshPaths{};
         std::array<float, 4> LODDistances{ 25.0f, 75.0f, 150.0f, 250.0f };

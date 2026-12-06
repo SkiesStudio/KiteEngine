@@ -97,7 +97,7 @@ namespace Kite::Passes {
         std::unordered_map<std::string, std::string> tmpGraphFingerprints;
 
         for (const auto& batch : context.World->InstancedBatches) {
-            if (!batch.Visible || !batch.NativeView || !batch.NativeView->IsValid() ||
+            if (!batch.Visible || !batch.EnableNanite || !batch.NativeView || !batch.NativeView->IsValid() ||
                 !batch.Instances || batch.Instances->empty()) {
                 continue;
             }
@@ -207,7 +207,7 @@ namespace Kite::Passes {
             if (bi >= fs.InstanceSlice.WorldInstancedBatchRanges.size()) break;
             const auto& batch = context.World->InstancedBatches[bi];
             const auto& range = fs.InstanceSlice.WorldInstancedBatchRanges[bi];
-            if (!batch.Visible || !batch.NativeView || !batch.NativeView->IsValid() ||
+            if (!batch.Visible || !batch.EnableNanite || !batch.NativeView || !batch.NativeView->IsValid() ||
                 range.InstanceCount == 0u || !range.ArenaHandle.Valid || range.ArenaHandle.IndexCount == 0u ||
                 range.FirstInstance + range.InstanceCount > fs.InstanceSlice.InstanceCount) {
                 continue;

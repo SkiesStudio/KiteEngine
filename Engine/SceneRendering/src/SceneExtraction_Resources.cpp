@@ -617,6 +617,21 @@ namespace Kite {
                     batch.LODNativeMeshes[0] = batch.NativeMesh;
                     batch.LODNativeViews[0] = batch.NativeView;
                 }
+                if (batch.StreamingKitebinPath.empty() && !batch.MeshPaths[0].empty()) {
+                    const std::string& p0 = batch.MeshPaths[0];
+                    auto endsWithKitebin = [](std::string_view s) {
+                        return s.size() >= 8u &&
+                               (s.substr(s.size() - 8u) == ".kitebin" || s.substr(s.size() - 8u) == ".KITEBIN");
+                    };
+                    if (endsWithKitebin(p0)) {
+                        batch.StreamingKitebinPath = p0;
+                    } else {
+                        const auto cachePath = AssetSerializer::GetCachePathFor(PathFromUtf8(p0));
+                        if (!cachePath.empty() && FileSystem::Exists(cachePath)) {
+                            batch.StreamingKitebinPath = PathToUtf8(cachePath);
+                        }
+                    }
+                }
             }
 
             if (!batch.MaterialPath.empty()) {

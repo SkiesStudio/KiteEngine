@@ -247,6 +247,9 @@ namespace Kite::Passes {
             const auto prepareCtx = fs.BuildDrawPrepareContext();
             const auto& instRanges = fs.InstanceSlice.WorldInstancedBatchRanges;
             for (size_t bi = 0u; bi < fs.World->InstancedBatches.size() && bi < instRanges.size(); ++bi) {
+                if (bi < fs.HandledInstancedBatches.size() && fs.HandledInstancedBatches[bi] != 0u) {
+                    continue;
+                }
                 const auto& batch = fs.World->InstancedBatches[bi];
                 const auto& range = instRanges[bi];
                 if (!batch.Visible || range.InstanceCount == 0u || !range.ArenaHandle.Valid ||

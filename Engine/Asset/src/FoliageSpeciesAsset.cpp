@@ -102,6 +102,9 @@ std::string FoliageSpeciesAsset::Serialize(const FoliageSpeciesAsset& asset) {
     }
     ss << "    subsurfaceBacklight: " << (asset.SubsurfaceBacklight ? "true" : "false") << "\n";
     ss << "    terrainRootBlend: " << std::setprecision(4) << asset.TerrainRootBlend << "\n";
+    ss << "    enableNanite: " << (asset.EnableNanite ? "true" : "false") << "\n";
+    ss << "    nanitePreserveArea: " << (asset.NanitePreserveArea ? "true" : "false") << "\n";
+    ss << "    nanitePreserveAreaScale: " << std::setprecision(4) << std::clamp(asset.NanitePreserveAreaScale, 0.5f, 2.0f) << "\n";
     ss << "}\n";
     return ss.str();
 }
@@ -176,6 +179,9 @@ bool FoliageSpeciesAsset::Deserialize(std::string_view source, FoliageSpeciesAss
     outAsset.DynamicFellingPrefabPath = doc.Root->GetString("dynamicFellingPrefabPath", "");
     outAsset.SubsurfaceBacklight = doc.Root->GetBool("subsurfaceBacklight", true);
     outAsset.TerrainRootBlend = doc.Root->GetFloat("terrainRootBlend", 0.5f);
+    outAsset.EnableNanite = doc.Root->GetBool("enableNanite", true);
+    outAsset.NanitePreserveArea = doc.Root->GetBool("nanitePreserveArea", true);
+    outAsset.NanitePreserveAreaScale = std::clamp(doc.Root->GetFloat("nanitePreserveAreaScale", 1.0f), 0.5f, 2.0f);
     return true;
 }
 

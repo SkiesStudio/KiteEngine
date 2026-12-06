@@ -753,6 +753,43 @@ namespace Kite {
                     }
                 }
 
+                // M45-E1.1: Collect Nanite PreserveArea hints from .kitefoliage/.kitefoliagespecies and .kitefoliagecells
+                struct FoliageNaniteHint {
+                    bool PreserveArea = true;
+                    float PreserveAreaScale = 1.0f;
+                    bool FromSpeciesAsset = false;
+                };
+                std::unordered_map<std::string, FoliageNaniteHint> foliageNaniteHints;
+                for (const auto& candFile : assetFiles) {
+                    std::string fExt = PathToUtf8(candFile.extension());
+                    std::transform(fExt.begin(), fExt.end(), fExt.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (fExt == ".kitefoliage" || fExt == ".kitefoliagespecies") {
+                        FoliageSpeciesAsset sp{};
+                        if (FoliageSpeciesAsset::Load(candFile, sp)) {
+                            const float areaScale = std::clamp(sp.NanitePreserveAreaScale, 0.5f, 2.0f);
+                            for (const auto& m : sp.MeshPaths) {
+                                if (m.empty()) continue;
+                                const std::string normM = NormalizeCookRef(m);
+                                if (!normM.empty()) {
+                                    foliageNaniteHints[normM] = { sp.EnableNanite && sp.NanitePreserveArea, areaScale, true };
+                                }
+                            }
+                        }
+                    } else if (fExt == ".kitefoliagecells") {
+                        const auto rawFoli = FileSystem::ReadBinaryFile(candFile);
+                        ParsedFoliageKtdc ktdc{};
+                        if (!rawFoli.empty() && FoliageCooker::ParseFoliageKtdc(rawFoli, ktdc, nullptr)) {
+                            for (const auto& m : ktdc.ReferencedMeshPaths) {
+                                if (m.empty()) continue;
+                                const std::string normM = NormalizeCookRef(m);
+                                if (!normM.empty()) {
+                                    foliageNaniteHints.try_emplace(normM, FoliageNaniteHint{ true, 1.0f, false });
+                                }
+                            }
+                        }
+                    }
+                }
+
                 std::unordered_set<std::string> packagedNormPaths;
                 size_t total = assetFiles.size();
                 for (size_t i = 0; i < total; i++) {
@@ -799,7 +836,11 @@ namespace Kite {
                         }
                         const StaticMeshLODProfile lodProfile = GeometryCooker::MakeLODProfileForCookProfile(activeProfile);
                         const StaticMeshletProfile meshletProfile{};
-                        const StaticClusterDAGProfile clusterDAGProfile{};
+                        StaticClusterDAGProfile clusterDAGProfile{};
+                        if (const auto fIt = foliageNaniteHints.find(normVirt);
+                            fIt != foliageNaniteHints.end() && fIt->second.PreserveArea) {
+                            clusterDAGProfile = GeometryCooker::MakeFoliageClusterDAGProfile(true, fIt->second.PreserveAreaScale);
+                        }
                         const VirtualGeometryPageProfile vpagProfile{};
                         const bool generateClusterDAG = activeProfile.GenerateMeshlets || activeProfile.GenerateVirtualGeometryPages;
                         const bool generateVPAG = activeProfile.GenerateVirtualGeometryPages && generateClusterDAG;

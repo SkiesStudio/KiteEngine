@@ -155,6 +155,7 @@ struct StoredInstancedBatch {
     std::array<float, 3> BoundsMax{0.0f, 0.0f, 0.0f};
     ExtensionFoliageShadowPolicy ShadowPolicy = ExtensionFoliageShadowPolicy::Full;
     bool Visible = true;
+    bool EnableNanite = true;
     float CullDistance = 250.0f;
     float ScaleToZeroStart = 200.0f;
     float DitherTransitionWidth = 8.0f;
@@ -1045,6 +1046,7 @@ public:
                 out.BoundsMax = b.BoundsMax;
                 out.ShadowPolicy = b.ShadowPolicy;
                 out.Visible = b.Visible;
+                out.EnableNanite = b.EnableNanite;
                 out.CullDistance = b.CullDistance;
                 out.ScaleToZeroStart = b.ScaleToZeroStart;
                 out.DitherTransitionWidth = b.DitherTransitionWidth;

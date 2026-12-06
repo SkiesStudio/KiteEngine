@@ -497,6 +497,7 @@ namespace Kite::Detail::SceneExtract {
                 rib.BoundsMax = glm::vec3(glm::dvec3(ib.BoundsMax[0], ib.BoundsMax[1], ib.BoundsMax[2]) - originD);
                 rib.ShadowPolicy = static_cast<RenderFoliageShadowPolicy>(ib.ShadowPolicy);
                 rib.Visible = ib.Visible;
+                rib.EnableNanite = ib.EnableNanite;
                 rib.CullDistance = ib.CullDistance;
                 rib.ScaleToZeroStart = ib.ScaleToZeroStart;
                 rib.DitherTransitionWidth = ib.DitherTransitionWidth;

@@ -65,6 +65,9 @@ struct FoliageSpeciesAsset {
 
     bool SubsurfaceBacklight = true;
     float TerrainRootBlend = 0.5f;
+    bool EnableNanite = true;
+    bool NanitePreserveArea = true;
+    float NanitePreserveAreaScale = 1.0f;
 
     KITE_API uint64_t ComputeSpecHash() const;
     KITE_API static bool Load(const std::filesystem::path& filepath, FoliageSpeciesAsset& outAsset);

@@ -126,6 +126,7 @@ struct ExtensionInstancedBatch {
     std::array<float, 3> BoundsMax{0.0f, 0.0f, 0.0f};
     ExtensionFoliageShadowPolicy ShadowPolicy = ExtensionFoliageShadowPolicy::Full;
     bool Visible = true;
+    bool EnableNanite = true;
     float CullDistance = 250.0f;
     float ScaleToZeroStart = 200.0f;
     float DitherTransitionWidth = 8.0f;
