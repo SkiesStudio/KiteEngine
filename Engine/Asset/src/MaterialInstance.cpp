@@ -1,4 +1,5 @@
 #include <Kite/MaterialInstance.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
 
 #include <Kite/AssetDSL.hpp>
 #include <Kite/AssetManager.hpp>
@@ -381,6 +382,13 @@ namespace {
             resolved = AssetManager::GetAssetPath(assetUUID);
         }
         if (resolved.empty() && !assetPath.empty()) {
+            if (const auto* builtin = BuiltinMasterMaterials::FindBuiltin(assetPath)) {
+                out.CanonicalPath = std::string(assetPath);
+                out.IdentityUUID = builtin->Identity;
+                out.Graph = *builtin;
+                out.AssetKind = MaterialInstanceLoadedAsset::Kind::Graph;
+                return out;
+            }
             if (assetPath.starts_with("builtin://")) {
                 out.CanonicalPath = std::string(assetPath);
             } else {
