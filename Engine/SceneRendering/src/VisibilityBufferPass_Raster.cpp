@@ -766,7 +766,7 @@ namespace Kite {
                                                              const glm::vec4& timeParams,
                                                              const RHI::RHIBuffer* deformedArena,
                                                              const RHI::RHIBuffer* vgPagePool) {
-        if (!m_CutoutMeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() || cutoutVariantSlot >= 6u) {
+        if (!m_CutoutMeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() || cutoutVariantSlot >= 12u) {
             m_Diagnostic = "VIS_CUTOUT_MESH_UNAVAILABLE";
             return false;
         }

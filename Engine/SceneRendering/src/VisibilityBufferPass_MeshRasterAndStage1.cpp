@@ -125,7 +125,7 @@ namespace Kite {
                                                               bool reverseWinding,
                                                               uint32_t cutoutSpace8VariantSlot) {
         if (!IsValid() || !m_CutoutMeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() ||
-            !commands.IsRecording() || m_ActiveSlot >= m_Slots.size() || cutoutSpace8VariantSlot >= 6u ||
+            !commands.IsRecording() || m_ActiveSlot >= m_Slots.size() || cutoutSpace8VariantSlot >= 12u ||
             !bindless.IsInitialized()) {
             return false;
         }

@@ -117,30 +117,7 @@ namespace Kite::Passes {
             }
             m_Owner->m_DeclaredCullMask |= (1u << cullIdx);
         }
-        for (size_t skinIdx = 0u; skinIdx < context.World->Skins.size(); ++skinIdx) {
-            if (!b.FrameState || skinIdx >= b.FrameState->DeformedSkinSlice.SkinAllocations.size() ||
-                !b.FrameState->DeformedSkinSlice.SkinAllocations[skinIdx].Valid) {
-                continue;
-            }
-            const auto& skin = context.World->Skins[skinIdx];
-            if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) continue;
-            SurfaceType surf = SurfaceType::Opaque;
-            CullMode cull = CullMode::None;
-            if (!skin.SubmeshMaterials.empty()) {
-                const auto& matDesc = skin.SubmeshMaterials[0];
-                if (matDesc.UseCustomShader && !matDesc.UseMaterialGraph) continue;
-                if (const auto& rhiMat = matDesc.RHIMaterialAsset) {
-                    surf = rhiMat->GetSurfaceType();
-                    cull = rhiMat->GetDesc().CullMode;
-                }
-            }
-            if (surf != SurfaceType::Opaque) continue;
-            const uint32_t cullIdx = BucketIndexForSurfaceAndCull(SurfaceType::Opaque, cull);
-            if (!m_Owner->EnsureDeformedCullerInitialized(cullIdx)) {
-                return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing deformed cluster culler");
-            }
-            m_Owner->m_DeclaredDeformedCullMask |= (1u << cullIdx);
-        }
+        if (const auto res = m_Owner->ConfigureDeformedAndSplineMeshes(context); !res) return res;
         if (const auto res = m_Owner->ConfigureInstancedBatches(context); !res) return res;
         m_Owner->m_ProgSWRasterActiveForFrame = false;
         if (m_Owner->m_DeclaredCullMask != 0u) {
@@ -278,9 +255,16 @@ namespace Kite::Passes {
                 fs.DeformedSkinSlice.SkinAllocations[item.SkinIndex].Valid &&
                 fs.DeformedSkinSlice.DeformedArenaBuffer &&
                 fs.DeformedSkinSlice.DeformedArenaBuffer->IsValid();
+            const bool isSplineDeformed = !item.IsSkinned &&
+                item.WorldMeshIndex < fs.DeformedSkinSlice.SplineMeshAllocations.size() &&
+                fs.DeformedSkinSlice.SplineMeshAllocations[item.WorldMeshIndex].Valid &&
+                fs.DeformedSkinSlice.DeformedArenaBuffer &&
+                fs.DeformedSkinSlice.DeformedArenaBuffer->IsValid();
+            const bool isDeformedGeom = isDeformedSkin || isSplineDeformed;
             const auto elig = ClassifyMaterialVisibilityEligibility(
                 *b.EffectiveRoute, item.SurfaceType, item.IsSkinned,
-                item.UseCustomShader, isMaterialGraph, isSupportedBindlessGraph, itemIsSSS, isDeformedSkin);
+                item.UseCustomShader, isMaterialGraph, isSupportedBindlessGraph,
+                itemIsSSS, isDeformedSkin, cutoutRasterReady);
             const bool isCutoutEligible = (elig == MaterialVisibilityEligibility::EligibleBuiltInCutout) && cutoutRasterReady;
             uint32_t wpoSlot = UINT32_MAX;
             const bool itemHasWPO =
@@ -350,22 +334,34 @@ namespace Kite::Passes {
                     continue;
                 }
                 instIdx = fs.InstanceSlice.WorldMeshToInstanceIndex[item.WorldMeshIndex];
-                const ArenaGeometryHandle& geo = fs.InstanceSlice.WorldMeshArenaHandles[item.WorldMeshIndex];
-                if (instIdx == UINT32_MAX || instIdx >= fs.InstanceSlice.InstanceCount || !geo.Valid || geo.IndexCount == 0u) {
-                    ++fallbackCount;
-                    continue;
-                }
-                drawIndexCount = geo.IndexCount;
-                const auto& slices = item.Mesh->GetLODSlices();
-                if (item.LODIndex < slices.size()) {
-                    drawIndexCount = slices[item.LODIndex].IndexCount;
+                if (isSplineDeformed) {
+                    drawIndexCount = fs.DeformedSkinSlice.SplineMeshAllocations[item.WorldMeshIndex].TotalIndexCount;
+                    if (instIdx == UINT32_MAX || instIdx >= fs.InstanceSlice.InstanceCount || drawIndexCount == 0u) {
+                        ++fallbackCount;
+                        continue;
+                    }
+                } else {
+                    const ArenaGeometryHandle& geo = fs.InstanceSlice.WorldMeshArenaHandles[item.WorldMeshIndex];
+                    if (instIdx == UINT32_MAX || instIdx >= fs.InstanceSlice.InstanceCount || !geo.Valid || geo.IndexCount == 0u) {
+                        ++fallbackCount;
+                        continue;
+                    }
+                    drawIndexCount = geo.IndexCount;
+                    const auto& slices = item.Mesh->GetLODSlices();
+                    if (item.LODIndex < slices.size()) {
+                        drawIndexCount = slices[item.LODIndex].IndexCount;
+                    }
                 }
             }
             const uint32_t cullIdx = BucketIndexForSurfaceAndCull(item.SurfaceType, item.CullMode);
-            if (isDeformedSkin) {
-                if (wpoSlot != UINT32_MAX || item.SurfaceType != SurfaceType::Opaque ||
-                    cullIdx >= 3u || (m_Owner->m_DeclaredDeformedCullMask & (1u << cullIdx)) == 0u) {
-                    ++skeletalCount;
+            if (isDeformedGeom) {
+                if (wpoSlot != UINT32_MAX) {
+                    if (!useMeshShaderForFrame) {
+                        if (isDeformedSkin) ++skeletalCount; else ++fallbackCount;
+                        continue;
+                    }
+                } else if (cullIdx >= 6u || (m_Owner->m_DeclaredDeformedCullMask & (1u << cullIdx)) == 0u) {
+                    if (isDeformedSkin) ++skeletalCount; else ++fallbackCount;
                     continue;
                 }
             } else if (wpoSlot == UINT32_MAX && (m_Owner->m_DeclaredCullMask & (1u << cullIdx)) == 0u) {
@@ -647,7 +643,7 @@ namespace Kite::Passes {
                 dagMatFlags = kVisMaterialFlagBuiltInOpaque | texFlags;
             }
 
-            if (isDeformedSkin) {
+            if (isDeformedGeom) {
                 dagMatFlags |= kVisMaterialFlagDeformedArena;
             }
 
@@ -673,7 +669,7 @@ namespace Kite::Passes {
 
             if (wpoSlot != UINT32_MAX) {
                 m_Owner->m_ActiveWPOMask |= (1u << wpoSlot);
-            } else if (isDeformedSkin) {
+            } else if (isDeformedGeom) {
                 m_Owner->m_ActiveDeformedCullMask |= (1u << cullIdx);
             } else {
                 m_Owner->m_ActiveCullMask |= (1u << cullIdx);
@@ -862,14 +858,15 @@ namespace Kite::Passes {
             for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
                 if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u) continue;
                 cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident;
-                cullParams.ExcludedFlags = kGPUInstanceFlagIsSkinned;
+                cullParams.ExcludedFlags = useMeshShaderForFrame ? 0u : kGPUInstanceFlagDeformedArena;
                 cullParams.BucketFilter = kGPUPipelineBucketWPOBase + w;
                 if (!m_Owner->m_WPOCullers[w].PrepareTwoPhaseDAG(
                         fs.InstanceSlice, *fs.GeometryArena,
                         *m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
                         *m_Owner->m_DAGSelector.GetMeshTaskArgBuffer(),
                         m_Owner->m_DAGSelector.GetMaxOutputClusters(),
-                        cullParams, viewRes.OcclusionHiZ)) {
+                        cullParams, viewRes.OcclusionHiZ,
+                        useMeshShaderForFrame ? fs.DeformedSkinSlice.DeformedArenaBuffer : nullptr)) {
                     return RenderPassResult::Failed("VisBufferDAGSelect: WPO GPUClusterCuller prepare failed: " + m_Owner->m_WPOCullers[w].GetDiagnostic());
                 }
                 if (m_Owner->m_UseMeshShaderForFrame) {
@@ -881,25 +878,26 @@ namespace Kite::Passes {
                         m_Owner->m_Pass.PrepareWPOMeshIndirectSlot(
                             w, b.ViewProjectionZO, context.Camera->GetPosition(),
                             fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp, b.TimeParams, nullptr, vgPool) &&
+                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp, b.TimeParams,
+                            fs.DeformedSkinSlice.DeformedArenaBuffer, vgPool) &&
                         m_Owner->m_Pass.PrepareWPOMeshIndirectSlot(
                             kMaxActiveWPOPassSlots + w, b.ViewProjectionZO, context.Camera->GetPosition(),
                             fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp, b.TimeParams, nullptr, vgPool);
+                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp, b.TimeParams,
+                            fs.DeformedSkinSlice.DeformedArenaBuffer, vgPool);
                     if (!preparedWPOSlots) {
                         return RenderPassResult::Failed("VisBufferDAGSelect: PrepareWPOMeshIndirectSlot failed: " + m_Owner->m_Pass.GetDiagnostic());
                     }
                 }
             }
-            for (uint32_t d = 0u; d < 3u; ++d) {
+            for (uint32_t d = 0u; d < 6u; ++d) {
                 if ((m_Owner->m_ActiveDeformedCullMask & (1u << d)) == 0u) continue;
-                cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagIsSkinned | kGPUInstanceFlagDeformedArena;
-                cullParams.ExcludedFlags = kGPUInstanceFlagCutout | kGPUInstanceFlagHasWPO;
-                if (swActive) {
-                    cullParams.ModeFlags |= kGPUClusterCullSkipSWRaster;
-                } else {
-                    cullParams.ModeFlags &= ~kGPUClusterCullSkipSWRaster;
-                }
+                const bool isCutout = IsCutoutBucket(d);
+                cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagDeformedArena |
+                                           (isCutout ? kGPUInstanceFlagCutout : 0u);
+                cullParams.ExcludedFlags = kGPUInstanceFlagHasWPO | (isCutout ? 0u : kGPUInstanceFlagCutout);
+                if ((!isCutout && swActive) || (isCutout && progSWActive)) cullParams.ModeFlags |= kGPUClusterCullSkipSWRaster;
+                else cullParams.ModeFlags &= ~kGPUClusterCullSkipSWRaster;
                 cullParams.BucketFilter = d;
                 if (!m_Owner->m_DeformedCullers[d].PrepareTwoPhaseDAG(
                         fs.InstanceSlice, *fs.GeometryArena,
@@ -915,17 +913,27 @@ namespace Kite::Passes {
                     const auto* p1Lkp = m_Owner->m_DeformedCullers[d].GetActivePhase1LookupBuffer();
                     const auto* p2Arg = m_Owner->m_DeformedCullers[d].GetActivePhase2MeshTaskArgBuffer();
                     const auto* p2Lkp = m_Owner->m_DeformedCullers[d].GetActivePhase2LookupBuffer();
-                    const bool preparedDeformedSlots =
-                        m_Owner->m_Pass.PrepareMeshIndirectSlot(
-                            6u + d, b.ViewProjectionZO, context.Camera->GetPosition(),
-                            fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp,
-                            fs.DeformedSkinSlice.DeformedArenaBuffer, vgPool) &&
-                        m_Owner->m_Pass.PrepareMeshIndirectSlot(
-                            9u + d, b.ViewProjectionZO, context.Camera->GetPosition(),
-                            fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp,
-                            fs.DeformedSkinSlice.DeformedArenaBuffer, vgPool);
+                    const bool preparedDeformedSlots = isCutout
+                        ? (m_Owner->m_Pass.PrepareCutoutMeshIndirectSlot(
+                               6u + (d - 3u), b.ViewProjectionZO, context.Camera->GetPosition(),
+                               fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp, b.TimeParams,
+                               fs.DeformedSkinSlice.DeformedArenaBuffer, vgPool) &&
+                           m_Owner->m_Pass.PrepareCutoutMeshIndirectSlot(
+                               9u + (d - 3u), b.ViewProjectionZO, context.Camera->GetPosition(),
+                               fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp, b.TimeParams,
+                               fs.DeformedSkinSlice.DeformedArenaBuffer, vgPool))
+                        : (m_Owner->m_Pass.PrepareMeshIndirectSlot(
+                               6u + d, b.ViewProjectionZO, context.Camera->GetPosition(),
+                               fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp,
+                               fs.DeformedSkinSlice.DeformedArenaBuffer, vgPool) &&
+                           m_Owner->m_Pass.PrepareMeshIndirectSlot(
+                               9u + d, b.ViewProjectionZO, context.Camera->GetPosition(),
+                               fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp,
+                               fs.DeformedSkinSlice.DeformedArenaBuffer, vgPool));
                     if (!preparedDeformedSlots) {
                         return RenderPassResult::Failed("VisBufferDAGSelect: PrepareMeshIndirectSlot (Deformed) failed: " + m_Owner->m_Pass.GetDiagnostic());
                     }
@@ -971,16 +979,12 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VisBufferDAGSelect: missing record inputs");
         }
         m_Recorder.SetContext(&context);
-        if (!m_Recorder.BeginPass(GetName())) {
-            return RenderPassResult::Failed("VisBufferDAGSelect: BeginPass failed");
-        }
+        if (!m_Recorder.BeginPass(GetName())) return RenderPassResult::Failed("VisBufferDAGSelect: BeginPass failed");
         if (m_Owner->m_HasEligibleDraws && m_Owner->m_DAGSelector.IsPrepared()) {
             if (!m_Owner->m_DAGSelector.RecordSelect(*context.Commands)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: RecordSelect failed: " + m_Owner->m_DAGSelector.GetDiagnostic());
             }
-            if (m_Owner->m_Binding->FrameState) {
-                m_Owner->m_Binding->FrameState->DispatchCount += 3u;
-            }
+            if (m_Owner->m_Binding->FrameState) m_Owner->m_Binding->FrameState->DispatchCount += 3u;
         }
         return {};
     }

@@ -23,6 +23,71 @@ namespace Kite::Passes {
         }
     } // namespace
 
+    RenderPassResult VisibilityBufferScenePass::ConfigureDeformedAndSplineMeshes(const RenderPassContext& context) {
+        if (!m_Binding.has_value() || !context.World || !m_Binding->FrameState) {
+            return {};
+        }
+        const auto& fs = *m_Binding->FrameState;
+        auto& dev = RHIDevice::Get();
+        std::unordered_map<std::string, std::string> tmpGraphFingerprints;
+
+        auto configureDeformedMat = [&](const RenderMaterialData& matDesc) -> RenderPassResult {
+            if (matDesc.UseCustomShader && !matDesc.UseMaterialGraph) return {};
+            SurfaceType surf = SurfaceType::Opaque;
+            CullMode cull = CullMode::None;
+            if (matDesc.UseMaterialGraph) {
+                std::shared_ptr<const MaterialGraphReadyGeneration> mgGen;
+                if (fs.ViewOverrides && fs.ViewOverrides->MaterialGraphGenerationOverride) {
+                    mgGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(
+                        fs.ViewOverrides->MaterialGraphGenerationOverride);
+                } else if (fs.ProgramCache && !matDesc.MaterialPath.empty()) {
+                    mgGen = fs.ProgramCache->SelectMaterialGraph(
+                        matDesc.MaterialPath, dev, tmpGraphFingerprints, matDesc.GraphPermutationKey).Generation;
+                }
+                if (mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native) {
+                    surf = ResolveGraphSurfaceType(*mgGen);
+                    cull = ResolveGraphCullMode(*mgGen);
+                }
+            } else if (const auto& rhiMat = matDesc.RHIMaterialAsset) {
+                surf = rhiMat->GetSurfaceType();
+                cull = rhiMat->GetDesc().CullMode;
+            }
+            if (surf != SurfaceType::Opaque && surf != SurfaceType::Cutout) return {};
+            const uint32_t cullIdx = BucketIndexForSurfaceAndCull(surf, cull);
+            if (cullIdx < m_DeformedCullers.size()) {
+                if (!EnsureDeformedCullerInitialized(cullIdx)) {
+                    return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing deformed cluster culler");
+                }
+                m_DeclaredDeformedCullMask |= (1u << cullIdx);
+            }
+            return {};
+        };
+
+        for (size_t skinIdx = 0u; skinIdx < context.World->Skins.size(); ++skinIdx) {
+            if (skinIdx >= fs.DeformedSkinSlice.SkinAllocations.size() ||
+                !fs.DeformedSkinSlice.SkinAllocations[skinIdx].Valid) {
+                continue;
+            }
+            const auto& skin = context.World->Skins[skinIdx];
+            if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) continue;
+            if (skin.SubmeshMaterials.empty()) {
+                if (const auto r = configureDeformedMat(RenderMaterialData{}); !r) return r;
+            } else {
+                if (const auto r = configureDeformedMat(skin.SubmeshMaterials[0]); !r) return r;
+            }
+        }
+
+        for (size_t mi = 0u; mi < context.World->Meshes.size(); ++mi) {
+            if (mi >= fs.DeformedSkinSlice.SplineMeshAllocations.size() ||
+                !fs.DeformedSkinSlice.SplineMeshAllocations[mi].Valid) {
+                continue;
+            }
+            const auto& matDesc = context.World->GetMaterialRecord(context.World->Meshes[mi]);
+            if (const auto r = configureDeformedMat(matDesc); !r) return r;
+        }
+        return {};
+    }
+
     RenderPassResult VisibilityBufferScenePass::ConfigureInstancedBatches(const RenderPassContext& context) {
         if (!m_Binding.has_value() || !context.World || !m_Binding->FrameState) {
             return {};

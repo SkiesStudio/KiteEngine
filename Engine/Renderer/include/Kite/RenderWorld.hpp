@@ -155,6 +155,28 @@ namespace Kite {
 
     using RenderMaterialRecord = RenderMaterialData;
 
+    struct alignas(16) RenderSplineSampleGPU {
+        glm::vec4 PositionAndArcLength{ 0.0f };
+        glm::vec4 TangentAndRoll{ 0.0f, 0.0f, 1.0f, 0.0f };
+        glm::vec4 UpAndWidthScale{ 0.0f, 1.0f, 0.0f, 1.0f };
+        glm::vec4 RightAndHeightScale{ 1.0f, 0.0f, 0.0f, 1.0f };
+    };
+    static_assert(sizeof(RenderSplineSampleGPU) == 64, "RenderSplineSampleGPU must be 64 bytes");
+
+    struct RenderSplineDeformDesc {
+        uint32_t WorldMeshIndex = UINT32_MAX;
+        uint32_t DeformAxis = 0u; // 0=AutoLongest, 1=PosZ, 2=NegZ, 3=PosX, 4=NegX
+        float SegmentStartArc = 0.0f;
+        float SegmentEndArc = 1.0f;
+        float SourceAxisMin = 0.0f;
+        float SourceAxisMax = 1.0f;
+        float LateralOffset = 0.0f;
+        float VerticalOffset = 0.0f;
+        bool ScaleToWidth = false;
+        uint64_t SplineRevision = 0ull;
+        std::shared_ptr<const std::vector<RenderSplineSampleGPU>> Samples;
+    };
+
     struct RenderMeshInstance {
         uint32_t EntityID = 0;
         UUID StableUUID = 0;
@@ -500,6 +522,10 @@ namespace Kite {
         bool Selected = false;
         bool Visible = true;
         bool EnableNaniteDeformation = false;
+        std::vector<float> MorphWeights;
+        std::vector<float> PrevMorphWeights;
+        std::shared_ptr<const std::vector<glm::vec4>> MorphTargetDeltas;
+        uint32_t MorphTargetCount = 0u;
     };
     struct RenderFoliageInstancePOD {
         float TransformRow0[4]{ 1.0f, 0.0f, 0.0f, 0.0f };
@@ -588,6 +614,7 @@ namespace Kite {
             MaterialTable.clear();
             SubmeshMaterialIndices.clear();
             Skins.clear();
+            SplineDeforms.clear();
             InstancedBatches.clear();
             FoliageBendStamps.clear();
             VirtualSplatPages.clear();
@@ -733,6 +760,7 @@ namespace Kite {
         std::vector<RenderMaterialRecord> MaterialTable;
         std::vector<uint32_t> SubmeshMaterialIndices;
         std::vector<RenderSkinInstance> Skins;
+        std::vector<RenderSplineDeformDesc> SplineDeforms;
         std::vector<RenderInstancedBatch> InstancedBatches;
         std::vector<RenderFoliageBendStamp> FoliageBendStamps;
         std::vector<RenderVirtualSplatPage> VirtualSplatPages;

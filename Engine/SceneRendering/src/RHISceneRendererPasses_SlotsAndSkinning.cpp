@@ -647,31 +647,6 @@ namespace Kite {
         s.computeSkinGuard.Arena = m_ComputeSkinningArena.get();
         s.computeSkinGuard.Submitted = false;
 
-        if (fs.Skinning.HasActiveSkins && m_ComputeSkinningArena && m_ComputeSkinningArena->IsInitialized()) {
-            std::vector<glm::mat4> prevWorlds(world.Skins.size(), glm::mat4(1.0f));
-            std::vector<uint8_t> hasMotions(world.Skins.size(), 0u);
-            for (size_t si = 0u; si < world.Skins.size() && si < fs.Skinning.MotionHistory.size(); ++si) {
-                if (fs.Skinning.MotionHistory[si].Valid) {
-                    prevWorlds[si] = fs.Skinning.MotionHistory[si].PrevWorldTransform;
-                    hasMotions[si] = 1u;
-                }
-            }
-            if (!m_ComputeSkinningArena->PrepareFrame(
-                    world,
-                    fs.Skinning.SkinAllocations,
-                    fs.Skinning.PaletteSRV,
-                    fs.Skinning.DrawConstantsCBV,
-                    settings.SkeletalDeformedArenaBudgetMB,
-                    fs.DeformedSkinSlice,
-                    nullptr,
-                    prevWorlds,
-                    hasMotions)) {
-                viewCtx.Diagnostics().AddFallback(
-                    "COMPUTE_SKINNING_ARENA_PREPFAILED: " + m_ComputeSkinningArena->GetDiagnostic());
-                fs.DeformedSkinSlice = {};
-            }
-        }
-
         s.clusterCullGuard.Culler = m_ClusterLightCuller.get();
         s.clusterCullGuard.Prepared = false;
         s.clusterCullGuard.Stamped = false;
@@ -759,6 +734,37 @@ namespace Kite {
             }
         }
 
+        if ((fs.Skinning.HasActiveSkins || !world.SplineDeforms.empty()) &&
+            m_ComputeSkinningArena && m_ComputeSkinningArena->IsInitialized()) {
+            std::vector<glm::mat4> prevWorlds(world.Skins.size(), glm::mat4(1.0f));
+            std::vector<uint8_t> hasMotions(world.Skins.size(), 0u);
+            for (size_t si = 0u; si < world.Skins.size() && si < fs.Skinning.MotionHistory.size(); ++si) {
+                if (fs.Skinning.MotionHistory[si].Valid) {
+                    prevWorlds[si] = fs.Skinning.MotionHistory[si].PrevWorldTransform;
+                    hasMotions[si] = 1u;
+                }
+            }
+            auto* uploadCmd = (viewCtx.Commands() && viewCtx.Commands()->IsRecording())
+                ? viewCtx.Commands()
+                : nullptr;
+            if (!m_ComputeSkinningArena->PrepareFrame(
+                    world,
+                    fs.Skinning.SkinAllocations,
+                    fs.Skinning.PaletteSRV,
+                    fs.Skinning.DrawConstantsCBV,
+                    settings.SkeletalDeformedArenaBudgetMB,
+                    fs.DeformedSkinSlice,
+                    nullptr,
+                    prevWorlds,
+                    hasMotions,
+                    m_GeometryArena.get(),
+                    uploadCmd)) {
+                viewCtx.Diagnostics().AddFallback(
+                    "COMPUTE_SKINNING_ARENA_PREPFAILED: " + m_ComputeSkinningArena->GetDiagnostic());
+                fs.DeformedSkinSlice = {};
+            }
+        }
+
         GPUInstanceStreamSlice instanceSlice{};
         if (m_InstanceStream && m_InstanceStream->IsValid()) {
             instanceSlice = m_InstanceStream->BeginUploadSlice(
@@ -776,7 +782,7 @@ namespace Kite {
         s.instanceSliceGuard.Committed = false;
         SyncVirtualGeometryStreaming(s);
 
-        vis.WorldHasAdmittedMeshlets = (fs.DeformedSkinSlice.ActiveSkinCount > 0u);
+        vis.WorldHasAdmittedMeshlets = (fs.DeformedSkinSlice.ActiveSkinCount > 0u || fs.DeformedSkinSlice.ActiveSplineCount > 0u);
         if (!vis.WorldHasAdmittedMeshlets && m_GeometryArena && m_GeometryArena->IsValid() && fs.InstanceSlice.Valid) {
             for (const auto& geo : fs.InstanceSlice.WorldMeshArenaHandles) {
                 if (geo.Valid &&
@@ -784,6 +790,17 @@ namespace Kite {
                      (geo.HasHierarchy && geo.HierarchyByteSize > 0ull))) {
                     vis.WorldHasAdmittedMeshlets = true;
                     break;
+                }
+            }
+            if (!vis.WorldHasAdmittedMeshlets) {
+                for (const auto& range : fs.InstanceSlice.WorldInstancedBatchRanges) {
+                    const auto& geo = range.ArenaHandle;
+                    if (range.InstanceCount > 0u && geo.Valid &&
+                        ((geo.HasMeshlets && geo.MeshletCount > 0u) ||
+                         (geo.HasHierarchy && geo.HierarchyByteSize > 0ull))) {
+                        vis.WorldHasAdmittedMeshlets = true;
+                        break;
+                    }
                 }
             }
         }

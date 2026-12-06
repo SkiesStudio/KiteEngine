@@ -267,4 +267,36 @@ DeformedMeshResult SplineMeshDeformer::DeformAlongSpline(
     return DeformAlongSpline(localTable, sourceVertices, sourceIndices, sourceBoundsMin3, sourceBoundsMax3, opts);
 }
 
+std::vector<GPUSplineSamplePOD> SplineMeshDeformer::BuildGPUSplineFrames(
+    const SplineArcLengthTable& localTable,
+    std::uint32_t sampleCount) {
+    const std::uint32_t count = std::max<std::uint32_t>(2u, sampleCount);
+    std::vector<GPUSplineSamplePOD> samples(count);
+    const float totalLen = localTable.TotalLength();
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    for (std::uint32_t i = 0u; i < count; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(count - 1u);
+        const float dist = totalLen * u;
+        const SplineFrameSample frame = localTable.SampleAtDistance(dist);
+        auto& out = samples[i];
+        out.PositionAndArcLength[0] = frame.Position[0];
+        out.PositionAndArcLength[1] = frame.Position[1];
+        out.PositionAndArcLength[2] = frame.Position[2];
+        out.PositionAndArcLength[3] = frame.Distance;
+        out.TangentAndRoll[0] = frame.Tangent[0];
+        out.TangentAndRoll[1] = frame.Tangent[1];
+        out.TangentAndRoll[2] = frame.Tangent[2];
+        out.TangentAndRoll[3] = frame.RollDeg * kDegToRad;
+        out.UpAndWidthScale[0] = frame.Up[0];
+        out.UpAndWidthScale[1] = frame.Up[1];
+        out.UpAndWidthScale[2] = frame.Up[2];
+        out.UpAndWidthScale[3] = frame.Width;
+        out.RightAndHeightScale[0] = frame.Right[0];
+        out.RightAndHeightScale[1] = frame.Right[1];
+        out.RightAndHeightScale[2] = frame.Right[2];
+        out.RightAndHeightScale[3] = frame.HeightScale;
+    }
+    return samples;
+}
+
 } // namespace KiteSpline

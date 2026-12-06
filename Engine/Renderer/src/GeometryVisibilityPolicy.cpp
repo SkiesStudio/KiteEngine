@@ -686,13 +686,14 @@ namespace Kite {
                                                                         bool isMaterialGraph,
                                                                         bool isSupportedBindlessGraph,
                                                                         bool isSubsurface,
-                                                                        bool isNaniteDeformationOptIn) {
+                                                                        bool isNaniteDeformationOptIn,
+                                                                        bool allowDeformedCutout) {
         if (!route.VisibilityBufferActive) {
             return MaterialVisibilityEligibility::FallbackForwardViewKind;
         }
         if (isSkeletal && (!isNaniteDeformationOptIn ||
                            route.SkinningRoute != EffectiveSkinningRoute::ComputeDeformedArenaVisBuffer ||
-                           surface == SurfaceType::Cutout)) {
+                           (surface == SurfaceType::Cutout && !allowDeformedCutout))) {
             return MaterialVisibilityEligibility::FallbackForwardSkeletal;
         }
         if (surface == SurfaceType::Transparent || surface == SurfaceType::Additive) {

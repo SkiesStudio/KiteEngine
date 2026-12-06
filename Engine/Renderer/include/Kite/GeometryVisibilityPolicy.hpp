@@ -231,7 +231,8 @@ namespace Kite {
                                                                         bool isMaterialGraph,
                                                                         bool isSupportedBindlessGraph,
                                                                         bool isSubsurface = false,
-                                                                        bool isNaniteDeformationOptIn = false);
+                                                                        bool isNaniteDeformationOptIn = false,
+                                                                        bool allowDeformedCutout = false);
 
     // =========================================================================
     // M23 RenderGraph Resource & Hybrid Ordering Contracts (C23-18.1)

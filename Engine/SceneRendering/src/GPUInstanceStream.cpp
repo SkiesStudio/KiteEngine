@@ -334,6 +334,10 @@ namespace Kite {
                 vs.WorldArena[meshIdx] = geo;
                 arenaAdmittedAny = true;
             }
+            const bool hasSplineDeform =
+                deformedSkins &&
+                meshIdx < deformedSkins->SplineMeshAllocations.size() &&
+                deformedSkins->SplineMeshAllocations[meshIdx].Valid;
 
             const float maxWPO = std::max(0.0f, meshInst.MaxWPOExtent);
             uint32_t maxWPOBits = 0u;
@@ -419,7 +423,33 @@ namespace Kite {
                 uint32_t bucketKey = kGPUPipelineBucketFallbackDirect;
                 data.MaterialAndFlags = glm::uvec4(0u, packedSurfCull, flags, bucketKey);
 
-                if (geo.Valid) {
+                if (hasSplineDeform) {
+                    const auto& sAlloc = deformedSkins->SplineMeshAllocations[meshIdx];
+                    const ConservativeWorldSphere defSphere = ComputeConservativeWorldSphere(
+                        sAlloc.ConservativeLocalMin, sAlloc.ConservativeLocalMax, meshInst.WorldTransform);
+                    data.WorldBoundsSphere = glm::vec4(defSphere.Center, defSphere.Radius);
+                    data.LocalBoundsMinAndScale = glm::vec4(sAlloc.ConservativeLocalMin, defSphere.MaxAxisScale);
+                    data.LocalBoundsMaxAndPad = glm::vec4(sAlloc.ConservativeLocalMax, maxWPO);
+                    data.ArenaOffsets = glm::uvec4(
+                        sAlloc.VertexByteOffset, sAlloc.IndicesByteOffset, 0u, sAlloc.PrevPosByteOffset);
+                    data.ClusterAndReserved = glm::uvec4(
+                        sAlloc.ClusterCount, sAlloc.CBVHByteOffset, sAlloc.CBVHByteSize, meshInst.DecalReceiverMask);
+                    data.PrimaryGeometryAndMatGen = glm::uvec4(
+                        sAlloc.IndicesByteOffset >> 2u, sAlloc.TotalIndexCount, sAlloc.VertexByteOffset >> 6u, matGen);
+                    flags |= kGPUInstanceFlagArenaResident | kGPUInstanceFlagDeformedArena | kGPUInstanceFlagHasClusterDAG;
+                    flags &= ~kGPUInstanceFlagHasMeshlets;
+                    if (!matRec.UseCustomShader &&
+                        surf != SurfaceType::Transparent &&
+                        surf != SurfaceType::Additive) {
+                        const uint32_t cullIdx = (cull == CullMode::Back)
+                            ? 1u
+                            : ((cull == CullMode::Front) ? 2u : 0u);
+                        bucketKey = (surf == SurfaceType::Cutout) ? (3u + cullIdx) : cullIdx;
+                    }
+                    data.MaterialAndFlags.z = flags;
+                    data.MaterialAndFlags.w = bucketKey;
+                    deformedArenaUsed = true;
+                } else if (geo.Valid) {
                     data.ArenaOffsets = glm::uvec4(
                         static_cast<uint32_t>(geo.VertexByteOffset),
                         static_cast<uint32_t>(geo.IndexByteOffset),
@@ -543,12 +573,14 @@ namespace Kite {
             }
             if (alloc.HasMotionHistory) flags |= kGPUInstanceFlagHasMotionHistory;
             if (cull == CullMode::None) flags |= kGPUInstanceFlagTwoSided;
+            if (surf == SurfaceType::Cutout) flags |= kGPUInstanceFlagCutout;
 
             uint32_t bucketKey = kGPUPipelineBucketFallbackDirect;
-            if (!isCustomNonGraph && surf == SurfaceType::Opaque) {
-                bucketKey = (cull == CullMode::Back)
+            if (!isCustomNonGraph && (surf == SurfaceType::Opaque || surf == SurfaceType::Cutout)) {
+                const uint32_t cullIdx = (cull == CullMode::Back)
                     ? 1u
                     : ((cull == CullMode::Front) ? 2u : 0u);
+                bucketKey = (surf == SurfaceType::Cutout) ? (3u + cullIdx) : cullIdx;
             }
 
             data.MaterialAndFlags = glm::uvec4(0u, PackLODSurfaceCull(1u, 0u, surf, cull), flags, bucketKey);

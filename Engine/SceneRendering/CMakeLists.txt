@@ -117,6 +117,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/VSMShadowRaster.cpp
     src/Passes/VSMShadowRaster_StagePass.cpp
     src/ComputeSkinningArena.cpp
+    src/GPUSplineClusterDeformer.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

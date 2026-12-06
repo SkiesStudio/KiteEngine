@@ -338,6 +338,12 @@ namespace Kite {
                     { "CSVisBufferSWRasterProgrammable", S::Compute, {}, "6_6", true },
                     { "CSVisBufferSWRasterProgrammable", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
                 } },
+                { "VisBufferSplineDeform.hlsl", {
+                    { "CSSplineDeformVertices", S::Compute },
+                    { "CSRefitSplineClusters", S::Compute },
+                    { "CSRefitSplineBVHInitAndLeaves", S::Compute },
+                    { "CSRefitSplineBVHInternal", S::Compute }
+                } },
                 { "VisBufferDepthExport.hlsl", {
                     { "VSMain", S::Vertex, {}, "6_6", true },
                     { "PSMain", S::Fragment, {}, "6_6", true },

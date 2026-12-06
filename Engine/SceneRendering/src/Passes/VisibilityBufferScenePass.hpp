@@ -442,6 +442,7 @@ namespace Kite::Passes {
         bool EnsureCullerInitialized(uint32_t cullIdx);
         bool EnsureWPOCullerInitialized(uint32_t wpoIdx);
         bool EnsureDeformedCullerInitialized(uint32_t deformIdx);
+        RenderPassResult ConfigureDeformedAndSplineMeshes(const RenderPassContext& context);
         RenderPassResult ConfigureInstancedBatches(const RenderPassContext& context);
         RenderPassResult PrepareInstancedBatches(const RenderPassContext& context,
                                                  bool useMeshShaderForFrame,
@@ -466,7 +467,7 @@ namespace Kite::Passes {
         GPUClusterDAGSelector m_DAGSelector;
         std::array<GPUClusterCuller, 6> m_Cullers;
         std::array<GPUClusterCuller, kMaxActiveWPOPassSlots> m_WPOCullers;
-        std::array<GPUClusterCuller, 3> m_DeformedCullers;
+        std::array<GPUClusterCuller, 6> m_DeformedCullers;
         std::array<ActiveWPOSlot, kMaxActiveWPOPassSlots> m_ActiveWPOSlots;
         std::unordered_map<uint64_t, ViewVisibilityResources> m_ViewResources;
         std::optional<VisibilityBufferSceneBinding> m_Binding;

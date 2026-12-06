@@ -42,7 +42,7 @@ namespace Kite::Passes {
             m_Owner->m_WPOCullers[w].DeclarePhase1CullTextures(
                 graph, passName, b.HistoryHiZResources, b.FailOpenHiZResource, histValid);
         }
-        for (uint32_t d = 0u; d < 3u; ++d) {
+        for (uint32_t d = 0u; d < 6u; ++d) {
             if ((m_Owner->m_DeclaredDeformedCullMask & (1u << d)) == 0u) continue;
             const std::string passName = "VisBufferPhase1Cull_Deform_" + std::to_string(d);
             m_Owner->m_DeformedCullers[d].DeclarePhase1CullTextures(
@@ -71,7 +71,7 @@ namespace Kite::Passes {
                 return RenderPassResult::Failed("VisBufferPhase1Cull: WPO DeclarePhase1CullReads failed");
             }
         }
-        for (uint32_t d = 0u; d < 3u; ++d) {
+        for (uint32_t d = 0u; d < 6u; ++d) {
             if ((m_Owner->m_DeclaredDeformedCullMask & (1u << d)) == 0u) continue;
             if ((m_Owner->m_ActiveDeformedCullMask & (1u << d)) == 0u || !m_Owner->m_DeformedCullers[d].IsPrepared()) continue;
             const std::string passName = "VisBufferPhase1Cull_Deform_" + std::to_string(d);
@@ -115,7 +115,7 @@ namespace Kite::Passes {
                 m_Owner->m_Binding->FrameState->DispatchCount += 4u;
             }
         }
-        for (uint32_t d = 0u; d < 3u; ++d) {
+        for (uint32_t d = 0u; d < 6u; ++d) {
             if ((m_Owner->m_DeclaredDeformedCullMask & (1u << d)) == 0u) continue;
             const std::string passName = "VisBufferPhase1Cull_Deform_" + std::to_string(d);
             if (!m_Recorder.BeginPass(passName)) {
@@ -213,7 +213,7 @@ namespace Kite::Passes {
                 }
             }
         }
-        for (uint32_t d = 0u; d < 3u; ++d) {
+        for (uint32_t d = 0u; d < 6u; ++d) {
             if ((m_Owner->m_ActiveDeformedCullMask & (1u << d)) == 0u || !m_Owner->m_DeformedCullers[d].IsPrepared()) continue;
             if (m_Owner->m_UseMeshShaderForFrame) {
                 if (!m_Owner->m_Pass.DeclareMeshRasterReads(
@@ -235,7 +235,8 @@ namespace Kite::Passes {
                 }
             }
         }
-        if (((m_Owner->m_ActiveCullMask & 0x38u) != 0u || m_Owner->m_ActiveWPOMask != 0u) &&
+        if (((m_Owner->m_ActiveCullMask & 0x38u) != 0u || m_Owner->m_ActiveWPOMask != 0u ||
+             (m_Owner->m_ActiveDeformedCullMask & 0x38u) != 0u) &&
             !m_Owner->m_Pass.DeclareCutoutRasterBindlessReads(*context.Graph, GetName())) {
             return RenderPassResult::Failed("VisBufferRaster: Phase 1 cutout/WPO bindless read declaration failed");
         }
@@ -347,21 +348,29 @@ namespace Kite::Passes {
                     cmd.SetIndexBuffer(fs.DeformedSkinSlice.DeformedArenaBuffer->GetNative(), 0ull, nri::IndexType::UINT32);
                     cmd.KeepAlive(fs.DeformedSkinSlice.DeformedArenaLease);
                 }
-                for (uint32_t d = 0u; d < 3u; ++d) {
+                for (uint32_t d = 0u; d < 6u; ++d) {
                     if ((m_Owner->m_ActiveDeformedCullMask & (1u << d)) == 0u || !m_Owner->m_DeformedCullers[d].IsPrepared()) continue;
                     const CullMode cullMode = CullModeForBucketIndex(d);
+                    const bool isCutout = IsCutoutBucket(d);
                     if (m_Owner->m_UseMeshShaderForFrame) {
                         const auto* argBuf = m_Owner->m_DeformedCullers[d].GetActivePhase1MeshTaskArgBuffer();
-                        const bool recorded = argBuf && m_Owner->m_Pass.RecordMeshShaderIndirect(
-                            cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, cullMode, fs.ReverseWinding, true, 6u + d);
+                        const bool recorded = isCutout
+                            ? (argBuf && m_Owner->m_Pass.RecordCutoutMeshShaderIndirect(
+                                   cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, RHIBindlessRegistry::Get(), cullMode, fs.ReverseWinding, 6u + (d - 3u)))
+                            : (argBuf && m_Owner->m_Pass.RecordMeshShaderIndirect(
+                                   cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, cullMode, fs.ReverseWinding, true, 6u + d));
                         if (!recorded) {
                             m_Recorder.EndRendering();
                             return RenderPassResult::Failed("VisBufferRaster: RecordMeshShaderIndirect (Phase 1 Deformed) failed");
                         }
                     } else {
-                        const bool recorded = m_Owner->m_Pass.RecordIndirectRaster(
-                            cmd, b.DepthFormat, m_Owner->m_DeformedCullers[d].GetPhase1Batch(),
-                            m_Owner->m_DeformedCullers[d].GetActiveSlot(), b.Width, b.Height, cullMode, fs.ReverseWinding);
+                        const bool recorded = isCutout
+                            ? m_Owner->m_Pass.RecordCutoutIndirectRaster(
+                                  cmd, b.DepthFormat, m_Owner->m_DeformedCullers[d].GetPhase1Batch(),
+                                  m_Owner->m_DeformedCullers[d].GetActiveSlot(), b.Width, b.Height, RHIBindlessRegistry::Get(), cullMode, fs.ReverseWinding)
+                            : m_Owner->m_Pass.RecordIndirectRaster(
+                                  cmd, b.DepthFormat, m_Owner->m_DeformedCullers[d].GetPhase1Batch(),
+                                  m_Owner->m_DeformedCullers[d].GetActiveSlot(), b.Width, b.Height, cullMode, fs.ReverseWinding);
                         if (!recorded) {
                             m_Recorder.EndRendering();
                             return RenderPassResult::Failed("VisBufferRaster: RecordIndirectRaster (Phase 1 Deformed) failed");
@@ -467,7 +476,7 @@ namespace Kite::Passes {
             m_Owner->m_WPOCullers[w].DeclarePhase2RetestTextures(
                 graph, passName, b.CurrentHiZResources, b.FailOpenHiZResource);
         }
-        for (uint32_t d = 0u; d < 3u; ++d) {
+        for (uint32_t d = 0u; d < 6u; ++d) {
             if ((m_Owner->m_DeclaredDeformedCullMask & (1u << d)) == 0u) continue;
             const std::string passName = "VisBufferPhase2Retest_Deform_" + std::to_string(d);
             m_Owner->m_DeformedCullers[d].DeclarePhase2RetestTextures(
@@ -496,7 +505,7 @@ namespace Kite::Passes {
                 return RenderPassResult::Failed("VisBufferPhase2Retest: WPO DeclarePhase2RetestReads failed");
             }
         }
-        for (uint32_t d = 0u; d < 3u; ++d) {
+        for (uint32_t d = 0u; d < 6u; ++d) {
             if ((m_Owner->m_DeclaredDeformedCullMask & (1u << d)) == 0u) continue;
             if ((m_Owner->m_ActiveDeformedCullMask & (1u << d)) == 0u || !m_Owner->m_DeformedCullers[d].IsPrepared()) continue;
             const std::string passName = "VisBufferPhase2Retest_Deform_" + std::to_string(d);
@@ -540,7 +549,7 @@ namespace Kite::Passes {
                 m_Owner->m_Binding->FrameState->DispatchCount += 4u;
             }
         }
-        for (uint32_t d = 0u; d < 3u; ++d) {
+        for (uint32_t d = 0u; d < 6u; ++d) {
             if ((m_Owner->m_DeclaredDeformedCullMask & (1u << d)) == 0u) continue;
             const std::string passName = "VisBufferPhase2Retest_Deform_" + std::to_string(d);
             if (!m_Recorder.BeginPass(passName)) {
@@ -644,7 +653,7 @@ namespace Kite::Passes {
                 }
             }
         }
-        for (uint32_t d = 0u; d < 3u; ++d) {
+        for (uint32_t d = 0u; d < 6u; ++d) {
             if ((m_Owner->m_ActiveDeformedCullMask & (1u << d)) == 0u || !m_Owner->m_DeformedCullers[d].IsPrepared()) continue;
             if (m_Owner->m_UseMeshShaderForFrame) {
                 if (!m_Owner->m_Pass.DeclareMeshRasterReads(
@@ -666,7 +675,8 @@ namespace Kite::Passes {
                 }
             }
         }
-        if (((m_Owner->m_ActiveCullMask & 0x38u) != 0u || m_Owner->m_ActiveWPOMask != 0u) &&
+        if (((m_Owner->m_ActiveCullMask & 0x38u) != 0u || m_Owner->m_ActiveWPOMask != 0u ||
+             (m_Owner->m_ActiveDeformedCullMask & 0x38u) != 0u) &&
             !m_Owner->m_Pass.DeclareCutoutRasterBindlessReads(*context.Graph, GetName())) {
             return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 cutout/WPO bindless read declaration failed");
         }
@@ -776,21 +786,29 @@ namespace Kite::Passes {
                     cmd.SetIndexBuffer(fs.DeformedSkinSlice.DeformedArenaBuffer->GetNative(), 0ull, nri::IndexType::UINT32);
                     cmd.KeepAlive(fs.DeformedSkinSlice.DeformedArenaLease);
                 }
-                for (uint32_t d = 0u; d < 3u; ++d) {
+                for (uint32_t d = 0u; d < 6u; ++d) {
                     if ((m_Owner->m_ActiveDeformedCullMask & (1u << d)) == 0u || !m_Owner->m_DeformedCullers[d].IsPrepared()) continue;
                     const CullMode cullMode = CullModeForBucketIndex(d);
+                    const bool isCutout = IsCutoutBucket(d);
                     if (m_Owner->m_UseMeshShaderForFrame) {
                         const auto* argBuf = m_Owner->m_DeformedCullers[d].GetActivePhase2MeshTaskArgBuffer();
-                        const bool recorded = argBuf && m_Owner->m_Pass.RecordMeshShaderIndirect(
-                            cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, cullMode, fs.ReverseWinding, true, 9u + d);
+                        const bool recorded = isCutout
+                            ? (argBuf && m_Owner->m_Pass.RecordCutoutMeshShaderIndirect(
+                                   cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, RHIBindlessRegistry::Get(), cullMode, fs.ReverseWinding, 9u + (d - 3u)))
+                            : (argBuf && m_Owner->m_Pass.RecordMeshShaderIndirect(
+                                   cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, cullMode, fs.ReverseWinding, true, 9u + d));
                         if (!recorded) {
                             m_Recorder.EndRendering();
                             return RenderPassResult::Failed("VisBufferPhase2Raster: RecordMeshShaderIndirect (Phase 2 Deformed) failed");
                         }
                     } else {
-                        const bool recorded = m_Owner->m_Pass.RecordIndirectRaster(
-                            cmd, b.DepthFormat, m_Owner->m_DeformedCullers[d].GetPhase2Batch(),
-                            m_Owner->m_DeformedCullers[d].GetActiveSlot(), b.Width, b.Height, cullMode, fs.ReverseWinding);
+                        const bool recorded = isCutout
+                            ? m_Owner->m_Pass.RecordCutoutIndirectRaster(
+                                  cmd, b.DepthFormat, m_Owner->m_DeformedCullers[d].GetPhase2Batch(),
+                                  m_Owner->m_DeformedCullers[d].GetActiveSlot(), b.Width, b.Height, RHIBindlessRegistry::Get(), cullMode, fs.ReverseWinding)
+                            : m_Owner->m_Pass.RecordIndirectRaster(
+                                  cmd, b.DepthFormat, m_Owner->m_DeformedCullers[d].GetPhase2Batch(),
+                                  m_Owner->m_DeformedCullers[d].GetActiveSlot(), b.Width, b.Height, cullMode, fs.ReverseWinding);
                         if (!recorded) {
                             m_Recorder.EndRendering();
                             return RenderPassResult::Failed("VisBufferPhase2Raster: RecordIndirectRaster (Phase 2 Deformed) failed");

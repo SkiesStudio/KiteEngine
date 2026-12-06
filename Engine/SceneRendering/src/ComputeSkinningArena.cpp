@@ -1,10 +1,12 @@
 #include <Kite/ComputeSkinningArena.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/GPUSplineClusterDeformer.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/Profiler.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderContracts.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/VSMPageCache.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
@@ -83,6 +85,12 @@ namespace Kite {
         Shutdown();
     }
 
+    bool ComputeSkinningArena::HasActiveDispatches() const {
+        return m_Prepared &&
+               (!m_PendingDispatches.empty() ||
+                (m_SplineDeformer && m_SplineDeformer->HasPendingDispatches()));
+    }
+
     RenderPassResult ComputeSkinningArena::SkinningStagePass::Configure(const RenderPassContext&) {
         if (!m_Owner || !m_Owner->HasActiveDispatches()) {
             return { RenderPassStatus::Disabled, "ComputeSkinningArena: no opt-in skeletal Nanite dispatches" };
@@ -124,6 +132,19 @@ namespace Kite {
         if (m_Owner->m_ActiveSkinDrawConstantsCBV &&
             !context.Graph->DeclareRead(GetName(), m_Owner->m_ActiveSkinDrawConstantsCBV)) {
             return RenderPassResult::Failed("ComputeSkinningArena: failed declaring skin constants CBV");
+        }
+        if (m_Owner->m_SplineDeformer && m_Owner->m_SplineDeformer->HasPendingDispatches() &&
+            !m_Owner->m_SplineDeformer->DeclareReads(*context.Graph, GetName(), m_Owner->m_ActiveSlot)) {
+            return RenderPassResult::Failed("ComputeSkinningArena: failed declaring spline deform reads");
+        }
+        if (m_Owner->m_AnyMorphUsed && slot.MorphDataBuffer.IsValid()) {
+            if (!context.Graph->DeclareBuffer(GetName(), slot.MorphDataBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                return RenderPassResult::Failed("ComputeSkinningArena: failed declaring morph data SRV");
+            }
+        } else if (!m_Owner->m_PendingDispatches.empty() && m_Owner->m_DummyMorphBuffer.IsValid()) {
+            if (!context.Graph->DeclareBuffer(GetName(), m_Owner->m_DummyMorphBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                return RenderPassResult::Failed("ComputeSkinningArena: failed declaring dummy morph data SRV");
+            }
         }
         for (const auto& pd : m_Owner->m_PendingDispatches) {
             if (!pd.SkinnedMesh) continue;
@@ -188,6 +209,16 @@ namespace Kite {
             Shutdown();
             return false;
         }
+        if (!m_DummyMorphBuffer.Init(RHI::RHIBufferDesc::Structured(
+                1u, 16u, false, RHI::RHIMemoryLocation::Device, "ComputeSkinDummyMorph"))) {
+            Shutdown();
+            return false;
+        }
+        m_SplineDeformer = std::make_unique<GPUSplineClusterDeformer>();
+        if (!m_SplineDeformer->Init(device)) {
+            KITE_CORE_WARN("ComputeSkinningArena: GPUSplineClusterDeformer init failed ({0})", m_SplineDeformer->GetDiagnostic());
+            m_SplineDeformer.reset();
+        }
 
         // Initialize minimal 64 KB slot buffers & pools up front so SRVs are always valid on frame 0.
         for (size_t i = 0u; i < m_Slots.size(); ++i) {
@@ -206,6 +237,9 @@ namespace Kite {
     void ComputeSkinningArena::Shutdown() {
         m_PendingDispatches.clear();
         m_Prepared = false;
+        m_AnyMorphUsed = false;
+        if (m_SplineDeformer) m_SplineDeformer.reset();
+        m_DummyMorphBuffer.Shutdown();
         m_ActivePaletteSRV = nullptr;
         m_ActiveSkinDrawConstantsCBV = nullptr;
 
@@ -213,9 +247,11 @@ namespace Kite {
             slot.Pool.Shutdown();
             slot.Space6Set = nullptr;
             slot.DispatchCBBuffer.Shutdown();
+            slot.MorphDataBuffer.Shutdown();
             slot.DeformedArenaBuffer.Shutdown();
             ReleaseTelemetryForSlot(slot);
             slot.CBCapacitySlices = 0u;
+            slot.MorphDataFloat4Capacity = 0u;
             slot.Completion = {};
             slot.InFlight = false;
         }
@@ -256,8 +292,8 @@ namespace Kite {
         rootCBs[1] = { 9u, nri::DescriptorType::CONSTANT_BUFFER, cs }; // b9, space0 (SkinnedDrawConstants)
 
         std::array<nri::DescriptorRangeDesc, 2> s2Ranges{};
-        s2Ranges[0] = { 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
-        s2Ranges[1] = { 2u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+        s2Ranges[0] = { 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+        s2Ranges[1] = { 3u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
         nri::DescriptorRangeDesc s6Range{ 0u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
@@ -350,7 +386,8 @@ namespace Kite {
     bool ComputeSkinningArena::EnsureSlotBuffers(FrameSlot& slot,
                                                size_t slotIdx,
                                                uint64_t requiredArenaBytes,
-                                               uint32_t requiredCBSlices) {
+                                               uint32_t requiredCBSlices,
+                                               uint32_t requiredMorphFloat4s) {
         const uint64_t targetArenaBytes = AlignUp(std::max<uint64_t>(requiredArenaBytes, 65536ull), kArenaAlignmentBytes);
         if (!slot.DeformedArenaBuffer.IsValid() || slot.ArenaCapacityBytes < targetArenaBytes) {
             uint64_t newCap = std::max<uint64_t>(65536ull, slot.ArenaCapacityBytes * 2ull);
@@ -395,11 +432,24 @@ namespace Kite {
             slot.CBCapacitySlices = newSlices;
         }
 
+        if (requiredMorphFloat4s > 0u && (!slot.MorphDataBuffer.IsValid() || slot.MorphDataFloat4Capacity < requiredMorphFloat4s)) {
+            uint32_t newCap = std::max<uint32_t>(256u, slot.MorphDataFloat4Capacity * 2u);
+            while (newCap < requiredMorphFloat4s) newCap *= 2u;
+            RHI::RHIBuffer morphCandidate;
+            if (!morphCandidate.Init(RHI::RHIBufferDesc::Structured(
+                    newCap, 16u, false, RHI::RHIMemoryLocation::HostUpload,
+                    "ComputeSkinMorphData_Slot" + std::to_string(slotIdx)))) {
+                return false;
+            }
+            slot.MorphDataBuffer = std::move(morphCandidate);
+            slot.MorphDataFloat4Capacity = newCap;
+        }
+
         const uint32_t neededSets = std::max<uint32_t>(64u, targetSlices + 4u);
         if (!slot.Pool.IsValid() || slot.Pool.GetDesc().MaxDescriptorSets < neededSets) {
             RHI::RHIDescriptorPoolDesc poolDesc{};
             poolDesc.MaxDescriptorSets = neededSets * 2u;
-            poolDesc.MaxStructuredBuffers = neededSets * 4u;
+            poolDesc.MaxStructuredBuffers = neededSets * 6u;
             poolDesc.MaxStorageStructuredBuffers = neededSets * 2u;
             poolDesc.DebugName = "ComputeSkinningPool_Slot" + std::to_string(slotIdx);
             if (!slot.Pool.Init(poolDesc)) {
@@ -445,6 +495,8 @@ namespace Kite {
 
     void ComputeSkinningArena::ClearPreparedFrame() {
         m_PendingDispatches.clear();
+        if (m_SplineDeformer) m_SplineDeformer->ClearFrame();
+        m_AnyMorphUsed = false;
         m_Prepared = false;
         m_ActivePaletteSRV = nullptr;
         m_ActiveSkinDrawConstantsCBV = nullptr;
@@ -459,7 +511,9 @@ namespace Kite {
         ComputeSkinningFrameSlice& outSlice,
         VirtualShadowMapManager* optionalVSM,
         std::span<const glm::mat4> prevWorldOverrides,
-        std::span<const uint8_t> hasMotionOverrides) {
+        std::span<const uint8_t> hasMotionOverrides,
+        UnifiedGeometryArena* geometryArena,
+        RHI::RHICommandBuffer* uploadCmd) {
 
         outSlice = {};
         outSlice.SkinAllocations.resize(world.Skins.size());
@@ -496,9 +550,13 @@ namespace Kite {
             uint32_t ParentErrorsByteOffset = 0u;
             uint32_t TotalCBVHBytes = 0u;
             uint32_t SkinDrawCBOffsetBytes = 0u;
+            uint32_t MorphTargetCount = 0u;
+            uint32_t MorphDataFloat4Offset = 0u;
+            uint32_t MorphFlags = 0u;
         };
 
         std::vector<PlannedSkin> planned;
+        std::vector<glm::vec4> morphUploadVecs;
         planned.reserve(world.Skins.size());
         uint64_t cursorBytes = 0ull;
         uint32_t fallbackCount = 0u;
@@ -572,6 +630,26 @@ namespace Kite {
             ps.IndicesByteOffset = static_cast<uint32_t>(indicesOff);
             ps.TotalCBVHBytes = static_cast<uint32_t>(cbvhTotalBytes);
             ps.SkinDrawCBOffsetBytes = paletteAllocations[skinIdx].DrawCBOffsetBytes;
+            if (skin.MorphTargetCount > 0u && skin.MorphTargetDeltas &&
+                skin.MorphTargetDeltas->size() >= static_cast<size_t>(skin.MorphTargetCount) * scluHdr.SourceVertexCount * 2u) {
+                const uint32_t mCnt = skin.MorphTargetCount;
+                const uint32_t wVecs = (mCnt + 3u) >> 2u;
+                ps.MorphTargetCount = mCnt;
+                ps.MorphDataFloat4Offset = static_cast<uint32_t>(morphUploadVecs.size());
+                const bool hasPrevMorph = skin.PrevMorphWeights.size() >= mCnt;
+                ps.MorphFlags = hasPrevMorph ? 1u : 0u;
+                morphUploadVecs.resize(morphUploadVecs.size() + static_cast<size_t>(wVecs) * 2u, glm::vec4(0.0f));
+                for (uint32_t t = 0u; t < mCnt; ++t) {
+                    const float cw = (t < skin.MorphWeights.size()) ? skin.MorphWeights[t] : 0.0f;
+                    const float pw = hasPrevMorph ? skin.PrevMorphWeights[t] : cw;
+                    morphUploadVecs[ps.MorphDataFloat4Offset + (t >> 2u)][t & 3u] = cw;
+                    morphUploadVecs[ps.MorphDataFloat4Offset + wVecs + (t >> 2u)][t & 3u] = pw;
+                }
+                const size_t deltaCount = static_cast<size_t>(mCnt) * scluHdr.SourceVertexCount * 2u;
+                morphUploadVecs.insert(morphUploadVecs.end(),
+                                       skin.MorphTargetDeltas->begin(),
+                                       skin.MorphTargetDeltas->begin() + deltaCount);
+            }
             planned.push_back(std::move(ps));
 
             cursorBytes += skinTotalBytes;
@@ -579,7 +657,10 @@ namespace Kite {
             totalClusters += scluHdr.ClusterCount;
         }
 
-        if (planned.empty()) {
+        const uint64_t splineEstBytes = (m_SplineDeformer && m_SplineDeformer->IsReady())
+            ? m_SplineDeformer->EstimateRequiredArenaBytes(world)
+            : 0ull;
+        if (planned.empty() && splineEstBytes == 0ull) {
             m_Telemetry = {};
             m_Telemetry.BudgetBytes = totalBudgetBytes;
             m_Telemetry.CapacityBytes = slot.ArenaCapacityBytes;
@@ -590,12 +671,23 @@ namespace Kite {
             return true;
         }
 
-        const uint32_t requiredCBSlices = static_cast<uint32_t>(planned.size()) * 2u;
-        if (!EnsureSlotBuffers(slot, slotIdx, std::min<uint64_t>(cursorBytes, maxSlotBytes), requiredCBSlices)) {
+        const uint32_t requiredCBSlices = std::max<uint32_t>(1u, static_cast<uint32_t>(planned.size()) * 2u);
+        if (!EnsureSlotBuffers(slot, slotIdx,
+                               std::min<uint64_t>(cursorBytes + splineEstBytes, maxSlotBytes),
+                               requiredCBSlices,
+                               static_cast<uint32_t>(morphUploadVecs.size()))) {
             return false;
         }
-        if (!slot.Pool.UpdateStructuredBuffer(slot.Space6Set, 0u, 0u, paletteSRV)) {
+        if (!planned.empty() && !slot.Pool.UpdateStructuredBuffer(slot.Space6Set, 0u, 0u, paletteSRV)) {
             return false;
+        }
+        if (!morphUploadVecs.empty()) {
+            if (!slot.MorphDataBuffer.UpdateData(
+                    morphUploadVecs.data(),
+                    static_cast<uint64_t>(morphUploadVecs.size()) * 16ull, 0ull)) {
+                return false;
+            }
+            m_AnyMorphUsed = true;
         }
 
         std::vector<uint8_t> cbBytes(static_cast<size_t>(requiredCBSlices) * 256ull, 0u);
@@ -631,15 +723,20 @@ namespace Kite {
             cb.SCLUBVHNodesOff = ps.Header.BVHNodesByteOffset;
             cb.SCLUBVHClusterIndicesOff = ps.Header.BVHClusterIndicesByteOffset;
             cb.TotalExpandedIndices = ps.Header.LocalTriangleByteCount;
+            cb.MorphTargetCount = ps.MorphTargetCount;
+            cb.MorphDataFloat4Offset = ps.MorphDataFloat4Offset;
+            cb.MorphFlags = ps.MorphFlags;
             std::memcpy(cbBytes.data() + propSliceOff, &cb, sizeof(cb));
 
             cb.PassFlags = 1u;
             std::memcpy(cbBytes.data() + finSliceOff, &cb, sizeof(cb));
 
             nri::DescriptorSet* s2Set = slot.Pool.AllocateDescriptorSet(m_Layout, 0u);
+            nri::Descriptor* morphSRV = m_AnyMorphUsed ? slot.MorphDataBuffer.GetSRV() : m_DummyMorphBuffer.GetSRV();
             if (!s2Set ||
                 !slot.Pool.UpdateStructuredBuffer(s2Set, 0u, 0u, ps.View->GetSourceVertexSRV()) ||
                 !slot.Pool.UpdateStructuredBuffer(s2Set, 0u, 1u, ps.View->GetClusterMetadataSRV()) ||
+                !slot.Pool.UpdateStructuredBuffer(s2Set, 0u, 2u, morphSRV) ||
                 !slot.Pool.UpdateStructuredBuffer(s2Set, 1u, 0u, slot.DeformedArenaBuffer.GetUAV())) {
                 return false;
             }
@@ -702,14 +799,26 @@ namespace Kite {
             alloc.Valid = true;
         }
 
-        if (!slot.DispatchCBBuffer.UpdateData(cbBytes.data(), cbBytes.size(), 0ull)) {
+        if (m_SplineDeformer && m_SplineDeformer->IsReady()) {
+            const uint64_t capClamp = std::min<uint64_t>(slot.ArenaCapacityBytes, maxSlotBytes);
+            if (!m_SplineDeformer->PrepareFrame(
+                    slotIdx, world, geometryArena, uploadCmd,
+                    slot.DeformedArenaBuffer, cursorBytes, capClamp,
+                    outSlice, totalVertices, totalClusters)) {
+                ClearPreparedFrame();
+                m_Diagnostic = m_SplineDeformer->GetDiagnostic();
+                return false;
+            }
+        }
+
+        if (!planned.empty() && !slot.DispatchCBBuffer.UpdateData(cbBytes.data(), cbBytes.size(), 0ull)) {
             ClearPreparedFrame();
             return false;
         }
 
         m_ActivePaletteSRV = paletteSRV;
         m_ActiveSkinDrawConstantsCBV = skinDrawConstantsCBV;
-        m_Prepared = true;
+        m_Prepared = (!m_PendingDispatches.empty() || (m_SplineDeformer && m_SplineDeformer->HasPendingDispatches()));
 
         outSlice.DeformedArenaBuffer = &slot.DeformedArenaBuffer;
         outSlice.DeformedArenaLease = slot.DeformedArenaBuffer.AcquireLease();
@@ -730,24 +839,18 @@ namespace Kite {
     }
 
     bool ComputeSkinningArena::RecordComputeDispatches(RHI::RHICommandBuffer& commands, uint32_t* outDispatchCount) {
-        if (!m_Initialized || !m_ComputeReady || !m_Prepared || m_PendingDispatches.empty() || !commands.IsRecording()) {
+        if (!m_Initialized || !m_ComputeReady || !m_Prepared || !commands.IsRecording()) {
             return false;
+        }
+        const bool hasSplines = m_SplineDeformer && m_SplineDeformer->HasPendingDispatches();
+        if (m_PendingDispatches.empty() && !hasSplines) {
+            return true;
         }
 
         auto& slot = m_Slots[m_ActiveSlot];
-        auto* poolNative = slot.Pool.GetNative();
         nri::Buffer* arenaNative = slot.DeformedArenaBuffer.GetNative();
-        if (!poolNative || !arenaNative || !slot.Space6Set ||
-            !m_ActiveSkinDrawConstantsCBV || !slot.DispatchCBBuffer.GetCBV()) {
-            return false;
-        }
-
-        commands.KeepAlive(slot.Pool.AcquireLease());
+        if (!arenaNative) return false;
         commands.KeepAlive(slot.DeformedArenaBuffer.AcquireLease());
-        commands.KeepAlive(slot.DispatchCBBuffer.AcquireLease());
-        if (m_ActivePaletteSRV) {
-            commands.KeepAlive(m_Device->GetResources().AcquireNative(m_ActivePaletteSRV));
-        }
 
         if (!m_Device->GetResources().HasAccessValidator(commands.GetNative())) {
             commands.TransitionBuffer(
@@ -757,10 +860,6 @@ namespace Kite {
                 RHI::RHIPipelineStage::None,
                 RHI::RHIPipelineStage::ComputeShader);
         }
-
-        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Layout);
-        slot.Pool.Bind(commands.GetNative());
-        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.Space6Set, nri::BindPoint::COMPUTE);
 
         uint32_t dispatchCount = 0u;
         auto barrierUAV = [&]() {
@@ -772,52 +871,70 @@ namespace Kite {
                 RHI::RHIPipelineStage::ComputeShader);
         };
 
-        for (const auto& pd : m_PendingDispatches) {
-            if (!pd.SkinnedMesh || !pd.Space2Set) continue;
-            commands.KeepAlive(pd.SkinnedMesh->AcquireVertexLease());
-            commands.KeepAlive(pd.SkinnedMesh->AcquireClusterMetadataLease());
-
-            RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, pd.Space2Set, nri::BindPoint::COMPUTE);
-            commands.SetRootDescriptor(0u, slot.DispatchCBBuffer.GetCBV(), pd.PropagateCBSliceOffset, nri::BindPoint::COMPUTE);
-            commands.SetRootDescriptor(1u, m_ActiveSkinDrawConstantsCBV, pd.SkinDrawCBOffsetBytes, nri::BindPoint::COMPUTE);
-
-            // 1. Deform vertices (t & t-1)
-            commands.SetPipeline(m_SkinVerticesPSO);
-            commands.Dispatch((pd.VertexCount + 63u) / 64u, 1u, 1u);
-            ++dispatchCount;
-            barrierUAV();
-
-            // 2. Refit cluster AABBs/spheres, scale geometric error by maxActiveBoneScale, expand local tris
-            commands.SetPipeline(m_RefitClustersPSO);
-            commands.Dispatch(pd.ClusterCount, 1u, 1u);
-            ++dispatchCount;
-            barrierUAV();
-
-            // 3. Init CBVH header + refit leaf BVH slots
-            const uint32_t initCount = std::max(pd.BVHNodeCount, pd.BVHClusterIndexCount);
-            commands.SetPipeline(m_RefitBVHInitPSO);
-            commands.Dispatch((initCount + 63u) / 64u, 1u, 1u);
-            ++dispatchCount;
-            barrierUAV();
-
-            // 4. Bottom-up internal BVH refit + final strip READY bit
-            const uint32_t bvhGroups = (pd.BVHNodeCount + 63u) / 64u;
-            const uint32_t levels = std::min<uint32_t>(pd.MaxBVHDepth + 1u, 12u);
-            commands.SetPipeline(m_RefitBVHInternalPSO);
-            for (uint32_t lvl = 0u; lvl < levels; ++lvl) {
-                commands.Dispatch(bvhGroups, 1u, 1u);
-                ++dispatchCount;
-                barrierUAV();
+        if (!m_PendingDispatches.empty()) {
+            auto* poolNative = slot.Pool.GetNative();
+            if (!poolNative || !slot.Space6Set || !m_ActiveSkinDrawConstantsCBV || !slot.DispatchCBBuffer.GetCBV()) {
+                return false;
+            }
+            commands.KeepAlive(slot.Pool.AcquireLease());
+            commands.KeepAlive(slot.DispatchCBBuffer.AcquireLease());
+            if (m_AnyMorphUsed && slot.MorphDataBuffer.IsValid()) {
+                commands.KeepAlive(slot.MorphDataBuffer.AcquireLease());
+            } else {
+                commands.KeepAlive(m_DummyMorphBuffer.AcquireLease());
+            }
+            if (m_ActivePaletteSRV) {
+                commands.KeepAlive(m_Device->GetResources().AcquireNative(m_ActivePaletteSRV));
             }
 
-            commands.SetRootDescriptor(0u, slot.DispatchCBBuffer.GetCBV(), pd.FinalizeCBSliceOffset, nri::BindPoint::COMPUTE);
-            commands.Dispatch(bvhGroups, 1u, 1u);
-            ++dispatchCount;
-        }
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Layout);
+            slot.Pool.Bind(commands.GetNative());
+            RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.Space6Set, nri::BindPoint::COMPUTE);
 
-        if (outDispatchCount) {
-            *outDispatchCount += dispatchCount;
+            for (const auto& pd : m_PendingDispatches) {
+                if (!pd.SkinnedMesh || !pd.Space2Set) continue;
+                commands.KeepAlive(pd.SkinnedMesh->AcquireVertexLease());
+                commands.KeepAlive(pd.SkinnedMesh->AcquireClusterMetadataLease());
+
+                RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, pd.Space2Set, nri::BindPoint::COMPUTE);
+                commands.SetRootDescriptor(0u, slot.DispatchCBBuffer.GetCBV(), pd.PropagateCBSliceOffset, nri::BindPoint::COMPUTE);
+                commands.SetRootDescriptor(1u, m_ActiveSkinDrawConstantsCBV, pd.SkinDrawCBOffsetBytes, nri::BindPoint::COMPUTE);
+
+                commands.SetPipeline(m_SkinVerticesPSO);
+                commands.Dispatch((pd.VertexCount + 63u) / 64u, 1u, 1u);
+                ++dispatchCount;
+                barrierUAV();
+
+                commands.SetPipeline(m_RefitClustersPSO);
+                commands.Dispatch(pd.ClusterCount, 1u, 1u);
+                ++dispatchCount;
+                barrierUAV();
+
+                const uint32_t initCount = std::max(pd.BVHNodeCount, pd.BVHClusterIndexCount);
+                commands.SetPipeline(m_RefitBVHInitPSO);
+                commands.Dispatch((initCount + 63u) / 64u, 1u, 1u);
+                ++dispatchCount;
+                barrierUAV();
+
+                const uint32_t bvhGroups = (pd.BVHNodeCount + 63u) / 64u;
+                const uint32_t levels = std::min<uint32_t>(pd.MaxBVHDepth + 1u, 12u);
+                commands.SetPipeline(m_RefitBVHInternalPSO);
+                for (uint32_t lvl = 0u; lvl < levels; ++lvl) {
+                    commands.Dispatch(bvhGroups, 1u, 1u);
+                    ++dispatchCount;
+                    barrierUAV();
+                }
+
+                commands.SetRootDescriptor(0u, slot.DispatchCBBuffer.GetCBV(), pd.FinalizeCBSliceOffset, nri::BindPoint::COMPUTE);
+                commands.Dispatch(bvhGroups, 1u, 1u);
+                ++dispatchCount;
+            }
         }
+        if (hasSplines) {
+            if (!m_PendingDispatches.empty()) barrierUAV();
+            if (!m_SplineDeformer->RecordDispatches(commands, m_ActiveSlot, slot.DeformedArenaBuffer, &dispatchCount)) return false;
+        }
+        if (outDispatchCount) *outDispatchCount += dispatchCount;
         return true;
     }
 
@@ -830,53 +947,30 @@ namespace Kite {
     bool ComputeSkinningArena::ReadbackDeformedSliceForTest(
         uint64_t byteOffset, uint64_t byteSize, std::vector<uint8_t>& outBytes) const {
         outBytes.clear();
-        if (!m_Initialized || !m_Device || byteSize == 0ull || m_ActiveSlot >= m_Slots.size()) {
-            return false;
-        }
+        if (!m_Initialized || !m_Device || byteSize == 0ull || m_ActiveSlot >= m_Slots.size()) return false;
         const auto& slot = m_Slots[m_ActiveSlot];
-        if (!slot.DeformedArenaBuffer.IsValid() ||
-            byteOffset + byteSize > slot.DeformedArenaBuffer.GetSize()) {
-            return false;
-        }
-
-        if (!m_Device->WaitIdle()) {
-            return false;
-        }
+        if (!slot.DeformedArenaBuffer.IsValid() || byteOffset + byteSize > slot.DeformedArenaBuffer.GetSize()) return false;
+        if (!m_Device->WaitIdle()) return false;
 
         RHI::RHIBuffer readback;
         RHI::RHIBufferDesc rbDesc{};
         rbDesc.Size = byteSize;
         rbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
         rbDesc.DebugName = "ComputeSkinningTestReadback";
-        if (!readback.Init(rbDesc)) {
-            return false;
-        }
-
         RHI::RHICommandBuffer cmd;
-        if (!cmd.Init() || !cmd.Begin()) {
-            return false;
-        }
+        if (!readback.Init(rbDesc) || !cmd.Init() || !cmd.Begin()) return false;
+
         cmd.TransitionBuffer(
-            slot.DeformedArenaBuffer.GetNative(),
-            RHI::RHIAccess::ShaderResourceStorage,
-            RHI::RHIAccess::CopySource,
-            RHI::RHIPipelineStage::ComputeShader,
-            RHI::RHIPipelineStage::Copy);
+            slot.DeformedArenaBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage,
+            RHI::RHIAccess::CopySource, RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::Copy);
         cmd.CopyBuffer(*readback.GetNative(), 0ull, *slot.DeformedArenaBuffer.GetNative(), byteOffset, byteSize);
         cmd.TransitionBuffer(
-            slot.DeformedArenaBuffer.GetNative(),
-            RHI::RHIAccess::CopySource,
-            RHI::RHIAccess::ShaderResourceStorage,
-            RHI::RHIPipelineStage::Copy,
-            RHI::RHIPipelineStage::ComputeShader);
-        if (!cmd.End() || !cmd.Submit() || !m_Device->WaitIdle()) {
-            return false;
-        }
+            slot.DeformedArenaBuffer.GetNative(), RHI::RHIAccess::CopySource,
+            RHI::RHIAccess::ShaderResourceStorage, RHI::RHIPipelineStage::Copy, RHI::RHIPipelineStage::ComputeShader);
+        if (!cmd.End() || !cmd.Submit() || !m_Device->WaitIdle()) return false;
 
         void* mapped = readback.Map();
-        if (!mapped) {
-            return false;
-        }
+        if (!mapped) return false;
         outBytes.resize(static_cast<size_t>(byteSize));
         std::memcpy(outBytes.data(), mapped, static_cast<size_t>(byteSize));
         readback.Unmap();

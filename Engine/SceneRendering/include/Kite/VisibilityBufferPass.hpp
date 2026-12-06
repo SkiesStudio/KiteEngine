@@ -501,7 +501,7 @@ namespace Kite {
             nri::DescriptorSet* MeshRasterSpace8Set = nullptr;
             std::array<nri::DescriptorSet*, 12> MeshRasterIndirectSpace8Sets{};
             nri::DescriptorSet* CutoutMeshRasterSpace9Set = nullptr;
-            std::array<nri::DescriptorSet*, 6> CutoutMeshRasterIndirectSpace8Sets{};
+            std::array<nri::DescriptorSet*, 12> CutoutMeshRasterIndirectSpace8Sets{};
             std::array<nri::DescriptorSet*, kMaxActiveWPOPassSlots * 2u> WPOMeshRasterIndirectSpace8Sets{};
             bool CutoutRasterSpace9Populated = false;
             bool CutoutMeshRasterSpace9Populated = false;
@@ -649,8 +649,8 @@ namespace Kite {
         RHI::RHIResourceLease m_ActiveMeshTaskArgLease;
         std::array<RHI::RHIResourceLease, 12> m_ActiveMeshVariantArgLeases;
         std::array<RHI::RHIResourceLease, 12> m_ActiveMeshVariantVisibleIndicesLeases;
-        std::array<RHI::RHIResourceLease, 6> m_ActiveCutoutMeshVariantArgLeases;
-        std::array<RHI::RHIResourceLease, 6> m_ActiveCutoutMeshVariantVisibleIndicesLeases;
+        std::array<RHI::RHIResourceLease, 12> m_ActiveCutoutMeshVariantArgLeases;
+        std::array<RHI::RHIResourceLease, 12> m_ActiveCutoutMeshVariantVisibleIndicesLeases;
         std::array<RHI::RHIResourceLease, kMaxActiveWPOPassSlots * 2u> m_ActiveWPOMeshVariantArgLeases;
         std::array<RHI::RHIResourceLease, kMaxActiveWPOPassSlots * 2u> m_ActiveWPOMeshVariantVisibleIndicesLeases;
         glm::vec4 m_ActiveTimeParams{ 0.0f };

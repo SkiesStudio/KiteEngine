@@ -25,6 +25,8 @@
 
 namespace Kite {
 
+    class GPUSplineClusterDeformer;
+    class UnifiedGeometryArena;
     class VirtualShadowMapManager;
 
     struct DeformedSkinAllocation {
@@ -52,9 +54,11 @@ namespace Kite {
         uint64_t UsedBytes = 0ull;
         uint64_t CapacityBytes = 0ull;
         uint32_t ActiveSkinCount = 0u;
+        uint32_t ActiveSplineCount = 0u;
         uint32_t TotalDeformedVertices = 0u;
         uint32_t TotalDeformedClusters = 0u;
         std::vector<DeformedSkinAllocation> SkinAllocations;
+        std::vector<DeformedSkinAllocation> SplineMeshAllocations;
     };
 
     struct ComputeSkinningTelemetry {
@@ -103,7 +107,7 @@ namespace Kite {
         bool ReloadShaders(RHI::RHIDevice& device);
 
         bool IsInitialized() const { return m_Initialized && m_ComputeReady; }
-        bool HasActiveDispatches() const { return m_Prepared && !m_PendingDispatches.empty(); }
+        bool HasActiveDispatches() const;
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
         const ComputeSkinningTelemetry& GetTelemetry() const { return m_Telemetry; }
         SkinningStagePass& StagePass() { return m_StagePass; }
@@ -116,7 +120,9 @@ namespace Kite {
                           ComputeSkinningFrameSlice& outSlice,
                           VirtualShadowMapManager* optionalVSM = nullptr,
                           std::span<const glm::mat4> prevWorldOverrides = {},
-                          std::span<const uint8_t> hasMotionOverrides = {});
+                          std::span<const uint8_t> hasMotionOverrides = {},
+                          UnifiedGeometryArena* geometryArena = nullptr,
+                          RHI::RHICommandBuffer* uploadCmd = nullptr);
 
         bool RecordComputeDispatches(RHI::RHICommandBuffer& commands, uint32_t* outDispatchCount = nullptr);
         void MarkSlotSubmitted(RHI::RHICompletionToken completion);
@@ -156,8 +162,13 @@ namespace Kite {
             uint32_t SCLUBVHClusterIndicesOff = 0u;
             uint32_t TotalExpandedIndices = 0u;
             uint32_t Reserved0 = 0u;
+
+            uint32_t MorphTargetCount = 0u;
+            uint32_t MorphDataFloat4Offset = 0u;
+            uint32_t MorphFlags = 0u;
+            uint32_t Reserved1 = 0u;
         };
-        static_assert(sizeof(DispatchCBData) == 96u, "DispatchCBData must be 96 bytes");
+        static_assert(sizeof(DispatchCBData) == 112u, "DispatchCBData must be 112 bytes");
 
         struct PendingSkinDispatch {
             std::shared_ptr<const RHI::RHISkinnedMeshView> SkinnedMesh;
@@ -175,16 +186,18 @@ namespace Kite {
         struct FrameSlot {
             RHI::RHIBuffer DeformedArenaBuffer;
             RHI::RHIBuffer DispatchCBBuffer;
+            RHI::RHIBuffer MorphDataBuffer;
             RHI::RHIDescriptorPool Pool;
             nri::DescriptorSet* Space6Set = nullptr;
             uint64_t ArenaCapacityBytes = 0ull;
             uint32_t CBCapacitySlices = 0u;
+            uint32_t MorphDataFloat4Capacity = 0u;
             RHI::RHICompletionToken Completion{};
             bool InFlight = false;
         };
 
         bool CreatePipelines(RHI::RHIDevice& device);
-        bool EnsureSlotBuffers(FrameSlot& slot, size_t slotIdx, uint64_t requiredArenaBytes, uint32_t requiredCBSlices);
+        bool EnsureSlotBuffers(FrameSlot& slot, size_t slotIdx, uint64_t requiredArenaBytes, uint32_t requiredCBSlices, uint32_t requiredMorphFloat4s = 0u);
         bool AcquireIdleSlot(size_t& outSlotIdx);
         void ReleaseTelemetryForSlot(FrameSlot& slot);
 
@@ -209,6 +222,9 @@ namespace Kite {
 
         std::array<FrameSlot, FrameSlotCount> m_Slots{};
         size_t m_ActiveSlot = 0u;
+        RHI::RHIBuffer m_DummyMorphBuffer;
+        bool m_AnyMorphUsed = false;
+        std::unique_ptr<GPUSplineClusterDeformer> m_SplineDeformer;
         nri::Descriptor* m_ActivePaletteSRV = nullptr;
         nri::Descriptor* m_ActiveSkinDrawConstantsCBV = nullptr;
         std::vector<PendingSkinDispatch> m_PendingDispatches;

@@ -45,6 +45,14 @@ struct DeformedMeshResult {
     std::vector<std::uint32_t> PhysicsIndices;
 };
 
+struct alignas(16) GPUSplineSamplePOD {
+    float PositionAndArcLength[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
+    float TangentAndRoll[4]{ 0.0f, 0.0f, 1.0f, 0.0f };
+    float UpAndWidthScale[4]{ 0.0f, 1.0f, 0.0f, 1.0f };
+    float RightAndHeightScale[4]{ 1.0f, 0.0f, 0.0f, 1.0f };
+};
+static_assert(sizeof(GPUSplineSamplePOD) == 64);
+
 class SplineMeshDeformer {
 public:
     static DeformedMeshResult DeformAlongSpline(
@@ -63,6 +71,10 @@ public:
         const float sourceBoundsMax3[3],
         float customSpacing = 0.0f,
         SplineDeformAxis deformAxis = SplineDeformAxis::AutoLongest);
+
+    static std::vector<GPUSplineSamplePOD> BuildGPUSplineFrames(
+        const SplineArcLengthTable& localTable,
+        std::uint32_t sampleCount = 64u);
 };
 
 } // namespace KiteSpline
