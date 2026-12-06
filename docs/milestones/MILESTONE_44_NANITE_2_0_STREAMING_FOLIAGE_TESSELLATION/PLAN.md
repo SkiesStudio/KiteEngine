@@ -1,6 +1,6 @@
 # Milestone 44 — Nanite 2.0: Live `VPAG` Streaming, Camera-Relative LWC, Nanite Landscape, Foliage & GPU Tessellation Plan
 
-- **Status:** **Proposed** (`4` Release Waves / `8` Batches `M44-A0`..`M44-D2` / `16` Atomic Checkpoints `M44-A0.1` → `M44-D2.2`) across Phases `73.0`–`73.3`, covering all **12 canonical requirements (`C44-01`..`C44-12`)**.
+- **Status:** **Completed & Verified** (`4` Release Waves / `8` Batches `M44-A0`..`M44-D2` / `16` Atomic Checkpoints `M44-A0.1` → `M44-D2.2`) across Phases `73.0`–`73.3`, covering all **12 canonical requirements (`C44-01`..`C44-12`)**. See [M44 Scorecard](../../reviews/M44_NANITE_2_0_SCORECARD.md) and [M44 Closure Report](../../reviews/M44_CLOSURE_REPORT.md).
 - **Strict Sequencing Baseline:** Executes **strictly after** [`M36`](../MILESTONE_36_MATERIAL_SYSTEM_2_0/PLAN.md) (`Cutout` VisBuffer) → [`M36B`](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/PLAN.md) (Reversed-Z `InterlockedMax` & `RenderFrameBlackboard`) → [`M37`](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) → [`M37B`](../MILESTONE_37B_RENDER_POLISH_AND_CONCURRENCY/PLAN.md) (`VisDeferred` Tile Binning, live `RenderWorker`, core TU splits) and [`M43`](../MILESTONE_43_TERRAIN_2_0_AND_INFINITE_WORLD/PLAN.md) (`TranslationD` LWC & `TerrainWorldGrid`), atop [M26](../MILESTONE_26_NANITE_VIRTUAL_GEOMETRY/PLAN.md), [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md), [M35](../MILESTONE_35_FOLIAGE_AND_VEGETATION/PLAN.md), [M42](../MILESTONE_42_SPLINE_SYSTEM_2_0/PLAN.md), and optional [M38](../MILESTONE_38_ANIMATION_SYSTEM_2_0/PLAN.md).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
 - **Watchdog & Build Governance:** Wrap every multi-second build, CTest, capture, and export command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...`, use `-j 8` for builds & pure-CPU (`-L cpu -j 8`) tests, and keep `-L gpu` tests sequential (`-j 1`) per [`GEMINI.md`](../../../GEMINI.md).
@@ -65,18 +65,18 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C44-01` | Live `VirtualGeometryStreamer` (`FixedSlotPagePool`, `PageRequest` ring) wired into `RHISceneRenderer`, `BVHTraverseLevel.hlsl`, `VSMClusterCull.hlsl` | `M44-A0.1`, `M44-A1.2` | §1.1, §4.1 | `KiteM44LiveVPAGAndLWCTests` | Proposed |
-| `C44-02` | Raised scene limits (`65K+` instances, `524K+` clusters, `16` WPO slots), SW early-Z pre-check, `<= 1,000`L `StaticClusterDAGBuilder` splits | `M44-A0.2`, `M44-A1.2` | §1.2, §4.1 | `KiteM44LiveVPAGAndLWCTests`, `ArchitectureBoundaryChecks` | Proposed |
-| `C44-03` | Camera-Relative GPU extraction (`ViewOriginD`, `PrevViewOriginD`, `256 B` `GPUInstanceData` preserved, `<= 0.5 mm` @ `±100 km`) | `M44-A1.1`, `M44-A1.2` | §1.3, §4.2 | `KiteM44LiveVPAGAndLWCTests`, `KiteReversedZPrecisionTests` | Proposed |
-| `C44-04` | `RegisterVirtualGeometryTile` C-ABI (`ServiceId = 7`) + `ProceduralVirtualGeometryRegistry` Nanite Landscape w/ Patch-LOD <-> `CDAG` swap | `M44-B1.1`, `M44-B2.2` | §1.4, §4.3 | `KiteM44NaniteLandscapeTests` | Proposed |
-| `C44-05` | `space9` `VirtualSplatPagePool` + PBR 2.0 `TerrainVirtualSplatBlend` compute VisBuffer & Forward+ parity | `M44-B1.2`, `M44-B2.2` | §1.4, §4.3 | `KiteM44NaniteLandscapeTests` | Proposed |
-| `C44-06` | `TerrainCooker` per-tile Nanite `CDAG`/`VPAG`, Strict VFS tile streaming, `AssetLinter` `G007`–`G008` | `M44-B2.1`, `M44-B2.2` | §1.4, §4.3 | `KiteM44NaniteLandscapeTests`, `verify_runtime_export.py` | Proposed |
-| `C44-07` | Area-preserving foliage cluster simplification (`PreserveArea`) in `StaticClusterDAGBuilder` | `M44-C1.1`, `M44-C2.2` | §1.5, §4.4 | `KiteM44NaniteFoliageAndSplineTests` | Proposed |
-| `C44-08` | Instanced Foliage & `SplineScatter` VisBuffer + VSM + `VisBufferSWRasterProgrammable.hlsl` (`>= 2x` micro-leaf speedup) | `M44-C1.2`, `M44-C2.2` | §1.5, §4.4 | `KiteM44NaniteFoliageAndSplineTests` | Proposed |
-| `C44-09` | GPU spline-deformed Nanite clusters (`SplineMeshDeformer`) + Skeletal `Cutout`/`WPO`/M38 Morph Target VisBuffer parity | `M44-C2.1`, `M44-C2.2` | §1.5, §4.4 | `KiteM44NaniteFoliageAndSplineTests` | Proposed |
-| `C44-10` | `Displacement` MaterialGraph pins + compute `VisBufferTessellateDice.hlsl` adaptive SW micro-displacement | `M44-D1.1`, `M44-D2.1` | §1.6, §4.5 | `KiteM44Nanite2ScorecardTests` | Proposed |
-| `C44-11` | `TessellationPatches`/`VirtualSplatPages`/`StreamingResidency` visualizers, `ProfilerPanel` telemetry, RT proxy cook seam, `G009`–`G010` | `M44-D1.2`, `M44-D2.1` | §1.6, §4.5 | `KiteCookerLintTests`, `KiteM44Nanite2ScorecardTests` | Proposed |
-| `C44-12` | `20M+`-tri Open-World D3D12/Vulkan Scorecard (`±100 km`), `0` arch violations, `5/5` exports, `M44_CLOSURE_REPORT.md` | `M44-D2.1`, `M44-D2.2` | §2, §4 | `KiteM44Nanite2ScorecardTests`, `verify_runtime_export.py` | Proposed |
+| `C44-01` | Live `VirtualGeometryStreamer` (`FixedSlotPagePool`, `PageRequest` ring) wired into `RHISceneRenderer`, `BVHTraverseLevel.hlsl`, `VSMClusterCull.hlsl` | `M44-A0.1`, `M44-A1.2` | §1.1, §4.1 | `KiteM44LiveVPAGAndLWCTests` | **Verified** |
+| `C44-02` | Raised scene limits (`65K+` instances, `524K+` clusters, `16` WPO slots), SW early-Z pre-check, `<= 1,000`L `StaticClusterDAGBuilder` splits | `M44-A0.2`, `M44-A1.2` | §1.2, §4.1 | `KiteM44LiveVPAGAndLWCTests`, `ArchitectureBoundaryChecks` | **Verified** |
+| `C44-03` | Camera-Relative GPU extraction (`ViewOriginD`, `PrevViewOriginD`, `256 B` `GPUInstanceData` preserved, `<= 0.5 mm` @ `±100 km`) | `M44-A1.1`, `M44-A1.2` | §1.3, §4.2 | `KiteM44LiveVPAGAndLWCTests`, `KiteReversedZPrecisionTests` | **Verified** |
+| `C44-04` | `RegisterVirtualGeometryTile` C-ABI (`ServiceId = 7`) + `ProceduralVirtualGeometryRegistry` Nanite Landscape w/ Patch-LOD <-> `CDAG` swap | `M44-B1.1`, `M44-B2.2` | §1.4, §4.3 | `KiteM44NaniteLandscapeTests` | **Verified** |
+| `C44-05` | `space9` `VirtualSplatPagePool` + PBR 2.0 `TerrainVirtualSplatBlend` compute VisBuffer & Forward+ parity | `M44-B1.2`, `M44-B2.2` | §1.4, §4.3 | `KiteM44NaniteLandscapeTests` | **Verified** |
+| `C44-06` | `TerrainCooker` per-tile Nanite `CDAG`/`VPAG`, Strict VFS tile streaming, `AssetLinter` `G007`–`G008` | `M44-B2.1`, `M44-B2.2` | §1.4, §4.3 | `KiteM44NaniteLandscapeTests`, `verify_runtime_export.py` | **Verified** |
+| `C44-07` | Area-preserving foliage cluster simplification (`PreserveArea`) in `StaticClusterDAGBuilder` | `M44-C1.1`, `M44-C2.2` | §1.5, §4.4 | `KiteM44NaniteFoliageAndSplineTests` | **Verified** |
+| `C44-08` | Instanced Foliage & `SplineScatter` VisBuffer + VSM + `VisBufferSWRasterProgrammable.hlsl` (`>= 2x` micro-leaf speedup) | `M44-C1.2`, `M44-C2.2` | §1.5, §4.4 | `KiteM44NaniteFoliageAndSplineTests` | **Verified** |
+| `C44-09` | GPU spline-deformed Nanite clusters (`SplineMeshDeformer`) + Skeletal `Cutout`/`WPO`/M38 Morph Target VisBuffer parity | `M44-C2.1`, `M44-C2.2` | §1.5, §4.4 | `KiteM44NaniteFoliageAndSplineTests` | **Verified** |
+| `C44-10` | `Displacement` MaterialGraph pins + compute `VisBufferTessellateDice.hlsl` adaptive SW micro-displacement | `M44-D1.1`, `M44-D2.1` | §1.6, §4.5 | `KiteM44Nanite2ScorecardTests` | **Verified** |
+| `C44-11` | `TessellationPatches`/`VirtualSplatPages`/`StreamingResidency` visualizers, `ProfilerPanel` telemetry, RT proxy cook seam, `G009`–`G010` | `M44-D1.2`, `M44-D2.1` | §1.6, §4.5 | `KiteCookerLintTests`, `KiteM44Nanite2ScorecardTests` | **Verified** |
+| `C44-12` | `20M+`-tri Open-World D3D12/Vulkan Scorecard (`±100 km`), `0` arch violations, `5/5` exports, `M44_CLOSURE_REPORT.md` | `M44-D2.1`, `M44-D2.2` | §2, §4 | `KiteM44Nanite2ScorecardTests`, `verify_runtime_export.py` | **Verified** |
 
 ---
 
