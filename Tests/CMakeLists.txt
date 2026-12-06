@@ -1073,6 +1073,8 @@ if(KITE_BUILD_EDITOR)
 
     add_library(KiteTestSplineEditorDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Editor/src/SplinePluginEditor.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Editor/src/SplineEditorViewportTool.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Editor/src/SplineEditorInspectors.cpp
     )
     target_include_directories(KiteTestSplineEditorDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"
@@ -1176,6 +1178,52 @@ if(KITE_BUILD_EDITOR)
         COMMAND KiteM42SplineMathAndCacheTests
     )
     set_tests_properties(M42SplineMathAndCacheTests PROPERTIES LABELS "plugins;spline;cpu;m42" TIMEOUT 90)
+
+    add_executable(KiteM42SplineEditorAuthoringTests
+        src/Test_M42SplineEditorAuthoring.cpp
+    )
+    add_dependencies(KiteM42SplineEditorAuthoringTests
+        KiteTestSplineRuntimeDll
+        KiteTestSplineEditorDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteM42SplineEditorAuthoringTests PRIVATE
+        ${CMAKE_SOURCE_DIR}/Engine/PluginSDK/include
+        ${CMAKE_SOURCE_DIR}/Engine/PluginServices/include
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include
+    )
+    target_link_libraries(KiteM42SplineEditorAuthoringTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteM42SplineEditorAuthoringTests PRIVATE
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_TEST_SPLINE_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestSplineEditorDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM42SplineEditorAuthoringTests)
+    endif()
+    add_custom_command(TARGET KiteM42SplineEditorAuthoringTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM42SplineEditorAuthoringTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteM42SplineEditorAuthoringTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM42SplineEditorAuthoringTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M42SplineEditorAuthoringTests
+        COMMAND KiteM42SplineEditorAuthoringTests
+    )
+    set_tests_properties(M42SplineEditorAuthoringTests PROPERTIES LABELS "plugins;spline;cpu;m42" TIMEOUT 90)
 
     add_library(KiteTestTerrainRuntimeDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPluginRuntime.cpp
