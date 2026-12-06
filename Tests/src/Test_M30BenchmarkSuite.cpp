@@ -32,6 +32,8 @@ namespace {
         uint32_t PhysicsBodies = 64u;
         uint32_t LightCount = 32u;
         std::string ExportJsonPath;
+        std::string CommitHash;
+        std::string DriverVersion;
     };
 
     bool Check(bool cond, const std::string& msg) {
@@ -199,19 +201,8 @@ namespace {
             prof.SetPaused(false);
             prof.SetEnabled(true);
 
-            BenchmarkMetadata meta{};
-            meta.GpuName = device.GetCapabilities().AdapterName;
-            meta.VramBytes = device.GetCapabilities().DedicatedVideoMemory;
-            meta.Backend = label;
-            meta.BuildConfig =
-#if defined(NDEBUG)
-                "Release";
-#else
-                "Debug";
-#endif
-            meta.Resolution = std::to_string(args.Width) + "x" + std::to_string(args.Height);
-            meta.RenderScale = args.RenderScale;
-            meta.QualityPreset = "High";
+            const BenchmarkMetadata meta = M30Bench::PopulateHostBenchmarkMetadata(
+                device, label, args.Width, args.Height, args.RenderScale, "High", args.DriverVersion, args.CommitHash);
             prof.BeginBenchmarkCapture(meta);
 
             RenderWorld world{};
@@ -363,6 +354,10 @@ int main(int argc, char** argv) {
             args.EnableValidation = false;
         } else if (std::strcmp(argv[i], "--export-json") == 0 && i + 1 < argc) {
             args.ExportJsonPath = argv[++i];
+        } else if (std::strcmp(argv[i], "--commit-hash") == 0 && i + 1 < argc) {
+            args.CommitHash = argv[++i];
+        } else if (std::strcmp(argv[i], "--driver-version") == 0 && i + 1 < argc) {
+            args.DriverVersion = argv[++i];
         } else if (std::strcmp(argv[i], "--backend") == 0 && i + 1 < argc) {
             const char* b = argv[++i];
             if (std::strcmp(b, "d3d12") == 0) {

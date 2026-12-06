@@ -32,11 +32,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace Kite::M30Bench {
 
@@ -397,5 +408,67 @@ namespace Kite::M30Bench {
             }
         }
     };
+
+    inline BenchmarkMetadata PopulateHostBenchmarkMetadata(const RHI::RHIDevice& device,
+                                                           const char* backendLabel,
+                                                           uint32_t width,
+                                                           uint32_t height,
+                                                           float renderScale,
+                                                           const char* qualityPreset,
+                                                           const std::string& driverVersion = {},
+                                                           const std::string& commitHash = {}) {
+        BenchmarkMetadata meta{};
+        meta.GpuName = device.GetCapabilities().AdapterName;
+        meta.VramBytes = device.GetCapabilities().DedicatedVideoMemory;
+        meta.DriverVersion = driverVersion;
+        meta.Backend = backendLabel ? backendLabel : "";
+        meta.BuildConfig =
+#if defined(NDEBUG)
+            "Release";
+#else
+            "Debug";
+#endif
+        meta.Resolution = std::to_string(width) + "x" + std::to_string(height);
+        meta.RenderScale = renderScale;
+        meta.QualityPreset = qualityPreset ? qualityPreset : "High";
+        meta.CommitHash = commitHash;
+
+#if defined(_WIN32)
+        auto readRegString = [](HKEY root, const char* subKey, const char* valueName) -> std::string {
+            char buf[512]{};
+            DWORD size = static_cast<DWORD>(sizeof(buf));
+            if (RegGetValueA(root, subKey, valueName, RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS && size > 1u) {
+                std::string s(buf);
+                while (!s.empty() && (s.back() == ' ' || s.back() == '\0')) s.pop_back();
+                return s;
+            }
+            return {};
+        };
+        auto readRegDword = [](HKEY root, const char* subKey, const char* valueName, DWORD& outVal) -> bool {
+            DWORD size = sizeof(DWORD);
+            return RegGetValueA(root, subKey, valueName, RRF_RT_REG_DWORD, nullptr, &outVal, &size) == ERROR_SUCCESS;
+        };
+
+        meta.CpuName = readRegString(HKEY_LOCAL_MACHINE,
+            "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString");
+        const std::string prod = readRegString(HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "ProductName");
+        const std::string build = readRegString(HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "CurrentBuildNumber");
+        DWORD ubr = 0u;
+        const bool hasUbr = readRegDword(HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "UBR", ubr);
+        if (!prod.empty() || !build.empty()) {
+            meta.OsBuild = prod;
+            if (!build.empty()) {
+                if (!meta.OsBuild.empty()) meta.OsBuild += " (Build ";
+                meta.OsBuild += build;
+                if (hasUbr) meta.OsBuild += "." + std::to_string(ubr);
+                if (!prod.empty()) meta.OsBuild += ")";
+            }
+        }
+#endif
+        return meta;
+    }
 
 } // namespace Kite::M30Bench

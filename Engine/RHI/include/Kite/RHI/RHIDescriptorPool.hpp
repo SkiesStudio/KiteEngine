@@ -84,6 +84,9 @@ namespace Kite::RHI {
         KITE_API static void BindDescriptorSet(nri::CommandBuffer* cmdBuffer, uint32_t setIndex, nri::DescriptorSet* set, nri::BindPoint bindPoint = nri::BindPoint::GRAPHICS);
 
     private:
+        bool UpdateDescriptorRangeSpan(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot,
+                                       nri::Descriptor* const* descriptors, uint32_t count);
+
         RHIDescriptorPoolDesc m_Desc;
         RHIResourceLease m_Lease;
         std::vector<RHIResourceLease> m_Sets;

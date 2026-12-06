@@ -1,5 +1,6 @@
 #include <Kite/RHI/RHIResource.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -58,6 +59,7 @@ namespace Kite::RHI {
         RHIRecordingLease RecordedUses;
         std::unordered_map<const void*, std::pair<nri::AccessBits, nri::Layout>> Views;
         std::unordered_map<uint64_t, std::vector<RHIResourceAccess>> RangeAccesses;
+        std::unordered_map<uint64_t, const void*> RangeAliases;
         bool ManagedDescriptorSet = false;
         std::optional<RHIResourceAccess> ViewAccess;
         std::vector<std::pair<nri::DescriptorType,uint32_t>> DescriptorRanges;
@@ -75,6 +77,7 @@ namespace Kite::RHI {
         std::vector<RHIResourceAccess> CachedAccesses;
         std::vector<nri::Texture*> CachedTextures;
         std::vector<nri::Buffer*> CachedBuffers;
+        std::vector<RHIResourceLease> CachedUniqueDeps;
         ~RHIResourceGeneration() { Retire(); }
         void Retire() {
             if (!Live.exchange(false)) return;
@@ -82,6 +85,8 @@ namespace Kite::RHI {
             CachedAccesses.clear();
             CachedTextures.clear();
             CachedBuffers.clear();
+            CachedUniqueDeps.clear();
+            RangeAliases.clear();
             if (Owner) Owner->AccessCacheMutationSeq.fetch_add(1, std::memory_order_release);
             auto cleanup = std::move(Cleanup);
             auto dependencies = std::move(Dependencies);
@@ -112,7 +117,39 @@ namespace Kite::RHI {
             gen.CachedAccesses.clear();
             gen.CachedTextures.clear();
             gen.CachedBuffers.clear();
+            gen.CachedUniqueDeps.clear();
             const uint64_t ownerEpoch = owner.Epoch;
+            struct AccessKey {
+                uint32_t Slot;
+                uint32_t Generation;
+                uint32_t Access;
+                uint32_t Layout;
+                bool HasTex;
+                bool HasBuf;
+                bool operator==(const AccessKey&) const = default;
+            };
+            struct AccessKeyHash {
+                size_t operator()(const AccessKey& k) const noexcept {
+                    uint64_t h = (static_cast<uint64_t>(k.Slot) << 32) | k.Generation;
+                    h ^= (static_cast<uint64_t>(k.Access) << 16) ^ k.Layout ^
+                         (k.HasTex ? 0x100u : 0u) ^ (k.HasBuf ? 0x200u : 0u);
+                    return std::hash<uint64_t>{}(h);
+                }
+            };
+            std::unordered_set<AccessKey, AccessKeyHash> seenAccesses;
+            auto pushUniqueAccess = [&](const RHIResourceAccess& acc) {
+                const auto h = acc.Resource.GetHandle();
+                const AccessKey key{
+                    h.Slot, h.Generation,
+                    static_cast<uint32_t>(acc.Access),
+                    static_cast<uint32_t>(acc.Layout),
+                    acc.Texture != nullptr,
+                    acc.Buffer != nullptr
+                };
+                if (seenAccesses.insert(key).second) {
+                    gen.CachedAccesses.push_back(acc);
+                }
+            };
             std::unordered_set<RHIResourceGeneration*> visited;
             std::unordered_set<const void*> seenTextures;
             std::unordered_set<const void*> seenBuffers;
@@ -126,6 +163,7 @@ namespace Kite::RHI {
                     gen.CachedAccesses.clear();
                     gen.CachedTextures.clear();
                     gen.CachedBuffers.clear();
+                    gen.CachedUniqueDeps.clear();
                     gen.CachedAllDepsLive = false;
                     gen.CachedTypedValid = false;
                     gen.CachedManagedComplete = false;
@@ -135,12 +173,15 @@ namespace Kite::RHI {
                 }
                 auto* g = cur.m_Generation.get();
                 if (!visited.insert(g).second) continue;
-                if (g->ViewAccess) gen.CachedAccesses.push_back(*g->ViewAccess);
+                if (g != &gen) {
+                    gen.CachedUniqueDeps.push_back(cur);
+                }
+                if (g->ViewAccess) pushUniqueAccess(*g->ViewAccess);
                 if (g->NativeTexture || g->NativeBuffer) {
-                    gen.CachedAccesses.push_back({cur, g->NativeTexture, g->NativeBuffer});
+                    pushUniqueAccess({cur, g->NativeTexture, g->NativeBuffer});
                 }
                 for (const auto& [slot, accesses] : g->RangeAccesses) {
-                    gen.CachedAccesses.insert(gen.CachedAccesses.end(), accesses.begin(), accesses.end());
+                    for (const auto& acc : accesses) pushUniqueAccess(acc);
                 }
                 if (g->State.Texture && g->NativeTexture) {
                     if (seenTextures.insert(g->NativeTexture).second) {
@@ -204,6 +245,16 @@ namespace Kite::RHI {
             gen.AccessCacheValid = true;
             return true;
         }
+        bool AppendFlat(const RHIResourceLease& lease) {
+            if (!lease.IsLive() || (Epoch && Epoch != lease.GetHandle().Epoch)) return false;
+            auto* generation = lease.m_Generation.get();
+            if (generation == Excluded) return false;
+            if (!Unique.insert(generation).second) return true;
+            Epoch = lease.GetHandle().Epoch;
+            Resources.push_back(lease);
+            generation->Pins.fetch_add(1);
+            return true;
+        }
         bool Append(const RHIResourceLease& lease) {
             if (!lease.IsLive() || (Epoch && Epoch != lease.GetHandle().Epoch)) return false;
             auto* generation = lease.m_Generation.get();
@@ -212,6 +263,19 @@ namespace Kite::RHI {
             Epoch = lease.GetHandle().Epoch;
             Resources.push_back(lease);
             generation->Pins.fetch_add(1);
+            if (generation->AccessCacheValid && generation->CachedAllDepsLive && generation->Owner &&
+                generation->CachedMutationSeq == generation->Owner->AccessCacheMutationSeq.load(std::memory_order_acquire)) {
+                for (const auto& dep : generation->CachedUniqueDeps) {
+                    if (!dep.IsLive() || dep.GetHandle().Epoch != Epoch) return false;
+                    auto* dg = dep.m_Generation.get();
+                    if (dg == Excluded) return false;
+                    if (Unique.insert(dg).second) {
+                        Resources.push_back(dep);
+                        dg->Pins.fetch_add(1);
+                    }
+                }
+                return true;
+            }
             for (const auto& dependency : generation->Dependencies) if (!Append(dependency)) return false;
             for (const auto& [range, dependencies] : generation->Ranges)
                 for (const auto& dependency : dependencies) if (!Append(dependency)) return false;
@@ -627,8 +691,21 @@ namespace Kite::RHI {
             auto lease = AcquireNative(commands[i]);
             if (!AppendPin(pins, lease)) return false;
             const auto& uses = lease.m_Generation->RecordedUses;
-            if (uses.m_State) for (const auto& resource : uses.m_State->Resources)
-                if (!AppendPin(pins, resource)) return false;
+            if (uses.m_State && !uses.m_State->Resources.empty()) {
+                if (!pins.m_State) {
+                    pins.m_State = std::make_shared<RHIRecordingState>();
+                } else if (pins.m_State.use_count() > 1) {
+                    auto replacement = std::make_shared<RHIRecordingState>();
+                    replacement->Excluded = pins.m_State->Excluded;
+                    for (const auto& prior : pins.m_State->Resources) {
+                        if (!replacement->Append(prior)) return false;
+                    }
+                    pins.m_State = std::move(replacement);
+                }
+                for (const auto& resource : uses.m_State->Resources) {
+                    if (!pins.m_State->AppendFlat(resource)) return false;
+                }
+            }
         }
         return true;
     }
@@ -661,6 +738,28 @@ namespace Kite::RHI {
         if (!lease.m_Generation->ManagedDescriptorSet || range>=lease.m_Generation->DescriptorRanges.size()) return false;
         const auto [expected,count]=lease.m_Generation->DescriptorRanges[range];
         if (baseSlot>count || resources.size()>count-baseSlot) return false;
+        const bool bypassFaultActive =
+            static_cast<bool>(ScopedRHIFault::CurrentHook()) ||
+            !IsRHIOperationAllowed("UpdateDescriptorRanges");
+        if (!bypassFaultActive) {
+            bool allMatch = true;
+            for (uint32_t i = 0; i < resources.size(); ++i) {
+                const auto key = (static_cast<uint64_t>(range) << 32) | (baseSlot + i);
+                const auto rangeIt = lease.m_Generation->Ranges.find(key);
+                const auto aliasIt = lease.m_Generation->RangeAliases.find(key);
+                if (rangeIt == lease.m_Generation->Ranges.end() ||
+                    rangeIt->second.size() != 1u ||
+                    rangeIt->second.front().GetHandle() != resources[i].GetHandle() ||
+                    aliasIt == lease.m_Generation->RangeAliases.end() ||
+                    aliasIt->second != aliases[i]) {
+                    allMatch = false;
+                    break;
+                }
+            }
+            if (allMatch) {
+                return true;
+            }
+        }
         std::vector<std::pair<uint64_t, std::vector<RHIResourceLease>>> pendingRanges;
         std::vector<std::pair<uint64_t, std::vector<RHIResourceAccess>>> pendingAccesses;
         pendingRanges.reserve(resources.size());
@@ -704,10 +803,13 @@ namespace Kite::RHI {
             pendingRanges.emplace_back(key, std::vector<RHIResourceLease>{std::move(resources[i])});
         }
         if (!nativeUpdate()) return false;
-        for (auto& [key, vals] : pendingRanges) lease.m_Generation->Ranges[key] = std::move(vals);
+        for (size_t idx = 0; idx < pendingRanges.size(); ++idx) {
+            const uint64_t key = pendingRanges[idx].first;
+            lease.m_Generation->Ranges[key] = std::move(pendingRanges[idx].second);
+            lease.m_Generation->RangeAliases[key] = aliases[idx];
+        }
         for (auto& [key, vals] : pendingAccesses) lease.m_Generation->RangeAccesses[key] = std::move(vals);
         lease.m_Generation->AccessCacheValid = false;
-        m_Owner->AccessCacheMutationSeq.fetch_add(1, std::memory_order_release);
         return true;
     }
     void RHIResourceService::CollectAfterDrain() {
@@ -847,6 +949,70 @@ bool RHIResourceService::BuildTextureBarriers(const void* commands, const nri::T
     if (!IsRecording(commands) || !resource.IsLive() || !resource.m_Generation->State.Defined || request.srcQueue || request.dstQueue) return false;
     if (!ValidateAccess(commands, request.texture, request.after.access, request.after.layout)) return false;
     auto* target = resource.m_Generation.get();
+    if (target->State.Defined && target->State.Texture &&
+        target->State.Mips == 1u && target->State.Layers == 1u &&
+        target->State.Planes.size() == 1u && target->State.Textures.size() == 1u &&
+        request.mipOffset == 0u && (request.mipNum == 1u || request.mipNum == nri::REMAINING) &&
+        request.layerOffset == 0u && (request.layerNum == 1u || request.layerNum == nri::REMAINING)) {
+        const uint8_t available = static_cast<uint8_t>(target->State.Planes[0]);
+        const uint8_t requested = (request.planes == nri::PlaneBits::ALL)
+            ? available
+            : static_cast<uint8_t>(request.planes);
+        if (!requested || (requested & ~available) != 0u) return false;
+        auto& pending = command.m_Generation->PendingStates;
+        auto found = pending.find(target);
+        if (found == pending.end()) {
+            found = pending.emplace(target, RHIPendingState{resource, target->State.Version, target->State}).first;
+        }
+        auto& state = found->second.State;
+        auto& device = RHIDevice::Get();
+        const bool currentDevice = device.IsNativeReady() && resource.GetHandle().Epoch == device.GetEpoch();
+        const bool wholeVolume = currentDevice && device.GetBackend() == RHIType::Vulkan &&
+            device.GetNRICore().GetTextureDesc(*request.texture).type == nri::TextureType::TEXTURE_3D;
+        nri::AccessLayoutStage d3d12InitState{};
+        bool canSplitD3D12Init = false;
+        if (currentDevice && device.GetBackend() == RHIType::Direct3D12 &&
+            request.after.layout != nri::Layout::UNDEFINED &&
+            request.after.layout != nri::Layout::COPY_DESTINATION) {
+            const auto& desc = device.GetNRICore().GetTextureDesc(*request.texture);
+            if (desc.usage & nri::TextureUsageBits::COLOR_ATTACHMENT)
+                d3d12InitState = {nri::AccessBits::COLOR_ATTACHMENT, nri::Layout::COLOR_ATTACHMENT, nri::StageBits::COLOR_ATTACHMENT};
+            else if (desc.usage & nri::TextureUsageBits::DEPTH_STENCIL_ATTACHMENT)
+                d3d12InitState = {nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_WRITE, nri::Layout::DEPTH_STENCIL_ATTACHMENT, nri::StageBits::DEPTH_STENCIL_ATTACHMENT};
+            canSplitD3D12Init = (d3d12InitState.access != nri::AccessBits::NONE && request.after.layout != d3d12InitState.layout);
+        }
+        const auto before = state.Textures[0];
+        auto after = request.after;
+        const bool readOnly = before.layout == after.layout && !Writes(before.access) && !Writes(after.access) &&
+            (after.access != nri::AccessBits::NONE || before.access == nri::AccessBits::NONE);
+        if (readOnly && before.access != nri::AccessBits::NONE && after.access != nri::AccessBits::NONE) {
+            after.access |= before.access;
+            after.stages = MergeReadStages(after.stages, before.stages);
+        }
+        const bool barrierNeeded = !readOnly && (!SameState(before, after) || Writes(before.access) || Writes(after.access));
+        if (barrierNeeded) {
+            if (command.m_Generation->InRendering) return false;
+            auto barrier = request;
+            barrier.before = before;
+            barrier.after = after;
+            barrier.mipOffset = 0u;
+            barrier.mipNum = 1u;
+            barrier.layerOffset = 0u;
+            barrier.layerNum = wholeVolume ? nri::REMAINING : 1u;
+            barrier.planes = state.Planes[0];
+            if (canSplitD3D12Init && before.layout == nri::Layout::UNDEFINED) {
+                auto initialize = barrier;
+                initialize.after = d3d12InitState;
+                barriers.push_back(initialize);
+                barrier.before = d3d12InitState;
+            }
+            barriers.push_back(barrier);
+        }
+        const bool changed = barrierNeeded || !SameState(before, after);
+        state.Textures[0] = after;
+        if (changed) ++state.Version;
+        return true;
+    }
     std::vector<size_t> indices;
     if (!TextureRange(target->State, request.mipOffset, request.mipNum, request.layerOffset, request.layerNum, request.planes, indices)) return false;
     auto& pending = command.m_Generation->PendingStates;

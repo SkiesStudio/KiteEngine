@@ -151,8 +151,8 @@ namespace Kite::RHI {
         return sets;
     }
 
-    bool RHIDescriptorPool::UpdateTextureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors) {
-        if (!IsValid() || !set || descriptors.empty()) return false;
+    bool RHIDescriptorPool::UpdateDescriptorRangeSpan(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, nri::Descriptor* const* descriptors, uint32_t count) {
+        if (!IsValid() || !set || !descriptors || count == 0u) return false;
 
         auto& rhiDevice = RHIDevice::Get();
         if (!rhiDevice.CanCreateResources()) return false;
@@ -166,19 +166,23 @@ namespace Kite::RHI {
         // after completion/Reset, never against an in-flight generation.
         if (rhiDevice.GetResources().IsInUse(setLease)) return false;
         std::vector<RHIResourceLease> resources;
-        for (auto* descriptor : descriptors) {
+        resources.reserve(count);
+        std::vector<const void*> aliases;
+        aliases.reserve(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            auto* descriptor = descriptors[i];
             auto lease = rhiDevice.GetResources().AcquireNative(descriptor);
             if (!lease.IsLive()) return false;
             resources.push_back(std::move(lease));
+            aliases.push_back(descriptor);
         }
         nri::UpdateDescriptorRangeDesc updateDesc = {};
         updateDesc.descriptorSet = set;
         updateDesc.rangeIndex = rangeIndex;
         updateDesc.baseDescriptor = baseSlot;
-        updateDesc.descriptors = descriptors.data();
-        updateDesc.descriptorNum = static_cast<uint32_t>(descriptors.size());
+        updateDesc.descriptors = descriptors;
+        updateDesc.descriptorNum = count;
 
-        const auto aliases = std::vector<const void*>(descriptors.begin(), descriptors.end());
         return rhiDevice.GetResources().ReplaceDescriptorRange(setLease, rangeIndex, baseSlot, std::move(resources), aliases, [&] {
             // NRI's update entry point is void. Reject an injected failure before
             // touching native state, then publish the validated dependency map.
@@ -189,36 +193,36 @@ namespace Kite::RHI {
         });
     }
 
+    bool RHIDescriptorPool::UpdateTextureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors) {
+        return UpdateDescriptorRangeSpan(set, rangeIndex, baseSlot, descriptors.data(), static_cast<uint32_t>(descriptors.size()));
+    }
+
     bool RHIDescriptorPool::UpdateTexture(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv) {
         if (!set || !srv) return false;
-        std::vector<nri::Descriptor*> descs = { srv };
-        return UpdateTextureRange(set, rangeIndex, slot, descs);
+        return UpdateDescriptorRangeSpan(set, rangeIndex, slot, &srv, 1u);
     }
 
     bool RHIDescriptorPool::UpdateStorageTexture(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* uav) {
         if (!set || !uav) return false;
-        std::vector<nri::Descriptor*> descs = { uav };
-        return UpdateTextureRange(set, rangeIndex, slot, descs);
+        return UpdateDescriptorRangeSpan(set, rangeIndex, slot, &uav, 1u);
     }
 
     bool RHIDescriptorPool::UpdateSamplerRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& samplers) {
-        return UpdateTextureRange(set, rangeIndex, baseSlot, samplers);
+        return UpdateDescriptorRangeSpan(set, rangeIndex, baseSlot, samplers.data(), static_cast<uint32_t>(samplers.size()));
     }
 
     bool RHIDescriptorPool::UpdateSampler(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* sampler) {
         if (!set || !sampler) return false;
-        std::vector<nri::Descriptor*> descs = { sampler };
-        return UpdateSamplerRange(set, rangeIndex, slot, descs);
+        return UpdateDescriptorRangeSpan(set, rangeIndex, slot, &sampler, 1u);
     }
 
     bool RHIDescriptorPool::UpdateBufferRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors) {
-        return UpdateTextureRange(set, rangeIndex, baseSlot, descriptors);
+        return UpdateDescriptorRangeSpan(set, rangeIndex, baseSlot, descriptors.data(), static_cast<uint32_t>(descriptors.size()));
     }
 
     bool RHIDescriptorPool::UpdateStructuredBuffer(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv) {
         if (!set || !srv) return false;
-        std::vector<nri::Descriptor*> descs = { srv };
-        return UpdateTextureRange(set, rangeIndex, slot, descs);
+        return UpdateDescriptorRangeSpan(set, rangeIndex, slot, &srv, 1u);
     }
 
     bool RHIDescriptorPool::IsInUse() const {
