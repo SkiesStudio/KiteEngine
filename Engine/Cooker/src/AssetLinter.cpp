@@ -2960,14 +2960,19 @@ namespace Kite {
                                        bool isShippingProfile,
                                        std::vector<CookGraphDiagnostic>& outDiagnostics) {
             (void)isShippingProfile;
-            const std::unordered_set<std::string> reachableSet(
-                graph.ReachableRuntimeAssets.begin(),
-                graph.ReachableRuntimeAssets.end());
+            std::unordered_set<std::string> reachableSet;
+            reachableSet.reserve(graph.ReachableRuntimeAssets.size());
+            for (const auto& rp : graph.ReachableRuntimeAssets) {
+                reachableSet.insert(ToLowerAscii(rp));
+            }
             auto isReachable = [&](const std::string& normPath) -> bool {
                 return reachableSet.empty() || reachableSet.count(normPath) > 0;
             };
             auto fileExtLower = [](const CookSnapshotFile& f) -> std::string {
                 return ToLowerAscii(PathToUtf8(PathFromUtf8(f.RelativePath).extension()));
+            };
+            auto isMaterialAssetExt = [](std::string_view ext) -> bool {
+                return ext == ".kiteasset" || ext == ".kitemat" || ext == ".kitematinst" || ext == ".kitematfunc";
             };
 
             auto findSnapshotFileByRef = [&](std::string_view rawRef,
@@ -3011,7 +3016,7 @@ namespace Kite {
 
             // M001 / M002 / M003: Reachable Material, MaterialFunction, and MaterialInstance checks
             for (const auto& file : snapshot.Files) {
-                if (fileExtLower(file) == ".kiteasset" && isReachable(file.NormalizedPath)) {
+                if (isMaterialAssetExt(fileExtLower(file)) && isReachable(file.NormalizedPath)) {
                     const auto provIt = graph.ProvenanceByAsset.find(file.NormalizedPath);
                     const std::vector<std::string> prov = (provIt != graph.ProvenanceByAsset.end())
                         ? provIt->second : std::vector<std::string>{ file.RelativePath };
@@ -3082,7 +3087,7 @@ namespace Kite {
                             MaterialGraphNode callNode;
                             callNode.ID = 100u;
                             callNode.Type = "MaterialFunctionCall";
-                            callNode.Properties.push_back(MaterialNodeProperty{ "FunctionPath", file.RelativePath });
+                            callNode.Properties.push_back(MaterialNodeProperty{ "functionPath", file.RelativePath });
                             probe.Nodes.push_back(std::move(callNode));
                             MaterialGraphDocument expanded;
                             std::vector<std::string> refs;
@@ -3148,9 +3153,14 @@ namespace Kite {
 
                         ResolvedMaterialInstance resolved;
                         if (!MaterialInstanceResolver::Resolve(inst, file.RelativePath, instLookup, resolved, &instErr)) {
+                            const char* mCode = (instErr.Code == "MG_INSTANCE_TYPE_MISMATCH" ||
+                                                 instErr.Code == "MG_INSTANCE_COLORSPACE_MISMATCH" ||
+                                                 instErr.Code == "MG_INSTANCE_PARAM_UNKNOWN")
+                                ? "M002"
+                                : ((instErr.Code == "MG_INSTANCE_SWITCH_UNKNOWN") ? "M003" : "M001");
                             outDiagnostics.push_back(CookGraphDiagnostic{
                                 CookGraphDiagnosticSeverity::Error,
-                                "M001",
+                                mCode,
                                 file.RelativePath,
                                 instErr.Field.empty() ? "ParentMaterial" : instErr.Field,
                                 inst.ParentMaterialPath,
@@ -3249,7 +3259,8 @@ namespace Kite {
                             for (const auto& node : resolved.EffectiveMasterGraph.Nodes) {
                                 if (node.Type == "StaticSwitch") {
                                     for (const auto& prop : node.Properties) {
-                                        if (prop.Name == "ParameterName" || prop.Name == "Name") {
+                                        const std::string propLower = ToLowerAscii(prop.Name);
+                                        if (propLower == "parametername" || propLower == "name") {
                                             if (const auto* s = std::get_if<std::string>(&prop.Value); s && *s == swName) {
                                                 foundSwitch = true;
                                                 break;

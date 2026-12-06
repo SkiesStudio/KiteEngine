@@ -263,7 +263,7 @@ namespace Kite {
             std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash>& frameFingerprints,
             CustomProgramKey* outKey = nullptr);
 
-        SelectedMaterialGraph SelectMaterialGraph(const std::string& rawAssetPath,
+        KITE_API SelectedMaterialGraph SelectMaterialGraph(const std::string& rawAssetPath,
             const RHI::RHIDevice& device,
             std::unordered_map<std::string, std::string>& frameFingerprints,
             std::string_view permutationKey = {});

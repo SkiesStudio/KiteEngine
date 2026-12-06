@@ -2065,9 +2065,11 @@ namespace Kite {
                     return;
                 }
 
-                auto findNodePropStr = [](const MaterialGraphNode& n, std::string_view propName) -> std::string {
+                auto findNodePropStrCI = [](const MaterialGraphNode& n, std::string_view propLowerA,
+                                             std::string_view propLowerB = {}) -> std::string {
                     for (const auto& p : n.Properties) {
-                        if (p.Name == propName) {
+                        const std::string k = ToLowerAscii(p.Name);
+                        if (k == propLowerA || (!propLowerB.empty() && k == propLowerB)) {
                             if (const auto* s = std::get_if<std::string>(&p.Value)) {
                                 return *s;
                             }
@@ -2077,7 +2079,7 @@ namespace Kite {
                 };
                 for (const auto& node : fnDoc.Nodes) {
                     if (node.Type == "MaterialFunctionCall") {
-                        const std::string fnPath = findNodePropStr(node, "FunctionPath");
+                        const std::string fnPath = findNodePropStrCI(node, "functionpath");
                         if (!fnPath.empty() && !MaterialFunctionRegistry::IsBuiltinPath(fnPath)) {
                             EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
                                               "Node[" + std::to_string(node.ID) + "].FunctionPath",
@@ -2085,9 +2087,9 @@ namespace Kite {
                                               AssetEdgeRequirement::RequiredRuntime);
                         }
                     } else if (node.Type == "TextureSample" || node.Type == "TextureParameter2D" || node.Type == "TriplanarSample") {
-                        const std::string texPath = findNodePropStr(node, "Path");
+                        const std::string texPath = findNodePropStrCI(node, "texturepath", "path");
                         if (!texPath.empty()) {
-                            std::string cs = findNodePropStr(node, "ColorSpace");
+                            std::string cs = findNodePropStrCI(node, "colorspace");
                             if (cs.empty()) {
                                 cs = "sRGB";
                             }

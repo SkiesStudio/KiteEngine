@@ -2343,3 +2343,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteMaterialGraphNodesTests PROPERTIES LABELS "m36;material;cpu" TIMEOUT 180)
+
+add_executable(KiteTextureStreamingAndMaterial2Tests
+    src/Test_TextureStreamingAndMaterial2.cpp
+)
+target_link_libraries(KiteTextureStreamingAndMaterial2Tests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteTextureStreamingAndMaterial2Tests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteTextureStreamingAndMaterial2Tests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteTextureStreamingAndMaterial2Tests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteTextureStreamingAndMaterial2Tests
+    COMMAND KiteTextureStreamingAndMaterial2Tests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteTextureStreamingAndMaterial2Tests PROPERTIES LABELS "m36;material;gpu" TIMEOUT 300)
