@@ -3,6 +3,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/FoliagePluginRuntime.cpp
         Runtime/src/FoliageContainer.cpp
         Runtime/src/FoliagePersistence.cpp
+        Runtime/src/FoliageVolumeDsl.cpp
         Runtime/src/FoliageScatterEngine.cpp
         Runtime/src/FoliageProceduralGrass.cpp
         Runtime/src/FoliageCellManager.cpp
@@ -15,6 +16,7 @@ if(COMMAND kite_add_plugin_module)
         Editor/src/FoliagePluginEditor.cpp
         Editor/src/FoliageSpeciesPalettePanel.cpp
         Editor/src/FoliageBrushes.cpp
+        Editor/src/FoliageSelection.cpp
     )
     if(TARGET FoliageEditor)
         target_include_directories(FoliageEditor PRIVATE

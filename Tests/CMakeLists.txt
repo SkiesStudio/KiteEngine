@@ -1392,6 +1392,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePluginRuntime.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePersistence.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageVolumeDsl.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageScatterEngine.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageProceduralGrass.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageCellManager.cpp
@@ -1418,6 +1419,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliagePluginEditor.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliageSpeciesPalettePanel.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliageBrushes.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliageSelection.cpp
     )
     target_include_directories(KiteTestFoliageEditorDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
@@ -1875,6 +1877,7 @@ if(KITE_BUILD_EDITOR)
         src/Test_FoliageSDK.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePersistence.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageVolumeDsl.cpp
     )
     add_dependencies(KiteFoliageSDKTests
         KiteTestFoliageRuntimeDll
@@ -1928,10 +1931,12 @@ if(KITE_BUILD_EDITOR)
         src/Test_FoliageScatter.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePersistence.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageVolumeDsl.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageScatterEngine.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageProceduralGrass.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageCellManager.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliageBrushes.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliageSelection.cpp
     )
     add_dependencies(KiteFoliageScatterTests
         KiteTestFoliageRuntimeDll
@@ -2008,6 +2013,7 @@ if(KITE_BUILD_EDITOR)
         src/Test_FoliagePhysicsAndInteraction.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePersistence.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageVolumeDsl.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePhysicsPool.cpp
     )
     add_dependencies(KiteFoliagePhysicsAndInteractionTests
@@ -2050,9 +2056,11 @@ if(KITE_BUILD_EDITOR)
         src/Test_M45FoliagePersistenceAndBrushes.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePersistence.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageVolumeDsl.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageScatterEngine.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageProceduralGrass.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliageBrushes.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliageSelection.cpp
     )
     add_dependencies(KiteM45FoliagePersistenceAndBrushesTests
         KiteTestFoliageRuntimeDll
