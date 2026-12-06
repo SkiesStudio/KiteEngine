@@ -324,6 +324,7 @@ namespace Kite {
         m_LastCompletion = viewCtx.GetCompletion();
         m_LastProductViewCompletion = m_LastCompletion;
         m_LastRenderSucceeded = static_cast<bool>(m_LastCompletion);
+        m_FeatureRegistry.PublishAllDiagnostics(s.featureCtx);
         if (m_LastRenderSucceeded && !base.CaptureActive && !base.PlanarActive && view.Kind == RenderViewKind::Main) {
             RenderWorld pickSnapshot;
             pickSnapshot.Camera = world.Camera;
@@ -390,6 +391,7 @@ namespace Kite {
                 slot.TransientUnaliasedBytes = transientDiag.NativeRequestedBytes;
                 slot.TransientAliasedBytes = transientDiag.AllocatedBackingBytes;
                 slot.CommandRecordMs = cmdRecMs;
+                slot.DeferredTileBinning = viewCtx.Diagnostics().GetFrame().DeferredTileBinningTelemetry;
                 const uint32_t mqAsyncBatches = viewCtx.Frame().GetAsyncComputeBatchCount();
                 slot.AsyncQueueOverlapRatio = (mqAsyncBatches > 0u && !slot.Passes.empty())
                     ? std::min(1.0, static_cast<double>(mqAsyncBatches) / static_cast<double>(slot.Passes.size()))
@@ -401,6 +403,7 @@ namespace Kite {
         } else if (m_LastRenderSucceeded && m_ActiveGPUTimestampSlot != static_cast<size_t>(-1)) {
             auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
             slot.CommandRecordMs = cmdRecMs;
+            slot.DeferredTileBinning = viewCtx.Diagnostics().GetFrame().DeferredTileBinningTelemetry;
             slot.Completion = m_LastCompletion;
             slot.Context = &viewCtx;
             slot.Pending = true;
@@ -435,7 +438,6 @@ namespace Kite {
             mqDiag.LastBreadcrumbSummary = m_Device ? m_Device->CaptureBreadcrumbReport().FormatSummary() : std::string{};
             viewCtx.Diagnostics().SetMultiQueueDiagnostic(std::move(mqDiag));
         }
-        m_FeatureRegistry.PublishAllDiagnostics(s.featureCtx);
         return m_LastRenderSucceeded;
     }
 

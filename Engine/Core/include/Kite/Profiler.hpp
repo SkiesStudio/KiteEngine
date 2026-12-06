@@ -56,6 +56,19 @@ namespace Kite {
         bool GPUValid = false;
     };
 
+    struct ProfilerDeferredTileBinningSnapshot {
+        uint32_t TotalTiles = 0;
+        uint32_t SimpleTiles = 0;
+        uint32_t ExtendedTiles = 0;
+        uint32_t SkippedTiles = 0;
+        uint32_t OverflowTiles = 0;
+        uint32_t MaxTileCapacity = 0;
+        uint32_t Flags = 0;
+        bool Active = false;
+        bool FallbackToFullExtended = false;
+        bool Valid = false;
+    };
+
     struct ProfilerGPUTimingFrame {
         uint64_t FrameIndex = 0;
         double TotalGPUTimeMs = 0.0;
@@ -72,6 +85,7 @@ namespace Kite {
         double SimulationLodMs = 0.0;
         double PhysicsStepMs = 0.0;
         double VfxCpuMs = 0.0;
+        ProfilerDeferredTileBinningSnapshot DeferredTileBinning{};
         std::vector<ProfilerGPUTimingPass> Passes;
     };
 
@@ -248,6 +262,7 @@ namespace Kite {
         std::vector<PassAccum> m_PassAccum;
         ProfilerPhysicsTelemetrySnapshot m_LastPhysicsTelemetry{};
         ProfilerNaniteTelemetrySnapshot m_LastNaniteTelemetry{};
+        ProfilerDeferredTileBinningSnapshot m_LastDeferredTileBinning{};
         double m_AsyncOverlapSum = 0.0;
         uint64_t m_AsyncOverlapCount = 0;
         uint64_t m_LastVRAMCommitted = 0;

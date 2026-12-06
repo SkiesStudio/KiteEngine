@@ -487,6 +487,7 @@ namespace Kite {
         }
         const std::string& GetDeferredBinningDiagnostic() const { return m_DeferredBinningDiagnostic; }
         bool HasPreparedDeferredTileBinning() const { return m_PreparedDeferredBinning; }
+        uint32_t GetPreparedDeferredTileCapacity() const { return m_PreparedDeferredTileCapacity; }
         bool PrepareDeferredTileBinning(const VisResolveDispatchInputs& inputs,
                                         uint32_t classifyFeatureFlags = 0u,
                                         uint32_t tileCapacityOverride = 0u);

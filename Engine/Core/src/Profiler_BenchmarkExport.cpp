@@ -103,6 +103,7 @@ namespace Kite {
         m_PassAccum.clear();
         m_LastPhysicsTelemetry = {};
         m_LastNaniteTelemetry = {};
+        m_LastDeferredTileBinning = {};
         m_AsyncOverlapSum = 0.0;
         m_AsyncOverlapCount = 0;
         m_LastVRAMCommitted = 0;
@@ -155,6 +156,9 @@ namespace Kite {
         m_LastTransientUnaliased = gpuFrame.TransientUnaliasedBytes;
         m_LastTransientAliased = gpuFrame.TransientAliasedBytes;
         m_LastAliasingRatio = gpuFrame.TransientAliasingRatio;
+        if (gpuFrame.DeferredTileBinning.Active || gpuFrame.DeferredTileBinning.Valid) {
+            m_LastDeferredTileBinning = gpuFrame.DeferredTileBinning;
+        }
         if (gpuFrame.AsyncQueueOverlapRatio > 0.0 || gpuFrame.Valid) {
             m_AsyncOverlapSum += std::max(0.0, gpuFrame.AsyncQueueOverlapRatio);
             m_AsyncOverlapCount += 1ull;
@@ -377,6 +381,18 @@ namespace Kite {
             << ", \"virtualSplatEvictions\": " << m_LastNaniteTelemetry.VirtualSplatEvictions
             << ", \"tessellatedInstanceCount\": " << m_LastNaniteTelemetry.TessellatedInstanceCount
             << ", \"tessellationDiceQueueBytes\": " << m_LastNaniteTelemetry.TessellationDiceQueueBytes
+            << "},\n";
+        out << "  \"deferredTileBinning\": {"
+            << "\"active\": " << (m_LastDeferredTileBinning.Active ? "true" : "false")
+            << ", \"valid\": " << (m_LastDeferredTileBinning.Valid ? "true" : "false")
+            << ", \"fallbackToFullExtended\": " << (m_LastDeferredTileBinning.FallbackToFullExtended ? "true" : "false")
+            << ", \"totalTiles\": " << m_LastDeferredTileBinning.TotalTiles
+            << ", \"simpleTiles\": " << m_LastDeferredTileBinning.SimpleTiles
+            << ", \"extendedTiles\": " << m_LastDeferredTileBinning.ExtendedTiles
+            << ", \"skippedTiles\": " << m_LastDeferredTileBinning.SkippedTiles
+            << ", \"overflowTiles\": " << m_LastDeferredTileBinning.OverflowTiles
+            << ", \"maxTileCapacity\": " << m_LastDeferredTileBinning.MaxTileCapacity
+            << ", \"flags\": " << m_LastDeferredTileBinning.Flags
             << "},\n";
         out << "  \"vram\": {\"committedBytes\": " << m_LastVRAMCommitted
             << ", \"budgetBytes\": " << m_LastVRAMBudget

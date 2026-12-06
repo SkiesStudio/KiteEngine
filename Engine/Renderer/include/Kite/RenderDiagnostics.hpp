@@ -191,6 +191,19 @@ namespace Kite {
         std::string Diagnostic;
     };
 
+    struct RenderDeferredTileBinningDiagnostic {
+        bool Active = false;
+        bool TelemetryValid = false;
+        uint32_t TotalTiles = 0;
+        uint32_t SimpleTiles = 0;
+        uint32_t ExtendedTiles = 0;
+        uint32_t SkippedTiles = 0;
+        uint32_t OverflowTiles = 0;
+        uint32_t MaxTileCapacity = 0;
+        uint32_t Flags = 0;
+        bool FallbackToFullExtended = false;
+    };
+
     struct RenderFrameDiagnostics {
         uint64_t FrameIndex = 0;
         uint64_t ResolvedGPUFrameIndex = 0;
@@ -225,6 +238,7 @@ namespace Kite {
         RenderSkeletalNaniteDiagnostic SkeletalNaniteTelemetry{};
         RenderMultiQueueDiagnostic MultiQueueTelemetry{};
         RenderDDGIDiagnostic DDGITelemetry{};
+        RenderDeferredTileBinningDiagnostic DeferredTileBinningTelemetry{};
         double SchedulerConfigureMs = 0.0;
         double SchedulerDeclareMs = 0.0;
         double SchedulerPrepareMs = 0.0;
@@ -283,6 +297,7 @@ namespace Kite {
         void SetSkeletalNaniteDiagnostic(RenderSkeletalNaniteDiagnostic diag) { m_Frame.SkeletalNaniteTelemetry = std::move(diag); }
         void SetMultiQueueDiagnostic(RenderMultiQueueDiagnostic diag) { m_Frame.MultiQueueTelemetry = std::move(diag); }
         void SetDDGIDiagnostic(RenderDDGIDiagnostic diag) { m_Frame.DDGITelemetry = std::move(diag); }
+        void SetDeferredTileBinningDiagnostic(RenderDeferredTileBinningDiagnostic diag) { m_Frame.DeferredTileBinningTelemetry = std::move(diag); }
         void SetSchedulerTimings(double cfgMs,
                                  double declMs,
                                  double prepMs,

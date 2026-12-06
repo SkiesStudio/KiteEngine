@@ -587,6 +587,7 @@ namespace Kite {
             slot.VRAMCommittedBytes = 0;
             slot.VRAMBudgetBytes = 0;
             slot.TransientAliasingRatio = 1.0f;
+            slot.DeferredTileBinning = {};
             slot.QueryCount = 0;
         }
         m_ActiveGPUTimestampSlot = static_cast<size_t>(-1);

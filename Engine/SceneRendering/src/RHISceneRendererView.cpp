@@ -137,6 +137,16 @@ namespace Kite {
                 profFrame.TransientAliasedBytes = slot.TransientAliasedBytes;
                 profFrame.AsyncQueueOverlapRatio = slot.AsyncQueueOverlapRatio;
                 profFrame.CommandRecordMs = slot.CommandRecordMs;
+                profFrame.DeferredTileBinning.TotalTiles = slot.DeferredTileBinning.TotalTiles;
+                profFrame.DeferredTileBinning.SimpleTiles = slot.DeferredTileBinning.SimpleTiles;
+                profFrame.DeferredTileBinning.ExtendedTiles = slot.DeferredTileBinning.ExtendedTiles;
+                profFrame.DeferredTileBinning.SkippedTiles = slot.DeferredTileBinning.SkippedTiles;
+                profFrame.DeferredTileBinning.OverflowTiles = slot.DeferredTileBinning.OverflowTiles;
+                profFrame.DeferredTileBinning.MaxTileCapacity = slot.DeferredTileBinning.MaxTileCapacity;
+                profFrame.DeferredTileBinning.Flags = slot.DeferredTileBinning.Flags;
+                profFrame.DeferredTileBinning.Active = slot.DeferredTileBinning.Active;
+                profFrame.DeferredTileBinning.FallbackToFullExtended = slot.DeferredTileBinning.FallbackToFullExtended;
+                profFrame.DeferredTileBinning.Valid = slot.DeferredTileBinning.TelemetryValid;
                 profFrame.Passes.reserve(slot.Passes.size());
                 for (size_t index = 0; index < slot.Passes.size(); ++index) {
                     const auto& meta = slot.Passes[index];
@@ -180,6 +190,7 @@ namespace Kite {
             slot.TransientAliasedBytes = 0;
             slot.AsyncQueueOverlapRatio = 0.0;
             slot.CommandRecordMs = 0.0;
+            slot.DeferredTileBinning = {};
         }
         if (hasNewResult) {
             m_LastGPUTimestampMilliseconds = newest.Validity == DiagnosticValidity::Valid ? newest.Milliseconds : 0.0;
@@ -209,6 +220,7 @@ namespace Kite {
             slot.TransientAliasedBytes = 0;
             slot.AsyncQueueOverlapRatio = 0.0;
             slot.CommandRecordMs = 0.0;
+            slot.DeferredTileBinning = {};
             slot.QueryCount = 2;
             m_Device->GetNRICore().ResetQueries(*slot.Pool, 0, MaxGPUTimestampQueries);
             m_Device->GetNRICore().CmdEndQuery(*Commands().GetNative(), *slot.Pool, 0);

@@ -576,6 +576,27 @@ namespace Kite {
                 }
 
                 {
+                    const auto& dtb = renderDiag.DeferredTileBinningTelemetry;
+                    const ImGuiTreeNodeFlags dtbFlags = dtb.Active ? ImGuiTreeNodeFlags_DefaultOpen : 0;
+                    if (ImGui::CollapsingHeader("Deferred Lighting Tile Binning (M37B)", dtbFlags)) {
+                        const double denom = dtb.TotalTiles > 0u ? static_cast<double>(dtb.TotalTiles) : 1.0;
+                        ImGui::Text("Status: %s | Telemetry: %s | FallbackFullExtended: %s",
+                                    dtb.Active ? "Active" : "Bypassed",
+                                    dtb.TelemetryValid ? "Valid" : "Pending",
+                                    dtb.FallbackToFullExtended ? "YES" : "NO");
+                        ImGui::Text("Tiles: Total=%u | Simple=%u (%.1f%%) | Extended=%u (%.1f%%) | Skipped=%u (%.1f%%)",
+                                    dtb.TotalTiles,
+                                    dtb.SimpleTiles, (static_cast<double>(dtb.SimpleTiles) * 100.0) / denom,
+                                    dtb.ExtendedTiles, (static_cast<double>(dtb.ExtendedTiles) * 100.0) / denom,
+                                    dtb.SkippedTiles, (static_cast<double>(dtb.SkippedTiles) * 100.0) / denom);
+                        ImGui::Text("Overflow=%u | Capacity=%u | Flags=0x%08X",
+                                    dtb.OverflowTiles,
+                                    dtb.MaxTileCapacity,
+                                    dtb.Flags);
+                    }
+                }
+
+                {
                     const auto& vt = renderDiag.VSMTelemetry;
                     const ImGuiTreeNodeFlags vsmFlags = vt.Active ? ImGuiTreeNodeFlags_DefaultOpen : 0;
                     if (ImGui::CollapsingHeader("Virtual Shadow Maps (M29)", vsmFlags)) {

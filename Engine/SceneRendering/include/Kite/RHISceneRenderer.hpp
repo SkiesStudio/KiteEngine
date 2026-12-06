@@ -792,6 +792,7 @@ namespace Kite {
             uint64_t TransientAliasedBytes = 0;
             double AsyncQueueOverlapRatio = 0.0;
             double CommandRecordMs = 0.0;
+            RenderDeferredTileBinningDiagnostic DeferredTileBinning{};
             uint32_t QueryCount = 0;
             bool Pending = false;
         };

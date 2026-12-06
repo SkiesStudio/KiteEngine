@@ -23,6 +23,7 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/Profiler.hpp>
+#include <Kite/VisBufferBinningData.hpp>
 #include <Kite/VisBufferSWRasterizer.hpp>
 #include <Kite/VirtualGeometryStreamer.hpp>
 #include <Kite/VirtualSplatPagePool.hpp>
@@ -356,6 +357,25 @@ namespace Kite {
                     skelDiag.Active = (st.ActiveSkinCount > 0u);
                 }
                 ctx.View->Diagnostics().SetSkeletalNaniteDiagnostic(std::move(skelDiag));
+
+                RenderDeferredTileBinningDiagnostic defTileDiag{};
+                defTileDiag.Active = naniteDiag.Active && bs->VisibilityBufferScenePass->WasLastDeferredTileBinningUsed();
+                if (bs->VisibilityBufferScenePass) {
+                    const auto& vp = bs->VisibilityBufferScenePass->GetPass();
+                    defTileDiag.MaxTileCapacity = vp.GetPreparedDeferredTileCapacity();
+                    VisDeferredTileTelemetry tileTelem{};
+                    if (vp.GetLastResolvedDeferredTileTelemetry(tileTelem)) {
+                        defTileDiag.TelemetryValid = true;
+                        defTileDiag.TotalTiles = tileTelem.TotalTiles;
+                        defTileDiag.SimpleTiles = tileTelem.SimpleTiles;
+                        defTileDiag.ExtendedTiles = tileTelem.ExtendedTiles;
+                        defTileDiag.SkippedTiles = tileTelem.SkippedTiles;
+                        defTileDiag.OverflowTiles = tileTelem.OverflowTiles;
+                        defTileDiag.Flags = tileTelem.Flags;
+                        defTileDiag.FallbackToFullExtended = (tileTelem.Flags & kVisDeferredTelemFlagGlobalFallback) != 0u;
+                    }
+                }
+                ctx.View->Diagnostics().SetDeferredTileBinningDiagnostic(std::move(defTileDiag));
             }
         };
 
