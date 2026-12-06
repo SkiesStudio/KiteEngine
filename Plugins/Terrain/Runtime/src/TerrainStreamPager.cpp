@@ -10,6 +10,11 @@ namespace {
 
 struct PagerJobPayload {
     std::shared_ptr<TerrainStreamPager::SharedAsyncState> AsyncState;
+    std::shared_ptr<const TerrainStreamIndex> SharedIndex;
+    std::string VfsPath;
+    const Kite::SDK::AssetIOService* AssetIO = nullptr;
+    std::uint64_t Owner = 0u;
+    bool VfsBacked = false;
     std::uint32_t TerrainWidth = 0u;
     std::uint32_t TerrainDepth = 0u;
     std::uint32_t ChunkIndex = 0u;
@@ -39,23 +44,33 @@ std::uint64_t ComputeChunkRamBytes(const BuiltTerrainChunk& built,
     return ram;
 }
 
-float ComputeDistanceSqXZ(const Kite::SDK::Transform& xf,
-                          const NativeTerrain& terrain,
-                          std::uint32_t cx,
-                          std::uint32_t cz,
-                          const float observerPos3[3]) noexcept {
+double ComputeDistanceSqXZD(const double terrainOriginD[3],
+                                  const Kite::SDK::Transform& xf,
+                                  const NativeTerrain& terrain,
+                                  std::uint32_t cx,
+                                  std::uint32_t cz,
+                                  const double observerPosD[3]) noexcept {
     const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
     const std::uint32_t startX = cx * step;
     const std::uint32_t startZ = cz * step;
     const std::uint32_t endX = std::min(startX + step, terrain.Width - 1u);
     const std::uint32_t endZ = std::min(startZ + step, terrain.Depth - 1u);
-    const float localMidX = 0.5f * static_cast<float>(startX + endX) * terrain.Spacing * xf.Scale[0];
-    const float localMidZ = 0.5f * static_cast<float>(startZ + endZ) * terrain.Spacing * xf.Scale[2];
-    const float worldX = xf.Position[0] + localMidX;
-    const float worldZ = xf.Position[2] + localMidZ;
-    const float dx = worldX - observerPos3[0];
-    const float dz = worldZ - observerPos3[2];
+    const double localMidX = 0.5 * static_cast<double>(startX + endX) * static_cast<double>(terrain.Spacing) * static_cast<double>(xf.Scale[0]);
+    const double localMidZ = 0.5 * static_cast<double>(startZ + endZ) * static_cast<double>(terrain.Spacing) * static_cast<double>(xf.Scale[2]);
+    const double ox = terrainOriginD ? terrainOriginD[0] : static_cast<double>(xf.Position[0]);
+    const double oz = terrainOriginD ? terrainOriginD[2] : static_cast<double>(xf.Position[2]);
+    const double dx = (ox + localMidX) - observerPosD[0];
+    const double dz = (oz + localMidZ) - observerPosD[2];
     return dx * dx + dz * dz;
+}
+
+float ComputeDistanceSqXZ(const Kite::SDK::Transform& xf,
+                          const NativeTerrain& terrain,
+                          std::uint32_t cx,
+                          std::uint32_t cz,
+                          const float observerPos3[3]) noexcept {
+    const double obsD[3]{ observerPos3[0], observerPos3[1], observerPos3[2] };
+    return static_cast<float>(ComputeDistanceSqXZD(nullptr, xf, terrain, cx, cz, obsD));
 }
 
 } // namespace
@@ -120,6 +135,7 @@ bool TerrainStreamPager::InitializeFromVfs(const char* virtualPath,
     terrain.EnsureRuntimeStorage(true);
 
     m_Index = std::move(idx);
+    m_SharedIndex = std::make_shared<const TerrainStreamIndex>(m_Index);
     m_VfsPath = virtualPath;
     m_VfsBacked = true;
     m_ChunkWorldSize = static_cast<float>(terrain.ChunkSize - 1u) * terrain.Spacing;
@@ -151,6 +167,7 @@ bool TerrainStreamPager::InitializeInMemory(NativeTerrain& terrain,
     }
     terrain.EnsureRuntimeStorage(false);
     m_Index = {};
+    m_SharedIndex.reset();
     m_VfsPath.clear();
     m_RawHlodBytes.clear();
     m_HlodSet.Clear();
@@ -300,16 +317,38 @@ void TerrainStreamPager::Tick(const Kite::SDK::RuntimeServices* services,
                               const float observerPos3[3],
                               const ChunkEventFn& onChunkMounted,
                               const ChunkEventFn& onChunkEvicted) {
-    if (!m_Initialized || !m_Config.Enabled || m_Slots.empty() || !observerPos3) {
+    if (!observerPos3) return;
+    const double obsD[3]{ observerPos3[0], observerPos3[1], observerPos3[2] };
+    const double originD[3]{ terrainXf.Position[0], terrainXf.Position[1], terrainXf.Position[2] };
+    TickD(services, procGeo, simScale, assetIO, owner, terrain, originD, terrainXf, obsD, onChunkMounted, onChunkEvicted);
+}
+
+void TerrainStreamPager::TickD(const Kite::SDK::RuntimeServices* services,
+                               const Kite::SDK::ProceduralGeometryService* procGeo,
+                               const Kite::SDK::SimulationScaleService* simScale,
+                               const Kite::SDK::AssetIOService* assetIO,
+                               std::uint64_t owner,
+                               NativeTerrain& terrain,
+                               const double terrainOriginD[3],
+                               const Kite::SDK::Transform& terrainXf,
+                               const double observerPosD[3],
+                               const ChunkEventFn& onChunkMounted,
+                               const ChunkEventFn& onChunkEvicted) {
+    if (!m_Initialized || !m_Config.Enabled || m_Slots.empty() || !observerPosD) {
         return;
     }
 
     ++m_TickCounter;
-    const float inR = m_Config.StreamInRadius;
-    const float inRSq = inR * inR;
-    const float outR = EffectiveStreamOutRadius();
-    const float outRSq = outR * outR;
+    const double inR = static_cast<double>(m_Config.StreamInRadius);
+    const double inRSq = inR * inR;
+    const double outR = static_cast<double>(EffectiveStreamOutRadius());
+    const double outRSq = outR * outR;
     const std::uint32_t totalChunks = static_cast<std::uint32_t>(m_Slots.size());
+    const float observerPosF[3]{
+        static_cast<float>(observerPosD[0]),
+        static_cast<float>(observerPosD[1]),
+        static_cast<float>(observerPosD[2])
+    };
 
     // 1. Drain completed async chunk mesh builds queued from worker threads
     if (m_AsyncState) {
@@ -324,7 +363,7 @@ void TerrainStreamPager::Tick(const Kite::SDK::RuntimeServices* services,
                 slot.State = ChunkResidencyState::Unloaded;
                 continue;
             }
-            const float dSq = ComputeDistanceSqXZ(terrainXf, terrain, slot.ChunkX, slot.ChunkZ, observerPos3);
+            const double dSq = ComputeDistanceSqXZD(terrainOriginD, terrainXf, terrain, slot.ChunkX, slot.ChunkZ, observerPosD);
             if (dSq > outRSq) {
                 slot.State = ChunkResidencyState::Unloaded;
                 continue;
@@ -374,7 +413,7 @@ void TerrainStreamPager::Tick(const Kite::SDK::RuntimeServices* services,
     for (std::uint32_t ci = 0u; ci < totalChunks; ++ci) {
         auto& slot = m_Slots[ci];
         if (slot.State != ChunkResidencyState::Resident) continue;
-        const float dSq = ComputeDistanceSqXZ(terrainXf, terrain, slot.ChunkX, slot.ChunkZ, observerPos3);
+        const double dSq = ComputeDistanceSqXZD(terrainOriginD, terrainXf, terrain, slot.ChunkX, slot.ChunkZ, observerPosD);
         if (dSq <= inRSq) {
             slot.LastUsedTick = m_TickCounter;
         } else if (dSq > outRSq) {
@@ -389,12 +428,12 @@ void TerrainStreamPager::Tick(const Kite::SDK::RuntimeServices* services,
     if (inFlight < m_Config.MaxConcurrentLoads && services && services->SubmitJob && terrain.SceneId != 0u) {
         struct Candidate {
             std::uint32_t Index;
-            float DistSq;
+            double DistSq;
         };
         std::vector<Candidate> candidates;
         for (std::uint32_t ci = 0u; ci < totalChunks; ++ci) {
             if (m_Slots[ci].State != ChunkResidencyState::Unloaded) continue;
-            const float dSq = ComputeDistanceSqXZ(terrainXf, terrain, m_Slots[ci].ChunkX, m_Slots[ci].ChunkZ, observerPos3);
+            const double dSq = ComputeDistanceSqXZD(terrainOriginD, terrainXf, terrain, m_Slots[ci].ChunkX, m_Slots[ci].ChunkZ, observerPosD);
             if (dSq <= inRSq) {
                 candidates.push_back(Candidate{ci, dSq});
             }
@@ -405,23 +444,39 @@ void TerrainStreamPager::Tick(const Kite::SDK::RuntimeServices* services,
         std::uint32_t budgetSlots = m_Config.MaxConcurrentLoads - inFlight;
         for (const auto& cand : candidates) {
             if (budgetSlots == 0u) break;
-            // ReadVfsBinaryRange + LZ4 decompression run strictly on the main thread
-            StreamedChunkPayload payload{};
-            const bool readOk = m_VfsBacked
-                ? TerrainContainer::LoadChunkPayloadRangeFromVfs(m_VfsPath.c_str(), m_Index, cand.Index, assetIO, owner, payload)
-                : BuildInMemoryPayload(terrain, cand.Index, payload);
-            if (!readOk) continue;
 
             auto job = std::make_unique<PagerJobPayload>();
             job->AsyncState = m_AsyncState;
+            job->VfsBacked = m_VfsBacked;
             job->TerrainWidth = terrain.Width;
             job->TerrainDepth = terrain.Depth;
             job->ChunkIndex = cand.Index;
-            job->Payload = std::move(payload);
+
+            if (m_VfsBacked) {
+                // Zero main-thread disk I/O or LZ4 decompression: worker thread performs both.
+                job->SharedIndex = m_SharedIndex;
+                job->VfsPath = m_VfsPath;
+                job->AssetIO = assetIO;
+                job->Owner = owner;
+            } else {
+                if (!BuildInMemoryPayload(terrain, cand.Index, job->Payload)) continue;
+            }
 
             auto workFn = [](void* raw) {
                 auto* j = static_cast<PagerJobPayload*>(raw);
                 if (!j) return;
+                if (j->VfsBacked) {
+                    if (!j->SharedIndex || !j->AssetIO ||
+                        !TerrainContainer::LoadChunkPayloadRangeFromVfs(
+                            j->VfsPath.c_str(), *j->SharedIndex, j->ChunkIndex, j->AssetIO, j->Owner, j->Payload)) {
+                        j->Succeeded = false;
+                        return;
+                    }
+                    if (j->AsyncState) {
+                        j->AsyncState->WorkerIoCount.fetch_add(1ull, std::memory_order_relaxed);
+                        j->AsyncState->WorkerIoBytes.fetch_add(j->Payload.RamBytes, std::memory_order_relaxed);
+                    }
+                }
                 j->Built = TerrainMeshBuilder::BuildChunkFromPayload(j->TerrainWidth, j->TerrainDepth, j->Payload);
                 j->Succeeded = true;
             };
@@ -455,17 +510,22 @@ void TerrainStreamPager::Tick(const Kite::SDK::RuntimeServices* services,
                                    static_cast<std::uint32_t>(m_AsyncState->CompletedQueue.size());
     }
 
+    if (m_AsyncState) {
+        m_Stats.WorkerIoCount = m_AsyncState->WorkerIoCount.load(std::memory_order_relaxed);
+        m_Stats.WorkerIoBytes = m_AsyncState->WorkerIoBytes.load(std::memory_order_relaxed);
+    }
+
     // 4. Enforce strict RAM & VRAM LRU budgets
     while ((m_Stats.CurrentRamBytes > m_Config.RamBudgetBytes ||
             m_Stats.CurrentVramBytes > m_Config.VramBudgetBytes) &&
            m_Stats.ResidentChunkCount > 0u) {
         std::uint32_t victimIdx = totalChunks;
         std::uint64_t oldestTick = std::numeric_limits<std::uint64_t>::max();
-        float farthestSq = -1.0f;
+        double farthestSq = -1.0;
         for (std::uint32_t ci = 0u; ci < totalChunks; ++ci) {
             const auto& slot = m_Slots[ci];
             if (slot.State != ChunkResidencyState::Resident) continue;
-            const float dSq = ComputeDistanceSqXZ(terrainXf, terrain, slot.ChunkX, slot.ChunkZ, observerPos3);
+            const double dSq = ComputeDistanceSqXZD(terrainOriginD, terrainXf, terrain, slot.ChunkX, slot.ChunkZ, observerPosD);
             if (slot.LastUsedTick < oldestTick ||
                 (slot.LastUsedTick == oldestTick && dSq > farthestSq)) {
                 oldestTick = slot.LastUsedTick;
@@ -483,7 +543,7 @@ void TerrainStreamPager::Tick(const Kite::SDK::RuntimeServices* services,
         simScale->SetStreamingResidencyBounds) {
         (void)simScale->SetStreamingResidencyBounds(
             simScale->User, owner, terrain.SceneId,
-            observerPos3, m_Config.StreamInRadius, EffectiveStreamOutRadius());
+            observerPosF, m_Config.StreamInRadius, EffectiveStreamOutRadius());
     }
     SyncHlodVisibility(procGeo, owner, terrain);
 }

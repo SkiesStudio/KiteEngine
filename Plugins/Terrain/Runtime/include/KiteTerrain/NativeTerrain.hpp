@@ -77,6 +77,28 @@ inline bool DecodeHexToken(std::string_view token, std::string& outText) {
 
 } // namespace detail
 
+struct ProceduralTerrainConfig {
+    bool Enabled = false;
+    std::uint64_t Seed = 1337ull;
+    float BaseElevation = 0.0f;
+    float Amplitude = 80.0f;
+    float Frequency = 0.0025f;
+    std::uint32_t Octaves = 5u;
+    float Lacunarity = 2.0f;
+    float Persistence = 0.5f;
+    float MountainRidgeWeight = 0.35f;
+};
+
+struct TerrainWorldGridConfig {
+    std::uint32_t TileVertsPerSide = 129u;
+    std::uint32_t ChunkSize = 33u;
+    std::uint32_t SplatResPerChunk = 32u;
+    float Spacing = 2.0f;
+    double WorldOriginX = 0.0;
+    double WorldOriginZ = 0.0;
+    ProceduralTerrainConfig Procedural{};
+};
+
 // DLL-owned terrain component state. Compact v2 metadata (< 2 KB) is serialized
 // inline in scene files while bulky chunk height/hole/splat arrays live in KTDC TERR.
 struct NativeTerrain {
@@ -103,6 +125,7 @@ struct NativeTerrain {
     std::uint64_t StreamRamBudgetBytes = 64ull * 1024ull * 1024ull;
     std::uint64_t StreamVramBudgetBytes = 64ull * 1024ull * 1024ull;
     std::uint32_t StreamMaxConcurrentLoads = 4u;
+    TerrainWorldGridConfig WorldGridConfig{};
 
     // Runtime arrays (populated via KTDC load, v1 migration, or heightmap import)
     std::vector<float> Heights = std::vector<float>(std::size_t(129u) * 129u, 0.0f);

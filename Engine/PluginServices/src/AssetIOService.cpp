@@ -34,6 +34,16 @@ SDK::AssetIOStatus ValidateAssetIOCall(void* user,
     return SDK::AssetIOStatus::Ok;
 }
 
+SDK::AssetIOStatus ValidateAssetIOWorkerSafeReadCall(void* user,
+                                                     std::uint64_t owner,
+                                                     PluginServiceSession::State*& outState) {
+    outState = nullptr;
+    auto* state = static_cast<PluginServiceSession::State*>(user);
+    if (!state || !state->AccessThreadSafe(owner)) return SDK::AssetIOStatus::InactiveScope;
+    outState = state;
+    return SDK::AssetIOStatus::Ok;
+}
+
 bool IsSafeRelativeProjectPath(const std::filesystem::path& rel) {
     if (rel.empty() || rel.is_absolute() || rel.has_root_name() || rel.has_root_directory()) {
         return false;
@@ -137,7 +147,7 @@ void InitAssetIOService(PluginServiceSession::State& state) {
                                              std::uint64_t offset, std::uint64_t byteCount,
                                              SDK::BinarySink sink, void* sinkUser) -> SDK::AssetIOStatus {
         PluginServiceSession::State* st = nullptr;
-        if (const auto s = ValidateAssetIOCall(user, owner, st); s != SDK::AssetIOStatus::Ok) return s;
+        if (const auto s = ValidateAssetIOWorkerSafeReadCall(user, owner, st); s != SDK::AssetIOStatus::Ok) return s;
         if (!virtualPath || virtualPath[0] == '\0' || !sink) return SDK::AssetIOStatus::InvalidArgument;
 
         const std::filesystem::path reqPath = PathFromUtf8(virtualPath);
@@ -213,7 +223,7 @@ void InitAssetIOService(PluginServiceSession::State& state) {
     state.AssetIOApi.DecompressLZ4 = [](void* user, std::uint64_t owner, const void* compressed, std::uint64_t compressedBytes,
                                         std::uint64_t expectedUncompressedBytes, SDK::BinarySink sink, void* sinkUser) -> SDK::AssetIOStatus {
         PluginServiceSession::State* st = nullptr;
-        if (const auto s = ValidateAssetIOCall(user, owner, st); s != SDK::AssetIOStatus::Ok) return s;
+        if (const auto s = ValidateAssetIOWorkerSafeReadCall(user, owner, st); s != SDK::AssetIOStatus::Ok) return s;
         if ((!compressed && compressedBytes > 0ull) || !sink ||
             compressedBytes > static_cast<std::uint64_t>(std::numeric_limits<int32_t>::max())) {
             return SDK::AssetIOStatus::InvalidArgument;

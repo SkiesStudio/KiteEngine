@@ -83,7 +83,10 @@ void PluginServiceSession::State::StopOwner(std::uint64_t owner) {
             MemoryTelemetryRegistry::Get().SetGauge(domainId, 0ull);
         }
     }
-    Owners.erase(owner);
+    {
+        std::unique_lock<std::shared_mutex> lock(OwnersMutex);
+        Owners.erase(owner);
+    }
 }
 namespace {
 Entity Find(SDK::EntityRef ref) {

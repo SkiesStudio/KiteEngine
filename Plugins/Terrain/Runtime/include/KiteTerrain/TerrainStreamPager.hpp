@@ -37,6 +37,9 @@ struct TerrainStreamingStats {
     std::uint64_t CurrentVramBytes = 0ull;
     std::uint64_t PeakRamBytes = 0ull;
     std::uint64_t PeakVramBytes = 0ull;
+    std::uint64_t MainThreadIoBytes = 0ull;
+    std::uint64_t WorkerIoCount = 0ull;
+    std::uint64_t WorkerIoBytes = 0ull;
 };
 
 enum class ChunkResidencyState : std::uint8_t {
@@ -91,6 +94,18 @@ public:
               const ChunkEventFn& onChunkMounted = {},
               const ChunkEventFn& onChunkEvicted = {});
 
+    void TickD(const Kite::SDK::RuntimeServices* services,
+               const Kite::SDK::ProceduralGeometryService* procGeo,
+               const Kite::SDK::SimulationScaleService* simScale,
+               const Kite::SDK::AssetIOService* assetIO,
+               std::uint64_t owner,
+               NativeTerrain& terrain,
+               const double terrainOriginD[3],
+               const Kite::SDK::Transform& terrainXf,
+               const double observerPosD[3],
+               const ChunkEventFn& onChunkMounted = {},
+               const ChunkEventFn& onChunkEvicted = {});
+
     void Shutdown(const Kite::SDK::ProceduralGeometryService* procGeo,
                   const Kite::SDK::SimulationScaleService* simScale,
                   std::uint64_t owner,
@@ -122,6 +137,8 @@ public:
     struct SharedAsyncState {
         std::atomic<bool> Alive{true};
         std::uint32_t PendingJobs = 0u;
+        std::atomic<std::uint64_t> WorkerIoCount{0ull};
+        std::atomic<std::uint64_t> WorkerIoBytes{0ull};
         std::deque<CompletedBuildItem> CompletedQueue;
     };
 
@@ -139,6 +156,7 @@ private:
     TerrainStreamingConfig m_Config{};
     TerrainStreamingStats m_Stats{};
     TerrainStreamIndex m_Index{};
+    std::shared_ptr<const TerrainStreamIndex> m_SharedIndex{};
     TerrainHlodSet m_HlodSet{};
     std::string m_VfsPath;
     std::vector<std::uint8_t> m_RawHlodBytes;

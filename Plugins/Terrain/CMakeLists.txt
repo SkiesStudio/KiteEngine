@@ -10,6 +10,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/TerrainPhysics.cpp
         Runtime/src/TerrainSplineCarver.cpp
         Runtime/src/TerrainStreamPager.cpp
+        Runtime/src/TerrainWorldGrid.cpp
         Runtime/src/TerrainHLOD.cpp
     )
     if(TARGET TerrainRuntime)

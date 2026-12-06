@@ -1332,6 +1332,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPhysics.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainSplineCarver.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
     )
     target_include_directories(KiteTestTerrainRuntimeDll PRIVATE
@@ -1645,6 +1646,50 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(WorldStreamingTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m34" TIMEOUT 180)
+
+    add_executable(KiteM43WorldPartitionAndGridTests
+        src/Test_M43WorldPartitionAndGrid.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMeshBuilder.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+    )
+    add_dependencies(KiteM43WorldPartitionAndGridTests
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteM43WorldPartitionAndGridTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteM43WorldPartitionAndGridTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM43WorldPartitionAndGridTests)
+    endif()
+    add_custom_command(TARGET KiteM43WorldPartitionAndGridTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM43WorldPartitionAndGridTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteM43WorldPartitionAndGridTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM43WorldPartitionAndGridTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M43WorldPartitionAndGridTests
+        COMMAND KiteM43WorldPartitionAndGridTests
+    )
+    set_tests_properties(M43WorldPartitionAndGridTests PROPERTIES LABELS "plugins;terrain;world;cpu;m43" TIMEOUT 90)
 
     add_executable(KiteFoliageSDKTests
         src/Test_FoliageSDK.cpp

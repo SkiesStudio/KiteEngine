@@ -28,6 +28,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -194,7 +195,7 @@ struct NativeComponents { std::vector<TypeBucket*> Buckets; };
 struct OwnerContext {
     std::shared_ptr<void> Code;
     OperationOwner Completions;
-    bool Active = true;
+    std::atomic<bool> Active{true};
     bool Initialized = false;
 };
 
@@ -348,10 +349,11 @@ namespace Kite {
 struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     std::shared_ptr<PluginServicesDetail::Registry::State> Registrations;
     const std::thread::id Thread = std::this_thread::get_id();
-    bool Alive = false;
+    std::atomic<bool> Alive{false};
     bool AcceptJobs = true;
     int CallbackDepth = 0;
     std::map<std::string, std::shared_ptr<PluginServicesDetail::NativeType>> Types;
+    mutable std::shared_mutex OwnersMutex;
     std::map<std::uint64_t, std::shared_ptr<PluginServicesDetail::OwnerContext>> Owners;
     std::map<std::uint64_t, std::unique_ptr<PluginServicesDetail::PluginJob>> Jobs;
     std::uint64_t NextJob = 1;
@@ -406,6 +408,18 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
                PluginServicesDetail::Registry::OwnerIsActive(Registrations, owner);
     }
 
+    bool AccessThreadSafe(std::uint64_t owner) const {
+        if (Thread == std::this_thread::get_id() && JobSystem::GetActiveTaskDepth() == 0) {
+            return Access(owner);
+        }
+        std::shared_lock<std::shared_mutex> lock(OwnersMutex);
+        if (!Alive.load(std::memory_order_acquire)) return false;
+        const auto found = Owners.find(owner);
+        return found != Owners.end() && found->second &&
+               found->second->Active.load(std::memory_order_acquire) &&
+               found->second->Code != nullptr;
+    }
+
     void StopOwner(std::uint64_t owner);
 
     std::shared_ptr<PluginServicesDetail::OwnerContext> EnsureOwner(std::uint64_t owner) {
@@ -418,7 +432,10 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
         struct Token { std::weak_ptr<State> Session; std::uint64_t Owner; };
         auto token = std::make_unique<Token>(Token{weak_from_this(), owner});
         const auto id = "kite.native.owner/" + std::to_string(owner);
-        Owners.emplace(owner, context);
+        {
+            std::unique_lock<std::shared_mutex> lock(OwnersMutex);
+            Owners.emplace(owner, context);
+        }
         bool registered = false;
         try {
             registered = PluginServicesDetail::Registry::RegisterFor(Registrations, owner, id.c_str(), token.get(), [](void* value) {
@@ -426,10 +443,12 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
                 if (auto state = tok->Session.lock()) state->StopOwner(tok->Owner);
             });
         } catch (...) {
+            std::unique_lock<std::shared_mutex> lock(OwnersMutex);
             Owners.erase(owner);
             throw;
         }
         if (!registered) {
+            std::unique_lock<std::shared_mutex> lock(OwnersMutex);
             Owners.erase(owner);
             return {};
         }
