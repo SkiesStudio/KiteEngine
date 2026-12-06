@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHIResource.hpp>
 #include <NRI.h>
@@ -162,22 +163,22 @@ namespace Kite::RHI {
             return desc;
         }
 
-        nri::SamplerDesc ToNRIDesc() const;
+        KITE_API nri::SamplerDesc ToNRIDesc() const;
     };
 
     class RHISampler {
     public:
         RHISampler() = default;
-        ~RHISampler();
+        KITE_API ~RHISampler();
 
         RHISampler(const RHISampler&) = delete;
         RHISampler& operator=(const RHISampler&) = delete;
 
-        RHISampler(RHISampler&& other) noexcept;
-        RHISampler& operator=(RHISampler&& other) noexcept;
+        KITE_API RHISampler(RHISampler&& other) noexcept;
+        KITE_API RHISampler& operator=(RHISampler&& other) noexcept;
 
-        bool Init(const RHISamplerDesc& desc = RHISamplerDesc::Anisotropic16x());
-        void Shutdown();
+        KITE_API bool Init(const RHISamplerDesc& desc = RHISamplerDesc::Anisotropic16x());
+        KITE_API void Shutdown();
 
         bool IsValid() const { return m_Sampler && m_Lease.IsLive(); }
         nri::Descriptor* GetNative() const { return IsValid() ? m_Sampler : nullptr; }
@@ -185,7 +186,7 @@ namespace Kite::RHI {
         const RHISamplerDesc& GetDesc() const { return m_Desc; }
 
         // Returns static immutable RootSamplerDesc for Pipeline Layout
-        nri::RootSamplerDesc ToRootSamplerDesc(uint32_t registerIndex = 0, nri::StageBits stages = nri::StageBits::FRAGMENT_SHADER) const;
+        KITE_API nri::RootSamplerDesc ToRootSamplerDesc(uint32_t registerIndex = 0, nri::StageBits stages = nri::StageBits::FRAGMENT_SHADER) const;
 
     private:
         RHISamplerDesc m_Desc;
