@@ -31,7 +31,8 @@ namespace Kite {
         AnimationRetargetProfile,
         NavMesh,
         FoliageSpecies,
-        MaterialInstance
+        MaterialInstance,
+        MaterialFunction
     };
 
     inline const char* AssetTypeToString(AssetType type) {
@@ -57,6 +58,7 @@ namespace Kite {
             case AssetType::NavMesh:         return "NavMesh";
             case AssetType::FoliageSpecies:  return "FoliageSpecies";
             case AssetType::MaterialInstance: return "MaterialInstance";
+            case AssetType::MaterialFunction: return "MaterialFunction";
             case AssetType::None:
             default:                         return "None";
         }
@@ -84,6 +86,7 @@ namespace Kite {
         if (typeStr == "NavMesh")                                return AssetType::NavMesh;
         if (typeStr == "FoliageSpecies")                         return AssetType::FoliageSpecies;
         if (typeStr == "MaterialInstance")                       return AssetType::MaterialInstance;
+        if (typeStr == "MaterialFunction")                       return AssetType::MaterialFunction;
         return AssetType::None;
     }
 
@@ -113,10 +116,13 @@ namespace Kite {
                 case AssetKind::NavMesh:         return AssetType::NavMesh;
                 case AssetKind::FoliageSpecies:  return AssetType::FoliageSpecies;
                 case AssetKind::MaterialInstance: return AssetType::MaterialInstance;
+                case AssetKind::MaterialFunction: return AssetType::MaterialFunction;
                 default:                         return AssetType::None;
             }
         }
         if (ext == ".kitemat" || ext == ".amat" || ext == ".mat") return AssetType::Material;
+        if (ext == ".kitematinst") return AssetType::MaterialInstance;
+        if (ext == ".kitematfunc") return AssetType::MaterialFunction;
         if (ext == ".physmat") return AssetType::PhysicsMaterial;
         if (ext == ".kite" || ext == ".kitemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") return AssetType::Mesh;
         if (ext == ".kiteterrain") return AssetType::Terrain;

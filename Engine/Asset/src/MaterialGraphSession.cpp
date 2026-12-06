@@ -319,6 +319,9 @@ namespace {
         if (doc.Kind == AssetKind::MaterialInstance) {
             return MaterialAssetFormat::Instance;
         }
+        if (doc.Kind == AssetKind::MaterialFunction) {
+            return MaterialAssetFormat::Function;
+        }
         if (doc.Kind != AssetKind::Material) {
             return MaterialAssetFormat::Unknown;
         }

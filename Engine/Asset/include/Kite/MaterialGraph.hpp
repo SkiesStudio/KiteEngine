@@ -168,6 +168,7 @@ namespace Kite {
         std::string SurfaceType = "Opaque";
         std::vector<MaterialIRNode> Nodes; // Reachable nodes, deterministic topological order.
         std::vector<MaterialGraphParameter> Parameters; // Used keys, sorted by name.
+        std::vector<std::string> ReferencedFunctions;
         // Full canonical semantic description, not a GPU shader/pipeline cache key.
         // Includes effective defaults and render state; excludes layout and unused data.
         std::string SemanticKey;

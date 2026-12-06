@@ -369,6 +369,45 @@ namespace {
             ", g_KiteGraphScreenPos.zw, g_KiteGraphTime)";
         return true;
     }
+    bool FunctionInputNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto type = context.Node.Outputs[0].second;
+        for (const auto& [pname, pval] : context.Node.Properties) {
+            if (pname == "defaultValue") {
+                if (const auto* mv = std::get_if<MaterialValue>(&pval)) {
+                    output.Outputs["value"] = MaterialGraphInternal::FormatHLSLLiteral(*mv);
+                    return true;
+                }
+            }
+        }
+        output.Outputs["value"] = MaterialGraphInternal::FormatHLSLScalarBroadcast(type, 0.0f);
+        return true;
+    }
+    bool FunctionOutputNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission&, MaterialGraphDiagnostic&) {
+        return true;
+    }
+    bool MaterialFunctionCallNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission&, MaterialGraphDiagnostic& diag) {
+        diag.Code = "MG_FUNCTION_MISSING";
+        diag.Message = "Unexpanded MaterialFunctionCall node reached HLSL lowering";
+        return false;
+    }
+    bool MaterialLayerBlendNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const std::string aVar = context.Temporary + "_alpha";
+        const std::string bcVar = context.Temporary + "_bc";
+        const std::string nVar = context.Temporary + "_n";
+        const std::string rVar = context.Temporary + "_r";
+        const std::string mVar = context.Temporary + "_m";
+        output.Statements =
+            "    float " + aVar + " = saturate(" + context.Inputs.at("alpha") + ");\n"
+            "    float3 " + bcVar + " = lerp(" + context.Inputs.at("baseColorA") + ", " + context.Inputs.at("baseColorB") + ", " + aVar + ");\n"
+            "    float3 " + nVar + " = normalize(lerp(" + context.Inputs.at("normalA") + ", " + context.Inputs.at("normalB") + ", " + aVar + ") + float3(0.0, 0.0, 1e-5));\n"
+            "    float " + rVar + " = lerp(" + context.Inputs.at("roughnessA") + ", " + context.Inputs.at("roughnessB") + ", " + aVar + ");\n"
+            "    float " + mVar + " = lerp(" + context.Inputs.at("metallicA") + ", " + context.Inputs.at("metallicB") + ", " + aVar + ");\n";
+        output.Outputs["baseColor"] = bcVar;
+        output.Outputs["normal"] = nVar;
+        output.Outputs["roughness"] = rVar;
+        output.Outputs["metallic"] = mVar;
+        return true;
+    }
     bool OneMinus(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         const auto type = context.Node.Outputs[0].second;
         output.Outputs["result"] = '(' + MaterialGraphInternal::FormatHLSLScalarBroadcast(type, 1.0f) + " - " + context.Inputs.at("x") + ')';
@@ -1032,6 +1071,10 @@ namespace {
             add({"Branch", 1, 1, BranchNode, {}, {}, {}});
             add({"StaticSwitch", 1, 1, StaticSwitchNode, {}, {}, {}});
             add({"DitherTemporalAA", 1, 1, DitherTemporalAANode, {}, {}, {}});
+            add({"FunctionInput", 1, 1, FunctionInputNode, {}, {}, {}});
+            add({"FunctionOutput", 1, 1, FunctionOutputNode, {}, {}, {}});
+            add({"MaterialFunctionCall", 1, 1, MaterialFunctionCallNode, {}, {}, {}});
+            add({"MaterialLayerBlend", 1, 1, MaterialLayerBlendNode, {}, {}, {}});
             add({"Split", 1, 1, Split, {}, {}, {}});
             add({"Combine", 1, 1, Combine, {}, {}, {}});
             add({"Swizzle", 1, 1, SwizzleNode, {}, {}, {}});

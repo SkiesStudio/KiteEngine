@@ -14,7 +14,7 @@
 
 namespace Kite {
 
-    enum class MaterialAssetFormat : uint8_t { Unknown, Flat, Graph, Instance };
+    enum class MaterialAssetFormat : uint8_t { Unknown, Flat, Graph, Instance, Function };
 
     struct MaterialGraphDocumentSettings {
         std::string Name;

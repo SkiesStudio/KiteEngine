@@ -1,4 +1,5 @@
 #include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialFunction.hpp>
 #include "MaterialGraphInternal.hpp"
 #include <Kite/FileSystem.hpp>
 #include <Kite/UUID.hpp>
@@ -395,6 +396,23 @@ namespace {
             }
             return true;
         };
+        if (node.Type == "MaterialFunctionCall") {
+            auto checkDynamicPins = [&](const std::vector<MaterialGraphPin>& pins, bool isOut) {
+                std::set<std::string> names;
+                for (const auto& pin : pins) {
+                    if (pin.Name.empty() || !names.insert(pin.Name).second) {
+                        Fail("MG_PIN", "Duplicate or empty pin on MaterialFunctionCall", pin.Source, node.ID, pin.Name);
+                    }
+                    if (pin.Default) {
+                        if (isOut) Fail("MG_PIN", "Output pins cannot have defaults", pin.Source, node.ID, pin.Name);
+                        CheckValue(*pin.Default, pin.Type, pin.Source);
+                    }
+                }
+            };
+            checkDynamicPins(node.Inputs, false);
+            checkDynamicPins(node.Outputs, true);
+            return resolved;
+        }
         const auto signature = std::find_if(definition->Signatures.begin(), definition->Signatures.end(), [&](const auto& s){
             return matches(node.Inputs, s.Inputs) && matches(node.Outputs, s.Outputs);
         });
@@ -451,7 +469,18 @@ namespace {
 
     std::string EndpointText(const MaterialGraphEndpoint& endpoint) { return std::to_string(endpoint.NodeID) + "." + endpoint.Pin; }
 
-    MaterialGraphIR BuildIR(const MaterialGraphDocument& doc, const MaterialNodeRegistry& registry) {
+    MaterialGraphIR BuildIR(const MaterialGraphDocument& inputDoc, const MaterialNodeRegistry& registry) {
+        MaterialGraphDocument expandedStorage;
+        std::vector<std::string> referencedFunctions;
+        const bool hasFuncCalls = std::any_of(inputDoc.Nodes.begin(), inputDoc.Nodes.end(),
+            [](const MaterialGraphNode& n) { return n.Type == "MaterialFunctionCall"; });
+        if (hasFuncCalls) {
+            MaterialGraphDiagnostic funcDiag{};
+            if (!MaterialGraphFunctionInliner::ExpandDocument(inputDoc, expandedStorage, referencedFunctions, {}, &funcDiag)) {
+                throw funcDiag;
+            }
+        }
+        const MaterialGraphDocument& doc = hasFuncCalls ? expandedStorage : inputDoc;
         if (!doc.Identity) Fail("MG_IDENTITY", "Material identity must be nonzero", doc.Source);
         if (doc.SchemaVersion != 1) Fail("MG_VERSION", "Unsupported Material Graph schemaVersion", doc.Source);
         if (doc.Name.empty()) Fail("MG_NAME", "Material name must not be empty", doc.Source);
@@ -575,6 +604,7 @@ namespace {
             ir.Parameters.push_back(std::move(parameter));
         }
         ir.SurfaceType = doc.SurfaceType;
+        ir.ReferencedFunctions = std::move(referencedFunctions);
         std::ostringstream key;
         key.imbue(std::locale::classic());
         key << "MaterialIR:1 " << doc.ShadingModel << ' ' << doc.SurfaceType << ' ' << doc.CullMode << ' ' << doc.DepthWrite << '\n';

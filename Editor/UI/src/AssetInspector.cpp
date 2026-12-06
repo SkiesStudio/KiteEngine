@@ -111,10 +111,11 @@ namespace Kite {
 
         const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) : AssetKind::Unknown;
         bool isPrefab = (dslKind == AssetKind::Prefab);
-        bool isMaterial = (dslKind == AssetKind::Material || dslKind == AssetKind::MaterialInstance);
+        bool isMaterial = (dslKind == AssetKind::Material || dslKind == AssetKind::MaterialInstance || dslKind == AssetKind::MaterialFunction);
         bool isMaterialGraph = (dslKind == AssetKind::Material) &&
                                (MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph);
         bool isMaterialInstance = (dslKind == AssetKind::MaterialInstance);
+        bool isMaterialFunction = (dslKind == AssetKind::MaterialFunction);
         bool isAnimationAsset = (dslKind == AssetKind::Skeleton || dslKind == AssetKind::SkeletalMesh ||
                                  dslKind == AssetKind::AnimationClip || dslKind == AssetKind::AnimatorController ||
                                  dslKind == AssetKind::AnimationRetargetProfile);
@@ -131,6 +132,7 @@ namespace Kite {
         const char* badgeLabel = "ASSET";
         if (isPrefab) badgeLabel = "PREFAB";
         else if (isVFXAsset) badgeLabel = "VFX EFFECT";
+        else if (isMaterialFunction) badgeLabel = "MAT FUNC";
         else if (isMaterialInstance) badgeLabel = "MAT INSTANCE";
         else if (isMaterialGraph) badgeLabel = "MAT GRAPH";
         else if (isMaterial) badgeLabel = "MATERIAL";

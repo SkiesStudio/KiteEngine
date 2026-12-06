@@ -285,6 +285,55 @@ namespace {
         MaterialNodeDefinition ditherTAA; ditherTAA.Type = "DitherTemporalAA";
         ditherTAA.Signatures.push_back({{Input("alpha", Type::Float, 1.0f), Input("offset", Type::Float, 0.0f)}, {{"result", Type::Float, {}}}});
         Add(registry, std::move(ditherTAA));
+
+        MaterialNodeDefinition fnInput; fnInput.Type = "FunctionInput";
+        auto fnInName = StringProperty("name"); fnInName.Required = true; fnInName.DiagnosticCode = "MG_PROPERTY";
+        MaterialNodePropertyDefinition fnInDefault;
+        fnInDefault.Name = "defaultValue";
+        fnInDefault.Kind = MaterialPropertyKind::Number;
+        fnInDefault.AllowAnyNumberType = true;
+        fnInDefault.Required = false;
+        fnInput.Properties = {std::move(fnInName), std::move(fnInDefault)};
+        for (auto type : types)
+            fnInput.Signatures.push_back({{}, {{"value", type, {}}}});
+        Add(registry, std::move(fnInput));
+
+        MaterialNodeDefinition fnOutput; fnOutput.Type = "FunctionOutput";
+        auto fnOutName = StringProperty("name"); fnOutName.Required = true; fnOutName.DiagnosticCode = "MG_PROPERTY";
+        fnOutput.Properties = {std::move(fnOutName)};
+        for (auto type : types)
+            fnOutput.Signatures.push_back({{Input("value", type, 0.0f)}, {}});
+        Add(registry, std::move(fnOutput));
+
+        MaterialNodeDefinition fnCall; fnCall.Type = "MaterialFunctionCall";
+        auto fnCallPath = StringProperty("functionPath"); fnCallPath.Required = true; fnCallPath.DiagnosticCode = "MG_FUNCTION_MISSING";
+        fnCall.Properties = {std::move(fnCallPath)};
+        fnCall.Signatures = { { {}, {} } };
+        Add(registry, std::move(fnCall));
+
+        MaterialNodeDefinition layerBlend; layerBlend.Type = "MaterialLayerBlend";
+        auto normDefA = Input("normalA", Type::Float3, 0.0f); normDefA.Default->Components = {0.0f, 0.0f, 1.0f};
+        auto normDefB = Input("normalB", Type::Float3, 0.0f); normDefB.Default->Components = {0.0f, 0.0f, 1.0f};
+        layerBlend.Signatures = {{
+            {
+                Input("baseColorA", Type::Float3, 0.5f),
+                std::move(normDefA),
+                Input("roughnessA", Type::Float, 0.5f),
+                Input("metallicA", Type::Float, 0.0f),
+                Input("baseColorB", Type::Float3, 0.5f),
+                std::move(normDefB),
+                Input("roughnessB", Type::Float, 0.5f),
+                Input("metallicB", Type::Float, 0.0f),
+                Input("alpha", Type::Float, 0.5f)
+            },
+            {
+                {"baseColor", Type::Float3, {}},
+                {"normal", Type::Float3, {}},
+                {"roughness", Type::Float, {}},
+                {"metallic", Type::Float, {}}
+            }
+        }};
+        Add(registry, std::move(layerBlend));
     }
 
     void RegisterChannels(MaterialNodeRegistry& registry) {

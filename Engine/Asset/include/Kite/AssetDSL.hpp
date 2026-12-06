@@ -31,7 +31,8 @@ namespace Kite {
         Prefab,
         NavMesh,
         FoliageSpecies,
-        MaterialInstance
+        MaterialInstance,
+        MaterialFunction
     };
 
     using AssetSourceLocation = TextSourceLocation;

@@ -66,6 +66,8 @@ namespace Kite {
                     return { CBAssetKind::Material, EditorIconId::Material, "Material Asset", "MATERIAL", EditorTheme::ToU32(EditorTheme::CatMaterial) };
                 case Kite::AssetKind::MaterialInstance:
                     return { CBAssetKind::Material, EditorIconId::Material, "Material Instance", "MAT INST", EditorTheme::ToU32(EditorTheme::CatMaterial) };
+                case Kite::AssetKind::MaterialFunction:
+                    return { CBAssetKind::Material, EditorIconId::Material, "Material Function", "MAT FUNC", EditorTheme::ToU32(EditorTheme::CatMaterial) };
                 case Kite::AssetKind::Texture:
                     return { CBAssetKind::Texture, EditorIconId::Material, "Texture Asset", "TEXTURE", EditorTheme::ToU32(EditorTheme::CatTexture) };
                 case Kite::AssetKind::Canvas:

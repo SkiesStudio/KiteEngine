@@ -55,6 +55,7 @@ namespace Kite {
         if (str == "NavMesh") return AssetKind::NavMesh;
         if (str == "FoliageSpecies") return AssetKind::FoliageSpecies;
         if (str == "MaterialInstance") return AssetKind::MaterialInstance;
+        if (str == "MaterialFunction") return AssetKind::MaterialFunction;
         return AssetKind::Unknown;
     }
 
@@ -77,6 +78,7 @@ namespace Kite {
             case AssetKind::NavMesh: return "NavMesh";
             case AssetKind::FoliageSpecies: return "FoliageSpecies";
             case AssetKind::MaterialInstance: return "MaterialInstance";
+            case AssetKind::MaterialFunction: return "MaterialFunction";
             case AssetKind::Unknown:
             default:
                 return "Unknown";
