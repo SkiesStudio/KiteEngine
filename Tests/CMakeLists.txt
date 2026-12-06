@@ -2506,6 +2506,29 @@ add_test(
 )
 set_tests_properties(KiteIESCookiesAndLightChannelsTests PROPERTIES LABELS "m37;lighting;gpu;validation" TIMEOUT 300)
 
+add_executable(KiteAreaShadowSSRAndLightingControlsTests
+    src/Test_AreaShadowSSRAndLightingControls.cpp
+)
+target_link_libraries(KiteAreaShadowSSRAndLightingControlsTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteAreaShadowSSRAndLightingControlsTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteAreaShadowSSRAndLightingControlsTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteAreaShadowSSRAndLightingControlsTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteAreaShadowSSRAndLightingControlsTests
+    COMMAND KiteAreaShadowSSRAndLightingControlsTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteAreaShadowSSRAndLightingControlsTests PROPERTIES LABELS "m37;lighting;gpu;validation" TIMEOUT 300)
+
 add_executable(KiteM44LiveVPAGAndLWCTests
     src/Test_M44LiveVPAGAndLWC.cpp
 )
