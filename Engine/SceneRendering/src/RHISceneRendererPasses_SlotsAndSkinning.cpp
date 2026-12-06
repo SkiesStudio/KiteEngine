@@ -255,6 +255,28 @@ namespace Kite {
             ? graph.Import("FogHistoryWrite", pp.FogHistoryWrite->GetNative()) : output;
         pp.FogScattering = pp.UseFog ? graph.Import("FogScattering", pp.FroxelScatteringTex->GetNative()) : output;
         pp.FogIntegrated = pp.UseFog ? graph.Import("FogIntegrated", pp.FroxelIntegratedTex->GetNative()) : output;
+
+        if (s.atmosphere.UsePhysicalAtmosphere && m_PhysicalAtmospherePass) {
+            s.atmosphere.TransmittanceLUT = m_PhysicalAtmospherePass->GetTransmittanceLUT();
+            s.atmosphere.MultiScatteringLUT = m_PhysicalAtmospherePass->GetMultiScatteringLUT();
+            s.atmosphere.SkyViewLUT = m_PhysicalAtmospherePass->GetSkyViewLUT();
+            s.atmosphere.AerialPerspectiveLUT = m_PhysicalAtmospherePass->GetAerialPerspectiveLUT();
+
+            const bool hasStaticLUTs = m_PhysicalAtmospherePass->HasStaticLUTHistory();
+            s.atmosphere.TransmittanceRes = (s.atmosphere.TransmittanceLUT && s.atmosphere.TransmittanceLUT->IsValid())
+                ? graph.Import("AtmoTransmittanceLUT", s.atmosphere.TransmittanceLUT->GetNative(), hasStaticLUTs)
+                : output;
+            s.atmosphere.MultiScatteringRes = (s.atmosphere.MultiScatteringLUT && s.atmosphere.MultiScatteringLUT->IsValid())
+                ? graph.Import("AtmoMultiScatteringLUT", s.atmosphere.MultiScatteringLUT->GetNative(), hasStaticLUTs)
+                : output;
+            s.atmosphere.SkyViewRes = (s.atmosphere.SkyViewLUT && s.atmosphere.SkyViewLUT->IsValid())
+                ? graph.Import("AtmoSkyViewLUT", s.atmosphere.SkyViewLUT->GetNative(), false)
+                : output;
+            s.atmosphere.AerialPerspectiveRes = (pp.UseFog && s.atmosphere.AerialPerspectiveIntensity > 0.0f &&
+                                                 s.atmosphere.AerialPerspectiveLUT && s.atmosphere.AerialPerspectiveLUT->IsValid())
+                ? graph.Import("AtmoAerialPerspectiveLUT", s.atmosphere.AerialPerspectiveLUT->GetNative(), false)
+                : output;
+        }
         RHITexture* resolvedFogMediaTex = pp.UseFog ? (pp.FogHistoryWrite ? pp.FogHistoryWrite : pp.FroxelScatteringTex) : nullptr;
         pp.FogResolved = pp.UseFog ? (pp.FogHistoryWrite ? pp.FogHistoryOutput : pp.FogScattering) : output;
         s.activeFogConstants = pp.UseFog
@@ -493,6 +515,7 @@ namespace Kite {
         fs.UseDDGI = lt.UseDDGI;
         fs.UseTAA = pp.UseTAA;
         fs.UseDecals = vis.UseDecals;
+        fs.Atmosphere = &s.atmosphere;
         fs.ClearStage1Targets = false;
         fs.Stage1ReceiverGeomNormal = vis.Stage1GeomNormalTex;
         fs.Stage1ReceiverLayerMask = vis.Stage1LayerMaskTex;

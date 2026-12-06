@@ -665,6 +665,21 @@ namespace Kite {
             world.Skybox.ZenithColor = glm::vec4(sc.ZenithColor, 1.0f);
             world.Skybox.HorizonColor = glm::vec4(sc.HorizonColor, 1.0f);
             world.Skybox.GroundColor = glm::vec4(sc.GroundColor, 1.0f);
+            world.Skybox.PlanetRadiusKm = sc.PlanetRadiusKm;
+            world.Skybox.AtmosphereHeightKm = sc.AtmosphereHeightKm;
+            world.Skybox.RayleighScattering = sc.RayleighScattering;
+            world.Skybox.RayleighScaleHeightKm = sc.RayleighScaleHeightKm;
+            world.Skybox.MieScattering = sc.MieScattering;
+            world.Skybox.MieExtinction = sc.MieExtinction;
+            world.Skybox.MieScaleHeightKm = sc.MieScaleHeightKm;
+            world.Skybox.MieAnisotropy = sc.MieAnisotropy;
+            world.Skybox.OzoneAbsorption = sc.OzoneAbsorption;
+            world.Skybox.OzoneCenterKm = sc.OzoneCenterKm;
+            world.Skybox.OzoneWidthKm = sc.OzoneWidthKm;
+            world.Skybox.GroundAlbedo = sc.GroundAlbedo;
+            world.Skybox.AerialPerspectiveDistanceKm = sc.AerialPerspectiveDistanceKm;
+            world.Skybox.AerialPerspectiveIntensity = sc.AerialPerspectiveIntensity;
+            world.Skybox.AtmosphericWeatherTurbidity = sc.AtmosphericWeatherTurbidity;
             if (world.DirectionalLight.has_value()) {
                 world.Skybox.SunDirection = glm::vec4(world.DirectionalLight->Direction, 0.0f);
                 world.Skybox.SunColor=glm::vec4(world.DirectionalLight->Color*world.DirectionalLight->Intensity,1);

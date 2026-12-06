@@ -5,6 +5,7 @@
 #include "Passes/CaptureCoordinator.hpp"
 #include "Passes/DecalBufferPass.hpp"
 #include "Passes/FroxelFogPass.hpp"
+#include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/SceneFrameState.hpp"
 #include "Passes/VSMClusterCull.hpp"
 #include "Passes/VSMRenderPass.hpp"
@@ -159,6 +160,7 @@ namespace Kite {
               shadow(blackboard.Emplace<BlackboardShadow>()),
               lighting(blackboard.Emplace<BlackboardLighting>()),
               post(blackboard.Emplace<BlackboardPostProcess>()),
+              atmosphere(blackboard.Emplace<BlackboardAtmosphere>()),
               transient(blackboard.Emplace<BlackboardTransientPlan>()),
               scene(blackboard.Emplace<BlackboardSceneBindings>()) {}
 
@@ -174,6 +176,7 @@ namespace Kite {
         BlackboardShadow& shadow;
         BlackboardLighting& lighting;
         BlackboardPostProcess& post;
+        BlackboardAtmosphere& atmosphere;
         BlackboardTransientPlan& transient;
         BlackboardSceneBindings& scene;
 

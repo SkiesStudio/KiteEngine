@@ -70,6 +70,7 @@ namespace Kite {
         class ScreenSpaceReflectionPass;
         class PlanarReflectionPass;
         class FroxelFogPass;
+        class PhysicalAtmospherePass;
         class PostProcessPass;
         class ReflectionCapturePass;
         class DDGIPass;
@@ -577,6 +578,7 @@ namespace Kite {
         // Custom Material Program Cache
         CustomProgramCache& GetCustomProgramCache() { return m_CustomProgramCache; }
         const CustomProgramCache& GetCustomProgramCache() const { return m_CustomProgramCache; }
+        KITE_API uint32_t GetPhysicalAtmosphereRootSignatureDwords() const;
         KITE_API void SetAsyncMaterialGraphCompilation(bool enabled);
         KITE_API bool IsAsyncMaterialGraphCompilationEnabled() const;
         KITE_API AsyncMaterialCompileStats GetAsyncMaterialCompileStats() const;
@@ -723,6 +725,7 @@ namespace Kite {
         std::unique_ptr<Passes::ReflectionCapturePass> m_ReflectionCapturePass;
         std::unique_ptr<Passes::SubsurfaceScatteringPass> m_SubsurfaceScatteringPass;
         std::unique_ptr<Passes::FroxelFogPass> m_FroxelFogPass;
+        std::unique_ptr<Passes::PhysicalAtmospherePass> m_PhysicalAtmospherePass;
         std::unique_ptr<Passes::DDGIPass> m_DDGIPass;
         std::unique_ptr<Passes::PostProcessPass> m_PostProcessPass;
         std::unique_ptr<Passes::ShadowPass> m_ShadowPass;

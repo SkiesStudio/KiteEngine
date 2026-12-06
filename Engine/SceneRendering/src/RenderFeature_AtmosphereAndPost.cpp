@@ -4,6 +4,7 @@
 
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/FroxelFogPass.hpp"
+#include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/PostProcessPass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
@@ -75,6 +76,7 @@ namespace Kite {
                 const auto* base = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardBaseTargets>() : nullptr;
                 const auto* lt = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardLighting>() : nullptr;
                 const auto* pp = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardPostProcess>() : nullptr;
+                const auto* atmo = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardAtmosphere>() : nullptr;
                 if (!bs || !base || !lt || !pp || !ctx.View || !ctx.Graph || !ctx.Settings) return;
 
                 const auto& view = ctx.View->GetInput();
@@ -83,19 +85,46 @@ namespace Kite {
                 uint32_t dummyDispatch = 0u;
                 uint32_t* dispatchPtr = fs ? &fs->DispatchCount : &dummyDispatch;
 
+                if (bs->PhysicalAtmospherePass) {
+                    const bool runAerial = pp->UseFog && atmo && atmo->UsePhysicalAtmosphere &&
+                                           atmo->AerialPerspectiveIntensity > 0.0f &&
+                                           atmo->AerialPerspectiveRes != UINT32_MAX;
+                    bs->PhysicalAtmospherePass->SetFrameInputs({
+                        atmo && atmo->UsePhysicalAtmosphere,
+                        runAerial,
+                        atmo ? atmo->TransmittanceRes : UINT32_MAX,
+                        atmo ? atmo->MultiScatteringRes : UINT32_MAX,
+                        atmo ? atmo->SkyViewRes : UINT32_MAX,
+                        atmo ? atmo->AerialPerspectiveRes : UINT32_MAX,
+                        ctx.World,
+                        &view.Camera,
+                        ctx.Settings,
+                        fs ? fs->Lighting.Scene : SceneLighting{},
+                        bs->UnjitteredViewProjZO,
+                        dispatchPtr
+                    });
+                }
+
                 if (bs->FroxelFogPass) {
                     FroxelFogContract::FroxelShaderConstants fogConstants =
                         bs->ActiveFogConstants ? *bs->ActiveFogConstants : FroxelFogContract::FroxelShaderConstants{};
                     if (!(pp->FogHistoryRead && ctx.View->GetFroxelHistory().Valid)) {
                         fogConstants.TemporalParams.x = 0.0f;
                     }
+                    const bool useAerial = atmo && atmo->UsePhysicalAtmosphere &&
+                                           atmo->AerialPerspectiveIntensity > 0.0f &&
+                                           atmo->AerialPerspectiveRes != UINT32_MAX;
+                    fogConstants.TemporalParams.z = useAerial ? atmo->AerialPerspectiveMaxDistMeters : 0.0f;
+                    fogConstants.TemporalParams.w = useAerial ? atmo->AerialPerspectiveIntensity : 0.0f;
                     bs->FroxelFogPass->SetFrameInputs({
                         pp->UseFog,
                         { pp->FogOutSlot.Res, pp->FogInSlot.Res, base->SceneDepth, pp->FogDepthRes,
                           pp->FogScattering, pp->FogIntegrated,
                           base->Output, base->Output, false, false, pp->FogHistoryInput, pp->FogHistoryOutput,
                           pp->FogHistoryWrite != nullptr, pp->FogHistoryRead != nullptr,
-                          pp->FogNeedsColorCopy, pp->FogNeedsDepthCopy },
+                          pp->FogNeedsColorCopy, pp->FogNeedsDepthCopy,
+                          UINT32_MAX, false,
+                          useAerial ? atmo->AerialPerspectiveRes : base->Output, useAerial },
                         fogConstants, targets,
                         (pp->FogHistoryRead && ctx.View->GetFroxelHistory().Valid) ? pp->FogHistoryRead : nullptr,
                         pp->FogHistoryWrite,
@@ -105,7 +134,8 @@ namespace Kite {
                         bs->ForwardOpaquePass ? bs->ForwardOpaquePass->GetLightBuffer().GetCBV() : nullptr,
                         bs->ShadowPass ? bs->ShadowPass->GetCascadedShadows().GetConstantsCBV() : nullptr,
                         bs->ShadowPass ? bs->ShadowPass->GetLocalShadows().GetConstantsCBV() : nullptr,
-                        nullptr, nullptr, fs, pp->FogNeedsColorCopy, pp->FogNeedsDepthCopy
+                        nullptr, nullptr, fs, pp->FogNeedsColorCopy, pp->FogNeedsDepthCopy,
+                        useAerial ? atmo->AerialPerspectiveLUT : nullptr
                     });
                 }
                 if (bs->TransparentAndRefractionPass) {
@@ -207,6 +237,11 @@ namespace Kite {
                 if (!bs) return;
 
                 switch (phase) {
+                    case RenderFrameSchedulePhase::EarlyLightingCull:
+                        if (bs->PhysicalAtmospherePass) {
+                            AddPass(scheduler, *bs, *bs->PhysicalAtmospherePass);
+                        }
+                        break;
                     case RenderFrameSchedulePhase::VolumetricsFog:
                         if (bs->FroxelFogPass) {
                             AddPass(scheduler, *bs, *bs->FroxelFogPass);

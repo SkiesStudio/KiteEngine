@@ -66,10 +66,33 @@ namespace Kite::Passes {
             const uint32_t zeroCell[4]{ 0u, 0u, kClusterNoOverflow, 0u };
             const uint32_t zeroIndex = 0u;
             const ClusteredLightRecord zeroLight{};
+            RHITextureDesc fallbackAerialDesc{};
+            fallbackAerialDesc.Width = 1u;
+            fallbackAerialDesc.Height = 1u;
+            fallbackAerialDesc.Depth = 1u;
+            fallbackAerialDesc.Format = RHITextureFormat::RGBA16_FLOAT;
+            fallbackAerialDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
+            fallbackAerialDesc.DebugName = "FogFallbackNeutralAerial3D";
             if (!m_FallbackClusterHeader.Init(RHIBufferDesc::Structured(1u, sizeof(ClusterLightHeader), false, RHIMemoryLocation::HostUpload, "FogFallbackClusterHdr"), &disabledHdr) ||
                 !m_FallbackClusterGrid.Init(RHIBufferDesc::Structured(1u, sizeof(ClusterGridCell), false, RHIMemoryLocation::HostUpload, "FogFallbackClusterGrid"), zeroCell) ||
                 !m_FallbackClusterIndices.Init(RHIBufferDesc::Structured(1u, sizeof(uint32_t), false, RHIMemoryLocation::HostUpload, "FogFallbackClusterIdx"), &zeroIndex) ||
-                !m_FallbackClusterLights.Init(RHIBufferDesc::Structured(1u, sizeof(ClusteredLightRecord), false, RHIMemoryLocation::HostUpload, "FogFallbackClusterLights"), &zeroLight)) {
+                !m_FallbackClusterLights.Init(RHIBufferDesc::Structured(1u, sizeof(ClusteredLightRecord), false, RHIMemoryLocation::HostUpload, "FogFallbackClusterLights"), &zeroLight) ||
+                !m_FallbackNeutralAerial3D.Init(fallbackAerialDesc)) {
+                Shutdown();
+                return false;
+            }
+            const uint16_t neutralHalf[4]{ 0u, 0u, 0u, 0x3C00u }; // (0, 0, 0, 1.0)
+            nri::TextureSubresourceUploadDesc aerialSub{};
+            aerialSub.slices = neutralHalf;
+            aerialSub.sliceNum = 1u;
+            aerialSub.rowPitch = sizeof(neutralHalf);
+            aerialSub.slicePitch = sizeof(neutralHalf);
+            nri::TextureUploadDesc aerialUp{};
+            aerialUp.texture = m_FallbackNeutralAerial3D.GetNative();
+            aerialUp.subresources = &aerialSub;
+            aerialUp.planes = nri::PlaneBits::COLOR;
+            aerialUp.after = { nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::FRAGMENT_SHADER };
+            if (RHIDevice::Get().UploadData(&aerialUp, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
                 Shutdown();
                 return false;
             }
@@ -105,6 +128,7 @@ namespace Kite::Passes {
         m_FallbackClusterGrid.Shutdown();
         m_FallbackClusterIndices.Shutdown();
         m_FallbackClusterLights.Shutdown();
+        m_FallbackNeutralAerial3D.Shutdown();
         m_Initialized = false;
     }
 
@@ -262,6 +286,7 @@ namespace Kite::Passes {
             makeRange(2, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
             makeRange(3, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
             makeRange(0, nri::DescriptorType::SAMPLER, nri::StageBits::FRAGMENT_SHADER),
+            makeRange(6, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
         };
         nri::DescriptorSetDesc applyDescSet{};
         applyDescSet.registerSpace = 1;
@@ -346,7 +371,8 @@ namespace Kite::Passes {
                 sets[6] = pool.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
                 if (!sets[1] || !sets[7] || !sets[4] || !sets[5] || !sets[6] ||
                     (injectShadows && (!sets[0] || !pool.UpdateSampler(sets[0], 2, 0, m_FogShadowSampler.GetNative()))) ||
-                    !pool.UpdateSampler(sets[6], 4, 0, m_FogSampler.GetNative())) {
+                    !pool.UpdateSampler(sets[6], 4, 0, m_FogSampler.GetNative()) ||
+                    !pool.UpdateTexture(sets[6], 5, 0, m_FallbackNeutralAerial3D.GetSRV())) {
                     return false;
                 }
                 if (m_ReprojectPipeline) {
@@ -415,6 +441,10 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("FroxelFogPass: failed to prepare reprojection uniform");
         }
         if (context.Graph) {
+            if (!m_Frame->Resources.UseAerialPerspective &&
+                !context.Graph->DeclareRead("FogApply", m_FallbackNeutralAerial3D.GetSRV())) {
+                return RenderPassResult::Failed("FroxelFogPass: aerial fallback declaration failed");
+            }
             if (m_Frame->FrameState) {
                 if (m_Frame->FrameState->ForwardPass) {
                     m_Frame->LightCBV = m_Frame->FrameState->ForwardPass->GetLightBuffer().GetCBV();
@@ -505,7 +535,7 @@ namespace Kite::Passes {
             m_Frame->OpaqueColor, m_Frame->OpaqueDepth,
             m_Frame->LightCBV, m_Frame->CascadeCBV, m_Frame->LocalShadowCBV,
             cascadeAtlas, localAtlas, m_Frame->FrameState,
-            m_Frame->NeedsColorCopy, m_Frame->NeedsDepthCopy};
+            m_Frame->NeedsColorCopy, m_Frame->NeedsDepthCopy, m_Frame->AerialPerspectiveLUT};
         return Record(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("FroxelFogPass: recording failed");
@@ -597,12 +627,16 @@ namespace Kite::Passes {
         graph.AddPass("FogIntegrate", RenderGraph::PassQueue::AsyncCompute, {
             {media, Layout::ShaderResource},
             {r.FroxelIntegrated, Layout::ShaderResourceStorage, Access::Write}});
-        graph.AddPass("FogApply", {
+        std::vector<RenderGraph::Use> applyUses{
             {r.Input, Layout::ShaderResource},
             {r.Depth, Layout::ShaderResource},
             {r.FroxelIntegrated, Layout::ShaderResource},
             {media, Layout::ShaderResource},
-            {r.SceneColor, Layout::ColorAttachment, Access::Write, Load::Clear}});
+            {r.SceneColor, Layout::ColorAttachment, Access::Write, Load::Clear}};
+        if (r.UseAerialPerspective) {
+            applyUses.push_back({r.AerialPerspectiveLUT, Layout::ShaderResource});
+        }
+        graph.AddPass("FogApply", std::move(applyUses));
     }
 
     bool FroxelFogPass::Record(RHICommandBuffer& commands, const FroxelFogRecordInputs& i,
@@ -746,11 +780,15 @@ namespace Kite::Passes {
         integrateCmd.Dispatch((gridW + 7u) / 8u, (gridH + 7u) / 8u, 1u);
         ++i.DispatchCount;
 
+        nri::Descriptor* aerialSRV = (i.AerialPerspectiveLUT && i.AerialPerspectiveLUT->IsValid() && i.AerialPerspectiveLUT->GetSRV())
+            ? i.AerialPerspectiveLUT->GetSRV()
+            : m_FallbackNeutralAerial3D.GetSRV();
         if (!recorder.BeginPass("FogApply") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
             !pool.UpdateTexture(applyDescriptorSet, 0, 0, color->GetSRV()) ||
             !pool.UpdateTexture(applyDescriptorSet, 1, 0, depth->GetSRV()) ||
             !pool.UpdateTexture(applyDescriptorSet, 2, 0, integrated->GetSRV()) ||
-            !pool.UpdateTexture(applyDescriptorSet, 3, 0, resolved->GetSRV())) {
+            !pool.UpdateTexture(applyDescriptorSet, 3, 0, resolved->GetSRV()) ||
+            !aerialSRV || !pool.UpdateTexture(applyDescriptorSet, 5, 0, aerialSRV)) {
             return false;
         }
         auto& applyCmd = recorder.Commands();

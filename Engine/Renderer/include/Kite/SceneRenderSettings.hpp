@@ -200,6 +200,12 @@ namespace Kite {
         // M29B Multi-Queue & Dynamic Resolution Scaling Controls
         bool EnableAsyncCompute = true;
         float RenderScale = 1.0f; // Dynamic internal render scale [0.50f, 1.00f] (OutputDisplayExtent stays native)
+
+        // M37 Wave 0: Physical Atmosphere, Dynamic Sky IBL & Volumetric Clouds
+        bool EnablePhysicalAtmosphere = true;
+        bool EnableVolumetricClouds = true;
+        bool EnableDynamicSkyIBL = true;
+        uint32_t DynamicSkyIBLAmortizationFrames = 6u;
     };
 
 }

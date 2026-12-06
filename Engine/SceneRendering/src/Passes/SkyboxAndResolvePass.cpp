@@ -132,7 +132,7 @@ namespace Kite::Passes {
 
         nri::DescriptorRangeDesc range{};
         range.baseRegisterIndex = 0;
-        range.descriptorNum = 1;
+        range.descriptorNum = 3;
         range.descriptorType = nri::DescriptorType::TEXTURE;
         range.shaderStages = nri::StageBits::FRAGMENT_SHADER;
 
@@ -210,14 +210,21 @@ namespace Kite::Passes {
         }
         nri::DescriptorSet* allocated = pool.AllocateDescriptorSet(m_SkyboxPipelineLayout, 0);
         if (!allocated) return nullptr;
-        if (!pool.UpdateTexture(allocated, 0, 0, RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV())) {
+        nri::Descriptor* defaultEnvSRV = RHIMaterial::GetDefaultIrradianceCubemap()
+            ? RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV() : nullptr;
+        nri::Descriptor* defaultWhiteSRV = RHIMaterial::GetDefaultWhiteTexture()
+            ? RHIMaterial::GetDefaultWhiteTexture()->GetSRV() : nullptr;
+        if (!defaultEnvSRV || !defaultWhiteSRV ||
+            !pool.UpdateTextureRange(allocated, 0, 0, { defaultEnvSRV, defaultWhiteSRV, defaultWhiteSRV })) {
             return nullptr;
         }
         SkyboxPoolEntry entry{};
         entry.PoolHandle = poolHandle;
         entry.Set = allocated;
-        entry.BoundEnvironmentSRV = RHIDevice::Get().GetResources().AcquireNative(
-            RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV()).GetHandle();
+        entry.BoundEnvironmentSRV = RHIDevice::Get().GetResources().AcquireNative(defaultEnvSRV).GetHandle();
+        const RHIResourceHandle defaultWhiteHandle = RHIDevice::Get().GetResources().AcquireNative(defaultWhiteSRV).GetHandle();
+        entry.BoundSkyViewSRV = defaultWhiteHandle;
+        entry.BoundTransmittanceSRV = defaultWhiteHandle;
         m_SkyboxPoolSets.push_back(entry);
         m_SkyboxDescriptorSet = allocated;
         return allocated;
@@ -242,6 +249,36 @@ namespace Kite::Passes {
             }
         }
         return pool.UpdateTexture(targetSet, 0, 0, srv);
+    }
+
+    bool SkyboxAndResolvePass::UpdatePhysicalAtmosphereTextures(RHIDescriptorPool& pool,
+                                                                nri::Descriptor* skyViewSRV,
+                                                                nri::Descriptor* transmittanceSRV) {
+        nri::Descriptor* defaultWhiteSRV = RHIMaterial::GetDefaultWhiteTexture()
+            ? RHIMaterial::GetDefaultWhiteTexture()->GetSRV() : nullptr;
+        nri::Descriptor* effectiveSkyView = skyViewSRV ? skyViewSRV : defaultWhiteSRV;
+        nri::Descriptor* effectiveTrans = transmittanceSRV ? transmittanceSRV : defaultWhiteSRV;
+        if (!effectiveSkyView || !effectiveTrans) return false;
+
+        nri::DescriptorSet* targetSet = ResolveSkyboxSet(pool);
+        if (!targetSet) return false;
+        const RHIResourceHandle poolHandle = pool.AcquireLease().GetHandle();
+        const RHIResourceHandle skyHandle = RHIDevice::Get().GetResources().AcquireNative(effectiveSkyView).GetHandle();
+        const RHIResourceHandle transHandle = RHIDevice::Get().GetResources().AcquireNative(effectiveTrans).GetHandle();
+        for (auto& entry : m_SkyboxPoolSets) {
+            if (entry.PoolHandle == poolHandle) {
+                if (entry.BoundSkyViewSRV == skyHandle && entry.BoundTransmittanceSRV == transHandle) {
+                    return true;
+                }
+                if (!pool.UpdateTextureRange(targetSet, 0, 1, { effectiveSkyView, effectiveTrans })) {
+                    return false;
+                }
+                entry.BoundSkyViewSRV = skyHandle;
+                entry.BoundTransmittanceSRV = transHandle;
+                return true;
+            }
+        }
+        return pool.UpdateTextureRange(targetSet, 0, 1, { effectiveSkyView, effectiveTrans });
     }
 
     bool SkyboxAndResolvePass::ComputeSkyboxState(
@@ -284,7 +321,8 @@ namespace Kite::Passes {
             activeSkybox.EnvironmentRotation = world.Skybox.EnvironmentRotation;
         }
         const bool hdrEnvironment = activeSkybox.Type == SkyboxType::HDRCubemap && bool(env.GetEnvironment().Ready());
-        if (!(activeSkybox.Enabled && (activeSkybox.Type == SkyboxType::ProceduralAtmospheric || hdrEnvironment))) {
+        const bool physicalAtmosphere = activeSkybox.Type == SkyboxType::PhysicalAtmosphere && settings.EnablePhysicalAtmosphere;
+        if (!(activeSkybox.Enabled && (activeSkybox.Type == SkyboxType::ProceduralAtmospheric || hdrEnvironment || physicalAtmosphere))) {
             return false;
         }
         glm::vec3 sunDir = world.DirectionalLight && activeSkybox.SyncWithSun
@@ -320,6 +358,15 @@ namespace Kite::Passes {
             outConstants.Reserved[0] = glm::vec4(1, static_cast<float>(authoredScale * env.GetEnvironment().SourceExposure()), rotation, 0);
             outConstants.Params.z = linearHdrOutput ? -1.f : 0.f;
             outConstants.Params.w = linearHdrOutput ? 1.f : 2.2f;
+        } else if (physicalAtmosphere) {
+            const float skyExposure = std::isfinite(activeSkybox.Exposure) ? std::max(0.0f, activeSkybox.Exposure) : 1.0f;
+            const float skyIntensity = std::isfinite(activeSkybox.Intensity) ? std::max(0.0f, activeSkybox.Intensity) : 1.0f;
+            const float planetRadiusKm = world.Skybox.Authored ? (std::max)(world.Skybox.PlanetRadiusKm, 100.0f) : 6360.0f;
+            const float atmoHeightKm = world.Skybox.Authored ? (std::max)(world.Skybox.AtmosphereHeightKm, 5.0f) : 100.0f;
+            const float camAltKm = std::clamp(std::max(0.0f, skyCam.GetPosition().y) * 0.001f + 0.05f, 0.002f, std::max(1.0f, atmoHeightKm - 0.5f));
+            outConstants.Reserved[0] = glm::vec4(2.0f, skyExposure, skyIntensity, 0.0f);
+            outConstants.Reserved[1] = glm::vec4(camAltKm, planetRadiusKm, planetRadiusKm + atmoHeightKm, activeSkybox.SunSize);
+            outConstants.Reserved[2] = glm::vec4(std::max(0.0f, sunIntensity * skyIntensity), dayFactor, 0.0f, 0.0f);
         }
 
         auto* self = const_cast<SkyboxAndResolvePass*>(this);

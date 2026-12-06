@@ -54,6 +54,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/SubsurfaceScatteringPass.cpp
     src/Passes/PlanarReflectionPass.cpp
     src/Passes/FroxelFogPass.cpp
+    src/Passes/PhysicalAtmospherePass.cpp
     src/Passes/PostProcessPass.cpp
     src/Passes/PostProcessPass_Stages.cpp
     src/Passes/ReflectionCapturePass.cpp

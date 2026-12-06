@@ -1,4 +1,5 @@
 #include "ForwardOpaquePassInternal.hpp"
+#include <Kite/RenderFrameBlackboard.hpp>
 
 namespace Kite::Passes {
     using namespace Kite::RHI;
@@ -383,6 +384,15 @@ namespace Kite::Passes {
             ? env.GetEnvironment().Ready()->Radiance
             : RHIMaterial::GetDefaultIrradianceCubemap();
         if (!skyTexture || !skybox.UpdateEnvironmentTexture(activeSlot.DescriptorPool, skyTexture->GetSRV())) {
+            return RenderPassResult::Failed("lighting/environment preparation failed");
+        }
+        nri::Descriptor* atmoSkyViewSRV = (fs.Atmosphere && fs.Atmosphere->UsePhysicalAtmosphere &&
+                                           fs.Atmosphere->SkyViewLUT && fs.Atmosphere->SkyViewLUT->IsValid())
+            ? fs.Atmosphere->SkyViewLUT->GetSRV() : nullptr;
+        nri::Descriptor* atmoTransSRV = (fs.Atmosphere && fs.Atmosphere->UsePhysicalAtmosphere &&
+                                         fs.Atmosphere->TransmittanceLUT && fs.Atmosphere->TransmittanceLUT->IsValid())
+            ? fs.Atmosphere->TransmittanceLUT->GetSRV() : nullptr;
+        if (!skybox.UpdatePhysicalAtmosphereTextures(activeSlot.DescriptorPool, atmoSkyViewSRV, atmoTransSRV)) {
             return RenderPassResult::Failed("lighting/environment preparation failed");
         }
 

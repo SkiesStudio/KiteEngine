@@ -29,7 +29,20 @@ namespace Kite {
                     const double intensity=result.AmbientIntensity*exposure;
                     result.AmbientIntensity=intensity<=1e12?static_cast<float>(intensity):0;
                 }
-                result.AmbientColor=(glm::vec3(world.Skybox.ZenithColor)+glm::vec3(world.Skybox.HorizonColor)+glm::vec3(world.Skybox.GroundColor))/3.0f;
+                if(world.Skybox.Type==2) {
+                    const glm::vec3 sd = glm::dot(result.SunDirection, result.SunDirection) > 1e-6f
+                        ? glm::normalize(result.SunDirection)
+                        : glm::normalize(glm::vec3(world.Skybox.SunDirection));
+                    const float elev = sd.y;
+                    const float dayT = std::clamp(elev * 3.0f + 0.5f, 0.0f, 1.0f);
+                    const float horizonT = std::clamp(1.0f - std::abs(elev) * 4.0f, 0.0f, 1.0f);
+                    const glm::vec3 dayTint(0.28f, 0.42f, 0.65f);
+                    const glm::vec3 twilightTint(0.45f, 0.28f, 0.22f);
+                    const glm::vec3 nightTint(0.02f, 0.03f, 0.06f);
+                    result.AmbientColor = glm::mix(nightTint, glm::mix(dayTint, twilightTint, horizonT * 0.5f), dayT);
+                } else {
+                    result.AmbientColor=(glm::vec3(world.Skybox.ZenithColor)+glm::vec3(world.Skybox.HorizonColor)+glm::vec3(world.Skybox.GroundColor))/3.0f;
+                }
             }
         }
         // Match the native lux-to-radiance convention for artist and physical inputs.

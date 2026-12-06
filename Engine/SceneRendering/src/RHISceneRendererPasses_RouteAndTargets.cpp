@@ -3,7 +3,9 @@
 #include "Passes/DecalBufferPass.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/FroxelFogPass.hpp"
+#include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/GTAOPass.hpp"
+#include <Kite/LightingComponents.hpp>
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
@@ -43,12 +45,14 @@ namespace Kite {
         auto& lt = s.lighting;
         auto& pp = s.post;
         auto& sh = s.shadow;
+        auto& atmo = s.atmosphere;
 
         base = {};
         vis = {};
         sh = {};
         lt = {};
         pp = {};
+        atmo = {};
 
         base.Width = width;
         base.Height = height;
@@ -399,10 +403,28 @@ namespace Kite {
         const ExposureHistoryFrame prevExposureHistory = viewCtx.GetExposureHistory();
         pp.ResetAutoExposure = pp.UseAutoExposure && (!prevExposureHistory.Valid || !prevExposureHistory.AutoExposureEnabled);
 
+        atmo.UsePhysicalAtmosphere = settings.EnableSkybox && settings.EnablePhysicalAtmosphere &&
+            world.Skybox.Authored && world.Skybox.Enabled &&
+            (world.Skybox.Type == static_cast<int>(SkyboxType::PhysicalAtmosphere)) &&
+            m_PhysicalAtmospherePass && m_PhysicalAtmospherePass->IsInitialized();
+        if (atmo.UsePhysicalAtmosphere) {
+            atmo.AerialPerspectiveMaxDistMeters = (std::max)(0.5f, world.Skybox.AerialPerspectiveDistanceKm) * 1000.0f;
+            atmo.AerialPerspectiveIntensity = (std::max)(0.0f, world.Skybox.AerialPerspectiveIntensity);
+        }
+
         s.lightingFrame = m_LightingService.BuildFrame(world, settings);
-        s.froxelMedia = settings.EnableVolumetricFog
-            ? FroxelFogContract::ResolveMediaState(world, settings, s.lightingFrame)
-            : FroxelFogContract::FroxelMediaState{};
+        const bool wantsAerialOnlyFogPass = !settings.EnableVolumetricFog &&
+            atmo.UsePhysicalAtmosphere && atmo.AerialPerspectiveIntensity > 0.0f;
+        if (settings.EnableVolumetricFog) {
+            s.froxelMedia = FroxelFogContract::ResolveMediaState(world, settings, s.lightingFrame);
+        } else if (wantsAerialOnlyFogPass) {
+            SceneRenderSettings aerialFogSettings = settings;
+            aerialFogSettings.EnableVolumetricFog = true;
+            s.froxelMedia = FroxelFogContract::ResolveMediaState(world, aerialFogSettings, s.lightingFrame);
+            s.froxelMedia.EffectiveBaseDensity = 0.0f;
+        } else {
+            s.froxelMedia = FroxelFogContract::FroxelMediaState{};
+        }
         pp.FroxelScatteringTex = viewTargets ? viewTargets->GetFroxelScattering() : nullptr;
         pp.FroxelIntegratedTex = viewTargets ? viewTargets->GetFroxelIntegrated() : nullptr;
         const bool froxelTargetsReady = pp.FroxelScatteringTex && pp.FroxelScatteringTex->IsValid() &&
@@ -412,7 +434,8 @@ namespace Kite {
         const bool fogPipelinesReady = m_FroxelFogPass && m_FroxelFogPass->IsInitialized() &&
             m_ForwardOpaquePass->GetLightBuffer().IsValid() && m_ForwardOpaquePass->GetLightBuffer().GetCBV() != nullptr;
         pp.InjectFogShadows = m_FroxelFogPass && m_FroxelFogPass->SupportsShadowInjection();
-        pp.UseFog = settings.EnableVolumetricFog && s.froxelMedia.Valid && base.SampleCount == 1 &&
+        const bool wantsFogOrAerial = settings.EnableVolumetricFog || wantsAerialOnlyFogPass;
+        pp.UseFog = wantsFogOrAerial && s.froxelMedia.Valid && base.SampleCount == 1 &&
             inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
             (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             froxelTargetsReady && fogPipelinesReady && m_FroxelFogPass->EnsureDescriptorSets();

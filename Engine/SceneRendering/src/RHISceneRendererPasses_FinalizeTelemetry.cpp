@@ -5,6 +5,7 @@
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/FroxelFogPass.hpp"
+#include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
@@ -197,6 +198,7 @@ namespace Kite {
         if (m_ReflectionCapturePass) m_ReflectionCapturePass->StampCompletion(frameCompletion);
         if (m_SubsurfaceScatteringPass) m_SubsurfaceScatteringPass->StampCompletion(frameCompletion);
         if (m_FroxelFogPass) m_FroxelFogPass->StampCompletion(frameCompletion);
+        if (m_PhysicalAtmospherePass) m_PhysicalAtmospherePass->StampCompletion(frameCompletion);
         if (m_DDGIPass) m_DDGIPass->StampCompletion(frameCompletion);
         if (m_PostProcessPass) m_PostProcessPass->StampCompletion(frameCompletion);
 

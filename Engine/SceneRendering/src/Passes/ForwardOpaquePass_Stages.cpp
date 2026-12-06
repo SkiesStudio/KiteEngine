@@ -1,4 +1,5 @@
 #include "ForwardOpaquePassInternal.hpp"
+#include <Kite/RenderFrameBlackboard.hpp>
 
 namespace Kite::Passes {
     using namespace Kite::RHI;
@@ -437,6 +438,14 @@ namespace Kite::Passes {
             opaqueUses.push_back({fs.DecalDBufferNormalRes, Layout::ShaderResource});
             opaqueUses.push_back({fs.DecalDBufferRoughMetalRes, Layout::ShaderResource});
         }
+        if (fs.Atmosphere && fs.Atmosphere->UsePhysicalAtmosphere) {
+            if (fs.Atmosphere->SkyViewRes != UINT32_MAX) {
+                opaqueUses.push_back({fs.Atmosphere->SkyViewRes, Layout::ShaderResource});
+            }
+            if (fs.Atmosphere->TransmittanceRes != UINT32_MAX) {
+                opaqueUses.push_back({fs.Atmosphere->TransmittanceRes, Layout::ShaderResource});
+            }
+        }
         std::vector<std::string> afterPasses;
         if (fs.UseVSM) {
             afterPasses.emplace_back("VSMMarkPages");
@@ -472,10 +481,19 @@ namespace Kite::Passes {
         if (!DeclareForwardSceneReads(graph, "OpaqueAndSky", fs)) {
             return RenderPassResult::Failed("OpaqueAndSky: forward resource declaration failed");
         }
-        if (context.Settings->EnableSkybox && m_SkyboxPass->GetSkyboxPipeline() && fs.Lighting.Scene.Environment &&
-            (!graph.DeclareRead("OpaqueAndSky", m_SkyboxPass->GetSkyboxDescriptorSet()) ||
-             !graph.DeclareRead("OpaqueAndSky", m_SkyboxPass->GetSkyboxConstantBuffer().GetCBV()))) {
-            return RenderPassResult::Failed("OpaqueAndSky: skybox resource declaration failed");
+        if (context.Settings->EnableSkybox && m_SkyboxPass->GetSkyboxPipeline() && fs.Lighting.Scene.Environment) {
+            nri::Descriptor* atmoSkyViewSRV = (fs.Atmosphere && fs.Atmosphere->UsePhysicalAtmosphere &&
+                                               fs.Atmosphere->SkyViewLUT && fs.Atmosphere->SkyViewLUT->IsValid())
+                ? fs.Atmosphere->SkyViewLUT->GetSRV() : nullptr;
+            nri::Descriptor* atmoTransSRV = (fs.Atmosphere && fs.Atmosphere->UsePhysicalAtmosphere &&
+                                             fs.Atmosphere->TransmittanceLUT && fs.Atmosphere->TransmittanceLUT->IsValid())
+                ? fs.Atmosphere->TransmittanceLUT->GetSRV() : nullptr;
+            if (!m_SkyboxPass->UpdatePhysicalAtmosphereTextures(
+                    m_Slots[m_ActiveSlot].DescriptorPool, atmoSkyViewSRV, atmoTransSRV) ||
+                !graph.DeclareRead("OpaqueAndSky", m_SkyboxPass->GetSkyboxDescriptorSet()) ||
+                !graph.DeclareRead("OpaqueAndSky", m_SkyboxPass->GetSkyboxConstantBuffer().GetCBV())) {
+                return RenderPassResult::Failed("OpaqueAndSky: skybox resource declaration failed");
+            }
         }
         if (context.Settings->EnableParticles && fs.VFXPass && context.World->VFX.HasOpaqueMeshes()) {
             std::string vfxErr;

@@ -93,9 +93,85 @@ float Hash21(float2 p) {
 // =============================================================================
 // PIXEL SHADER ENTRY POINT - Analytical Rayleigh & Mie Scattering
 // =============================================================================
-TextureCube u_EnvironmentCube : register(t0,space1);
-SamplerState u_EnvironmentSampler : register(s0,space0);
+TextureCube       u_EnvironmentCube      : register(t0, space1);
+Texture2D<float4> u_AtmoSkyViewLUT       : register(t1, space1);
+Texture2D<float4> u_AtmoTransmittanceLUT : register(t2, space1);
+SamplerState      u_EnvironmentSampler   : register(s0, space0);
+
+float2 SkyboxAtmoTransmittanceUV(float r, float mu, float groundR, float topR) {
+    float H = sqrt(max(topR * topR - groundR * groundR, 1e-4));
+    float rho = sqrt(max(r * r - groundR * groundR, 0.0));
+    float disc = r * r * (mu * mu - 1.0) + topR * topR;
+    float d = max(-r * mu + sqrt(max(disc, 0.0)), 0.0);
+    float dMin = topR - r;
+    float dMax = rho + H;
+    float2 uv = saturate(float2((d - dMin) / max(dMax - dMin, 1e-5), rho / max(H, 1e-5)));
+    return (uv * float2(255.0, 63.0) + 0.5) / float2(256.0, 64.0);
+}
+
 float4 PSMain(VSOutput input) : SV_Target {
+    if (u_Reserved[0].x > 1.5) {
+        float3 dir = normalize(input.ViewRay);
+        float3 sunDir = normalize(u_SunDirection.xyz);
+        float camAltKm = u_Reserved[1].x;
+        float groundR = max(u_Reserved[1].y, 100.0);
+        float topR = max(u_Reserved[1].z, groundR + 5.0);
+        float r = groundR + camAltKm;
+
+        float phi = atan2(dir.z, dir.x);
+        float uNorm = saturate((phi + 3.14159265359) / (2.0 * 3.14159265359));
+        float u = (uNorm * 191.0 + 0.5) / 192.0;
+
+        float lat = asin(clamp(dir.y, -1.0, 1.0));
+        float cosHorizon = sqrt(max(r * r - groundR * groundR, 0.0)) / r;
+        float horizonLat = -acos(clamp(cosHorizon, -1.0, 1.0));
+        float v;
+        if (lat >= horizonLat) {
+            float coord = sqrt(saturate((lat - horizonLat) / max(1.57079632679 - horizonLat, 1e-4)));
+            v = 0.5 + 0.5 * coord;
+        } else {
+            float coord = sqrt(saturate((horizonLat - lat) / max(horizonLat + 1.57079632679, 1e-4)));
+            v = 0.5 - 0.5 * coord;
+        }
+        v = clamp(v, 0.5 / 108.0, 107.5 / 108.0);
+
+        float3 skyColor = max(u_AtmoSkyViewLUT.SampleLevel(u_EnvironmentSampler, float2(u, v), 0.0).rgb, 0.0);
+
+        float cosTheta = dot(dir, sunDir);
+        float dayFactor = u_SunColor.w;
+        if (cosTheta > 0.0 && lat >= horizonLat - 0.01 && dot(u_SunColor.rgb, u_SunColor.rgb) > 0.0) {
+            float sunAngle = acos(clamp(cosTheta, -1.0, 1.0));
+            float radius = max(u_Params.x, 0.005);
+            float disk = 1.0 - smoothstep(radius * 0.90, radius * 1.08, sunAngle);
+            float2 transUV = SkyboxAtmoTransmittanceUV(r, sunDir.y, groundR, topR);
+            float3 sunT = max(u_AtmoTransmittanceLUT.SampleLevel(u_EnvironmentSampler, transUV, 0.0).rgb, 0.0);
+            skyColor += u_SunColor.rgb * sunT * disk * 18.0 * dayFactor;
+        }
+
+        if (dir.y > 0.05 && dayFactor < 0.6) {
+            float2 starCoord = float2(atan2(dir.z, dir.x) * 150.0, dir.y * 300.0);
+            float starRand = Hash21(floor(starCoord));
+            if (starRand > 0.993) {
+                float starBrightness = (starRand - 0.993) / 0.007;
+                float nightFade = (1.0 - dayFactor) * smoothstep(0.05, 0.2, dir.y);
+                skyColor += (starBrightness * 1.5).xxx * nightFade;
+            }
+        }
+
+        skyColor = clamp(skyColor, 0.0, 65000.0);
+        int toneMapMode = (int)u_Params.z;
+        if (toneMapMode < 0) {
+            return float4(skyColor, 1.0);
+        }
+        float expVal = (u_Reserved[0].y > 0.0) ? u_Reserved[0].y : 1.0;
+        float3 exposed = skyColor * expVal;
+        float3 mappedColor = (toneMapMode == 0) ? ToneMapACES(exposed)
+                           : (toneMapMode == 1) ? ToneMapReinhard(exposed)
+                           : (toneMapMode == 2) ? ToneMapUncharted2(exposed)
+                           : saturate(exposed);
+        float gamma = (u_Params.w > 0.0) ? u_Params.w : 2.2;
+        return float4(pow(max(mappedColor, 0.0.xxx), 1.0 / gamma), 1.0);
+    }
     if(u_Reserved[0].x>0.5) {
         float3 environmentRay=normalize(input.ViewRay);
         float angle=u_Reserved[0].z;

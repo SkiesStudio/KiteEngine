@@ -1173,7 +1173,7 @@ namespace Kite {
                 MakeProperty<SkyboxComponent, &SkyboxComponent::Enabled>("Enabled", PropertyType::Bool),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::EnvironmentLighting>("EnvironmentLighting", PropertyType::Bool),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::Type>("SkyboxType", PropertyType::Int32)
-                    .WithRange(0.0f, 1.0f, 1.0f),
+                    .WithRange(0.0f, 2.0f, 1.0f),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::HDRPath>("HDRPath", PropertyType::String,
                     kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Texture"),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::Intensity>("Intensity", PropertyType::Float)
@@ -1196,7 +1196,34 @@ namespace Kite {
                     kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.0f, 360.0f, 0.5f),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::CustomElevation>("CustomElevation", PropertyType::Float,
                     kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(-90.0f, 90.0f, 0.5f),
-                MakeProperty<SkyboxComponent, &SkyboxComponent::HemisphereAmbient>("HemisphereAmbient", PropertyType::Bool)
+                MakeProperty<SkyboxComponent, &SkyboxComponent::HemisphereAmbient>("HemisphereAmbient", PropertyType::Bool),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::PlanetRadiusKm>("PlanetRadiusKm", PropertyType::Float)
+                    .WithRange(1000.0f, 20000.0f, 10.0f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::AtmosphereHeightKm>("AtmosphereHeightKm", PropertyType::Float)
+                    .WithRange(10.0f, 300.0f, 1.0f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::RayleighScattering>("RayleighScattering", PropertyType::Vec3),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::RayleighScaleHeightKm>("RayleighScaleHeightKm", PropertyType::Float)
+                    .WithRange(0.5f, 32.0f, 0.1f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::MieScattering>("MieScattering", PropertyType::Float)
+                    .WithRange(0.0f, 0.1f, 0.0001f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::MieExtinction>("MieExtinction", PropertyType::Float)
+                    .WithRange(0.0f, 0.1f, 0.0001f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::MieScaleHeightKm>("MieScaleHeightKm", PropertyType::Float)
+                    .WithRange(0.1f, 16.0f, 0.05f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::MieAnisotropy>("MieAnisotropy", PropertyType::Float)
+                    .WithRange(-0.95f, 0.95f, 0.01f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::OzoneAbsorption>("OzoneAbsorption", PropertyType::Vec3),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::OzoneCenterKm>("OzoneCenterKm", PropertyType::Float)
+                    .WithRange(5.0f, 60.0f, 0.5f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::OzoneWidthKm>("OzoneWidthKm", PropertyType::Float)
+                    .WithRange(1.0f, 40.0f, 0.5f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::GroundAlbedo>("GroundAlbedo", PropertyType::Color3),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::AerialPerspectiveDistanceKm>("AerialPerspectiveDistanceKm", PropertyType::Float)
+                    .WithRange(0.5f, 256.0f, 0.5f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::AerialPerspectiveIntensity>("AerialPerspectiveIntensity", PropertyType::Float)
+                    .WithRange(0.0f, 4.0f, 0.05f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::AtmosphericWeatherTurbidity>("AtmosphericWeatherTurbidity", PropertyType::Float)
+                    .WithRange(0.1f, 5.0f, 0.05f)
             };
             RegisterReflectedCodec<SkyboxComponent>(codecs, std::move(desc));
         }

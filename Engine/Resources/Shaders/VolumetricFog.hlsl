@@ -91,11 +91,12 @@ cbuffer LocalShadowReceiver : register(b5, space0) {
 };
 #endif
 
-Texture2D<float4>   u_SceneColor       : register(t0, space1);
-Texture2D<float>    u_SceneDepth       : register(t1, space1);
-Texture3D<float4>   u_FroxelVolume     : register(t2, space1);
-Texture3D<float4>   u_FroxelMedia      : register(t3, space1);
-SamplerState           u_LinearSampler : register(s0, space1);
+Texture2D<float4>   u_SceneColor          : register(t0, space1);
+Texture2D<float>    u_SceneDepth          : register(t1, space1);
+Texture3D<float4>   u_FroxelVolume        : register(t2, space1);
+Texture3D<float4>   u_FroxelMedia         : register(t3, space1);
+Texture3D<float4>   u_AerialPerspectiveLUT: register(t6, space1);
+SamplerState           u_LinearSampler    : register(s0, space1);
 #if !defined(KITE_FOG_SHADOWS_DISABLED)
 Texture2D<float>    u_CascadeDepth     : register(t4, space1);
 Texture2D<float>    u_LocalShadowDepth : register(t5, space1);
@@ -770,32 +771,43 @@ float4 PSMain(VSOutput input) : SV_Target {
     int2 pixelCoord = clamp(int2(input.Position.xy), int2(0, 0), maxCoord);
     float4 sceneColor = u_SceneColor.Load(int3(pixelCoord, 0));
 
-    if (u_FogParams.x <= 0.0) {
+    const bool fogActive = (u_FogParams.x > 0.0);
+    const bool aerialActive = (u_TemporalParams.z > 0.0 && u_TemporalParams.w > 0.0);
+    if (!fogActive && !aerialActive) {
         return sceneColor;
     }
 
     float2 uv = (float2(pixelCoord) + 0.5) * u_ScreenSize.zw;
     float depth = u_SceneDepth.Load(int3(pixelCoord, 0));
-    float nearZ = u_FroxelDepthParams.y;
     float farZ = u_FroxelDepthParams.z;
-    float logRatio = u_FroxelDepthParams.x;
-    float gridD = u_FroxelGridParams.z;
+    bool isSky = KiteIsSkyDepth(depth);
+    float pixelViewZ = isSky ? farZ : -ReconstructViewPos(uv, depth).z;
 
-    float pixelViewZ = KiteIsSkyDepth(depth) ? farZ : -ReconstructViewPos(uv, depth).z;
-    float4 fogSample = EvaluateFroxelFogSample(
-        u_FroxelVolume,
-        u_FroxelMedia,
-        u_LinearSampler,
-        uv,
-        pixelViewZ,
-        u_InvView,
-        u_InvProjection,
-        u_FogParams,
-        u_FroxelGridParams,
-        u_FroxelDepthParams);
+    float3 finalColor = sceneColor.rgb;
+    if (fogActive) {
+        float4 fogSample = EvaluateFroxelFogSample(
+            u_FroxelVolume,
+            u_FroxelMedia,
+            u_LinearSampler,
+            uv,
+            pixelViewZ,
+            u_InvView,
+            u_InvProjection,
+            u_FogParams,
+            u_FroxelGridParams,
+            u_FroxelDepthParams);
+        finalColor = finalColor * fogSample.a + fogSample.rgb;
+    }
 
-    float3 inScattering = fogSample.rgb;
-    float transmittance = fogSample.a;
-    float3 finalColor = min(sceneColor.rgb * transmittance + inScattering, 65504.0);
-    return float4(finalColor, sceneColor.a);
+    if (aerialActive && !isSky) {
+        float aerialSlice = sqrt(saturate(max(pixelViewZ, 0.0) / max(u_TemporalParams.z, 1.0)));
+        float3 uvw = float3(uv, clamp((aerialSlice * 31.0 + 0.5) / 32.0, 0.5 / 32.0, 31.5 / 32.0));
+        float4 ap = u_AerialPerspectiveLUT.SampleLevel(u_LinearSampler, uvw, 0.0);
+        float apIntensity = clamp(u_TemporalParams.w, 0.0, 4.0);
+        float apWeight = saturate(apIntensity);
+        float apTrans = lerp(1.0, saturate(ap.a), apWeight);
+        finalColor = finalColor * apTrans + ap.rgb * apIntensity;
+    }
+
+    return float4(min(finalColor, 65504.0), sceneColor.a);
 }

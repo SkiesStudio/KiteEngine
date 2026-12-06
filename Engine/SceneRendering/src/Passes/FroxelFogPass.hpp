@@ -33,6 +33,8 @@ namespace Kite::Passes {
         bool NeedsDepthCopy = true;
         RenderGraph::Resource VSMPhysicalPages{};
         bool UseVSM = false;
+        RenderGraph::Resource AerialPerspectiveLUT{};
+        bool UseAerialPerspective = false;
     };
 
     struct FroxelFogRecordInputs {
@@ -57,6 +59,7 @@ namespace Kite::Passes {
         SceneFrameState* FrameState = nullptr;
         bool NeedsColorCopy = true;
         bool NeedsDepthCopy = true;
+        const RHI::RHITexture* AerialPerspectiveLUT = nullptr;
     };
 
     struct FroxelFogFrameBinding {
@@ -83,6 +86,7 @@ namespace Kite::Passes {
         SceneFrameState* FrameState = nullptr;
         bool NeedsColorCopy = true;
         bool NeedsDepthCopy = true;
+        const RHI::RHITexture* AerialPerspectiveLUT = nullptr;
     };
 
     class FroxelFogPass final : public IRenderPass {
@@ -161,6 +165,7 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_FallbackClusterGrid;
         RHI::RHIBuffer m_FallbackClusterIndices;
         RHI::RHIBuffer m_FallbackClusterLights;
+        RHI::RHITexture m_FallbackNeutralAerial3D;
         bool m_Initialized = false;
 
         std::optional<FroxelFogFrameBinding> m_Frame;

@@ -11,6 +11,7 @@
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/FroxelFogPass.hpp"
+#include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
@@ -940,6 +941,10 @@ namespace Kite {
         outDescriptorSets = audit.DescriptorSetCount;
         outTotalDwords = audit.TotalRootSignatureDwords;
         return audit.Valid;
+    }
+
+    uint32_t RHISceneRenderer::GetPhysicalAtmosphereRootSignatureDwords() const {
+        return m_PhysicalAtmospherePass ? m_PhysicalAtmospherePass->GetMaxRootSignatureDwords() : 0u;
     }
 
     void RHISceneRenderer::SetAsyncMaterialGraphCompilation(bool enabled) {

@@ -183,6 +183,9 @@ namespace Kite::Passes {
                                                  bool sssTerms = false);
 
         bool UpdateEnvironmentTexture(RHI::RHIDescriptorPool& pool, nri::Descriptor* srv);
+        bool UpdatePhysicalAtmosphereTextures(RHI::RHIDescriptorPool& pool,
+                                              nri::Descriptor* skyViewSRV,
+                                              nri::Descriptor* transmittanceSRV);
 
         bool ComputeSkyboxState(const RenderWorld& world,
                                 const SceneRenderSettings& settings,
@@ -229,6 +232,8 @@ namespace Kite::Passes {
             RHI::RHIResourceHandle PoolHandle{};
             nri::DescriptorSet* Set = nullptr;
             RHI::RHIResourceHandle BoundEnvironmentSRV{};
+            RHI::RHIResourceHandle BoundSkyViewSRV{};
+            RHI::RHIResourceHandle BoundTransmittanceSRV{};
         };
 
         nri::DescriptorSet* ResolveSkyboxSet(RHI::RHIDescriptorPool& pool);

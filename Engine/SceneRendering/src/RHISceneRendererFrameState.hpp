@@ -49,6 +49,7 @@ namespace Kite {
         class GeometrySurfacePass;
         class GTAOPass;
         class HiZGenerationPass;
+        class PhysicalAtmospherePass;
         class PlanarReflectionPass;
         class PostProcessPass;
         class ReflectionCapturePass;
@@ -89,6 +90,7 @@ namespace Kite {
         Passes::ScreenSpaceReflectionPass* SSRPass = nullptr;
         Passes::PlanarReflectionPass* PlanarReflectionPass = nullptr;
         Passes::FroxelFogPass* FroxelFogPass = nullptr;
+        Passes::PhysicalAtmospherePass* PhysicalAtmospherePass = nullptr;
         Passes::TransparentAndRefractionPass* TransparentAndRefractionPass = nullptr;
         Passes::SkyboxAndResolvePass* SkyboxAndResolvePass = nullptr;
         Passes::PostProcessPass* PostProcessPass = nullptr;

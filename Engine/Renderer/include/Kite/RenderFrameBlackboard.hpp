@@ -503,6 +503,33 @@ namespace Kite {
     static_assert(std::is_trivially_destructible_v<BlackboardPostProcess>,
                   "BlackboardPostProcess must remain trivially destructible");
 
+    struct BlackboardAtmosphere {
+        bool UsePhysicalAtmosphere = false;
+        bool UseDynamicSkyIBL = false;
+        bool UseVolumetricClouds = false;
+        bool UseCloudShadows = false;
+
+        RHI::RHITexture* TransmittanceLUT = nullptr;
+        RHI::RHITexture* MultiScatteringLUT = nullptr;
+        RHI::RHITexture* SkyViewLUT = nullptr;
+        RHI::RHITexture* AerialPerspectiveLUT = nullptr;
+        RHI::RHITexture* CloudColorTex = nullptr;
+        RHI::RHITexture* CloudShadowMapTex = nullptr;
+
+        RenderGraph::Resource TransmittanceRes = UINT32_MAX;
+        RenderGraph::Resource MultiScatteringRes = UINT32_MAX;
+        RenderGraph::Resource SkyViewRes = UINT32_MAX;
+        RenderGraph::Resource AerialPerspectiveRes = UINT32_MAX;
+        RenderGraph::Resource CloudColorRes = UINT32_MAX;
+        RenderGraph::Resource CloudShadowMapRes = UINT32_MAX;
+
+        glm::vec4 CloudShadowParams{ 0.0f, 0.0f, 0.0f, 0.0f };
+        float AerialPerspectiveMaxDistMeters = 0.0f;
+        float AerialPerspectiveIntensity = 0.0f;
+    };
+    static_assert(std::is_trivially_destructible_v<BlackboardAtmosphere>,
+                  "BlackboardAtmosphere must remain trivially destructible");
+
     struct BlackboardTransientPlan {
         static RHI::RHITextureUsage AliasedHDRUsage() noexcept {
             return RHI::RHITextureUsage::ShaderResource |

@@ -178,7 +178,8 @@ namespace Kite {
 
     enum class SkyboxType {
         ProceduralAtmospheric = 0,
-        HDRCubemap = 1
+        HDRCubemap = 1,
+        PhysicalAtmosphere = 2
     };
 
     struct SkyboxComponent {
@@ -210,6 +211,23 @@ namespace Kite {
         float CustomElevation = 50.0f;                    // Custom sun altitude if not synced
         bool HemisphereAmbient = true;                    // Enable atmospheric hemisphere ambient irradiance
 
+        // Hillaire 2020 Physical Sky Atmosphere parameters (Earth defaults, units in km where noted)
+        float PlanetRadiusKm = 6360.0f;
+        float AtmosphereHeightKm = 100.0f;
+        glm::vec3 RayleighScattering{ 0.005802f, 0.013558f, 0.033100f };
+        float RayleighScaleHeightKm = 8.0f;
+        float MieScattering = 0.003996f;
+        float MieExtinction = 0.004440f;
+        float MieScaleHeightKm = 1.2f;
+        float MieAnisotropy = 0.8f;
+        glm::vec3 OzoneAbsorption{ 0.000650f, 0.001881f, 0.000085f };
+        float OzoneCenterKm = 25.0f;
+        float OzoneWidthKm = 15.0f;
+        glm::vec3 GroundAlbedo{ 0.3f, 0.3f, 0.3f };
+        float AerialPerspectiveDistanceKm = 32.0f;
+        float AerialPerspectiveIntensity = 1.0f;
+        float AtmosphericWeatherTurbidity = 1.0f;
+
         SkyboxComponent() = default;
 
         void SetHDR(const std::string& path) {
@@ -219,6 +237,10 @@ namespace Kite {
 
         void SetProcedural() {
             Type = SkyboxType::ProceduralAtmospheric;
+        }
+
+        void SetPhysicalAtmosphere() {
+            Type = SkyboxType::PhysicalAtmosphere;
         }
 
         void SetPresetNoon() {
