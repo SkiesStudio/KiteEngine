@@ -155,6 +155,7 @@ namespace Kite {
         m_FallbackUIntSRV.Shutdown();
         m_FallbackUIntUAV.Shutdown();
         m_FallbackDepthSRV.Shutdown();
+        m_FallbackLinearSampler.Shutdown();
 
         m_Initialized = false;
         m_DeviceEpoch = 0ull;
@@ -242,6 +243,11 @@ namespace Kite {
         uintUpload.after.stages = nri::StageBits::COMPUTE_SHADER | nri::StageBits::FRAGMENT_SHADER;
         if (RHI::RHIDevice::Get().UploadData(&uintUpload, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
             m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed uploading fallback R32_UINT zero texture.";
+            return false;
+        }
+
+        if (!m_FallbackLinearSampler.Init(RHI::RHISamplerDesc::Trilinear(RHI::RHIAddressMode::ClampToEdge))) {
+            m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating fallback linear sampler.";
             return false;
         }
 
@@ -484,7 +490,7 @@ namespace Kite {
                 }
             }
 
-            // 2a-2. Two-Stage Stage 2 Deferred Lighting Compute Layout (20 Root DWORDs: space0 + space2,3,4,5)
+            // 2a-2. Two-Stage Stage 2 Deferred Lighting Compute Layout (22 Root DWORDs: space0 + space2,3,4,5,8,9)
             {
                 nri::DescriptorRangeDesc dlS2Ranges[6]{};
                 dlS2Ranges[0] = { 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
@@ -494,11 +500,17 @@ namespace Kite {
                 dlS2Ranges[4] = { 14u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
                 dlS2Ranges[5] = { 15u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
-                nri::DescriptorSetDesc dlSets[4]{};
+                nri::DescriptorRangeDesc dlS8Ranges[2]{};
+                dlS8Ranges[0] = { 0u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+                dlS8Ranges[1] = { 4u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+
+                nri::DescriptorSetDesc dlSets[6]{};
                 dlSets[0] = { 2u, dlS2Ranges, 6u };
                 dlSets[1] = { 3u, &s3Range, 1u };
                 dlSets[2] = { 4u, &s4Range, 1u };
                 dlSets[3] = { 5u, &s5Range, 1u };
+                dlSets[4] = { 8u, dlS8Ranges, 2u };
+                dlSets[5] = { 9u, s9Ranges.data(), static_cast<uint32_t>(s9Ranges.size()) };
 
                 nri::PipelineLayoutDesc dlPl{};
                 dlPl.rootRegisterSpace = 0u;
@@ -507,7 +519,7 @@ namespace Kite {
                 dlPl.rootSamplers = rootSamplers;
                 dlPl.rootSamplerNum = 4u;
                 dlPl.descriptorSets = dlSets;
-                dlPl.descriptorSetNum = 4u;
+                dlPl.descriptorSetNum = 6u;
                 dlPl.shaderStages = cs;
 
                 RHI::RHIAutoPipelineLayout dlAuto;

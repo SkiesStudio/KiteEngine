@@ -327,10 +327,11 @@ namespace Kite {
                                               float viewportOriginX,
                                               float viewportOriginY,
                                               std::optional<uint32_t> overrideMaxPerCluster,
-                                              std::optional<uint32_t> overrideMaxTotalIndices) {
+                                              std::optional<uint32_t> overrideMaxTotalIndices,
+                                              const LightProfileResolver* profileResolver) {
         if (!IsValid()) return false;
         uint32_t globalDirCount = 0u;
-        m_LastLights = PackClusteredLightsFromWorld(world, viewMatrix, globalDirCount, m_Desc.MaxLights);
+        m_LastLights = PackClusteredLightsFromWorld(world, viewMatrix, globalDirCount, m_Desc.MaxLights, profileResolver);
         const uint32_t gen = ++m_GridGeneration;
         const uint32_t maxPerCluster = overrideMaxPerCluster.value_or(m_Desc.MaxLightsPerCluster);
         const uint32_t maxTotal = overrideMaxTotalIndices.value_or(m_Desc.MaxTotalIndices);

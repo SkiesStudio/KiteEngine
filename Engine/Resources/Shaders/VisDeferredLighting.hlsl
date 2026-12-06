@@ -7,6 +7,7 @@
 
 #include "VisBufferBinningCommon.hlsli"
 #include "VisGBufferCommon.hlsli"
+#include "GPUInstanceCommon.hlsli"
 #include "Occlusion.hlsli"
 #include "FroxelFogCommon.hlsli"
 #include "ClusteredLightingCommon.hlsli"
@@ -75,6 +76,9 @@ cbuffer MultiLightBuffer : register(b2, space0) {
     PointLightData      u_PointLights[16];
     SpotLightData       u_SpotLights[16];
     RectLightData       u_RectLights[2];
+    uint4               u_SunLightChannelAndCookie;
+    uint4               u_RectLightChannelAndCookie[2];
+    uint4               u_ExtendedLightPadding[13];
 };
 
 cbuffer CascadeReceiver : register(b4, space0) {
@@ -137,6 +141,32 @@ Texture2D<float4> u_DDGIDistance   : register(t8, space4);
 Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
 Texture3D<float4> u_FroxelMedia      : register(t1, space5);
 Texture2D<float>  u_CloudShadowMap   : register(t2, space5);
+
+// =============================================================================
+// space8 & space9: Visibility Buffer / Instances (LightChannelMask) & Bindless Tables
+// =============================================================================
+struct VisDrawRecord {
+    uint InstanceIndex;
+    uint ClusterIndex;
+    uint BaseIndex;
+    int  BaseVertex;
+    uint MaterialIndex;
+    uint MaterialFlags;
+    uint PartitionID;
+    uint GeometryGeneration;
+};
+
+Texture2D<uint>                   g_VisBuffer      : register(t0, space8);
+StructuredBuffer<GPUInstanceData> g_Instances      : register(t4, space8);
+StructuredBuffer<VisDrawRecord>   g_VisDrawRecords : register(t5, space8);
+
+#ifndef KITE_BINDLESS_CUBE_CAPACITY
+#define KITE_BINDLESS_CUBE_CAPACITY 64
+#endif
+TextureCube  g_BindlessTexturesCube[KITE_BINDLESS_CUBE_CAPACITY] : register(t16, space9);
+Texture2D    g_BindlessTextures2D[] : register(t2048, space9);
+SamplerState g_BindlessSamplers[]   : register(s2600, space9);
+#define KITE_LIGHT_PROFILES_BINDLESS 1
 
 #include "PBRCommon.hlsli"
 #define KITE_VSM_ENABLED 1
@@ -228,6 +258,17 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
         }
     }
 
+    uint packedVisID = g_VisBuffer.Load(int3(px, 0));
+    uint visDrawPlus1 = packedVisID >> 7u;
+    uint lightChannelMask = 0xFFFFFFFFu;
+    if (visDrawPlus1 > 0u && (visDrawPlus1 - 1u) < u_ResolveConfigParams.x) {
+        VisDrawRecord rec = g_VisDrawRecords[visDrawPlus1 - 1u];
+        GPUInstanceData inst = g_Instances[rec.InstanceIndex];
+        if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_LIGHT_CHANNEL_MASK) != 0u) {
+            lightChannelMask = inst.IdentityAndGeneration.z;
+        }
+    }
+
     float viewDepth = -mul(u_View, float4(worldPos, 1.0)).z;
     KiteSurfaceLightingInput lightInput;
     lightInput.WorldPos = worldPos;
@@ -248,6 +289,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     lightInput.ApplyForwardFog = false;
     lightInput.HasRefractionBackdrop = false;
     lightInput.LegacyLuxThreshold = false;
+    lightInput.LightChannelMask = lightChannelMask;
 
     ForwardSurfaceEval eval = KiteEvaluateSurfaceLighting(surface, lightInput);
     out_HDRColor[px] = writeScratchMask ? float4(eval.Color.rgb, 1.0) : eval.Color;

@@ -23,6 +23,7 @@ namespace Kite::Passes::Detail {
             uint64_t Generation = 0;
             uint32_t TextureFlags = 0;
             uint32_t DecalReceiverMask = 0xFFFFFFFFu;
+            uint32_t LightChannelMask = 0xFFFFFFFFu;
             bool IsSkinned = false;
             bool RefractionReady = false;
             float SubsurfaceObjectKey = 0.0f;
@@ -36,6 +37,7 @@ namespace Kite::Passes::Detail {
                 return Generation == o.Generation &&
                        TextureFlags == o.TextureFlags &&
                        DecalReceiverMask == o.DecalReceiverMask &&
+                       LightChannelMask == o.LightChannelMask &&
                        IsSkinned == o.IsSkinned &&
                        RefractionReady == o.RefractionReady &&
                        SubsurfaceObjectKey == o.SubsurfaceObjectKey &&
@@ -58,6 +60,7 @@ namespace Kite::Passes::Detail {
                 mix(k.Generation);
                 mix(k.TextureFlags);
                 mix(k.DecalReceiverMask);
+                mix(k.LightChannelMask);
                 mix(k.IsSkinned ? 1ull : 0ull);
                 mix(k.RefractionReady ? 1ull : 0ull);
                 mix(std::bit_cast<uint32_t>(k.SubsurfaceObjectKey));
@@ -179,6 +182,7 @@ namespace Kite::Passes::Detail {
             key.Generation = item.Surface.Generation;
             key.TextureFlags = item.Surface.TextureFlags;
             key.DecalReceiverMask = item.DecalReceiverMask;
+            key.LightChannelMask = item.LightChannelMask;
             key.IsSkinned = item.IsSkinned;
             key.RefractionReady = refractionReady;
             key.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
@@ -212,7 +216,8 @@ namespace Kite::Passes::Detail {
             if (std::abs(a.LODDitherParams.x) > 0.5f || std::abs(b.LODDitherParams.x) > 0.5f) return false;
             if (a.RenderQueue != b.RenderQueue || a.SurfaceType != b.SurfaceType ||
                 a.CullMode != b.CullMode || a.DepthWrite != b.DepthWrite ||
-                a.DecalReceiverMask != b.DecalReceiverMask || a.SubmeshIndex != b.SubmeshIndex) {
+                a.DecalReceiverMask != b.DecalReceiverMask || a.LightChannelMask != b.LightChannelMask ||
+                a.SubmeshIndex != b.SubmeshIndex) {
                 return false;
             }
             if (a.SubsurfaceObjectKey != 0.0f || b.SubsurfaceObjectKey != 0.0f) return false;

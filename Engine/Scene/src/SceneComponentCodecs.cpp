@@ -299,6 +299,7 @@ namespace Kite {
                 MakeProperty<MeshInstance3D, &MeshInstance3D::Color2>("Color2", PropertyType::Color4),
                 MakeProperty<MeshInstance3D, &MeshInstance3D::ReceiveDecals>("ReceiveDecals", PropertyType::Bool),
                 MakeProperty<MeshInstance3D, &MeshInstance3D::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::LightChannelMask>("LightChannelMask", PropertyType::Bitmask),
                 MakeProperty<MeshInstance3D, &MeshInstance3D::MaxWPOExtent>("MaxWPOExtent", PropertyType::Float)
                     .WithRange(0.0f, 100.0f, 0.05f)
             };
@@ -793,7 +794,12 @@ namespace Kite {
                 MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::ToneMappingMode>("ToneMappingMode", PropertyType::Int32)
                     .WithRange(0.0f, 3.0f, 1.0f),
                 MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::Gamma>("Gamma", PropertyType::Float)
-                    .WithRange(0.5f, 4.0f, 0.05f)
+                    .WithRange(0.5f, 4.0f, 0.05f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::LightChannelMask>("LightChannelMask", PropertyType::Bitmask),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::CookieTexturePath>("CookieTexturePath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Texture"),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::CookieScale>("CookieScale", PropertyType::Float)
+                    .WithRange(0.05f, 500.0f, 0.5f)
             };
             RegisterReflectedCodec<DirectionalLightComponent>(codecs, std::move(desc));
         }
@@ -812,7 +818,10 @@ namespace Kite {
                 MakeProperty<PointLightComponent, &PointLightComponent::Radius>("Radius", PropertyType::Float)
                     .WithRange(0.05f, 500.0f, 0.1f),
                 MakeProperty<PointLightComponent, &PointLightComponent::Falloff>("Falloff", PropertyType::Float)
-                    .WithRange(0.1f, 8.0f, 0.05f)
+                    .WithRange(0.1f, 8.0f, 0.05f),
+                MakeProperty<PointLightComponent, &PointLightComponent::LightChannelMask>("LightChannelMask", PropertyType::Bitmask),
+                MakeProperty<PointLightComponent, &PointLightComponent::IESProfilePath>("IESProfilePath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("IESProfile")
             };
             AppendLocalShadowProperties<PointLightComponent, &PointLightComponent::Shadows>(desc.Properties);
             RegisterReflectedCodec<PointLightComponent>(codecs, std::move(desc));
@@ -835,7 +844,12 @@ namespace Kite {
                 MakeProperty<SpotLightComponent, &SpotLightComponent::InnerConeAngle>("InnerConeAngle", PropertyType::Float,
                     kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.0f, 89.0f, 0.5f),
                 MakeProperty<SpotLightComponent, &SpotLightComponent::OuterConeAngle>("OuterConeAngle", PropertyType::Float,
-                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.5f, 89.5f, 0.5f)
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.5f, 89.5f, 0.5f),
+                MakeProperty<SpotLightComponent, &SpotLightComponent::LightChannelMask>("LightChannelMask", PropertyType::Bitmask),
+                MakeProperty<SpotLightComponent, &SpotLightComponent::IESProfilePath>("IESProfilePath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("IESProfile"),
+                MakeProperty<SpotLightComponent, &SpotLightComponent::CookieTexturePath>("CookieTexturePath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Texture")
             };
             AppendLocalShadowProperties<SpotLightComponent, &SpotLightComponent::Shadows>(desc.Properties);
             RegisterReflectedCodec<SpotLightComponent>(codecs, std::move(desc));
@@ -1097,7 +1111,10 @@ namespace Kite {
                     .WithRange(0.01f, 200.0f, 0.05f),
                 MakeProperty<RectLightComponent, &RectLightComponent::Range>("Range", PropertyType::Float)
                     .WithRange(0.0f, 500.0f, 0.25f),
-                MakeProperty<RectLightComponent, &RectLightComponent::TwoSided>("TwoSided", PropertyType::Bool)
+                MakeProperty<RectLightComponent, &RectLightComponent::TwoSided>("TwoSided", PropertyType::Bool),
+                MakeProperty<RectLightComponent, &RectLightComponent::LightChannelMask>("LightChannelMask", PropertyType::Bitmask),
+                MakeProperty<RectLightComponent, &RectLightComponent::CookieTexturePath>("CookieTexturePath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Texture")
             };
             AppendLocalShadowProperties<RectLightComponent, &RectLightComponent::Shadows>(desc.Properties);
             desc.PostDeserializeClampFn = [](void* component) {
@@ -2065,6 +2082,7 @@ namespace Kite {
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::Visible>("Visible", PropertyType::Bool),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::ReceiveDecals>("ReceiveDecals", PropertyType::Bool),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::LightChannelMask>("LightChannelMask", PropertyType::Bitmask),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::EnableNaniteDeformation>("EnableNaniteDeformation", PropertyType::Bool)
             };
             ReflectedCodecOverrides overrides;
@@ -2134,6 +2152,7 @@ namespace Kite {
                 out << "      Visible: " << (src->Visible ? "true" : "false") << "\n";
                 out << "      ReceiveDecals: " << (src->ReceiveDecals ? "true" : "false") << "\n";
                 out << "      DecalReceiverMask: " << src->DecalReceiverMask << "\n";
+                out << "      LightChannelMask: " << src->LightChannelMask << "\n";
                 out << "      EnableNaniteDeformation: " << (src->EnableNaniteDeformation ? "true" : "false") << "\n";
                 return true;
             };

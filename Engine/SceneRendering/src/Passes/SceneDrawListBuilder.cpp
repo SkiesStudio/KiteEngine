@@ -603,6 +603,7 @@ namespace Kite::Passes {
                 item.Mesh = mesh;
                 item.LODIndex = selectedLOD;
                 item.DecalReceiverMask = meshInst.DecalReceiverMask;
+                item.LightChannelMask = meshInst.LightChannelMask;
                 item.PushConsts.Model = worldMat;
                 if (!resolveItemMaterial(meshInst.EntityID, subMat, subMatIdx, worldMat, false, item)) {
                     return false;
@@ -736,6 +737,7 @@ namespace Kite::Passes {
                     (hasSkinMotion ? RHISkinningPalettePool::kSkinFlagHasMotionHistory : 0u);
                 item.DiagnosticEntity = entityID;
                 item.DecalReceiverMask = skin.DecalReceiverMask;
+                item.LightChannelMask = skin.LightChannelMask;
                 item.SubsurfaceObjectKey = actorSubsurfaceKey;
                 item.StableUUID = skin.StableUUID;
                 item.PushConsts.Model = skin.WorldTransform;

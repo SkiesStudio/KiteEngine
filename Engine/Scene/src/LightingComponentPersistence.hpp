@@ -37,6 +37,9 @@ namespace Kite {
         out << "      Exposure: " << dlc.Exposure << "\n";
         out << "      ToneMappingMode: " << dlc.ToneMappingMode << "\n";
         out << "      Gamma: " << dlc.Gamma << "\n";
+        out << "      LightChannelMask: " << dlc.LightChannelMask << "\n";
+        out << "      CookieTexturePath: " << dlc.CookieTexturePath << "\n";
+        out << "      CookieScale: " << dlc.CookieScale << "\n";
     }
 
     inline void ReadDirectionalLightComponentLine(const std::string& trimmed, DirectionalLightComponent& dlc) {
@@ -76,6 +79,12 @@ namespace Kite {
             try { dlc.ToneMappingMode = std::stoi(TrimLightingPersistenceText(trimmed.substr(16))); } catch (...) {}
         } else if (trimmed.rfind("Gamma:", 0) == 0) {
             try { dlc.Gamma = std::stof(TrimLightingPersistenceText(trimmed.substr(6))); } catch (...) {}
+        } else if (trimmed.rfind("LightChannelMask:", 0) == 0) {
+            try { dlc.LightChannelMask = static_cast<uint32_t>(std::stoul(TrimLightingPersistenceText(trimmed.substr(17)), nullptr, 0)); } catch (...) {}
+        } else if (trimmed.rfind("CookieTexturePath:", 0) == 0) {
+            dlc.CookieTexturePath = TrimLightingPersistenceText(trimmed.substr(18));
+        } else if (trimmed.rfind("CookieScale:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(12))); if (std::isfinite(v)) dlc.CookieScale = (std::max)(0.05f, v); } catch (...) {}
         }
     }
 
@@ -272,6 +281,8 @@ namespace Kite {
         out << "      Height: " << rlc.Height << "\n";
         out << "      Range: " << rlc.Range << "\n";
         out << "      TwoSided: " << (rlc.TwoSided ? "true" : "false") << "\n";
+        out << "      LightChannelMask: " << rlc.LightChannelMask << "\n";
+        out << "      CookieTexturePath: " << rlc.CookieTexturePath << "\n";
     }
 
     inline void ReadRectLightComponentLine(const std::string& trimmed, RectLightComponent& rlc) {
@@ -308,6 +319,10 @@ namespace Kite {
             try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(6))); if (std::isfinite(v)) rlc.Range = std::max(0.0f, v); } catch (...) {}
         } else if (trimmed.rfind("TwoSided:", 0) == 0) {
             rlc.TwoSided = (TrimLightingPersistenceText(trimmed.substr(9)) == "true");
+        } else if (trimmed.rfind("LightChannelMask:", 0) == 0) {
+            try { rlc.LightChannelMask = static_cast<uint32_t>(std::stoul(TrimLightingPersistenceText(trimmed.substr(17)), nullptr, 0)); } catch (...) {}
+        } else if (trimmed.rfind("CookieTexturePath:", 0) == 0) {
+            rlc.CookieTexturePath = TrimLightingPersistenceText(trimmed.substr(18));
         }
     }
 

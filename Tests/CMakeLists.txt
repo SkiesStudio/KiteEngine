@@ -2483,6 +2483,29 @@ add_test(
 )
 set_tests_properties(KiteMultiCascadeDDGITests PROPERTIES LABELS "m37;gpu;validation" TIMEOUT 300)
 
+add_executable(KiteIESCookiesAndLightChannelsTests
+    src/Test_IESCookiesAndLightChannels.cpp
+)
+target_link_libraries(KiteIESCookiesAndLightChannelsTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteIESCookiesAndLightChannelsTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteIESCookiesAndLightChannelsTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteIESCookiesAndLightChannelsTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteIESCookiesAndLightChannelsTests
+    COMMAND KiteIESCookiesAndLightChannelsTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteIESCookiesAndLightChannelsTests PROPERTIES LABELS "m37;lighting;gpu;validation" TIMEOUT 300)
+
 add_executable(KiteM44LiveVPAGAndLWCTests
     src/Test_M44LiveVPAGAndLWC.cpp
 )

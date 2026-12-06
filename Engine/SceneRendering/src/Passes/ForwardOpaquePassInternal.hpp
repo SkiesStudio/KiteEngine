@@ -9,6 +9,7 @@
 #include <Kite/GIService.hpp>
 #include <Kite/GPUInstanceStream.hpp>
 #include <Kite/LODSelection.hpp>
+#include <Kite/LightTextureCache.hpp>
 #include <Kite/LightingService.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MaterialTextureCache.hpp>
@@ -19,6 +20,7 @@
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/RHI/RHIVertexLayout.hpp>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <filesystem>
 #include <fstream>

@@ -9,12 +9,12 @@ namespace Kite {
         ringDesc.MinSlots = m_Desc.FrameSlotCount;
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
         ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
-            5u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 256u,
+            7u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 256u,
             192u);
         ringDesc.PoolDesc.MaxStorageTextures = 48u;
         ringDesc.PoolDesc.MaxStructuredBuffers = 1024u;
         ringDesc.PoolDesc.MaxStorageStructuredBuffers = 24u;
-        ringDesc.PoolDesc.MaxSamplers = std::max(160u, 6u * m_Space9Budget.MaxSamplers + 16u);
+        ringDesc.PoolDesc.MaxSamplers = std::max(192u, 7u * m_Space9Budget.MaxSamplers + 16u);
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
         if (!m_DescriptorRing.Init(ringDesc)) {
             m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed initializing descriptor ring.";
@@ -106,6 +106,8 @@ namespace Kite {
             s.DeferredLightSpace3Set = pool->AllocateDescriptorSet(m_DeferredLightLayout, 1u);
             s.DeferredLightSpace4Set = pool->AllocateDescriptorSet(m_DeferredLightLayout, 2u);
             s.DeferredLightSpace5Set = pool->AllocateDescriptorSet(m_DeferredLightLayout, 3u);
+            s.DeferredLightSpace8Set = pool->AllocateDescriptorSet(m_DeferredLightLayout, 4u);
+            s.DeferredLightSpace9Set = pool->AllocateDescriptorSet(m_DeferredLightLayout, 5u);
             s.WaveClearSpace2Set = pool->AllocateDescriptorSet(m_WaveClearLayout, 0u);
             s.BinningSpace2Set = pool->AllocateDescriptorSet(m_BinningLayout, 0u);
             s.BinningSpace8Set = pool->AllocateDescriptorSet(m_BinningLayout, 1u);
@@ -121,6 +123,7 @@ namespace Kite {
                 !s.MatEvalSpace2Set || !s.MatEvalSpace4Set || !s.MatEvalSpace8Set || !s.MatEvalSpace9Set ||
                 !s.DeferredLightSpace2Set ||
                 !s.DeferredLightSpace3Set || !s.DeferredLightSpace4Set || !s.DeferredLightSpace5Set ||
+                !s.DeferredLightSpace8Set || !s.DeferredLightSpace9Set ||
                 !s.WaveClearSpace2Set || !s.BinningSpace2Set || !s.BinningSpace8Set || !s.BinningSpace9Set ||
                 !s.Stage1ExtractSpace8Set || !s.Stage1ExtractSpace2Set ||
                 (m_Stage1ExtractWPOLayout.IsValid() &&

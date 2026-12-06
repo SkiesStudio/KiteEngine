@@ -35,6 +35,7 @@ namespace Kite {
         bool Visible = true;
         bool ReceiveDecals = true;
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
+        uint32_t LightChannelMask = 0xFFFFFFFFu;
         int32_t ForcedLOD = -1; // -1 follows AnimatorComponent::CurrentLOD; >= 0 forces explicit LOD index
         bool EnableNaniteDeformation = false; // M29 opt-in: compute-deformed VisBuffer + VSM clustering
 

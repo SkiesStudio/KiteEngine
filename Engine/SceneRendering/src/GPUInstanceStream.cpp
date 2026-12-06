@@ -379,6 +379,7 @@ namespace Kite {
                 meta.MatGen64 == matGen64 &&
                 meta.SurfaceAndCullPacked == packedSurfCull &&
                 meta.DecalMask == meshInst.DecalReceiverMask &&
+                meta.LightChannelMask == meshInst.LightChannelMask &&
                 meta.MaxWPOBits == maxWPOBits &&
                 meta.CastsShadows == meshInst.CastsShadows &&
                 meta.UseCustomShader == matRec.UseCustomShader &&
@@ -409,10 +410,10 @@ namespace Kite {
                 data.IdentityAndGeneration = glm::uvec4(
                     meshInst.EntityID,
                     static_cast<uint32_t>(uuidVal & 0xFFFFFFFFull),
-                    static_cast<uint32_t>((uuidVal >> 32u) & 0xFFFFFFFFull),
+                    meshInst.LightChannelMask,
                     geomGen);
 
-                uint32_t flags = kGPUInstanceFlagVisible;
+                uint32_t flags = kGPUInstanceFlagVisible | kGPUInstanceFlagHasLightChannelMask;
                 if (meshInst.CastsShadows &&
                     !matRec.UseCustomShader &&
                     surf != SurfaceType::Transparent &&
@@ -503,6 +504,7 @@ namespace Kite {
                 meta.CastsShadows = meshInst.CastsShadows;
                 meta.UseCustomShader = matRec.UseCustomShader;
                 meta.UsesDisplacement = usesDisp;
+                meta.LightChannelMask = meshInst.LightChannelMask;
                 meta.DecalMask = meshInst.DecalReceiverMask;
                 meta.MaxWPOBits = maxWPOBits;
                 meta.SelectedLOD = selectedLOD;
@@ -551,7 +553,7 @@ namespace Kite {
             data.IdentityAndGeneration = glm::uvec4(
                 skin.EntityID,
                 static_cast<uint32_t>(uuidVal & 0xFFFFFFFFull),
-                static_cast<uint32_t>((uuidVal >> 32u) & 0xFFFFFFFFull),
+                skin.LightChannelMask,
                 skinGeomGen);
 
             SurfaceType surf = SurfaceType::Opaque;
@@ -572,7 +574,8 @@ namespace Kite {
             uint32_t flags = kGPUInstanceFlagVisible |
                              kGPUInstanceFlagIsSkinned |
                              kGPUInstanceFlagDeformedArena |
-                             kGPUInstanceFlagHasClusterDAG;
+                             kGPUInstanceFlagHasClusterDAG |
+                             kGPUInstanceFlagHasLightChannelMask;
             if (skin.CastsShadows && !isCustomNonGraph &&
                 surf != SurfaceType::Transparent && surf != SurfaceType::Additive) {
                 flags |= kGPUInstanceFlagCastsShadows;

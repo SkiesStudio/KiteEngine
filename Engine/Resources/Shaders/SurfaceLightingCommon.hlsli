@@ -334,6 +334,7 @@ struct KiteSurfaceLightingInput {
     bool ApplyForwardFog;
     bool HasRefractionBackdrop;
     bool LegacyLuxThreshold;
+    uint LightChannelMask;
 };
 
 struct KiteLocalLightEvalContext {
@@ -358,11 +359,78 @@ struct KiteLocalLightEvalContext {
     float3 SSSTint;
     float  SSSGain;
     float2 ScreenPx;
+    uint   LightChannelMask;
 #ifdef KITE_VSM_ENABLED
     float3 VSMdPdx;
     float3 VSMdPdy;
 #endif
 };
+
+bool KiteLightChannelMatches(uint surfaceMask, uint lightMask) {
+    return (surfaceMask & lightMask) != 0u;
+}
+
+void KiteBuildLightBasis(float3 forwardDir, out float3 outRight, out float3 outUp) {
+    float3 f = KiteSafeNormal(forwardDir, float3(0.0, 0.0, -1.0));
+    float3 upRef = (abs(f.y) < 0.99) ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, -1.0);
+    outRight = KiteSafeNormal(cross(f, upRef), float3(1.0, 0.0, 0.0));
+    outUp = KiteSafeNormal(cross(outRight, f), upRef);
+}
+
+#ifdef KITE_LIGHT_PROFILES_BINDLESS
+float KiteSampleIESProfile(uint iesIdx, float3 emitDir, float3 axisDir, float3 axisRight, float3 axisUp) {
+    if (iesIdx == 0u) return 1.0;
+    float u = acos(clamp(dot(emitDir, axisDir), -1.0, 1.0)) / PI;
+    float v = frac(atan2(dot(emitDir, axisUp), dot(emitDir, axisRight)) / (2.0 * PI) + 1.0);
+    return max(g_BindlessTextures2D[NonUniformResourceIndex(iesIdx)].SampleLevel(g_BindlessSamplers[1], float2(u, v), 0.0).r, 0.0);
+}
+
+float3 KiteSampleSpotCookie(uint cookieIdx, float3 emitDir, float3 spotDir, float3 spotRight, float3 spotUp, float cosOuter) {
+    if (cookieIdx == 0u) return float3(1.0, 1.0, 1.0);
+    float zProj = dot(emitDir, spotDir);
+    if (zProj <= 1e-4) return float3(0.0, 0.0, 0.0);
+    float tanOuter = sqrt(max(1.0 - cosOuter * cosOuter, 1e-4)) / max(cosOuter, 1e-4);
+    float2 proj = float2(dot(emitDir, spotRight), dot(emitDir, spotUp)) / (zProj * tanOuter);
+    float2 uv = float2(0.5 + 0.5 * proj.x, 0.5 - 0.5 * proj.y);
+    if (any(uv < 0.0) || any(uv > 1.0)) return float3(0.0, 0.0, 0.0);
+    return max(g_BindlessTextures2D[NonUniformResourceIndex(cookieIdx)].SampleLevel(g_BindlessSamplers[1], uv, 0.0).rgb, 0.0);
+}
+
+float3 KiteSampleDirectionalCookie(uint cookieIdx, float3 worldPos, float3 sunDirToLight, float cookieScale) {
+    if (cookieIdx == 0u) return float3(1.0, 1.0, 1.0);
+    float3 right, up;
+    KiteBuildLightBasis(-sunDirToLight, right, up);
+    float2 uv = float2(dot(worldPos, right), -dot(worldPos, up)) / max(cookieScale, 0.05) + 0.5;
+    return max(g_BindlessTextures2D[NonUniformResourceIndex(cookieIdx)].SampleLevel(g_BindlessSamplers[2], uv, 0.0).rgb, 0.0);
+}
+
+float3 KiteSampleRectCookie(uint cookieIdx, float3 worldPos, RectLightData rLight) {
+    if (cookieIdx == 0u) return float3(1.0, 1.0, 1.0);
+    float3 D = KiteSafeNormal(rLight.DirectionAndHeight.xyz, float3(0.0, 0.0, -1.0));
+    float3 U = KiteSafeNormal(rLight.UpAndRange.xyz, float3(0.0, 1.0, 0.0));
+    float3 R = KiteSafeNormal(cross(D, U), float3(1.0, 0.0, 0.0));
+    U = KiteSafeNormal(cross(R, D), float3(0.0, 1.0, 0.0));
+    float3 d = worldPos - rLight.PositionAndWidth.xyz;
+    float z = abs(dot(d, D));
+    float denomX = max(rLight.PositionAndWidth.w * 0.5 + z * 0.5, 0.01);
+    float denomY = max(abs(rLight.DirectionAndHeight.w) * 0.5 + z * 0.5, 0.01);
+    float2 uv = float2(0.5 + 0.5 * dot(d, R) / denomX, 0.5 - 0.5 * dot(d, U) / denomY);
+    return max(g_BindlessTextures2D[NonUniformResourceIndex(cookieIdx)].SampleLevel(g_BindlessSamplers[1], uv, 0.0).rgb, 0.0);
+}
+#else
+float KiteSampleIESProfile(uint iesIdx, float3 emitDir, float3 axisDir, float3 axisRight, float3 axisUp) {
+    return 1.0;
+}
+float3 KiteSampleSpotCookie(uint cookieIdx, float3 emitDir, float3 spotDir, float3 spotRight, float3 spotUp, float cosOuter) {
+    return float3(1.0, 1.0, 1.0);
+}
+float3 KiteSampleDirectionalCookie(uint cookieIdx, float3 worldPos, float3 sunDirToLight, float cookieScale) {
+    return float3(1.0, 1.0, 1.0);
+}
+float3 KiteSampleRectCookie(uint cookieIdx, float3 worldPos, RectLightData rLight) {
+    return float3(1.0, 1.0, 1.0);
+}
+#endif
 
 void KiteAccumulatePointOrDir(
     KiteLocalLightEvalContext ctx,
@@ -372,13 +440,21 @@ void KiteAccumulatePointOrDir(
     float  minRadiusSq,
     bool   isDirectional,
     uint   shadowSlot,
+    uint   lightMask,
+    uint   iesIdx,
+    uint   cookieIdx,
+    float  cookieScale,
     inout float3 diffLo,
     inout float3 specLo) {
+    if (!KiteLightChannelMatches(ctx.LightChannelMask, lightMask)) return;
     float3 L;
     float3 radiance;
     if (isDirectional) {
         L = normalize(posAndRadius.xyz);
         radiance = max(colorAndIntensity.rgb, 0.0) * colorAndIntensity.w;
+        if (cookieIdx > 0u) {
+            radiance *= KiteSampleDirectionalCookie(cookieIdx, ctx.WorldPos, L, cookieScale);
+        }
     } else {
         float radius = posAndRadius.w;
         if (radius <= 0.0) return;
@@ -407,7 +483,10 @@ void KiteAccumulatePointOrDir(
             ? PointShadowVisibility(shadowSlot, posAndRadius.xyz, ctx.WorldPos, ctx.N, L)
             : 1.0;
 #endif
-        radiance = max(colorAndIntensity.rgb, 0.0) * (colorAndIntensity.w * attenuation * LOCAL_INTENSITY_SCALE) * shadowVis;
+        float iesFactor = (iesIdx > 0u)
+            ? KiteSampleIESProfile(iesIdx, -L, float3(0.0, -1.0, 0.0), float3(1.0, 0.0, 0.0), float3(0.0, 0.0, 1.0))
+            : 1.0;
+        radiance = max(colorAndIntensity.rgb, 0.0) * (colorAndIntensity.w * attenuation * LOCAL_INTENSITY_SCALE * iesFactor) * shadowVis;
     }
 
     float NdotL = max(dot(ctx.N, L), 0.0);
@@ -445,8 +524,12 @@ void KiteAccumulateSpotLight(
     float4 colorAndInner,
     float  cosOuter,
     uint   shadowSlot,
+    uint   lightMask,
+    uint   iesIdx,
+    uint   cookieIdx,
     inout float3 diffLo,
     inout float3 specLo) {
+    if (!KiteLightChannelMatches(ctx.LightChannelMask, lightMask)) return;
     float range = posAndRange.w;
     if (range <= 0.0) return;
 
@@ -483,7 +566,19 @@ void KiteAccumulateSpotLight(
         ? LocalShadowVisibility(u_LocalShadowViews[4u + shadowSlot / 4u][shadowSlot % 4u], ctx.WorldPos, ctx.N, L)
         : 1.0;
 #endif
-    float3 radiance = max(colorAndInner.rgb, 0.0) * (dirAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE) * shadowVis;
+    float3 cookieColor = float3(1.0, 1.0, 1.0);
+    float iesFactor = 1.0;
+    if (iesIdx > 0u || cookieIdx > 0u) {
+        float3 spotRight, spotUp;
+        KiteBuildLightBasis(spotDir, spotRight, spotUp);
+        if (iesIdx > 0u) {
+            iesFactor = KiteSampleIESProfile(iesIdx, -L, spotDir, spotRight, spotUp);
+        }
+        if (cookieIdx > 0u) {
+            cookieColor = KiteSampleSpotCookie(cookieIdx, -L, spotDir, spotRight, spotUp, cosOuter);
+        }
+    }
+    float3 radiance = max(colorAndInner.rgb, 0.0) * cookieColor * (dirAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE * iesFactor) * shadowVis;
     if (ctx.HasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
     if (NdotL <= 0.0) return;
@@ -513,8 +608,11 @@ void KiteAccumulateRectLight(
     KiteLocalLightEvalContext ctx,
     RectLightData rLight,
     uint shadowSlot,
+    uint lightMask,
+    uint cookieIdx,
     inout float3 diffLo,
     inout float3 specLo) {
+    if (!KiteLightChannelMatches(ctx.LightChannelMask, lightMask)) return;
     LTCAreaLightResult ltc = EvaluateLTCAreaLightTerms(
         rLight.PositionAndWidth,
         rLight.DirectionAndHeight,
@@ -541,7 +639,8 @@ void KiteAccumulateRectLight(
             shadowSlot, ctx.WorldPos, ctx.N, Larea, emitterSize, ctx.ScreenPx, ctx.VSMdPdx, ctx.VSMdPdy);
     }
 #endif
-    float3 shadowedRadiance = ltc.Radiance * areaShadowVis;
+    float3 cookieColor = (cookieIdx > 0u) ? KiteSampleRectCookie(cookieIdx, ctx.WorldPos, rLight) : float3(1.0, 1.0, 1.0);
+    float3 shadowedRadiance = ltc.Radiance * cookieColor * areaShadowVis;
 
     float3 areaDiff = ltc.DiffuseLighting;
     float3 areaSpecular = ltc.SpecularLighting;
@@ -590,32 +689,42 @@ void KiteAccumulateClusteredRecord(
     inout float3 specLo) {
     uint lType = rec.Meta.x;
     uint shadowSlot = rec.Meta.y;
+    uint lightMask = rec.Meta.w;
+    uint iesIdx = rec.Meta.z & 0xFFFFu;
+    uint cookieIdx = (rec.Meta.z >> 16u) & 0xFFFFu;
     if (lType == KITE_CLUSTER_LIGHT_TYPE_DIRECTIONAL) {
+        float cookieScale = (rec.ColorAndParam0.w > 0.01) ? rec.ColorAndParam0.w : 20.0;
         KiteAccumulatePointOrDir(
             ctx,
             float4(rec.DirectionAndIntensity.xyz, 0.0),
             float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w),
-            1.0, 0.0025, true, 0xFFFFFFFFu, diffLo, specLo);
+            1.0, 0.0025, true, 0xFFFFFFFFu,
+            lightMask, 0u, cookieIdx, cookieScale,
+            diffLo, specLo);
     } else if (lType == KITE_CLUSTER_LIGHT_TYPE_POINT) {
         KiteAccumulatePointOrDir(
             ctx,
             rec.PositionAndRange,
             float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w),
-            rec.ColorAndParam0.w, rec.AuxAndParam1.w, false, shadowSlot, diffLo, specLo);
+            rec.ColorAndParam0.w, rec.AuxAndParam1.w, false, shadowSlot,
+            lightMask, iesIdx, 0u, 1.0,
+            diffLo, specLo);
     } else if (lType == KITE_CLUSTER_LIGHT_TYPE_SPOT) {
         KiteAccumulateSpotLight(
             ctx,
             rec.PositionAndRange,
             rec.DirectionAndIntensity,
             float4(rec.ColorAndParam0.rgb, rec.ColorAndParam0.w),
-            rec.AuxAndParam1.w, shadowSlot, diffLo, specLo);
+            rec.AuxAndParam1.w, shadowSlot,
+            lightMask, iesIdx, cookieIdx,
+            diffLo, specLo);
     } else if (lType == KITE_CLUSTER_LIGHT_TYPE_RECT) {
         RectLightData rLight;
         rLight.PositionAndWidth = float4(rec.PositionAndRange.xyz, rec.ColorAndParam0.w);
         rLight.DirectionAndHeight = float4(rec.DirectionAndIntensity.xyz, rec.AuxAndParam1.w);
         rLight.UpAndRange = float4(rec.AuxAndParam1.xyz, rec.PositionAndRange.w);
         rLight.ColorAndIntensity = float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w);
-        KiteAccumulateRectLight(ctx, rLight, shadowSlot, diffLo, specLo);
+        KiteAccumulateRectLight(ctx, rLight, shadowSlot, lightMask, cookieIdx, diffLo, specLo);
     }
 }
 #endif
@@ -682,24 +791,34 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
                                           : (input.LegacyLuxThreshold && u_SunDirection.w > 10.0 ? u_SunDirection.w * DIRECT_LUX_TO_RADIANCE : max(u_SunDirection.w, 0.0));
     float3 sunColor = hasMultiLightSun ? u_SunLight.ColorAndAmbient.rgb : u_SunColor.rgb;
     float shadowDepth = input.ShadowDepth;
+    bool hasValidSunMeta = (u_SunLightChannelAndCookie.w & 1u) != 0u;
+    uint sunMask = hasValidSunMeta ? u_SunLightChannelAndCookie.x : 0xFFFFFFFFu;
+    uint sunCookieIdx = hasValidSunMeta ? u_SunLightChannelAndCookie.y : 0u;
+    float sunCookieScale = hasValidSunMeta ? max(asfloat(u_SunLightChannelAndCookie.z), 0.05) : 20.0;
+    bool sunChannelMatch = KiteLightChannelMatches(input.LightChannelMask, sunMask);
+
+    float3 sunRadiance = float3(0.0, 0.0, 0.0);
+    if (sunChannelMatch) {
 #ifdef KITE_VSM_ENABLED
-    float rawSunVis = KiteVSMIsActive()
-        ? KiteVSMSunShadowVisibilityWithDerivs(input.WorldPos, N, sunDir, input.PositionCS.xy, vsmDPdx, vsmDPdy)
-        : SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth);
+        float rawSunVis = KiteVSMIsActive()
+            ? KiteVSMSunShadowVisibilityWithDerivs(input.WorldPos, N, sunDir, input.PositionCS.xy, vsmDPdx, vsmDPdy)
+            : SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth);
 #else
-    float rawSunVis = SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth);
+        float rawSunVis = SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth);
 #endif
-    float cloudVis = KiteSampleCloudShadow(u_CloudShadowMap, KITE_FOG_SAMPLER, input.WorldPos, u_FogCloudShadowParams);
-    float3 sunRadiance = max(sunColor, float3(0.0, 0.0, 0.0)) * sunIntensity *
-        KiteDirectionalVisibility(rawSunVis, screenVisibility.y) * cloudVis;
+        float cloudVis = KiteSampleCloudShadow(u_CloudShadowMap, KITE_FOG_SAMPLER, input.WorldPos, u_FogCloudShadowParams);
+        float3 cookieColor = (sunCookieIdx > 0u) ? KiteSampleDirectionalCookie(sunCookieIdx, input.WorldPos, sunDir, sunCookieScale) : float3(1.0, 1.0, 1.0);
+        sunRadiance = max(sunColor, float3(0.0, 0.0, 0.0)) * cookieColor * sunIntensity *
+            KiteDirectionalVisibility(rawSunVis, screenVisibility.y) * cloudVis;
+    }
 
     float NdotL_Sun = max(dot(N, sunDir), 0.0);
     float sunWrap = 0.0;
     float NdotL_Sun_Diff = saturate((dot(N, sunDir) + sunWrap) / ((1.0 + sunWrap) * (1.0 + sunWrap)));
 
-    if (hasSSS)
+    if (sunChannelMatch && hasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, sunDir, metallic, sssTint, sssGain) * sunRadiance;
-    if (NdotL_Sun > 0.0 || NdotL_Sun_Diff > 0.0) {
+    if (sunChannelMatch && (NdotL_Sun > 0.0 || NdotL_Sun_Diff > 0.0)) {
         float3 H = KiteSafeNormal(V + sunDir, N);
         float sunAngularRadius = hasMultiLightSun ? clamp(u_SunLight.ShadowParams.z, 0.0, SUN_MAX_ANGULAR_RADIUS) : SUN_DEFAULT_ANGULAR_RADIUS;
         float sunConvolvedRoughness = sqrt(saturate(roughness * roughness + sunAngularRadius * sunAngularRadius));
@@ -746,6 +865,7 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     localCtx.SSSTint = sssTint;
     localCtx.SSSGain = sssGain;
     localCtx.ScreenPx = input.PositionCS.xy;
+    localCtx.LightChannelMask = input.LightChannelMask;
 #ifdef KITE_VSM_ENABLED
     localCtx.VSMdPdx = vsmDPdx;
     localCtx.VSMdPdy = vsmDPdy;
@@ -775,6 +895,12 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         uint numPointLights = min(u_LightCounts.x, 16u);
         [loop] for (uint p = 0; p < numPointLights; ++p) {
             PointLightData pLight = u_PointLights[p];
+            bool hasValidMeta = (pLight.Reserved.w > 0.5);
+            uint lightMask = hasValidMeta ? asuint(pLight.Reserved.x) : 0xFFFFFFFFu;
+            uint packedProfiles = hasValidMeta ? asuint(pLight.Reserved.y) : 0u;
+            uint iesIdx = packedProfiles & 0xFFFFu;
+            uint cookieIdx = (packedProfiles >> 16u) & 0xFFFFu;
+            float cookieScale = (pLight.Reserved.z > 0.01) ? pLight.Reserved.z : 20.0;
             KiteAccumulatePointOrDir(
                 localCtx,
                 pLight.PositionAndRadius,
@@ -783,6 +909,10 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
                 pLight.Params.y,
                 pLight.Params.z > 0.5,
                 p,
+                lightMask,
+                iesIdx,
+                cookieIdx,
+                cookieScale,
                 diffLo,
                 specLo);
         }
@@ -791,6 +921,11 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         uint numSpotLights = min(u_LightCounts.y, 16u);
         [loop] for (uint s = 0; s < numSpotLights; ++s) {
             SpotLightData sLight = u_SpotLights[s];
+            uint packedSpotMeta = asuint(sLight.AngleParams.w);
+            bool hasValidSpotMeta = ((packedSpotMeta & 0x40000000u) != 0u);
+            uint lightMask = hasValidSpotMeta ? asuint(sLight.AngleParams.z) : 0xFFFFFFFFu;
+            uint iesIdx = hasValidSpotMeta ? (packedSpotMeta & 0x7FFFu) : 0u;
+            uint cookieIdx = hasValidSpotMeta ? ((packedSpotMeta >> 15u) & 0x7FFFu) : 0u;
             KiteAccumulateSpotLight(
                 localCtx,
                 sLight.PositionAndRange,
@@ -798,6 +933,9 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
                 sLight.ColorAndInnerAngle,
                 sLight.AngleParams.x,
                 s,
+                lightMask,
+                iesIdx,
+                cookieIdx,
                 diffLo,
                 specLo);
         }
@@ -805,7 +943,10 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         // 8b. Rect / Disk Area Lights (Validated LTC Diffuse & Specular + VSM Soft Shadows)
         uint numRectLights = min((uint)u_LightReserved[1].x, 2u);
         [loop] for (uint r = 0; r < numRectLights; ++r) {
-            KiteAccumulateRectLight(localCtx, u_RectLights[r], r, diffLo, specLo);
+            bool hasValidRectMeta = (u_RectLightChannelAndCookie[r].w & 1u) != 0u;
+            uint rectMask = hasValidRectMeta ? u_RectLightChannelAndCookie[r].x : 0xFFFFFFFFu;
+            uint rectCookieIdx = hasValidRectMeta ? u_RectLightChannelAndCookie[r].y : 0u;
+            KiteAccumulateRectLight(localCtx, u_RectLights[r], r, rectMask, rectCookieIdx, diffLo, specLo);
         }
     }
 

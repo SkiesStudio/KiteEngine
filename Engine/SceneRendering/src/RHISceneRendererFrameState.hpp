@@ -18,6 +18,7 @@ namespace Kite {
     class ComputeSkinningArena;
     class GPUInstanceStream;
     class LightingService;
+    class LightTextureCache;
     class MaterialTextureCache;
     class PhysicsScene;
     class ReflectionService;
@@ -110,6 +111,7 @@ namespace Kite {
         VirtualShadowMapManager* ActiveVSMManager = nullptr;
 
         MaterialTextureCache* MaterialTextures = nullptr;
+        LightTextureCache* LightTextures = nullptr;
         LightingService* LightingSvc = nullptr;
         ReflectionService* ReflectionSvc = nullptr;
         LightingFrame* OutLightingFrame = nullptr;

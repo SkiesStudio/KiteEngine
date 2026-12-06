@@ -245,8 +245,37 @@ namespace Kite {
                 earlyHasAdmittedMeshlets = true;
             }
         }
+        bool hasLightProfilesOrCookies = false;
+        if (world.DirectionalLight && (!world.DirectionalLight->CookieTexturePath.empty() || world.DirectionalLight->CookieBindlessIndex != 0u)) {
+            hasLightProfilesOrCookies = true;
+        }
+        if (!hasLightProfilesOrCookies) {
+            for (const auto& ad : world.AdditionalDirectionalLights) {
+                if (!ad.CookieTexturePath.empty() || ad.CookieBindlessIndex != 0u) { hasLightProfilesOrCookies = true; break; }
+            }
+        }
+        if (!hasLightProfilesOrCookies) {
+            for (const auto& pt : world.PointLights) {
+                if (!pt.IESProfilePath.empty() || pt.IESBindlessIndex != 0u) { hasLightProfilesOrCookies = true; break; }
+            }
+        }
+        if (!hasLightProfilesOrCookies) {
+            for (const auto& sp : world.SpotLights) {
+                if (!sp.IESProfilePath.empty() || !sp.CookieTexturePath.empty() ||
+                    sp.IESBindlessIndex != 0u || sp.CookieBindlessIndex != 0u) {
+                    hasLightProfilesOrCookies = true;
+                    break;
+                }
+            }
+        }
+        if (!hasLightProfilesOrCookies) {
+            for (const auto& rc : world.RectLights) {
+                if (!rc.CookieTexturePath.empty() || rc.CookieBindlessIndex != 0u) { hasLightProfilesOrCookies = true; break; }
+            }
+        }
         if (m_Device && !m_SimulateBindlessTierZeroForTest &&
             (settings.EnableBindlessMaterials ||
+             hasLightProfilesOrCookies ||
              decalsRequestedForView ||
              vis.ExplicitVisRequested ||
              (settings.GeometryRouteMode == GeometryVisibilityMode::Auto && earlyHasAdmittedMeshlets))) {
@@ -421,7 +450,12 @@ namespace Kite {
             (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             m_VolumetricCloudPass && m_VolumetricCloudPass->IsInitialized();
 
-        s.lightingFrame = m_LightingService.BuildFrame(world, settings);
+        const LightProfileResolver lightProfileResolver{
+            [](void* u, const std::string& p) { return static_cast<LightTextureCache*>(u)->ResolveIESFile(p); },
+            [](void* u, const std::string& p) { return static_cast<LightTextureCache*>(u)->ResolveCookieFile(p); },
+            &m_LightTextures
+        };
+        s.lightingFrame = m_LightingService.BuildFrame(world, settings, {}, &lightProfileResolver);
         if (m_PhysicalAtmospherePass) {
             m_PhysicalAtmospherePass->PrepareFramePlan(
                 world, s.lightingFrame.Scene, settings,

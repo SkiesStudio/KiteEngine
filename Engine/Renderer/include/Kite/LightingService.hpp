@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneLighting.hpp>
 #include <Kite/SceneRenderSettings.hpp>
@@ -17,6 +18,18 @@ namespace Kite {
         bool CascadedAvailable=false, LocalAtlasAvailable=false;
         RHI::RHIResourceHandle CascadeGeneration, LocalGeneration;
     };
+    struct LightProfileResolver {
+        uint32_t (*ResolveIES)(void*, const std::string&) = nullptr;
+        uint32_t (*ResolveCookie)(void*, const std::string&) = nullptr;
+        void* User = nullptr;
+
+        uint32_t GetIES(const std::string& path) const {
+            return (ResolveIES && !path.empty()) ? ResolveIES(User, path) : 0u;
+        }
+        uint32_t GetCookie(const std::string& path) const {
+            return (ResolveCookie && !path.empty()) ? ResolveCookie(User, path) : 0u;
+        }
+    };
     struct LightingDirectionalFrame {
         glm::vec3 Direction{0.45f, 1.0f, 0.65f};
         float Illuminance=0.0f;
@@ -26,6 +39,9 @@ namespace Kite {
         float ShadowBias=0.0012f;
         float ShadowFilterRadius=2.0f;
         float SolarAngularRadius=0.00462512f;
+        uint32_t LightChannelMask=0xFFFFFFFFu;
+        uint32_t CookieBindlessIndex=0u;
+        float CookieScale=20.0f;
     };
     struct LightingPointFrame {
         glm::vec3 Position{0.0f};
@@ -35,6 +51,10 @@ namespace Kite {
         float Falloff=0.0f;
         float MinRadius=0.0f;
         bool Directional=false;
+        uint32_t LightChannelMask=0xFFFFFFFFu;
+        uint32_t IESBindlessIndex=0u;
+        uint32_t CookieBindlessIndex=0u;
+        float CookieScale=20.0f;
     };
     struct LightingSpotFrame {
         glm::vec3 Position{0.0f};
@@ -45,6 +65,10 @@ namespace Kite {
         float CosInnerAngle=1.0f;
         float CosOuterAngle=1.0f;
         float Falloff=1.0f;
+        uint32_t LightChannelMask=0xFFFFFFFFu;
+        uint32_t IESBindlessIndex=0u;
+        uint32_t CookieBindlessIndex=0u;
+        float CookieScale=20.0f;
     };
     struct LightingRectFrame {
         glm::vec3 Position{0.0f};
@@ -57,6 +81,8 @@ namespace Kite {
         float SignedIntensity=0.0f;
         AreaLightShape Shape=AreaLightShape::Rectangle;
         AreaLightShadowPolicy ShadowPolicy=AreaLightShadowPolicy::UnshadowedAnalyticLTC;
+        uint32_t LightChannelMask=0xFFFFFFFFu;
+        uint32_t CookieBindlessIndex=0u;
     };
     struct LightingFrame {
         LightingFrameStatus Status=LightingFrameStatus::Supported;
@@ -72,5 +98,5 @@ namespace Kite {
         std::string Diagnostic;
         explicit operator bool() const { return Status != LightingFrameStatus::Failed; }
     };
-    class LightingService { public: LightingFrame BuildFrame(const RenderWorld&, const SceneRenderSettings&, const ShadowPublication& = {}) const; };
+    class LightingService { public: KITE_API LightingFrame BuildFrame(const RenderWorld&, const SceneRenderSettings&, const ShadowPublication& = {}, const LightProfileResolver* = nullptr) const; };
 }

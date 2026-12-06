@@ -1,4 +1,4 @@
-﻿#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneExtraction.hpp>
 #include <Kite/PersistentGrassBendMap.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/LocalShadowMap.hpp>
@@ -106,6 +106,7 @@ namespace Kite::Detail::SceneExtract {
             skin.CastsShadows = mesh.CastShadows;
             const uint32_t entityLayerBit = 1u << (GetEntityLayerIndex(registry, entity) & 31u);
             skin.DecalReceiverMask = mesh.ReceiveDecals ? (mesh.DecalReceiverMask & entityLayerBit) : 0u;
+            skin.LightChannelMask = mesh.LightChannelMask;
             skin.Selected = options.SelectedEntities && (options.SelectedEntities->find(skin.EntityID) != options.SelectedEntities->end());
             skin.Visible = mesh.Visible;
             skin.EnableNaniteDeformation = mesh.EnableNaniteDeformation;

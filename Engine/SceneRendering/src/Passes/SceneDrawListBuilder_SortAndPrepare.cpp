@@ -106,7 +106,8 @@ namespace Kite::Passes {
                                                              float subsurfaceObjectKey,
                                                              const glm::vec4& lodDitherParams,
                                                              uint32_t decalReceiverMask,
-                                                             bool isSkinned) const {
+                                                             bool isSkinned,
+                                                             uint32_t lightChannelMask) const {
         if (!ctx.ForwardDescriptorPool || !ctx.MaterialTextures ||
             !ctx.IrradianceSRV || !ctx.PrefilterSRV || !ctx.BrdfLUTSRV ||
             !ctx.CascadeShadowSRV || !ctx.LocalShadowSRV) {
@@ -116,6 +117,8 @@ namespace Kite::Passes {
         materialData.Reserved[0] = lodDitherParams;
         std::memcpy(&materialData.Reserved[1].x, &decalReceiverMask, sizeof(uint32_t));
         materialData.Reserved[1].y = isSkinned ? 2.0f : 1.0f;
+        std::memcpy(&materialData.Reserved[1].z, &lightChannelMask, sizeof(uint32_t));
+        materialData.Reserved[1].w = 1.0f;
         const float emissiveStrength =
             glm::max(surface.EmissionColor.r, std::max(surface.EmissionColor.g, surface.EmissionColor.b)) *
             surface.EmissionIntensity;
@@ -741,7 +744,7 @@ namespace Kite::Passes {
                             auto& fbRes = *materialDraws[m_MaterialDrawCursor++];
                             if (!PopulateBuiltinMaterialResource(
                                     item.Surface, fbRes, false, builtinCtx, &item.PushConsts,
-                                    0.0f, item.LODDitherParams, item.DecalReceiverMask, item.IsSkinned)) {
+                                    0.0f, item.LODDitherParams, item.DecalReceiverMask, item.IsSkinned, item.LightChannelMask)) {
                                 return false;
                             }
                             resource.Stage1UsesFallback = true;
@@ -901,7 +904,7 @@ namespace Kite::Passes {
             }
             item.DrawResourceIndex = static_cast<uint32_t>(m_MaterialDrawCursor);
             auto& resource = *materialDraws[m_MaterialDrawCursor++];
-            if (!PopulateBuiltinMaterialResource(item.Surface, resource, refractionReady, builtinCtx, &item.PushConsts, item.SubsurfaceObjectKey, item.LODDitherParams, item.DecalReceiverMask, item.IsSkinned)) {
+            if (!PopulateBuiltinMaterialResource(item.Surface, resource, refractionReady, builtinCtx, &item.PushConsts, item.SubsurfaceObjectKey, item.LODDitherParams, item.DecalReceiverMask, item.IsSkinned, item.LightChannelMask)) {
                 if (outError) *outError = "built-in material descriptor update failed";
                 return false;
             }

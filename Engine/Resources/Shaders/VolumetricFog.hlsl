@@ -71,6 +71,9 @@ cbuffer MultiLightBuffer : register(b2, space0) {
     FogPointLightData      u_PointLights[16];
     FogSpotLightData       u_SpotLights[16];
     FogRectLightData       u_RectLights[2];
+    uint4                  u_SunLightChannelAndCookie;
+    uint4                  u_RectLightChannelAndCookie[2];
+    uint4                  u_ExtendedLightPadding[13];
 };
 
 #if !defined(KITE_FOG_SHADOWS_DISABLED)

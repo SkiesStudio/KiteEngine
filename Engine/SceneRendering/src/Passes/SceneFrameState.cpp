@@ -309,7 +309,8 @@ namespace Kite::Passes {
             Skinning.ForwardSkinningSet,
             Skinning.DrawConstantsCBV,
             ClusteredLightFallbackSet ? ClusteredLightFallbackSet : ForwardPass->GetClusteredLightFallbackDescriptorSet(),
-            ForwardPass->GetVSMFallbackDescriptorSet()};
+            ForwardPass->GetVSMFallbackDescriptorSet(),
+            ForwardPass->GetBindlessSpace9DescriptorSet()};
 
         if (!ddgiPass.BuildPlan(*ViewCtx, *World, filteredPrev, DDGIHash, CurrentGIFrame, SceneConstants,
                                 hasSkyDraw ? &skyboxBase : nullptr, hasSkyDraw, ViewTargets.get(),
@@ -339,7 +340,30 @@ namespace Kite::Passes {
             Skinning.ForwardSkinningSet,
             Skinning.DrawConstantsCBV,
             ClusteredLightFallbackSet ? ClusteredLightFallbackSet : ForwardPass->GetClusteredLightFallbackDescriptorSet(),
-            ForwardPass->GetVSMFallbackDescriptorSet()};
+            ForwardPass->GetVSMFallbackDescriptorSet(),
+            ForwardPass->GetBindlessSpace9DescriptorSet()};
+
+        if (!ForwardPass->UpdateActiveBindlessDescriptors()) {
+            return false;
+        }
+        {
+            auto& bindless = RHI::RHIBindlessRegistry::Get();
+            if (bindless.IsInitialized()) {
+                if (bindless.GetMaterialHeapBuffer().IsValid() &&
+                    !graph.DeclareBuffer("DDGICapture", bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                    return false;
+                }
+                if (bindless.GetMaterialGraphParamHeapBuffer().IsValid() &&
+                    !graph.DeclareBuffer("DDGICapture", bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                    return false;
+                }
+                for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
+                    if (srv && !graph.DeclareRead("DDGICapture", srv)) {
+                        return false;
+                    }
+                }
+            }
+        }
 
         if (ClusterCuller && !ClusterCuller->DeclareConsumerReads(graph, "DDGICapture", false)) {
             return false;

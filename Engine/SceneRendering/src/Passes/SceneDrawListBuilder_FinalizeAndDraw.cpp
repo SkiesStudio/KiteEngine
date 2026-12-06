@@ -110,7 +110,7 @@ namespace Kite::Passes {
                         ddgiCaptureDraws.push_back(std::move(res));
                     }
                     auto& capRes = *ddgiCaptureDraws[captureCustomDrawIdx++];
-                    if (!PopulateBuiltinMaterialResource(item.Surface, capRes, false, ctx)) {
+                    if (!PopulateBuiltinMaterialResource(item.Surface, capRes, false, ctx, nullptr, 0.0f, glm::vec4(0.0f), item.DecalReceiverMask, item.IsSkinned, item.LightChannelMask)) {
                         if (outError) *outError = "DDGICapture material binding preparation failed";
                         return false;
                     }
@@ -179,7 +179,8 @@ namespace Kite::Passes {
                 !recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
                 !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS) ||
                 (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS)) ||
-                (state.VSMDescriptorSet && !recorder.BindDescriptor(5, state.VSMDescriptorSet, nri::BindPoint::GRAPHICS))) {
+                (state.VSMDescriptorSet && !recorder.BindDescriptor(5, state.VSMDescriptorSet, nri::BindPoint::GRAPHICS)) ||
+                (state.BindlessSpace9Set && !recorder.BindDescriptor(6, state.BindlessSpace9Set, nri::BindPoint::GRAPHICS))) {
                 return false;
             }
             if (item.IsSkinned) {
@@ -262,7 +263,8 @@ namespace Kite::Passes {
                 if (!recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
                     !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS) ||
                     (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS)) ||
-                    (state.VSMDescriptorSet && !recorder.BindDescriptor(5, state.VSMDescriptorSet, nri::BindPoint::GRAPHICS))) {
+                    (state.VSMDescriptorSet && !recorder.BindDescriptor(5, state.VSMDescriptorSet, nri::BindPoint::GRAPHICS)) ||
+                    (state.BindlessSpace9Set && !recorder.BindDescriptor(6, state.BindlessSpace9Set, nri::BindPoint::GRAPHICS))) {
                     return false;
                 }
                 tracker.OcclusionAndFogBound = true;
@@ -485,7 +487,8 @@ namespace Kite::Passes {
                 if (!recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
                     !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS) ||
                     (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS)) ||
-                    (state.VSMDescriptorSet && !recorder.BindDescriptor(5, state.VSMDescriptorSet, nri::BindPoint::GRAPHICS))) {
+                    (state.VSMDescriptorSet && !recorder.BindDescriptor(5, state.VSMDescriptorSet, nri::BindPoint::GRAPHICS)) ||
+                    (state.BindlessSpace9Set && !recorder.BindDescriptor(6, state.BindlessSpace9Set, nri::BindPoint::GRAPHICS))) {
                     return false;
                 }
                 tracker.OcclusionAndFogBound = true;

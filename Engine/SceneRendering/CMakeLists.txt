@@ -16,6 +16,7 @@ add_library(KiteSceneRendering OBJECT
     src/RenderWorkerCapture.cpp
     src/SceneMeshResourceResolver.cpp
     src/MaterialTextureCache.cpp
+    src/LightTextureCache.cpp
     src/RHISceneRenderer.cpp
     src/RHISceneRenderer_VirtualGeometry.cpp
     src/RHISceneRendererAccessors.cpp

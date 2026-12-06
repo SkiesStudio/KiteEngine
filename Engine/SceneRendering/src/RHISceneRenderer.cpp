@@ -573,6 +573,7 @@ namespace Kite {
         m_LastOpaqueSceneNormal = nullptr;
         m_LastFullResCopyCount = 0;
         m_MaterialTextures.Clear();
+        m_LightTextures.Shutdown();
 
         for (auto& slot : m_GPUTimestampSlots) {
             slot.Readback.Shutdown();

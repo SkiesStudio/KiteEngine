@@ -265,6 +265,30 @@ namespace Kite {
             ok = ok && graph.DeclareRead(passName, m_FallbackUIntSRV.GetSRV());
         }
         ok = ok && graph.DeclareBuffer(passName, m_FallbackZeroUIntBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        if (inputs.VisBuffer && inputs.VisBuffer->IsValid()) {
+            ok = ok && graph.DeclareRead(passName, inputs.VisBuffer->GetSRV());
+        } else {
+            ok = ok && graph.DeclareRead(passName, m_FallbackUIntSRV.GetSRV());
+        }
+        if (inputs.Instances && inputs.Instances->IsValid()) {
+            ok = ok && graph.DeclareBuffer(passName, inputs.Instances->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
+        const auto& recBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
+        if (recBuf.IsValid()) {
+            ok = ok && graph.DeclareBuffer(passName, recBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
+        auto& bindless = RHI::RHIBindlessRegistry::Get();
+        if (bindless.IsInitialized()) {
+            if (bindless.GetMaterialHeapBuffer().IsValid()) {
+                ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            }
+            if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
+                ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            }
+            for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
+                if (srv) ok = ok && graph.DeclareRead(passName, srv);
+            }
+        }
         return ok;
     }
 
@@ -356,6 +380,40 @@ namespace Kite {
             hasLiveVSM ? inputs.VSMViewDescs->GetSRV() : m_FallbackZeroUIntBuf.GetSRV()
         };
 
+        const auto& recBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
+        const std::array<nri::Descriptor*, 1> space8VisTex = {
+            (inputs.VisBuffer && inputs.VisBuffer->IsValid()) ? inputs.VisBuffer->GetSRV() : m_FallbackUIntSRV.GetSRV()
+        };
+        const std::array<nri::Descriptor*, 2> space8BufSRVs = {
+            (inputs.Instances && inputs.Instances->IsValid()) ? inputs.Instances->GetSRV() : m_FallbackZeroUIntBuf.GetSRV(),
+            recBuf.GetSRV()
+        };
+
+        auto& bindless = RHI::RHIBindlessRegistry::Get();
+        bool space9Updated = false;
+        if (bindless.IsInitialized()) {
+            const auto& activeBudget = bindless.GetTierBudget();
+            if (activeBudget.MaxTextures2D <= m_Space9Budget.MaxTextures2D &&
+                activeBudget.MaxTexturesCube <= m_Space9Budget.MaxTexturesCube &&
+                activeBudget.MaxSamplers <= m_Space9Budget.MaxSamplers) {
+                space9Updated = bindless.PopulateSpace9DescriptorSet(*pool, slot.DeferredLightSpace9Set);
+            }
+        }
+        if (!space9Updated) {
+            const uint32_t tex2DCount = std::max(16u, m_Space9Budget.MaxTextures2D);
+            const uint32_t cubeCount = std::max(4u, m_Space9Budget.MaxTexturesCube);
+            const uint32_t sampCount = std::max(4u, m_Space9Budget.MaxSamplers);
+            std::vector<nri::Descriptor*> fbTex2Ds(tex2DCount, black->GetSRV());
+            std::vector<nri::Descriptor*> fbCubes(cubeCount, pref);
+            std::vector<nri::Descriptor*> fbSamplers(sampCount, m_FallbackLinearSampler.GetNative());
+            const std::array<nri::Descriptor*, 2> fbHeaps = { m_FallbackZeroUIntBuf.GetSRV(), m_FallbackZeroUIntBuf.GetSRV() };
+            space9Updated =
+                pool->UpdateTextureRange(slot.DeferredLightSpace9Set, 0u, 0u, fbTex2Ds) &&
+                pool->UpdateTextureRange(slot.DeferredLightSpace9Set, 1u, 0u, fbCubes) &&
+                pool->UpdateBufferRange(slot.DeferredLightSpace9Set, 2u, 0u, fbHeaps) &&
+                pool->UpdateSamplerRange(slot.DeferredLightSpace9Set, 3u, 0u, fbSamplers);
+        }
+
         if (!pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 0u, 0u, dlHdrUAV) ||
             !pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 1u, 0u, dlReflUAVs) ||
             !pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 2u, 0u, dlSRVs) ||
@@ -364,18 +422,38 @@ namespace Kite {
             !pool->UpdateBufferRange(slot.DeferredLightSpace2Set, 5u, 0u, dlVsmBufSRVs) ||
             !pool->UpdateBufferRange(slot.DeferredLightSpace3Set, 0u, 0u, space3SRVs) ||
             !pool->UpdateTextureRange(slot.DeferredLightSpace4Set, 0u, 0u, space4SRVs) ||
-            !pool->UpdateTextureRange(slot.DeferredLightSpace5Set, 0u, 0u, space5SRVs)) {
+            !pool->UpdateTextureRange(slot.DeferredLightSpace5Set, 0u, 0u, space5SRVs) ||
+            !pool->UpdateTextureRange(slot.DeferredLightSpace8Set, 0u, 0u, space8VisTex) ||
+            !pool->UpdateBufferRange(slot.DeferredLightSpace8Set, 1u, 0u, space8BufSRVs) ||
+            !space9Updated) {
             m_Diagnostic = "VIS_DEFERRED_LIGHT: failed updating descriptor sets.";
             return false;
         }
 
         commands.KeepAlive(slot.DeferredLightCB.AcquireLease());
+        if (inputs.VisBuffer && inputs.VisBuffer->IsValid()) {
+            commands.KeepAlive(inputs.VisBuffer->AcquireLease());
+        }
+        if (inputs.Instances && inputs.Instances->IsValid()) {
+            commands.KeepAlive(inputs.Instances->AcquireLease());
+        }
+        if (recBuf.IsValid()) {
+            commands.KeepAlive(recBuf.AcquireLease());
+        }
+        if (bindless.IsInitialized() && bindless.GetMaterialHeapBuffer().IsValid()) {
+            commands.KeepAlive(bindless.GetMaterialHeapBuffer().AcquireLease());
+        }
+        if (bindless.IsInitialized() && bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
+            commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
+        }
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_DeferredLightLayout);
         pool->Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.DeferredLightSpace2Set, nri::BindPoint::COMPUTE);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.DeferredLightSpace3Set, nri::BindPoint::COMPUTE);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 2u, slot.DeferredLightSpace4Set, nri::BindPoint::COMPUTE);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 3u, slot.DeferredLightSpace5Set, nri::BindPoint::COMPUTE);
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 4u, slot.DeferredLightSpace8Set, nri::BindPoint::COMPUTE);
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 5u, slot.DeferredLightSpace9Set, nri::BindPoint::COMPUTE);
 
         commands.SetRootDescriptor(0u, slot.DeferredLightCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
         commands.SetRootDescriptor(1u, inputs.SceneCBV ? inputs.SceneCBV : m_FallbackSceneCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);

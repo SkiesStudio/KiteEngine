@@ -330,7 +330,13 @@ namespace Kite::Passes {
             shadowPass.GetLocalShadows().IsActive(),
             fs.Shadows.SampledCascadeAtlas ? fs.Shadows.SampledCascadeAtlas->GetHandle() : RHIResourceHandle{},
             fs.Shadows.SampledLocalAtlas ? fs.Shadows.SampledLocalAtlas->GetHandle() : RHIResourceHandle{}};
-        fs.Lighting = b.LightingSvc->BuildFrame(world, settings, shadowPublication);
+        const LightProfileResolver lightProfileResolver{
+            [](void* u, const std::string& p) { return static_cast<LightTextureCache*>(u)->ResolveIESFile(p); },
+            [](void* u, const std::string& p) { return static_cast<LightTextureCache*>(u)->ResolveCookieFile(p); },
+            b.LightTextures
+        };
+        fs.Lighting = b.LightingSvc->BuildFrame(
+            world, settings, shadowPublication, b.LightTextures ? &lightProfileResolver : nullptr);
         if (b.OutLightingFrame) *b.OutLightingFrame = fs.Lighting;
         if (fs.Lighting.Status == LightingFrameStatus::Fallback && !fs.Lighting.Diagnostic.empty()) {
             viewCtx.Diagnostics().AddFallback(fs.Lighting.Diagnostic);
@@ -491,7 +497,7 @@ namespace Kite::Passes {
                 }
             }
             if (!activeSlot.OpaqueFogConstantBuffer.UpdateData(&opaqueFogConsts, sizeof(opaqueFogConsts)) ||
-                !activeSlot.DescriptorPool.UpdateTexture(activeSlot.ForwardFogFallbackDescriptorSet, 2, 0, cloudShadowSRV)) {
+                !activeSlot.DescriptorPool.UpdateTexture(activeSlot.ForwardFogFallbackDescriptorSet, 0, 2, cloudShadowSRV)) {
                 return RenderPassResult::Failed("LightingAndShadows: cloud shadow descriptor update failed");
             }
         }
@@ -505,6 +511,11 @@ namespace Kite::Passes {
         lightData.SunLight.AmbientColor = glm::vec4(lightingSun.AmbientColor, 1.0f);
         lightData.SunLight.ShadowParams = glm::vec4(lightingSun.ShadowBias, lightingSun.ShadowFilterRadius,
             lightingSun.SolarAngularRadius, 0.0f);
+        lightData.SunLightChannelAndCookie = glm::uvec4(
+            lightingSun.LightChannelMask,
+            lightingSun.CookieBindlessIndex,
+            std::bit_cast<uint32_t>(std::max(0.05f, lightingSun.CookieScale)),
+            1u);
         lightData.LightCounts.z = 1;
 
         for (uint32_t i = 0; i < fs.Lighting.PointCount; ++i) {
@@ -514,6 +525,13 @@ namespace Kite::Passes {
             target.ColorAndIntensity = glm::vec4(source.Color, source.Intensity);
             target.Params = glm::vec4(source.Falloff, source.MinRadius * source.MinRadius,
                 source.Directional ? 1.0f : 0.0f, 0.0f);
+            const uint32_t packedProfiles =
+                (source.IESBindlessIndex & 0xFFFFu) | ((source.CookieBindlessIndex & 0xFFFFu) << 16u);
+            target.Reserved = glm::vec4(
+                std::bit_cast<float>(source.LightChannelMask),
+                std::bit_cast<float>(packedProfiles),
+                source.Directional ? std::max(0.05f, source.CookieScale) : 0.0f,
+                1.0f);
         }
         lightData.LightCounts.x = fs.Lighting.PointCount;
 
@@ -523,7 +541,13 @@ namespace Kite::Passes {
             target.PositionAndRange = glm::vec4(source.Position, source.Range);
             target.DirectionAndIntensity = glm::vec4(source.Direction, source.Intensity);
             target.ColorAndInnerAngle = glm::vec4(source.Color, source.CosInnerAngle);
-            target.AngleParams = glm::vec4(source.CosOuterAngle, source.Falloff, 0.0f, 0.0f);
+            const uint32_t packedProfilesAndFlag =
+                0x40000000u | (source.IESBindlessIndex & 0x7FFFu) | ((source.CookieBindlessIndex & 0x7FFFu) << 15u);
+            target.AngleParams = glm::vec4(
+                source.CosOuterAngle,
+                source.Falloff,
+                std::bit_cast<float>(source.LightChannelMask),
+                std::bit_cast<float>(packedProfilesAndFlag));
         }
         lightData.LightCounts.y = fs.Lighting.SpotCount;
 
@@ -535,6 +559,11 @@ namespace Kite::Passes {
             target.DirectionAndHeight = glm::vec4(source.Direction, signedHeight);
             target.UpAndRange = glm::vec4(source.Up, source.Range);
             target.ColorAndIntensity = glm::vec4(source.Color, source.SignedIntensity);
+            lightData.RectLightChannelAndCookie[i] = glm::uvec4(
+                source.LightChannelMask,
+                source.CookieBindlessIndex,
+                0u,
+                1u);
         }
         lightData.ReservedHeader[1].x = static_cast<float>(fs.Lighting.RectCount);
 

@@ -145,7 +145,10 @@ cbuffer MultiLightBuffer : register(b2, space0) {
     float4              u_LightReserved[2];   // [0]: x disables studio lobes, y is env strength, z diffuse-only, w authored env rotation (rad); [1].x: NumRectLights
     PointLightData      u_PointLights[16];    // 16 * 64 = 1024 bytes
     SpotLightData       u_SpotLights[16];     // 16 * 64 = 1024 bytes
-    RectLightData       u_RectLights[2];      // 2 * 64 = 128 bytes tail
+    RectLightData       u_RectLights[2];      // 2 * 64 = 128 bytes
+    uint4               u_SunLightChannelAndCookie;     // x: LightChannelMask, y: CookieBindlessIndex, z: asuint(CookieScale), w: Flags
+    uint4               u_RectLightChannelAndCookie[2]; // x: LightChannelMask, y: CookieBindlessIndex, z: 0, w: Flags
+    uint4               u_ExtendedLightPadding[13];     // 256-byte aligned tail (2560 bytes total)
 };
 
 // -----------------------------------------------------------------------------
@@ -230,8 +233,9 @@ struct PSInput {
     float4 VertexColor : COLOR0;
     float3 LocalPos    : TEXCOORD1;
 #ifdef KITE_INDIRECT_ARENA_FORWARD
-    nointerpolation uint InstanceIndex : TEXCOORD2;
-    nointerpolation uint ReceiverMask  : TEXCOORD3;
+    nointerpolation uint InstanceIndex    : TEXCOORD2;
+    nointerpolation uint ReceiverMask     : TEXCOORD3;
+    nointerpolation uint LightChannelMask : TEXCOORD4;
 #endif
 };
 
@@ -310,8 +314,11 @@ PSInput VSMainIndirectArena(VSInputIndirect input) {
     output.TexCoord      = input.TexCoord;
     output.VertexColor   = input.Color;
     output.LocalPos      = input.Position;
-    output.InstanceIndex = input.InstanceIndex;
-    output.ReceiverMask  = inst.ClusterAndReserved.w;
+    output.InstanceIndex    = input.InstanceIndex;
+    output.ReceiverMask     = inst.ClusterAndReserved.w;
+    output.LightChannelMask = ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_LIGHT_CHANNEL_MASK) != 0u)
+        ? inst.IdentityAndGeneration.z
+        : 0xFFFFFFFFu;
     return output;
 }
 #else
@@ -338,6 +345,17 @@ PSInput VSMain(VSInput input, uint instanceID : SV_InstanceID) {
     return output;
 }
 #endif
+
+// =============================================================================
+// space9: Persistent Bindless Texture & Sampler Tables (IES Profiles & Light Cookies)
+// =============================================================================
+#ifndef KITE_BINDLESS_CUBE_CAPACITY
+#define KITE_BINDLESS_CUBE_CAPACITY 64
+#endif
+TextureCube  g_BindlessTexturesCube[KITE_BINDLESS_CUBE_CAPACITY] : register(t16, space9);
+Texture2D    g_BindlessTextures2D[] : register(t2048, space9);
+SamplerState g_BindlessSamplers[]   : register(s2600, space9);
+#define KITE_LIGHT_PROFILES_BINDLESS 1
 
 // =============================================================================
 // PHYSICALLY BASED RENDERING (PBR) SHARED LIGHTING KERNEL
@@ -566,6 +584,13 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     lightInput.ApplyForwardFog = (surfaceType == 2 || surfaceType == 3);
     lightInput.HasRefractionBackdrop = hasRefractionBackground;
     lightInput.LegacyLuxThreshold = false;
+#ifdef KITE_INDIRECT_ARENA_FORWARD
+    lightInput.LightChannelMask = input.LightChannelMask;
+#else
+    lightInput.LightChannelMask = (u_MaterialReserved[1].w > 0.5)
+        ? asuint(u_MaterialReserved[1].z)
+        : 0xFFFFFFFFu;
+#endif
 
     ForwardSurfaceEval eval = KiteEvaluateSurfaceLighting(surface, lightInput);
 

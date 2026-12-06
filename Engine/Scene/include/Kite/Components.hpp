@@ -39,6 +39,7 @@ namespace Kite {
         glm::vec4 Color2{ 0.45f, 0.48f, 0.52f, 1.0f }; // Slate Graphite
         bool ReceiveDecals = true;
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
+        uint32_t LightChannelMask = 0xFFFFFFFFu;
         float MaxWPOExtent = 0.0f;
 
         MeshInstance3D() = default;

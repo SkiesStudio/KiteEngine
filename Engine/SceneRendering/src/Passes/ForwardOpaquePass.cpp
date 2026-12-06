@@ -13,6 +13,17 @@ namespace Kite::Passes {
         m_ShadowPass = &shadowPass;
         m_Environment = &envCoordinator;
 
+        auto& bindless = RHIBindlessRegistry::Get();
+        m_Space9Budget = bindless.IsInitialized()
+            ? bindless.GetTierBudget()
+            : RHIBindlessRegistry::EvaluateTierBudget(device.GetCapabilities());
+        if (!m_Space9Budget.Supported) {
+            m_Space9Budget.MaxTextures2D = 256u;
+            m_Space9Budget.MaxTexturesCube = 8u;
+            m_Space9Budget.MaxSamplers = kBindlessMaxSamplers;
+            m_Space9Budget.MaxMaterials = 64u;
+        }
+
         if (!CompileShaders(device) || !CreatePipelineLayout()) {
             Shutdown();
             return false;
@@ -140,8 +151,10 @@ namespace Kite::Passes {
             return false;
         }
         constexpr uint32_t materialSets = 4096 + 24;
-        auto materialPoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(materialSets * kForwardTextureCount + 16u, materialSets);
-        materialPoolDesc.MaxSamplers = 0;
+        auto materialPoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(
+            materialSets * kForwardTextureCount + 16u + m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube,
+            materialSets);
+        materialPoolDesc.MaxSamplers = std::max(16u, m_Space9Budget.MaxSamplers);
         materialPoolDesc.DebugName = "ForwardDescriptorPool_Slot" + std::to_string(slotIndex);
         if (!slot.DescriptorPool.Init(materialPoolDesc)) {
             return false;
@@ -243,18 +256,16 @@ namespace Kite::Passes {
         slot.ForwardFogFallbackDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 2);
         auto emptyFroxel = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
         if (!slot.ForwardFogFallbackDescriptorSet || !emptyFroxel || !emptyFroxel->GetSRV() ||
-            !slot.DescriptorPool.UpdateTexture(slot.ForwardFogFallbackDescriptorSet, 0, 0, emptyFroxel->GetSRV()) ||
-            !slot.DescriptorPool.UpdateTexture(slot.ForwardFogFallbackDescriptorSet, 1, 0, emptyFroxel->GetSRV()) ||
-            !slot.DescriptorPool.UpdateTexture(slot.ForwardFogFallbackDescriptorSet, 2, 0, whiteTex->GetSRV())) {
+            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardFogFallbackDescriptorSet, 0, 0,
+                { emptyFroxel->GetSRV(), emptyFroxel->GetSRV(), whiteTex->GetSRV() })) {
             return false;
         }
         slot.ForwardFogSets.clear();
         for (int i = 0; i < 4; ++i) {
             auto* set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 2);
             if (!set ||
-                !slot.DescriptorPool.UpdateTexture(set, 0, 0, emptyFroxel->GetSRV()) ||
-                !slot.DescriptorPool.UpdateTexture(set, 1, 0, emptyFroxel->GetSRV()) ||
-                !slot.DescriptorPool.UpdateTexture(set, 2, 0, whiteTex->GetSRV())) {
+                !slot.DescriptorPool.UpdateTextureRange(set, 0, 0,
+                    { emptyFroxel->GetSRV(), emptyFroxel->GetSRV(), whiteTex->GetSRV() })) {
                 return false;
             }
             slot.ForwardFogSets.push_back(set);
@@ -286,9 +297,28 @@ namespace Kite::Passes {
             !slot.DescriptorPool.UpdateBufferRange(slot.VSMDescriptorSet, 2, 0, { m_FallbackVSMBuffer.GetSRV(), m_FallbackVSMBuffer.GetSRV() })) {
             return false;
         }
+        slot.BindlessSpace9Set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 6);
+        if (!slot.BindlessSpace9Set) {
+            return false;
+        }
+        {
+            const uint32_t tex2DCount = std::max(16u, m_Space9Budget.MaxTextures2D);
+            const uint32_t cubeCount = std::max(4u, m_Space9Budget.MaxTexturesCube);
+            const uint32_t sampCount = std::max(4u, m_Space9Budget.MaxSamplers);
+            std::vector<nri::Descriptor*> fbTex2Ds(tex2DCount, blackTex->GetSRV());
+            std::vector<nri::Descriptor*> fbCubes(cubeCount, defaultProbePrefilter->GetSRV());
+            std::vector<nri::Descriptor*> fbSamplers(sampCount, m_AnisoSampler.GetNative());
+            const std::array<nri::Descriptor*, 2> fbHeaps = { m_FallbackVSMBuffer.GetSRV(), m_FallbackVSMBuffer.GetSRV() };
+            if (!slot.DescriptorPool.UpdateTextureRange(slot.BindlessSpace9Set, 0u, 0u, fbTex2Ds) ||
+                !slot.DescriptorPool.UpdateTextureRange(slot.BindlessSpace9Set, 1u, 0u, fbCubes) ||
+                !slot.DescriptorPool.UpdateBufferRange(slot.BindlessSpace9Set, 2u, 0u, fbHeaps) ||
+                !slot.DescriptorPool.UpdateSamplerRange(slot.BindlessSpace9Set, 3u, 0u, fbSamplers)) {
+                return false;
+            }
+        }
         if (m_IndirectPipelineLayout.IsValid() && m_FallbackInstanceDataBuffer.IsValid() &&
             m_FallbackIndirectMaterialBuffer.IsValid()) {
-            slot.IndirectSpace8Set = slot.DescriptorPool.AllocateDescriptorSet(m_IndirectPipelineLayout, 6);
+            slot.IndirectSpace8Set = slot.DescriptorPool.AllocateDescriptorSet(m_IndirectPipelineLayout, 7);
             if (!slot.IndirectSpace8Set ||
                 !slot.DescriptorPool.UpdateBufferRange(
                     slot.IndirectSpace8Set, 0, 0,
@@ -508,6 +538,27 @@ namespace Kite::Passes {
                slot.DescriptorPool.UpdateBufferRange(slot.VSMDescriptorSet, 2, 0, { ptSRV, viewsSRV });
     }
 
+    bool ForwardOpaquePass::UpdateActiveBindlessDescriptors() {
+        if (!m_Initialized || !m_Device || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        if (!slot.BindlessSpace9Set) {
+            return false;
+        }
+        auto& bindless = RHIBindlessRegistry::Get();
+        if (!bindless.IsInitialized()) {
+            return true;
+        }
+        const auto& activeBudget = bindless.GetTierBudget();
+        if (activeBudget.MaxTextures2D > m_Space9Budget.MaxTextures2D ||
+            activeBudget.MaxTexturesCube > m_Space9Budget.MaxTexturesCube ||
+            activeBudget.MaxSamplers > m_Space9Budget.MaxSamplers) {
+            return true;
+        }
+        return bindless.PopulateSpace9DescriptorSet(slot.DescriptorPool, slot.BindlessSpace9Set);
+    }
+
     void ForwardOpaquePass::Shutdown() {
         m_LightingStage.ClearFrameInputs();
         m_PreOpaqueStage.Finalize({}, {});
@@ -563,6 +614,7 @@ namespace Kite::Passes {
             slot.ForwardOcclusionDescriptorSet = nullptr;
             slot.VSMDescriptorSet = nullptr;
             slot.VSMFallbackDescriptorSet = nullptr;
+            slot.BindlessSpace9Set = nullptr;
             slot.IndirectSpace8Set = nullptr;
             slot.BoundLocalAtlas = {};
             slot.BoundCascadeAtlas = {};
@@ -587,6 +639,7 @@ namespace Kite::Passes {
         m_AnisoSampler.Shutdown();
         m_PipelineLayout.Shutdown();
         m_IndirectPipelineLayout.Shutdown();
+        m_Space9Budget = {};
         m_ClusterFallbackSRVs = {};
 
         m_Device = nullptr;
@@ -606,6 +659,7 @@ namespace Kite::Passes {
 
         std::vector<SceneShaderBatchItem> batch;
         batch.reserve(16);
+        const std::string cubeCapacityStr = std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube));
         auto addItem = [&](const char* entry,
                            RHIShaderStage stage,
                            RHIShaderBytecode& target,
@@ -617,6 +671,7 @@ namespace Kite::Passes {
             item.EntryPoint = entry;
             item.Stage = stage;
             item.Macros = macros;
+            item.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", cubeCapacityStr });
             item.TargetBytecode = &target;
             item.DiagnosticLabel = label;
             batch.push_back(std::move(item));
@@ -711,19 +766,12 @@ namespace Kite::Passes {
         occlusionAndProbeRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
         occlusionAndProbeRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
 
-        nri::DescriptorRangeDesc forwardFogRanges[3]{};
-        forwardFogRanges[0].baseRegisterIndex = 0;
-        forwardFogRanges[0].descriptorNum = 1;
-        forwardFogRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
-        forwardFogRanges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        forwardFogRanges[1].baseRegisterIndex = 1;
-        forwardFogRanges[1].descriptorNum = 1;
-        forwardFogRanges[1].descriptorType = nri::DescriptorType::TEXTURE;
-        forwardFogRanges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        forwardFogRanges[2].baseRegisterIndex = 2;
-        forwardFogRanges[2].descriptorNum = 1;
-        forwardFogRanges[2].descriptorType = nri::DescriptorType::TEXTURE;
-        forwardFogRanges[2].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        nri::DescriptorRangeDesc forwardFogRange{};
+        forwardFogRange.baseRegisterIndex = 0;
+        forwardFogRange.descriptorNum = 3;
+        forwardFogRange.descriptorType = nri::DescriptorType::TEXTURE;
+        forwardFogRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        forwardFogRange.flags = nri::DescriptorRangeBits::NONE;
 
         nri::DescriptorRangeDesc skinningPaletteRange{};
         skinningPaletteRange.baseRegisterIndex = 0;
@@ -751,7 +799,10 @@ namespace Kite::Passes {
         vsmSpace2Ranges[1] = { 14u, 1u, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::NONE };
         vsmSpace2Ranges[2] = { 15u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::NONE };
 
-        nri::DescriptorSetDesc descriptorSets[7]{};
+        std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+        RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
+
+        nri::DescriptorSetDesc descriptorSets[8]{};
         descriptorSets[0].registerSpace = 1;
         descriptorSets[0].ranges = ranges;
         descriptorSets[0].rangeNum = 1;
@@ -759,8 +810,8 @@ namespace Kite::Passes {
         descriptorSets[1].ranges = &occlusionAndProbeRange;
         descriptorSets[1].rangeNum = 1;
         descriptorSets[2].registerSpace = 5;
-        descriptorSets[2].ranges = forwardFogRanges;
-        descriptorSets[2].rangeNum = 3;
+        descriptorSets[2].ranges = &forwardFogRange;
+        descriptorSets[2].rangeNum = 1;
         descriptorSets[3].registerSpace = 6;
         descriptorSets[3].ranges = &skinningPaletteRange;
         descriptorSets[3].rangeNum = 1;
@@ -770,9 +821,12 @@ namespace Kite::Passes {
         descriptorSets[5].registerSpace = 2;
         descriptorSets[5].ranges = vsmSpace2Ranges;
         descriptorSets[5].rangeNum = 3;
-        descriptorSets[6].registerSpace = 8;
-        descriptorSets[6].ranges = &indirectInstanceRange;
-        descriptorSets[6].rangeNum = 1;
+        descriptorSets[6].registerSpace = 9;
+        descriptorSets[6].ranges = s9Ranges.data();
+        descriptorSets[6].rangeNum = static_cast<uint32_t>(s9Ranges.size());
+        descriptorSets[7].registerSpace = 8;
+        descriptorSets[7].ranges = &indirectInstanceRange;
+        descriptorSets[7].rangeNum = 1;
 
         nri::PipelineLayoutDesc layoutDesc{};
         layoutDesc.rootRegisterSpace = 0;
@@ -783,7 +837,7 @@ namespace Kite::Passes {
         layoutDesc.rootSamplers = samplers;
         layoutDesc.rootSamplerNum = 4;
         layoutDesc.descriptorSets = descriptorSets;
-        layoutDesc.descriptorSetNum = includeIndirectSpace8 ? 7u : 6u;
+        layoutDesc.descriptorSetNum = includeIndirectSpace8 ? 8u : 7u;
         layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         return outLayout.Init(layoutDesc);
     }

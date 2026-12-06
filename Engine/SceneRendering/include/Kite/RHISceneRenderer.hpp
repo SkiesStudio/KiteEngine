@@ -39,6 +39,7 @@
 #include <Kite/Components.hpp>
 #include <Kite/LightingComponents.hpp>
 #include <Kite/MaterialTextureCache.hpp>
+#include <Kite/LightTextureCache.hpp>
 #include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/ViewContext.hpp>
 #include <Kite/RenderPass.hpp>
@@ -579,6 +580,8 @@ namespace Kite {
         // Custom Material Program Cache
         CustomProgramCache& GetCustomProgramCache() { return m_CustomProgramCache; }
         const CustomProgramCache& GetCustomProgramCache() const { return m_CustomProgramCache; }
+        LightTextureCache& GetLightTextureCache() { return m_LightTextures; }
+        const LightTextureCache& GetLightTextureCache() const { return m_LightTextures; }
         KITE_API uint32_t GetPhysicalAtmosphereRootSignatureDwords() const;
         KITE_API uint32_t GetVolumetricCloudsRootSignatureDwords() const;
         KITE_API bool HasPublishedDynamicSkyIBL() const;
@@ -852,6 +855,7 @@ namespace Kite {
         bool m_FrameGraphInUse = false;
 
         LightingService m_LightingService;
+        LightTextureCache m_LightTextures;
         ReflectionService m_ReflectionService;
         GIService m_GIService;
         LightingFrame m_LastLightingFrame;

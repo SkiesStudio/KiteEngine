@@ -30,7 +30,7 @@ namespace Kite {
         }
     }
 
-    LightingFrame LightingService::BuildFrame(const RenderWorld& world, const SceneRenderSettings& settings, const ShadowPublication& shadows) const {
+    LightingFrame LightingService::BuildFrame(const RenderWorld& world, const SceneRenderSettings& settings, const ShadowPublication& shadows, const LightProfileResolver* profileResolver) const {
         LightingFrame frame;
         frame.Scene=ResolveSceneLighting(world);
         frame.Shadows=shadows;
@@ -46,6 +46,11 @@ namespace Kite {
             frame.Sun.ShadowBias=world.DirectionalLight->ShadowBias;
             frame.Sun.ShadowFilterRadius=world.DirectionalLight->ShadowFilterRadius;
             frame.Sun.SolarAngularRadius=std::clamp(world.DirectionalLight->SolarAngularRadius, 0.0f, 0.25f);
+            frame.Sun.LightChannelMask=world.DirectionalLight->LightChannelMask;
+            frame.Sun.CookieBindlessIndex=world.DirectionalLight->CookieBindlessIndex != 0u
+                ? world.DirectionalLight->CookieBindlessIndex
+                : (profileResolver ? profileResolver->GetCookie(world.DirectionalLight->CookieTexturePath) : 0u);
+            frame.Sun.CookieScale=std::max(0.05f, world.DirectionalLight->CookieScale);
         }
 
         uint32_t pointIndex=0;
@@ -56,6 +61,11 @@ namespace Kite {
             packed.Color=light.Color;
             packed.Intensity=DirectionalIlluminance(light.Intensity)*0.000035f;
             packed.Directional=true;
+            packed.LightChannelMask=light.LightChannelMask;
+            packed.CookieBindlessIndex=light.CookieBindlessIndex != 0u
+                ? light.CookieBindlessIndex
+                : (profileResolver ? profileResolver->GetCookie(light.CookieTexturePath) : 0u);
+            packed.CookieScale=std::max(0.05f, light.CookieScale);
         }
         for (const auto& light : world.PointLights) {
             if (pointIndex >= MaxLightingPointLights) break;
@@ -66,6 +76,10 @@ namespace Kite {
             packed.Intensity=PointIntensity(light.Intensity);
             packed.Falloff=light.Falloff;
             packed.MinRadius=0.05f;
+            packed.LightChannelMask=light.LightChannelMask;
+            packed.IESBindlessIndex=light.IESBindlessIndex != 0u
+                ? light.IESBindlessIndex
+                : (profileResolver ? profileResolver->GetIES(light.IESProfilePath) : 0u);
         }
         frame.PointCount=pointIndex;
 
@@ -81,6 +95,13 @@ namespace Kite {
             packed.CosInnerAngle=std::cos(glm::radians(light.InnerAngle));
             packed.CosOuterAngle=std::cos(glm::radians(light.OuterAngle));
             packed.Falloff=1.0f;
+            packed.LightChannelMask=light.LightChannelMask;
+            packed.IESBindlessIndex=light.IESBindlessIndex != 0u
+                ? light.IESBindlessIndex
+                : (profileResolver ? profileResolver->GetIES(light.IESProfilePath) : 0u);
+            packed.CookieBindlessIndex=light.CookieBindlessIndex != 0u
+                ? light.CookieBindlessIndex
+                : (profileResolver ? profileResolver->GetCookie(light.CookieTexturePath) : 0u);
         }
         frame.SpotCount=spotIndex;
 
@@ -110,6 +131,10 @@ namespace Kite {
             packed.SignedIntensity = light.TwoSided ? -safeIntensity : safeIntensity;
             packed.Shape = light.Shape;
             packed.ShadowPolicy = light.ShadowPolicy;
+            packed.LightChannelMask = light.LightChannelMask;
+            packed.CookieBindlessIndex = light.CookieBindlessIndex != 0u
+                ? light.CookieBindlessIndex
+                : (profileResolver ? profileResolver->GetCookie(light.CookieTexturePath) : 0u);
         }
         frame.RectCount=rectIndex;
 

@@ -506,7 +506,8 @@ namespace Kite::Passes {
             (b.SkinningPaletteSet && !graph.DeclareRead("DDGICapture", b.SkinningPaletteSet)) ||
             (b.SkinDrawConstantsCBV && !graph.DeclareRead("DDGICapture", b.SkinDrawConstantsCBV)) ||
             (b.ClusteredLightFallbackSet && !graph.DeclareRead("DDGICapture", b.ClusteredLightFallbackSet)) ||
-            (b.VSMFallbackSet && !graph.DeclareRead("DDGICapture", b.VSMFallbackSet))) {
+            (b.VSMFallbackSet && !graph.DeclareRead("DDGICapture", b.VSMFallbackSet)) ||
+            (b.BindlessSpace9Set && !graph.DeclareRead("DDGICapture", b.BindlessSpace9Set))) {
             return false;
         }
         for (auto* cbv : {b.LightCBV, b.CascadeShadowCBV, b.LocalShadowCBV, b.ReflectionProbeCBV}) {
@@ -653,7 +654,9 @@ namespace Kite::Passes {
                 (inputs.ClusteredLightFallbackSet &&
                  !recorder.BindDescriptor(4, inputs.ClusteredLightFallbackSet, nri::BindPoint::GRAPHICS)) ||
                 (inputs.VSMFallbackSet &&
-                 !recorder.BindDescriptor(5, inputs.VSMFallbackSet, nri::BindPoint::GRAPHICS))) {
+                 !recorder.BindDescriptor(5, inputs.VSMFallbackSet, nri::BindPoint::GRAPHICS)) ||
+                (inputs.BindlessSpace9Set &&
+                 !recorder.BindDescriptor(6, inputs.BindlessSpace9Set, nri::BindPoint::GRAPHICS))) {
                 recorder.EndRendering();
                 return false;
             }

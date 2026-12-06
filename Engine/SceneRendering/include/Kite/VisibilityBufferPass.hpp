@@ -514,6 +514,8 @@ namespace Kite {
             nri::DescriptorSet* DeferredLightSpace3Set = nullptr;
             nri::DescriptorSet* DeferredLightSpace4Set = nullptr;
             nri::DescriptorSet* DeferredLightSpace5Set = nullptr;
+            nri::DescriptorSet* DeferredLightSpace8Set = nullptr;
+            nri::DescriptorSet* DeferredLightSpace9Set = nullptr;
             nri::DescriptorSet* WaveClearSpace2Set = nullptr;
             nri::DescriptorSet* BinningSpace2Set = nullptr;
             nri::DescriptorSet* BinningSpace8Set = nullptr;
@@ -639,6 +641,7 @@ namespace Kite {
         RHI::RHITexture m_FallbackUIntSRV;
         RHI::RHITexture m_FallbackUIntUAV;
         RHI::RHITexture m_FallbackDepthSRV;
+        RHI::RHISampler m_FallbackLinearSampler;
         RHI::BindlessTierBudget m_Space9Budget{};
         // Cached instance/draw-record leases per raster prepare
         RHI::RHIResourceLease m_ActiveInstancesLease;

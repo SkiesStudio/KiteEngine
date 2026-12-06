@@ -115,9 +115,8 @@ namespace Kite::Passes {
                 : (RHI::RHIMaterial::GetDefaultWhiteTexture() ? RHI::RHIMaterial::GetDefaultWhiteTexture()->GetSRV() : nullptr);
             if (!chosenSet || !cloudShadowSRV ||
                 !graph.DeclareRead("Transparent", fs.TransparentFogCBV) ||
-                !b.ForwardPass->GetDescriptorPool().UpdateTexture(chosenSet, 0, 0, fs.FroxelIntegratedTex->GetSRV()) ||
-                !b.ForwardPass->GetDescriptorPool().UpdateTexture(chosenSet, 1, 0, fs.ResolvedFogMediaTex->GetSRV()) ||
-                !b.ForwardPass->GetDescriptorPool().UpdateTexture(chosenSet, 2, 0, cloudShadowSRV) ||
+                !b.ForwardPass->GetDescriptorPool().UpdateTextureRange(chosenSet, 0, 0,
+                    { fs.FroxelIntegratedTex->GetSRV(), fs.ResolvedFogMediaTex->GetSRV(), cloudShadowSRV }) ||
                 !graph.DeclareRead("Transparent", chosenSet)) {
                 return RenderPassResult::Failed("Transparent: volumetric fog descriptor allocation/declaration failed");
             }
@@ -131,14 +130,38 @@ namespace Kite::Passes {
         if (!graph.DeclareRead("Transparent", b.ForwardPass->GetDefaultInstanceBuffer().GetCBV())) {
             return RenderPassResult::Failed("Transparent: default instance buffer declaration failed");
         }
-        if (!b.ForwardPass->UpdateActiveVSMDescriptors(fs.UseVSM ? fs.ActiveVSMManager : nullptr)) {
-            return RenderPassResult::Failed("Transparent: failed updating VSM descriptors");
+        if (!b.ForwardPass->UpdateActiveVSMDescriptors(fs.UseVSM ? fs.ActiveVSMManager : nullptr) ||
+            !b.ForwardPass->UpdateActiveBindlessDescriptors()) {
+            return RenderPassResult::Failed("Transparent: failed updating VSM/bindless descriptors");
         }
         nri::DescriptorSet* activeVsmSet = (fs.UseVSM && fs.ActiveVSMManager)
             ? b.ForwardPass->GetVSMDescriptorSet()
             : b.ForwardPass->GetVSMFallbackDescriptorSet();
         if (activeVsmSet && !graph.DeclareRead("Transparent", activeVsmSet)) {
             return RenderPassResult::Failed("Transparent: VSM descriptor set declaration failed");
+        }
+        if (auto* bindlessSet = b.ForwardPass->GetBindlessSpace9DescriptorSet()) {
+            if (!graph.DeclareRead("Transparent", bindlessSet)) {
+                return RenderPassResult::Failed("Transparent: bindless descriptor set declaration failed");
+            }
+        }
+        {
+            auto& bindless = RHI::RHIBindlessRegistry::Get();
+            if (bindless.IsInitialized()) {
+                if (bindless.GetMaterialHeapBuffer().IsValid() &&
+                    !graph.DeclareBuffer("Transparent", bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                    return RenderPassResult::Failed("Transparent: bindless material heap declaration failed");
+                }
+                if (bindless.GetMaterialGraphParamHeapBuffer().IsValid() &&
+                    !graph.DeclareBuffer("Transparent", bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                    return RenderPassResult::Failed("Transparent: bindless param heap declaration failed");
+                }
+                for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
+                    if (srv && !graph.DeclareRead("Transparent", srv)) {
+                        return RenderPassResult::Failed("Transparent: bindless texture declaration failed");
+                    }
+                }
+            }
         }
         return {};
     }
@@ -234,7 +257,8 @@ namespace Kite::Passes {
                 fs.Skinning.ForwardSkinningSet,
                 fs.Skinning.DrawConstantsCBV,
                 fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : b.ForwardPass->GetClusteredLightFallbackDescriptorSet(),
-                (fs.UseVSM && fs.ActiveVSMManager) ? b.ForwardPass->GetVSMDescriptorSet() : b.ForwardPass->GetVSMFallbackDescriptorSet()};
+                (fs.UseVSM && fs.ActiveVSMManager) ? b.ForwardPass->GetVSMDescriptorSet() : b.ForwardPass->GetVSMFallbackDescriptorSet(),
+                b.ForwardPass->GetBindlessSpace9DescriptorSet()};
 
             uint32_t localDraws = 0, localEntities = 0;
             uint64_t localBytes = 0;

@@ -422,8 +422,25 @@ namespace Kite::Passes {
             ? m_DrawListBuilder->DeclarePreOpaqueBatches(graph, passName, fs.DrawList)
             : m_DrawListBuilder->DeclareOpaqueBatches(graph, passName, fs.DrawList);
         if (!isPreOpaque) {
-            if (!UpdateActiveVSMDescriptors(fs.UseVSM ? fs.ActiveVSMManager : nullptr)) {
+            if (!UpdateActiveVSMDescriptors(fs.UseVSM ? fs.ActiveVSMManager : nullptr) ||
+                !UpdateActiveBindlessDescriptors()) {
                 return false;
+            }
+            auto& bindless = RHIBindlessRegistry::Get();
+            if (bindless.IsInitialized()) {
+                if (bindless.GetMaterialHeapBuffer().IsValid() &&
+                    !graph.DeclareBuffer(passName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                    return false;
+                }
+                if (bindless.GetMaterialGraphParamHeapBuffer().IsValid() &&
+                    !graph.DeclareBuffer(passName, bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                    return false;
+                }
+                for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
+                    if (srv && !graph.DeclareRead(passName, srv)) {
+                        return false;
+                    }
+                }
             }
         }
         nri::DescriptorSet* activeVsmSet = (!isPreOpaque && fs.UseVSM && fs.ActiveVSMManager)
@@ -435,6 +452,7 @@ namespace Kite::Passes {
                graph.DeclareRead(passName, activeSlot.ForwardFogFallbackDescriptorSet) &&
                graph.DeclareRead(passName, isPreOpaque ? m_DisabledFogConstantBuffer.GetCBV() : activeSlot.OpaqueFogConstantBuffer.GetCBV()) &&
                graph.DeclareRead(passName, activeSlot.DefaultDescriptorSet) &&
+               (!activeSlot.BindlessSpace9Set || graph.DeclareRead(passName, activeSlot.BindlessSpace9Set)) &&
                (!activeVsmSet || graph.DeclareRead(passName, activeVsmSet));
     }
 
@@ -486,7 +504,8 @@ namespace Kite::Passes {
             ((fs.ActiveClusteredLightSet || activeSlot.ClusteredLightFallbackDescriptorSet) &&
              !recorder.BindDescriptor(4, fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet)) ||
             (indirectVsmSet && !recorder.BindDescriptor(5, indirectVsmSet)) ||
-            !recorder.BindDescriptor(6, activeSlot.IndirectSpace8Set)) {
+            (activeSlot.BindlessSpace9Set && !recorder.BindDescriptor(6, activeSlot.BindlessSpace9Set)) ||
+            !recorder.BindDescriptor(7, activeSlot.IndirectSpace8Set)) {
             outError = "camera GPU indirect descriptor bind failed";
             return false;
         }

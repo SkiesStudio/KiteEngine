@@ -153,6 +153,7 @@ namespace Kite {
         bs.ActiveVSMManager = s.fs.ActiveVSMManager;
 
         bs.MaterialTextures = &m_MaterialTextures;
+        bs.LightTextures = &m_LightTextures;
         bs.LightingSvc = &m_LightingService;
         bs.ReflectionSvc = &m_ReflectionService;
         bs.OutLightingFrame = &m_LastLightingFrame;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Kite/FroxelShaderConstants.hpp>
+#include <Kite/LightingService.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
 #include <glm/glm.hpp>
@@ -63,7 +64,7 @@ namespace Kite {
         glm::vec4  ColorAndParam0{ 0.0f };        // rgb = linear color, w = falloff (Point) / cosInner (Spot) / width (Rect)
         glm::vec4  AuxAndParam1{ 0.0f };          // xyz = rect Up (Rect) / viewDir (Spot/Rect), w = minRadSq (Point) / cosOuter (Spot) / signedHeight (Rect)
         glm::vec4  ViewPosAndBoundRadius{ 0.0f }; // xyz = view-space position (or dir), w = conservative bound radius in view space
-        glm::uvec4 Meta{ 0u, kClusterInvalidShadowSlot, 0u, 0u }; // x = type(0..3), y = shadowSlot(0..15 or 0xFFFFFFFF), z/w = stableLightKey
+        glm::uvec4 Meta{ 0u, kClusterInvalidShadowSlot, 0u, 0xFFFFFFFFu }; // x = type(0..3), y = shadowSlot(0..15 or 0xFFFFFFFF), z/w = packedProfiles/LightChannelMask
     };
     static_assert(sizeof(ClusteredLightRecord) == 96, "ClusteredLightRecord must be 96 bytes");
 
@@ -329,7 +330,8 @@ namespace Kite {
     inline std::vector<ClusteredLightRecord> PackClusteredLightsFromWorld(const RenderWorld& world,
                                                                           const glm::mat4& viewMatrix,
                                                                           uint32_t& outGlobalDirCount,
-                                                                          uint32_t maxLights = kClusterMaxLights) {
+                                                                          uint32_t maxLights = kClusterMaxLights,
+                                                                          const LightProfileResolver* profileResolver = nullptr) {
         constexpr float kDirectSunlightIlluminance = 100000.0f;
         constexpr float kDirectLuxToRadiance = 0.000035f;
         constexpr float kMaxArtistIntensity = 100.0f;
@@ -371,12 +373,15 @@ namespace Kite {
             ClusteredLightRecord r{};
             r.PositionAndRange = glm::vec4(dir, 0.0f);
             r.DirectionAndIntensity = glm::vec4(dir, artistIntensity(d.Intensity) * kDirectSunlightIlluminance * kDirectLuxToRadiance);
-            r.ColorAndParam0 = glm::vec4(glm::max(d.Color, glm::vec3(0.0f)), 0.0f);
+            r.ColorAndParam0 = glm::vec4(glm::max(d.Color, glm::vec3(0.0f)), std::max(0.05f, d.CookieScale));
             r.ViewPosAndBoundRadius = glm::vec4(glm::vec3(viewMatrix * glm::vec4(dir, 0.0f)), 1e9f);
             const uint64_t key = quantKey(dir);
+            const uint32_t cookieIdx = d.CookieBindlessIndex != 0u
+                ? d.CookieBindlessIndex
+                : (profileResolver ? profileResolver->GetCookie(d.CookieTexturePath) : 0u);
             r.Meta = glm::uvec4(kClusterLightTypeDirectional, kClusterInvalidShadowSlot,
-                                static_cast<uint32_t>(key & 0xFFFFFFFFull),
-                                static_cast<uint32_t>(key >> 32u));
+                                (cookieIdx & 0xFFFFu) << 16u,
+                                d.LightChannelMask);
             const uint32_t idx = static_cast<uint32_t>(unorderedRecords.size());
             unorderedRecords.push_back(r);
             keys.push_back({ kClusterLightTypeDirectional, idx, key, r.PositionAndRange });
@@ -395,9 +400,12 @@ namespace Kite {
             const uint32_t legacySlot = legacyDirCount + static_cast<uint32_t>(i);
             const uint32_t shadowSlot = (legacySlot < 16u) ? legacySlot : kClusterInvalidShadowSlot;
             const uint64_t key = (p.EntityID != 0u) ? static_cast<uint64_t>(p.EntityID) : (0x8000000000000000ull | quantKey(p.Position));
+            const uint32_t iesIdx = p.IESBindlessIndex != 0u
+                ? p.IESBindlessIndex
+                : (profileResolver ? profileResolver->GetIES(p.IESProfilePath) : 0u);
             r.Meta = glm::uvec4(kClusterLightTypePoint, shadowSlot,
-                                static_cast<uint32_t>(key & 0xFFFFFFFFull),
-                                static_cast<uint32_t>(key >> 32u));
+                                iesIdx & 0xFFFFu,
+                                p.LightChannelMask);
             const uint32_t idx = static_cast<uint32_t>(unorderedRecords.size());
             unorderedRecords.push_back(r);
             keys.push_back({ kClusterLightTypePoint, idx, key, p.Position });
@@ -417,9 +425,15 @@ namespace Kite {
             r.ViewPosAndBoundRadius = glm::vec4(glm::vec3(viewMatrix * glm::vec4(s.Position, 1.0f)), range);
             const uint32_t shadowSlot = (i < 16u) ? static_cast<uint32_t>(i) : kClusterInvalidShadowSlot;
             const uint64_t key = (s.EntityID != 0u) ? static_cast<uint64_t>(s.EntityID) : (0x8000000000000000ull | quantKey(s.Position));
+            const uint32_t iesIdx = s.IESBindlessIndex != 0u
+                ? s.IESBindlessIndex
+                : (profileResolver ? profileResolver->GetIES(s.IESProfilePath) : 0u);
+            const uint32_t cookieIdx = s.CookieBindlessIndex != 0u
+                ? s.CookieBindlessIndex
+                : (profileResolver ? profileResolver->GetCookie(s.CookieTexturePath) : 0u);
             r.Meta = glm::uvec4(kClusterLightTypeSpot, shadowSlot,
-                                static_cast<uint32_t>(key & 0xFFFFFFFFull),
-                                static_cast<uint32_t>(key >> 32u));
+                                (iesIdx & 0xFFFFu) | ((cookieIdx & 0xFFFFu) << 16u),
+                                s.LightChannelMask);
             const uint32_t idx = static_cast<uint32_t>(unorderedRecords.size());
             unorderedRecords.push_back(r);
             keys.push_back({ kClusterLightTypeSpot, idx, key, s.Position });
@@ -451,9 +465,12 @@ namespace Kite {
                     ? static_cast<uint32_t>(i)
                     : kClusterInvalidShadowSlot;
             const uint64_t key = (rl.EntityID != 0u) ? rl.EntityID : (0x8000000000000000ull | quantKey(rl.Position));
+            const uint32_t cookieIdx = rl.CookieBindlessIndex != 0u
+                ? rl.CookieBindlessIndex
+                : (profileResolver ? profileResolver->GetCookie(rl.CookieTexturePath) : 0u);
             r.Meta = glm::uvec4(kClusterLightTypeRect, shadowSlot,
-                                static_cast<uint32_t>(key & 0xFFFFFFFFull),
-                                static_cast<uint32_t>(key >> 32u));
+                                (cookieIdx & 0xFFFFu) << 16u,
+                                rl.LightChannelMask);
             const uint32_t idx = static_cast<uint32_t>(unorderedRecords.size());
             unorderedRecords.push_back(r);
             keys.push_back({ kClusterLightTypeRect, idx, key, rl.Position });

@@ -393,6 +393,9 @@ namespace Kite {
             rdl.ShadowFilterRadius = dl.ShadowFilterRadius; rdl.MaxShadowDistance = dl.MaxShadowDistance;
             rdl.CascadeSplitLambda = dl.CascadeSplitLambda; rdl.Exposure = dl.Exposure;
             rdl.Gamma = dl.Gamma; rdl.ToneMappingMode = dl.ToneMappingMode;
+            rdl.LightChannelMask = dl.LightChannelMask;
+            rdl.CookieTexturePath = dl.CookieTexturePath;
+            rdl.CookieScale = dl.CookieScale;
 
             if (registry.all_of<TransformComponent>(entity)) {
                 glm::mat4 worldMat = motionResolver.ResolveWorld(entity);
@@ -423,6 +426,8 @@ namespace Kite {
             rpl.Intensity = pl.Intensity;
             rpl.Radius = pl.Radius;
             rpl.Falloff = pl.Falloff;
+            rpl.LightChannelMask = pl.LightChannelMask;
+            rpl.IESProfilePath = pl.IESProfilePath;
             world.PointLights.push_back(rpl);
         }
 
@@ -443,6 +448,9 @@ namespace Kite {
             rsl.Range = sl.Range;
             rsl.InnerAngle = sl.InnerConeAngle;
             rsl.OuterAngle = sl.OuterConeAngle;
+            rsl.LightChannelMask = sl.LightChannelMask;
+            rsl.IESProfilePath = sl.IESProfilePath;
+            rsl.CookieTexturePath = sl.CookieTexturePath;
             world.SpotLights.push_back(rsl);
         }
 
@@ -636,6 +644,8 @@ namespace Kite {
             rrl.Shape = rl.Shape;
             rrl.ShadowPolicy = rl.ShadowPolicy;
             rrl.Shadows = rl.Shadows;
+            rrl.LightChannelMask = rl.LightChannelMask;
+            rrl.CookieTexturePath = rl.CookieTexturePath;
             world.RectLights.push_back(rrl);
         }
 
@@ -881,6 +891,7 @@ namespace Kite {
 
             const uint32_t entityLayerBit = 1u << (GetEntityLayerIndex(registry, entity) & 31u);
             rmi.DecalReceiverMask = mc.ReceiveDecals ? (mc.DecalReceiverMask & entityLayerBit) : 0u;
+            rmi.LightChannelMask = mc.LightChannelMask;
             rmi.MaxWPOExtent = std::max(0.0f, mc.MaxWPOExtent);
             world.Meshes.push_back(rmi);
         }

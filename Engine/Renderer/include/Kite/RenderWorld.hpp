@@ -192,6 +192,7 @@ namespace Kite {
         glm::mat4 WorldTransform{ 1.0f };
         glm::mat4 PrevWorldTransform{ 1.0f };
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
+        uint32_t LightChannelMask = 0xFFFFFFFFu;
         float MaxWPOExtent = 0.0f;
         float MaxDisplacementExtent = 0.0f;
         bool HasMotionHistory = false;
@@ -290,6 +291,10 @@ namespace Kite {
         float MaxShadowDistance = 150, CascadeSplitLambda = 0.85f;
         float Exposure = 1, Gamma = 2.2f;
         int ToneMappingMode = 0;
+        uint32_t LightChannelMask = 0xFFFFFFFFu;
+        uint32_t CookieBindlessIndex = 0u;
+        float CookieScale = 20.0f;
+        std::string CookieTexturePath;
     };
 
     struct RenderPointLight {
@@ -301,6 +306,9 @@ namespace Kite {
         float Intensity = 1.0f;
         float Radius = 10.0f;
         float Falloff = 1.0f;
+        uint32_t LightChannelMask = 0xFFFFFFFFu;
+        uint32_t IESBindlessIndex = 0u;
+        std::string IESProfilePath;
     };
 
     struct RenderSpotLight {
@@ -314,6 +322,11 @@ namespace Kite {
         float Range = 35.0f;
         float InnerAngle = 18.0f; // degrees
         float OuterAngle = 32.0f; // degrees
+        uint32_t LightChannelMask = 0xFFFFFFFFu;
+        uint32_t IESBindlessIndex = 0u;
+        uint32_t CookieBindlessIndex = 0u;
+        std::string IESProfilePath;
+        std::string CookieTexturePath;
     };
 
     struct RenderReflectionProbe {
@@ -352,6 +365,9 @@ namespace Kite {
         bool TwoSided = false;
         AreaLightShape Shape = AreaLightShape::Rectangle;
         AreaLightShadowPolicy ShadowPolicy = AreaLightShadowPolicy::UnshadowedAnalyticLTC;
+        uint32_t LightChannelMask = 0xFFFFFFFFu;
+        uint32_t CookieBindlessIndex = 0u;
+        std::string CookieTexturePath;
     };
 
     struct RenderPlanarReflector {
@@ -569,6 +585,7 @@ namespace Kite {
         glm::vec3 WorldBoundsMax{ 0.0f };
         bool HasValidBounds = false;
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
+        uint32_t LightChannelMask = 0xFFFFFFFFu;
         float MaxWPOExtent = 0.0f;
         bool CastsShadows = true;
         bool Selected = false;

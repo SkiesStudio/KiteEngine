@@ -150,11 +150,17 @@ namespace Kite::RHI {
 
         RHIGPUPointLight PointLights[MAX_POINT_LIGHTS];             // 16 * 64 = 1024 bytes (Offset 128..1152)
         RHIGPUSpotLight  SpotLights[MAX_SPOT_LIGHTS];               // 16 * 64 = 1024 bytes (Offset 1152..2176)
-        RHIGPURectLight  RectLights[2];                             // 2 * 64 = 128 bytes (Offset 2176..2304) -> 2304 bytes total (9 * 256 bytes)
+        RHIGPURectLight  RectLights[2];                             // 2 * 64 = 128 bytes (Offset 2176..2304)
+        glm::uvec4 SunLightChannelAndCookie{ 0xFFFFFFFFu, 0u, 0u, 0u }; // x=LightChannelMask, y=CookieBindlessIndex, z=asuint(CookieScale), w=Flags (bit0=valid)
+        glm::uvec4 RectLightChannelAndCookie[2]{
+            { 0xFFFFFFFFu, 0u, 0u, 0u },
+            { 0xFFFFFFFFu, 0u, 0u, 0u }
+        };                                                          // x=LightChannelMask, y=CookieBindlessIndex, z=0, w=Flags (bit0=valid)
+        glm::uvec4 ExtendedLightPadding[13]{};                      // 256 bytes tail -> 2560 bytes total (10 * 256 bytes)
 
         static constexpr uint32_t GetByteSize() { return sizeof(RHIMultiLightBufferData); }
     };
-    static_assert(sizeof(RHIMultiLightBufferData) == 2304, "RHIMultiLightBufferData must be exactly 2304 bytes (256-byte aligned)!");
+    static_assert(sizeof(RHIMultiLightBufferData) == 2560, "RHIMultiLightBufferData must be exactly 2560 bytes (256-byte aligned)!");
 
     // -------------------------------------------------------------------------
     // RHIMultiLightBuffer: GPU-Resident Constant Buffer Subsystem

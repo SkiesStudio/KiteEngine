@@ -104,7 +104,7 @@ namespace Kite {
         for (const auto& buffer : reflection.ConstantBuffers) {
             if (!IsMaterialSurfaceEngineBuffer(buffer)) continue;
             // Logical shader bytes; native CBV allocations may include padding.
-            const uint32_t expected = buffer.Name == "MultiLightBuffer" ? 2304u
+            const uint32_t expected = buffer.Name == "MultiLightBuffer" ? 2560u
                 : buffer.Name == "MaterialBindlessIndices" ? 64u
                 : buffer.Name == "EngineRefraction" ? 16u
                 : buffer.Name == "EngineDecalReceiver" ? 16u

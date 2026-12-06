@@ -783,6 +783,11 @@ namespace Kite {
         if (useClusteredLighting) {
             const uint32_t clusterW = inputs.viewportPixelRect.Width > 0u ? inputs.viewportPixelRect.Width : width;
             const uint32_t clusterH = inputs.viewportPixelRect.Height > 0u ? inputs.viewportPixelRect.Height : height;
+            const LightProfileResolver lightProfileResolver{
+                [](void* u, const std::string& p) { return static_cast<LightTextureCache*>(u)->ResolveIESFile(p); },
+                [](void* u, const std::string& p) { return static_cast<LightTextureCache*>(u)->ResolveCookieFile(p); },
+                &m_LightTextures
+            };
             if (m_ClusterLightCuller->PrepareFromWorld(
                     world,
                     camera.GetViewMatrix(),
@@ -795,7 +800,8 @@ namespace Kite {
                     static_cast<float>(inputs.viewportPixelRect.X),
                     static_cast<float>(inputs.viewportPixelRect.Y),
                     m_TestClusterMaxPerClusterOverride,
-                    m_TestClusterMaxTotalIndicesOverride)) {
+                    m_TestClusterMaxTotalIndicesOverride,
+                    &lightProfileResolver)) {
                 s.clusterCullGuard.Prepared = true;
             } else {
                 useClusteredLighting = false;

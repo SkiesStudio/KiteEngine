@@ -58,6 +58,9 @@ cbuffer MultiLightBuffer : register(b0, space3) {
     PointLightData u_PointLights[16];
     SpotLightData u_SpotLights[16];
     RectLightData u_RectLights[2];
+    uint4 u_SunLightChannelAndCookie;
+    uint4 u_RectLightChannelAndCookie[2];
+    uint4 u_ExtendedLightPadding[13];
 };
 cbuffer CascadeReceiver : register(b4, space0) {
     float4x4 u_CascadeMatrices[4];
@@ -450,6 +453,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace = true
     lightInput.ApplyForwardFog = true;
     lightInput.HasRefractionBackdrop = hasRefractionBackground;
     lightInput.LegacyLuxThreshold = true;
+    lightInput.LightChannelMask = 0xFFFFFFFFu;
     ForwardSurfaceEval eval = KiteEvaluateSurfaceLighting(surface, lightInput);
 #if (!defined(KITE_MATERIAL_GRAPH_SURFACE) || defined(KITE_GRAPH_ALLOW_REFRACTION)) && !defined(KITE_STAGE1_RECEIVER_PREP)
     if (hasRefractionBackground) {
@@ -929,6 +933,7 @@ float4 PSMainParticle(PSInput input) : SV_Target0 {
         lightInput.ApplyForwardFog = false;
         lightInput.HasRefractionBackdrop = false;
         lightInput.LegacyLuxThreshold = true;
+        lightInput.LightChannelMask = 0xFFFFFFFFu;
         shadedRGB = KiteEvaluateSurfaceLighting(surface, lightInput).Color.rgb;
     }
 

@@ -107,6 +107,7 @@ namespace Kite::Passes {
         nri::Pipeline* PreparedPipeline = nullptr;
         RHI::RHIResourceLease PipelineLease;
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
+        uint32_t LightChannelMask = 0xFFFFFFFFu;
         uint32_t Stage1FallbackBuiltinResourceIndex = UINT32_MAX;
         nri::Pipeline* Stage1PreparedPipeline = nullptr;
         RHI::RHIResourceLease Stage1PipelineLease;
@@ -284,6 +285,7 @@ namespace Kite::Passes {
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         nri::DescriptorSet* ClusteredLightSet = nullptr;
         nri::DescriptorSet* VSMDescriptorSet = nullptr;
+        nri::DescriptorSet* BindlessSpace9Set = nullptr;
     };
 
     class SceneDrawListBuilder {
@@ -344,7 +346,8 @@ namespace Kite::Passes {
                                              float subsurfaceObjectKey = 0.0f,
                                              const glm::vec4& lodDitherParams = glm::vec4(0.0f),
                                              uint32_t decalReceiverMask = 0xFFFFFFFFu,
-                                             bool isSkinned = false) const;
+                                             bool isSkinned = false,
+                                             uint32_t lightChannelMask = 0xFFFFFFFFu) const;
 
         bool PrepareQueueResources(RenderGraph& graph,
                                    std::string_view passName,

@@ -215,7 +215,7 @@ namespace Kite {
                     bs->ForwardOpaquePass->LightingAndShadowsStage().SetFrameInputs({
                         fs, bs->MaterialTextures, bs->LightingSvc, bs->ReflectionSvc,
                         bs->Reflection, bs->OutLightingFrame, bs->OutReflectionFrame,
-                        bs->EffectiveReflectionSource
+                        bs->EffectiveReflectionSource, bs->LightTextures
                     });
                 }
                 if (bs->ClusterLightCullPass && fs) {

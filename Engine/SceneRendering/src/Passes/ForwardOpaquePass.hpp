@@ -7,6 +7,7 @@
 #include <Kite/RenderPass.hpp>
 #include <Kite/ScenePassConstants.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/RHI/RHIDescriptorPool.hpp>
@@ -25,6 +26,7 @@
 
 namespace Kite {
     class LightingService;
+    class LightTextureCache;
     class ReflectionService;
     class MaterialTextureCache;
     class VirtualShadowMapManager;
@@ -48,6 +50,7 @@ namespace Kite::Passes {
         LightingFrame* OutLightingFrame = nullptr;
         ReflectionFrame* OutReflectionFrame = nullptr;
         std::optional<RenderWorld::SceneIdentity> CaptureSource{};
+        LightTextureCache* LightTextures = nullptr;
     };
 
     struct ForwardOpaqueBinding {
@@ -245,10 +248,12 @@ namespace Kite::Passes {
         nri::DescriptorSet* GetClusteredLightFallbackDescriptorSet() const { return m_Slots[m_ActiveSlot].ClusteredLightFallbackDescriptorSet; }
         nri::DescriptorSet* GetVSMDescriptorSet() const { return m_Slots[m_ActiveSlot].VSMDescriptorSet; }
         nri::DescriptorSet* GetVSMFallbackDescriptorSet() const { return m_Slots[m_ActiveSlot].VSMFallbackDescriptorSet; }
+        nri::DescriptorSet* GetBindlessSpace9DescriptorSet() const { return m_Slots[m_ActiveSlot].BindlessSpace9Set; }
         nri::Descriptor* GetFallbackVSMCBV() const { return m_FallbackVSMCB.GetCBV(); }
         nri::Descriptor* GetFallbackVSMTextureSRV() const { return m_FallbackVSMTexture.GetSRV(); }
         nri::Descriptor* GetFallbackVSMBufferSRV() const { return m_FallbackVSMBuffer.GetSRV(); }
         bool UpdateActiveVSMDescriptors(const VirtualShadowMapManager* vsm);
+        bool UpdateActiveBindlessDescriptors();
         bool UpdateActiveSkinningPalette(nri::Descriptor* paletteSRV);
         bool SetClusteredLightFallbackSRVs(nri::Descriptor* hdr, nri::Descriptor* grid, nri::Descriptor* indices, nri::Descriptor* lights);
         bool UpdateActiveClusteredLights(nri::Descriptor* hdr, nri::Descriptor* grid, nri::Descriptor* indices, nri::Descriptor* lights);
@@ -293,6 +298,7 @@ namespace Kite::Passes {
             nri::DescriptorSet* ClusteredLightFallbackDescriptorSet = nullptr;
             nri::DescriptorSet* VSMDescriptorSet = nullptr;
             nri::DescriptorSet* VSMFallbackDescriptorSet = nullptr;
+            nri::DescriptorSet* BindlessSpace9Set = nullptr;
             nri::DescriptorSet* IndirectSpace8Set = nullptr;
             std::vector<nri::DescriptorSet*> ForwardFogSets;
             RHI::RHIResourceHandle BoundLocalAtlas{};
@@ -363,6 +369,7 @@ namespace Kite::Passes {
 
         RHI::RHIPipelineLayout m_PipelineLayout;
         RHI::RHIPipelineLayout m_IndirectPipelineLayout;
+        RHI::BindlessTierBudget m_Space9Budget{};
         RHI::RHIResourceRef<nri::Pipeline> m_Pipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_PipelineHDR;
         RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipeline;

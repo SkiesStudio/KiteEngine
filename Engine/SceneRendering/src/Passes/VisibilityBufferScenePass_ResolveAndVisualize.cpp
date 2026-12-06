@@ -257,6 +257,7 @@ namespace Kite::Passes {
         const auto hdrAccess = (b.ResolveInPlace || preserveBin) ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write;
         const auto hdrRes = b.ResolveInPlace ? b.ForwardOutColor : b.ScratchResolveColor;
         std::vector<RenderGraph::Use> uses = {
+            { b.VisBufferTarget, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
             { b.GBufferRes[0], RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
             { b.GBufferRes[1], RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
             { b.GBufferRes[2], RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },

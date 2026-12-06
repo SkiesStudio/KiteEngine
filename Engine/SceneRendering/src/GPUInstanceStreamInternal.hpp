@@ -21,6 +21,7 @@ namespace Kite::Detail {
         bool UseCustomShader = false;
         bool UsesDisplacement = false;
         uint32_t DecalMask = 0u;
+        uint32_t LightChannelMask = 0xFFFFFFFFu;
         uint32_t MaxWPOBits = 0u;
         uint8_t SelectedLOD = 0u;
         uint64_t MatGen64 = 0ull;

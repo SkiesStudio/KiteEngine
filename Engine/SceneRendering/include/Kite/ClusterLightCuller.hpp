@@ -58,7 +58,8 @@ namespace Kite {
                               float viewportOriginX = 0.0f,
                               float viewportOriginY = 0.0f,
                               std::optional<uint32_t> overrideMaxPerCluster = std::nullopt,
-                              std::optional<uint32_t> overrideMaxTotalIndices = std::nullopt);
+                              std::optional<uint32_t> overrideMaxTotalIndices = std::nullopt,
+                              const LightProfileResolver* profileResolver = nullptr);
 
         bool PrepareFromLights(const ClusterLightHeader& header,
                                std::span<const ClusteredLightRecord> lights);

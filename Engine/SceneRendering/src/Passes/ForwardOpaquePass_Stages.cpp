@@ -205,7 +205,8 @@ namespace Kite::Passes {
             fs.Skinning.ForwardSkinningSet,
             fs.Skinning.DrawConstantsCBV,
             fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet,
-            activeSlot.VSMFallbackDescriptorSet};
+            activeSlot.VSMFallbackDescriptorSet,
+            activeSlot.BindlessSpace9Set};
 
         if (!m_Owner->m_DrawListBuilder->RenderPreOpaqueBatches(
                 commands, fs.DrawList, drawBindState, m_Recorder, drawRef, entityRef, byteRef)) {
@@ -386,7 +387,8 @@ namespace Kite::Passes {
             fs.Skinning.ForwardSkinningSet,
             fs.Skinning.DrawConstantsCBV,
             fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet,
-            activeSlot.VSMFallbackDescriptorSet};
+            activeSlot.VSMFallbackDescriptorSet,
+            activeSlot.BindlessSpace9Set};
 
         if (!m_Owner->m_DrawListBuilder->RenderDepthPrepassBatches(
                 commands, fs.DrawList, drawBindState, m_Recorder, drawRef, entityRef, byteRef)) {
@@ -665,7 +667,8 @@ namespace Kite::Passes {
             fs.Skinning.ForwardSkinningSet,
             fs.Skinning.DrawConstantsCBV,
             fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet,
-            (fs.UseVSM && fs.ActiveVSMManager) ? activeSlot.VSMDescriptorSet : activeSlot.VSMFallbackDescriptorSet};
+            (fs.UseVSM && fs.ActiveVSMManager) ? activeSlot.VSMDescriptorSet : activeSlot.VSMFallbackDescriptorSet,
+            activeSlot.BindlessSpace9Set};
 
         if (!m_DrawListBuilder->RenderOpaqueBatches(commands, fs.DrawList, drawBindState, m_Recorder,
                                                     drawRef, entityRef, byteRef)) {

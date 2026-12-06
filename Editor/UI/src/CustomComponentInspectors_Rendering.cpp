@@ -186,6 +186,9 @@ namespace Kite {
                     ImGui::InputScalar("Receiver Mask (Hex)##MeshDecalMask", ImGuiDataType_U32,
                         &mc.DecalReceiverMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
                 }
+                ImGui::SetNextItemWidth(110.0f);
+                ImGui::InputScalar("Light Channel Mask (Hex)##MeshLightMask", ImGuiDataType_U32,
+                    &mc.LightChannelMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
 
                 if (ctx.ScenePtr && entity.HasComponent<HierarchyComponent>() && !entity.GetComponent<HierarchyComponent>().Children.empty()) {
                     ImGui::Spacing();
