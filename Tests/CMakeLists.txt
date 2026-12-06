@@ -2904,3 +2904,30 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM37BVisDeferredBinningTests PROPERTIES LABELS "m37b;visbuffer;lighting;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM37BLiveRenderWorkerTests
+    src/Test_M37BLiveRenderWorker.cpp
+)
+target_include_directories(KiteM37BLiveRenderWorkerTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/ThirdParty/glfw/deps"
+)
+target_link_libraries(KiteM37BLiveRenderWorkerTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteM37BLiveRenderWorkerTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_EDITOR AND TARGET KiteEditorUI)
+    target_link_libraries(KiteM37BLiveRenderWorkerTests PRIVATE Kite::EditorUI)
+    target_compile_definitions(KiteM37BLiveRenderWorkerTests PRIVATE KITE_M37B_HAS_EDITOR_UI=1)
+endif()
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM37BLiveRenderWorkerTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM37BLiveRenderWorkerTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM37BLiveRenderWorkerTests
+    COMMAND KiteM37BLiveRenderWorkerTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM37BLiveRenderWorkerTests PROPERTIES LABELS "m37b;concurrency;gpu;validation" TIMEOUT 600)

@@ -137,6 +137,7 @@ namespace Kite {
         bool m_ExecutingFrame = false;
         bool m_OwnershipTransferred = false;
         bool m_ReleaseDeviceOnExit = false;
+        std::thread::id m_AdoptedFromThread;
         uint64_t m_AcceptedFrames = 0;
         uint64_t m_RejectedFrames = 0;
         uint64_t m_InFlight = 0;

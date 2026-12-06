@@ -265,6 +265,9 @@ namespace Kite {
             m_ExecutingFrame = false;
             m_OwnershipTransferred = false;
             m_ReleaseDeviceOnExit = false;
+            m_AdoptedFromThread = (!config.InitializeDevice && config.AdoptExistingDevice)
+                ? std::this_thread::get_id()
+                : std::thread::id{};
             m_AcceptedFrames = 0;
             m_RejectedFrames = 0;
             m_InFlight = 0;
@@ -359,10 +362,12 @@ namespace Kite {
                 runDirectly = RHI::RHIDevice::Get().IsOwnerThread();
                 if (!runDirectly) return false;
             } else {
-                if (m_StopRequested ||
-                    (m_State != RenderWorkerState::Running &&
-                     m_State != RenderWorkerState::Starting &&
-                     m_State != RenderWorkerState::SurfaceRebuildRequired)) {
+                const bool stateAllowsMarshal =
+                    m_State == RenderWorkerState::Running ||
+                    m_State == RenderWorkerState::Starting ||
+                    m_State == RenderWorkerState::SurfaceRebuildRequired ||
+                    (m_Config.AdoptExistingDevice && m_State == RenderWorkerState::DeviceLost);
+                if (m_StopRequested || !stateAllowsMarshal) {
                     return false;
                 }
                 m_MarshaledTasks.push_back(task);
@@ -731,6 +736,15 @@ namespace Kite {
                 result.State = GetState(); result.StateEpoch = GetStateEpoch();
                 result.Diagnostic = result.Result.ErrorMessage;
                 const bool successfulProbe = result.Result.Success;
+                // Release frame payloads (including ImGui snapshots and code/UI leases)
+                // outside lock BEFORE DrainAndWait/Poll can observe completion.
+                active->Frame.PostRenderCallback = {};
+                active->Frame.PreMainViews.clear();
+                active->Frame.PostMainViews.clear();
+                active->Frame.LeaseAnchor.reset();
+                active->Frame.World.ResetForReuse();
+                active->Frame.Request.ExtraDebugLines.clear();
+
                 bool stop = false;
                 bool discardForRebuild = false;
                 {
@@ -740,25 +754,15 @@ namespace Kite {
                     result.Timings.PublishedAtNs = WorkerNowNs();
                     m_Results.push_back(std::move(active->Result)); terminalPublished = true;
                     if (successfulProbe) device->MarkRenderWorkerOwnershipSupported();
-                    stop = m_State == RenderWorkerState::DeviceLost || m_State == RenderWorkerState::Draining;
+                    stop = (!config.AdoptExistingDevice && m_State == RenderWorkerState::DeviceLost) ||
+                           m_State == RenderWorkerState::Draining;
                     discardForRebuild = (m_State == RenderWorkerState::SurfaceRebuildRequired);
                     if (stop) {
                         CancelPendingLocked(retired);
                         CancelMarshaledLocked();
-                    } else if (discardForRebuild) {
+                    } else if (m_State == RenderWorkerState::DeviceLost || discardForRebuild) {
                         CancelPendingLocked(retired);
                     }
-                }
-                // Payloads (including plugin code leases) release outside lock.
-                active->Frame.PostRenderCallback = {};
-                active->Frame.PreMainViews.clear();
-                active->Frame.PostMainViews.clear();
-                active->Frame.LeaseAnchor.reset();
-                active->Frame.World.ResetForReuse();
-                active->Frame.Request.ExtraDebugLines.clear();
-                retired.clear();
-                {
-                    std::lock_guard lock(m_Mutex);
                     if (m_RecycledWorlds.size() < static_cast<size_t>(config.QueueCapacity) + 2u) {
                         m_RecycledWorlds.push_back(std::move(active->Frame.World));
                     }
@@ -774,6 +778,7 @@ namespace Kite {
                         m_FreeFrames.push_back(std::move(active));
                     }
                 }
+                retired.clear();
                 active.reset();
                 m_StateCondition.notify_all();
                 if (stop) break;
@@ -804,16 +809,28 @@ namespace Kite {
             releaseWithoutShutdown = m_ReleaseDeviceOnExit;
         }
         if (!releaseWithoutShutdown) {
-            if (service) service->Shutdown();
-            if (m_OwnsDevice && device) {
-                if (!device->Shutdown()) {
+            if (config.AdoptExistingDevice) {
+                std::thread::id returnToThread;
+                {
                     std::lock_guard lock(m_Mutex);
-                    if (m_LastError.empty()) m_LastError = "render worker shutdown retained unresolved native owners";
-                    m_State = RenderWorkerState::Failed; ++m_StateEpoch;
-                    m_StateCondition.notify_all();
-                    return;
+                    returnToThread = m_AdoptedFromThread;
+                }
+                if (service && device && device->IsOwnerThread() && returnToThread != std::thread::id{}) {
+                    (void)service->TransferOwnerThread(returnToThread);
                 }
                 m_OwnsDevice = false;
+            } else {
+                if (service) service->Shutdown();
+                if (m_OwnsDevice && device) {
+                    if (!device->Shutdown()) {
+                        std::lock_guard lock(m_Mutex);
+                        if (m_LastError.empty()) m_LastError = "render worker shutdown retained unresolved native owners";
+                        m_State = RenderWorkerState::Failed; ++m_StateEpoch;
+                        m_StateCondition.notify_all();
+                        return;
+                    }
+                    m_OwnsDevice = false;
+                }
             }
         }
         SetState(RenderWorkerState::Stopped);
