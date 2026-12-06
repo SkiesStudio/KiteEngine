@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M44`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M45`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
 
 Each active milestone owns two canonical planning documents:
 
@@ -9,7 +9,7 @@ Each active milestone owns two canonical planning documents:
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Active Milestones (`M24`–`M44`)
+## Active Milestones (`M24`–`M45`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
@@ -39,6 +39,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M42 Spline System 2.0 (Math Correctness, Interactive Viewport Authoring, Chunked Extrusion/Scatter & Runtime Parity) *(Post-M33–M35 & M41 — Zero Hard M29–M30/M36–M39 Deps)* | 71 | [Plan](MILESTONE_42_SPLINE_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_42_SPLINE_SYSTEM_2_0/ARCHITECTURE.md) |
 | M43 Terrain 2.0, Infinite Multi-Tile World Partition & Spline Integration *(Post-M29D/M33–M35/M41–M42 — Zero Render-Branch Conflict)* | 72 | [Plan](MILESTONE_43_TERRAIN_2_0_AND_INFINITE_WORLD/PLAN.md) | [Architecture](MILESTONE_43_TERRAIN_2_0_AND_INFINITE_WORLD/ARCHITECTURE.md) |
 | M44 Nanite 2.0: Live `VPAG` Streaming, Camera-Relative LWC, Nanite Landscape, Foliage & GPU Tessellation *(Strictly Post-`M36..M37B` + `M43`)* | 73 | [Plan](MILESTONE_44_NANITE_2_0_STREAMING_FOLIAGE_TESSELLATION/PLAN.md) | [Architecture](MILESTONE_44_NANITE_2_0_STREAMING_FOLIAGE_TESSELLATION/ARCHITECTURE.md) |
+| M45 Foliage 2.0: Persistence, Authoring Brushes, Procedural Grass Rings, GPU Instancing & Octahedral Impostors *(Stage 1 Parallel-Safe Post-`M42`/`M43`; Stage 2 Post-`M36..M37B` w/ `M44`)* | 74 | [Plan](MILESTONE_45_FOLIAGE_2_0/PLAN.md) | [Architecture](MILESTONE_45_FOLIAGE_2_0/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 
