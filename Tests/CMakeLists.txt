@@ -2389,3 +2389,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM36BVSMAndVulkanPerfTests PROPERTIES LABELS "m36b;gpu" TIMEOUT 300)
+
+add_executable(KiteReversedZPrecisionTests
+    src/Test_ReversedZPrecision.cpp
+)
+target_link_libraries(KiteReversedZPrecisionTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteReversedZPrecisionTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteReversedZPrecisionTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteReversedZPrecisionTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteReversedZPrecisionTests
+    COMMAND KiteReversedZPrecisionTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteReversedZPrecisionTests PROPERTIES LABELS "m36b;gpu;validation" TIMEOUT 300)

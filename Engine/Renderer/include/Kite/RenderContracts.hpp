@@ -127,9 +127,9 @@ namespace Kite {
         // Front face winding & culling conventions
         constexpr bool FrontCounterClockwise = true;
 
-        // Clip NDC depth range (Modern RHI D3D12/Vulkan: [0.0, 1.0])
-        void GetDepthRange(RendererBackendType backend, float& outNearZ, float& outFarZ);
-        nri::CompareOp GetDefaultDepthCompareOp();
+        // Clip NDC depth range (Modern RHI D3D12/Vulkan Reversed-Z: [1.0, 0.0])
+        KITE_API void GetDepthRange(RendererBackendType backend, float& outNearZ, float& outFarZ);
+        KITE_API nri::CompareOp GetDefaultDepthCompareOp();
     }
 
     // =========================================================================
@@ -453,7 +453,7 @@ namespace Kite {
         glm::vec3 ReflectPoint(const PlanarReflectionSurface& surface, const glm::vec3& pointWS);
         glm::vec3 ReflectDirection(const PlanarReflectionSurface& surface, const glm::vec3& dirWS);
         glm::mat4 BuildReflectionMatrix(const PlanarReflectionSurface& surface);
-        glm::mat4 BuildObliqueClipProjectionZO(
+        KITE_API glm::mat4 BuildObliqueClipProjectionZO(
             const glm::mat4& projZO,
             const glm::mat4& mirroredView,
             const glm::vec4& worldPlane,
