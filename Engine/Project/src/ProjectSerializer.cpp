@@ -61,6 +61,15 @@ namespace Kite {
         cfg.ExposureCompensationEV = ClampFiniteFloat(cfg.ExposureCompensationEV, -8.0f, 8.0f, 0.0f);
         cfg.AutoExposureMinEV100 = ClampFiniteFloat(cfg.AutoExposureMinEV100, -10.0f, 20.0f, -4.0f);
         cfg.AutoExposureMaxEV100 = ClampFiniteFloat(cfg.AutoExposureMaxEV100, cfg.AutoExposureMinEV100 + 0.5f, 24.0f, 16.0f);
+        cfg.DOFFocusDistance = ClampFiniteFloat(cfg.DOFFocusDistance, 0.1f, 500.0f, 10.0f);
+        cfg.DOFFocalLengthMm = ClampFiniteFloat(cfg.DOFFocalLengthMm, 12.0f, 300.0f, 50.0f);
+        cfg.DOFAperture = ClampFiniteFloat(cfg.DOFAperture, 1.0f, 32.0f, 2.8f);
+        cfg.DOFSensorHeightMm = ClampFiniteFloat(cfg.DOFSensorHeightMm, 4.0f, 70.0f, 24.0f);
+        cfg.DOFMaxBlurRadiusPx = ClampFiniteFloat(cfg.DOFMaxBlurRadiusPx, 0.0f, 32.0f, 12.0f);
+        cfg.DOFSampleCount = std::clamp(cfg.DOFSampleCount, 0, 48);
+        cfg.MotionBlurIntensity = ClampFiniteFloat(cfg.MotionBlurIntensity, 0.0f, 2.0f, 0.5f);
+        cfg.MotionBlurMaxVelocityPx = ClampFiniteFloat(cfg.MotionBlurMaxVelocityPx, 4.0f, 64.0f, 32.0f);
+        cfg.MotionBlurSampleCount = std::clamp(cfg.MotionBlurSampleCount, 0, 24);
         cfg.AutoExposureMin = ClampFiniteFloat(cfg.AutoExposureMin, 0.001f, 16.0f, 0.1f);
         cfg.AutoExposureMax = std::clamp(
             std::isfinite(cfg.AutoExposureMax) ? cfg.AutoExposureMax : 10.0f,
@@ -135,6 +144,17 @@ namespace Kite {
         out << "    ExposureCompensationEV: " << rs.ExposureCompensationEV << "\n";
         out << "    AutoExposureMinEV100: " << rs.AutoExposureMinEV100 << "\n";
         out << "    AutoExposureMaxEV100: " << rs.AutoExposureMaxEV100 << "\n";
+        out << "    EnableDepthOfField: " << (rs.EnableDepthOfField ? "true" : "false") << "\n";
+        out << "    DOFFocusDistance: " << rs.DOFFocusDistance << "\n";
+        out << "    DOFFocalLengthMm: " << rs.DOFFocalLengthMm << "\n";
+        out << "    DOFAperture: " << rs.DOFAperture << "\n";
+        out << "    DOFSensorHeightMm: " << rs.DOFSensorHeightMm << "\n";
+        out << "    DOFMaxBlurRadiusPx: " << rs.DOFMaxBlurRadiusPx << "\n";
+        out << "    DOFSampleCount: " << rs.DOFSampleCount << "\n";
+        out << "    EnableMotionBlur: " << (rs.EnableMotionBlur ? "true" : "false") << "\n";
+        out << "    MotionBlurIntensity: " << rs.MotionBlurIntensity << "\n";
+        out << "    MotionBlurMaxVelocityPx: " << rs.MotionBlurMaxVelocityPx << "\n";
+        out << "    MotionBlurSampleCount: " << rs.MotionBlurSampleCount << "\n";
         out << "    EnableAutoExposure: " << (rs.EnableAutoExposure ? "true" : "false") << "\n";
         out << "    AutoExposureMin: " << rs.AutoExposureMin << "\n";
         out << "    AutoExposureMax: " << rs.AutoExposureMax << "\n";
@@ -843,6 +863,17 @@ namespace Kite {
                             else if (key == "ExposureCompensationEV") rs.ExposureCompensationEV = std::stof(val);
                             else if (key == "AutoExposureMinEV100") rs.AutoExposureMinEV100 = std::stof(val);
                             else if (key == "AutoExposureMaxEV100") rs.AutoExposureMaxEV100 = std::stof(val);
+                            else if (key == "EnableDepthOfField") rs.EnableDepthOfField = parseBool(val);
+                            else if (key == "DOFFocusDistance") rs.DOFFocusDistance = std::stof(val);
+                            else if (key == "DOFFocalLengthMm") rs.DOFFocalLengthMm = std::stof(val);
+                            else if (key == "DOFAperture") rs.DOFAperture = std::stof(val);
+                            else if (key == "DOFSensorHeightMm") rs.DOFSensorHeightMm = std::stof(val);
+                            else if (key == "DOFMaxBlurRadiusPx") rs.DOFMaxBlurRadiusPx = std::stof(val);
+                            else if (key == "DOFSampleCount") rs.DOFSampleCount = std::stoi(val);
+                            else if (key == "EnableMotionBlur") rs.EnableMotionBlur = parseBool(val);
+                            else if (key == "MotionBlurIntensity") rs.MotionBlurIntensity = std::stof(val);
+                            else if (key == "MotionBlurMaxVelocityPx") rs.MotionBlurMaxVelocityPx = std::stof(val);
+                            else if (key == "MotionBlurSampleCount") rs.MotionBlurSampleCount = std::stoi(val);
                             else if (key == "EnableAutoExposure") rs.EnableAutoExposure = parseBool(val);
                             else if (key == "AutoExposureMin") rs.AutoExposureMin = std::stof(val);
                             else if (key == "AutoExposureMax") rs.AutoExposureMax = std::stof(val);

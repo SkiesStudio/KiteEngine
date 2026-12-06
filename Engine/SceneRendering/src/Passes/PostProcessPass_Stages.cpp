@@ -94,6 +94,31 @@ namespace Kite::Passes {
                 }
             }
         }
+        if (f.UseDOF) {
+            if (!f.DOFInputTarget || !f.DOFDepthTarget || !f.DOFOutputTarget ||
+                !m_Recorder.PrepareUniform("DepthOfField", sizeof(RHIDOFConstants))) {
+                return RenderPassResult::Failed("PostProcessPass: failed to prepare DepthOfField");
+            }
+            if (context.Graph &&
+                (!context.Graph->DeclareRead("DepthOfField", f.DOFInputTarget->GetSRV()) ||
+                 !context.Graph->DeclareRead("DepthOfField", f.DOFDepthTarget->GetSRV()))) {
+                return RenderPassResult::Failed("PostProcessPass: failed to declare DepthOfField reads");
+            }
+        }
+        if (f.UseMotionBlur) {
+            if (!f.MotionBlurInputTarget || !f.MotionBlurDepthTarget || !f.MotionBlurOutputTarget ||
+                !m_Recorder.PrepareUniform("MotionBlur", sizeof(RHIMotionBlurConstants))) {
+                return RenderPassResult::Failed("PostProcessPass: failed to prepare MotionBlur");
+            }
+            nri::Descriptor* mbVelSRV = (f.UseVelocity && f.VelocityTexture && f.VelocityTexture->IsValid())
+                ? f.VelocityTexture->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+            if (context.Graph &&
+                (!context.Graph->DeclareRead("MotionBlur", f.MotionBlurInputTarget->GetSRV()) ||
+                 !context.Graph->DeclareRead("MotionBlur", f.MotionBlurDepthTarget->GetSRV()) ||
+                 !mbVelSRV || !context.Graph->DeclareRead("MotionBlur", mbVelSRV))) {
+                return RenderPassResult::Failed("PostProcessPass: failed to declare MotionBlur reads");
+            }
+        }
         if (f.UseToneMap && f.UseAutoExposure && context.Graph && f.Targets && f.Targets->GetExposure() &&
             !context.Graph->DeclareRead("ToneMapping", f.Targets->GetExposure()->GetSRV())) {
             return RenderPassResult::Failed("PostProcessPass: failed to declare ToneMapping exposure read");
@@ -142,7 +167,11 @@ namespace Kite::Passes {
             f.ExplicitTargets, f.AutoExposureNeedsCopy, f.BloomNeedsCopy,
             f.TAANeedsSourceCopy, f.TAANeedsDepthCopy, f.TAACopyColorToScene,
             f.ExposureInputTarget, f.BloomInputTarget, f.BloomOutputTarget,
-            f.TAAInputTarget, f.TAADepthInputTarget, f.ToneMapInputTarget, f.BloomTargets};
+            f.TAAInputTarget, f.TAADepthInputTarget, f.ToneMapInputTarget, f.BloomTargets,
+            f.UseDOF, f.UseMotionBlur, f.DOFNeedsDepthCopy, f.MotionBlurNeedsDepthCopy,
+            f.ProjectionZO, f.FrameIndex,
+            f.DOFInputTarget, f.DOFDepthTarget, f.DOFOutputTarget,
+            f.MotionBlurInputTarget, f.MotionBlurDepthTarget, f.MotionBlurOutputTarget};
         return Record(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("PostProcessPass: recording failed");
@@ -233,6 +262,33 @@ namespace Kite::Passes {
             taaCopyUses.push_back({taaDepthRes, Layout::CopySource});
             taaCopyUses.push_back({r.TAAHistoryDepth, Layout::CopyDest, Access::Write});
             graph.AddPass("TAACopy", std::move(taaCopyUses));
+        }
+        if (r.UseDOF) {
+            if (r.DOFNeedsDepthCopy) {
+                graph.AddPass("DOFDepthCopy", {
+                    {r.SceneDepth, Layout::CopySource},
+                    {r.DOFDepth, Layout::CopyDest, Access::Write}});
+            }
+            graph.AddPass("DepthOfField", {
+                {r.DOFInput, Layout::ShaderResource},
+                {r.DOFDepth, Layout::ShaderResource},
+                {r.DOFOutput, Layout::ColorAttachment, Access::Write, Load::Clear}});
+        }
+        if (r.UseMotionBlur) {
+            if (r.MotionBlurNeedsDepthCopy) {
+                graph.AddPass("MotionBlurDepthCopy", {
+                    {r.SceneDepth, Layout::CopySource},
+                    {r.MotionBlurDepth, Layout::CopyDest, Access::Write}});
+            }
+            std::vector<RenderGraph::Use> mbUses = {
+                {r.MotionBlurInput, Layout::ShaderResource},
+                {r.MotionBlurDepth, Layout::ShaderResource},
+                {r.MotionBlurOutput, Layout::ColorAttachment, Access::Write, Load::Clear}
+            };
+            if (r.UseVelocity) {
+                mbUses.push_back({r.TAAVelocity, Layout::ShaderResource});
+            }
+            graph.AddPass("MotionBlur", std::move(mbUses));
         }
         if (r.UseToneMap) {
             if (r.UseAutoExposure) graph.AddPass("ToneMapping", {
@@ -637,6 +693,141 @@ namespace Kite::Passes {
                 commands.CopyTexture(*sceneTargetTexture, nullptr, *historyWrite->GetNative(), nullptr);
             }
             commands.CopyTexture(*i.HistoryDepth->GetNative(), nullptr, *taaDepthTex->GetNative(), nullptr);
+        }
+
+        // 7f. Bokeh Depth of Field (CoC + near/far golden-angle gather)
+        if (i.UseDOF && i.DOFInputTarget && i.DOFInputTarget->IsValid() &&
+            i.DOFDepthTarget && i.DOFDepthTarget->IsValid() &&
+            i.DOFOutputTarget && i.DOFOutputTarget->IsValid()) {
+            if (!IsDOFReady() || !m_DOFDescriptorRing.EnsureIdleSlot(false)) return false;
+            if (i.DOFNeedsDepthCopy) {
+                if (!i.TAADepthTarget || !beginPass("DOFDepthCopy")) return false;
+                commands.CopyTexture(*i.DOFDepthTarget->GetNative(), nullptr, *i.TAADepthTarget, nullptr);
+            }
+            if (!beginPass("DepthOfField")) return false;
+            const uint32_t dofW = (std::max)(1u, i.DOFOutputTarget->GetWidth());
+            const uint32_t dofH = (std::max)(1u, i.DOFOutputTarget->GetHeight());
+            RHIDOFConstants dofConstants{};
+            dofConstants.Projection = i.ProjectionZO;
+            dofConstants.ScreenSize = glm::vec4(
+                static_cast<float>(dofW),
+                static_cast<float>(dofH),
+                1.0f / static_cast<float>(dofW),
+                1.0f / static_cast<float>(dofH));
+            dofConstants.DOFParams = glm::vec4(
+                (std::max)(settings.DOFFocusDistance, 0.1f),
+                glm::clamp(settings.DOFFocalLengthMm, 12.0f, 300.0f) * 0.001f,
+                (std::max)(settings.DOFAperture, 0.7f),
+                glm::clamp(settings.DOFSensorHeightMm, 4.0f, 70.0f) * 0.001f);
+            dofConstants.BlurParams = glm::vec4(
+                glm::clamp(settings.DOFMaxBlurRadiusPx, 0.0f, 32.0f),
+                static_cast<float>((std::min)(settings.DOFSampleCount, 48u)),
+                0.05f,
+                10000.0f);
+            if (!passUniform().UpdateData(&dofConstants, sizeof(RHIDOFConstants))) return false;
+
+            auto* dofPool = m_DOFDescriptorRing.GetActivePool();
+            auto* dofSet = m_DOFDescriptorRing.GetActiveSet(0);
+            if (!dofPool || !dofPool->IsValid() || !dofSet ||
+                !dofPool->UpdateTexture(dofSet, 0, 0, i.DOFInputTarget->GetSRV()) ||
+                !dofPool->UpdateTexture(dofSet, 0, 1, i.DOFDepthTarget->GetSRV()) ||
+                !dofPool->UpdateSampler(dofSet, 1, 0, m_DOFLinearSampler.GetNative()) ||
+                !dofPool->UpdateSampler(dofSet, 2, 0, m_DOFPointSampler.GetNative())) {
+                return false;
+            }
+            nri::Pipeline* dofPipeline = GetOrCreateDOFPipeline(ToNRIFormat(i.DOFOutputTarget->GetFormat()));
+            if (!dofPipeline) return false;
+
+            nri::AttachmentDesc dofAttach{};
+            dofAttach.descriptor = i.DOFOutputTarget->GetRTV();
+            dofAttach.loadOp = nri::LoadOp::CLEAR;
+            dofAttach.storeOp = nri::StoreOp::STORE;
+            nri::RenderingDesc dofRender{};
+            dofRender.colors = &dofAttach;
+            dofRender.colorNum = 1;
+            beginRendering(dofRender);
+            commands.SetViewport({0.0f, 0.0f, static_cast<float>(dofW), static_cast<float>(dofH), 0.0f, 1.0f});
+            commands.SetScissor({0, 0, static_cast<nri::Dim_t>(dofW), static_cast<nri::Dim_t>(dofH)});
+            commands.SetPipeline(dofPipeline);
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_DOFPipelineLayout);
+            commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
+            dofPool->Bind(commands.GetNative());
+            if (!bindDescriptorSet(0, dofSet)) {
+                endRendering();
+                return false;
+            }
+            commands.Draw(3, 1, 0, 0);
+            endRendering();
+            ++i.DrawCallCount;
+        }
+
+        // 7g. Per-Object & Camera Motion Blur (M26/M28 Velocity Buffer + Camera Fallback)
+        if (i.UseMotionBlur && i.MotionBlurInputTarget && i.MotionBlurInputTarget->IsValid() &&
+            i.MotionBlurDepthTarget && i.MotionBlurDepthTarget->IsValid() &&
+            i.MotionBlurOutputTarget && i.MotionBlurOutputTarget->IsValid()) {
+            if (!IsMotionBlurReady() || !m_MotionBlurDescriptorRing.EnsureIdleSlot(false)) return false;
+            if (i.MotionBlurNeedsDepthCopy) {
+                if (!i.TAADepthTarget || !beginPass("MotionBlurDepthCopy")) return false;
+                commands.CopyTexture(*i.MotionBlurDepthTarget->GetNative(), nullptr, *i.TAADepthTarget, nullptr);
+            }
+            if (!beginPass("MotionBlur")) return false;
+            const uint32_t mbW = (std::max)(1u, i.MotionBlurOutputTarget->GetWidth());
+            const uint32_t mbH = (std::max)(1u, i.MotionBlurOutputTarget->GetHeight());
+            const bool hasVelocitySRV = i.UseVelocity && i.VelocityTexture && i.VelocityTexture->IsValid();
+            nri::Descriptor* velSRV = hasVelocitySRV
+                ? i.VelocityTexture->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+
+            RHIMotionBlurConstants mbConstants{};
+            mbConstants.InvViewProj = glm::inverse(i.UnjitteredViewProjectionZO);
+            mbConstants.PrevViewProj = i.TemporalSelection.HistoryValid
+                ? i.PreviousUnjitteredViewProjectionZO : i.UnjitteredViewProjectionZO;
+            mbConstants.ScreenSize = glm::vec4(
+                static_cast<float>(mbW),
+                static_cast<float>(mbH),
+                1.0f / static_cast<float>(mbW),
+                1.0f / static_cast<float>(mbH));
+            mbConstants.BlurParams = glm::vec4(
+                glm::clamp(settings.MotionBlurIntensity, 0.0f, 2.0f),
+                glm::clamp(settings.MotionBlurMaxVelocityPx, 1.0f, 64.0f),
+                static_cast<float>((std::min)(settings.MotionBlurSampleCount, 24u)),
+                hasVelocitySRV ? 1.0f : 0.0f);
+            mbConstants.DepthParams = glm::vec4(0.02f, jitterX, jitterY, static_cast<float>(i.FrameIndex & 255u));
+            if (!passUniform().UpdateData(&mbConstants, sizeof(RHIMotionBlurConstants))) return false;
+
+            auto* mbPool = m_MotionBlurDescriptorRing.GetActivePool();
+            auto* mbSet = m_MotionBlurDescriptorRing.GetActiveSet(0);
+            if (!mbPool || !mbPool->IsValid() || !mbSet ||
+                !mbPool->UpdateTexture(mbSet, 0, 0, i.MotionBlurInputTarget->GetSRV()) ||
+                !mbPool->UpdateTexture(mbSet, 0, 1, i.MotionBlurDepthTarget->GetSRV()) ||
+                !mbPool->UpdateTexture(mbSet, 0, 2, velSRV) ||
+                !mbPool->UpdateSampler(mbSet, 1, 0, m_MotionBlurLinearSampler.GetNative()) ||
+                !mbPool->UpdateSampler(mbSet, 2, 0, m_MotionBlurPointSampler.GetNative())) {
+                return false;
+            }
+            nri::Pipeline* mbPipeline = GetOrCreateMotionBlurPipeline(ToNRIFormat(i.MotionBlurOutputTarget->GetFormat()));
+            if (!mbPipeline) return false;
+
+            nri::AttachmentDesc mbAttach{};
+            mbAttach.descriptor = i.MotionBlurOutputTarget->GetRTV();
+            mbAttach.loadOp = nri::LoadOp::CLEAR;
+            mbAttach.storeOp = nri::StoreOp::STORE;
+            nri::RenderingDesc mbRender{};
+            mbRender.colors = &mbAttach;
+            mbRender.colorNum = 1;
+            beginRendering(mbRender);
+            commands.SetViewport({0.0f, 0.0f, static_cast<float>(mbW), static_cast<float>(mbH), 0.0f, 1.0f});
+            commands.SetScissor({0, 0, static_cast<nri::Dim_t>(mbW), static_cast<nri::Dim_t>(mbH)});
+            commands.SetPipeline(mbPipeline);
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_MotionBlurPipelineLayout);
+            commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
+            mbPool->Bind(commands.GetNative());
+            if (!bindDescriptorSet(0, mbSet)) {
+                endRendering();
+                return false;
+            }
+            commands.Draw(3, 1, 0, 0);
+            endRendering();
+            ++i.DrawCallCount;
         }
 
         // 8. Post-Processing Tone Mapping Pass

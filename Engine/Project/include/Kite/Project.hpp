@@ -51,6 +51,17 @@ namespace Kite {
         float ExposureCompensationEV = 0.0f;
         float AutoExposureMinEV100 = -4.0f;
         float AutoExposureMaxEV100 = 16.0f;
+        bool EnableDepthOfField = false;
+        float DOFFocusDistance = 10.0f;
+        float DOFFocalLengthMm = 50.0f;
+        float DOFAperture = 2.8f;
+        float DOFSensorHeightMm = 24.0f;
+        float DOFMaxBlurRadiusPx = 12.0f;
+        int DOFSampleCount = 24;
+        bool EnableMotionBlur = false;
+        float MotionBlurIntensity = 0.5f;
+        float MotionBlurMaxVelocityPx = 32.0f;
+        int MotionBlurSampleCount = 12;
         bool EnableAutoExposure = true;
         float AutoExposureMin = 0.1f;
         float AutoExposureMax = 10.0f;

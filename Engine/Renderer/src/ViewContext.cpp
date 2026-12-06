@@ -97,6 +97,17 @@ namespace Kite {
         mix(settings.ExposureCompensationEV);
         mix(settings.AutoExposureMinEV100);
         mix(settings.AutoExposureMaxEV100);
+        mix(settings.EnableDepthOfField);
+        mix(settings.DOFFocusDistance);
+        mix(settings.DOFFocalLengthMm);
+        mix(settings.DOFAperture);
+        mix(settings.DOFSensorHeightMm);
+        mix(settings.DOFMaxBlurRadiusPx);
+        mix(settings.DOFSampleCount);
+        mix(settings.EnableMotionBlur);
+        mix(settings.MotionBlurIntensity);
+        mix(settings.MotionBlurMaxVelocityPx);
+        mix(settings.MotionBlurSampleCount);
         mix(settings.BloomThreshold);
         mix(settings.BloomIntensity);
         mix(settings.BloomKnee);

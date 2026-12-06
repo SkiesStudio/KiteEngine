@@ -931,6 +931,23 @@ void EditorLayer::RenderFXPopup() {
         }
         ImGui::TreePop();
     }
+    if (ImGui::TreeNode("Lens Effects (DOF & Motion Blur)##FXLensEffects")) {
+        fxChanged |= ImGui::Checkbox("Bokeh Depth of Field##FXDOFEnable", &m_EnableDepthOfField);
+        if (m_EnableDepthOfField) {
+            fxChanged |= ImGui::SliderFloat("Focus Distance (m)##FXDOFFocus", &m_DOFFocusDistance, 0.25f, 150.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+            fxChanged |= ImGui::SliderFloat("Focal Length (mm)##FXDOFFocal", &m_DOFFocalLengthMm, 12.0f, 200.0f, "%.0f");
+            fxChanged |= ImGui::SliderFloat("DOF Aperture (f/)##FXDOFAperture", &m_DOFAperture, 1.2f, 22.0f, "%.1f");
+            fxChanged |= ImGui::SliderFloat("Max Blur Radius (px)##FXDOFRad", &m_DOFMaxBlurRadiusPx, 2.0f, 32.0f, "%.1f");
+            fxChanged |= ImGui::SliderInt("DOF Samples##FXDOFSamples", &m_DOFSampleCount, 8, 48);
+        }
+        fxChanged |= ImGui::Checkbox("Motion Blur##FXMBEnable", &m_EnableMotionBlur);
+        if (m_EnableMotionBlur) {
+            fxChanged |= ImGui::SliderFloat("MB Intensity##FXMBInt", &m_MotionBlurIntensity, 0.0f, 2.0f, "%.2f");
+            fxChanged |= ImGui::SliderFloat("MB Max Vel (px)##FXMBVel", &m_MotionBlurMaxVelocityPx, 4.0f, 64.0f, "%.0f");
+            fxChanged |= ImGui::SliderInt("MB Samples##FXMBSamples", &m_MotionBlurSampleCount, 4, 24);
+        }
+        ImGui::TreePop();
+    }
     bool ddgiEnabled = IsViewportDDGIEnabled();
     if (ImGui::Checkbox("Experimental DDGI", &ddgiEnabled)) { m_ViewportDDGIOverride = ddgiEnabled; fxChanged = true; }
     fxTooltip("Uses the scene's enabled DDGI probe grid (requires MSAA 1x). This viewport can temporarily override the scene setting.");
@@ -1104,6 +1121,11 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
             m_EnableToneMapping = s.EnableToneMapping;
             m_ToneMappingMode = s.ToneMappingMode;
             m_RenderScale = s.RenderScale;
+            m_EnableDepthOfField = s.EnableDepthOfField;
+            m_DOFSampleCount = static_cast<int>(s.DOFSampleCount);
+            m_DOFMaxBlurRadiusPx = s.DOFMaxBlurRadiusPx;
+            m_EnableMotionBlur = s.EnableMotionBlur;
+            m_MotionBlurSampleCount = static_cast<int>(s.MotionBlurSampleCount);
         } else {
             m_QualityPreset = 4;
         }

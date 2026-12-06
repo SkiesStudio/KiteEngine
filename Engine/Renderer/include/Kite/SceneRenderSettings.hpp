@@ -143,6 +143,18 @@ namespace Kite {
         float ExposureCompensationEV = 0.0f;
         float AutoExposureMinEV100 = -4.0f;
         float AutoExposureMaxEV100 = 16.0f;
+        // M37 Wave 3 (C37-11): Bokeh Depth of Field & Per-Object Motion Blur
+        bool EnableDepthOfField = false;
+        float DOFFocusDistance = 10.0f;        // meters [0.1..500.0]
+        float DOFFocalLengthMm = 50.0f;        // mm [12..300]
+        float DOFAperture = 2.8f;              // f-stop [1.0..32.0]
+        float DOFSensorHeightMm = 24.0f;       // 35mm full-frame sensor height
+        float DOFMaxBlurRadiusPx = 12.0f;      // max CoC scatter radius in pixels [2..32]
+        uint32_t DOFSampleCount = 24u;         // High tier default (Medium=16, High=24, Ultra=40)
+        bool EnableMotionBlur = false;
+        float MotionBlurIntensity = 0.5f;      // shutter fraction [0..2.0]
+        float MotionBlurMaxVelocityPx = 32.0f; // max directional blur radius in pixels [4..64]
+        uint32_t MotionBlurSampleCount = 12u;  // High tier default (Medium=8, High=12, Ultra=16)
         float FXAASubpixQuality = 0.75f;
         float FXAAEdgeThreshold = 0.166f;
         float FXAAEdgeThresholdMin = 0.0833f;

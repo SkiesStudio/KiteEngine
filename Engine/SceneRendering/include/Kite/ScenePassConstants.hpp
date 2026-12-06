@@ -33,6 +33,27 @@ namespace Kite {
     };
     static_assert(sizeof(RHIToneMappingConstants) == 256, "RHIToneMappingConstants must be 256 bytes aligned!");
 
+    // 256-byte CBV aligned constants for Bokeh Depth of Field pass
+    struct alignas(256) RHIDOFConstants {
+        glm::mat4 Projection{ 1.0f };                                             // 64 bytes
+        glm::vec4 ScreenSize{ 1920.0f, 1080.0f, 1.0f / 1920.0f, 1.0f / 1080.0f }; // 16 bytes
+        glm::vec4 DOFParams{ 10.0f, 0.050f, 2.8f, 0.024f };                       // 16 bytes: FocusDistM, FocalLengthM, Aperture, SensorHeightM
+        glm::vec4 BlurParams{ 12.0f, 24.0f, 0.1f, 1000.0f };                      // 16 bytes: MaxBlurRadiusPx, SampleCount, NearPlane, FarPlane
+        glm::vec4 Reserved[9]{};                                                  // 144 bytes -> Total: 256 bytes
+    };
+    static_assert(sizeof(RHIDOFConstants) == 256, "RHIDOFConstants must be 256 bytes aligned!");
+
+    // 256-byte CBV aligned constants for Per-Object & Camera Motion Blur pass
+    struct alignas(256) RHIMotionBlurConstants {
+        glm::mat4 InvViewProj{ 1.0f };                                            // 64 bytes
+        glm::mat4 PrevViewProj{ 1.0f };                                           // 64 bytes
+        glm::vec4 ScreenSize{ 1920.0f, 1080.0f, 1.0f / 1920.0f, 1.0f / 1080.0f }; // 16 bytes
+        glm::vec4 BlurParams{ 0.5f, 32.0f, 12.0f, 0.0f };                         // 16 bytes: Intensity, MaxVelocityPx, SampleCount, HasVelocityTex
+        glm::vec4 DepthParams{ 0.02f, 0.0f, 0.0f, 0.0f };                         // 16 bytes: SoftZExtent, JitterX, JitterY, FrameIndex
+        glm::vec4 Reserved[5]{};                                                  // 80 bytes -> Total: 256 bytes
+    };
+    static_assert(sizeof(RHIMotionBlurConstants) == 256, "RHIMotionBlurConstants must be 256 bytes aligned!");
+
     // 512-byte CBV aligned constants for GTAO & Contact Shadows pass
     struct alignas(256) RHIGTAOConstants {
         glm::mat4 InvProjection{ 1.0f };                                          // 64 bytes

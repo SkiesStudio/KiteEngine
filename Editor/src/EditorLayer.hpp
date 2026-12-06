@@ -249,6 +249,17 @@ private:
     float m_ExposureCompensationEV = 0.0f;
     float m_AutoExposureMinEV100 = -4.0f;
     float m_AutoExposureMaxEV100 = 16.0f;
+    bool m_EnableDepthOfField = false;
+    float m_DOFFocusDistance = 10.0f;
+    float m_DOFFocalLengthMm = 50.0f;
+    float m_DOFAperture = 2.8f;
+    float m_DOFSensorHeightMm = 24.0f;
+    float m_DOFMaxBlurRadiusPx = 12.0f;
+    int m_DOFSampleCount = 24;
+    bool m_EnableMotionBlur = false;
+    float m_MotionBlurIntensity = 0.5f;
+    float m_MotionBlurMaxVelocityPx = 32.0f;
+    int m_MotionBlurSampleCount = 12;
     bool m_EnableAutoExposure = true;
     float m_AutoExposureMin = 0.1f;
     float m_AutoExposureMax = 10.0f;

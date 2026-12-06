@@ -257,7 +257,7 @@ namespace Kite {
 
         std::vector<std::pair<TemporalObjectKey, glm::mat4>> frameObjectTransforms;
         std::vector<std::pair<TemporalObjectKey, TemporalSkinHistory>> frameSkinStates;
-        if (pp.UseTAA) {
+        if (pp.UseTAA || pp.UseVelocity) {
             frameObjectTransforms.reserve(world.Meshes.size() + world.Skins.size());
             frameSkinStates.reserve(world.Skins.size());
             for (const auto& meshInst : world.Meshes) {
@@ -283,8 +283,8 @@ namespace Kite {
                 }
             }
         }
-        viewCtx.Temporal().Commit(inputs.viewProjZO, pp.UseTAA, inputs.unjitteredViewProjZO, world.ViewOriginD);
-        viewCtx.CommitTemporalObjectTransforms(frameObjectTransforms, pp.UseTAA, std::move(frameSkinStates));
+        viewCtx.Temporal().Commit(inputs.viewProjZO, pp.UseTAA || pp.UseVelocity, inputs.unjitteredViewProjZO, world.ViewOriginD);
+        viewCtx.CommitTemporalObjectTransforms(frameObjectTransforms, pp.UseTAA || pp.UseVelocity, std::move(frameSkinStates));
         viewCtx.CommitLODSelectionHistory();
         if (!base.CaptureActive && !base.PlanarActive) {
             if (pp.UseAutoExposure) {

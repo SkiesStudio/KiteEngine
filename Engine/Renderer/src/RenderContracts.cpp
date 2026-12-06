@@ -609,6 +609,8 @@ namespace Kite {
             out.ToneMappingMode = 3; // Linear bypass (shaders also observe capture linear HDR mode)
             out.UsePhysicalCameraExposure = false;
             out.ColorLUTIntensity = 0.0f;
+            out.EnableDepthOfField = false;
+            out.EnableMotionBlur = false;
             out.EnableFXAA = false;
             out.EnableBloom = false;
             out.EnableAutoExposure = false;
@@ -1302,6 +1304,8 @@ namespace Kite {
             out.ToneMappingMode = 3; // Linear HDR output preserved in PlanarColor RGBA16F
             out.UsePhysicalCameraExposure = false;
             out.ColorLUTIntensity = 0.0f;
+            out.EnableDepthOfField = false;
+            out.EnableMotionBlur = false;
             out.EnableFXAA = false;
             out.EnableBloom = false;
             out.EnableAutoExposure = false;
@@ -2185,7 +2189,7 @@ namespace Kite {
                 desc.EnableReactive = (activeSampleCount == 1u);
             } else {
                 desc.HistoryCount = 0;
-                desc.EnableVelocity = false;
+                desc.EnableVelocity = resolvedSettings.EnableMotionBlur && (activeSampleCount == 1u);
                 desc.EnableReactive = false;
             }
             const auto& caps = RHI::RHIDevice::Get().GetCapabilities();

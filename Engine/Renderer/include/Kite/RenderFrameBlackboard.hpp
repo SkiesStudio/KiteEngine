@@ -502,6 +502,23 @@ namespace Kite {
         RenderGraph::Resource TAADepthRes = UINT32_MAX;
         RHI::RHITexture* ToneMapInputTex = nullptr;
         RenderGraph::Resource ToneMapInputRes = UINT32_MAX;
+
+        bool UseDOF = false;
+        bool UseMotionBlur = false;
+        bool DOFNeedsDepthCopy = false;
+        bool MotionBlurNeedsDepthCopy = false;
+        RHI::RHITexture* DOFInputTex = nullptr;
+        RenderGraph::Resource DOFInputRes = UINT32_MAX;
+        RHI::RHITexture* DOFDepthTex = nullptr;
+        RenderGraph::Resource DOFDepthRes = UINT32_MAX;
+        RHI::RHITexture* DOFOutputTex = nullptr;
+        RenderGraph::Resource DOFOutputRes = UINT32_MAX;
+        RHI::RHITexture* MotionBlurInputTex = nullptr;
+        RenderGraph::Resource MotionBlurInputRes = UINT32_MAX;
+        RHI::RHITexture* MotionBlurDepthTex = nullptr;
+        RenderGraph::Resource MotionBlurDepthRes = UINT32_MAX;
+        RHI::RHITexture* MotionBlurOutputTex = nullptr;
+        RenderGraph::Resource MotionBlurOutputRes = UINT32_MAX;
     };
     static_assert(std::is_trivially_destructible_v<BlackboardPostProcess>,
                   "BlackboardPostProcess must remain trivially destructible");
@@ -586,6 +603,8 @@ namespace Kite {
         std::array<RenderTransientGraph::Resource, 6> ResBloomLevels{
             UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX
         };
+        RenderTransientGraph::Resource ResDOFColor = UINT32_MAX;
+        RenderTransientGraph::Resource ResMotionBlurColor = UINT32_MAX;
 
         RenderTransientGraph::Resource AddTexture(std::string_view name,
                                                   RHI::RHITextureDesc desc,

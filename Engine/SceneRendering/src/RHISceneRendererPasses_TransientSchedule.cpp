@@ -338,9 +338,41 @@ namespace Kite {
             addSeqPass("TAAResolve", std::move(taaUses));
         }
 
+        if (pp.UseDOF) {
+            ensurePostOpaqueDepthReady("Post");
+            std::vector<TGraph::Use> dofUses;
+            if (!pp.UseTAA && pp.UseBloom && tp.ResOpaqueColor != kInvalidTRes) {
+                dofUses.push_back({ tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+            }
+            pushPostOpaqueDepthRead(dofUses);
+            if (tp.ResDOFColor != kInvalidTRes) {
+                dofUses.push_back({ tp.ResDOFColor, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+            }
+            addSeqPass("DepthOfField", std::move(dofUses));
+        }
+
+        if (pp.UseMotionBlur) {
+            ensurePostOpaqueDepthReady("Post");
+            std::vector<TGraph::Use> mbUses;
+            if (pp.UseDOF && tp.ResDOFColor != kInvalidTRes) {
+                mbUses.push_back({ tp.ResDOFColor, TUsage::ShaderResource, TAccess::Read });
+            } else if (!pp.UseTAA && pp.UseBloom && tp.ResOpaqueColor != kInvalidTRes) {
+                mbUses.push_back({ tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+            }
+            pushPostOpaqueDepthRead(mbUses);
+            if (tp.ResMotionBlurColor != kInvalidTRes) {
+                mbUses.push_back({ tp.ResMotionBlurColor, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+            }
+            addSeqPass("MotionBlur", std::move(mbUses));
+        }
+
         if (base.UseToneMap) {
             std::vector<TGraph::Use> toneUses;
-            if (!pp.UseTAA && pp.UseBloom && tp.ResOpaqueColor != kInvalidTRes) {
+            if (pp.UseMotionBlur && tp.ResMotionBlurColor != kInvalidTRes) {
+                toneUses.push_back({ tp.ResMotionBlurColor, TUsage::ShaderResource, TAccess::Read });
+            } else if (pp.UseDOF && tp.ResDOFColor != kInvalidTRes) {
+                toneUses.push_back({ tp.ResDOFColor, TUsage::ShaderResource, TAccess::Read });
+            } else if (!pp.UseTAA && pp.UseBloom && tp.ResOpaqueColor != kInvalidTRes) {
                 toneUses.push_back({ tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read });
             }
             if (tp.ResFXAA != kInvalidTRes) {
@@ -372,6 +404,7 @@ namespace Kite {
             mixFlag(base.UseToneMap, 9); mixFlag(base.UseFXAA, 10); mixFlag(lt.UseHiZVisual, 11);
             mixFlag(base.PostOpaqueNeedsOwnDepth, 12); mixFlag(vis.UseDecals, 13); mixFlag(vis.UseSurfaceNormalPrepass, 14);
             mixFlag(vis.WantVisBufferGBuffer, 15); mixFlag(vis.WantVisBufferSW, 16); mixFlag(vis.SWUsesBufferFallback, 17);
+            mixFlag(pp.UseDOF, 18); mixFlag(pp.UseMotionBlur, 19);
             sig ^= static_cast<uint64_t>(s.inputs.sceneTargetFormat) << 24;
             sig ^= static_cast<uint64_t>(m_CurrentColorFormat) << 32;
             sig ^= static_cast<uint64_t>(m_CurrentDepthFormat) << 40;

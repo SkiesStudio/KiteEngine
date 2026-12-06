@@ -54,6 +54,11 @@ namespace Kite {
         float RenderScale = 1.0f;
         uint32_t DDGIMaxCascades = 2u;
         uint32_t DDGIMaxProbesPerFrame = 12u;
+        bool SupportsDOF = true;
+        uint32_t DOFSampleCount = 24u;
+        float DOFMaxBlurRadiusPx = 12.0f;
+        bool SupportsMotionBlur = true;
+        uint32_t MotionBlurSampleCount = 12u;
     };
 
     struct RenderQualityBudgetReport {

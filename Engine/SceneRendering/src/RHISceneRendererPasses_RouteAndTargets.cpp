@@ -496,9 +496,22 @@ namespace Kite {
             m_PostProcessPass && m_PostProcessPass->IsTAAReady() &&
             pp.History0 && pp.History0->IsValid() && pp.History1 && pp.History1->IsValid() &&
             pp.HistoryDepth && pp.HistoryDepth->IsValid() && pp.HistoryDepth->GetSRV();
+        pp.UseDOF = settings.EnableDepthOfField && base.UseToneMap &&
+            base.SampleCount == 1 && !base.CaptureActive && !base.PlanarActive &&
+            inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
+            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+            m_PostProcessPass && m_PostProcessPass->IsDOFReady() &&
+            m_IntermediateHDRTarget && m_IntermediateHDRTarget->IsValid();
+        pp.UseMotionBlur = settings.EnableMotionBlur && base.UseToneMap &&
+            base.SampleCount == 1 && !base.CaptureActive && !base.PlanarActive &&
+            inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
+            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+            m_PostProcessPass && m_PostProcessPass->IsMotionBlurReady() &&
+            m_IntermediateHDRTarget && m_IntermediateHDRTarget->IsValid();
 
         const bool anyPostOpaqueDepthConsumer = lt.UseSSS || lt.NeedHiZ || lt.UsePlanarResolve ||
-            atmo.UseVolumetricClouds || pp.UseFog || base.CopyRefraction || base.CopyVFXDepth || pp.UseTAA;
+            atmo.UseVolumetricClouds || pp.UseFog || base.CopyRefraction || base.CopyVFXDepth ||
+            pp.UseTAA || pp.UseDOF || pp.UseMotionBlur;
         base.PostOpaqueNeedsOwnDepth = anyPostOpaqueDepthConsumer &&
             (!base.SceneDepthHasSRV || base.CopyRefraction || base.CopyVFXDepth);
         base.NeedsTransientOpaqueDepth = base.UseTransientIntermediates &&

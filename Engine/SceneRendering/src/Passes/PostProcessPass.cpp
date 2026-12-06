@@ -11,7 +11,9 @@ namespace Kite::Passes {
             !InitFXAA(device) ||
             !InitBloom(device) ||
             !InitAutoExposure(device) ||
-            !InitTAA(device)) {
+            !InitTAA(device) ||
+            !InitDOF(device) ||
+            !InitMotionBlur(device)) {
             Shutdown();
             return false;
         }
@@ -80,6 +82,26 @@ namespace Kite::Passes {
         m_TAAPointSampler.Shutdown();
         m_TAAVertexShader = {};
         m_TAAPixelShader = {};
+
+        m_DOFPipelineSDR = nullptr;
+        m_DOFPipelineHDR = nullptr;
+        m_DOFPipelineLayout.Shutdown();
+        m_DOFDescriptorRing.Shutdown();
+        m_DOFLinearSampler.Shutdown();
+        m_DOFPointSampler.Shutdown();
+        m_FallbackDOFTarget.Shutdown();
+        m_DOFVertexShader = {};
+        m_DOFPixelShader = {};
+
+        m_MotionBlurPipelineSDR = nullptr;
+        m_MotionBlurPipelineHDR = nullptr;
+        m_MotionBlurPipelineLayout.Shutdown();
+        m_MotionBlurDescriptorRing.Shutdown();
+        m_MotionBlurLinearSampler.Shutdown();
+        m_MotionBlurPointSampler.Shutdown();
+        m_FallbackMotionBlurTarget.Shutdown();
+        m_MotionBlurVertexShader = {};
+        m_MotionBlurPixelShader = {};
 
         m_Initialized = false;
     }
@@ -599,6 +621,186 @@ namespace Kite::Passes {
         return m_TAADescriptorRing.EnsureIdleSlot(false);
     }
 
+    bool PostProcessPass::InitDOF(const RHIDevice& device) {
+        std::filesystem::path shaderPath;
+        std::string shaderSource;
+        if (!LoadSceneShaderSource("DepthOfField.hlsl", shaderPath, shaderSource, "PostProcessPass::DOF")) return false;
+        if (!CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMain", RHIShaderStage::Vertex,
+                m_DOFVertexShader, "PostProcessPass DOF VS") ||
+            !CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSMain", RHIShaderStage::Fragment,
+                m_DOFPixelShader, "PostProcessPass DOF PS")) {
+            return false;
+        }
+
+        nri::RootDescriptorDesc rootDesc{};
+        rootDesc.registerIndex = 0;
+        rootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        rootDesc.shaderStages = nri::StageBits::ALL;
+
+        nri::DescriptorRangeDesc ranges[3]{};
+        ranges[0].baseRegisterIndex = 0;
+        ranges[0].descriptorNum = 2; // t0: HDR color, t1: Depth
+        ranges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        ranges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        ranges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        ranges[1].baseRegisterIndex = 0;
+        ranges[1].descriptorNum = 1; // s0: Linear
+        ranges[1].descriptorType = nri::DescriptorType::SAMPLER;
+        ranges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        ranges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        ranges[2].baseRegisterIndex = 1;
+        ranges[2].descriptorNum = 1; // s1: Point
+        ranges[2].descriptorType = nri::DescriptorType::SAMPLER;
+        ranges[2].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        ranges[2].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc descSet{};
+        descSet.registerSpace = 1;
+        descSet.ranges = ranges;
+        descSet.rangeNum = 3;
+
+        nri::PipelineLayoutDesc layoutDesc{};
+        layoutDesc.rootRegisterSpace = 0;
+        layoutDesc.rootDescriptors = &rootDesc;
+        layoutDesc.rootDescriptorNum = 1;
+        layoutDesc.descriptorSets = &descSet;
+        layoutDesc.descriptorSetNum = 1;
+        layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        if (!m_DOFPipelineLayout.Init(layoutDesc)) return false;
+
+        m_DOFPipelineSDR = GetOrCreateDOFPipeline(nri::Format::RGBA8_UNORM);
+        m_DOFPipelineHDR = GetOrCreateDOFPipeline(nri::Format::RGBA16_SFLOAT);
+        if (!m_DOFPipelineSDR || !m_DOFPipelineHDR) return false;
+
+        if (!m_DOFLinearSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
+            !m_DOFPointSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
+            KITE_CORE_WARN("PostProcessPass: Failed to initialize DOF samplers.");
+            return false;
+        }
+        RHIDescriptorRingDesc dofRingDesc{};
+        dofRingDesc.PoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(64, 16);
+        dofRingDesc.MinSlots = 3;
+        dofRingDesc.MaxSlots = 8;
+        dofRingDesc.DebugName = "DOFDescriptorRing";
+        return m_DOFDescriptorRing.Init(dofRingDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+            auto* set = pool.AllocateDescriptorSet(m_DOFPipelineLayout, 0);
+            if (!set ||
+                !pool.UpdateSampler(set, 1, 0, m_DOFLinearSampler.GetNative()) ||
+                !pool.UpdateSampler(set, 2, 0, m_DOFPointSampler.GetNative())) {
+                return false;
+            }
+            sets.push_back(set);
+            return true;
+        });
+    }
+
+    bool PostProcessPass::InitMotionBlur(const RHIDevice& device) {
+        std::filesystem::path shaderPath;
+        std::string shaderSource;
+        if (!LoadSceneShaderSource("MotionBlur.hlsl", shaderPath, shaderSource, "PostProcessPass::MotionBlur")) return false;
+        if (!CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMain", RHIShaderStage::Vertex,
+                m_MotionBlurVertexShader, "PostProcessPass MotionBlur VS") ||
+            !CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSMain", RHIShaderStage::Fragment,
+                m_MotionBlurPixelShader, "PostProcessPass MotionBlur PS")) {
+            return false;
+        }
+
+        nri::RootDescriptorDesc rootDesc{};
+        rootDesc.registerIndex = 0;
+        rootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        rootDesc.shaderStages = nri::StageBits::ALL;
+
+        nri::DescriptorRangeDesc ranges[3]{};
+        ranges[0].baseRegisterIndex = 0;
+        ranges[0].descriptorNum = 3; // t0: HDR color, t1: Depth, t2: Velocity
+        ranges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        ranges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        ranges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        ranges[1].baseRegisterIndex = 0;
+        ranges[1].descriptorNum = 1; // s0: Linear
+        ranges[1].descriptorType = nri::DescriptorType::SAMPLER;
+        ranges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        ranges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        ranges[2].baseRegisterIndex = 1;
+        ranges[2].descriptorNum = 1; // s1: Point
+        ranges[2].descriptorType = nri::DescriptorType::SAMPLER;
+        ranges[2].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        ranges[2].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc descSet{};
+        descSet.registerSpace = 1;
+        descSet.ranges = ranges;
+        descSet.rangeNum = 3;
+
+        nri::PipelineLayoutDesc layoutDesc{};
+        layoutDesc.rootRegisterSpace = 0;
+        layoutDesc.rootDescriptors = &rootDesc;
+        layoutDesc.rootDescriptorNum = 1;
+        layoutDesc.descriptorSets = &descSet;
+        layoutDesc.descriptorSetNum = 1;
+        layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        if (!m_MotionBlurPipelineLayout.Init(layoutDesc)) return false;
+
+        m_MotionBlurPipelineSDR = GetOrCreateMotionBlurPipeline(nri::Format::RGBA8_UNORM);
+        m_MotionBlurPipelineHDR = GetOrCreateMotionBlurPipeline(nri::Format::RGBA16_SFLOAT);
+        if (!m_MotionBlurPipelineSDR || !m_MotionBlurPipelineHDR) return false;
+
+        if (!m_MotionBlurLinearSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
+            !m_MotionBlurPointSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
+            KITE_CORE_WARN("PostProcessPass: Failed to initialize MotionBlur samplers.");
+            return false;
+        }
+        RHIDescriptorRingDesc mbRingDesc{};
+        mbRingDesc.PoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(64, 16);
+        mbRingDesc.MinSlots = 3;
+        mbRingDesc.MaxSlots = 8;
+        mbRingDesc.DebugName = "MotionBlurDescriptorRing";
+        return m_MotionBlurDescriptorRing.Init(mbRingDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+            auto* set = pool.AllocateDescriptorSet(m_MotionBlurPipelineLayout, 0);
+            if (!set ||
+                !pool.UpdateSampler(set, 1, 0, m_MotionBlurLinearSampler.GetNative()) ||
+                !pool.UpdateSampler(set, 2, 0, m_MotionBlurPointSampler.GetNative())) {
+                return false;
+            }
+            sets.push_back(set);
+            return true;
+        });
+    }
+
+    RHITexture* PostProcessPass::EnsureFallbackDOFTarget(uint32_t width, uint32_t height) {
+        const uint32_t safeW = (std::max)(1u, width);
+        const uint32_t safeH = (std::max)(1u, height);
+        const uint64_t epoch = RHIDevice::Get().GetEpoch();
+        if (!m_FallbackDOFTarget.IsValid() ||
+            m_FallbackDOFTarget.GetWidth() != safeW ||
+            m_FallbackDOFTarget.GetHeight() != safeH ||
+            m_FallbackDOFTarget.GetHandle().Epoch != epoch) {
+            m_FallbackDOFTarget.Shutdown();
+            auto desc = RHITextureDesc::RenderTarget2D(safeW, safeH, RHITextureFormat::RGBA16_FLOAT, "PostProcess_FallbackDOF");
+            if (!m_FallbackDOFTarget.Init(desc)) {
+                return nullptr;
+            }
+        }
+        return &m_FallbackDOFTarget;
+    }
+
+    RHITexture* PostProcessPass::EnsureFallbackMotionBlurTarget(uint32_t width, uint32_t height) {
+        const uint32_t safeW = (std::max)(1u, width);
+        const uint32_t safeH = (std::max)(1u, height);
+        const uint64_t epoch = RHIDevice::Get().GetEpoch();
+        if (!m_FallbackMotionBlurTarget.IsValid() ||
+            m_FallbackMotionBlurTarget.GetWidth() != safeW ||
+            m_FallbackMotionBlurTarget.GetHeight() != safeH ||
+            m_FallbackMotionBlurTarget.GetHandle().Epoch != epoch) {
+            m_FallbackMotionBlurTarget.Shutdown();
+            auto desc = RHITextureDesc::RenderTarget2D(safeW, safeH, RHITextureFormat::RGBA16_FLOAT, "PostProcess_FallbackMotionBlur");
+            if (!m_FallbackMotionBlurTarget.Init(desc)) {
+                return nullptr;
+            }
+        }
+        return &m_FallbackMotionBlurTarget;
+    }
+
     bool PostProcessPass::PrepareTAADescriptors(nri::Descriptor* currentSRV,
                                                 nri::Descriptor* depthSRV,
                                                 nri::Descriptor* historyReadSRV,
@@ -642,6 +844,28 @@ namespace Kite::Passes {
         }
         auto gfxDesc = BuildFullscreenGraphicsPipelineDesc(
             &m_TAAPipelineLayout, m_TAAVertexShader, m_TAAPixelShader, colorFormat);
+        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+    }
+
+    nri::Pipeline* PostProcessPass::GetOrCreateDOFPipeline(nri::Format colorFormat) {
+        if (colorFormat == nri::Format::RGBA8_UNORM && m_DOFPipelineSDR) return m_DOFPipelineSDR;
+        if (colorFormat == nri::Format::RGBA16_SFLOAT && m_DOFPipelineHDR) return m_DOFPipelineHDR;
+        if (!m_DOFPipelineLayout.IsValid() || !m_DOFVertexShader.IsValid() || !m_DOFPixelShader.IsValid()) {
+            return nullptr;
+        }
+        auto gfxDesc = BuildFullscreenGraphicsPipelineDesc(
+            &m_DOFPipelineLayout, m_DOFVertexShader, m_DOFPixelShader, colorFormat);
+        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+    }
+
+    nri::Pipeline* PostProcessPass::GetOrCreateMotionBlurPipeline(nri::Format colorFormat) {
+        if (colorFormat == nri::Format::RGBA8_UNORM && m_MotionBlurPipelineSDR) return m_MotionBlurPipelineSDR;
+        if (colorFormat == nri::Format::RGBA16_SFLOAT && m_MotionBlurPipelineHDR) return m_MotionBlurPipelineHDR;
+        if (!m_MotionBlurPipelineLayout.IsValid() || !m_MotionBlurVertexShader.IsValid() || !m_MotionBlurPixelShader.IsValid()) {
+            return nullptr;
+        }
+        auto gfxDesc = BuildFullscreenGraphicsPipelineDesc(
+            &m_MotionBlurPipelineLayout, m_MotionBlurVertexShader, m_MotionBlurPixelShader, colorFormat);
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }
 

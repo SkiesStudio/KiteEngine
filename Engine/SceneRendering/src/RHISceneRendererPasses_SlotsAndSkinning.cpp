@@ -4,6 +4,7 @@
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/FroxelFogPass.hpp"
+#include "Passes/PostProcessPass.hpp"
 #include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/VFXSimulationPass.hpp"
@@ -184,7 +185,7 @@ namespace Kite {
 
         pp.VelocityTex = viewTargets ? viewTargets->GetVelocity() : nullptr;
         pp.MotionPreviousDepth = viewTargets ? viewTargets->Get(RHIViewTarget::MotionPreviousDepth) : nullptr;
-        pp.UseVelocity = (settings.EnableTAA || (viewTargets && viewTargets->GetDesc().EnableVelocity)) &&
+        pp.UseVelocity = (settings.EnableTAA || settings.EnableMotionBlur || (viewTargets && viewTargets->GetDesc().EnableVelocity)) &&
             base.SampleCount == 1 && !base.CaptureActive && !base.PlanarActive &&
             inputs.sceneDepthTexture && inputs.sceneDepthDSV && vis.GeometrySurfaceReady &&
             pp.VelocityTex && pp.VelocityTex->IsValid() && pp.VelocityTex->GetRTV() && pp.VelocityTex->GetSRV() &&
@@ -203,7 +204,13 @@ namespace Kite {
         if (settings.EnableTAA && !pp.UseTAA) {
             viewCtx.Diagnostics().AddFallback("taa_disabled: single-sample depth and temporal targets required");
         }
-        s.temporalSelection = viewCtx.Temporal().Begin(pp.UseTAA ? 2 : 0, view.Jitter);
+        if (settings.EnableDepthOfField && !pp.UseDOF) {
+            viewCtx.Diagnostics().AddFallback("dof_disabled: requires_single_sample_hdr");
+        }
+        if (settings.EnableMotionBlur && !pp.UseMotionBlur) {
+            viewCtx.Diagnostics().AddFallback("motion_blur_disabled: requires_single_sample_hdr");
+        }
+        s.temporalSelection = viewCtx.Temporal().Begin((pp.UseTAA || pp.UseVelocity) ? 2 : 0, view.Jitter);
         pp.HistoryRead = (s.temporalSelection.ReadSlot == 0) ? pp.History0 : pp.History1;
         pp.HistoryWrite = (s.temporalSelection.WriteSlot == 0) ? pp.History0 : pp.History1;
         pp.TAAHistoryRead = pp.UseTAA ? graph.Import("TAAHistoryRead", pp.HistoryRead->GetNative(), true) : output;
@@ -529,6 +536,40 @@ namespace Kite {
         if (pp.UseTAA && base.UseToneMap) {
             postCur = { pp.HistoryWrite, pp.TAAHistoryWrite, pp.HistoryWrite->GetNative(), pp.HistoryWrite->GetRTV() };
         }
+        const uint32_t postW = (pp.UseTAA && pp.HistoryWrite) ? pp.HistoryWrite->GetWidth() : width;
+        const uint32_t postH = (pp.UseTAA && pp.HistoryWrite) ? pp.HistoryWrite->GetHeight() : height;
+        if (pp.UseDOF) {
+            RHITexture* dofOut = base.UseTransientIntermediates
+                ? pp.DOFOutputTex
+                : m_PostProcessPass->EnsureFallbackDOFTarget(postW, postH);
+            if (!postCur.Tex || !postCur.Tex->GetSRV() || !dofOut || !dofOut->IsValid() || !dofOut->GetRTV()) {
+                pp.UseDOF = false;
+                viewCtx.Diagnostics().AddFallback("dof_disabled: missing_intermediate_or_output_target");
+            } else {
+                pp.DOFInputTex = postCur.Tex;
+                pp.DOFInputRes = postCur.Res;
+                nextDepthPass(pp.DOFDepthTex, pp.DOFDepthRes, pp.DOFNeedsDepthCopy);
+                pp.DOFOutputTex = dofOut;
+                pp.DOFOutputRes = graph.Import("DOFOutput", dofOut->GetNative());
+                postCur = { dofOut, pp.DOFOutputRes, dofOut->GetNative(), dofOut->GetRTV() };
+            }
+        }
+        if (pp.UseMotionBlur) {
+            RHITexture* mbOut = base.UseTransientIntermediates
+                ? pp.MotionBlurOutputTex
+                : m_PostProcessPass->EnsureFallbackMotionBlurTarget(postW, postH);
+            if (!postCur.Tex || !postCur.Tex->GetSRV() || !mbOut || !mbOut->IsValid() || !mbOut->GetRTV()) {
+                pp.UseMotionBlur = false;
+                viewCtx.Diagnostics().AddFallback("motion_blur_disabled: missing_intermediate_or_output_target");
+            } else {
+                pp.MotionBlurInputTex = postCur.Tex;
+                pp.MotionBlurInputRes = postCur.Res;
+                nextDepthPass(pp.MotionBlurDepthTex, pp.MotionBlurDepthRes, pp.MotionBlurNeedsDepthCopy);
+                pp.MotionBlurOutputTex = mbOut;
+                pp.MotionBlurOutputRes = graph.Import("MotionBlurOutput", mbOut->GetNative());
+                postCur = { mbOut, pp.MotionBlurOutputRes, mbOut->GetNative(), mbOut->GetRTV() };
+            }
+        }
         pp.ToneMapInputTex = base.UseToneMap ? postCur.Tex : nullptr;
         pp.ToneMapInputRes = base.UseToneMap ? postCur.Res : base.HDR;
 
@@ -711,7 +752,7 @@ namespace Kite {
             static_assert(std::is_standard_layout_v<RenderPackedBoneMatrix3x4>);
             const std::span<const glm::vec4> currRows(
                 &skin.CurrPalette[0].Row0, static_cast<size_t>(requiredJointCount) * 3u);
-            const TemporalSkinHistory* cachedPrev = (pp.UseTAA && s.temporalSelection.HistoryValid)
+            const TemporalSkinHistory* cachedPrev = ((pp.UseTAA || pp.UseVelocity) && s.temporalSelection.HistoryValid)
                 ? viewCtx.FindPreviousSkinState(skin.EntityID, skin.StableUUID,
                                                 skin.InstanceGeneration, skin.ContinuityEpoch,
                                                 requiredJointCount, true)

@@ -52,6 +52,22 @@ namespace Kite {
                         tp->ResBloomLevels[level] = tp->AddTexture("Bloom" + std::to_string(level), std::move(bDesc));
                     }
                 }
+                if (pp->UseDOF) {
+                    const uint32_t postW = pp->UseTAA ? tp->OutputWidth : tp->Width;
+                    const uint32_t postH = pp->UseTAA ? tp->OutputHeight : tp->Height;
+                    auto desc = RHI::RHITextureDesc::RenderTarget2D(
+                        postW, postH, RHI::RHITextureFormat::RGBA16_FLOAT, "Transient_DOFColor");
+                    desc.Usage = BlackboardTransientPlan::AliasedHDRUsage();
+                    tp->ResDOFColor = tp->AddTexture("DOFColor", std::move(desc));
+                }
+                if (pp->UseMotionBlur) {
+                    const uint32_t postW = pp->UseTAA ? tp->OutputWidth : tp->Width;
+                    const uint32_t postH = pp->UseTAA ? tp->OutputHeight : tp->Height;
+                    auto desc = RHI::RHITextureDesc::RenderTarget2D(
+                        postW, postH, RHI::RHITextureFormat::RGBA16_FLOAT, "Transient_MotionBlurColor");
+                    desc.Usage = BlackboardTransientPlan::AliasedHDRUsage();
+                    tp->ResMotionBlurColor = tp->AddTexture("MotionBlurColor", std::move(desc));
+                }
                 if (base->NeedsTransientFXAA) {
                     auto desc = RHI::RHITextureDesc::RenderTarget2D(
                         tp->OutputWidth, tp->OutputHeight, tp->DisplayColorFormat, "Transient_FXAA");
@@ -65,6 +81,8 @@ namespace Kite {
                 auto* pp = ctx.Blackboard->Find<BlackboardPostProcess>();
                 if (!tp || !tp->Scope || !base || !pp) return;
 
+                if (tp->ResDOFColor != UINT32_MAX) pp->DOFOutputTex = tp->Scope->GetTexture(tp->ResDOFColor);
+                if (tp->ResMotionBlurColor != UINT32_MAX) pp->MotionBlurOutputTex = tp->Scope->GetTexture(tp->ResMotionBlurColor);
                 if (tp->ResFXAA != UINT32_MAX) base->IntermediateFXAATex = tp->Scope->GetTexture(tp->ResFXAA);
                 for (uint32_t level = 0; level < 6u; ++level) {
                     if (tp->ResBloomLevels[level] != UINT32_MAX) {
@@ -254,7 +272,10 @@ namespace Kite {
                           pp->UseReactive, base->UseToneMap, useFXAAStage, pp->ResetAutoExposure,
                           true, pp->AENeedsCopy, pp->BloomNeedsCopy, pp->TAANeedsSourceCopy,
                           pp->TAANeedsDepthCopy, pp->TAACopyColorToScene,
-                          pp->BloomOutputRes, pp->TAAInputRes, pp->TAADepthRes, pp->ToneMapInputRes },
+                          pp->BloomOutputRes, pp->TAAInputRes, pp->TAADepthRes, pp->ToneMapInputRes,
+                          pp->UseDOF, pp->UseMotionBlur, pp->DOFNeedsDepthCopy, pp->MotionBlurNeedsDepthCopy,
+                          pp->DOFInputRes, pp->DOFDepthRes, pp->DOFOutputRes,
+                          pp->MotionBlurInputRes, pp->MotionBlurDepthRes, pp->MotionBlurOutputRes },
                         ctx.Settings, targets,
                         bs->TemporalSelection ? *bs->TemporalSelection : TemporalHistorySelection{},
                         bs->ViewProjZO, bs->UnjitteredViewProjZO,
@@ -272,7 +293,11 @@ namespace Kite {
                         true, pp->AENeedsCopy, pp->BloomNeedsCopy, pp->TAANeedsSourceCopy,
                         pp->TAANeedsDepthCopy, pp->TAACopyColorToScene,
                         pp->AEInputTex, pp->BloomInputTex, pp->BloomOutputTex,
-                        pp->TAAInputTex, pp->TAADepthTex, pp->ToneMapInputTex, pp->BloomTargets
+                        pp->TAAInputTex, pp->TAADepthTex, pp->ToneMapInputTex, pp->BloomTargets,
+                        pp->UseDOF, pp->UseMotionBlur, pp->DOFNeedsDepthCopy, pp->MotionBlurNeedsDepthCopy,
+                        bs->ProjZO, static_cast<uint32_t>(ctx.View->GetFrameIndex()),
+                        pp->DOFInputTex, pp->DOFDepthTex, pp->DOFOutputTex,
+                        pp->MotionBlurInputTex, pp->MotionBlurDepthTex, pp->MotionBlurOutputTex
                     });
                 }
             }

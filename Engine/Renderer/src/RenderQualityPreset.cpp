@@ -20,7 +20,8 @@ namespace Kite {
                 false, false, false,
                 3u, 16u, VSMFilterMode::HardPCF, 1024u,
                 GeometryVisibilityMode::Auto, true, true, false, true, 0, false, 0.75f,
-                0u, 0u
+                0u, 0u,
+                false, 0u, 0.0f, false, 0u
             },
             // M30 Medium: half-res AO, SSR/decals, M23 CSM/Local shadows, DRS 0.85, FXAA, Bloom+AutoExposure
             RenderQualityTierBudget{
@@ -32,7 +33,8 @@ namespace Kite {
                 false, false, false,
                 4u, 32u, VSMFilterMode::SoftPCF, 2048u,
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, false, 0.85f,
-                1u, 4u
+                1u, 4u,
+                true, 16u, 8.0f, true, 8u
             },
             // M30 High (Production Default): VSM (64 MB), TAA, ACES Filmic, GTAO, Contact, SSR, Planar, Fog, Bloom, AE, Clustered/Bindless, Decals
             RenderQualityTierBudget{
@@ -44,7 +46,8 @@ namespace Kite {
                 false, false, false,
                 4u, 64u, VSMFilterMode::SoftPCF, 4096u,
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
-                2u, 12u
+                2u, 12u,
+                true, 24u, 12.0f, true, 12u
             },
             // M30 Ultra: maximum raster budgets, VSM 6 clipmaps (96 MB, PCSS), optional experimental DDGI opt-in; RT deferred under M16
             RenderQualityTierBudget{
@@ -56,7 +59,8 @@ namespace Kite {
                 false, true, false,
                 6u, 96u, VSMFilterMode::PCSS, 4096u,
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
-                3u, 24u
+                3u, 24u,
+                true, 40u, 20.0f, true, 16u
             },
             // Custom fallback descriptor (reports declared default Tier-A raster envelopes)
             RenderQualityTierBudget{
@@ -68,7 +72,8 @@ namespace Kite {
                 false, true, false,
                 4u, 64u, VSMFilterMode::SoftPCF, 4096u,
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
-                3u, 32u
+                3u, 32u,
+                true, 24u, 12.0f, true, 12u
             }
         }};
 
@@ -136,6 +141,16 @@ namespace Kite {
                  s.VSMPhysicalPoolBudgetMB != b.VSMPhysicalPoolBudgetMB ||
                  s.VSMFilter != b.VSMFilter ||
                  s.VSMLocalLightMaxResolution != b.VSMLocalLightMaxResolution)) {
+                return false;
+            }
+            if (!b.SupportsDOF && s.EnableDepthOfField) return false;
+            if (s.EnableDepthOfField &&
+                (s.DOFSampleCount != b.DOFSampleCount ||
+                 std::abs(s.DOFMaxBlurRadiusPx - b.DOFMaxBlurRadiusPx) > 1e-3f)) {
+                return false;
+            }
+            if (!b.SupportsMotionBlur && s.EnableMotionBlur) return false;
+            if (s.EnableMotionBlur && s.MotionBlurSampleCount != b.MotionBlurSampleCount) {
                 return false;
             }
             return true;
@@ -211,6 +226,20 @@ namespace Kite {
         settings.VSMPhysicalPoolBudgetMB = b.VSMPhysicalPoolBudgetMB;
         settings.VSMFilter = b.VSMFilter;
         settings.VSMLocalLightMaxResolution = b.VSMLocalLightMaxResolution;
+        if (!b.SupportsDOF) {
+            settings.EnableDepthOfField = false;
+            settings.DOFSampleCount = 0u;
+            settings.DOFMaxBlurRadiusPx = 0.0f;
+        } else {
+            settings.DOFSampleCount = b.DOFSampleCount;
+            settings.DOFMaxBlurRadiusPx = b.DOFMaxBlurRadiusPx;
+        }
+        if (!b.SupportsMotionBlur) {
+            settings.EnableMotionBlur = false;
+            settings.MotionBlurSampleCount = 0u;
+        } else {
+            settings.MotionBlurSampleCount = b.MotionBlurSampleCount;
+        }
     }
 
     RenderQualityPreset DetectRenderQualityPreset(const SceneRenderSettings& settings) {

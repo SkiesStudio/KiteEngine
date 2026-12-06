@@ -44,6 +44,10 @@ namespace Kite::Passes {
         bool TAANeedsDepthCopy = true;
         bool TAACopyColorToScene = true;
         RenderGraph::Resource BloomOutput{}, TAAInput{}, TAADepthInput{}, ToneMapInput{};
+        bool UseDOF = false, UseMotionBlur = false;
+        bool DOFNeedsDepthCopy = false, MotionBlurNeedsDepthCopy = false;
+        RenderGraph::Resource DOFInput{}, DOFDepth{}, DOFOutput{};
+        RenderGraph::Resource MotionBlurInput{}, MotionBlurDepth{}, MotionBlurOutput{};
     };
 
     struct PostProcessRecordInputs {
@@ -86,6 +90,16 @@ namespace Kite::Passes {
         RHI::RHITexture* TAADepthInputTarget = nullptr;
         RHI::RHITexture* ToneMapInputTarget = nullptr;
         std::array<RHI::RHITexture*, 6> BloomTargets{};
+        bool UseDOF = false, UseMotionBlur = false;
+        bool DOFNeedsDepthCopy = false, MotionBlurNeedsDepthCopy = false;
+        glm::mat4 ProjectionZO{1.0f};
+        uint32_t FrameIndex = 0u;
+        RHI::RHITexture* DOFInputTarget = nullptr;
+        RHI::RHITexture* DOFDepthTarget = nullptr;
+        RHI::RHITexture* DOFOutputTarget = nullptr;
+        RHI::RHITexture* MotionBlurInputTarget = nullptr;
+        RHI::RHITexture* MotionBlurDepthTarget = nullptr;
+        RHI::RHITexture* MotionBlurOutputTarget = nullptr;
     };
 
     struct PostProcessFrameBinding {
@@ -130,6 +144,16 @@ namespace Kite::Passes {
         RHI::RHITexture* TAADepthInputTarget = nullptr;
         RHI::RHITexture* ToneMapInputTarget = nullptr;
         std::array<RHI::RHITexture*, 6> BloomTargets{};
+        bool UseDOF = false, UseMotionBlur = false;
+        bool DOFNeedsDepthCopy = false, MotionBlurNeedsDepthCopy = false;
+        glm::mat4 ProjectionZO{1.0f};
+        uint32_t FrameIndex = 0u;
+        RHI::RHITexture* DOFInputTarget = nullptr;
+        RHI::RHITexture* DOFDepthTarget = nullptr;
+        RHI::RHITexture* DOFOutputTarget = nullptr;
+        RHI::RHITexture* MotionBlurInputTarget = nullptr;
+        RHI::RHITexture* MotionBlurDepthTarget = nullptr;
+        RHI::RHITexture* MotionBlurOutputTarget = nullptr;
     };
 
     class PostProcessPass final : public IRenderPass {
@@ -160,6 +184,16 @@ namespace Kite::Passes {
             return m_TAAPipelineLayout.IsValid() && m_TAAPipelineSDR != nullptr && m_TAAPipelineHDR != nullptr &&
                    m_TAALinearSampler.IsValid() && m_TAAPointSampler.IsValid();
         }
+        bool IsDOFReady() const {
+            return m_DOFPipelineLayout.IsValid() && m_DOFPipelineSDR != nullptr && m_DOFPipelineHDR != nullptr &&
+                   m_DOFLinearSampler.IsValid() && m_DOFPointSampler.IsValid() && m_DOFDescriptorRing.IsValid();
+        }
+        bool IsMotionBlurReady() const {
+            return m_MotionBlurPipelineLayout.IsValid() && m_MotionBlurPipelineSDR != nullptr && m_MotionBlurPipelineHDR != nullptr &&
+                   m_MotionBlurLinearSampler.IsValid() && m_MotionBlurPointSampler.IsValid() && m_MotionBlurDescriptorRing.IsValid();
+        }
+        RHI::RHITexture* EnsureFallbackDOFTarget(uint32_t width, uint32_t height);
+        RHI::RHITexture* EnsureFallbackMotionBlurTarget(uint32_t width, uint32_t height);
         bool IsToneMappingReady() const {
             return m_ToneMappingPipelineLayout.IsValid() && m_ToneMappingPipelineSDR != nullptr &&
                    m_ToneMappingPipelineHDR != nullptr && m_ToneMappingDescriptorRing.IsValid() &&
@@ -189,6 +223,8 @@ namespace Kite::Passes {
             m_BloomDescriptorRing.StampAllActiveInUse(token);
             m_AutoExposureDescriptorRing.StampAllActiveInUse(token);
             m_TAADescriptorRing.StampAllActiveInUse(token);
+            m_DOFDescriptorRing.StampAllActiveInUse(token);
+            m_MotionBlurDescriptorRing.StampAllActiveInUse(token);
             m_ToneMappingConstantRing.StampAllActiveInUse(token);
             m_FXAAConstantRing.StampAllActiveInUse(token);
         }
@@ -208,6 +244,8 @@ namespace Kite::Passes {
 
         nri::Pipeline* GetOrCreateBloomApplyPipeline(nri::Format colorFormat);
         nri::Pipeline* GetOrCreateTAAPipeline(nri::Format colorFormat);
+        nri::Pipeline* GetOrCreateDOFPipeline(nri::Format colorFormat);
+        nri::Pipeline* GetOrCreateMotionBlurPipeline(nri::Format colorFormat);
         nri::Pipeline* GetOrCreateToneMappingPipeline(nri::Format colorFormat);
         nri::Pipeline* GetOrCreateFXAAPipeline(nri::Format colorFormat);
 
@@ -260,6 +298,8 @@ namespace Kite::Passes {
         bool InitBloom(const RHI::RHIDevice& device);
         bool InitAutoExposure(const RHI::RHIDevice& device);
         bool InitTAA(const RHI::RHIDevice& device);
+        bool InitDOF(const RHI::RHIDevice& device);
+        bool InitMotionBlur(const RHI::RHIDevice& device);
 
         // Tone Mapping
         RHI::RHIPipelineLayout m_ToneMappingPipelineLayout;
@@ -322,6 +362,28 @@ namespace Kite::Passes {
         RHI::RHISampler m_TAALinearSampler;
         RHI::RHISampler m_TAAPointSampler;
         RHI::RHIDescriptorRing m_TAADescriptorRing;
+
+        // Bokeh Depth of Field
+        RHI::RHIPipelineLayout m_DOFPipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_DOFPipelineSDR;
+        RHI::RHIResourceRef<nri::Pipeline> m_DOFPipelineHDR;
+        RHI::RHIShaderBytecode m_DOFVertexShader;
+        RHI::RHIShaderBytecode m_DOFPixelShader;
+        RHI::RHISampler m_DOFLinearSampler;
+        RHI::RHISampler m_DOFPointSampler;
+        RHI::RHIDescriptorRing m_DOFDescriptorRing;
+        RHI::RHITexture m_FallbackDOFTarget;
+
+        // Per-Object & Camera Motion Blur
+        RHI::RHIPipelineLayout m_MotionBlurPipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_MotionBlurPipelineSDR;
+        RHI::RHIResourceRef<nri::Pipeline> m_MotionBlurPipelineHDR;
+        RHI::RHIShaderBytecode m_MotionBlurVertexShader;
+        RHI::RHIShaderBytecode m_MotionBlurPixelShader;
+        RHI::RHISampler m_MotionBlurLinearSampler;
+        RHI::RHISampler m_MotionBlurPointSampler;
+        RHI::RHIDescriptorRing m_MotionBlurDescriptorRing;
+        RHI::RHITexture m_FallbackMotionBlurTarget;
 
         bool m_Initialized = false;
         std::optional<PostProcessFrameBinding> m_Frame;
