@@ -209,6 +209,158 @@ namespace Kite {
         return true;
     }
 
+    bool CookedTextureCodec::ReadStreamHeaderFromFile(const std::filesystem::path& virtualOrDiskPath,
+                                                      CookedTextureStreamHeader& outHeader,
+                                                      std::string* outError) {
+        outHeader = {};
+        if (outError) outError->clear();
+
+        constexpr uint64_t kInitialPrefixBytes = sizeof(KTDCHeader) + 8ull * sizeof(KTDCSectionEntry);
+        std::vector<uint8_t> prefix;
+        if (!FileSystem::ReadFileRange(virtualOrDiskPath, 0ull, kInitialPrefixBytes, prefix, outError)) {
+            return false;
+        }
+        if (prefix.size() < sizeof(KTDCHeader)) {
+            if (outError) *outError = "CookedTexture prefix smaller than KTDCHeader";
+            return false;
+        }
+
+        KTDCHeader initialHdr{};
+        std::memcpy(&initialHdr, prefix.data(), sizeof(KTDCHeader));
+        if (initialHdr.PayloadOffset64 > prefix.size() && initialHdr.SectionCount <= 1024u) {
+            if (!FileSystem::ReadFileRange(virtualOrDiskPath, 0ull, initialHdr.PayloadOffset64, prefix, outError)) {
+                return false;
+            }
+        }
+
+        SectionedBinaryReader reader;
+        if (!reader.ParseHeaderAndTable(prefix, "TEX2", outError)) {
+            return false;
+        }
+        const KTDCSectionEntry* metaSec = reader.FindSection("META");
+        const KTDCSectionEntry* mipsSec = reader.FindSection("MIPS");
+        if (!metaSec || !mipsSec) {
+            if (outError) *outError = "TEX2 container missing META or MIPS section";
+            return false;
+        }
+        if (metaSec->SectionSchemaVersion != SchemaVersion || mipsSec->SectionSchemaVersion != SchemaVersion) {
+            if (outError) *outError = "TEX2 section schema version mismatch";
+            return false;
+        }
+        if (metaSec->Size64 < sizeof(KiteTextureMetaHeaderV1) || metaSec->Size64 > 65536ull) {
+            if (outError) *outError = "TEX2 META section size out of bounds";
+            return false;
+        }
+
+        std::vector<uint8_t> metaPayload;
+        if (!FileSystem::ReadFileRange(virtualOrDiskPath, metaSec->Offset64, metaSec->Size64, metaPayload, outError)) {
+            return false;
+        }
+        if (metaPayload.size() != metaSec->Size64) {
+            if (outError) *outError = "Short read while reading TEX2 META section";
+            return false;
+        }
+        if (PackageWriter::CalculateCRC32(metaPayload.data(), metaPayload.size()) != metaSec->SectionCRC32) {
+            if (outError) *outError = "TEX2 META section CRC32 mismatch";
+            return false;
+        }
+
+        KiteTextureMetaHeaderV1 hdr{};
+        std::memcpy(&hdr, metaPayload.data(), sizeof(KiteTextureMetaHeaderV1));
+        if (hdr.Version != SchemaVersion || hdr.Width == 0u || hdr.Height == 0u || hdr.MipCount == 0u || hdr.MipCount > 32u) {
+            if (outError) *outError = "Invalid TEX2 META header values";
+            return false;
+        }
+        if (!IsValidCookedPixelFormatValue(hdr.Format)) {
+            if (outError) *outError = "Unsupported TEX2 CookedPixelFormat";
+            return false;
+        }
+        const auto fmt = static_cast<CookedPixelFormat>(hdr.Format);
+        if (fmt == CookedPixelFormat::BC6H_UFLOAT) {
+            if (outError) *outError = "BC6H_UFLOAT is reserved and cannot be streamed in M36";
+            return false;
+        }
+        const size_t expectedMetaSize = sizeof(KiteTextureMetaHeaderV1) + static_cast<size_t>(hdr.MipCount) * sizeof(KiteTextureMipEntryV1);
+        if (metaPayload.size() != expectedMetaSize) {
+            if (outError) *outError = "TEX2 META section size mismatch for MipCount";
+            return false;
+        }
+
+        outHeader.Meta = hdr;
+        outHeader.Mips.resize(hdr.MipCount);
+        outHeader.MipsSectionFileOffset = mipsSec->Offset64;
+        outHeader.MipsSectionSize = mipsSec->Size64;
+        outHeader.ResidentTailMip = hdr.MipCount - 1u;
+
+        bool foundTail = false;
+        uint32_t expectedW = hdr.Width;
+        uint32_t expectedH = hdr.Height;
+        for (uint32_t i = 0; i < hdr.MipCount; ++i) {
+            KiteTextureMipEntryV1 entry{};
+            std::memcpy(&entry,
+                        metaPayload.data() + sizeof(KiteTextureMetaHeaderV1) + static_cast<size_t>(i) * sizeof(KiteTextureMipEntryV1),
+                        sizeof(KiteTextureMipEntryV1));
+            if (entry.Width != expectedW || entry.Height != expectedH) {
+                if (outError) *outError = "Invalid mip dimensions inside TEX2 META";
+                outHeader = {};
+                return false;
+            }
+            const uint32_t expectedRowPitch = ComputeRowPitchBytes(fmt, entry.Width);
+            const uint64_t expectedSlice = ComputeSliceSizeBytes(fmt, entry.Width, entry.Height);
+            if (entry.RowPitchBytes != expectedRowPitch || entry.SizeBytes != expectedSlice) {
+                if (outError) *outError = "TEX2 mip pitch/slice mismatch";
+                outHeader = {};
+                return false;
+            }
+            if (entry.OffsetInMipsSection > mipsSec->Size64 ||
+                entry.SizeBytes > mipsSec->Size64 - entry.OffsetInMipsSection) {
+                if (outError) *outError = "TEX2 mip slice out of MIPS section bounds";
+                outHeader = {};
+                return false;
+            }
+            outHeader.Mips[i] = entry;
+            if (!foundTail && (std::max)(entry.Width, entry.Height) <= 64u) {
+                outHeader.ResidentTailMip = i;
+                foundTail = true;
+            }
+            expectedW = (std::max)(1u, expectedW / 2u);
+            expectedH = (std::max)(1u, expectedH / 2u);
+        }
+
+        outHeader.Valid = true;
+        return true;
+    }
+
+    bool CookedTextureCodec::ReadMipSliceFromFile(const std::filesystem::path& virtualOrDiskPath,
+                                                  const CookedTextureStreamHeader& header,
+                                                  uint32_t mipLevel,
+                                                  std::vector<uint8_t>& outBytes,
+                                                  std::string* outError) {
+        outBytes.clear();
+        if (outError) outError->clear();
+        if (!header.Valid || mipLevel >= header.Mips.size()) {
+            if (outError) *outError = "Invalid stream header or mip index out of range";
+            return false;
+        }
+        const auto& entry = header.Mips[mipLevel];
+        if (entry.SizeBytes == 0ull ||
+            entry.OffsetInMipsSection > header.MipsSectionSize ||
+            entry.SizeBytes > header.MipsSectionSize - entry.OffsetInMipsSection) {
+            if (outError) *outError = "Requested mip slice exceeds MIPS section bounds";
+            return false;
+        }
+        const uint64_t fileOffset = header.MipsSectionFileOffset + entry.OffsetInMipsSection;
+        if (!FileSystem::ReadFileRange(virtualOrDiskPath, fileOffset, entry.SizeBytes, outBytes, outError)) {
+            return false;
+        }
+        if (outBytes.size() != entry.SizeBytes) {
+            outBytes.clear();
+            if (outError) *outError = "Short read while reading cooked texture mip slice";
+            return false;
+        }
+        return true;
+    }
+
     bool TryLoadCookedTexture(const std::filesystem::path& authoredPath,
                               const ImageDecodeOptions& options,
                               ImageSourceData& outData,

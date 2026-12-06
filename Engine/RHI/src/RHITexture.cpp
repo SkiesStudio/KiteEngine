@@ -1,9 +1,12 @@
 #include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
+#include <cstring>
 #include <limits>
 
 namespace Kite::RHI {
@@ -24,7 +27,8 @@ namespace Kite::RHI {
         , m_DSV(other.m_DSV)
         , m_UAV(other.m_UAV)
         , m_MipSRVs(std::move(other.m_MipSRVs))
-        , m_MipUAVs(std::move(other.m_MipUAVs)) {
+        , m_MipUAVs(std::move(other.m_MipUAVs))
+        , m_DynamicClampedSRVs(std::move(other.m_DynamicClampedSRVs)) {
         other.m_Texture = nullptr;
         other.m_Memory = nullptr;
         other.m_OwnsMemory = false;
@@ -52,6 +56,7 @@ namespace Kite::RHI {
             m_UAV = other.m_UAV;
             m_MipSRVs = std::move(other.m_MipSRVs);
             m_MipUAVs = std::move(other.m_MipUAVs);
+            m_DynamicClampedSRVs = std::move(other.m_DynamicClampedSRVs);
             other.m_Texture = nullptr;
             other.m_Memory = nullptr;
             other.m_OwnsMemory = false;
@@ -224,6 +229,10 @@ namespace Kite::RHI {
                     }
                 }
             }
+            m_DynamicClampedSRVs = std::make_shared<std::vector<nri::Descriptor*>>(desc.MipLevels, nullptr);
+            if (!m_DynamicClampedSRVs->empty()) {
+                (*m_DynamicClampedSRVs)[0] = m_SRV;
+            }
         }
 
         // 2. Create Render Target View (RTV) if requested
@@ -306,6 +315,7 @@ namespace Kite::RHI {
         auto srv = m_SRV, rtv = m_RTV, dsv = m_DSV, uav = m_UAV;
         auto mipSRVs = m_MipSRVs;
         auto mipUAVs = m_MipUAVs;
+        auto dynamicClampedSRVs = m_DynamicClampedSRVs;
         auto texture = m_Texture; auto ownedMemory = m_OwnsMemory ? m_Memory : nullptr;
         const uint64_t allocatedBytes = m_OwnsMemory ? m_AllocatedMemoryBytes : 0ull;
         std::vector<RHIResourceLease> dependencies;
@@ -314,7 +324,13 @@ namespace Kite::RHI {
             if (lease.IsLive()) dependencies.push_back(std::move(lease));
         }
         m_Lease = rhiDevice.GetResources().Publish(RHIResourceKind::Texture, desc.DebugName, {texture, srv, rtv, dsv, uav},
-            [functions, srv, rtv, dsv, uav, mipSRVs, mipUAVs, texture, ownedMemory, allocatedBytes] {
+            [functions, srv, rtv, dsv, uav, mipSRVs, mipUAVs, dynamicClampedSRVs, texture, ownedMemory, allocatedBytes] {
+                if (dynamicClampedSRVs) {
+                    for (nri::Descriptor* view : *dynamicClampedSRVs) {
+                        if (view && view != srv) functions.DestroyDescriptor(view);
+                    }
+                    dynamicClampedSRVs->clear();
+                }
                 for (nri::Descriptor* view : mipSRVs) {
                     if (view && view != srv) functions.DestroyDescriptor(view);
                 }
@@ -366,6 +382,7 @@ namespace Kite::RHI {
         snapshot.m_AllocatedMemoryBytes = m_AllocatedMemoryBytes;
         snapshot.m_SRV = m_SRV; snapshot.m_RTV = m_RTV; snapshot.m_DSV = m_DSV; snapshot.m_UAV = m_UAV;
         snapshot.m_MipSRVs = m_MipSRVs; snapshot.m_MipUAVs = m_MipUAVs;
+        snapshot.m_DynamicClampedSRVs = m_DynamicClampedSRVs;
         return snapshot;
     }
 
@@ -379,7 +396,14 @@ namespace Kite::RHI {
             auto srv = m_SRV, rtv = m_RTV, dsv = m_DSV, uav = m_UAV;
             auto mipSRVs = std::move(m_MipSRVs);
             auto mipUAVs = std::move(m_MipUAVs);
-            device.ReleaseNative([core, srv, rtv, dsv, uav, mipSRVs, mipUAVs, texture, memory, allocatedBytes] {
+            auto dynamicClampedSRVs = std::move(m_DynamicClampedSRVs);
+            device.ReleaseNative([core, srv, rtv, dsv, uav, mipSRVs, mipUAVs, dynamicClampedSRVs, texture, memory, allocatedBytes] {
+                if (dynamicClampedSRVs) {
+                    for (nri::Descriptor* view : *dynamicClampedSRVs) {
+                        if (view && view != srv) core.DestroyDescriptor(view);
+                    }
+                    dynamicClampedSRVs->clear();
+                }
                 for (nri::Descriptor* view : mipSRVs) {
                     if (view && view != srv) core.DestroyDescriptor(view);
                 }
@@ -401,12 +425,142 @@ namespace Kite::RHI {
         }
         m_MipSRVs.clear();
         m_MipUAVs.clear();
+        m_DynamicClampedSRVs.reset();
         m_SRV = m_RTV = m_DSV = m_UAV = nullptr;
         m_Texture = nullptr;
         m_Memory = nullptr;
         m_OwnsMemory = false;
         m_AllocatedMemoryBytes = 0;
         m_Desc = {};
+    }
+
+    nri::Descriptor* RHITexture::GetOrCreateMipClampedSRV(uint32_t minResidentMip) {
+        if (!IsValid() || !m_SRV || !(m_Desc.Usage & RHITextureUsage::ShaderResource) || m_Desc.IsVolume) {
+            return IsValid() ? m_SRV : nullptr;
+        }
+        const uint32_t maxMip = (m_Desc.MipLevels > 0u) ? (m_Desc.MipLevels - 1u) : 0u;
+        const uint32_t clampedMip = (std::min)(minResidentMip, maxMip);
+        if (clampedMip == 0u) {
+            return m_SRV;
+        }
+        if (!m_DynamicClampedSRVs || m_DynamicClampedSRVs->size() != m_Desc.MipLevels) {
+            return m_SRV;
+        }
+        if ((*m_DynamicClampedSRVs)[clampedMip] != nullptr) {
+            return (*m_DynamicClampedSRVs)[clampedMip];
+        }
+
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.CanCreateResources()) {
+            return nullptr;
+        }
+        const auto& core = rhiDevice.GetNRICore();
+        nri::TextureViewDesc srvView = {};
+        srvView.texture = m_Texture;
+        srvView.type = m_Desc.IsCubeMap ? nri::TextureView::TEXTURE_CUBE
+                                        : (m_Desc.IsArray2D() ? nri::TextureView::TEXTURE_ARRAY : nri::TextureView::TEXTURE);
+        srvView.format = ToNRIFormat(m_Desc.Format);
+        srvView.mipOffset = static_cast<nri::Dim_t>(clampedMip);
+        srvView.mipNum = static_cast<nri::Dim_t>(m_Desc.MipLevels - clampedMip);
+        srvView.layerOffset = 0;
+        srvView.layerNum = static_cast<nri::Dim_t>((std::max)(1u, m_Desc.ArrayLayers));
+
+        nri::Descriptor* createdView = nullptr;
+        const nri::Result res = ScopedRHIFault::Invoke("CreateTextureMipClampedSRV", [&] {
+            return core.CreateTextureView(srvView, createdView);
+        });
+        if (res != nri::Result::SUCCESS || !createdView) {
+            KITE_CORE_ERROR("RHITexture::GetOrCreateMipClampedSRV(mip={0}) failed with Result: {1}", clampedMip, static_cast<int>(res));
+            return nullptr;
+        }
+
+        auto& resources = rhiDevice.GetResources();
+        resources.AddAlias(m_Lease, createdView);
+        resources.DefineViewAccess(createdView, nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE);
+        (*m_DynamicClampedSRVs)[clampedMip] = createdView;
+        return createdView;
+    }
+
+    bool RHITexture::UploadMipSubresourceAsync(uint32_t mipLevel,
+                                               const void* data,
+                                               size_t dataBytes,
+                                               uint32_t rowPitchBytes,
+                                               RHICompletionToken& outToken,
+                                               uint32_t arrayLayer) {
+        outToken = {};
+        if (!IsValid() || !data || dataBytes == 0u || rowPitchBytes == 0u ||
+            mipLevel >= m_Desc.MipLevels || arrayLayer >= (std::max)(1u, m_Desc.ArrayLayers)) {
+            return false;
+        }
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.CanSubmit()) {
+            return false;
+        }
+        const auto& core = rhiDevice.GetNRICore();
+        const auto& alignDesc = core.GetDeviceDesc(*rhiDevice.GetNRIDevice()).memoryAlignment;
+        const uint32_t rowAlign = (std::max)(1u, static_cast<uint32_t>(alignDesc.uploadBufferTextureRow));
+        const uint32_t sliceAlign = (std::max)(1u, static_cast<uint32_t>(alignDesc.uploadBufferTextureSlice));
+
+        const uint32_t mipW = (std::max)(1u, static_cast<uint32_t>(m_Desc.Width >> mipLevel));
+        const uint32_t mipH = (std::max)(1u, static_cast<uint32_t>(m_Desc.Height >> mipLevel));
+        const uint32_t rowCount = IsBlockCompressed(m_Desc.Format)
+            ? (std::max)(1u, (mipH + 3u) / 4u)
+            : (std::max)(1u, mipH);
+
+        const uint32_t alignedRowPitch = ((rowPitchBytes + rowAlign - 1u) / rowAlign) * rowAlign;
+        const size_t rawSliceBytes = static_cast<size_t>(alignedRowPitch) * rowCount;
+        const size_t totalStagingBytes = ((rawSliceBytes + sliceAlign - 1u) / sliceAlign) * sliceAlign;
+        if (totalStagingBytes == 0u) {
+            return false;
+        }
+
+        std::vector<uint8_t> staged(totalStagingBytes, 0u);
+        const auto* srcBytes = static_cast<const uint8_t*>(data);
+        for (uint32_t r = 0u; r < rowCount; ++r) {
+            const size_t srcOff = static_cast<size_t>(r) * rowPitchBytes;
+            if (srcOff >= dataBytes) {
+                break;
+            }
+            const size_t copyLen = (std::min)(static_cast<size_t>(rowPitchBytes), dataBytes - srcOff);
+            std::memcpy(staged.data() + static_cast<size_t>(r) * alignedRowPitch, srcBytes + srcOff, copyLen);
+        }
+
+        RHIBufferDesc stagingDesc{};
+        stagingDesc.Size = totalStagingBytes;
+        stagingDesc.Usage = RHIBufferUsage::None;
+        stagingDesc.MemoryLocation = RHIMemoryLocation::HostUpload;
+        stagingDesc.DebugName = "TexMipUploadStaging";
+        RHIBuffer staging;
+        if (!staging.Init(stagingDesc, staged.data())) {
+            return false;
+        }
+
+        RHICommandBuffer cmd;
+        if (!cmd.Init(rhiDevice.GetGraphicsQueue()) || !cmd.Begin()) {
+            return false;
+        }
+        cmd.KeepAlive(staging.AcquireLease());
+        cmd.KeepAlive(m_Lease);
+
+        nri::TextureRegionDesc region = {};
+        region.mipOffset = static_cast<nri::Dim_t>(mipLevel);
+        region.layerOffset = static_cast<nri::Dim_t>(arrayLayer);
+        region.width = static_cast<nri::Dim_t>(mipW);
+        region.height = static_cast<nri::Dim_t>(mipH);
+        region.depth = 1;
+        region.planes = nri::PlaneBits::ALL;
+
+        nri::TextureDataLayoutDesc layout = {};
+        layout.offset = 0;
+        layout.rowPitch = alignedRowPitch;
+        layout.slicePitch = static_cast<uint32_t>(totalStagingBytes);
+
+        cmd.UploadBufferToTexture(*m_Texture, region, *staging.GetNative(), layout);
+        cmd.TransitionTexture(m_Texture, RHIResourceLayout::CopyDest, RHIResourceLayout::ShaderResource);
+        if (!cmd.End()) {
+            return false;
+        }
+        return cmd.SubmitAsync(outToken, rhiDevice.GetGraphicsQueue());
     }
 
     uint64_t RHITexture::GetNativeSRVHandle() const {

@@ -3,10 +3,13 @@
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHIResource.hpp>
 #include <NRI.h>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace Kite::RHI {
+
+    struct RHICompletionToken;
 
     enum class RHITextureFormat {
         RGBA8_UNORM,
@@ -320,6 +323,13 @@ namespace Kite::RHI {
         nri::Descriptor* GetUAV() const { return IsValid() ? m_UAV : nullptr; }
         nri::Descriptor* GetMipSRV(uint32_t mip) const { return (IsValid() && mip < m_MipSRVs.size()) ? m_MipSRVs[mip] : nullptr; }
         nri::Descriptor* GetMipUAV(uint32_t mip) const { return (IsValid() && mip < m_MipUAVs.size()) ? m_MipUAVs[mip] : nullptr; }
+        KITE_API nri::Descriptor* GetOrCreateMipClampedSRV(uint32_t minResidentMip);
+        KITE_API bool UploadMipSubresourceAsync(uint32_t mipLevel,
+                                                const void* data,
+                                                size_t dataBytes,
+                                                uint32_t rowPitchBytes,
+                                                RHICompletionToken& outToken,
+                                                uint32_t arrayLayer = 0u);
 
         // Returns native platform descriptor handle (e.g. D3D12_CPU_DESCRIPTOR_HANDLE ptr for SRV)
         KITE_API uint64_t GetNativeSRVHandle() const;
@@ -342,6 +352,7 @@ namespace Kite::RHI {
         nri::Descriptor* m_UAV = nullptr;
         std::vector<nri::Descriptor*> m_MipSRVs;
         std::vector<nri::Descriptor*> m_MipUAVs;
+        std::shared_ptr<std::vector<nri::Descriptor*>> m_DynamicClampedSRVs;
     };
 
 }

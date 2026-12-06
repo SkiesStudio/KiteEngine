@@ -45,6 +45,15 @@ namespace Kite {
         KITETEX_FLAG_GENERATE_MIPS = 1u << 5
     };
 
+    struct CookedTextureStreamHeader {
+        KiteTextureMetaHeaderV1 Meta{};
+        std::vector<KiteTextureMipEntryV1> Mips;
+        uint64_t MipsSectionFileOffset = 0;
+        uint64_t MipsSectionSize = 0;
+        uint32_t ResidentTailMip = 0;
+        bool Valid = false;
+    };
+
     // Binary .kitetex serializer/deserializer backed by 64-bit KTDC ("TEX2": META + MIPS).
     class CookedTextureCodec {
     public:
@@ -58,6 +67,18 @@ namespace Kite {
         KITE_API static bool Deserialize(std::span<const uint8_t> bytes,
                                 std::shared_ptr<DecodedImage>& outImage,
                                 std::string* outError = nullptr);
+
+        // Reads only KTDCHeader + META section via FileSystem::ReadFileRange (zero full-file read).
+        KITE_API static bool ReadStreamHeaderFromFile(const std::filesystem::path& virtualOrDiskPath,
+                                                      CookedTextureStreamHeader& outHeader,
+                                                      std::string* outError = nullptr);
+
+        // Reads a single mip payload slice via FileSystem::ReadFileRange into outBytes.
+        KITE_API static bool ReadMipSliceFromFile(const std::filesystem::path& virtualOrDiskPath,
+                                                  const CookedTextureStreamHeader& header,
+                                                  uint32_t mipLevel,
+                                                  std::vector<uint8_t>& outBytes,
+                                                  std::string* outError = nullptr);
     };
 
     // Resolves an authored asset or raw path through the mounted CookManifest (if present).

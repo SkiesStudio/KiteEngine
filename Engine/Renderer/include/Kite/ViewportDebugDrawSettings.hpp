@@ -30,6 +30,7 @@ namespace Kite {
             {"SplineFrames", false},
             {"WaterFlow", false},
             {"StreamingRings", false},
+            {"TextureMipStreaming", false},
             {"FoliageCells", false},
             {"FoliageCollisionPool", false},
             {"GrassBendMap", false}

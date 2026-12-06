@@ -913,6 +913,20 @@ namespace Kite::RHI {
         return SubmitBatch(&commands, 1, queue ? queue : m_Queue, waitFence, waitValue, signalFence, signalValue);
     }
 
+    bool RHICommandBuffer::SubmitAsync(RHICompletionToken& outToken, nri::Queue* queue) {
+        outToken = {};
+        if (!IsExecutable() || m_IsRecording || !m_CommandBuffer) return false;
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.CanSubmit()) return false;
+        nri::Queue* targetQueue = queue ? queue : (m_Queue ? m_Queue : rhiDevice.GetGraphicsQueue());
+        if (!targetQueue) return false;
+        const nri::CommandBuffer* commands = m_CommandBuffer;
+        nri::QueueSubmitDesc submitDesc = {};
+        submitDesc.commandBuffers = &commands;
+        submitDesc.commandBufferNum = 1;
+        return rhiDevice.Submit(submitDesc, targetQueue, &outToken);
+    }
+
     bool RHICommandBuffer::SubmitBatch(const std::vector<RHICommandBuffer*>& commandBuffers,
                                        nri::Queue* queue,
                                        nri::Fence* waitFence, uint64_t waitValue,

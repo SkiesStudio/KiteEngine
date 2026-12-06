@@ -390,6 +390,32 @@ namespace Kite::RHI {
         return RegisterTexture(texture.GetSRV());
     }
 
+    bool RHIBindlessRegistry::UpdateTextureSRV(BindlessResourceHandle handle, nri::Descriptor* newSRV, RHICompletionToken previousUseToken) {
+        if (!IsInitialized() || !newSRV || handle.Domain != BindlessResourceDomain::Texture2D ||
+            handle.Index < 4u || handle.Index >= m_Tex2DSlots.size()) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        ReclaimRetiredSlotsLocked();
+        TextureSlot& slot = m_Tex2DSlots[handle.Index];
+        if (!slot.Occupied || slot.PendingRetire || slot.Generation != handle.Generation) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return false;
+        }
+        if (slot.SRV == newSRV) {
+            return true;
+        }
+        if (!m_Pool.UpdateTexture(m_DescriptorSet, 0u, handle.Index, newSRV)) {
+            return false;
+        }
+        if (slot.Lease.IsLive()) {
+            m_PendingRetirements.push_back({ BindlessResourceDomain::Texture2D, handle.Index, previousUseToken, std::move(slot.Lease), true });
+        }
+        slot.SRV = newSRV;
+        slot.Lease = RHIDevice::Get().GetResources().AcquireNative(newSRV);
+        return true;
+    }
+
     uint32_t RHIBindlessRegistry::ResolveTexture2DIndex(BindlessResourceHandle handle) {
         std::lock_guard<std::mutex> lock(m_Mutex);
         if (!m_Initialized || handle.Domain != BindlessResourceDomain::Texture2D || handle.Generation == 0u) {
@@ -827,6 +853,10 @@ namespace Kite::RHI {
             if (!tokenReady || (item.Domain != BindlessResourceDomain::MaterialRecord &&
                                 item.Domain != BindlessResourceDomain::MaterialGraphParamBlock && poolInUse)) {
                 m_PendingRetirements.push_back(std::move(item));
+                continue;
+            }
+            if (item.ReleaseLeaseOnly) {
+                ++m_Diagnostics.ReclaimedRetirements;
                 continue;
             }
 

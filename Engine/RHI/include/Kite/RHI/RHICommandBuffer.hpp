@@ -133,6 +133,7 @@ namespace Kite::RHI {
 
         // Submission helper (submits this command buffer to the target queue)
         KITE_API bool Submit(nri::Queue* queue = nullptr, nri::Fence* waitFence = nullptr, uint64_t waitValue = 0, nri::Fence* signalFence = nullptr, uint64_t signalValue = 0);
+        KITE_API bool SubmitAsync(RHICompletionToken& outToken, nri::Queue* queue = nullptr);
 
         // Batch submission helper (submits an array of recorded command buffers in a single atomic queue submit)
         KITE_API static bool SubmitBatch(const std::vector<RHICommandBuffer*>& commandBuffers,

@@ -151,6 +151,7 @@ namespace Kite::RHI {
         // Generation-safe typed resource registration (`C23-09.2`)
         KITE_API BindlessResourceHandle RegisterTextureHandle(nri::Descriptor* srv);
         KITE_API BindlessResourceHandle RegisterTextureHandle(const RHITexture& texture);
+        KITE_API bool UpdateTextureSRV(BindlessResourceHandle handle, nri::Descriptor* newSRV, RHICompletionToken previousUseToken = {});
         KITE_API uint32_t ResolveTexture2DIndex(BindlessResourceHandle handle);
         KITE_API bool UnregisterTextureDeferred(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
 
@@ -234,6 +235,7 @@ namespace Kite::RHI {
             uint32_t Index = 0u;
             RHICompletionToken Token{};
             RHIResourceLease RetainedLease;
+            bool ReleaseLeaseOnly = false;
         };
 
         void ReleaseResources();
