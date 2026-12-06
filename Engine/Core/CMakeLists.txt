@@ -3,6 +3,7 @@ add_library(KiteCore OBJECT
     src/EngineSubsystem.cpp
     src/MemoryTelemetry.cpp
     src/Profiler.cpp
+    src/Profiler_BenchmarkExport.cpp
     src/FileSystem.cpp
     src/BlockText.cpp
     src/UUID.cpp

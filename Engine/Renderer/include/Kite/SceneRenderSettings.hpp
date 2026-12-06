@@ -40,10 +40,13 @@ namespace Kite {
         PageStreaming         = 6,
         VirtualShadowPages    = 7,
         VirtualShadowCacheHit = 8,
-        SkeletalNaniteClusters = 9
+        SkeletalNaniteClusters = 9,
+        TessellationPatches   = 10,
+        VirtualSplatPages     = 11,
+        StreamingResidency    = 12
     };
 
-    inline constexpr uint32_t kNaniteVisualizeModeCount = 10u;
+    inline constexpr uint32_t kNaniteVisualizeModeCount = 13u;
 
     inline const char* NaniteVisualizeModeName(NaniteVisualizeMode mode) {
         switch (mode) {
@@ -57,6 +60,9 @@ namespace Kite {
             case NaniteVisualizeMode::VirtualShadowPages:     return "VSM Pages";
             case NaniteVisualizeMode::VirtualShadowCacheHit:  return "VSM Cache Hit";
             case NaniteVisualizeMode::SkeletalNaniteClusters: return "Skeletal Nanite Clusters";
+            case NaniteVisualizeMode::TessellationPatches:    return "Tessellation Patches";
+            case NaniteVisualizeMode::VirtualSplatPages:      return "Virtual Splat Pages";
+            case NaniteVisualizeMode::StreamingResidency:     return "Streaming Residency";
             default:                                          return "None";
         }
     }

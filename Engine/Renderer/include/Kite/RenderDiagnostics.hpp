@@ -117,6 +117,14 @@ namespace Kite {
         uint64_t TotalPagesRequested = 0;
         uint64_t TotalPagesUploaded = 0;
         uint32_t RegisteredStreamingAssets = 0;
+        uint64_t StreamingAsyncCopiesCompleted = 0;
+        uint32_t VirtualSplatResidentPages = 0;
+        uint32_t VirtualSplatCapacityPages = 0;
+        uint64_t VirtualSplatBytes = 0;
+        uint64_t VirtualSplatEvictions = 0;
+        bool     TessellationActive = false;
+        uint32_t TessellatedInstanceCount = 0;
+        uint64_t TessellationDiceQueueBytes = 0;
     };
 
     struct RenderVSMDiagnostic {

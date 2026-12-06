@@ -107,6 +107,30 @@ namespace Kite {
         bool Valid = false;
     };
 
+    struct ProfilerNaniteTelemetrySnapshot {
+        uint64_t PagePoolUsedBytes = 0;
+        uint64_t PagePoolBudgetBytes = 0;
+        uint64_t TotalPagesRequested = 0;
+        uint64_t TotalPagesUploaded = 0;
+        uint64_t TotalPagesEvicted = 0;
+        uint64_t StreamingAsyncCopiesCompleted = 0;
+        uint64_t VirtualSplatBytes = 0;
+        uint64_t VirtualSplatEvictions = 0;
+        uint64_t TessellationDiceQueueBytes = 0;
+        uint32_t EligibleVisDrawCount = 0;
+        uint32_t DAGCandidateInstances = 0;
+        uint32_t ResidentPages = 0;
+        uint32_t WaitingDependencyPages = 0;
+        uint32_t RegisteredStreamingAssets = 0;
+        uint32_t VirtualSplatResidentPages = 0;
+        uint32_t VirtualSplatCapacityPages = 0;
+        uint32_t TessellatedInstanceCount = 0;
+        bool Active = false;
+        bool StreamingActive = false;
+        bool TessellationActive = false;
+        bool Valid = false;
+    };
+
     struct ProfilerFrameRecord {
         uint64_t FrameIndex = 0;
         int64_t FrameStartNs = 0;
@@ -118,6 +142,7 @@ namespace Kite {
         std::vector<std::pair<uint32_t, std::string>> ThreadNames;
         std::vector<ProfilerSimulationPhaseDelta> SimulationPhases;
         ProfilerPhysicsTelemetrySnapshot PhysicsTelemetry{};
+        ProfilerNaniteTelemetrySnapshot NaniteTelemetry{};
         bool HasGPUTiming = false;
         ProfilerGPUTimingFrame GPUTiming{};
     };
@@ -222,6 +247,7 @@ namespace Kite {
         std::vector<SimPhaseAccum> m_SimPhases;
         std::vector<PassAccum> m_PassAccum;
         ProfilerPhysicsTelemetrySnapshot m_LastPhysicsTelemetry{};
+        ProfilerNaniteTelemetrySnapshot m_LastNaniteTelemetry{};
         double m_AsyncOverlapSum = 0.0;
         uint64_t m_AsyncOverlapCount = 0;
         uint64_t m_LastVRAMCommitted = 0;
@@ -264,6 +290,8 @@ namespace Kite {
                                              size_t count);
         KITE_API void AttachPhysicsTelemetry(uint64_t frameIndex,
                                              const ProfilerPhysicsTelemetrySnapshot& telemetry);
+        KITE_API void AttachNaniteTelemetry(uint64_t frameIndex,
+                                            const ProfilerNaniteTelemetrySnapshot& telemetry);
 
         KITE_API uint64_t GetCurrentFrameIndex() const noexcept;
         KITE_API uint64_t GetTotalDroppedEvents() const noexcept;

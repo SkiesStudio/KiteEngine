@@ -659,6 +659,9 @@ namespace Kite {
         bool vpagDecodedOk = false;
         bool vpagAttempted = false;
         std::string vpagFallbackReason;
+        bool rtprDecodedOk = false;
+        bool rtprAttempted = false;
+        std::string rtprFallbackReason;
         for (const auto& sec : reader.Sections()) {
             if (std::memcmp(sec.SectionFourCC, "BASE", 4) == 0) continue;
             if ((sec.SectionFlags & KTDC_SECTION_OPTIONAL_FALLBACK) == 0) continue;
@@ -672,6 +675,8 @@ namespace Kite {
                 expectedOptSchema = sec.SectionSchemaVersion;
             } else if (std::memcmp(sec.SectionFourCC, "VPAG", 4) == 0) {
                 expectedOptSchema = kVirtualGeometryPageSchemaVersion;
+            } else if (std::memcmp(sec.SectionFourCC, "RTPR", 4) == 0) {
+                expectedOptSchema = kStaticRTFallbackProxySchemaVersion;
             }
             const auto st = reader.ReadSection(
                 sec.SectionFourCC, expectedOptSchema, optPayload, &optDiag);
@@ -760,6 +765,20 @@ namespace Kite {
                     optDiag = vpagErr.empty() ? "VPAG section validation failed" : vpagErr;
                 }
                 vpagFallbackReason = optDiag;
+            } else if (std::memcmp(sec.SectionFourCC, "RTPR", 4) == 0) {
+                rtprAttempted = true;
+                if (st == SectionedBinaryReader::SectionReadStatus::Ok) {
+                    StaticRTFallbackProxyData decodedProxy;
+                    std::string rtprErr;
+                    if (StaticRTFallbackProxyBuilder::DeserializeRTProxySection(optPayload, decodedProxy, &rtprErr) &&
+                        StaticRTFallbackProxyBuilder::Validate(decodedProxy, &outMesh, &rtprErr)) {
+                        outMesh.DerivedRTFallbackProxy = std::move(decodedProxy);
+                        rtprDecodedOk = true;
+                        continue;
+                    }
+                    optDiag = rtprErr.empty() ? "RTPR section validation failed" : rtprErr;
+                }
+                rtprFallbackReason = optDiag;
             } else if (st == SectionedBinaryReader::SectionReadStatus::Ok) {
                 continue;
             }
@@ -808,6 +827,14 @@ namespace Kite {
                 outDiagnostics->VirtualGeometryFallbackReason = vpagAttempted
                     ? (vpagFallbackReason.empty() ? "VPAG section invalid; routed to non-streaming CDAG/LOD" : vpagFallbackReason)
                     : "VPAG section absent; routed to non-streaming CDAG/LOD";
+            }
+            outDiagnostics->HasDerivedRTFallbackProxy = rtprDecodedOk;
+            outDiagnostics->DerivedRTFallbackProxyTriangleCount = rtprDecodedOk ? outMesh.DerivedRTFallbackProxy.TriangleCount() : 0u;
+            outDiagnostics->RTProxyFallbackToBase = rtprAttempted && !rtprDecodedOk;
+            if (rtprAttempted && !rtprDecodedOk) {
+                outDiagnostics->RTProxyFallbackReason = rtprFallbackReason.empty()
+                    ? "RTPR section invalid; using BASE mesh fallback"
+                    : rtprFallbackReason;
             }
         }
         return true;

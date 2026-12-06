@@ -4,6 +4,8 @@
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/Path.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/StaticRTFallbackProxy.hpp>
 #include <Kite/TerrainCooker.hpp>
 #include <Kite/VirtualGeometryPage.hpp>
 
@@ -49,7 +51,6 @@ void ValidateNaniteLandscapeAndSplatAssets(
     bool isShippingProfile,
     std::vector<CookGraphDiagnostic>& outDiagnostics) {
     (void)profile;
-    (void)isShippingProfile;
 
     auto findProv = [&](const std::string& normKey, const std::string& fallbackPath) -> std::vector<std::string> {
         if (const auto it = graph.ProvenanceByAsset.find(normKey); it != graph.ProvenanceByAsset.end() && !it->second.empty()) {
@@ -143,49 +144,124 @@ void ValidateNaniteLandscapeAndSplatAssets(
                     prov
                 });
             }
-        } else if (extLower == ".kitebin" &&
-                   LowerAscii(file.RelativePath).find("derived/nanite/terrain_") != std::string::npos) {
-            VirtualGeometryOpenedStream stream{};
-            std::string openErr;
-            if (!VirtualGeometryPageBuilder::OpenStreamFromFile(file.AbsolutePath, stream, &openErr)) {
-                outDiagnostics.push_back(CookGraphDiagnostic{
-                    CookGraphDiagnosticSeverity::Error,
-                    "G007",
-                    file.RelativePath,
-                    "VPAG",
-                    file.RelativePath,
-                    "Cooked Nanite Landscape tile missing valid VPAG stream: " + openErr,
-                    prov
-                });
+        } else if (extLower == ".kitebin") {
+            const bool isNaniteTerrainTile =
+                LowerAscii(file.RelativePath).find("derived/nanite/terrain_") != std::string::npos;
+            if (isNaniteTerrainTile) {
+                VirtualGeometryOpenedStream stream{};
+                std::string openErr;
+                if (!VirtualGeometryPageBuilder::OpenStreamFromFile(file.AbsolutePath, stream, &openErr)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "G007",
+                        file.RelativePath,
+                        "VPAG",
+                        file.RelativePath,
+                        "Cooked Nanite Landscape tile missing valid VPAG stream: " + openErr,
+                        prov
+                    });
+                    continue;
+                }
+                if (stream.Directory.RootPageCount == 0u ||
+                    stream.Directory.MaxPageUncompressedBytes > kVirtualGeometryPhysicalSlotBytes) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "G007",
+                        file.RelativePath,
+                        "VPAGPageBudget",
+                        std::to_string(stream.Directory.MaxPageUncompressedBytes),
+                        "Cooked Nanite Landscape tile violates VPAG physical slot contract (RootPageCount >= 1, MaxPage <= 128 KB)",
+                        prov
+                    });
+                }
+                if (!hasCookedShiftRef) {
+                    hasCookedShiftRef = true;
+                    refQuantizeShift = stream.Directory.QuantizeStepShift;
+                    refQuantizePath = file.RelativePath;
+                } else if (stream.Directory.QuantizeStepShift != refQuantizeShift) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "G007",
+                        file.RelativePath,
+                        "QuantizeStepShift",
+                        std::to_string(stream.Directory.QuantizeStepShift),
+                        "Cooked Nanite Landscape tile QuantizeStepShift (" +
+                            std::to_string(stream.Directory.QuantizeStepShift) +
+                            ") mismatches sibling tile '" + refQuantizePath + "' (" +
+                            std::to_string(refQuantizeShift) + "), risking inter-tile cracks",
+                        prov
+                    });
+                }
+            }
+
+            // G010: Validate VPAG & optional RTPR fallback proxy sections across reachable .kitebin MESH containers.
+            const auto binBytes = FileSystem::ReadBinaryFile(file.AbsolutePath);
+            SectionedBinaryReader reader;
+            std::string binErr;
+            if (binBytes.empty() || !reader.Parse(binBytes, "MESH", &binErr)) {
                 continue;
             }
-            if (stream.Directory.RootPageCount == 0u ||
-                stream.Directory.MaxPageUncompressedBytes > kVirtualGeometryPhysicalSlotBytes) {
-                outDiagnostics.push_back(CookGraphDiagnostic{
-                    CookGraphDiagnosticSeverity::Error,
-                    "G007",
-                    file.RelativePath,
-                    "VPAGPageBudget",
-                    std::to_string(stream.Directory.MaxPageUncompressedBytes),
-                    "Cooked Nanite Landscape tile violates VPAG physical slot contract (RootPageCount >= 1, MaxPage <= 128 KB)",
-                    prov
-                });
+            bool validVpag = false;
+            uint32_t vpagClusterCount = 0u;
+            if (reader.FindSection("VPAG") != nullptr) {
+                std::span<const uint8_t> vpagPayload;
+                std::string secErr;
+                const auto st = reader.ReadSection("VPAG", kVirtualGeometryPageSchemaVersion, vpagPayload, &secErr);
+                VirtualGeometryPageDirectory dir{};
+                if (st != SectionedBinaryReader::SectionReadStatus::Ok ||
+                    !VirtualGeometryPageBuilder::ParseVPAGDirectory(vpagPayload, dir, &secErr)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "G010",
+                        file.RelativePath,
+                        "VPAG",
+                        file.RelativePath,
+                        "Mesh VPAG section is corrupt or failed header validation: " + secErr,
+                        prov
+                    });
+                } else if (dir.RootPageCount == 0u ||
+                           dir.MaxPageUncompressedBytes > kVirtualGeometryPhysicalSlotBytes) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "G010",
+                        file.RelativePath,
+                        "VPAGPageBudget",
+                        std::to_string(dir.MaxPageUncompressedBytes),
+                        "Mesh VPAG section violates physical slot contract (RootPageCount >= 1, MaxPage <= 128 KB)",
+                        prov
+                    });
+                } else {
+                    validVpag = true;
+                    vpagClusterCount = dir.TotalClusterCount;
+                }
             }
-            if (!hasCookedShiftRef) {
-                hasCookedShiftRef = true;
-                refQuantizeShift = stream.Directory.QuantizeStepShift;
-                refQuantizePath = file.RelativePath;
-            } else if (stream.Directory.QuantizeStepShift != refQuantizeShift) {
+            if (reader.FindSection("RTPR") != nullptr) {
+                std::span<const uint8_t> rtprPayload;
+                std::string secErr;
+                const auto st = reader.ReadSection("RTPR", kStaticRTFallbackProxySchemaVersion, rtprPayload, &secErr);
+                StaticRTFallbackProxyData proxy{};
+                if (st != SectionedBinaryReader::SectionReadStatus::Ok ||
+                    !StaticRTFallbackProxyBuilder::DeserializeRTProxySection(rtprPayload, proxy, &secErr) ||
+                    !StaticRTFallbackProxyBuilder::Validate(proxy, nullptr, &secErr)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "G010",
+                        file.RelativePath,
+                        "RTPR",
+                        file.RelativePath,
+                        "Mesh RTPR coarse RT fallback proxy section is corrupt or invalid: " + secErr,
+                        prov
+                    });
+                }
+            } else if (isShippingProfile && validVpag && vpagClusterCount > 128u) {
                 outDiagnostics.push_back(CookGraphDiagnostic{
-                    CookGraphDiagnosticSeverity::Error,
-                    "G007",
+                    CookGraphDiagnosticSeverity::Warning,
+                    "G010",
                     file.RelativePath,
-                    "QuantizeStepShift",
-                    std::to_string(stream.Directory.QuantizeStepShift),
-                    "Cooked Nanite Landscape tile QuantizeStepShift (" +
-                        std::to_string(stream.Directory.QuantizeStepShift) +
-                        ") mismatches sibling tile '" + refQuantizePath + "' (" +
-                        std::to_string(refQuantizeShift) + "), risking inter-tile cracks",
+                    "RTPR",
+                    file.RelativePath,
+                    "High-density streaming Nanite mesh (" + std::to_string(vpagClusterCount) +
+                        " clusters) has no cooked RTPR coarse RT fallback proxy",
                     prov
                 });
             }
@@ -197,28 +273,71 @@ void ValidateNaniteLandscapeAndSplatAssets(
                 continue;
             }
             bool usesVirtualSplat = false;
+            bool usesDisplacement = false;
             for (const auto& node : doc.Nodes) {
                 if (node.Type == "TerrainVirtualSplatBlend") {
                     usesVirtualSplat = true;
+                }
+            }
+            for (const auto& conn : doc.Connections) {
+                if (conn.To.Pin == "Displacement") {
+                    for (const auto& node : doc.Nodes) {
+                        if (node.ID == conn.To.NodeID &&
+                            (node.Type == "PBRMasterOutput" ||
+                             node.Type.find("MasterOutput") != std::string::npos ||
+                             node.Type.find("SurfaceOutput") != std::string::npos)) {
+                            usesDisplacement = true;
+                            break;
+                        }
+                    }
+                }
+                if (usesDisplacement) {
                     break;
                 }
             }
-            if (!usesVirtualSplat) {
-                continue;
+            if (usesVirtualSplat) {
+                MaterialGraphBindlessEligibility elig{};
+                MaterialGraphDiagnostic eligDiag{};
+                if (!MaterialGraphHLSL::EvaluateBindlessComputeEligibility(doc, elig, &eligDiag) || !elig.Eligible) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "G008",
+                        file.RelativePath,
+                        "TerrainVirtualSplatBlend",
+                        file.RelativePath,
+                        "MaterialGraph with TerrainVirtualSplatBlend is ineligible for space9 bindless compute VisBuffer: " +
+                            (elig.Reason.empty() ? eligDiag.Message : elig.Reason),
+                        prov
+                    });
+                }
             }
-            MaterialGraphBindlessEligibility elig{};
-            MaterialGraphDiagnostic eligDiag{};
-            if (!MaterialGraphHLSL::EvaluateBindlessComputeEligibility(doc, elig, &eligDiag) || !elig.Eligible) {
-                outDiagnostics.push_back(CookGraphDiagnostic{
-                    CookGraphDiagnosticSeverity::Error,
-                    "G008",
-                    file.RelativePath,
-                    "TerrainVirtualSplatBlend",
-                    file.RelativePath,
-                    "MaterialGraph with TerrainVirtualSplatBlend is ineligible for space9 bindless compute VisBuffer: " +
-                        (elig.Reason.empty() ? eligDiag.Message : elig.Reason),
-                    prov
-                });
+            if (usesDisplacement) {
+                MaterialHLSLSource lowered{};
+                MaterialGraphBindlessEligibility elig{};
+                MaterialGraphDiagnostic lowerDiag{};
+                if (!MaterialGraphHLSL::LowerBindlessCompute(doc, lowered, &elig, &lowerDiag) || !elig.Eligible) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "G009",
+                        file.RelativePath,
+                        "Displacement",
+                        file.RelativePath,
+                        "MaterialGraph Displacement subgraph is ineligible for compute VisBuffer tessellation (use SampleTexture2DLOD without pixel/particle-only nodes): " +
+                            (!elig.Reason.empty() ? elig.Reason : lowerDiag.Message),
+                        prov
+                    });
+                } else if (lowered.UsesDisplacement && lowered.DisplacementMagnitudeHint > 2.0f) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "G009",
+                        file.RelativePath,
+                        "DisplacementMagnitude",
+                        std::to_string(lowered.DisplacementMagnitudeHint),
+                        "DisplacementMagnitude (" + std::to_string(lowered.DisplacementMagnitudeHint) +
+                            "m) exceeds 2.0m; conservative BVH bounds inflation and SW dicing cost will increase",
+                        prov
+                    });
+                }
             }
         }
     }

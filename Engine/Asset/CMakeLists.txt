@@ -27,6 +27,7 @@ add_library(KiteAsset OBJECT
     src/StaticClusterDAGBuilder_Serialize.cpp
     src/StaticClusterDAGBuilder_Pack.cpp
     src/VirtualGeometryPageBuilder.cpp
+    src/StaticRTFallbackProxy.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/ufbx/ufbx.c
 )
 add_library(Kite::Asset ALIAS KiteAsset)

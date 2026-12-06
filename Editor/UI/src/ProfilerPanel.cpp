@@ -556,13 +556,22 @@ namespace Kite {
                                     nt.DAGCandidateInstances,
                                     nt.ActiveCullBucketMask,
                                     nt.ActiveWPOPassCount);
-                        ImGui::Text("Memory: VisBuffer=%.2f MB | PagePool=%.2f / %.2f MB (Resident=%u, Evicted=%u, WaitingDep=%u)",
+                        ImGui::Text("Memory: VisBuffer=%.2f MB | PagePool=%.2f / %.2f MB (Resident=%u, Evicted=%u, WaitingDep=%u, AsyncCopy=%llu)",
                                     BytesToMB(nt.VisBufferBytes),
                                     BytesToMB(nt.PagePoolUsedBytes),
                                     BytesToMB(nt.PagePoolBudgetBytes),
                                     nt.ResidentPages,
                                     nt.TotalPagesEvicted,
-                                    nt.WaitingDependencyPages);
+                                    nt.WaitingDependencyPages,
+                                    static_cast<unsigned long long>(nt.StreamingAsyncCopiesCompleted));
+                        ImGui::Text("VirtualSplat: Pages=%u / %u (%.2f MB, Evictions=%llu) | Tessellation: %s (Inst=%u, DiceQueue=%.2f MB)",
+                                    nt.VirtualSplatResidentPages,
+                                    nt.VirtualSplatCapacityPages,
+                                    BytesToMB(nt.VirtualSplatBytes),
+                                    static_cast<unsigned long long>(nt.VirtualSplatEvictions),
+                                    nt.TessellationActive ? "Active" : "Idle",
+                                    nt.TessellatedInstanceCount,
+                                    BytesToMB(nt.TessellationDiceQueueBytes));
                     }
                 }
 

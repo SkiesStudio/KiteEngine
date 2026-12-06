@@ -6,6 +6,7 @@
 #include <Kite/StaticMeshlet.hpp>
 #include <Kite/StaticClusterDAG.hpp>
 #include <Kite/VirtualGeometryPage.hpp>
+#include <Kite/StaticRTFallbackProxy.hpp>
 #include <Kite/Types.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -36,6 +37,7 @@ namespace Kite {
         StaticMeshletData DerivedMeshlets;
         StaticClusterDAGData DerivedClusterDAG;
         VirtualGeometryPageDirectory DerivedVirtualGeometryPages;
+        StaticRTFallbackProxyData DerivedRTFallbackProxy;
     };
 
     struct KiteLoadedMesh {
@@ -67,6 +69,7 @@ namespace Kite {
         StaticMeshletData DerivedMeshlets;
         StaticClusterDAGData DerivedClusterDAG;
         VirtualGeometryPageDirectory DerivedVirtualGeometryPages;
+        StaticRTFallbackProxyData DerivedRTFallbackProxy;
     };
 
     struct KitePackagePart {
@@ -108,6 +111,10 @@ namespace Kite {
         uint32_t DerivedVPAGStreamingPageCount = 0;
         bool VirtualGeometryFallbackToNonStreaming = false;
         std::string VirtualGeometryFallbackReason;
+        bool HasDerivedRTFallbackProxy = false;
+        uint32_t DerivedRTFallbackProxyTriangleCount = 0;
+        bool RTProxyFallbackToBase = false;
+        std::string RTProxyFallbackReason;
         std::vector<std::string> Warnings;
     };
 

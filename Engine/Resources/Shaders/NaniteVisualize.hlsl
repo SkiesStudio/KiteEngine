@@ -16,6 +16,11 @@
 #define KITE_NANITE_VIS_MODE_VSM_PAGES           7u
 #define KITE_NANITE_VIS_MODE_VSM_CACHE_HIT       8u
 #define KITE_NANITE_VIS_MODE_SKELETAL_CLUSTERS   9u
+#define KITE_NANITE_VIS_MODE_TESSELLATION_PATCHES 10u
+#define KITE_NANITE_VIS_MODE_VIRTUAL_SPLAT_PAGES  11u
+#define KITE_NANITE_VIS_MODE_STREAMING_RESIDENCY  12u
+
+#define KITE_VIS_MATERIAL_FLAG_HAS_DISPLACEMENT  16384u
 
 #define KITE_NANITE_VIS_FLAG_HAS_ATOMIC_OVERDRAW 1u
 #define KITE_NANITE_VIS_FLAG_SHOW_BORDERS        2u
@@ -563,6 +568,119 @@ float4 PSMain(NaniteVisVSOut input) : SV_Target0
             if (lDraw != myDraw || rDraw != myDraw || uDraw != myDraw || dDraw != myDraw)
             {
                 rgb *= (isDeformed ? 0.30f : 0.70f);
+            }
+        }
+    }
+    else if (u_Mode == KITE_NANITE_VIS_MODE_TESSELLATION_PATCHES)
+    {
+        const bool isTessCluster = (sc.Flags & KITE_SELECTED_CLUSTER_TESSELLATED) != 0u;
+        const bool isDisplaced =
+            ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_DISPLACEMENT) != 0u) ||
+            ((rec.MaterialFlags & KITE_VIS_MATERIAL_FLAG_HAS_DISPLACEMENT) != 0u);
+        const uint patchSeed = instIdx * 8191u +
+            ((effectiveClusterIdx != KITE_CDAG_INVALID_INDEX) ? effectiveClusterIdx : drawIdx) * 31u + 3u;
+        if (isTessCluster)
+        {
+            const float triTint = 0.84f + 0.16f * float(HashUint32(localTri * 19u + drawIdx) & 0xFFu) / 255.0f;
+            rgb = IDToBrightColor(patchSeed, 0.90f, 0.96f) * triTint;
+        }
+        else if (isDisplaced)
+        {
+            rgb = float3(0.96f, 0.62f, 0.14f);
+        }
+        else
+        {
+            rgb = float3(0.14f, 0.17f, 0.22f);
+        }
+        if (showBorders)
+        {
+            const uint lVis = LoadVisIDClamped(px + int2(-1, 0));
+            const uint rVis = LoadVisIDClamped(px + int2( 1, 0));
+            const uint uVis = LoadVisIDClamped(px + int2( 0,-1));
+            const uint dVis = LoadVisIDClamped(px + int2( 0, 1));
+            if (isTessCluster && (lVis != packedVisID || rVis != packedVisID || uVis != packedVisID || dVis != packedVisID))
+            {
+                rgb *= 0.45f;
+            }
+            else if ((lVis >> 7u) != (packedVisID >> 7u) || (rVis >> 7u) != (packedVisID >> 7u) ||
+                     (uVis >> 7u) != (packedVisID >> 7u) || (dVis >> 7u) != (packedVisID >> 7u))
+            {
+                rgb *= 0.65f;
+            }
+        }
+    }
+    else if (u_Mode == KITE_NANITE_VIS_MODE_VIRTUAL_SPLAT_PAGES)
+    {
+        const float depth = g_SceneDepth.Load(int3(px, 0));
+        if (KiteIsValidSceneDepth(depth))
+        {
+            const float ndcX = ((float(px.x) + 0.5f) / max(float(u_Width), 1.0f)) * 2.0f - 1.0f;
+            const float ndcY = 1.0f - ((float(px.y) + 0.5f) / max(float(u_Height), 1.0f)) * 2.0f;
+            const float4 clipH = mul(u_InvViewProjection, float4(ndcX, ndcY, depth, 1.0f));
+            const float3 worldPos = (abs(clipH.w) > 1e-6f) ? (clipH.xyz / clipH.w) : float3(0.0f, 0.0f, 0.0f);
+            const float2 splatCoord = worldPos.xz / 16.0f;
+            const int2 pageCoord = int2(floor(splatCoord));
+            const float2 pageFrac = frac(splatCoord);
+            const uint pageHash = (asuint(pageCoord.x) * 73856093u) ^ (asuint(pageCoord.y) * 19349663u) ^ 0x5Au;
+            rgb = IDToBrightColor(pageHash, 0.80f, 0.90f);
+            if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u)
+            {
+                rgb = lerp(rgb, float3(0.24f, 0.92f, 0.36f), 0.35f);
+            }
+            if (showBorders && (pageFrac.x < 0.035f || pageFrac.x > 0.965f || pageFrac.y < 0.035f || pageFrac.y > 0.965f))
+            {
+                rgb *= 0.32f;
+            }
+        }
+        else
+        {
+            rgb = IDToBrightColor(instIdx * 131u + 5u, 0.70f, 0.82f);
+        }
+    }
+    else if (u_Mode == KITE_NANITE_VIS_MODE_STREAMING_RESIDENCY)
+    {
+        const bool hasVPAGInst = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_VPAG_STREAMING) != 0u;
+        const bool isCoarser = (sc.Flags & KITE_SELECTED_CLUSTER_COARSER_CUT) != 0u;
+        const float shade = 0.84f + 0.16f * float(HashUint32(parentGroup ^ (effectiveClusterIdx >> 4u)) & 0xFFu) / 255.0f;
+        if (u_PageStateCount > 0u)
+        {
+            const uint clIdx = (effectiveClusterIdx != KITE_CDAG_INVALID_INDEX) ? effectiveClusterIdx : 0u;
+            const uint pageIdx = min(clIdx / max(u_ClustersPerPage, 1u), u_PageStateCount - 1u);
+            const uint st = g_PageStates[pageIdx];
+            if (st == 0u)      rgb = float3(0.95f, 0.14f, 0.14f);
+            else if (st == 1u) rgb = float3(0.98f, 0.56f, 0.10f);
+            else if (st == 2u) rgb = float3(0.10f, 0.80f, 0.72f) * shade;
+            else               rgb = float3(0.18f, 0.92f, 0.36f) * shade;
+        }
+        else if (isCoarser)
+        {
+            rgb = float3(0.98f, 0.56f, 0.10f) * shade;
+        }
+        else if (isVPAG)
+        {
+            rgb = float3(0.14f, 0.90f, 0.44f) * shade;
+        }
+        else if (hasVPAGInst)
+        {
+            rgb = float3(0.14f, 0.72f, 0.94f) * shade;
+        }
+        else if (isDeformed)
+        {
+            rgb = float3(0.62f, 0.34f, 0.92f) * shade;
+        }
+        else
+        {
+            rgb = float3(0.24f, 0.30f, 0.38f);
+        }
+        if (showBorders)
+        {
+            const uint myDraw = packedVisID >> 7u;
+            if ((LoadVisIDClamped(px + int2(-1, 0)) >> 7u) != myDraw ||
+                (LoadVisIDClamped(px + int2( 1, 0)) >> 7u) != myDraw ||
+                (LoadVisIDClamped(px + int2( 0,-1)) >> 7u) != myDraw ||
+                (LoadVisIDClamped(px + int2( 0, 1)) >> 7u) != myDraw)
+            {
+                rgb *= 0.40f;
             }
         }
     }

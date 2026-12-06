@@ -926,7 +926,8 @@ void EditorLayer::RenderFXPopup() {
         static constexpr const char* kNaniteVisLabels[] = {
             "None", "Triangles", "Clusters", "DAG Levels",
             "HW vs SW Raster", "Overdraw Heatmap", "Page Streaming",
-            "VSM Pages", "VSM Cache Hit", "Skeletal Nanite Clusters"
+            "VSM Pages", "VSM Cache Hit", "Skeletal Nanite Clusters",
+            "Tessellation Patches", "Virtual Splat Pages", "Streaming Residency"
         };
         static_assert(std::size(kNaniteVisLabels) == Kite::kNaniteVisualizeModeCount,
                       "kNaniteVisLabels must stay synchronized with kNaniteVisualizeModeCount");

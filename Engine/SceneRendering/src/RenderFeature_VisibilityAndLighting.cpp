@@ -22,8 +22,10 @@
 #include <Kite/DecalData.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/MemoryTelemetry.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/VisBufferSWRasterizer.hpp>
 #include <Kite/VirtualGeometryStreamer.hpp>
+#include <Kite/VirtualSplatPagePool.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 #include <Kite/ViewContext.hpp>
 
@@ -290,8 +292,51 @@ namespace Kite {
                     naniteDiag.TotalPagesRequested = vgStats.TotalPagesRequested;
                     naniteDiag.TotalPagesUploaded = vgStats.TotalPagesUploaded;
                     naniteDiag.RegisteredStreamingAssets = vgStats.RegisteredAssetCount;
+                    naniteDiag.StreamingAsyncCopiesCompleted = vgStats.TotalAsyncCopySubmissions;
                     naniteDiag.StreamingActive = naniteDiag.StreamingActive || (vgStats.RegisteredAssetCount > 0u);
                 }
+                {
+                    const auto splatStats = VirtualSplatPagePool::Get().GetStats();
+                    naniteDiag.VirtualSplatResidentPages = splatStats.ResidentPageCount;
+                    naniteDiag.VirtualSplatCapacityPages = splatStats.PhysicalSlotCapacity;
+                    naniteDiag.VirtualSplatBytes = (splatStats.BackingBytes > 0ull)
+                        ? splatStats.BackingBytes
+                        : MemoryTelemetryRegistry::Get().GetDomainStats(MemoryDomain::VirtualSplatPool).CurrentBytes;
+                    naniteDiag.VirtualSplatEvictions = splatStats.EvictionCount;
+                }
+                naniteDiag.TessellationActive = naniteDiag.Active && bs->VisibilityBufferScenePass->WasLastTessellationActive();
+                naniteDiag.TessellatedInstanceCount = naniteDiag.Active ? bs->VisibilityBufferScenePass->GetLastTessellatedInstanceCount() : 0u;
+                naniteDiag.TessellationDiceQueueBytes = naniteDiag.Active
+                    ? bs->VisibilityBufferScenePass->GetTessDiceQueueBytes()
+                    : MemoryTelemetryRegistry::Get().GetDomainStats(MemoryDomain::TessellationDiceQueue).CurrentBytes;
+#if KITE_ENABLE_PROFILER
+                {
+                    auto& profiler = ProfilerSession::Get();
+                    ProfilerNaniteTelemetrySnapshot profNanite{};
+                    profNanite.PagePoolUsedBytes = naniteDiag.PagePoolUsedBytes;
+                    profNanite.PagePoolBudgetBytes = naniteDiag.PagePoolBudgetBytes;
+                    profNanite.TotalPagesRequested = naniteDiag.TotalPagesRequested;
+                    profNanite.TotalPagesUploaded = naniteDiag.TotalPagesUploaded;
+                    profNanite.TotalPagesEvicted = naniteDiag.TotalPagesEvicted;
+                    profNanite.StreamingAsyncCopiesCompleted = naniteDiag.StreamingAsyncCopiesCompleted;
+                    profNanite.VirtualSplatBytes = naniteDiag.VirtualSplatBytes;
+                    profNanite.VirtualSplatEvictions = naniteDiag.VirtualSplatEvictions;
+                    profNanite.TessellationDiceQueueBytes = naniteDiag.TessellationDiceQueueBytes;
+                    profNanite.EligibleVisDrawCount = naniteDiag.EligibleVisDrawCount;
+                    profNanite.DAGCandidateInstances = naniteDiag.DAGCandidateInstances;
+                    profNanite.ResidentPages = naniteDiag.ResidentPages;
+                    profNanite.WaitingDependencyPages = naniteDiag.WaitingDependencyPages;
+                    profNanite.RegisteredStreamingAssets = naniteDiag.RegisteredStreamingAssets;
+                    profNanite.VirtualSplatResidentPages = naniteDiag.VirtualSplatResidentPages;
+                    profNanite.VirtualSplatCapacityPages = naniteDiag.VirtualSplatCapacityPages;
+                    profNanite.TessellatedInstanceCount = naniteDiag.TessellatedInstanceCount;
+                    profNanite.Active = naniteDiag.Active;
+                    profNanite.StreamingActive = naniteDiag.StreamingActive;
+                    profNanite.TessellationActive = naniteDiag.TessellationActive;
+                    profNanite.Valid = true;
+                    profiler.AttachNaniteTelemetry(profiler.GetCurrentFrameIndex(), profNanite);
+                }
+#endif
                 ctx.View->Diagnostics().SetNaniteDiagnostic(std::move(naniteDiag));
 
                 RenderSkeletalNaniteDiagnostic skelDiag{};

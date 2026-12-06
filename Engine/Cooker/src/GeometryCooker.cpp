@@ -108,6 +108,11 @@ namespace Kite {
         return VirtualGeometryPageBuilder::Build(dag, profile);
     }
 
+    StaticRTFallbackProxyBuildResult GeometryCooker::BuildRTFallbackProxy(const KiteMeshSource& source,
+                                                                          const GeometryCookRequest& request) {
+        return StaticRTFallbackProxyBuilder::Build(source, request.RTProxyProfile);
+    }
+
     bool GeometryCooker::CookStaticMeshBinary(const KiteMeshSource& source,
                                               const SHA256Digest& productKey,
                                               const GeometryCookRequest& request,
@@ -120,10 +125,27 @@ namespace Kite {
                                               bool generateClusterDAG,
                                               StaticClusterDAGData* outClusterDAG,
                                               bool generateVirtualGeometryPages,
-                                              VirtualGeometryPageData* outVirtualGeometryPages) {
+                                              VirtualGeometryPageData* outVirtualGeometryPages,
+                                              StaticRTFallbackProxyData* outRTFallbackProxy) {
+        std::vector<SectionedBinaryWriter::SectionInput> extraSections;
+        if (request.GenerateRTFallbackProxy) {
+            auto proxyBuild = StaticRTFallbackProxyBuilder::Build(source, request.RTProxyProfile);
+            if (!proxyBuild.Success) {
+                outError = "Failed building RT fallback proxy for '" + source.Name + "': " + proxyBuild.ErrorMessage;
+                return false;
+            }
+            SectionedBinaryWriter::SectionInput rtprSec{};
+            if (!StaticRTFallbackProxyBuilder::MakeKTDCSection(proxyBuild.Data, rtprSec, &outError)) {
+                return false;
+            }
+            extraSections.push_back(std::move(rtprSec));
+            if (outRTFallbackProxy) {
+                *outRTFallbackProxy = std::move(proxyBuild.Data);
+            }
+        }
         if (!AssetSerializer::SerializeKiteBinaryWithDerived(
                 source, outBytes, productKey, request.LODProfile, generateLODs,
-                request.MeshletProfile, generateMeshlets, {}, outChain, outMeshlets,
+                request.MeshletProfile, generateMeshlets, extraSections, outChain, outMeshlets,
                 request.ClusterDAGProfile, generateClusterDAG, outClusterDAG,
                 request.VPAGProfile, generateVirtualGeometryPages, outVirtualGeometryPages)) {
             outError = "Failed serializing KTDC v3 static mesh binary for '" + source.Name + "'";

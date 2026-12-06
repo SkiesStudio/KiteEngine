@@ -7,6 +7,7 @@
 #include <Kite/StaticMeshlet.hpp>
 #include <Kite/StaticClusterDAG.hpp>
 #include <Kite/VirtualGeometryPage.hpp>
+#include <Kite/StaticRTFallbackProxy.hpp>
 
 #include <cstdint>
 #include <string>
@@ -21,6 +22,8 @@ namespace Kite {
         StaticMeshletProfile MeshletProfile{};
         StaticClusterDAGProfile ClusterDAGProfile{};
         VirtualGeometryPageProfile VPAGProfile{};
+        StaticRTFallbackProxyProfile RTProxyProfile{};
+        bool GenerateRTFallbackProxy = false;
     };
 
     struct GeometryCookResult {
@@ -31,6 +34,7 @@ namespace Kite {
         StaticMeshletData Meshlets;
         StaticClusterDAGData ClusterDAG;
         VirtualGeometryPageData VirtualGeometryPages;
+        StaticRTFallbackProxyData RTFallbackProxy;
         std::string ErrorMessage;
         std::vector<std::string> Diagnostics;
     };
@@ -71,6 +75,9 @@ namespace Kite {
         static VirtualGeometryPageBuildResult BuildVirtualGeometryPages(const StaticClusterDAGData& dag,
                                                                         const VirtualGeometryPageProfile& profile = {});
 
+        static StaticRTFallbackProxyBuildResult BuildRTFallbackProxy(const KiteMeshSource& source,
+                                                                     const GeometryCookRequest& request = {});
+
         static bool CookStaticMeshBinary(const KiteMeshSource& source,
                                          const SHA256Digest& productKey,
                                          const GeometryCookRequest& request,
@@ -83,7 +90,8 @@ namespace Kite {
                                          bool generateClusterDAG = true,
                                          StaticClusterDAGData* outClusterDAG = nullptr,
                                          bool generateVirtualGeometryPages = true,
-                                         VirtualGeometryPageData* outVirtualGeometryPages = nullptr);
+                                         VirtualGeometryPageData* outVirtualGeometryPages = nullptr,
+                                         StaticRTFallbackProxyData* outRTFallbackProxy = nullptr);
     };
 
 } // namespace Kite
