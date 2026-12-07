@@ -359,6 +359,37 @@ namespace Kite {
     };
     static_assert(sizeof(VFXGpuForceField) == 64, "VFXGpuForceField ABI must be 64 bytes");
 
+    struct alignas(16) VFXGpuCollider {
+        glm::vec4 Data0{0.0f};                      // Plane: Normal.xyz, Distance | Box: Min.xyz, 0 | Sphere: Center.xyz, Radius
+        glm::vec4 Data1{0.0f};                      // Box: Max.xyz, 0
+        glm::vec4 Material{0.5f, 0.2f, 0.1f, 0.0f}; // Restitution, Friction, MinBounceSpeed, CollideInside
+        uint32_t  Type = 0u;                        // 0=Plane, 1=Box, 2=Sphere
+        uint32_t  Flags = 0u;                       // bit0=KillOnCollision, bit1=LocalSpace
+        float     Pad0 = 0.0f;
+        float     Pad1 = 0.0f;
+    };
+    static_assert(sizeof(VFXGpuCollider) == 64, "VFXGpuCollider ABI must be 64 bytes");
+
+    struct alignas(16) VFXGpuEventRecord {
+        glm::vec3 Position{0.0f};
+        float     Scale = 1.0f;
+        glm::vec3 Velocity{0.0f};
+        uint32_t  SeedSalt = 0u;
+        glm::vec4 Color{1.0f};
+    };
+    static_assert(sizeof(VFXGpuEventRecord) == 48, "VFXGpuEventRecord ABI must be 48 bytes");
+
+    struct alignas(16) VFXGpuFrameSimCB {
+        glm::mat4  PrevViewProj{1.0f};
+        glm::mat4  PrevInvViewProj{1.0f};
+        glm::mat4  PrevProj{1.0f};
+        glm::vec4  DepthDimsAndFlags{1.0f, 1.0f, 1.0f, 1.0f}; // x=W, y=H, z=1/W, w=1/H
+        glm::vec4  CameraPosAndFlags{0.0f};                   // xyz=prevCamPosRel, w=depthValid(>0.5)
+        glm::uvec4 EventRingConfig{64u, 256u, 0u, 0u};        // x=MaxChannels, y=EventsPerChannel
+        glm::vec4  Pad{0.0f};
+    };
+    static_assert(sizeof(VFXGpuFrameSimCB) == 256, "VFXGpuFrameSimCB ABI must be 256 bytes");
+
     struct alignas(16) VFXGpuUberParams {
         glm::mat4 LocalToWorld{1.0f};
 
@@ -390,7 +421,10 @@ namespace Kite {
         glm::vec4  OrbitalCenterAndFlags{0.0f};                                       // xyz=OrbitalCenterOffset, w=OrbitalEnabled(>0.5)
         glm::vec4  EmitterWorldVelocityAndFlags{0.0f};                                // xyz=EmitterWorldVelocity, w=VelocityInheritance
         glm::vec4  EmitterWindAndInfluence{0.0f};                                     // xyz=LocalWind, w=WindInfluence
-        glm::vec4  ReservedPad[4]{};
+        glm::uvec4 CollisionAndEventMeta{0u, 0u, 0u, 0xFFFFFFFFu};                    // x=ColOff, y=ColCnt, z=ColFlags, w=PackedEvCh(D|C|B|L)
+        glm::vec4  CollisionParams0{0.5f, 0.2f, 0.1f, 0.05f};                         // Restitution, Friction, MinBounceSpeed, ParticleRadius
+        glm::vec4  CollisionParams1{0.0f, 0.5f, 1.0f, 0.0f};                          // FloorHeight, DepthThickness, SubEmitterVelScale, Reserved
+        glm::uvec4 EventSubEmitterMeta{0u, 0u, 0u, 0u};                               // x=EmitCountPerEvent, y=EventFlags, z=Reserved, w=Reserved
     };
     static_assert(sizeof(VFXGpuUberParams) == 768, "VFXGpuUberParams ABI must be 768 bytes");
 
@@ -432,6 +466,9 @@ namespace Kite {
         bool ResetPool = false;
         bool SimulateStep = true;
         bool RequiresViewSort = false;
+        bool UsesDepthCollision = false;
+        bool UsesEventRing = false;
+        bool ListensToEventRing = false;
         VFXGpuUberParams Params{};
     };
 
@@ -440,6 +477,7 @@ namespace Kite {
         std::vector<RenderVFXGpuEmitterStep> GpuEmitters;
         std::vector<VFXGpuBridgeSpawn> GpuBridgeSpawns;
         std::vector<VFXGpuForceField> GpuForceFields;
+        std::vector<VFXGpuCollider> GpuColliders;
         std::vector<uint16_t> GpuCurveLutRGBA16F;
         uint32_t GpuCurveLutWidth = 128u;
         uint32_t GpuCurveLutRowCount = 0u;
@@ -457,6 +495,7 @@ namespace Kite {
             GpuEmitters.clear();
             GpuBridgeSpawns.clear();
             GpuForceFields.clear();
+            GpuColliders.clear();
             GpuCurveLutRGBA16F.clear();
             GpuCurveLutWidth = 128u;
             GpuCurveLutRowCount = 0u;

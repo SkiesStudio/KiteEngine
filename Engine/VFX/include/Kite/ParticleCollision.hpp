@@ -72,7 +72,8 @@ namespace Kite {
     enum class ParticleCollisionMode : uint8_t {
         PlanesAndBoxes = 0,
         Floor = 1,
-        ScenePhysics = 2
+        ScenePhysics = 2,
+        DepthBuffer = 3
     };
 
     struct ParticleCollisionConfig {
@@ -91,6 +92,8 @@ namespace Kite {
         bool IgnoreOwnerBody = true;     // Ignore owner RigidBody / CharacterController body
         bool UseSphereCast = false;      // Use SphereCast(ParticleRadius) instead of ray in ScenePhysics
         uint32_t MaxQueriesPerTick = 256; // Per-emitter ScenePhysics ray/sphere query cap
+        float DepthThickness = 0.5f;     // Maximum linear depth penetration thickness (meters) for GPU depth collision
+        bool EnableDepthCollision = false; // Enables prior-frame Scene Depth collision alongside Planes/Boxes/Spheres
 
         std::vector<ParticleCollisionPlane> Planes;
         std::vector<ParticleCollisionBox> Boxes;

@@ -33,11 +33,28 @@ namespace Kite::VFXRoutePolicy {
                     outReason = "GPU execution route does not support ScenePhysics ray/sphere collision; falling back to CPU.";
                     return true;
                 }
-                if (cfg.Collision.CollisionMode != ParticleCollisionMode::ScenePhysics &&
-                    !context.SupportsGpuAnalyticCollision) {
-                    outCode = "VFX_ROUTE_ANALYTIC_COLLISION_CPU_ONLY";
-                    outReason = "Analytic collision GPU parity is not enabled on this route; falling back to CPU.";
+                const bool usesDepth =
+                    (cfg.Collision.CollisionMode == ParticleCollisionMode::DepthBuffer) ||
+                    cfg.Collision.EnableDepthCollision;
+                if (usesDepth && !context.SupportsGpuDepthCollision) {
+                    outCode = "VFX_ROUTE_DEPTH_COLLISION_CPU_ONLY";
+                    outReason = "Scene depth-buffer collision GPU parity is not enabled on this route; falling back to CPU.";
                     return true;
+                }
+                if (cfg.Collision.CollisionMode != ParticleCollisionMode::ScenePhysics) {
+                    if (!context.SupportsGpuAnalyticCollision &&
+                        cfg.Collision.CollisionMode != ParticleCollisionMode::DepthBuffer) {
+                        outCode = "VFX_ROUTE_ANALYTIC_COLLISION_CPU_ONLY";
+                        outReason = "Analytic collision GPU parity is not enabled on this route; falling back to CPU.";
+                        return true;
+                    }
+                    const size_t totalColliders =
+                        cfg.Collision.Planes.size() + cfg.Collision.Boxes.size() + cfg.Collision.Spheres.size();
+                    if (totalColliders > context.MaxGpuAnalyticColliders) {
+                        outCode = "VFX_ROUTE_COLLIDERS_CAP_EXCEEDED";
+                        outReason = "Analytic collider count exceeds bounded GPU cap; falling back to CPU.";
+                        return true;
+                    }
                 }
             }
             if (cfg.CurlNoise.Enabled && cfg.CurlNoise.Strength != 0.0f && !context.SupportsGpuCurlNoise) {

@@ -330,8 +330,9 @@ namespace Kite {
                         noise.Lacunarity > 0 && noise.Octaves >= 1 && noise.Octaves <= 8,
                     "noise settings");
             const auto& collision = config.Collision;
-            require(static_cast<unsigned>(collision.CollisionMode) <= 2 && unit(collision.Restitution) &&
+            require(static_cast<unsigned>(collision.CollisionMode) <= 3 && unit(collision.Restitution) &&
                         unit(collision.Friction) && std::isfinite(collision.FloorHeight) &&
+                        std::isfinite(collision.DepthThickness) && collision.DepthThickness >= 0 &&
                         std::isfinite(collision.ParticleRadius) && collision.ParticleRadius >= 0 &&
                         std::isfinite(collision.MinBounceSpeed) && collision.MinBounceSpeed >= 0,
                     "collision settings");

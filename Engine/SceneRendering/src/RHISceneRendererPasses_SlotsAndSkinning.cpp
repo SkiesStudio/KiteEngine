@@ -614,6 +614,7 @@ namespace Kite {
         fs.VFXViewPass = m_VFXViewPreparePass.get();
         fs.VFXPass = m_VFXTranslucentPass.get();
         fs.ActiveVFXViewKey = m_LastVFXViewKey;
+        fs.VFXDepthHistoryCopied = false;
         fs.LastGIFrame = &m_LastGIFrame;
         fs.TemporalSelection = &s.temporalSelection;
         fs.ViewOverrides = m_ActiveViewOverrides;

@@ -24,6 +24,17 @@ namespace Kite {
 
 namespace Kite::Passes {
 
+    struct VFXDepthCollisionViewContext {
+        const RHI::RHITexture* PrevDepthTexture = nullptr;
+        glm::mat4 PrevViewProj{1.0f};
+        glm::mat4 PrevInvViewProj{1.0f};
+        glm::mat4 PrevProj{1.0f};
+        glm::vec3 PrevCamPosLocal{0.0f};
+        uint32_t Width = 0u;
+        uint32_t Height = 0u;
+        bool Valid = false;
+    };
+
     struct VFXGpuPoolRenderView {
         const RHI::RHIBuffer* RenderParticlesBuffer = nullptr;
         const RHI::RHIBuffer* AliveIndicesBuffer = nullptr;
@@ -40,6 +51,31 @@ namespace Kite::Passes {
             uint32_t* DispatchCount = nullptr;
         };
 
+        class DepthHistoryCopyStage final : public IRenderPass {
+        public:
+            struct FrameInputs {
+                bool Enabled = false;
+                RenderGraph::Resource SceneDepthRes = UINT32_MAX;
+                nri::Texture* SceneDepthNative = nullptr;
+                RHI::RHITexture* DestHistoryTex = nullptr;
+                bool* OutCopiedFlag = nullptr;
+            };
+
+            DepthHistoryCopyStage() = default;
+            void SetFrameInputs(const FrameInputs& inputs) { m_Inputs = inputs; }
+
+            const char* GetName() const override { return "VFXDepthHistoryCopy"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        private:
+            FrameInputs m_Inputs{};
+            PassRecorder m_Recorder;
+        };
+
         VFXSimulationPass() = default;
         ~VFXSimulationPass() override { Shutdown(); }
 
@@ -50,9 +86,21 @@ namespace Kite::Passes {
         void Shutdown();
         bool IsInitialized() const { return m_Initialized; }
 
-        bool PrepareFrame(const RenderWorld& world);
+        bool PrepareFrame(const RenderWorld& world, const VFXDepthCollisionViewContext* depthCtx = nullptr);
         void SetFrameInputs(const FrameInputs& inputs) { m_PendingInputs = inputs; }
         void StampCompletion(const RHI::RHICompletionToken& token);
+        DepthHistoryCopyStage& DepthCopyStage() { return m_DepthCopyStage; }
+
+        bool HasAnyDepthCollisionEmitter() const;
+        bool HasAnyEventRingEmitter() const;
+        const RHI::RHITexture* FindFallbackDepthHistory(uint64_t viewKey,
+                                                        uint32_t width,
+                                                        uint32_t height,
+                                                        RHI::RHITextureFormat format) const;
+        RHI::RHITexture* EnsureFallbackDepthHistory(uint64_t viewKey,
+                                                    uint32_t width,
+                                                    uint32_t height,
+                                                    RHI::RHITextureFormat format);
 
         const char* GetName() const override { return "VFXSimulation"; }
         RenderPassResult Configure(const RenderPassContext& context) override;
@@ -117,6 +165,9 @@ namespace Kite::Passes {
             std::vector<uint32_t> PrewarmTickSpawns;
             bool NeedsInit = false;
             bool NeedsSimulate = false;
+            bool UsesDepthCollision = false;
+            bool UsesEventRing = false;
+            bool ListensToEventRing = false;
             VFXGpuUberParams Params{};
         };
 
@@ -129,10 +180,13 @@ namespace Kite::Passes {
 
             RHI::RHIBuffer ParamsCBVBuffer;
             RHI::RHIBuffer WindCB;
+            RHI::RHIBuffer FrameSimCB;
             RHI::RHIBuffer BridgeSpawnBuffer;
             RHI::RHIBuffer ForceFieldsBuffer;
+            RHI::RHIBuffer CollidersBuffer;
             RHI::RHIBuffer CurveLutStagingBuffer;
             RHI::RHITexture CurveLutTexture;
+            const RHI::RHITexture* BoundPrevDepthTexture = nullptr;
             RHI::RHIBuffer AsyncCountersReadbackBuffer;
             RHI::RHIDescriptorPool DescriptorPool;
             nri::DescriptorSet* WriteArgsBridgeSet = nullptr;
@@ -145,6 +199,7 @@ namespace Kite::Passes {
             uint32_t ParamsCapacityCount = 0u;
             uint32_t BridgeCapacityCount = 0u;
             uint32_t ForceFieldsCapacityCount = 0u;
+            uint32_t CollidersCapacityCount = 0u;
             uint32_t CurveLutWidth = 128u;
             uint32_t CurveLutAllocRows = 0u;
             uint32_t CurveLutUsedRows = 0u;
@@ -166,6 +221,7 @@ namespace Kite::Passes {
         bool EnsureSlotParamsCapacity(FrameSlot& slot, uint32_t emitterCount);
         bool EnsureSlotBridgeCapacity(FrameSlot& slot, uint32_t spawnCount);
         bool EnsureSlotForceFieldsCapacity(FrameSlot& slot, uint32_t fieldCount);
+        bool EnsureSlotCollidersCapacity(FrameSlot& slot, uint32_t colliderCount);
         bool EnsureSlotCurveLut(FrameSlot& slot, const RenderVFXSnapshot& vfx);
         bool UpdateSlotSpace2Set(FrameSlot& slot);
         bool EnsureSlotAsyncReadbackCapacity(FrameSlot& slot, uint32_t poolCount);
@@ -196,7 +252,21 @@ namespace Kite::Passes {
 
         RHI::RHIBuffer m_DummyBridgeBuffer;
         RHI::RHIBuffer m_DummyForceFieldBuffer;
+        RHI::RHIBuffer m_DummyColliderBuffer;
+        RHI::RHIBuffer m_DummyEventRingBuffer;
+        RHI::RHIBuffer m_EventRingA;
+        RHI::RHIBuffer m_EventRingB;
+        RHI::RHIBuffer m_CurrEventRing;
+        RHI::RHIBuffer m_EventCounters;
+        RHI::RHIBuffer m_DummyDepthStaging;
+        RHI::RHITexture m_DummyDepthTexture;
+        bool m_DummyDepthUploaded = false;
         RHI::RHISampler m_LutSampler;
+        RHI::RHISampler m_DepthPointSampler;
+        uint32_t m_EventRingParity = 0u;
+        bool m_EventRingInitialized = false;
+        std::unordered_map<uint64_t, RHI::RHITexture> m_FallbackDepthHistory;
+        DepthHistoryCopyStage m_DepthCopyStage;
         std::vector<FrameSlot> m_Slots;
         std::unordered_map<uint64_t, GpuPool> m_Pools;
         uint64_t m_NextBufferGeneration = 1ull;

@@ -51,6 +51,12 @@ namespace Kite::Passes {
                                  slot.CurveLutTexture.IsValid() &&
                                  slot.CurveLutStagingBuffer.IsValid() &&
                                  slot.CurveLutUsedRows > 0u;
+        const bool hasBoundPrevDepth =
+            slot.BoundPrevDepthTexture && slot.BoundPrevDepthTexture->IsValid();
+        const bool doDummyDepthUpload = !hasBoundPrevDepth &&
+                                        !m_DummyDepthUploaded &&
+                                        m_DummyDepthTexture.IsValid() &&
+                                        m_DummyDepthStaging.IsValid();
         RenderGraph::Resource lutRes = UINT32_MAX;
         if (slot.CurveLutTexture.IsValid()) {
             lutRes = graph.Import("VFXCurveLutAtlas", slot.CurveLutTexture.GetNative(), !doLutUpload);
@@ -65,23 +71,37 @@ namespace Kite::Passes {
                                       RHIAccess::CopySource, RenderGraph::Access::Read, true);
         }
 
+        RenderGraph::Resource depthRes = UINT32_MAX;
+        if (hasBoundPrevDepth) {
+            depthRes = graph.Import("VFXPrevSceneDepth", slot.BoundPrevDepthTexture->GetNative(), true);
+        } else if (m_DummyDepthTexture.IsValid()) {
+            depthRes = graph.Import("VFXDummyDepth", m_DummyDepthTexture.GetNative(), !doDummyDepthUpload);
+            if (doDummyDepthUpload && depthRes != UINT32_MAX) {
+                graph.AddPass("VFXDummyDepthUpload", RenderGraph::PassQueue::AsyncCompute, {
+                    { depthRes, RHIResourceLayout::CopyDest, RenderGraph::Access::Write, RenderGraph::Load::None, RenderGraph::Store::Preserve }
+                });
+                (void)graph.DeclareBuffer("VFXDummyDepthUpload", m_DummyDepthStaging.AcquireLease(),
+                                          RHIAccess::CopySource, RenderGraph::Access::Read, true);
+            }
+        }
+
         std::vector<RenderGraph::Use> simTexUses;
         if (lutRes != UINT32_MAX) {
             simTexUses.push_back({ lutRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
                                    RenderGraph::Load::None, RenderGraph::Store::Preserve });
         }
-        graph.AddPass(GetName(), RenderGraph::PassQueue::AsyncCompute, std::move(simTexUses),
-                      doLutUpload ? std::vector<std::string>{"VFXCurveLutUpload"} : std::vector<std::string>{});
+        if (depthRes != UINT32_MAX) {
+            simTexUses.push_back({ depthRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
+                                   RenderGraph::Load::None, RenderGraph::Store::Preserve });
+        }
+        std::vector<std::string> deps;
+        if (doLutUpload) deps.emplace_back("VFXCurveLutUpload");
+        if (doDummyDepthUpload) deps.emplace_back("VFXDummyDepthUpload");
+        graph.AddPass(GetName(), RenderGraph::PassQueue::AsyncCompute, std::move(simTexUses), std::move(deps));
         (void)graph.DeclareRead(GetName(), slot.ParamsCBVBuffer.GetCBV());
         (void)graph.DeclareRead(GetName(), slot.WindCB.GetCBV());
-        if (slot.WriteArgsBridgeSet) {
-            (void)graph.DeclareRead(GetName(), slot.WriteArgsBridgeSet);
-        }
-        if (slot.IndirectBridgeSet) {
-            (void)graph.DeclareRead(GetName(), slot.IndirectBridgeSet);
-        }
+        (void)graph.DeclareRead(GetName(), slot.FrameSimCB.GetCBV());
 
-        bool anyBridge = false;
         bool hasAsyncReadback = false;
         for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
             const auto& step = m_PreparedSteps[i];
@@ -90,32 +110,50 @@ namespace Kite::Passes {
             if (it == m_Pools.end()) continue;
             auto& pool = it->second;
 
-            if (step.BridgeSpawnCount > 0u) {
-                anyBridge = true;
-            }
             if (slot.AsyncCountersReadbackBuffer.IsValid() && i < slot.AsyncReadbackCapacityCount) {
                 hasAsyncReadback = true;
             }
-            (void)graph.DeclareBuffer(GetName(), pool.StateBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
-            (void)graph.DeclareBuffer(GetName(), pool.FreeStackBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
-            (void)graph.DeclareBuffer(GetName(), pool.FreeCountBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
-            (void)graph.DeclareBuffer(GetName(), pool.AliveABuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
-            (void)graph.DeclareBuffer(GetName(), pool.AliveBBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
-            (void)graph.DeclareBuffer(GetName(), pool.CountersBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
-            (void)graph.DeclareBuffer(GetName(), pool.RenderParticlesBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
-            (void)graph.DeclareBuffer(GetName(), pool.IndirectArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
-            (void)graph.DeclareBuffer(GetName(), pool.SimDispatchArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage | RHIAccess::ArgumentBuffer, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), pool.StateBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "State");
+            (void)graph.DeclareBuffer(GetName(), pool.FreeStackBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "FreeStack");
+            (void)graph.DeclareBuffer(GetName(), pool.FreeCountBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "FreeCount");
+            (void)graph.DeclareBuffer(GetName(), pool.AliveABuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "AliveA");
+            (void)graph.DeclareBuffer(GetName(), pool.AliveBBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "AliveB");
+            (void)graph.DeclareBuffer(GetName(), pool.CountersBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "Counters");
+            (void)graph.DeclareBuffer(GetName(), pool.RenderParticlesBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "RenderParticles");
+            (void)graph.DeclareBuffer(GetName(), pool.IndirectArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "IndirectArgs");
+            (void)graph.DeclareBuffer(GetName(), pool.SimDispatchArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage | RHIAccess::ArgumentBuffer, RenderGraph::Access::ReadWrite, true, "SimDispatchArgs");
         }
 
-        if (anyBridge && slot.BridgeSpawnBuffer.IsValid()) {
-            (void)graph.DeclareBuffer(GetName(), slot.BridgeSpawnBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
+        if (slot.BridgeSpawnBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), slot.BridgeSpawnBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "BridgeSpawns");
         } else if (m_DummyBridgeBuffer.IsValid()) {
-            (void)graph.DeclareBuffer(GetName(), m_DummyBridgeBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
+            (void)graph.DeclareBuffer(GetName(), m_DummyBridgeBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyBridge");
         }
         if (slot.ForceFieldsBuffer.IsValid()) {
-            (void)graph.DeclareBuffer(GetName(), slot.ForceFieldsBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
+            (void)graph.DeclareBuffer(GetName(), slot.ForceFieldsBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "ForceFields");
         } else if (m_DummyForceFieldBuffer.IsValid()) {
-            (void)graph.DeclareBuffer(GetName(), m_DummyForceFieldBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
+            (void)graph.DeclareBuffer(GetName(), m_DummyForceFieldBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyForceFields");
+        }
+        if (slot.CollidersBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), slot.CollidersBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "Colliders");
+        } else if (m_DummyColliderBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_DummyColliderBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyColliders");
+        }
+        const RHIBuffer& prevEvBuf = (m_EventRingParity == 0u) ? m_EventRingA : m_EventRingB;
+        const RHIBuffer& nextEvBuf = (m_EventRingParity == 0u) ? m_EventRingB : m_EventRingA;
+        if (prevEvBuf.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), prevEvBuf.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "PrevEventRing");
+        } else if (m_DummyEventRingBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_DummyEventRingBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyEventRing");
+        }
+        if (m_CurrEventRing.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_CurrEventRing.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "CurrEventRing");
+        }
+        if (nextEvBuf.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), nextEvBuf.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "NextEventRing");
+        }
+        if (m_EventCounters.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_EventCounters.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "EventCounters");
         }
 
         if (hasAsyncReadback) {
@@ -179,6 +217,26 @@ namespace Kite::Passes {
             upCmd.UploadBufferToTexture(*slot.CurveLutTexture.GetNative(), region,
                                         *slot.CurveLutStagingBuffer.GetNative(), dataLayout);
             slot.CurveLutNeedsUpload = false;
+        }
+        const bool hasBoundPrevDepth =
+            slot.BoundPrevDepthTexture && slot.BoundPrevDepthTexture->IsValid();
+        if (!hasBoundPrevDepth && !m_DummyDepthUploaded &&
+            m_DummyDepthTexture.IsValid() && m_DummyDepthStaging.IsValid()) {
+            if (!m_Recorder.BeginPass("VFXDummyDepthUpload")) {
+                return RenderPassResult::Failed("VFXDummyDepthUpload: BeginPass failed");
+            }
+            auto& upCmd = m_Recorder.Commands();
+            nri::TextureRegionDesc region{};
+            region.width = 1u;
+            region.height = 1u;
+            region.depth = 1u;
+            region.planes = nri::PlaneBits::ALL;
+            nri::TextureDataLayoutDesc dataLayout{};
+            dataLayout.rowPitch = 512u;
+            dataLayout.slicePitch = 512u;
+            upCmd.UploadBufferToTexture(*m_DummyDepthTexture.GetNative(), region,
+                                        *m_DummyDepthStaging.GetNative(), dataLayout);
+            m_DummyDepthUploaded = true;
         }
 
         if (!m_Recorder.BeginPass(GetName())) {
@@ -639,6 +697,58 @@ namespace Kite::Passes {
             return true;
         }
         return false;
+    }
+
+    RenderPassResult VFXSimulationPass::DepthHistoryCopyStage::Configure(const RenderPassContext& context) {
+        (void)context;
+        if (!m_Inputs.Enabled || !m_Inputs.SceneDepthNative ||
+            !m_Inputs.DestHistoryTex || !m_Inputs.DestHistoryTex->IsValid() ||
+            m_Inputs.SceneDepthRes == UINT32_MAX) {
+            return {RenderPassStatus::Disabled, "VFXDepthHistoryCopy: disabled"};
+        }
+        return {};
+    }
+
+    void VFXSimulationPass::DepthHistoryCopyStage::Declare(RenderGraph& graph) {
+        if (!m_Inputs.Enabled || !m_Inputs.SceneDepthNative ||
+            !m_Inputs.DestHistoryTex || !m_Inputs.DestHistoryTex->IsValid() ||
+            m_Inputs.SceneDepthRes == UINT32_MAX) {
+            return;
+        }
+        const RenderGraph::Resource histRes = graph.Import(
+            "VFXFallbackDepthHistory", m_Inputs.DestHistoryTex->GetNative(), false);
+        if (histRes == UINT32_MAX) return;
+        graph.AddPass(GetName(), RenderGraph::PassQueue::Graphics, {
+            { m_Inputs.SceneDepthRes, RHIResourceLayout::CopySource, RenderGraph::Access::Read },
+            { histRes, RHIResourceLayout::CopyDest, RenderGraph::Access::Write }
+        });
+    }
+
+    RenderPassResult VFXSimulationPass::DepthHistoryCopyStage::Prepare(const RenderPassContext& context) {
+        (void)context;
+        return {};
+    }
+
+    RenderPassResult VFXSimulationPass::DepthHistoryCopyStage::Record(const RenderPassContext& context) {
+        if (!m_Inputs.Enabled || !m_Inputs.SceneDepthNative ||
+            !m_Inputs.DestHistoryTex || !m_Inputs.DestHistoryTex->IsValid()) {
+            return {RenderPassStatus::Disabled, "VFXDepthHistoryCopy: skipped"};
+        }
+        m_Recorder.Reset(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VFXDepthHistoryCopy: BeginPass failed");
+        }
+        m_Recorder.Commands().CopyTexture(*m_Inputs.DestHistoryTex->GetNative(), nullptr, *m_Inputs.SceneDepthNative, nullptr);
+        if (m_Inputs.OutCopiedFlag) {
+            *m_Inputs.OutCopiedFlag = true;
+        }
+        return {};
+    }
+
+    void VFXSimulationPass::DepthHistoryCopyStage::Finalize(const RenderPassContext& context, const RenderPassResult& result) {
+        (void)context;
+        (void)result;
+        m_Recorder.Reset();
     }
 
 } // namespace Kite::Passes

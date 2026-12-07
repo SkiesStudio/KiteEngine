@@ -179,6 +179,8 @@ namespace Kite {
         block.SetBool("ignoreOwnerBody", config.Collision.IgnoreOwnerBody);
         block.SetBool("useSphereCast", config.Collision.UseSphereCast);
         block.SetUInt("maxQueriesPerTick", config.Collision.MaxQueriesPerTick);
+        block.SetFloat("depthThickness", config.Collision.DepthThickness);
+        block.SetBool("enableDepthCollision", config.Collision.EnableDepthCollision);
         block.SetBool("useSizeDistribution", config.UseSizeDistribution);
         block.SetBool("useSpeedDistribution", config.UseSpeedDistribution);
         block.SetBool("useAlphaDistribution", config.UseAlphaDistribution);

@@ -114,6 +114,17 @@ namespace Kite {
         bool AutoExposureEnabled = false;
     };
 
+    struct VFXDepthHistoryFrame {
+        bool Valid = false;
+        bool UsesTAAHistoryTarget = false;
+        glm::mat4 UnjitteredViewProj{ 1.0f };
+        glm::mat4 Proj{ 1.0f };
+        glm::vec3 CameraPosLocal{ 0.0f };
+        glm::dvec3 ViewOriginD{ 0.0 };
+        uint32_t Width = 0u;
+        uint32_t Height = 0u;
+    };
+
     struct TemporalObjectKey {
         uint64_t ID = 0;
         bool IsStableUUID = false;
@@ -208,6 +219,9 @@ namespace Kite {
         ExposureHistoryFrame GetExposureHistory() const;
         void CommitExposureHistory(const ExposureHistoryFrame& frame);
         void InvalidateExposureHistory();
+        KITE_API VFXDepthHistoryFrame GetVFXDepthHistory() const;
+        KITE_API void CommitVFXDepthHistory(const VFXDepthHistoryFrame& frame);
+        KITE_API void InvalidateVFXDepthHistory();
 
         std::optional<glm::mat4> FindPreviousObjectTransform(uint32_t entityID, UUID stableUUID) const;
         const TemporalSkinHistory* FindPreviousSkinState(uint32_t entityID,
@@ -288,6 +302,11 @@ namespace Kite {
             uint64_t TargetGeneration, SceneInstanceID;
             RenderViewKind Kind;
         };
+        struct VFXDepthHistoryEntry {
+            VFXDepthHistoryFrame Frame;
+            uint64_t TargetGeneration, SceneInstanceID, FeatureGeneration, DeviceEpoch;
+            RenderViewKind Kind;
+        };
         struct TemporalObjectCacheEntry {
             uint64_t TargetGeneration = 0;
             uint64_t SceneRevision = 0;
@@ -316,6 +335,7 @@ namespace Kite {
         std::map<ViewTargetIdentity, FroxelHistoryEntry, std::owner_less<ViewTargetIdentity>> m_FroxelHistories;
         std::map<ViewTargetIdentity, DDGIHistoryEntry, std::owner_less<ViewTargetIdentity>> m_DDGIHistories;
         std::map<ViewTargetIdentity, ExposureHistoryEntry, std::owner_less<ViewTargetIdentity>> m_ExposureHistories;
+        std::map<ViewTargetIdentity, VFXDepthHistoryEntry, std::owner_less<ViewTargetIdentity>> m_VFXDepthHistories;
         std::map<ViewTargetIdentity, TemporalObjectCacheEntry, std::owner_less<ViewTargetIdentity>> m_TemporalObjectCaches;
         std::map<ViewTargetIdentity, LODHistoryEntry, std::owner_less<ViewTargetIdentity>> m_LODHistories;
         LODSelectionPolicy m_ActiveLODPolicy{};

@@ -344,6 +344,36 @@ namespace Kite {
         m_ExposureHistories.erase(m_TargetIdentity);
     }
 
+    VFXDepthHistoryFrame ViewContext::GetVFXDepthHistory() const {
+        if (m_Input.CameraCut) return {};
+        const auto it = m_VFXDepthHistories.find(m_TargetIdentity);
+        if (it == m_VFXDepthHistories.end()) return {};
+        const auto& entry = it->second;
+        if (entry.TargetGeneration != m_TargetGeneration ||
+            entry.SceneInstanceID != m_Input.SceneInstanceID ||
+            entry.FeatureGeneration != m_Input.FeatureGeneration ||
+            entry.DeviceEpoch != m_DeviceEpoch ||
+            entry.Kind != m_Input.Kind ||
+            entry.Frame.Width != m_Input.Width ||
+            entry.Frame.Height != m_Input.Height) {
+            return {};
+        }
+        return entry.Frame;
+    }
+
+    void ViewContext::CommitVFXDepthHistory(const VFXDepthHistoryFrame& frame) {
+        if (!frame.Valid || m_TargetIdentity.expired()) {
+            m_VFXDepthHistories.erase(m_TargetIdentity);
+            return;
+        }
+        m_VFXDepthHistories.insert_or_assign(m_TargetIdentity, VFXDepthHistoryEntry{
+            frame, m_TargetGeneration, m_Input.SceneInstanceID, m_Input.FeatureGeneration, m_DeviceEpoch, m_Input.Kind});
+    }
+
+    void ViewContext::InvalidateVFXDepthHistory() {
+        m_VFXDepthHistories.erase(m_TargetIdentity);
+    }
+
     const ViewContext::TemporalObjectCacheEntry* ViewContext::FindValidTemporalObjectCacheEntry() const {
         if (!m_Temporal.IsHistoryValid() || m_Input.CameraCut) return nullptr;
         const auto it = m_TemporalObjectCaches.find(m_TargetIdentity);

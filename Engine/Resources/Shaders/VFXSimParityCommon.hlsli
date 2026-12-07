@@ -7,6 +7,8 @@
 #ifndef KITE_VFX_SIM_PARITY_COMMON_HLSLI
 #define KITE_VFX_SIM_PARITY_COMMON_HLSLI
 
+#include "KiteDepthCommon.hlsli"
+
 struct VFXGpuForceField {
     float4 PositionAndRadius;    // xyz = Position, w = Radius (<= 0 = infinite)
     float4 DirectionAndStrength; // xyz = normalized Direction, w = Strength
@@ -217,6 +219,274 @@ float3 KiteEvalForceField(VFXGpuForceField f, float3 p, float3 v, float time) {
         return (tangentialForce + suctionForce + liftForce) * falloffFactor;
     }
     return float3(0.0, 0.0, 0.0);
+}
+
+struct VFXGpuCollider {
+    float4 Data0;
+    float4 Data1;
+    float4 Material; // Restitution, Friction, MinBounceSpeed, CollideInside
+    uint   Type;     // 0=Plane, 1=Box, 2=Sphere
+    uint   Flags;    // bit0=KillOnCollision, bit1=LocalSpace
+    float  Pad0;
+    float  Pad1;
+};
+
+struct VFXGpuEventRecord {
+    float3 Position;
+    float  Scale;
+    float3 Velocity;
+    uint   SeedSalt;
+    float4 Color;
+};
+
+void VFXBounceVelocity(float3 normal, float effRest, float effFric, float minBounceSpeed, inout float3 vel) {
+    float vn = dot(vel, normal);
+    if (vn < 0.0) {
+        float bounceSpeed = -vn * effRest;
+        if (bounceSpeed < minBounceSpeed) bounceSpeed = 0.0;
+        float3 vt = vel - (vn * normal);
+        vt *= clamp(1.0 - effFric, 0.0, 1.0);
+        vel = (normal * bounceSpeed) + vt;
+    }
+}
+
+bool VFXResolveFloorCollision(float floorY, float radius, float effRest, float effFric, float minBounceSpeed,
+                              inout float3 pos, inout float3 vel, out float3 outNormal) {
+    outNormal = float3(0.0, 1.0, 0.0);
+    if (pos.y - radius < floorY) {
+        pos.y = floorY + radius;
+        VFXBounceVelocity(outNormal, effRest, effFric, minBounceSpeed, vel);
+        return true;
+    }
+    return false;
+}
+
+bool VFXResolveAnalyticCollider(VFXGpuCollider c, inout float3 pos, inout float3 vel,
+                                float radius, float defRest, float defFric, float minBounceSpeed,
+                                out float3 outNormal) {
+    outNormal = float3(0.0, 1.0, 0.0);
+    float effRest = (c.Material.x >= 0.0) ? c.Material.x : defRest;
+    float effFric = (c.Material.y >= 0.0) ? c.Material.y : defFric;
+    bool collideInside = (c.Material.w > 0.5);
+
+    if (c.Type == 0u) {
+        float nLen = length(c.Data0.xyz);
+        float3 n = (nLen > 1e-5) ? (c.Data0.xyz / nLen) : float3(0.0, 1.0, 0.0);
+        float dist = dot(n, pos) + c.Data0.w;
+        if (dist >= radius) return false;
+        pos += n * (radius - dist);
+        VFXBounceVelocity(n, effRest, effFric, minBounceSpeed, vel);
+        outNormal = n;
+        return true;
+    }
+
+    if (c.Type == 1u) {
+        if (collideInside) {
+            float3 effMin = c.Data0.xyz + float3(radius, radius, radius);
+            float3 effMax = c.Data1.xyz - float3(radius, radius, radius);
+            bool hit = false;
+            if (pos.x < effMin.x) {
+                pos.x = effMin.x;
+                if (vel.x < 0.0) {
+                    float b = -vel.x * effRest;
+                    vel.x = (b < minBounceSpeed) ? 0.0 : b;
+                    vel.yz *= clamp(1.0 - effFric, 0.0, 1.0);
+                }
+                outNormal = float3(1.0, 0.0, 0.0);
+                hit = true;
+            } else if (pos.x > effMax.x) {
+                pos.x = effMax.x;
+                if (vel.x > 0.0) {
+                    float b = -vel.x * effRest;
+                    vel.x = (-b < minBounceSpeed) ? 0.0 : b;
+                    vel.yz *= clamp(1.0 - effFric, 0.0, 1.0);
+                }
+                outNormal = float3(-1.0, 0.0, 0.0);
+                hit = true;
+            }
+            if (pos.y < effMin.y) {
+                pos.y = effMin.y;
+                if (vel.y < 0.0) {
+                    float b = -vel.y * effRest;
+                    vel.y = (b < minBounceSpeed) ? 0.0 : b;
+                    vel.xz *= clamp(1.0 - effFric, 0.0, 1.0);
+                }
+                outNormal = float3(0.0, 1.0, 0.0);
+                hit = true;
+            } else if (pos.y > effMax.y) {
+                pos.y = effMax.y;
+                if (vel.y > 0.0) {
+                    float b = -vel.y * effRest;
+                    vel.y = (-b < minBounceSpeed) ? 0.0 : b;
+                    vel.xz *= clamp(1.0 - effFric, 0.0, 1.0);
+                }
+                outNormal = float3(0.0, -1.0, 0.0);
+                hit = true;
+            }
+            if (pos.z < effMin.z) {
+                pos.z = effMin.z;
+                if (vel.z < 0.0) {
+                    float b = -vel.z * effRest;
+                    vel.z = (b < minBounceSpeed) ? 0.0 : b;
+                    vel.xy *= clamp(1.0 - effFric, 0.0, 1.0);
+                }
+                outNormal = float3(0.0, 0.0, 1.0);
+                hit = true;
+            } else if (pos.z > effMax.z) {
+                pos.z = effMax.z;
+                if (vel.z > 0.0) {
+                    float b = -vel.z * effRest;
+                    vel.z = (-b < minBounceSpeed) ? 0.0 : b;
+                    vel.xy *= clamp(1.0 - effFric, 0.0, 1.0);
+                }
+                outNormal = float3(0.0, 0.0, -1.0);
+                hit = true;
+            }
+            return hit;
+        } else {
+            float3 expMin = c.Data0.xyz - float3(radius, radius, radius);
+            float3 expMax = c.Data1.xyz + float3(radius, radius, radius);
+            if (pos.x >= expMin.x && pos.x <= expMax.x &&
+                pos.y >= expMin.y && pos.y <= expMax.y &&
+                pos.z >= expMin.z && pos.z <= expMax.z) {
+                float dMinX = pos.x - expMin.x;
+                float dMaxX = expMax.x - pos.x;
+                float dMinY = pos.y - expMin.y;
+                float dMaxY = expMax.y - pos.y;
+                float dMinZ = pos.z - expMin.z;
+                float dMaxZ = expMax.z - pos.z;
+                float minD = min(min(dMinX, dMaxX), min(min(dMinY, dMaxY), min(dMinZ, dMaxZ)));
+                if (minD == dMinX) { outNormal = float3(-1.0, 0.0, 0.0); pos.x = expMin.x; }
+                else if (minD == dMaxX) { outNormal = float3(1.0, 0.0, 0.0); pos.x = expMax.x; }
+                else if (minD == dMinY) { outNormal = float3(0.0, -1.0, 0.0); pos.y = expMin.y; }
+                else if (minD == dMaxY) { outNormal = float3(0.0, 1.0, 0.0); pos.y = expMax.y; }
+                else if (minD == dMinZ) { outNormal = float3(0.0, 0.0, -1.0); pos.z = expMin.z; }
+                else { outNormal = float3(0.0, 0.0, 1.0); pos.z = expMax.z; }
+                VFXBounceVelocity(outNormal, effRest, effFric, minBounceSpeed, vel);
+                return true;
+            }
+            return false;
+        }
+    }
+
+    if (c.Type == 2u) {
+        float sRad = c.Data0.w;
+        if (sRad <= 0.0) return false;
+        float3 rel = pos - c.Data0.xyz;
+        float dist = length(rel);
+        if (collideInside) {
+            float limit = max(0.0, sRad - radius);
+            if (dist <= limit) return false;
+            float3 n = (dist > 1e-6) ? (-rel / dist) : float3(0.0, 1.0, 0.0);
+            pos = c.Data0.xyz - n * limit;
+            VFXBounceVelocity(n, effRest, effFric, minBounceSpeed, vel);
+            outNormal = n;
+            return true;
+        } else {
+            float minAllowed = sRad + radius;
+            if (dist >= minAllowed) return false;
+            float3 n = (dist > 1e-6) ? (rel / dist) : float3(0.0, 1.0, 0.0);
+            pos = c.Data0.xyz + n * minAllowed;
+            VFXBounceVelocity(n, effRest, effFric, minBounceSpeed, vel);
+            outNormal = n;
+            return true;
+        }
+    }
+    return false;
+}
+
+float3 VFXReconstructWorldFromDepth(float2 uvCoord, float rawD, float4x4 invVP) {
+    float2 ndc = float2(uvCoord.x * 2.0 - 1.0, 1.0 - uvCoord.y * 2.0);
+    float4 h = mul(invVP, float4(ndc, rawD, 1.0));
+    float safeW = (abs(h.w) > 1e-6) ? h.w : (h.w < 0.0 ? -1e-6 : 1e-6);
+    return h.xyz / safeW;
+}
+
+bool VFXResolveDepthCollision(Texture2D<float> depthTex,
+                              SamplerState ptSampler,
+                              float4x4 prevVP,
+                              float4x4 prevInvVP,
+                              float4x4 prevProj,
+                              float4 depthDims,
+                              float4 camPosAndFlags,
+                              float radius,
+                              float thickness,
+                              float effRest,
+                              float effFric,
+                              float minBounceSpeed,
+                              inout float3 posWS,
+                              inout float3 velWS,
+                              out float3 outNormal) {
+    outNormal = float3(0.0, 1.0, 0.0);
+    if (camPosAndFlags.w <= 0.5) return false;
+
+    float4 clip = mul(prevVP, float4(posWS, 1.0));
+    if (clip.w <= 1e-4) return false;
+    float2 ndc = clip.xy / clip.w;
+    float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return false;
+
+    float pNDCz = clip.z / clip.w;
+    if (pNDCz <= 0.0 || pNDCz > 1.0) return false;
+
+    float dC = depthTex.SampleLevel(ptSampler, uv, 0.0);
+    if (!KiteIsValidSceneDepth(dC)) return false;
+
+    float sceneLinZ = KiteLinearizeSceneDepth(dC, prevProj);
+    float particleLinZ = KiteLinearizeSceneDepth(pNDCz, prevProj);
+    float pen = (particleLinZ + radius) - sceneLinZ;
+    if (pen <= 0.0 || pen > max(thickness, radius + 0.05)) return false;
+
+    float3 pC = VFXReconstructWorldFromDepth(uv, dC, prevInvVP);
+    float2 texel = depthDims.zw;
+
+    float2 uvL = saturate(uv - float2(texel.x, 0.0));
+    float2 uvR = saturate(uv + float2(texel.x, 0.0));
+    float2 uvU = saturate(uv - float2(0.0, texel.y));
+    float2 uvD = saturate(uv + float2(0.0, texel.y));
+
+    float dL = depthTex.SampleLevel(ptSampler, uvL, 0.0);
+    float dR = depthTex.SampleLevel(ptSampler, uvR, 0.0);
+    float dU = depthTex.SampleLevel(ptSampler, uvU, 0.0);
+    float dD = depthTex.SampleLevel(ptSampler, uvD, 0.0);
+
+    bool validL = KiteIsValidSceneDepth(dL);
+    bool validR = KiteIsValidSceneDepth(dR);
+    bool validU = KiteIsValidSceneDepth(dU);
+    bool validD = KiteIsValidSceneDepth(dD);
+
+    float errL = validL ? abs(KiteLinearizeSceneDepth(dL, prevProj) - sceneLinZ) : 1e30;
+    float errR = validR ? abs(KiteLinearizeSceneDepth(dR, prevProj) - sceneLinZ) : 1e30;
+    float errU = validU ? abs(KiteLinearizeSceneDepth(dU, prevProj) - sceneLinZ) : 1e30;
+    float errD = validD ? abs(KiteLinearizeSceneDepth(dD, prevProj) - sceneLinZ) : 1e30;
+
+    float3 dPosX = float3(0.0, 0.0, 0.0);
+    if (validR || validL) {
+        if (errR <= errL) dPosX = VFXReconstructWorldFromDepth(uvR, dR, prevInvVP) - pC;
+        else dPosX = pC - VFXReconstructWorldFromDepth(uvL, dL, prevInvVP);
+    }
+    float3 dPosY = float3(0.0, 0.0, 0.0);
+    if (validD || validU) {
+        if (errD <= errU) dPosY = VFXReconstructWorldFromDepth(uvD, dD, prevInvVP) - pC;
+        else dPosY = pC - VFXReconstructWorldFromDepth(uvU, dU, prevInvVP);
+    }
+
+    float3 viewDir = camPosAndFlags.xyz - pC;
+    float viewLen = length(viewDir);
+    float3 fallbackN = (viewLen > 1e-5) ? (viewDir / viewLen) : float3(0.0, 1.0, 0.0);
+
+    float3 nRaw = cross(dPosY, dPosX);
+    float nLen = length(nRaw);
+    float3 normal = (nLen > 1e-5) ? (nRaw / nLen) : fallbackN;
+    if (dot(normal, fallbackN) < 0.0) normal = -normal;
+
+    float signedDist = dot(posWS - pC, normal);
+    if (signedDist < radius) {
+        posWS += normal * (radius - signedDist);
+    }
+    VFXBounceVelocity(normal, effRest, effFric, minBounceSpeed, velWS);
+    outNormal = normal;
+    return true;
 }
 
 #endif // KITE_VFX_SIM_PARITY_COMMON_HLSLI

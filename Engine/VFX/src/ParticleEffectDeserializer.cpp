@@ -229,6 +229,8 @@ namespace Kite {
         outConfig.Collision.IgnoreOwnerBody = block.GetBool("ignoreOwnerBody", outConfig.Collision.IgnoreOwnerBody);
         outConfig.Collision.UseSphereCast = block.GetBool("useSphereCast", outConfig.Collision.UseSphereCast);
         outConfig.Collision.MaxQueriesPerTick = block.GetUInt("maxQueriesPerTick", outConfig.Collision.MaxQueriesPerTick);
+        outConfig.Collision.DepthThickness = block.GetFloat("depthThickness", outConfig.Collision.DepthThickness);
+        outConfig.Collision.EnableDepthCollision = block.GetBool("enableDepthCollision", outConfig.Collision.EnableDepthCollision);
         outConfig.Collision.Planes.clear();
         outConfig.Collision.Boxes.clear();
         outConfig.Collision.Spheres.clear();

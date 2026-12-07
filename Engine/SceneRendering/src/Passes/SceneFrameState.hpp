@@ -129,6 +129,7 @@ namespace Kite::Passes {
         bool UseTAA = false;
         bool UseDecals = false;
         bool UseVSM = false;
+        bool VFXDepthHistoryCopied = false;
         const BlackboardAtmosphere* Atmosphere = nullptr;
         VirtualShadowMapManager* ActiveVSMManager = nullptr;
         bool UseForwardDepthPrepass = false;

@@ -699,6 +699,95 @@ namespace Kite::Detail::SceneExtract {
                 }
                 params.BridgeSliceAndReserved = glm::uvec4(step.BridgeSpawnOffset, exposedCount, 0u, 0u);
 
+                const auto& colCfg = stack.Config.Collision;
+                uint32_t colOffset = static_cast<uint32_t>(world.VFX.GpuColliders.size());
+                uint32_t colCount = 0u;
+                uint32_t colFlags = 0u;
+                bool usesDepthCollision = false;
+                if (colCfg.Enabled) {
+                    colFlags |= 1u;
+                    if (colCfg.CollisionMode == ParticleCollisionMode::Floor) {
+                        colFlags |= 2u;
+                    }
+                    if (colCfg.CollisionMode == ParticleCollisionMode::DepthBuffer || colCfg.EnableDepthCollision) {
+                        colFlags |= 4u;
+                        usesDepthCollision = true;
+                    }
+                    if (colCfg.PrimitivesInLocalSpace) {
+                        colFlags |= 8u;
+                    }
+                    if (colCfg.KillOnCollision) {
+                        colFlags |= 16u;
+                    }
+                    if (colCfg.FloorKill) {
+                        colFlags |= 32u;
+                    }
+                    if (colCfg.CollisionMode == ParticleCollisionMode::PlanesAndBoxes ||
+                        (!colCfg.Planes.empty() || !colCfg.Boxes.empty() || !colCfg.Spheres.empty())) {
+                        if (colCfg.CollisionMode != ParticleCollisionMode::ScenePhysics) {
+                            const bool rebaseCol = !colCfg.PrimitivesInLocalSpace && motionResolver.ApplyOrigin;
+                            const uint32_t localBit = colCfg.PrimitivesInLocalSpace ? 2u : 0u;
+                            for (const auto& plane : colCfg.Planes) {
+                                if (colCount >= 32u) break;
+                                const float nLen = glm::length(plane.Normal);
+                                const glm::vec3 n = (nLen > 1e-5f) ? (plane.Normal / nLen) : glm::vec3(0.0f, 1.0f, 0.0f);
+                                const float dRel = rebaseCol
+                                    ? (plane.Distance + static_cast<float>(glm::dot(glm::dvec3(n), motionResolver.ViewOriginD)))
+                                    : plane.Distance;
+                                VFXGpuCollider gc{};
+                                gc.Data0 = glm::vec4(n, dRel);
+                                gc.Material = glm::vec4(plane.Restitution, plane.Friction, colCfg.MinBounceSpeed, 0.0f);
+                                gc.Type = 0u;
+                                gc.Flags = (plane.KillOnCollision ? 1u : 0u) | localBit;
+                                world.VFX.GpuColliders.push_back(gc);
+                                ++colCount;
+                            }
+                            for (const auto& box : colCfg.Boxes) {
+                                if (colCount >= 32u) break;
+                                const glm::vec3 bMin = rebaseCol
+                                    ? glm::vec3(glm::dvec3(box.Min) - motionResolver.ViewOriginD)
+                                    : box.Min;
+                                const glm::vec3 bMax = rebaseCol
+                                    ? glm::vec3(glm::dvec3(box.Max) - motionResolver.ViewOriginD)
+                                    : box.Max;
+                                VFXGpuCollider gc{};
+                                gc.Data0 = glm::vec4(bMin, 0.0f);
+                                gc.Data1 = glm::vec4(bMax, 0.0f);
+                                gc.Material = glm::vec4(box.Restitution, box.Friction, colCfg.MinBounceSpeed,
+                                                        box.CollideInside ? 1.0f : 0.0f);
+                                gc.Type = 1u;
+                                gc.Flags = (box.KillOnCollision ? 1u : 0u) | localBit;
+                                world.VFX.GpuColliders.push_back(gc);
+                                ++colCount;
+                            }
+                            for (const auto& sph : colCfg.Spheres) {
+                                if (colCount >= 32u) break;
+                                const glm::vec3 sCenter = rebaseCol
+                                    ? glm::vec3(glm::dvec3(sph.Center) - motionResolver.ViewOriginD)
+                                    : sph.Center;
+                                VFXGpuCollider gc{};
+                                gc.Data0 = glm::vec4(sCenter, sph.Radius);
+                                gc.Material = glm::vec4(sph.Restitution, sph.Friction, colCfg.MinBounceSpeed,
+                                                        sph.CollideInside ? 1.0f : 0.0f);
+                                gc.Type = 2u;
+                                gc.Flags = (sph.KillOnCollision ? 1u : 0u) | localBit;
+                                world.VFX.GpuColliders.push_back(gc);
+                                ++colCount;
+                            }
+                        }
+                    }
+                }
+                const float rebasedFloorY = motionResolver.ApplyOrigin
+                    ? static_cast<float>(static_cast<double>(colCfg.FloorHeight) - motionResolver.ViewOriginD.y)
+                    : colCfg.FloorHeight;
+                step.UsesDepthCollision = usesDepthCollision;
+                params.CollisionAndEventMeta = glm::uvec4(colOffset, colCount, colFlags, 0xFFFFFFFFu);
+                params.CollisionParams0 = glm::vec4(
+                    colCfg.Restitution, colCfg.Friction, colCfg.MinBounceSpeed, colCfg.ParticleRadius);
+                params.CollisionParams1 = glm::vec4(
+                    rebasedFloorY, std::max(0.01f, colCfg.DepthThickness), 1.0f, 0.0f);
+                params.EventSubEmitterMeta = glm::uvec4(0u, 0u, 0u, 0u);
+
                 world.VFX.GpuEmitters.push_back(std::move(step));
             }
         };

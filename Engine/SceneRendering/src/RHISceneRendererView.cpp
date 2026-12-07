@@ -831,11 +831,39 @@ namespace Kite {
         }
         m_LastDrawCallCount = 0;
         m_LastVFXViewKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&viewCtx));
+        Passes::VFXDepthCollisionViewContext vfxDepthCtx{};
+        if (!isSubCapture && activeSampleCount == 1u) {
+            const VFXDepthHistoryFrame prevVfxDepth = viewCtx.GetVFXDepthHistory();
+            if (prevVfxDepth.Valid &&
+                prevVfxDepth.Width == internalWidth &&
+                prevVfxDepth.Height == internalHeight) {
+                const RHI::RHITexture* prevTex = prevVfxDepth.UsesTAAHistoryTarget
+                    ? (viewTargets ? viewTargets->Get(RHIViewTarget::TAAHistoryDepth) : nullptr)
+                    : (m_VFXSimulationPass
+                           ? m_VFXSimulationPass->FindFallbackDepthHistory(
+                                 m_LastVFXViewKey, internalWidth, internalHeight,
+                                 RHI::FromNRIFormat(m_CurrentDepthFormat))
+                           : nullptr);
+                if (prevTex && prevTex->IsValid() && prevTex->GetSRV()) {
+                    const glm::mat4 rebasedPrevVP = LWCContract::RebaseViewProjectionForOriginShift(
+                        prevVfxDepth.UnjitteredViewProj, prevVfxDepth.ViewOriginD, world.ViewOriginD);
+                    vfxDepthCtx.PrevDepthTexture = prevTex;
+                    vfxDepthCtx.PrevViewProj = rebasedPrevVP;
+                    vfxDepthCtx.PrevInvViewProj = glm::inverse(rebasedPrevVP);
+                    vfxDepthCtx.PrevProj = prevVfxDepth.Proj;
+                    vfxDepthCtx.PrevCamPosLocal = prevVfxDepth.CameraPosLocal -
+                        glm::vec3(world.ViewOriginD - prevVfxDepth.ViewOriginD);
+                    vfxDepthCtx.Width = prevVfxDepth.Width;
+                    vfxDepthCtx.Height = prevVfxDepth.Height;
+                    vfxDepthCtx.Valid = true;
+                }
+            }
+        }
         if (!m_EnvironmentCoordinator->BeginFrame() || !m_ForwardOpaquePass->BeginFrame() ||
             !m_SkyboxAndResolvePass->BeginFrame() || !m_DDGIPass->BeginFrame() ||
             !m_SkinningPalettePool.BeginFrame() ||
             !m_DrawListBuilder->ResetCustomDescriptorPool() ||
-            (m_VFXSimulationPass && !m_VFXSimulationPass->PrepareFrame(world)) ||
+            (m_VFXSimulationPass && !m_VFXSimulationPass->PrepareFrame(world, &vfxDepthCtx)) ||
             (m_VFXViewPreparePass && m_VFXSimulationPass &&
              !m_VFXViewPreparePass->PrepareView(world, activeCamera, m_LastVFXViewKey, *m_VFXSimulationPass))) {
             viewCtx.AbandonFrame();

@@ -27,6 +27,9 @@ namespace Kite::Passes {
         m_LatestAsyncTelemetry.clear();
         m_CustomGenerations.clear();
 
+        static constexpr uint32_t kEventRingMaxChannels = 64u;
+        static constexpr uint32_t kEventRingEventsPerChannel = 256u;
+
         for (auto& slot : m_Slots) {
             if (slot.TrackedCurveLutBytes > 0ull) {
                 MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXCurveLUTs, slot.TrackedCurveLutBytes);
@@ -35,10 +38,13 @@ namespace Kite::Passes {
             slot.DescriptorPool.Shutdown();
             slot.ParamsCBVBuffer.Shutdown();
             slot.WindCB.Shutdown();
+            slot.FrameSimCB.Shutdown();
             slot.BridgeSpawnBuffer.Shutdown();
             slot.ForceFieldsBuffer.Shutdown();
+            slot.CollidersBuffer.Shutdown();
             slot.CurveLutStagingBuffer.Shutdown();
             slot.CurveLutTexture.Shutdown();
+            slot.BoundPrevDepthTexture = nullptr;
             slot.AsyncCountersReadbackBuffer.Shutdown();
             slot.WriteArgsBridgeSet = nullptr;
             slot.IndirectBridgeSet = nullptr;
@@ -50,6 +56,7 @@ namespace Kite::Passes {
             slot.ParamsCapacityCount = 0u;
             slot.BridgeCapacityCount = 0u;
             slot.ForceFieldsCapacityCount = 0u;
+            slot.CollidersCapacityCount = 0u;
             slot.CurveLutWidth = 128u;
             slot.CurveLutAllocRows = 0u;
             slot.CurveLutUsedRows = 0u;
@@ -59,10 +66,26 @@ namespace Kite::Passes {
             slot.AsyncReadbackPending = false;
         }
         m_Slots.clear();
+        m_FallbackDepthHistory.clear();
+        m_DepthCopyStage.SetFrameInputs({});
         m_ScratchCBBytes.clear();
         m_DummyBridgeBuffer.Shutdown();
         m_DummyForceFieldBuffer.Shutdown();
+        m_DummyColliderBuffer.Shutdown();
+        m_DummyEventRingBuffer.Shutdown();
+        m_EventRingA.Shutdown();
+        m_EventRingB.Shutdown();
+        m_CurrEventRing.Shutdown();
+        m_EventCounters.Shutdown();
+        m_DummyDepthStaging.Shutdown();
+        m_DummyDepthTexture.Shutdown();
+        m_DummyDepthUploaded = false;
         m_LutSampler.Shutdown();
+        m_DepthPointSampler.Shutdown();
+        m_EventRingParity = 0u;
+        m_EventRingInitialized = false;
+        (void)kEventRingMaxChannels;
+        (void)kEventRingEventsPerChannel;
 
         m_InitPoolPipeline = nullptr;
         m_PrepareTickPipeline = nullptr;
@@ -118,19 +141,27 @@ namespace Kite::Passes {
             uavRange.descriptorType = nri::DescriptorType::STORAGE_STRUCTURED_BUFFER;
             uavRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-            nri::DescriptorRangeDesc space2Ranges[3]{};
+            nri::DescriptorRangeDesc space2Ranges[5]{};
             space2Ranges[0].baseRegisterIndex = 0u;
-            space2Ranges[0].descriptorNum = 2u; // t0 = BridgeSpawns, t1 = ForceFields
+            space2Ranges[0].descriptorNum = 4u; // t0..t3 = BridgeSpawns, ForceFields, Colliders, PrevEventRing
             space2Ranges[0].descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
             space2Ranges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
-            space2Ranges[1].baseRegisterIndex = 2u;
-            space2Ranges[1].descriptorNum = 1u; // t2 = CurveLutAtlas (RGBA16F Texture2D)
+            space2Ranges[1].baseRegisterIndex = 4u;
+            space2Ranges[1].descriptorNum = 2u; // t4 = CurveLutAtlas, t5 = PrevSceneDepth
             space2Ranges[1].descriptorType = nri::DescriptorType::TEXTURE;
             space2Ranges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
-            space2Ranges[2].baseRegisterIndex = 0u;
-            space2Ranges[2].descriptorNum = 1u; // s0 = Linear Clamp Sampler
-            space2Ranges[2].descriptorType = nri::DescriptorType::SAMPLER;
+            space2Ranges[2].baseRegisterIndex = 8u;
+            space2Ranges[2].descriptorNum = 1u; // b8 = VFXGpuFrameSimCB
+            space2Ranges[2].descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
             space2Ranges[2].shaderStages = nri::StageBits::COMPUTE_SHADER;
+            space2Ranges[3].baseRegisterIndex = 0u;
+            space2Ranges[3].descriptorNum = 2u; // s0 = Linear Clamp, s1 = Point Clamp
+            space2Ranges[3].descriptorType = nri::DescriptorType::SAMPLER;
+            space2Ranges[3].shaderStages = nri::StageBits::COMPUTE_SHADER;
+            space2Ranges[4].baseRegisterIndex = 10u;
+            space2Ranges[4].descriptorNum = 3u; // u10..u12 = CurrEventRing, NextEventRing, EventCounters
+            space2Ranges[4].descriptorType = nri::DescriptorType::STORAGE_STRUCTURED_BUFFER;
+            space2Ranges[4].shaderStages = nri::StageBits::COMPUTE_SHADER;
 
             nri::DescriptorSetDesc sets[2]{};
             sets[0].registerSpace = 1u;
@@ -138,7 +169,7 @@ namespace Kite::Passes {
             sets[0].rangeNum = 1u;
             sets[1].registerSpace = 2u;
             sets[1].ranges = space2Ranges;
-            sets[1].rangeNum = 3u;
+            sets[1].rangeNum = 5u;
 
             nri::PipelineLayoutDesc layoutDesc{};
             layoutDesc.rootRegisterSpace = 0u;
@@ -195,7 +226,57 @@ namespace Kite::Passes {
         VFXGpuForceField zeroFF{};
         m_DummyForceFieldBuffer.UpdateData(&zeroFF, sizeof(zeroFF));
 
-        if (!m_LutSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
+        if (!m_DummyColliderBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(VFXGpuCollider), false, RHIMemoryLocation::HostUpload, "VFXSim_DummyCollider"))) {
+            return false;
+        }
+        VFXGpuCollider zeroCollider{};
+        m_DummyColliderBuffer.UpdateData(&zeroCollider, sizeof(zeroCollider));
+
+        if (!m_DummyEventRingBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(VFXGpuEventRecord), false, RHIMemoryLocation::HostUpload, "VFXSim_DummyEventRing"))) {
+            return false;
+        }
+        VFXGpuEventRecord zeroEv{};
+        m_DummyEventRingBuffer.UpdateData(&zeroEv, sizeof(zeroEv));
+
+        constexpr uint32_t eventRingCapacity = 64u * 256u;
+        if (!m_EventRingA.Init(RHIBufferDesc::Structured(
+                eventRingCapacity, sizeof(VFXGpuEventRecord), true, RHIMemoryLocation::Device, "VFXSim_EventRingA")) ||
+            !m_EventRingB.Init(RHIBufferDesc::Structured(
+                eventRingCapacity, sizeof(VFXGpuEventRecord), true, RHIMemoryLocation::Device, "VFXSim_EventRingB")) ||
+            !m_CurrEventRing.Init(RHIBufferDesc::Structured(
+                eventRingCapacity, sizeof(VFXGpuEventRecord), true, RHIMemoryLocation::Device, "VFXSim_CurrEventRing")) ||
+            !m_EventCounters.Init(RHIBufferDesc::Structured(
+                192u, sizeof(uint32_t), true, RHIMemoryLocation::Device, "VFXSim_EventCounters"))) {
+            return false;
+        }
+
+        {
+            RHITextureDesc dummyDepthDesc{};
+            dummyDepthDesc.Width = 1u;
+            dummyDepthDesc.Height = 1u;
+            dummyDepthDesc.Format = RHITextureFormat::R32_FLOAT;
+            dummyDepthDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
+            dummyDepthDesc.DebugName = "VFXSim_DummyDepth";
+            if (!m_DummyDepthTexture.Init(dummyDepthDesc)) {
+                return false;
+            }
+            RHIBufferDesc stDesc{};
+            stDesc.Size = 512u;
+            stDesc.Usage = RHIBufferUsage::None;
+            stDesc.MemoryLocation = RHIMemoryLocation::HostUpload;
+            stDesc.DebugName = "VFXSim_DummyDepthStaging";
+            if (!m_DummyDepthStaging.Init(stDesc)) {
+                return false;
+            }
+            std::array<uint8_t, 512> zeroDepth{};
+            m_DummyDepthStaging.UpdateData(zeroDepth.data(), zeroDepth.size());
+            m_DummyDepthUploaded = false;
+        }
+
+        if (!m_LutSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
+            !m_DepthPointSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
             return false;
         }
 
@@ -205,6 +286,7 @@ namespace Kite::Passes {
             if (!EnsureSlotParamsCapacity(slot, 16u) ||
                 !EnsureSlotBridgeCapacity(slot, 64u) ||
                 !EnsureSlotForceFieldsCapacity(slot, 16u) ||
+                !EnsureSlotCollidersCapacity(slot, 32u) ||
                 !EnsureSlotAsyncReadbackCapacity(slot, 16u)) {
                 return false;
             }
@@ -220,11 +302,24 @@ namespace Kite::Passes {
                     return false;
                 }
             }
+            if (!slot.FrameSimCB.Init(RHIBufferDesc::Constant(
+                    sizeof(VFXGpuFrameSimCB),
+                    RHIMemoryLocation::HostUpload,
+                    "VFXSim_FrameSimCB_" + std::to_string(i)))) {
+                return false;
+            }
+            {
+                VFXGpuFrameSimCB initFrameCB{};
+                if (!slot.FrameSimCB.UpdateData(&initFrameCB, sizeof(initFrameCB))) {
+                    return false;
+                }
+            }
             RHIDescriptorPoolDesc poolDesc{};
             poolDesc.MaxDescriptorSets = kMaxInitialSlotUavSets * 2u + 8u;
-            poolDesc.MaxStorageStructuredBuffers = kMaxInitialSlotUavSets * 17u;
-            poolDesc.MaxStructuredBuffers = 32u;
-            poolDesc.MaxTextures = 16u;
+            poolDesc.MaxConstantBuffers = 8u;
+            poolDesc.MaxStorageStructuredBuffers = kMaxInitialSlotUavSets * 17u + 16u;
+            poolDesc.MaxStructuredBuffers = 64u;
+            poolDesc.MaxTextures = 32u;
             poolDesc.MaxSamplers = 16u;
             poolDesc.DebugName = "VFXSimDescriptorPool_" + std::to_string(i);
             if (!slot.DescriptorPool.Init(poolDesc)) {
@@ -256,9 +351,10 @@ namespace Kite::Passes {
             const uint32_t setCap = NextPow2(needed + 8u, kMaxInitialSlotUavSets + 8u);
             RHIDescriptorPoolDesc poolDesc{};
             poolDesc.MaxDescriptorSets = setCap * 2u + 8u;
-            poolDesc.MaxStorageStructuredBuffers = setCap * 17u;
-            poolDesc.MaxStructuredBuffers = 32u;
-            poolDesc.MaxTextures = 16u;
+            poolDesc.MaxConstantBuffers = 8u;
+            poolDesc.MaxStorageStructuredBuffers = setCap * 17u + 16u;
+            poolDesc.MaxStructuredBuffers = 64u;
+            poolDesc.MaxTextures = 32u;
             poolDesc.MaxSamplers = 16u;
             poolDesc.DebugName = "VFXSimDescriptorPool_Expanded";
             if (!slot.DescriptorPool.Init(poolDesc)) {
@@ -320,25 +416,57 @@ namespace Kite::Passes {
         nri::Descriptor* ffSrv = slot.ForceFieldsBuffer.IsValid()
             ? slot.ForceFieldsBuffer.GetSRV()
             : m_DummyForceFieldBuffer.GetSRV();
+        nri::Descriptor* colSrv = slot.CollidersBuffer.IsValid()
+            ? slot.CollidersBuffer.GetSRV()
+            : m_DummyColliderBuffer.GetSRV();
+        const RHIBuffer& prevEvBuf = (m_EventRingParity == 0u) ? m_EventRingA : m_EventRingB;
+        const RHIBuffer& nextEvBuf = (m_EventRingParity == 0u) ? m_EventRingB : m_EventRingA;
+        nri::Descriptor* prevEvSrv = prevEvBuf.IsValid() ? prevEvBuf.GetSRV() : m_DummyEventRingBuffer.GetSRV();
         nri::Descriptor* lutSrv = slot.CurveLutTexture.IsValid()
             ? slot.CurveLutTexture.GetSRV()
             : (RHIMaterial::GetDefaultWhiteTexture() ? RHIMaterial::GetDefaultWhiteTexture()->GetSRV() : nullptr);
-        nri::Descriptor* samplerDesc = m_LutSampler.GetNative();
-        if (!bridgeSrv || !ffSrv || !lutSrv || !samplerDesc) {
+        nri::Descriptor* depthSrv = (slot.BoundPrevDepthTexture && slot.BoundPrevDepthTexture->IsValid() &&
+                                     slot.BoundPrevDepthTexture->GetSRV())
+            ? slot.BoundPrevDepthTexture->GetSRV()
+            : m_DummyDepthTexture.GetSRV();
+        nri::Descriptor* frameCbDesc = slot.FrameSimCB.GetCBV();
+        nri::Descriptor* lutSampler = m_LutSampler.GetNative();
+        nri::Descriptor* ptSampler = m_DepthPointSampler.GetNative();
+        nri::Descriptor* currEvUav = m_CurrEventRing.GetUAV();
+        nri::Descriptor* nextEvUav = nextEvBuf.GetUAV();
+        nri::Descriptor* evCntUav = m_EventCounters.GetUAV();
+        if (!bridgeSrv || !ffSrv || !colSrv || !prevEvSrv || !lutSrv || !depthSrv ||
+            !frameCbDesc || !lutSampler || !ptSampler || !currEvUav || !nextEvUav || !evCntUav) {
             return false;
         }
         bool ok = true;
-        if (slot.WriteArgsBridgeSet) {
-            ok &= slot.DescriptorPool.UpdateBufferRange(slot.WriteArgsBridgeSet, 0u, 0u, { bridgeSrv, ffSrv });
-            ok &= slot.DescriptorPool.UpdateTexture(slot.WriteArgsBridgeSet, 1u, 0u, lutSrv);
-            ok &= slot.DescriptorPool.UpdateSampler(slot.WriteArgsBridgeSet, 2u, 0u, samplerDesc);
-        }
-        if (slot.IndirectBridgeSet) {
-            ok &= slot.DescriptorPool.UpdateBufferRange(slot.IndirectBridgeSet, 0u, 0u, { bridgeSrv, ffSrv });
-            ok &= slot.DescriptorPool.UpdateTexture(slot.IndirectBridgeSet, 1u, 0u, lutSrv);
-            ok &= slot.DescriptorPool.UpdateSampler(slot.IndirectBridgeSet, 2u, 0u, samplerDesc);
-        }
+        auto updateSet = [&](nri::DescriptorSet* set) {
+            if (!set) return;
+            ok &= slot.DescriptorPool.UpdateBufferRange(set, 0u, 0u, { bridgeSrv, ffSrv, colSrv, prevEvSrv });
+            ok &= slot.DescriptorPool.UpdateTextureRange(set, 1u, 0u, { lutSrv, depthSrv });
+            ok &= slot.DescriptorPool.UpdateBufferRange(set, 2u, 0u, { frameCbDesc });
+            ok &= slot.DescriptorPool.UpdateSamplerRange(set, 3u, 0u, { lutSampler, ptSampler });
+            ok &= slot.DescriptorPool.UpdateBufferRange(set, 4u, 0u, { currEvUav, nextEvUav, evCntUav });
+        };
+        updateSet(slot.WriteArgsBridgeSet);
+        updateSet(slot.IndirectBridgeSet);
         return ok;
+    }
+
+    bool VFXSimulationPass::EnsureSlotCollidersCapacity(FrameSlot& slot, uint32_t colliderCount) {
+        if (colliderCount <= slot.CollidersCapacityCount && slot.CollidersBuffer.IsValid()) {
+            return true;
+        }
+        const uint32_t newCap = NextPow2(colliderCount, 32u);
+        slot.CollidersBuffer.Shutdown();
+        if (!slot.CollidersBuffer.Init(RHIBufferDesc::Structured(
+                newCap, sizeof(VFXGpuCollider), false, RHIMemoryLocation::HostUpload, "VFXSim_Colliders"))) {
+            slot.CollidersCapacityCount = 0u;
+            return false;
+        }
+        slot.CollidersCapacityCount = newCap;
+        (void)UpdateSlotSpace2Set(slot);
+        return true;
     }
 
     bool VFXSimulationPass::EnsureSlotForceFieldsCapacity(FrameSlot& slot, uint32_t fieldCount) {
@@ -584,7 +712,55 @@ namespace Kite::Passes {
         pool.SimDispatchArgsBuffer.Shutdown();
     }
 
-    bool VFXSimulationPass::PrepareFrame(const RenderWorld& world) {
+    bool VFXSimulationPass::HasAnyDepthCollisionEmitter() const {
+        return std::any_of(m_PreparedSteps.begin(), m_PreparedSteps.end(), [](const PreparedStep& s) {
+            return s.UsesDepthCollision;
+        });
+    }
+
+    bool VFXSimulationPass::HasAnyEventRingEmitter() const {
+        return std::any_of(m_PreparedSteps.begin(), m_PreparedSteps.end(), [](const PreparedStep& s) {
+            return s.UsesEventRing;
+        });
+    }
+
+    const RHITexture* VFXSimulationPass::FindFallbackDepthHistory(uint64_t viewKey,
+                                                                    uint32_t width,
+                                                                    uint32_t height,
+                                                                    RHITextureFormat format) const {
+        const auto it = m_FallbackDepthHistory.find(viewKey);
+        if (it == m_FallbackDepthHistory.end()) {
+            return nullptr;
+        }
+        const RHITexture& tex = it->second;
+        if (!tex.IsValid() || !tex.GetSRV() || tex.GetWidth() != width || tex.GetHeight() != height ||
+            tex.GetFormat() != format) {
+            return nullptr;
+        }
+        return &tex;
+    }
+
+    RHITexture* VFXSimulationPass::EnsureFallbackDepthHistory(uint64_t viewKey,
+                                                              uint32_t width,
+                                                              uint32_t height,
+                                                              RHITextureFormat format) {
+        if (width == 0u || height == 0u) return nullptr;
+        auto& tex = m_FallbackDepthHistory[viewKey];
+        if (tex.IsValid() && tex.GetSRV() && tex.GetWidth() == width && tex.GetHeight() == height &&
+            tex.GetFormat() == format) {
+            return &tex;
+        }
+        tex.Shutdown();
+        RHITextureDesc desc = RHITextureDesc::DepthStencil2D(width, height, format);
+        desc.DebugName = "VFXSim_FallbackDepthHistory";
+        if (!tex.Init(desc)) {
+            return nullptr;
+        }
+        return &tex;
+    }
+
+    bool VFXSimulationPass::PrepareFrame(const RenderWorld& world,
+                                           const VFXDepthCollisionViewContext* depthCtx) {
         m_PreparedSteps.clear();
         if (!m_Initialized || !m_Device) return false;
         if (m_DeviceEpoch != m_Device->GetEpoch()) return false;
@@ -648,7 +824,38 @@ namespace Kite::Passes {
                 return false;
             }
         }
-        if (!EnsureSlotCurveLut(slot, world.VFX)) {
+        if (!world.VFX.GpuColliders.empty()) {
+            if (!EnsureSlotCollidersCapacity(slot, static_cast<uint32_t>(world.VFX.GpuColliders.size()))) {
+                return false;
+            }
+            if (!slot.CollidersBuffer.UpdateData(
+                    world.VFX.GpuColliders.data(),
+                    world.VFX.GpuColliders.size() * sizeof(VFXGpuCollider))) {
+                return false;
+            }
+        }
+        slot.BoundPrevDepthTexture =
+            (depthCtx && depthCtx->Valid && depthCtx->PrevDepthTexture && depthCtx->PrevDepthTexture->IsValid() &&
+             depthCtx->PrevDepthTexture->GetSRV())
+                ? depthCtx->PrevDepthTexture
+                : nullptr;
+        {
+            VFXGpuFrameSimCB frameCB{};
+            if (slot.BoundPrevDepthTexture && depthCtx) {
+                const float w = static_cast<float>(std::max(1u, depthCtx->Width));
+                const float h = static_cast<float>(std::max(1u, depthCtx->Height));
+                frameCB.PrevViewProj = depthCtx->PrevViewProj;
+                frameCB.PrevInvViewProj = depthCtx->PrevInvViewProj;
+                frameCB.PrevProj = depthCtx->PrevProj;
+                frameCB.DepthDimsAndFlags = glm::vec4(w, h, 1.0f / w, 1.0f / h);
+                frameCB.CameraPosAndFlags = glm::vec4(depthCtx->PrevCamPosLocal, 1.0f);
+            }
+            frameCB.EventRingConfig = glm::uvec4(64u, 256u, m_EventRingInitialized ? 0u : 1u, 0u);
+            if (!slot.FrameSimCB.IsValid() || !slot.FrameSimCB.UpdateData(&frameCB, sizeof(frameCB))) {
+                return false;
+            }
+        }
+        if (!EnsureSlotCurveLut(slot, world.VFX) || !UpdateSlotSpace2Set(slot)) {
             return false;
         }
 
@@ -712,6 +919,9 @@ namespace Kite::Passes {
             step.NeedsSimulate = step.NeedsInit ||
                                  (step.PrewarmTickCount > 0u) ||
                                  (src.SimulateStep && src.LogicalTickID != pool->LastSimulatedLogicalTickID);
+            step.UsesDepthCollision = src.UsesDepthCollision;
+            step.UsesEventRing = src.UsesEventRing;
+            step.ListensToEventRing = src.ListensToEventRing;
             step.Params = src.Params;
             step.Params.CountsAndSeed.x = pool->Capacity;
             step.Params.BridgeSliceAndReserved.x = step.BridgeSpawnOffset;

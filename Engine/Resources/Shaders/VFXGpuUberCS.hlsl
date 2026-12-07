@@ -78,7 +78,10 @@ cbuffer VFXGpuUberParams : register(b0, space0) {
     float4   u_OrbitalCenterAndFlags;
     float4   u_EmitterWorldVelocityAndFlags;
     float4   u_EmitterWindAndInfluence;
-    float4   u_ReservedPad[4];
+    uint4    u_CollisionAndEventMeta; // x=ColOff, y=ColCnt, z=ColFlags, w=PackedEvCh(D|C|B|L)
+    float4   u_CollisionParams0;      // Restitution, Friction, MinBounceSpeed, ParticleRadius
+    float4   u_CollisionParams1;      // FloorHeight, DepthThickness, SubEmitterVelScale, Reserved
+    uint4    u_EventSubEmitterMeta;   // x=EmitCountPerEvent, y=EventFlags, z=Reserved, w=Reserved
 };
 
 RWStructuredBuffer<VFXGpuParticleState> g_StateBuffer     : register(u0, space1);
@@ -93,8 +96,53 @@ RWStructuredBuffer<uint>                g_SimDispatchArgs : register(u8, space1)
 
 StructuredBuffer<VFXGpuBridgeSpawn>   g_BridgeSpawns     : register(t0, space2);
 StructuredBuffer<VFXGpuForceField>    g_ForceFields      : register(t1, space2);
-Texture2D<float4>                       g_VFXCurveLutAtlas : register(t2, space2);
+StructuredBuffer<VFXGpuCollider>      g_Colliders        : register(t2, space2);
+StructuredBuffer<VFXGpuEventRecord>   g_PrevEventRing    : register(t3, space2);
+Texture2D<float4>                       g_VFXCurveLutAtlas : register(t4, space2);
+Texture2D<float>                        g_PrevSceneDepth   : register(t5, space2);
+cbuffer VFXGpuFrameSimCB : register(b8, space2) {
+    float4x4 u_DepthPrevViewProj;
+    float4x4 u_DepthPrevInvViewProj;
+    float4x4 u_DepthPrevProj;
+    float4   u_DepthDimsAndFlags;   // x=W, y=H, z=1/W, w=1/H
+    float4   u_DepthCamPosAndFlags; // xyz=prevCamPosRel, w=depthValid(>0.5)
+    uint4    u_EventRingConfig;     // x=MaxChannels, y=EventsPerChannel, z=ResetCountersFlag, w=Reserved
+    float4   u_FrameSimPad;
+};
 SamplerState                            g_VFXLutSampler    : register(s0, space2);
+SamplerState                            g_VFXPointSampler  : register(s1, space2);
+RWStructuredBuffer<VFXGpuEventRecord> g_CurrEventRing    : register(u10, space2);
+RWStructuredBuffer<VFXGpuEventRecord> g_NextEventRing    : register(u11, space2);
+RWStructuredBuffer<uint>                g_EventCounters    : register(u12, space2);
+
+float3 VFXWorldToLocalPos(float3 pWS) {
+    float3 t = float3(u_LocalToWorld[0][3], u_LocalToWorld[1][3], u_LocalToWorld[2][3]);
+    float3 d = pWS - t;
+    float3 c0 = float3(u_LocalToWorld[0][0], u_LocalToWorld[1][0], u_LocalToWorld[2][0]);
+    float3 c1 = float3(u_LocalToWorld[0][1], u_LocalToWorld[1][1], u_LocalToWorld[2][1]);
+    float3 c2 = float3(u_LocalToWorld[0][2], u_LocalToWorld[1][2], u_LocalToWorld[2][2]);
+    return float3(
+        dot(d, c0) / max(dot(c0, c0), 1e-8),
+        dot(d, c1) / max(dot(c1, c1), 1e-8),
+        dot(d, c2) / max(dot(c2, c2), 1e-8));
+}
+
+float3 VFXWorldToLocalDir(float3 vWS) {
+    float3 c0 = float3(u_LocalToWorld[0][0], u_LocalToWorld[1][0], u_LocalToWorld[2][0]);
+    float3 c1 = float3(u_LocalToWorld[0][1], u_LocalToWorld[1][1], u_LocalToWorld[2][1]);
+    float3 c2 = float3(u_LocalToWorld[0][2], u_LocalToWorld[1][2], u_LocalToWorld[2][2]);
+    return float3(
+        dot(vWS, c0) / max(dot(c0, c0), 1e-8),
+        dot(vWS, c1) / max(dot(c1, c1), 1e-8),
+        dot(vWS, c2) / max(dot(c2, c2), 1e-8));
+}
+
+float VFXGetLocalToWorldMaxScale() {
+    float3 c0 = float3(u_LocalToWorld[0][0], u_LocalToWorld[1][0], u_LocalToWorld[2][0]);
+    float3 c1 = float3(u_LocalToWorld[0][1], u_LocalToWorld[1][1], u_LocalToWorld[2][1]);
+    float3 c2 = float3(u_LocalToWorld[0][2], u_LocalToWorld[1][2], u_LocalToWorld[2][2]);
+    return max(length(c0), max(length(c1), length(c2)));
+}
 
 float4 VFXSampleLutRow(uint rowIdx, float t) {
     float w = max(2.0, float(u_CurveLutMeta.x));
@@ -402,7 +450,89 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
                 }
                 s.Position += currentVel * dt;
                 s.Rotation += s.AngularVelocity * dt;
-                survived = true;
+
+                bool killCol = false;
+                if ((u_CollisionAndEventMeta.z & 1u) != 0u) {
+                    uint colFlags = u_CollisionAndEventMeta.z;
+                    float rest = u_CollisionParams0.x;
+                    float fric = u_CollisionParams0.y;
+                    float minBounce = u_CollisionParams0.z;
+                    float rawRadius = max(u_CollisionParams0.w, 0.0);
+                    float maxScale = isLocalSim ? VFXGetLocalToWorldMaxScale() : 1.0;
+                    float radiusWS = isLocalSim ? (rawRadius * maxScale) : rawRadius;
+                    float3 colPosWS = isLocalSim ? mul(u_LocalToWorld, float4(s.Position, 1.0)).xyz : s.Position;
+                    float3 colVelWS = isLocalSim ? mul((float3x3)u_LocalToWorld, s.Velocity) : s.Velocity;
+                    bool collided = false;
+                    float3 hitN = float3(0.0, 1.0, 0.0);
+
+                    if ((colFlags & 2u) != 0u) {
+                        if (VFXResolveFloorCollision(u_CollisionParams1.x, radiusWS, rest, fric, minBounce, colPosWS, colVelWS, hitN)) {
+                            collided = true;
+                            if ((colFlags & (16u | 32u)) != 0u) killCol = true;
+                        }
+                    }
+
+                    uint colCnt = min(u_CollisionAndEventMeta.y, 32u);
+                    if (!killCol && colCnt > 0u) {
+                        bool evalLocal = (colFlags & 8u) != 0u;
+                        float3 evalPos = evalLocal ? VFXWorldToLocalPos(colPosWS) : colPosWS;
+                        float3 evalVel = evalLocal ? VFXWorldToLocalDir(colVelWS) : colVelWS;
+                        float evalRad = evalLocal ? rawRadius : radiusWS;
+                        bool primHit = false;
+                        [loop]
+                        for (uint ci = 0u; ci < colCnt; ++ci) {
+                            VFXGpuCollider col = g_Colliders[u_CollisionAndEventMeta.x + ci];
+                            float3 cN = float3(0.0, 1.0, 0.0);
+                            if (VFXResolveAnalyticCollider(col, evalPos, evalVel, evalRad, rest, fric, minBounce, cN)) {
+                                primHit = true;
+                                hitN = cN;
+                                if ((col.Flags & 1u) != 0u || (colFlags & 16u) != 0u) {
+                                    killCol = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (primHit) {
+                            collided = true;
+                            if (evalLocal) {
+                                colPosWS = mul(u_LocalToWorld, float4(evalPos, 1.0)).xyz;
+                                colVelWS = mul((float3x3)u_LocalToWorld, evalVel);
+                            } else {
+                                colPosWS = evalPos;
+                                colVelWS = evalVel;
+                            }
+                        }
+                    }
+
+                    if (!killCol && (colFlags & 4u) != 0u && u_DepthCamPosAndFlags.w > 0.5) {
+                        float3 depthN = float3(0.0, 1.0, 0.0);
+                        if (VFXResolveDepthCollision(g_PrevSceneDepth, g_VFXPointSampler,
+                                u_DepthPrevViewProj, u_DepthPrevInvViewProj, u_DepthPrevProj,
+                                u_DepthDimsAndFlags, u_DepthCamPosAndFlags,
+                                radiusWS, u_CollisionParams1.y, rest, fric, minBounce,
+                                colPosWS, colVelWS, depthN)) {
+                            collided = true;
+                            hitN = depthN;
+                            if ((colFlags & 16u) != 0u) killCol = true;
+                        }
+                    }
+
+                    if (collided) {
+                        if (isLocalSim) {
+                            s.Position = VFXWorldToLocalPos(colPosWS);
+                            s.Velocity = VFXWorldToLocalDir(colVelWS);
+                        } else {
+                            s.Position = colPosWS;
+                            s.Velocity = colVelWS;
+                        }
+                    }
+                }
+                if (killCol) {
+                    died = true;
+                    survived = false;
+                } else {
+                    survived = true;
+                }
             }
         }
     }

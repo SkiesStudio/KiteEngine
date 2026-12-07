@@ -293,6 +293,31 @@ namespace Kite {
             } else {
                 viewCtx.InvalidateExposureHistory();
             }
+            if (pp.UseTAA && pp.HistoryDepth && pp.HistoryDepth->IsValid()) {
+                VFXDepthHistoryFrame vfxDepthHist{};
+                vfxDepthHist.Valid = true;
+                vfxDepthHist.UsesTAAHistoryTarget = true;
+                vfxDepthHist.UnjitteredViewProj = inputs.unjitteredViewProjZO;
+                vfxDepthHist.Proj = view.Camera.GetProjectionMatrixZO();
+                vfxDepthHist.CameraPosLocal = view.Camera.GetPosition();
+                vfxDepthHist.ViewOriginD = world.ViewOriginD;
+                vfxDepthHist.Width = base.Width;
+                vfxDepthHist.Height = base.Height;
+                viewCtx.CommitVFXDepthHistory(vfxDepthHist);
+            } else if (fs.VFXDepthHistoryCopied && inputs.sceneDepthTexture && base.SampleCount == 1u) {
+                VFXDepthHistoryFrame vfxDepthHist{};
+                vfxDepthHist.Valid = true;
+                vfxDepthHist.UsesTAAHistoryTarget = false;
+                vfxDepthHist.UnjitteredViewProj = inputs.unjitteredViewProjZO;
+                vfxDepthHist.Proj = view.Camera.GetProjectionMatrixZO();
+                vfxDepthHist.CameraPosLocal = view.Camera.GetPosition();
+                vfxDepthHist.ViewOriginD = world.ViewOriginD;
+                vfxDepthHist.Width = base.Width;
+                vfxDepthHist.Height = base.Height;
+                viewCtx.CommitVFXDepthHistory(vfxDepthHist);
+            } else {
+                viewCtx.InvalidateVFXDepthHistory();
+            }
         }
         m_ShadowPass->OnSubmitted(frameCompletion);
         m_LastDrawBatchStats = {

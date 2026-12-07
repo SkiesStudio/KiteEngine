@@ -332,6 +332,34 @@ namespace Kite {
                         ctx.Settings->EnableParticles && bs->VFXSimulationPass->HasPendingOrActiveGpuWork(),
                         &fs->DispatchCount
                     });
+                    const uint64_t vfxViewKey = (fs->ActiveVFXViewKey != 0ull)
+                        ? fs->ActiveVFXViewKey
+                        : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ctx.View));
+                    const bool wantsFallbackDepthCopy =
+                        ctx.Settings->EnableParticles &&
+                        !base->CaptureActive &&
+                        !base->PlanarActive &&
+                        base->SampleCount == 1u &&
+                        bs->SceneDepthTexture &&
+                        base->SceneDepth != UINT32_MAX &&
+                        bs->VFXSimulationPass->HasAnyDepthCollisionEmitter() &&
+                        !pp->UseTAA;
+                    if (wantsFallbackDepthCopy && vfxViewKey != 0ull) {
+                        RHI::RHITexture* fallbackDepthTex = bs->VFXSimulationPass->EnsureFallbackDepthHistory(
+                            vfxViewKey,
+                            base->Width,
+                            base->Height,
+                            RHI::FromNRIFormat(base->DepthFormat));
+                        bs->VFXSimulationPass->DepthCopyStage().SetFrameInputs({
+                            fallbackDepthTex != nullptr,
+                            base->SceneDepth,
+                            bs->SceneDepthTexture,
+                            fallbackDepthTex,
+                            &fs->VFXDepthHistoryCopied
+                        });
+                    } else {
+                        bs->VFXSimulationPass->DepthCopyStage().SetFrameInputs({});
+                    }
                 }
                 if (bs->VFXViewPreparePass && fs) {
                     bs->VFXViewPreparePass->SetFrameInputs({
@@ -382,6 +410,9 @@ namespace Kite {
                     case RenderFrameSchedulePhase::PostTransparentVFX:
                         if (bs->VFXTranslucentPass) {
                             AddPass(scheduler, *bs, bs->VFXTranslucentPass->PostTransparentStage());
+                        }
+                        if (bs->VFXSimulationPass) {
+                            AddPass(scheduler, *bs, bs->VFXSimulationPass->DepthCopyStage());
                         }
                         break;
                     default:
