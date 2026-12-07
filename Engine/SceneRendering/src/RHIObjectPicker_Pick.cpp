@@ -234,7 +234,9 @@ namespace Kite {
 
                 const auto alloc = m_SkinningPalettePool.AppendActorPalette(
                     currRows, {}, static_cast<uint32_t>(skin.CurrPalette.size()), false, nullptr,
-                    useMorph ? &morphParams : nullptr);
+                    useMorph ? &morphParams : nullptr,
+                    static_cast<RHI::RHISkinningMode>(skin.SkinningMode),
+                    skin.HybridDQSBlendFactor);
                 if (!alloc.Valid) continue;
 
                 m_LastPickEntries.push_back({ skin.EntityID, skin.StableUUID });

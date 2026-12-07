@@ -1,5 +1,7 @@
 #include <Kite/RHI/RHISkinningPalettePool.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 
@@ -211,13 +213,73 @@ namespace Kite::RHI {
         return true;
     }
 
+    void RHISkinningPalettePool::PackDualQuaternionPalette(
+        std::span<const glm::vec4> rows3x4,
+        uint32_t jointCount,
+        float hybridBlendFactor,
+        std::vector<glm::vec4>& outDqsFloat4s) {
+        const size_t neededFloat4s = static_cast<size_t>(jointCount) * kFloat4sPerJoint;
+        outDqsFloat4s.resize(neededFloat4s);
+        const float clampedBlend = std::isfinite(hybridBlendFactor)
+            ? std::clamp(hybridBlendFactor, 0.0f, 1.0f)
+            : 0.5f;
+
+        for (uint32_t j = 0; j < jointCount; ++j) {
+            const size_t base = static_cast<size_t>(j) * 3u;
+            if (base + 2u >= rows3x4.size()) {
+                outDqsFloat4s[base + 0u] = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+                outDqsFloat4s[base + 1u] = glm::vec4(0.0f);
+                outDqsFloat4s[base + 2u] = glm::vec4(1.0f, 1.0f, 1.0f, clampedBlend);
+                continue;
+            }
+            const glm::vec4& r0 = rows3x4[base + 0u];
+            const glm::vec4& r1 = rows3x4[base + 1u];
+            const glm::vec4& r2 = rows3x4[base + 2u];
+
+            const glm::vec3 col0(r0.x, r1.x, r2.x);
+            const glm::vec3 col1(r0.y, r1.y, r2.y);
+            const glm::vec3 col2(r0.z, r1.z, r2.z);
+            const glm::vec3 t(r0.w, r1.w, r2.w);
+
+            float sx = glm::length(col0);
+            float sy = glm::length(col1);
+            float sz = glm::length(col2);
+            const float eps = 1e-6f;
+            glm::mat3 basis(
+                sx > eps ? (col0 / sx) : glm::vec3(1.0f, 0.0f, 0.0f),
+                sy > eps ? (col1 / sy) : glm::vec3(0.0f, 1.0f, 0.0f),
+                sz > eps ? (col2 / sz) : glm::vec3(0.0f, 0.0f, 1.0f));
+            if (glm::determinant(basis) < 0.0f) {
+                sx = -sx;
+                basis[0] = -basis[0];
+            }
+            glm::quat q = glm::normalize(glm::quat_cast(basis));
+            if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w)) {
+                q = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            }
+            if (q.w < 0.0f) {
+                q = -q;
+            }
+
+            const glm::vec3 qVec(q.x, q.y, q.z);
+            const glm::vec3 qdVec = 0.5f * (q.w * t + glm::cross(t, qVec));
+            const float qdW = -0.5f * glm::dot(t, qVec);
+
+            outDqsFloat4s[base + 0u] = glm::vec4(q.x, q.y, q.z, q.w);
+            outDqsFloat4s[base + 1u] = glm::vec4(qdVec.x, qdVec.y, qdVec.z, qdW);
+            outDqsFloat4s[base + 2u] = glm::vec4(sx, sy, sz, clampedBlend);
+        }
+    }
+
     RHISkinPaletteAllocation RHISkinningPalettePool::AppendActorPalette(
         std::span<const glm::vec4> currRows3x4,
         std::span<const glm::vec4> prevRows3x4,
         uint32_t jointCount,
         bool hasMotionHistory,
         std::string* outDiagnostic,
-        const RHISkinMorphParams* morphParams) {
+        const RHISkinMorphParams* morphParams,
+        RHISkinningMode skinningMode,
+        float hybridDqsBlendFactor) {
         RHISkinPaletteAllocation out{};
         if (!ValidateJointCount(jointCount, outDiagnostic)) {
             return out;
@@ -239,8 +301,15 @@ namespace Kite::RHI {
             ResetStaging();
         }
 
+        const bool useDqsPacking = (skinningMode != RHISkinningMode::LBS);
         const uint32_t currJointOffset = static_cast<uint32_t>(m_StagingFloat4s.size() / kFloat4sPerJoint);
-        m_StagingFloat4s.insert(m_StagingFloat4s.end(), currRows3x4.begin(), currRows3x4.begin() + neededFloat4s);
+        if (useDqsPacking) {
+            thread_local std::vector<glm::vec4> dqsScratch;
+            PackDualQuaternionPalette(currRows3x4, jointCount, hybridDqsBlendFactor, dqsScratch);
+            m_StagingFloat4s.insert(m_StagingFloat4s.end(), dqsScratch.begin(), dqsScratch.end());
+        } else {
+            m_StagingFloat4s.insert(m_StagingFloat4s.end(), currRows3x4.begin(), currRows3x4.begin() + neededFloat4s);
+        }
 
         bool distinctPrev = false;
         if (hasMotionHistory && prevRows3x4.size() >= neededFloat4s) {
@@ -251,7 +320,13 @@ namespace Kite::RHI {
         uint32_t prevJointOffset = currJointOffset;
         if (distinctPrev) {
             prevJointOffset = static_cast<uint32_t>(m_StagingFloat4s.size() / kFloat4sPerJoint);
-            m_StagingFloat4s.insert(m_StagingFloat4s.end(), prevRows3x4.begin(), prevRows3x4.begin() + neededFloat4s);
+            if (useDqsPacking) {
+                thread_local std::vector<glm::vec4> prevDqsScratch;
+                PackDualQuaternionPalette(prevRows3x4, jointCount, hybridDqsBlendFactor, prevDqsScratch);
+                m_StagingFloat4s.insert(m_StagingFloat4s.end(), prevDqsScratch.begin(), prevDqsScratch.end());
+            } else {
+                m_StagingFloat4s.insert(m_StagingFloat4s.end(), prevRows3x4.begin(), prevRows3x4.begin() + neededFloat4s);
+            }
         }
 
         const uint32_t drawSliceIndex = m_StagedDrawCount++;
@@ -262,6 +337,11 @@ namespace Kite::RHI {
         uint32_t morphWeightOffset = 0u;
         uint32_t morphActiveCount = 0u;
         uint32_t flags = kSkinFlagEnabled | (hasMotionHistory ? kSkinFlagHasMotionHistory : 0u);
+        if (skinningMode == RHISkinningMode::DualQuaternion) {
+            flags |= kSkinFlagDualQuaternion;
+        } else if (skinningMode == RHISkinningMode::HybridLBSDQS) {
+            flags |= kSkinFlagHybridLBSDQS;
+        }
         if (morphParams && !morphParams->ActiveWeights.empty()) {
             const uint32_t clampedCount = static_cast<uint32_t>(
                 std::min<size_t>(morphParams->ActiveWeights.size(), kMaxActiveMorphTargetsPerDraw));

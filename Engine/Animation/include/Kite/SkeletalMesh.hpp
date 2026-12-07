@@ -22,6 +22,12 @@ namespace Kite {
         MorphTargets = 3
     };
 
+    enum class SkinningMode : uint8_t {
+        LBS = 0,
+        DualQuaternion = 1,
+        HybridLBSDQS = 2
+    };
+
     struct SkeletalMaterialSlot {
         std::string Id;
         std::string Name;
@@ -112,6 +118,8 @@ namespace Kite {
         std::string ClusterDiagnostic;
         std::shared_ptr<SkeletalMorphTargetData> MorphData;
         std::string MorphDiagnostic;
+        SkinningMode PreferredSkinningMode = SkinningMode::LBS;
+        float DefaultHybridDQSBlendFactor = 0.5f;
         KITE_API bool Validate(std::string* diagnostic = nullptr) const;
 
         void Normalize(int rootBoneIndex = 0);
@@ -171,6 +179,8 @@ namespace Kite {
         const std::string& GetMorphDiagnostic() const { return m_Data.MorphDiagnostic; }
         SkeletalDeformationSupport GetDeformationSupport() const { return m_Data.DeformationSupport; }
         const std::string& GetDeformationDiagnostic() const { return m_Data.DeformationDiagnostic; }
+        SkinningMode GetPreferredSkinningMode() const { return m_Data.PreferredSkinningMode; }
+        float GetDefaultHybridDQSBlendFactor() const { return m_Data.DefaultHybridDQSBlendFactor; }
         ResolvedSkeletalLODView ResolveLODLevel(uint32_t requestedLOD, const BoneLODPlan* activeBoneLODPlan = nullptr) const;
 
     private:

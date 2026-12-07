@@ -39,6 +39,9 @@ namespace Kite {
         uint32_t LightChannelMask = 0xFFFFFFFFu;
         int32_t ForcedLOD = -1; // -1 follows AnimatorComponent::CurrentLOD; >= 0 forces explicit LOD index
         bool EnableNaniteDeformation = false; // M29 opt-in: compute-deformed VisBuffer + VSM clustering
+        SkinningMode Skinning = SkinningMode::LBS;
+        bool OverrideMeshSkinningMode = false;
+        float HybridDQSBlendFactor = 0.5f;
         std::unordered_map<std::string, float> MorphWeightOverrides; // TargetName -> Weight
         bool EnableCurveDrivenMorphs = true;
 

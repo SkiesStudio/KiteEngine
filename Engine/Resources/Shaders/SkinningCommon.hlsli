@@ -224,11 +224,91 @@ void KiteBlendSkinMatrix(uint paletteOffset, uint4 jointIndices, float4 jointWei
     }
 }
 
+float3 KiteQuatRotate(float4 q, float3 v) {
+    const float3 t = 2.0f * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
+float3 KiteDualQuatTranslation(float4 qr, float4 qd) {
+    return 2.0f * (-qd.w * qr.xyz + qr.w * qd.xyz + cross(qr.xyz, qd.xyz));
+}
+
+void KiteAccumulateDQS(uint paletteOffset,
+                       uint4 jointIndices,
+                       float4 w,
+                       out float4 outQr,
+                       out float4 outQd,
+                       out float3 outScale,
+                       out float outBlendFactor) {
+    float4 qRef = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    bool hasRef = false;
+    outQr = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    outQd = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    outScale = float3(0.0f, 0.0f, 0.0f);
+    outBlendFactor = 0.0f;
+
+    [unroll]
+    for (uint i = 0u; i < 4u; ++i) {
+        const float wi = w[i];
+        if (wi > 0.0f) {
+            float4 qr, qd, sc;
+            KiteLoadSkinRows(paletteOffset, jointIndices[i], qr, qd, sc);
+            if (!hasRef) {
+                qRef = qr;
+                hasRef = true;
+            } else if (dot(qRef, qr) < 0.0f) {
+                qr = -qr;
+                qd = -qd;
+            }
+            outQr += qr * wi;
+            outQd += qd * wi;
+            outScale += sc.xyz * wi;
+            outBlendFactor += sc.w * wi;
+        }
+    }
+
+    const float qrLenSq = dot(outQr, outQr);
+    const float invLen = (qrLenSq > 1e-12f) ? rsqrt(qrLenSq) : 1.0f;
+    outQr = (qrLenSq > 1e-12f) ? (outQr * invLen) : float4(0.0f, 0.0f, 0.0f, 1.0f);
+    outQd *= invLen;
+    outQd -= outQr * dot(outQr, outQd);
+}
+
 float3 KiteSkinPosition(uint paletteOffset, float3 bindPos, uint4 jointIndices, float4 jointWeights) {
-    float4 r0, r1, r2;
-    KiteBlendSkinMatrix(paletteOffset, jointIndices, jointWeights, r0, r1, r2);
-    const float4 p = float4(bindPos, 1.0f);
-    return float3(dot(r0, p), dot(r1, p), dot(r2, p));
+    const bool skinEnabled = ((u_SkinFlags & 2u) != 0u) && (u_SkinJointCount > 0u);
+    const float wSum = jointWeights.x + jointWeights.y + jointWeights.z + jointWeights.w;
+    if (!skinEnabled || wSum <= 1e-6f) {
+        return bindPos;
+    }
+
+    const uint dqsFlags = u_SkinFlags & 48u;
+    if (dqsFlags == 0u) {
+        float4 r0, r1, r2;
+        KiteBlendSkinMatrix(paletteOffset, jointIndices, jointWeights, r0, r1, r2);
+        const float4 p = float4(bindPos, 1.0f);
+        return float3(dot(r0, p), dot(r1, p), dot(r2, p));
+    }
+
+    const float4 w = jointWeights / wSum;
+    float4 qr, qd;
+    float3 sc;
+    float blendAlpha;
+    KiteAccumulateDQS(paletteOffset, jointIndices, w, qr, qd, sc, blendAlpha);
+    const float3 posDQS = KiteQuatRotate(qr, bindPos * sc) + KiteDualQuatTranslation(qr, qd);
+    if ((u_SkinFlags & 32u) == 0u) {
+        return posDQS;
+    }
+
+    float3 posLBS = float3(0.0f, 0.0f, 0.0f);
+    [unroll]
+    for (uint i = 0u; i < 4u; ++i) {
+        if (w[i] > 0.0f) {
+            float4 r0, r1, r2;
+            KiteLoadSkinRows(paletteOffset, jointIndices[i], r0, r1, r2);
+            posLBS += (KiteQuatRotate(r0, bindPos * r2.xyz) + KiteDualQuatTranslation(r0, r1)) * w[i];
+        }
+    }
+    return lerp(posLBS, posDQS, saturate(blendAlpha));
 }
 
 void KiteSkinVertex(uint paletteOffset,
@@ -240,27 +320,101 @@ void KiteSkinVertex(uint paletteOffset,
                     out float3 outPos,
                     out float3 outNormal,
                     out float4 outTangent) {
-    float4 r0, r1, r2;
-    KiteBlendSkinMatrix(paletteOffset, jointIndices, jointWeights, r0, r1, r2);
-    const float4 p = float4(bindPos, 1.0f);
-    outPos = float3(dot(r0, p), dot(r1, p), dot(r2, p));
-
-    // Columns of linear 3x3 skin matrix for cofactor inverse-transpose normal & signed scale.
-    const float3 a = float3(r0.x, r1.x, r2.x);
-    const float3 b = float3(r0.y, r1.y, r2.y);
-    const float3 c = float3(r0.z, r1.z, r2.z);
-    const float signDet = dot(a, cross(b, c)) < 0.0f ? -1.0f : 1.0f;
-    const float3 cofN = (cross(b, c) * bindNormal.x + cross(c, a) * bindNormal.y + cross(a, b) * bindNormal.z) * signDet;
-    outNormal = dot(cofN, cofN) > 1e-12f ? normalize(cofN) : float3(0.0f, 1.0f, 0.0f);
-
-    float3 tanVec = float3(dot(r0.xyz, bindTangent.xyz), dot(r1.xyz, bindTangent.xyz), dot(r2.xyz, bindTangent.xyz));
-    tanVec = tanVec - outNormal * dot(outNormal, tanVec);
-    if (dot(tanVec, tanVec) <= 1e-12f) {
-        const float3 fallbackAxis = abs(outNormal.z) < 0.99f ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f);
-        tanVec = cross(fallbackAxis, outNormal);
+    const bool skinEnabled = ((u_SkinFlags & 2u) != 0u) && (u_SkinJointCount > 0u);
+    const float wSum = jointWeights.x + jointWeights.y + jointWeights.z + jointWeights.w;
+    if (!skinEnabled || wSum <= 1e-6f) {
+        outPos = bindPos;
+        outNormal = bindNormal;
+        outTangent = bindTangent;
+        return;
     }
-    tanVec = normalize(tanVec);
-    outTangent = float4(tanVec, bindTangent.w * signDet);
+
+    const uint dqsFlags = u_SkinFlags & 48u;
+    if (dqsFlags == 0u) {
+        float4 r0, r1, r2;
+        KiteBlendSkinMatrix(paletteOffset, jointIndices, jointWeights, r0, r1, r2);
+        const float4 p = float4(bindPos, 1.0f);
+        outPos = float3(dot(r0, p), dot(r1, p), dot(r2, p));
+
+        // Columns of linear 3x3 skin matrix for cofactor inverse-transpose normal & signed scale.
+        const float3 a = float3(r0.x, r1.x, r2.x);
+        const float3 b = float3(r0.y, r1.y, r2.y);
+        const float3 c = float3(r0.z, r1.z, r2.z);
+        const float signDet = dot(a, cross(b, c)) < 0.0f ? -1.0f : 1.0f;
+        const float3 cofN = (cross(b, c) * bindNormal.x + cross(c, a) * bindNormal.y + cross(a, b) * bindNormal.z) * signDet;
+        outNormal = dot(cofN, cofN) > 1e-12f ? normalize(cofN) : float3(0.0f, 1.0f, 0.0f);
+
+        float3 tanVec = float3(dot(r0.xyz, bindTangent.xyz), dot(r1.xyz, bindTangent.xyz), dot(r2.xyz, bindTangent.xyz));
+        tanVec = tanVec - outNormal * dot(outNormal, tanVec);
+        if (dot(tanVec, tanVec) <= 1e-12f) {
+            const float3 fallbackAxis = abs(outNormal.z) < 0.99f ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f);
+            tanVec = cross(fallbackAxis, outNormal);
+        }
+        tanVec = normalize(tanVec);
+        outTangent = float4(tanVec, bindTangent.w * signDet);
+        return;
+    }
+
+    const float4 w = jointWeights / wSum;
+    float4 qr, qd;
+    float3 sc;
+    float blendAlpha;
+    KiteAccumulateDQS(paletteOffset, jointIndices, w, qr, qd, sc, blendAlpha);
+
+    const float3 safeSc = float3(
+        abs(sc.x) > 1e-5f ? sc.x : 1e-5f,
+        abs(sc.y) > 1e-5f ? sc.y : 1e-5f,
+        abs(sc.z) > 1e-5f ? sc.z : 1e-5f);
+    const float detSignDQS = (sc.x * sc.y * sc.z < 0.0f) ? -1.0f : 1.0f;
+    const float3 posDQS = KiteQuatRotate(qr, bindPos * sc) + KiteDualQuatTranslation(qr, qd);
+    const float3 nrmDQSRaw = KiteQuatRotate(qr, (bindNormal / safeSc) * detSignDQS);
+    const float3 nrmDQS = dot(nrmDQSRaw, nrmDQSRaw) > 1e-12f ? normalize(nrmDQSRaw) : float3(0.0f, 1.0f, 0.0f);
+    float3 tanDQS = KiteQuatRotate(qr, bindTangent.xyz * sc);
+
+    if ((u_SkinFlags & 32u) == 0u) {
+        outPos = posDQS;
+        outNormal = nrmDQS;
+        tanDQS -= outNormal * dot(outNormal, tanDQS);
+        if (dot(tanDQS, tanDQS) <= 1e-12f) {
+            const float3 fallbackAxis = abs(outNormal.z) < 0.99f ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f);
+            tanDQS = cross(fallbackAxis, outNormal);
+        }
+        outTangent = float4(normalize(tanDQS), bindTangent.w * detSignDQS);
+        return;
+    }
+
+    float3 posLBS = float3(0.0f, 0.0f, 0.0f);
+    float3 nrmLBSRaw = float3(0.0f, 0.0f, 0.0f);
+    float3 tanLBSRaw = float3(0.0f, 0.0f, 0.0f);
+    [unroll]
+    for (uint i = 0u; i < 4u; ++i) {
+        const float wi = w[i];
+        if (wi > 0.0f) {
+            float4 r0, r1, r2;
+            KiteLoadSkinRows(paletteOffset, jointIndices[i], r0, r1, r2);
+            const float3 jSc = r2.xyz;
+            const float3 safeJSc = float3(
+                abs(jSc.x) > 1e-5f ? jSc.x : 1e-5f,
+                abs(jSc.y) > 1e-5f ? jSc.y : 1e-5f,
+                abs(jSc.z) > 1e-5f ? jSc.z : 1e-5f);
+            const float jSign = (jSc.x * jSc.y * jSc.z < 0.0f) ? -1.0f : 1.0f;
+            posLBS += (KiteQuatRotate(r0, bindPos * jSc) + KiteDualQuatTranslation(r0, r1)) * wi;
+            nrmLBSRaw += KiteQuatRotate(r0, (bindNormal / safeJSc) * jSign) * wi;
+            tanLBSRaw += KiteQuatRotate(r0, bindTangent.xyz * jSc) * wi;
+        }
+    }
+    const float alpha = saturate(blendAlpha);
+    outPos = lerp(posLBS, posDQS, alpha);
+    const float3 nrmLBS = dot(nrmLBSRaw, nrmLBSRaw) > 1e-12f ? normalize(nrmLBSRaw) : float3(0.0f, 1.0f, 0.0f);
+    const float3 nrmBlend = lerp(nrmLBS, nrmDQS, alpha);
+    outNormal = dot(nrmBlend, nrmBlend) > 1e-12f ? normalize(nrmBlend) : float3(0.0f, 1.0f, 0.0f);
+    float3 tanBlend = lerp(tanLBSRaw, tanDQS, alpha);
+    tanBlend -= outNormal * dot(outNormal, tanBlend);
+    if (dot(tanBlend, tanBlend) <= 1e-12f) {
+        const float3 fallbackAxis = abs(outNormal.z) < 0.99f ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f);
+        tanBlend = cross(fallbackAxis, outNormal);
+    }
+    outTangent = float4(normalize(tanBlend), bindTangent.w * detSignDQS);
 }
 
 #endif // KITE_SKINNING_COMMON_HLSLI

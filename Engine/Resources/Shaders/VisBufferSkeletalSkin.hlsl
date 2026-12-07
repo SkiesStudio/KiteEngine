@@ -271,14 +271,19 @@ void CSRefitClusters(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         float maxActiveBoneScale = 1.0f;
         if (((u_SkinFlags & 2u) != 0u) && (u_SkinJointCount > 0u) && (cBoneCount > 0u)) {
             maxActiveBoneScale = 0.0f;
+            const bool isDqsRowLayout = (u_SkinFlags & 48u) != 0u;
             for (uint bi = 0u; bi < cBoneCount; ++bi) {
                 uint boneIdx = g_SourceSCLU.Load(u_SCLUActiveBonesOff + (cBoneOff + bi) * 4u);
                 float4 r0, r1, r2;
                 KiteLoadSkinRows(u_SkinCurrPaletteOffset, boneIdx, r0, r1, r2);
-                float sx = length(float3(r0.x, r1.x, r2.x));
-                float sy = length(float3(r0.y, r1.y, r2.y));
-                float sz = length(float3(r0.z, r1.z, r2.z));
-                maxActiveBoneScale = max(maxActiveBoneScale, max(sx, max(sy, sz)));
+                if (isDqsRowLayout) {
+                    maxActiveBoneScale = max(maxActiveBoneScale, max(abs(r2.x), max(abs(r2.y), abs(r2.z))));
+                } else {
+                    float sx = length(float3(r0.x, r1.x, r2.x));
+                    float sy = length(float3(r0.y, r1.y, r2.y));
+                    float sz = length(float3(r0.z, r1.z, r2.z));
+                    maxActiveBoneScale = max(maxActiveBoneScale, max(sx, max(sy, sz)));
+                }
             }
             maxActiveBoneScale = max(maxActiveBoneScale, 1e-4f);
         }

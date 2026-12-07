@@ -263,8 +263,29 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
         mesh = candidate; skin = candidate->skin_deformers[0];
     }
     if (!mesh || !skin || skin->clusters.count == 0 || skin->clusters.count > Skeleton::MaxSupportedJoints) return fail("FBX requires one nonempty skin with at most 1024 joints");
-    if (skin->skinning_method != UFBX_SKINNING_METHOD_LINEAR && skin->skinning_method != UFBX_SKINNING_METHOD_RIGID)
-        return fail("FBX dual-quaternion/blended skinning is not supported");
+    SkinningMode preferredSkinningMode = SkinningMode::LBS;
+    float defaultHybridDqsBlend = 0.5f;
+    if (skin->skinning_method == UFBX_SKINNING_METHOD_DUAL_QUATERNION) {
+        preferredSkinningMode = SkinningMode::DualQuaternion;
+    } else if (skin->skinning_method == UFBX_SKINNING_METHOD_BLENDED_DQ_LINEAR) {
+        preferredSkinningMode = SkinningMode::HybridLBSDQS;
+        if (skin->dq_weights.count > 0) {
+            double weightSum = 0.0;
+            size_t validCount = 0;
+            for (size_t i = 0; i < skin->dq_weights.count; ++i) {
+                const double w = skin->dq_weights[i];
+                if (std::isfinite(w)) {
+                    weightSum += std::clamp(w, 0.0, 1.0);
+                    ++validCount;
+                }
+            }
+            if (validCount > 0) {
+                defaultHybridDqsBlend = static_cast<float>(weightSum / static_cast<double>(validCount));
+            }
+        }
+    } else if (skin->skinning_method != UFBX_SKINNING_METHOD_LINEAR && skin->skinning_method != UFBX_SKINNING_METHOD_RIGID) {
+        return fail("Unsupported FBX skinning method");
+    }
     // Bake the common mesh bind basis once; inverse binds compensate exactly.
     // Use bind_to_world, not the current animated node_to_world.
     const auto geometryBind = Matrix(skin->clusters[0]->bind_to_world) * Matrix(skin->clusters[0]->geometry_to_bone);
@@ -285,6 +306,8 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
     std::vector<int> oldToNew;
     if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, skin, inverseGeometryBind, rig, &oldToNew, diagnostic)) return false;
     SkeletalMeshData data; data.Name = std::string(mesh->name.data,mesh->name.length); data.SkeletonRef = rig;
+    data.PreferredSkinningMode = preferredSkinningMode;
+    data.DefaultHybridDQSBlendFactor = defaultHybridDqsBlend;
     if (data.Name.empty()) data.Name = path.stem().string();
     std::vector<SkeletalVertexUnpacked> vertices(mesh->vertices.count);
     for (size_t i=0;i<vertices.size();++i) vertices[i].Position = glm::vec3(geometryBind*glm::vec4(Vector(mesh->vertices[i]),1));

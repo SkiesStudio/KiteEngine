@@ -110,6 +110,12 @@ namespace Kite::Detail::SceneExtract {
             skin.Selected = options.SelectedEntities && (options.SelectedEntities->find(skin.EntityID) != options.SelectedEntities->end());
             skin.Visible = mesh.Visible;
             skin.EnableNaniteDeformation = mesh.EnableNaniteDeformation;
+            const bool useComponentSkinning = mesh.OverrideMeshSkinningMode || mesh.Skinning != SkinningMode::LBS;
+            const SkinningMode resolvedSkinMode = useComponentSkinning ? mesh.Skinning : mesh.Mesh->GetPreferredSkinningMode();
+            skin.SkinningMode = static_cast<uint8_t>(resolvedSkinMode);
+            skin.HybridDQSBlendFactor = useComponentSkinning
+                ? std::clamp(mesh.HybridDQSBlendFactor, 0.0f, 1.0f)
+                : std::clamp(mesh.Mesh->GetDefaultHybridDQSBlendFactor(), 0.0f, 1.0f);
 
             const auto submeshes = resolvedLOD.Submeshes;
             const auto slots = mesh.Mesh->GetMaterialSlots();

@@ -2085,7 +2085,26 @@ namespace Kite {
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::LightChannelMask>("LightChannelMask", PropertyType::Bitmask),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::EnableNaniteDeformation>("EnableNaniteDeformation", PropertyType::Bool),
-                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::EnableCurveDrivenMorphs>("EnableCurveDrivenMorphs", PropertyType::Bool)
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::EnableCurveDrivenMorphs>("EnableCurveDrivenMorphs", PropertyType::Bool),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::Skinning>("SkinningMode", PropertyType::Enum)
+                    .WithEnumNames({ "LBS", "DualQuaternion", "HybridLBSDQS" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string {
+                            switch (static_cast<SkinningMode>(v)) {
+                                case SkinningMode::DualQuaternion: return "DualQuaternion";
+                                case SkinningMode::HybridLBSDQS: return "HybridLBSDQS";
+                                default: return "LBS";
+                            }
+                        },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            if (s == "DualQuaternion" || s == "1") out = static_cast<uint64_t>(SkinningMode::DualQuaternion);
+                            else if (s == "HybridLBSDQS" || s == "2") out = static_cast<uint64_t>(SkinningMode::HybridLBSDQS);
+                            else out = static_cast<uint64_t>(SkinningMode::LBS);
+                            return true;
+                        }),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::OverrideMeshSkinningMode>("OverrideMeshSkinningMode", PropertyType::Bool),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::HybridDQSBlendFactor>("HybridDQSBlendFactor", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f)
             };
             ReflectedCodecOverrides overrides;
             overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) -> bool {
@@ -2173,6 +2192,12 @@ namespace Kite {
                 out << "      LightChannelMask: " << src->LightChannelMask << "\n";
                 out << "      EnableNaniteDeformation: " << (src->EnableNaniteDeformation ? "true" : "false") << "\n";
                 out << "      EnableCurveDrivenMorphs: " << (src->EnableCurveDrivenMorphs ? "true" : "false") << "\n";
+                out << "      SkinningMode: "
+                    << (src->Skinning == SkinningMode::DualQuaternion ? "DualQuaternion"
+                        : (src->Skinning == SkinningMode::HybridLBSDQS ? "HybridLBSDQS" : "LBS"))
+                    << "\n";
+                out << "      OverrideMeshSkinningMode: " << (src->OverrideMeshSkinningMode ? "true" : "false") << "\n";
+                out << "      HybridDQSBlendFactor: " << src->HybridDQSBlendFactor << "\n";
                 if (!src->MorphWeightOverrides.empty()) {
                     std::vector<std::string> sortedMorphNames;
                     sortedMorphNames.reserve(src->MorphWeightOverrides.size());

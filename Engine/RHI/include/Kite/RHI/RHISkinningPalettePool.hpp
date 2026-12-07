@@ -11,6 +11,12 @@
 
 namespace Kite::RHI {
 
+    enum class RHISkinningMode : uint8_t {
+        LBS = 0,
+        DualQuaternion = 1,
+        HybridLBSDQS = 2
+    };
+
     struct alignas(16) RHISkinnedDrawConstants {
         uint32_t CurrPaletteOffset = 0;
         uint32_t PrevPaletteOffset = 0;
@@ -60,6 +66,8 @@ namespace Kite::RHI {
         static constexpr uint32_t kSkinFlagEnabled = 1u << 1;
         static constexpr uint32_t kSkinFlagMorphEnabled = 1u << 2;
         static constexpr uint32_t kSkinFlagPrevMorphValid = 1u << 3;
+        static constexpr uint32_t kSkinFlagDualQuaternion = 1u << 4;
+        static constexpr uint32_t kSkinFlagHybridLBSDQS = 1u << 5;
         static constexpr uint32_t kMaxActiveMorphTargetsPerDraw = 32u;
 
         RHISkinningPalettePool() = default;
@@ -71,6 +79,13 @@ namespace Kite::RHI {
         RHISkinningPalettePool& operator=(RHISkinningPalettePool&&) noexcept = default;
 
         KITE_API static bool ValidateJointCount(uint32_t jointCount, std::string* outDiagnostic = nullptr);
+
+        // Packs 3x4 affine row joint palettes into 48B Dual Quaternion entries:
+        // [0] = q_real (xyzw), [1] = q_dual (xyzw), [2] = (scale.xyz, hybridBlendFactor).
+        KITE_API static void PackDualQuaternionPalette(std::span<const glm::vec4> rows3x4,
+                                                       uint32_t jointCount,
+                                                       float hybridBlendFactor,
+                                                       std::vector<glm::vec4>& outDqsFloat4s);
 
         KITE_API bool Init(const RHISkinningPalettePoolDesc& desc = {});
         KITE_API void Shutdown();
@@ -89,7 +104,9 @@ namespace Kite::RHI {
                                                     uint32_t jointCount,
                                                     bool hasMotionHistory,
                                                     std::string* outDiagnostic = nullptr,
-                                                    const RHISkinMorphParams* morphParams = nullptr);
+                                                    const RHISkinMorphParams* morphParams = nullptr,
+                                                    RHISkinningMode skinningMode = RHISkinningMode::LBS,
+                                                    float hybridDqsBlendFactor = 0.5f);
 
         // Ensures the active GPU slot buffers fit staged data and uploads contiguous ranges to HostUpload VRAM.
         KITE_API bool FlushToGPU();

@@ -599,6 +599,8 @@ namespace Kite {
         bool Selected = false;
         bool Visible = true;
         bool EnableNaniteDeformation = false;
+        uint8_t SkinningMode = 0u; // 0=LBS, 1=DualQuaternion, 2=HybridLBSDQS
+        float HybridDQSBlendFactor = 0.5f;
         std::vector<RenderActiveMorphWeight> ActiveMorphWeights;
         glm::vec3 MorphMaxAbsLocalDelta{ 0.0f };
         bool HasPrevMorphWeights = false;

@@ -846,7 +846,9 @@ namespace Kite {
                 currRows, prevRows,
                 requiredJointCount,
                 hasPrevHistory, &skinDiag,
-                useMorph ? &morphParams : nullptr);
+                useMorph ? &morphParams : nullptr,
+                static_cast<RHI::RHISkinningMode>(skin.SkinningMode),
+                skin.HybridDQSBlendFactor);
             if (!alloc.Valid) {
                 if (!skinDiag.empty()) {
                     viewCtx.Diagnostics().AddFallback(skinDiag);
