@@ -18,9 +18,9 @@ namespace Kite {
         bool GetUseAsyncRenderThread() const { return m_UseAsyncRenderThread; }
         void SetAsyncRenderChangedCallback(AsyncRenderChangedCallback cb) { m_OnAsyncRenderChanged = std::move(cb); }
         void Draw(Window& window);
+        void Save(const Window& window);
 
     private:
-        void Save(const Window& window);
 
         bool m_Open = false;
         bool m_UseAsyncRenderThread = true;

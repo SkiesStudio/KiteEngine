@@ -1068,7 +1068,7 @@ void EditorLayer::RenderStatusBar() {
                 : (m_ShowFpsOverlay ? Kite::EditorTheme::TextSecondary : Kite::EditorTheme::TextMuted);
             dl->AddText(fpsPos, Kite::EditorTheme::ToU32(fpsColor), fpsText.c_str());
             if (fpsHovered) {
-                ImGui::SetTooltip("Click to %s compact FPS / CPU / GPU chart", m_ShowFpsOverlay ? "hide" : "show");
+                ImGui::SetTooltip("Click to %s compact FPS & hardware monitor", m_ShowFpsOverlay ? "hide" : "show");
             }
             ImGui::SameLine(0.0f, 0.0f);
             ImGui::TextColored(Kite::EditorTheme::TextMuted, "%s", suffixText.c_str());

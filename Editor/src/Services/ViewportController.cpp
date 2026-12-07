@@ -103,6 +103,7 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
     renderSettings.NaniteVisualize = m_NaniteVisualizeMode;
     renderSettings.EnableVirtualShadowMaps = m_EnableVirtualShadowMaps && renderSettings.EnableShadows;
     renderSettings.VSMFilter = static_cast<Kite::VSMFilterMode>(std::clamp(m_VSMFilterMode, 0, 3));
+    renderSettings.EnableAsyncCompute = m_EnableAsyncCompute;
     renderSettings.ShowPhysicsDebug = m_ShowPhysicsDebug;
     renderSettings.PhysicsDrawSettings = m_PhysicsDrawSettings;
     m_ViewportDebugDraw.ShowPhysicsDebug = m_ShowPhysicsDebug;
@@ -1110,6 +1111,8 @@ void EditorLayer::RenderFXPopup() {
     fxTooltip("Fast approximate anti-aliasing at MSAA 1x when TAA is disabled.");
     fxChanged |= ImGui::Checkbox("Temporal Anti-Aliasing (TAA)", &m_EnableTAA);
     fxTooltip("History-reprojected temporal anti-aliasing with reactive/depth rejection; supersedes FXAA at MSAA 1x.");
+    fxChanged |= ImGui::Checkbox("Async Compute Overlap", &m_EnableAsyncCompute);
+    fxTooltip("Run eligible compute passes on the dedicated AsyncCompute queue. Disabling can raise peak FPS on light scenes.");
     if (ImGui::SliderFloat("Render Scale (DRS)##FXRenderScale", &m_RenderScale,
         Kite::RHI::RHIViewTargets::MinRenderScale, Kite::RHI::RHIViewTargets::MaxRenderScale, "%.2f")) {
         fxChanged = true;
@@ -1332,6 +1335,9 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
         m_RenderScale = std::isfinite(*state.RenderScale)
             ? std::clamp(*state.RenderScale, Kite::RHI::RHIViewTargets::MinRenderScale, Kite::RHI::RHIViewTargets::MaxRenderScale)
             : 1.0f;
+    }
+    if (state.AsyncCompute.has_value()) {
+        m_EnableAsyncCompute = *state.AsyncCompute;
     }
     if (state.ProbeMaxProbes.has_value()) m_ReflectionCaptureMaxProbesPerFrame = std::clamp(*state.ProbeMaxProbes, 1, 8);
     if (state.ProbeMaxFaces.has_value()) m_ReflectionCaptureMaxFacesPerFrame = std::clamp(*state.ProbeMaxFaces, 1, 48);

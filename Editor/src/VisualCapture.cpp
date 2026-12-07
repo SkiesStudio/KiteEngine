@@ -1,6 +1,8 @@
 #include "VisualCapture.hpp"
 #include "EditorLayer.hpp"
 #include <Kite/Application.hpp>
+#include <Kite/Profiler.hpp>
+#include <Kite/RenderService.hpp>
 #include <Kite/ApplicationUI.hpp>
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/FileSystem.hpp>
@@ -408,6 +410,49 @@ public:
                 m_WaitFrames = 2;
                 return;
             }
+            if (cmd.Op == "log_perf") {
+                const auto diag = RenderService::Get().GetLastFrameDiagnostics();
+                const auto stats = m_Editor->GetPerfOverlayStatsForTest();
+                KITE_INFO("PERF_BREAKDOWN vsync={0} fps={1:.1f} frameMs={2:.2f} appCpuMs={3:.2f} renderCpuMs={4:.2f} renderGpuMs={5:.2f} (valid={6}) cpuPct={7:.0f} gpuPct={8:.0f} gpuTemp={9:.0f}C ram={10}/{11}MB vram={12}/{13}MB threads={14} cfg={15:.2f} decl={16:.2f} prep={17:.2f} ({18}) comp={19:.2f} rec={20:.2f} ({21}) fin={22:.2f} mqAsync={23} batches={24} waits={25} passes={26} draws={27}",
+                          Application::Get().GetWindow().IsVSync() ? 1 : 0,
+                          stats.DisplayFps, stats.DisplayFrameMs, stats.FrameCpuMs,
+                          diag.TotalCPUTimeMilliseconds, diag.GPUTimeMilliseconds,
+                          static_cast<int>(diag.GPUValidity), stats.CpuPercent, stats.GpuPercent,
+                          stats.HasGpuTempC ? stats.GpuTempC : -1.0f,
+                          stats.HasRamInfo ? (stats.RamUsedBytes / (1024ull * 1024ull)) : 0ull,
+                          stats.HasRamInfo ? (stats.RamTotalBytes / (1024ull * 1024ull)) : 0ull,
+                          stats.HasVramInfo ? (stats.VramUsedBytes / (1024ull * 1024ull)) : 0ull,
+                          stats.HasVramInfo ? (stats.VramTotalBytes / (1024ull * 1024ull)) : 0ull,
+                          stats.ThreadCpuPercents.size(),
+                          diag.SchedulerConfigureMs, diag.SchedulerDeclareMs,
+                          diag.SchedulerPrepareMs, diag.SlowestPreparePass,
+                          diag.SchedulerCompileMs, diag.SchedulerRecordMs, diag.SlowestRecordPass,
+                          diag.SchedulerFinalizeMs,
+                          diag.MultiQueueTelemetry.AsyncComputeUsed ? 1 : 0,
+                          diag.MultiQueueTelemetry.AsyncComputeBatchCount,
+                          diag.MultiQueueTelemetry.CrossQueueFenceWaits,
+                          diag.Passes.size(), diag.DrawCalls);
+                for (const auto& p : diag.Passes) {
+                    if (p.CPUTimeMilliseconds >= 0.015 || p.GPUTimeMilliseconds >= 0.015) {
+                        KITE_INFO("  PASS [{0}] cpu={1:.3f}ms gpu={2:.3f}ms draws={3} disp={4}",
+                                  p.Name, p.CPUTimeMilliseconds, p.GPUTimeMilliseconds, p.DrawCalls, p.Dispatches);
+                    }
+                }
+#if KITE_ENABLE_PROFILER
+                const auto recFrames = ProfilerSession::Get().GetRecentFrames(3);
+                if (!recFrames.empty()) {
+                    const auto& lf = recFrames.back();
+                    KITE_INFO("  APP_FRAME #{0} totalCpuMs={1:.2f} scopes={2}", lf.FrameIndex, lf.TotalCPUMs, lf.Scopes.size());
+                    for (const auto& sc : lf.Scopes) {
+                        const double ms = static_cast<double>(sc.DurationNs) * 1e-6;
+                        if (ms >= 0.15) {
+                            KITE_INFO("    SCOPE [{0}] depth={1} tid={2} ms={3:.3f}", sc.Name ? sc.Name : "", sc.Depth, sc.ThreadId, ms);
+                        }
+                    }
+                }
+#endif
+                continue;
+            }
             if (cmd.Op == "assert_no_errors") {
                 size_t infos = 0, warns = 0, errs = 0;
                 m_Editor->GetConsoleCounts(infos, warns, errs);
@@ -449,7 +494,7 @@ private:
         return op == "wait" || op == "capture_editor" || op == "capture_viewport" ||
                op == "designer_capture_preview" || op == "vfx_capture_preview" ||
                op == "ui_click_node" || op == "ui_nav" ||
-               op == "assert_no_errors" || op == "quit";
+               op == "log_perf" || op == "assert_no_errors" || op == "quit";
     }
 
     void LoadPlan() {
@@ -525,6 +570,7 @@ private:
                     else if (k == "ddgi") fx.DDGI = asBool();
                     else if (k == "taa") fx.TAA = asBool();
                     else if (k == "sss") fx.SSS = asBool();
+                    else if (k == "async_compute") fx.AsyncCompute = asBool();
                     else if (k == "msaa") fx.MSAA = std::stoi(v);
                     else if (k == "hdr") fx.HDRViewport = asBool();
                     else if (k == "popup") fx.PinRenderFXPopup = asBool();
@@ -648,6 +694,12 @@ private:
                 m_Editor->RequestInspectorScroll(std::stof(cmd.Args));
             } else if (cmd.Op == "telemetry") {
                 m_Editor->SetTelemetryVisible(cmd.Args == "1" || cmd.Args == "true");
+            } else if (cmd.Op == "vsync") {
+                Application::Get().GetWindow().SetVSync(cmd.Args == "1" || cmd.Args == "true" || cmd.Args == "on");
+            } else if (cmd.Op == "perf_threads") {
+                m_Editor->SetPerfThreadsExpandedForTest(cmd.Args == "1" || cmd.Args == "true" || cmd.Args == "on");
+            } else if (cmd.Op == "perf_overlay") {
+                m_Editor->SetFpsOverlayVisibleForTest(cmd.Args == "1" || cmd.Args == "true" || cmd.Args == "on");
             } else if (cmd.Op == "compile_scripts") {
                 m_Editor->TriggerScriptCompilationAndReload();
                 if (ScriptCompiler::Get().IsCompiling()) {

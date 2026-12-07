@@ -117,7 +117,7 @@ public:
 
     struct RenderFXOverride {
         std::optional<int> QualityPreset;
-        std::optional<bool> Shadows, Skybox, SSR, Planar, GTAO, Contact, Bloom, ToneMapping, FXAA, AutoExposure, DDGI, TAA, SSS, HDRViewport, PinRenderFXPopup;
+        std::optional<bool> Shadows, Skybox, SSR, Planar, GTAO, Contact, Bloom, ToneMapping, FXAA, AutoExposure, DDGI, TAA, SSS, AsyncCompute, HDRViewport, PinRenderFXPopup;
         std::optional<int> MSAA, ToneMappingMode, ProbeMaxProbes, ProbeMaxFaces;
         std::optional<int> FogOverride; // -1 = scene default, 0 = off, 1 = on
         std::optional<int> FogQuality;
@@ -237,6 +237,7 @@ private:
     int m_ContactShadowSteps = 16;
     int m_SSRMaxSteps = 64;
     float m_RenderScale = 1.0f;
+    bool m_EnableAsyncCompute = true;
     int m_FogQuality = static_cast<int>(Kite::FroxelFogQuality::High);
     float m_FogTemporalWeight = 0.8f;
     bool m_EnableToneMapping = true;
@@ -456,6 +457,9 @@ public:
     Kite::MaterialGraphStudioPanel& GetMaterialGraphStudioPanel();
     Kite::AnimationStudioPanel& GetAnimationStudioPanel();
     Kite::VFXStudioPanel& GetVFXStudioPanel();
+    Kite::FramePerformanceStats GetPerfOverlayStatsForTest() const { return m_FpsOverlay.GetStatsSnapshot(); }
+    void SetPerfThreadsExpandedForTest(bool expanded) { m_FpsOverlay.SetThreadsExpanded(expanded); }
+    void SetFpsOverlayVisibleForTest(bool visible) { m_ShowFpsOverlay = visible; }
 private:
     bool CheckDocuments(std::string action, std::string title, std::function<void()> continuation, std::string document = {});
     std::vector<Kite::GuardedDocument> CollectDocuments();

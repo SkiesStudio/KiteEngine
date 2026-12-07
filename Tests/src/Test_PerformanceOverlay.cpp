@@ -3,7 +3,9 @@
 #include <imgui.h>
 
 #include <cmath>
+#include <cstring>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -117,6 +119,62 @@ namespace {
         return ok;
     }
 
+    bool TestPerThreadCpuAndFormatters() {
+        bool ok = true;
+        const std::vector<Kite::CpuThreadTimeSample> prev = {
+            { 1000, 1000,    0 }, // 0%
+            {  750, 1000,    0 }, // 25% -> delta total=1000, idle=750
+            {  250,  500,  500 }, // 75%
+            {    0,  600,  400 }, // 100%
+        };
+        const std::vector<Kite::CpuThreadTimeSample> curr = {
+            { 2000, 2000,    0 },
+            { 1500, 2000,    0 },
+            {  500, 1000, 1000 },
+            {    0, 1200,  800 },
+        };
+        std::vector<float> pcts;
+        ok &= Check(Kite::PerformanceOverlayWidget::ComputePerThreadCpuPercents(prev, curr, pcts),
+                    "Per-thread CPU calculation should succeed");
+        ok &= Check(pcts.size() == 4u, "Expected 4 per-thread CPU outputs");
+        if (pcts.size() == 4u) {
+            ok &= Check(Near(pcts[0], 0.0f), "Thread 0 should be 0%");
+            ok &= Check(Near(pcts[1], 25.0f), "Thread 1 should be 25%");
+            ok &= Check(Near(pcts[2], 75.0f), "Thread 2 should be 75%");
+            ok &= Check(Near(pcts[3], 100.0f), "Thread 3 should be 100%");
+        }
+
+        std::vector<Kite::CpuThreadTimeSample> shortCurr = curr;
+        shortCurr.pop_back();
+        ok &= Check(!Kite::PerformanceOverlayWidget::ComputePerThreadCpuPercents(prev, shortCurr, pcts),
+                    "Mismatched thread count must return false");
+
+        char memBuf[32]{};
+        constexpr uint64_t kMiB = 1024ull * 1024ull;
+        constexpr uint64_t kGiB = 1024ull * kMiB;
+        Kite::PerformanceOverlayWidget::FormatCompactMemoryPair(
+            static_cast<uint64_t>(12.4 * kGiB), 32ull * kGiB, memBuf, sizeof(memBuf));
+        ok &= Check(std::strcmp(memBuf, "12.4/32G") == 0, "Expected 12.4/32G RAM format");
+
+        Kite::PerformanceOverlayWidget::FormatCompactMemoryPair(
+            static_cast<uint64_t>(2.7 * kGiB), 8ull * kGiB, memBuf, sizeof(memBuf));
+        ok &= Check(std::strcmp(memBuf, "2.7/8.0G") == 0, "Expected 2.7/8.0G VRAM format");
+
+        Kite::PerformanceOverlayWidget::FormatCompactMemoryPair(
+            512ull * kMiB, 768ull * kMiB, memBuf, sizeof(memBuf));
+        ok &= Check(std::strcmp(memBuf, "512/768M") == 0, "Expected 512/768M MiB format");
+
+        ok &= Check(Kite::PerformanceOverlayWidget::ValidateTemperatureCelsius(61.0),
+                    "61 C should be valid");
+        ok &= Check(!Kite::PerformanceOverlayWidget::ValidateTemperatureCelsius(-10.0),
+                    "-10 C must be rejected");
+        ok &= Check(!Kite::PerformanceOverlayWidget::ValidateTemperatureCelsius(200.0),
+                    "200 C must be rejected");
+        ok &= Check(!Kite::PerformanceOverlayWidget::ValidateTemperatureCelsius(std::numeric_limits<double>::quiet_NaN()),
+                    "NaN temperature must be rejected");
+        return ok;
+    }
+
     bool TestHeadlessImGuiOverlayDraw() {
         IMGUI_CHECKVERSION();
         ImGuiContext* ctx = ImGui::CreateContext();
@@ -129,6 +187,22 @@ namespace {
         Kite::EditorTheme::ApplyObsidianTheme(ImGui::GetStyle(), 1.0f);
 
         Kite::PerformanceOverlayWidget widget;
+        Kite::HardwareTelemetrySnapshot hw{};
+        hw.CpuPercent = 24.0f;
+        hw.HasCpuPercent = true;
+        hw.GpuPercent = 68.0f;
+        hw.HasGpuPercent = true;
+        hw.GpuTempC = 61.0f;
+        hw.HasGpuTempC = true;
+        hw.RamUsedBytes = 12ull * 1024ull * 1024ull * 1024ull;
+        hw.RamTotalBytes = 32ull * 1024ull * 1024ull * 1024ull;
+        hw.HasRamInfo = true;
+        hw.VramUsedBytes = 3ull * 1024ull * 1024ull * 1024ull;
+        hw.VramTotalBytes = 8ull * 1024ull * 1024ull * 1024ull;
+        hw.HasVramInfo = true;
+        hw.ThreadCpuPercents.assign(16u, 22.0f);
+        widget.InjectHardwareSnapshotForTest(hw);
+
         Kite::RenderFrameDiagnostics diag{};
         diag.GPUValidity = Kite::DiagnosticValidity::Valid;
         diag.GPUTimeMilliseconds = 4.2;
@@ -138,8 +212,17 @@ namespace {
 
         ImGui::NewFrame();
         bool open = true;
-        const ImVec4 rect = widget.DrawAnchoredOverlay(
-            ImVec2(1140.0f, 696.0f), ImVec2(0.0f, 0.0f), ImVec2(1280.0f, 720.0f), &open);
+        bool vsync = true;
+        const ImVec4 collapsedRect = widget.DrawAnchoredOverlay(
+            ImVec2(1140.0f, 696.0f), ImVec2(0.0f, 0.0f), ImVec2(1280.0f, 720.0f), &open, &vsync);
+        ImGui::Render();
+
+        widget.SetThreadsExpanded(true);
+        ImGui::NewFrame();
+        const ImVec4 expandedRect = widget.DrawAnchoredOverlay(
+            ImVec2(1140.0f, 696.0f), ImVec2(0.0f, 0.0f), ImVec2(1280.0f, 720.0f), &open, &vsync);
+        const auto snapshot = widget.GetStatsSnapshot();
+        widget.ClearHardwareSnapshotOverrideForTest();
         widget.SetHardwarePollingEnabled(false);
         widget.Shutdown();
         ImGui::Render();
@@ -147,13 +230,23 @@ namespace {
 
         bool ok = true;
         ok &= Check(open, "Overlay open flag should remain true");
-        ok &= Check(rect.z > rect.x && rect.w > rect.y, "Overlay must report valid positive screen bounds");
-        const float cardW = rect.z - rect.x;
-        const float cardH = rect.w - rect.y;
-        ok &= Check(cardW >= 200.0f && cardW <= 220.0f, "Overlay width must remain compact (~212px)");
-        ok &= Check(cardH >= 75.0f && cardH <= 130.0f, "Overlay height must remain compact");
-        ok &= Check(rect.z <= 1280.0f && rect.x >= 950.0f && rect.w <= 696.0f && rect.y >= 540.0f,
+        ok &= Check(collapsedRect.z > collapsedRect.x && collapsedRect.w > collapsedRect.y,
+                    "Collapsed overlay must report valid positive screen bounds");
+        const float collapsedW = collapsedRect.z - collapsedRect.x;
+        const float collapsedH = collapsedRect.w - collapsedRect.y;
+        ok &= Check(collapsedW >= 250.0f && collapsedW <= 280.0f, "Overlay width must remain compact (~264px)");
+        ok &= Check(collapsedH >= 95.0f && collapsedH <= 160.0f, "Collapsed overlay height must remain compact");
+        ok &= Check(collapsedRect.z <= 1280.0f && collapsedRect.x >= 950.0f &&
+                    collapsedRect.w <= 696.0f && collapsedRect.y >= 500.0f,
                     "Overlay must stay anchored directly above the bottom-right FPS button");
+
+        const float expandedH = expandedRect.w - expandedRect.y;
+        ok &= Check(expandedH > collapsedH + 40.0f, "Expanded per-thread view must increase card height");
+        ok &= Check(expandedRect.w <= 696.0f && expandedRect.y >= 8.0f,
+                    "Expanded overlay must grow upward cleanly inside bounds");
+        ok &= Check(snapshot.HasRamInfo && snapshot.HasVramInfo && snapshot.HasGpuTempC &&
+                    snapshot.ThreadCpuPercents.size() == 16u && snapshot.ThreadsExpanded,
+                    "Stats snapshot must propagate RAM, VRAM, GPU Temp, and 16-thread CPU data");
         return ok;
     }
 
@@ -164,6 +257,7 @@ int main() {
     ok &= TestCpuComputation();
     ok &= TestGpuPdhAggregation();
     ok &= TestFallbackAndHistory();
+    ok &= TestPerThreadCpuAndFormatters();
     ok &= TestHeadlessImGuiOverlayDraw();
     if (!ok) {
         std::cerr << "KitePerformanceOverlayTests FAILED\n";

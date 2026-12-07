@@ -1130,11 +1130,18 @@ void EditorLayer::OnImGuiRender() {
     RenderStatusBar();
     if (m_ShowFpsOverlay && m_HasStatusBarFpsAnchor) {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
+        bool vsyncEnabled = Kite::Application::Get().GetWindow().IsVSync();
+        const bool prevVsync = vsyncEnabled;
         m_ViewportHudPerfRect = m_FpsOverlay.DrawAnchoredOverlay(
             m_StatusBarFpsAnchor,
             vp->WorkPos,
             ImVec2(vp->WorkPos.x + vp->WorkSize.x, vp->WorkPos.y + vp->WorkSize.y),
-            &m_ShowFpsOverlay);
+            &m_ShowFpsOverlay,
+            &vsyncEnabled);
+        if (vsyncEnabled != prevVsync) {
+            Kite::Application::Get().GetWindow().SetVSync(vsyncEnabled);
+            m_EditorPreferences.Save(Kite::Application::Get().GetWindow());
+        }
     } else {
         m_FpsOverlay.SetHardwarePollingEnabled(false);
         m_ViewportHudPerfRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
