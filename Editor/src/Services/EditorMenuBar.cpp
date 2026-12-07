@@ -789,6 +789,7 @@ void EditorLayer::RenderMainMenuBar() {
                     selUUID,
                     m_SceneState != SceneState::Edit);
             }
+            ImGui::MenuItem("FPS & Hardware Monitor", nullptr, &m_ShowFpsOverlay);
             ImGui::MenuItem("Profiler & Diagnostics", nullptr, &m_ShowTelemetry);
             ImGui::MenuItem("NavMesh Baker", nullptr, &m_ShowNavMeshBaker);
             ImGui::MenuItem("Physics Wireframe", "F1", &m_ShowPhysicsDebug);
@@ -1039,14 +1040,33 @@ void EditorLayer::RenderStatusBar() {
         }
 
         const std::string sceneName = m_CurrentScenePath.empty() ? "Untitled Scene" : Kite::PathToUtf8(m_CurrentScenePath.filename());
-        const std::string rightText = std::string(rhiName) + "  |  " + std::to_string(static_cast<int>(fps)) + " FPS (" +
-                                      std::to_string(static_cast<int>(ms)) + " ms)  |  " + sceneName;
+        const std::string prefixText = std::string(rhiName) + "  |  ";
+        const std::string fpsText = std::to_string(static_cast<int>(fps)) + " FPS (" + std::to_string(static_cast<int>(ms)) + " ms)";
+        const std::string suffixText = "  |  " + sceneName;
 
-        const float textWidth = ImGui::CalcTextSize(rightText.c_str()).x;
+        const ImVec2 prefixSz = ImGui::CalcTextSize(prefixText.c_str());
+        const ImVec2 fpsSz = ImGui::CalcTextSize(fpsText.c_str());
+        const ImVec2 suffixSz = ImGui::CalcTextSize(suffixText.c_str());
+        const float textWidth = prefixSz.x + fpsSz.x + suffixSz.x;
         const float rightX = statusBarSize.x - textWidth - 14.0f;
         if (rightX > ImGui::GetCursorPosX()) {
             ImGui::SameLine(rightX);
-            ImGui::TextColored(Kite::EditorTheme::TextMuted, "%s", rightText.c_str());
+            ImGui::TextColored(Kite::EditorTheme::TextMuted, "%s", prefixText.c_str());
+            ImGui::SameLine(0.0f, 0.0f);
+            const ImVec2 fpsPos = ImGui::GetCursorScreenPos();
+            if (ImGui::InvisibleButton("##StatusBarFpsToggle", ImVec2(fpsSz.x, fpsSz.y))) {
+                m_ShowFpsOverlay = !m_ShowFpsOverlay;
+            }
+            const bool fpsHovered = ImGui::IsItemHovered();
+            const ImVec4 fpsColor = fpsHovered
+                ? Kite::EditorTheme::AccentPrimaryHover
+                : (m_ShowFpsOverlay ? Kite::EditorTheme::TextSecondary : Kite::EditorTheme::TextMuted);
+            dl->AddText(fpsPos, Kite::EditorTheme::ToU32(fpsColor), fpsText.c_str());
+            if (fpsHovered) {
+                ImGui::SetTooltip("Click to %s compact FPS / CPU / GPU chart", m_ShowFpsOverlay ? "hide" : "show");
+            }
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::TextColored(Kite::EditorTheme::TextMuted, "%s", suffixText.c_str());
         }
     }
     ImGui::End();

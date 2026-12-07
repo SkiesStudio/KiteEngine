@@ -882,6 +882,7 @@ void EditorLayer::RenderDebugOverlayPopup() {
     }
 
     ImGui::Separator();
+    ImGui::Checkbox("FPS & Hardware Monitor", &m_ShowFpsOverlay);
     ImGui::Checkbox("Physics Wireframe [F1]", &m_ShowPhysicsDebug);
     m_ViewportDebugDraw.ShowPhysicsDebug = m_ShowPhysicsDebug;
     if (m_ShowPhysicsDebug) {

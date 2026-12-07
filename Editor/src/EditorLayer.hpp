@@ -3,6 +3,7 @@
 #include <Kite/Layer.hpp>
 #include <Kite/PerspectiveCameraController.hpp>
 #include <Kite/Skybox.hpp>
+#include <Kite/PerformanceOverlayWidget.hpp>
 #include <Kite/ProfilerPanel.hpp>
 #include <Kite/NavMeshBakerPanel.hpp>
 #include <Kite/SceneHierarchyPanel.hpp>
@@ -202,6 +203,7 @@ private:
     ImVec4 m_ViewportHudLeftRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     ImVec4 m_ViewportHudRightRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     ImVec4 m_ViewportHudPilotRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    ImVec4 m_ViewportHudPerfRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     float m_ViewportHudRightWidth = 270.0f;
     // Advanced Post-Processing & Lighting Features (Group 1 - M30 Tier-A High Defaults)
     bool m_EnableShadows = true;
@@ -427,7 +429,9 @@ private:
     bool m_ShowUIPalette = true;
     bool m_ShowPluginsPanel = false;
     bool m_ShowTelemetry = false;
+    bool m_ShowFpsOverlay = true;
     bool m_ShowNavMeshBaker = false;
+    Kite::PerformanceOverlayWidget m_FpsOverlay;
     bool m_ResetLayout = true;
     Kite::ViewportDebugDrawSettings m_ViewportDebugDraw;
     bool m_PinDebugOverlayPopup = false;

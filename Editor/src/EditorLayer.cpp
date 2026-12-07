@@ -524,6 +524,7 @@ void EditorLayer::OnDetach() {
     m_AssetPreviewPanel.ShutdownPreview();
     m_PrefabStudioPanel.ShutdownPreview();
     m_EditorCanvas.Shutdown();
+    m_FpsOverlay.Shutdown();
     ShutdownWorkspaceTabs();
     m_ImGuiLayer = nullptr;
 
@@ -833,6 +834,7 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
     if (m_PluginSession) m_PluginSession->ResumeJobs();
     Kite::ScriptCompiler::Get().PollCompletion();
     m_LastDeltaTime = ts.GetSeconds();
+    m_FpsOverlay.RecordFrame(m_LastDeltaTime, Kite::RenderService::Get().GetLastFrameDiagnostics());
 
     m_ShaderHotReloadAccumSeconds += std::max(0.0f, m_LastDeltaTime);
     if (m_ShaderHotReloadAccumSeconds >= 1.0f) {
@@ -957,6 +959,7 @@ void EditorLayer::OnImGuiRender() {
         m_ViewportHovered = false;
         m_ViewportFocused = false;
         Kite::Input::SetViewportHovered(false);
+        m_FpsOverlay.SetHardwarePollingEnabled(false);
 
         RenderActiveWorkspaceTab(*activeStudioTab, dockspacePos, dockspaceSize);
     } else {

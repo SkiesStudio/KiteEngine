@@ -2384,6 +2384,26 @@ if(KITE_BUILD_EDITOR)
     )
     set_tests_properties(KiteM40EditorIconRasterTests PROPERTIES LABELS "editor-ui;cpu;m40" TIMEOUT 60)
 
+    add_executable(KitePerformanceOverlayTests
+        src/Test_PerformanceOverlay.cpp
+    )
+    target_link_libraries(KitePerformanceOverlayTests PRIVATE
+        Kite::EditorUI
+        Kite::Engine
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KitePerformanceOverlayTests)
+    endif()
+    if(MSVC)
+        target_compile_options(KitePerformanceOverlayTests PRIVATE /FS)
+    endif()
+    add_test(
+        NAME KitePerformanceOverlayTests
+        COMMAND KitePerformanceOverlayTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(KitePerformanceOverlayTests PROPERTIES LABELS "editor-ui;diagnostics;cpu" TIMEOUT 60)
+
     add_executable(KiteM41PluginPanelContractTests
         src/Test_M41PluginPanelContract.cpp
     )

@@ -11,6 +11,7 @@ add_library(KiteEditorUI STATIC
     src/EditorIconAtlas.cpp
     src/EditorWidgets.cpp
     src/EditorAssetSpawnHelper.cpp
+    src/PerformanceOverlayWidget.cpp
     src/ProfilerPanel.cpp
     src/NavMeshBakerPanel.cpp
     src/ConsolePanel.cpp
