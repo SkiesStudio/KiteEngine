@@ -240,32 +240,34 @@ namespace Kite {
 
                 tipOffset += st.TipWorldVel * subDt;
 
-                // Capsule collider push-out (performed in float meters centered on boneWorldPosD)
-                for (const auto& wc : worldCapsules) {
-                    const glm::vec3 capA = glm::vec3(wc.PosAD - boneWorldPosD);
-                    const glm::vec3 capB = glm::vec3(wc.PosBD - boneWorldPosD);
-                    const glm::vec3 closest = ClosestPointOnSegment(tipOffset, capA, capB);
-                    const glm::vec3 diff = tipOffset - closest;
-                    const float minDist = wc.Radius + std::max(0.0f, cfg.ColliderRadius);
-                    const float dLen = glm::length(diff);
-                    if (dLen < minDist) {
-                        const glm::vec3 pushDir = (dLen > 1e-5f) ? (diff / dLen) : restDirWorld;
-                        tipOffset = closest + pushDir * minDist;
-                        const float intoColVel = glm::dot(st.TipWorldVel, pushDir);
-                        if (intoColVel < 0.0f) {
-                            st.TipWorldVel -= pushDir * intoColVel;
+                // Iterative projection: cone limit + fixed length + capsule collider push-out
+                glm::vec3 finalDir = restDirWorld;
+                for (int proj = 0; proj < 4; ++proj) {
+                    for (const auto& wc : worldCapsules) {
+                        const glm::vec3 capA = glm::vec3(wc.PosAD - boneWorldPosD);
+                        const glm::vec3 capB = glm::vec3(wc.PosBD - boneWorldPosD);
+                        const glm::vec3 closest = ClosestPointOnSegment(tipOffset, capA, capB);
+                        const glm::vec3 diff = tipOffset - closest;
+                        const float minDist = wc.Radius + std::max(0.0f, cfg.ColliderRadius);
+                        const float dLen = glm::length(diff);
+                        if (dLen < minDist) {
+                            const glm::vec3 pushDir = (dLen > 1e-5f) ? (diff / dLen) : restDirWorld;
+                            tipOffset = closest + pushDir * minDist;
+                            const float intoColVel = glm::dot(st.TipWorldVel, pushDir);
+                            if (intoColVel < 0.0f) {
+                                st.TipWorldVel -= pushDir * intoColVel;
+                            }
                         }
                     }
+
+                    const float offLen = glm::length(tipOffset);
+                    finalDir = (offLen > 1e-5f) ? (tipOffset / offLen) : restDirWorld;
+                    finalDir = ClampDirectionToCone(finalDir, restDirWorld, cfg.MaxConeAngleRadians);
+                    tipOffset = finalDir * worldBoneLen;
                 }
 
-                // Cone limit & fixed bone length constraint
-                const float offLen = glm::length(tipOffset);
-                glm::vec3 dir = (offLen > 1e-5f) ? (tipOffset / offLen) : restDirWorld;
-                dir = ClampDirectionToCone(dir, restDirWorld, cfg.MaxConeAngleRadians);
-                tipOffset = dir * worldBoneLen;
-
                 // Remove radial velocity so inextensible constraint never induces jitter.
-                st.TipWorldVel -= dir * glm::dot(st.TipWorldVel, dir);
+                st.TipWorldVel -= finalDir * glm::dot(st.TipWorldVel, finalDir);
             }
 
             st.TipWorldPosD = boneWorldPosD + glm::dvec3(tipOffset);

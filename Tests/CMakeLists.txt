@@ -2957,3 +2957,20 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM38MorphTargetsTests_GPU PROPERTIES LABELS "m38;animation;morph;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM38ProceduralIKAndSpringsTests
+    src/Test_M38ProceduralIKAndSprings.cpp
+)
+target_link_libraries(KiteM38ProceduralIKAndSpringsTests PRIVATE Kite::Engine)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM38ProceduralIKAndSpringsTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM38ProceduralIKAndSpringsTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM38ProceduralIKAndSpringsTests
+    COMMAND KiteM38ProceduralIKAndSpringsTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM38ProceduralIKAndSpringsTests PROPERTIES LABELS "m38;animation;ik;spring;cpu" TIMEOUT 120)

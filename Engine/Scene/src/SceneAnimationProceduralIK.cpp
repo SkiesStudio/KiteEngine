@@ -381,8 +381,9 @@ namespace Kite::SceneAnimationDetail {
         const double windSimTime = runtimeScene ? runtimeScene->GetDeterministicSimTimeSeconds() : 0.0;
 
         if (!forceSerial && itemCount > 1u && JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
-            JobSystem::ParallelFor(itemCount, [&](uint32_t index, uint32_t /*threadNum*/) {
-                ExecuteWorkItem(workItems[index], dt, windField, windSimTime);
+            ProceduralIKWorkItem* itemsData = workItems.data();
+            JobSystem::ParallelFor(itemCount, [itemsData, dt, windField, windSimTime](uint32_t index, uint32_t /*threadNum*/) {
+                ExecuteWorkItem(itemsData[index], dt, windField, windSimTime);
             }, 1u);
         } else {
             for (uint32_t i = 0u; i < itemCount; ++i) {
