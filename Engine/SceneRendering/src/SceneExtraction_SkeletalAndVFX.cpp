@@ -489,7 +489,10 @@ namespace Kite::Detail::SceneExtract {
                     world.VFX.GpuBridgeSpawns.push_back(bs);
                 }
                 step.ResetPool = stack.GpuResetPending;
+                step.PrewarmTickCount = std::min<uint32_t>(stack.GpuPendingPrewarmTicks, 600u);
+                step.PrewarmStepDt = std::max(stack.GpuPrewarmStepDt, 1e-4f);
                 step.SimulateStep = (step.ResetPool ||
+                                     step.PrewarmTickCount > 0u ||
                                      stack.GpuLogicalTickID > stack.GpuConsumedTickID ||
                                      stack.GpuPendingDeltaTime > 0.0f ||
                                      stack.GpuPendingSpawns > 0u ||
@@ -637,6 +640,13 @@ namespace Kite::Detail::SceneExtract {
                         ? static_cast<float>(std::max(1u, stack.Config.CurlNoise.Octaves))
                         : 0.0f;
                 params.CurlNoiseScrollAndOctaves = glm::vec4(stack.Config.CurlNoise.ScrollSpeed, curlOctavesF);
+                const glm::vec3 prevPosRel = stack.GpuHasPrevWorldPos
+                    ? (motionResolver.ApplyOrigin
+                           ? glm::vec3(glm::dvec3(stack.GpuLastExtractedPrevWorldPos) - motionResolver.ViewOriginD)
+                           : stack.GpuLastExtractedPrevWorldPos)
+                    : pos;
+                params.PrevEmitterPosAndDistance = glm::vec4(
+                    prevPosRel, static_cast<float>(stack.GpuPendingDistanceSpawns));
                 params.LwcOriginShiftAndBuoyancy = glm::vec4(
                     0.0f, 0.0f, 0.0f,
                     stack.Config.Modules.Forces ? stack.Config.Buoyancy : 0.0f);
@@ -645,6 +655,8 @@ namespace Kite::Detail::SceneExtract {
                 params.OrbitalCenterAndFlags = glm::vec4(
                     stack.Config.OrbitalCenterOffset,
                     stack.Config.OrbitalVelocityEnabled ? 1.0f : 0.0f);
+                params.EmitterWorldVelocityAndFlags = glm::vec4(
+                    stack.GpuEmitterWorldVelocity, stack.Config.EmitterVelocityInheritance);
                 if (stack.Config.Modules.Forces && glm::length(stack.Config.Wind) > 1e-5f) {
                     params.EmitterWindAndInfluence = glm::vec4(stack.Config.Wind, stack.Config.WindInfluence);
                 } else {

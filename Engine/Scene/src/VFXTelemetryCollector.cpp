@@ -14,6 +14,9 @@ namespace Kite {
                         stack.GpuLogicalTickID == logicalTickID) {
                         stack.GpuPendingDeltaTime = 0.0f;
                         stack.GpuPendingSpawns = 0u;
+                        stack.GpuPendingDistanceSpawns = 0u;
+                        stack.GpuPendingPrewarmTicks = 0u;
+                        stack.GpuLastExtractedPrevWorldPos = stack.GpuPrevWorldPos;
                         stack.GpuResetPending = false;
                         stack.GpuConsumedTickID = logicalTickID;
                         stack.GpuBridgePositionsAndScales.clear();

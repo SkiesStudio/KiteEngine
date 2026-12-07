@@ -46,18 +46,25 @@ namespace Kite::VFXRoutePolicy {
                 return true;
             }
             if (!cfg.ForceFields.empty()) {
-                outCode = "VFX_ROUTE_FORCE_FIELDS_CPU_ONLY";
-                outReason = "ParticleForceField array requires CPU simulation; falling back to CPU.";
-                return true;
+                if (!context.SupportsGpuForceFields) {
+                    outCode = "VFX_ROUTE_FORCE_FIELDS_CPU_ONLY";
+                    outReason = "ForceField GPU evaluation is not enabled on this route; falling back to CPU.";
+                    return true;
+                }
+                if (cfg.ForceFields.size() > context.MaxGpuForceFields) {
+                    outCode = "VFX_ROUTE_FORCE_FIELDS_CAP_EXCEEDED";
+                    outReason = "ParticleForceField count exceeds bounded GPU cap; falling back to CPU.";
+                    return true;
+                }
             }
-            if (cfg.RateOverDistance > 0.0f) {
+            if (cfg.RateOverDistance > 0.0f && !context.SupportsGpuRateOverDistance) {
                 outCode = "VFX_ROUTE_DISTANCE_EMISSION_CPU_ONLY";
-                outReason = "RateOverDistance emission requires CPU simulation; falling back to CPU.";
+                outReason = "RateOverDistance GPU emission is not enabled on this route; falling back to CPU.";
                 return true;
             }
-            if (cfg.PrewarmTime > 0.0f) {
+            if (cfg.PrewarmTime > 0.0f && !context.SupportsGpuPrewarm) {
                 outCode = "VFX_ROUTE_PREWARM_CPU_ONLY";
-                outReason = "Emitter PrewarmTime requires CPU simulation; falling back to CPU.";
+                outReason = "Emitter GPU PrewarmTime is not enabled on this route; falling back to CPU.";
                 return true;
             }
             const bool isEventSource = context.EmitterIsEventSource ||

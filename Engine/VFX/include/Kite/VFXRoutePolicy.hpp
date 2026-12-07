@@ -18,7 +18,11 @@ namespace Kite {
         bool SupportsGpuMeshSurfaceShape = false;
         bool SupportsGpuScenePhysicsCollision = false;
         bool SupportsGpuAnalyticCollision = false;
-        bool SupportsGpuCurlNoise = false;
+        bool SupportsGpuCurlNoise = true;
+        bool SupportsGpuForceFields = true;
+        uint32_t MaxGpuForceFields = 32u;
+        bool SupportsGpuRateOverDistance = true;
+        bool SupportsGpuPrewarm = true;
         bool SupportsGpuSubEmitterSource = false;
         bool EmitterIsEventSource = false;
     };

@@ -326,6 +326,9 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
             } else {
                 float normAge = clamp(s.Age / max(s.Lifetime, 1e-4), 0.0, 1.0);
                 bool isLocalSim = (u_FlagsAndBridge.x != 0u);
+                if (!isLocalSim) {
+                    s.Position += u_LwcOriginShiftAndBuoyancy.xyz;
+                }
                 float3 accel = float3(
                     u_ConstantAccelAndGravity.x,
                     u_ConstantAccelAndGravity.y + u_ConstantAccelAndGravity.w + u_LwcOriginShiftAndBuoyancy.w,
@@ -536,12 +539,39 @@ void SpawnCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex) {
             s.StartColor = b.Color * u_StartColor;
             s.StartSize *= max(b.Scale, 0.01);
             s.EndSize *= max(b.Scale, 0.01);
-        } else if (simLocal) {
-            s.Position = localOffset;
-            s.Velocity = localDir * speed;
         } else {
-            s.Position = mul(u_LocalToWorld, float4(localOffset, 1.0)).xyz;
-            s.Velocity = mul((float3x3)u_LocalToWorld, localDir * speed);
+            uint nonBridgeTotal = actualSpawns - bridgeCount;
+            uint nonBridgeIdx = spawnIdx - bridgeCount;
+            uint distCount = min(uint(max(0.0, u_PrevEmitterPosAndDistance.w + 0.5)), nonBridgeTotal);
+            uint rateCount = nonBridgeTotal - distCount;
+            if (simLocal) {
+                s.Position = localOffset;
+                s.Velocity = localDir * speed;
+                if (u_EmitterWorldVelocityAndFlags.w != 0.0) {
+                    float3 c0 = float3(u_LocalToWorld[0][0], u_LocalToWorld[1][0], u_LocalToWorld[2][0]);
+                    float3 c1 = float3(u_LocalToWorld[0][1], u_LocalToWorld[1][1], u_LocalToWorld[2][1]);
+                    float3 c2 = float3(u_LocalToWorld[0][2], u_LocalToWorld[1][2], u_LocalToWorld[2][2]);
+                    float3 inhWS = u_EmitterWorldVelocityAndFlags.xyz * u_EmitterWorldVelocityAndFlags.w;
+                    float3 inhLS = float3(
+                        dot(inhWS, c0) / max(dot(c0, c0), 1e-6),
+                        dot(inhWS, c1) / max(dot(c1, c1), 1e-6),
+                        dot(inhWS, c2) / max(dot(c2, c2), 1e-6));
+                    s.Velocity += inhLS;
+                }
+            } else {
+                s.Position = mul(u_LocalToWorld, float4(localOffset, 1.0)).xyz;
+                if (distCount > 0u && nonBridgeIdx >= rateCount) {
+                    uint dk = nonBridgeIdx - rateCount;
+                    float alpha = (float(dk) + 0.5) / float(distCount);
+                    float3 currOrigin = mul(u_LocalToWorld, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+                    float3 subOrigin = lerp(u_PrevEmitterPosAndDistance.xyz, currOrigin, alpha);
+                    s.Position += (subOrigin - currOrigin);
+                }
+                s.Velocity = mul((float3x3)u_LocalToWorld, localDir * speed);
+                if (u_EmitterWorldVelocityAndFlags.w != 0.0) {
+                    s.Velocity += u_EmitterWorldVelocityAndFlags.xyz * u_EmitterWorldVelocityAndFlags.w;
+                }
+            }
         }
 
         g_StateBuffer[slot] = s;

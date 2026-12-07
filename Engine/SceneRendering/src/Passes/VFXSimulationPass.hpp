@@ -88,6 +88,8 @@ namespace Kite::Passes {
             uint64_t LastSimulatedLogicalTickID = 0ull;
             uint64_t LastTouchedFrame = 0ull;
             bool Initialized = false;
+            glm::dvec3 LastViewOriginD{0.0};
+            bool HasLastViewOriginD = false;
 
             RHI::RHIBuffer StateBuffer;
             RHI::RHIBuffer FreeStackBuffer;
@@ -109,6 +111,10 @@ namespace Kite::Passes {
             uint32_t PendingRateSpawns = 0u;
             uint32_t BridgeSpawnOffset = 0u;
             uint32_t BridgeSpawnCount = 0u;
+            uint32_t PrewarmTickCount = 0u;
+            float PrewarmStepDt = 1.0f / 60.0f;
+            uint32_t PrewarmCBBaseOffsetBytes = 0u;
+            std::vector<uint32_t> PrewarmTickSpawns;
             bool NeedsInit = false;
             bool NeedsSimulate = false;
             VFXGpuUberParams Params{};

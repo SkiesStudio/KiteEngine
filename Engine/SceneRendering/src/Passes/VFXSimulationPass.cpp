@@ -618,7 +618,11 @@ namespace Kite::Passes {
         slot.AsyncReadbackPending = false;
 
         const uint32_t stepCount = static_cast<uint32_t>(world.VFX.GpuEmitters.size());
-        if (!EnsureSlotParamsCapacity(slot, stepCount) ||
+        uint32_t totalCbSlices = stepCount;
+        for (uint32_t idx = 0u; idx < stepCount; ++idx) {
+            totalCbSlices += std::min<uint32_t>(world.VFX.GpuEmitters[idx].PrewarmTickCount, 600u);
+        }
+        if (!EnsureSlotParamsCapacity(slot, totalCbSlices) ||
             !EnsureSlotDescriptorSets(slot, stepCount) ||
             !EnsureSlotAsyncReadbackCapacity(slot, stepCount)) {
             return false;
@@ -649,8 +653,13 @@ namespace Kite::Passes {
         }
 
         const uint32_t paramsStride = static_cast<uint32_t>(sizeof(VFXGpuUberParams));
-        m_ScratchCBBytes.resize(static_cast<size_t>(stepCount) * paramsStride);
+        m_ScratchCBBytes.resize(static_cast<size_t>(totalCbSlices) * paramsStride);
         std::fill(m_ScratchCBBytes.begin(), m_ScratchCBBytes.end(), static_cast<uint8_t>(0u));
+        uint32_t nextExtraSliceIndex = stepCount;
+        const bool hasOrigin = world.VFX.HasViewOriginD || world.HasViewOrigin;
+        const glm::dvec3 currentOriginD = world.VFX.HasViewOriginD
+            ? world.VFX.ViewOriginD
+            : (world.HasViewOrigin ? world.ViewOriginD : glm::dvec3(0.0));
 
         m_PreparedSteps.reserve(stepCount);
         for (uint32_t idx = 0u; idx < stepCount; ++idx) {
@@ -698,11 +707,35 @@ namespace Kite::Passes {
             step.BridgeSpawnOffset = src.BridgeSpawnOffset;
             step.BridgeSpawnCount = src.BridgeSpawnCount;
             step.NeedsInit = (!pool->Initialized || src.ResetPool);
+            step.PrewarmTickCount = step.NeedsInit ? std::min<uint32_t>(src.PrewarmTickCount, 600u) : 0u;
+            step.PrewarmStepDt = std::max(src.PrewarmStepDt, 1e-4f);
             step.NeedsSimulate = step.NeedsInit ||
+                                 (step.PrewarmTickCount > 0u) ||
                                  (src.SimulateStep && src.LogicalTickID != pool->LastSimulatedLogicalTickID);
             step.Params = src.Params;
             step.Params.CountsAndSeed.x = pool->Capacity;
             step.Params.BridgeSliceAndReserved.x = step.BridgeSpawnOffset;
+
+            if (hasOrigin && pool->HasLastViewOriginD && !step.NeedsInit && (src.Params.FlagsAndBridge.x == 0u)) {
+                const glm::dvec3 deltaD = currentOriginD - pool->LastViewOriginD;
+                if (glm::dot(deltaD, deltaD) > 1e-12) {
+                    step.Params.LwcOriginShiftAndBuoyancy.x = static_cast<float>(-deltaD.x);
+                    step.Params.LwcOriginShiftAndBuoyancy.y = static_cast<float>(-deltaD.y);
+                    step.Params.LwcOriginShiftAndBuoyancy.z = static_cast<float>(-deltaD.z);
+                    if (!step.NeedsSimulate) {
+                        step.NeedsSimulate = true;
+                        step.Params.TimeAndDrag.x = 0.0f;
+                        step.Params.CountsAndSeed.y = 0u;
+                        step.PendingRateSpawns = 0u;
+                        step.Params.FlagsAndBridge.z = 0u;
+                        step.BridgeSpawnCount = 0u;
+                    }
+                }
+            }
+            if (step.NeedsInit || step.NeedsSimulate) {
+                pool->LastViewOriginD = currentOriginD;
+                pool->HasLastViewOriginD = hasOrigin;
+            }
             if (slot.CurveLutTexture.IsValid()) {
                 step.Params.CurveLutMeta.x = slot.CurveLutWidth;
                 step.Params.CurveLutMeta.y = slot.CurveLutAllocRows;
@@ -721,6 +754,31 @@ namespace Kite::Passes {
             }
 
             std::memcpy(m_ScratchCBBytes.data() + step.ParamsCBOffsetBytes, &step.Params, sizeof(VFXGpuUberParams));
+            if (step.PrewarmTickCount > 0u) {
+                step.PrewarmCBBaseOffsetBytes = nextExtraSliceIndex * paramsStride;
+                step.PrewarmTickSpawns.resize(step.PrewarmTickCount, 0u);
+                float preAccum = 0.0f;
+                for (uint32_t pt = 0u; pt < step.PrewarmTickCount; ++pt) {
+                    VFXGpuUberParams preParams = step.Params;
+                    preParams.TimeAndDrag.x = step.PrewarmStepDt;
+                    preParams.TimeAndDrag.y = static_cast<float>(pt + 1u) * step.PrewarmStepDt;
+                    preAccum += std::max(0.0f, preParams.TimeAndDrag.w) * step.PrewarmStepDt;
+                    const uint32_t preSpawns = static_cast<uint32_t>(std::floor(preAccum));
+                    preAccum -= static_cast<float>(preSpawns);
+                    preParams.CountsAndSeed.y = preSpawns;
+                    preParams.FlagsAndBridge.z = 0u;
+                    preParams.FlagsAndBridge.w &= ~4u;
+                    preParams.PrevEmitterPosAndDistance.w = 0.0f;
+                    preParams.LwcOriginShiftAndBuoyancy.x = 0.0f;
+                    preParams.LwcOriginShiftAndBuoyancy.y = 0.0f;
+                    preParams.LwcOriginShiftAndBuoyancy.z = 0.0f;
+                    step.PrewarmTickSpawns[pt] = preSpawns;
+                    const size_t sliceOffset = static_cast<size_t>(step.PrewarmCBBaseOffsetBytes) +
+                                               static_cast<size_t>(pt) * paramsStride;
+                    std::memcpy(m_ScratchCBBytes.data() + sliceOffset, &preParams, sizeof(VFXGpuUberParams));
+                }
+                nextExtraSliceIndex += step.PrewarmTickCount;
+            }
             m_PreparedSteps.push_back(step);
         }
 

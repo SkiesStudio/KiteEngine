@@ -71,6 +71,14 @@ namespace Kite {
         float GpuEmissionAccumulator = 0.0f;
         uint32_t GpuPendingSpawns = 0u;
         bool GpuResetPending = true;
+        bool GpuHasPrevWorldPos = false;
+        glm::vec3 GpuPrevWorldPos{0.0f};
+        glm::vec3 GpuLastExtractedPrevWorldPos{0.0f};
+        glm::vec3 GpuEmitterWorldVelocity{0.0f};
+        float GpuDistanceAccumulator = 0.0f;
+        uint32_t GpuPendingDistanceSpawns = 0u;
+        uint32_t GpuPendingPrewarmTicks = 0u;
+        float GpuPrewarmStepDt = 1.0f / 60.0f;
         VFXEmitterGraph VisualGraph;
         std::vector<glm::vec4> GpuBridgePositionsAndScales;
         std::vector<glm::vec4> GpuBridgeVelocitiesAndSalts;

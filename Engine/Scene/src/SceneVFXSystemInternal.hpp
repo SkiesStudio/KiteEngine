@@ -117,6 +117,14 @@ namespace Kite {
             stack.GpuEmissionAccumulator = 0.0f;
             stack.GpuPendingSpawns = 0u;
             stack.GpuResetPending = true;
+            stack.GpuHasPrevWorldPos = false;
+            stack.GpuPrevWorldPos = glm::vec3(0.0f);
+            stack.GpuLastExtractedPrevWorldPos = glm::vec3(0.0f);
+            stack.GpuEmitterWorldVelocity = glm::vec3(0.0f);
+            stack.GpuDistanceAccumulator = 0.0f;
+            stack.GpuPendingDistanceSpawns = 0u;
+            stack.GpuPendingPrewarmTicks = 0u;
+            stack.GpuPrewarmStepDt = 1.0f / 60.0f;
             stack.GpuLogicalTickID += 1ull;
             stack.GpuBridgePositionsAndScales.clear();
             stack.GpuBridgeVelocitiesAndSalts.clear();

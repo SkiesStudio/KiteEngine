@@ -123,11 +123,33 @@ namespace Kite {
     void SceneVFXSystem::PrewarmInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene) {
         const float fixedStep = static_cast<float>(std::max(inst.Transport.GetFixedStepSeconds(), 1e-4));
         for (auto& stack : inst.Emitters) {
-            if (stack.System && stack.Enabled && !stack.TriggerOnly && stack.Config.PlayOnAwake &&
+            if (stack.Enabled && !stack.TriggerOnly && stack.Config.PlayOnAwake &&
                 stack.Config.PrewarmTime > 0.0f) {
                 const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
-                stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
-                stack.System->Prewarm(stack.Config.PrewarmTime, fixedStep);
+                if (stack.ResolvedRoute == VFXExecutionRoute::GPU) {
+                    const uint32_t prewarmTicks = std::min<uint32_t>(
+                        600u, static_cast<uint32_t>(std::ceil(static_cast<double>(stack.Config.PrewarmTime) / static_cast<double>(fixedStep))));
+                    if (prewarmTicks > 0u) {
+                        stack.GpuPendingPrewarmTicks = prewarmTicks;
+                        stack.GpuPrewarmStepDt = fixedStep;
+                        stack.GpuResetPending = true;
+                        stack.GpuSimulationTime = static_cast<float>(prewarmTicks) * fixedStep;
+                        stack.GpuCycleTime = stack.GpuSimulationTime;
+                        stack.GpuPendingDeltaTime = 0.0f;
+                        stack.GpuPendingSpawns = 0u;
+                        stack.GpuPendingDistanceSpawns = 0u;
+                        stack.GpuEmissionAccumulator = 0.0f;
+                        stack.GpuDistanceAccumulator = 0.0f;
+                        stack.GpuHasPrevWorldPos = true;
+                        stack.GpuPrevWorldPos = t.Translation;
+                        stack.GpuLastExtractedPrevWorldPos = t.Translation;
+                        stack.GpuEmitterWorldVelocity = glm::vec3(0.0f);
+                        stack.GpuLogicalTickID += 1ull;
+                    }
+                } else if (stack.System) {
+                    stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
+                    stack.System->Prewarm(stack.Config.PrewarmTime, fixedStep);
+                }
             }
         }
         if (inst.EffectiveDefinition.WarmStartSeconds > 0.0f) {
@@ -315,6 +337,25 @@ namespace Kite {
             for (auto& stack : inst.Emitters) {
                 if (stack.Enabled && stack.ResolvedRoute == VFXExecutionRoute::GPU) {
                     const float effectiveEmitScale = stack.System ? stack.System->GetEmissionScale() : 1.0f;
+                    const auto emTransform = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
+                    const float distMoved = stack.GpuHasPrevWorldPos
+                        ? glm::length(emTransform.Translation - stack.GpuPrevWorldPos)
+                        : 0.0f;
+                    const bool teleportCut = stack.GpuHasPrevWorldPos &&
+                        stack.Config.TeleportThreshold > 0.0f &&
+                        distMoved > stack.Config.TeleportThreshold;
+                    if (!stack.GpuHasPrevWorldPos || teleportCut || dt <= 1e-6f) {
+                        stack.GpuEmitterWorldVelocity = glm::vec3(0.0f);
+                        stack.GpuLastExtractedPrevWorldPos = emTransform.Translation;
+                    } else {
+                        stack.GpuEmitterWorldVelocity = (emTransform.Translation - stack.GpuPrevWorldPos) / dt;
+                        if (stack.GpuPendingDistanceSpawns == 0u) {
+                            stack.GpuLastExtractedPrevWorldPos = stack.GpuPrevWorldPos;
+                        }
+                    }
+                    stack.GpuPrevWorldPos = emTransform.Translation;
+                    stack.GpuHasPrevWorldPos = true;
+
                     stack.GpuSimulationTime += dt;
                     stack.GpuCycleTime += dt;
                     stack.GpuPendingDeltaTime += dt;
@@ -330,12 +371,22 @@ namespace Kite {
                                          activeTimeWindow;
 
                     uint32_t spawnsThisTick = 0u;
+                    uint32_t distSpawnsThisTick = 0u;
                     if (canEmit && effectiveEmitScale > 0.0f) {
                         stack.GpuEmissionAccumulator +=
                             std::max(0.0f, stack.Config.EmissionRate) * effectiveEmitScale * dt;
                         const uint32_t rateCount = static_cast<uint32_t>(std::floor(stack.GpuEmissionAccumulator));
                         stack.GpuEmissionAccumulator -= static_cast<float>(rateCount);
                         spawnsThisTick += rateCount;
+
+                        if (stack.Config.RateOverDistance > 0.0f && !teleportCut && distMoved > 0.0f) {
+                            stack.GpuDistanceAccumulator +=
+                                distMoved * stack.Config.RateOverDistance * effectiveEmitScale;
+                            const float wholeDist = std::floor(stack.GpuDistanceAccumulator);
+                            distSpawnsThisTick = static_cast<uint32_t>(
+                                std::min(wholeDist, static_cast<float>(stack.GpuPoolCapacity)));
+                            stack.GpuDistanceAccumulator -= wholeDist;
+                        }
 
                         for (auto& burst : stack.Config.Bursts) {
                             while ((burst.Cycles == 0u || burst.CompletedCycles < burst.Cycles) &&
@@ -360,7 +411,8 @@ namespace Kite {
                     const uint32_t headroom = (stack.GpuPoolCapacity > stack.GpuPendingSpawns)
                         ? (stack.GpuPoolCapacity - stack.GpuPendingSpawns)
                         : 0u;
-                    uint32_t accepted = std::min(spawnsThisTick, headroom);
+                    const uint32_t desiredTotal = spawnsThisTick + distSpawnsThisTick;
+                    uint32_t accepted = std::min(desiredTotal, headroom);
                     if (spawnBudgetRemaining) {
                         const uint32_t budgeted = std::min(accepted, *spawnBudgetRemaining);
                         if (accepted > budgeted && droppedSpawnsCounter) {
@@ -369,7 +421,10 @@ namespace Kite {
                         *spawnBudgetRemaining -= budgeted;
                         accepted = budgeted;
                     }
+                    const uint32_t acceptedRate = std::min(accepted, spawnsThisTick);
+                    const uint32_t acceptedDist = accepted - acceptedRate;
                     stack.GpuPendingSpawns += accepted;
+                    stack.GpuPendingDistanceSpawns += acceptedDist;
                     instSpawnedThisTick += accepted;
                     continue;
                 }

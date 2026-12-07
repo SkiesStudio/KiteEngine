@@ -205,6 +205,7 @@ namespace Kite::Passes {
         bool anyInit = false;
         bool anySim = false;
         bool anySpawn = false;
+        uint32_t maxPrewarmTicks = 0u;
 
         for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
             const auto& step = m_PreparedSteps[i];
@@ -235,6 +236,9 @@ namespace Kite::Passes {
             anyInit = anyInit || step.NeedsInit;
             anySim = anySim || step.NeedsSimulate;
             anySpawn = anySpawn || hasSpawns;
+            if (step.PrewarmTickCount > maxPrewarmTicks) {
+                maxPrewarmTicks = step.PrewarmTickCount;
+            }
 
             activeEntries.push_back(ActiveEntry{i, &step, &pool, updatePipe, spawnPipe, hasSpawns});
         }
@@ -252,6 +256,172 @@ namespace Kite::Passes {
                 return false;
             }
             return true;
+        };
+
+        auto runSimWaveSequence = [&](const auto& includeFn, const auto& hasSpawnsFn, const auto& cbOffsetFn, bool stampLogicalTick) -> RenderPassResult {
+            bool seqAnySim = false;
+            bool seqAnySpawn = false;
+            for (const auto& entry : activeEntries) {
+                if (!includeFn(entry)) continue;
+                seqAnySim = true;
+                if (hasSpawnsFn(entry)) seqAnySpawn = true;
+            }
+            if (!seqAnySim) return {};
+
+            // Wave 1: PrepareTickCS writes prevAlive and UpdateAndCompactCS indirect dispatch args
+            if (!bindWriteArgsLayout()) {
+                return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs bridge set (prepare)");
+            }
+            cmd.SetPipeline(m_PrepareTickPipeline);
+            for (const auto& entry : activeEntries) {
+                if (!includeFn(entry)) continue;
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), cbOffsetFn(entry), nri::BindPoint::COMPUTE);
+                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs UAV set (prepare)");
+                }
+                cmd.Dispatch(1u, 1u, 1u);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+            }
+
+            // Barrier 1: Global compute UAV->UAV + batch transition SimDispatchArgsBuffer -> ArgumentBuffer
+            {
+                RHIBarrierGroup b1;
+                b1.AddGlobal(RHIAccess::ShaderResourceStorage, RHIAccess::ShaderResourceStorage,
+                             RHIPipelineStage::ComputeShader, RHIPipelineStage::ComputeShader);
+                for (const auto& entry : activeEntries) {
+                    if (!includeFn(entry)) continue;
+                    b1.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
+                                 RHIAccess::ShaderResourceStorage, RHIAccess::ArgumentBuffer,
+                                 RHIPipelineStage::ComputeShader, RHIPipelineStage::Indirect);
+                }
+                cmd.PipelineBarrier(b1);
+                ++m_LastFrameBarrierCount;
+            }
+
+            // Wave 2: UpdateAndCompactCS via DispatchIndirect on live prevAlive count
+            if (!bindIndirectLayout()) {
+                return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (update)");
+            }
+            for (const auto& entry : activeEntries) {
+                if (!includeFn(entry)) continue;
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), cbOffsetFn(entry), nri::BindPoint::COMPUTE);
+                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind Indirect UAV set (update)");
+                }
+                cmd.SetPipeline(entry.UpdatePipe);
+                cmd.DispatchIndirect(entry.Pool->SimDispatchArgsBuffer, 0ull);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+            }
+
+            // Barrier 2: Global compute UAV->UAV + transition SimDispatchArgsBuffer -> UAV for spawning pools only
+            {
+                RHIBarrierGroup b2;
+                b2.AddGlobal(RHIAccess::ShaderResourceStorage, RHIAccess::ShaderResourceStorage,
+                             RHIPipelineStage::ComputeShader, RHIPipelineStage::ComputeShader);
+                for (const auto& entry : activeEntries) {
+                    if (!includeFn(entry) || !hasSpawnsFn(entry)) continue;
+                    b2.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
+                                 RHIAccess::ArgumentBuffer, RHIAccess::ShaderResourceStorage,
+                                 RHIPipelineStage::Indirect, RHIPipelineStage::ComputeShader);
+                }
+                cmd.PipelineBarrier(b2);
+                ++m_LastFrameBarrierCount;
+            }
+
+            if (seqAnySpawn) {
+                // Wave 3: ReserveSpawnCS computes clamped spawn count and SpawnCS/FinalizeIndirectCS indirect args
+                if (!bindWriteArgsLayout()) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs bridge set (reserve)");
+                }
+                cmd.SetPipeline(m_ReserveSpawnPipeline);
+                for (const auto& entry : activeEntries) {
+                    if (!includeFn(entry) || !hasSpawnsFn(entry)) continue;
+                    cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), cbOffsetFn(entry), nri::BindPoint::COMPUTE);
+                    cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                    if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                        return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs UAV set (reserve)");
+                    }
+                    cmd.Dispatch(1u, 1u, 1u);
+                    ++m_LastFrameDispatchCount;
+                    if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+                }
+
+                // Barrier 3: Global compute UAV->UAV + transition spawning SimDispatchArgsBuffer -> ArgumentBuffer
+                {
+                    RHIBarrierGroup b3;
+                    b3.AddGlobal(RHIAccess::ShaderResourceStorage, RHIAccess::ShaderResourceStorage,
+                                 RHIPipelineStage::ComputeShader, RHIPipelineStage::ComputeShader);
+                    for (const auto& entry : activeEntries) {
+                        if (!includeFn(entry) || !hasSpawnsFn(entry)) continue;
+                        b3.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
+                                     RHIAccess::ShaderResourceStorage, RHIAccess::ArgumentBuffer,
+                                     RHIPipelineStage::ComputeShader, RHIPipelineStage::Indirect);
+                    }
+                    cmd.PipelineBarrier(b3);
+                    ++m_LastFrameBarrierCount;
+                }
+
+                // Wave 4: SpawnCS via DispatchIndirect on clamped reserved spawn count
+                if (!bindIndirectLayout()) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (spawn)");
+                }
+                for (const auto& entry : activeEntries) {
+                    if (!includeFn(entry) || !hasSpawnsFn(entry)) continue;
+                    cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), cbOffsetFn(entry), nri::BindPoint::COMPUTE);
+                    cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                    if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                        return RenderPassResult::Failed("VFXSimulation: failed to bind Indirect UAV set (spawn)");
+                    }
+                    cmd.SetPipeline(entry.SpawnPipe);
+                    cmd.DispatchIndirect(entry.Pool->SimDispatchArgsBuffer, 12ull);
+                    ++m_LastFrameDispatchCount;
+                    if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+                }
+
+                // Barrier 4: Global compute UAV->UAV before FinalizeIndirectCS
+                DispatchGlobalComputeBarrier(cmd);
+                ++m_LastFrameBarrierCount;
+            } else {
+                if (!bindIndirectLayout()) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (finalize)");
+                }
+            }
+
+            // Wave 5: FinalizeIndirectCS via DispatchIndirect at offset 24 (live finalAlive count)
+            cmd.SetPipeline(m_FinalizeIndirectPipeline);
+            for (const auto& entry : activeEntries) {
+                if (!includeFn(entry)) continue;
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), cbOffsetFn(entry), nri::BindPoint::COMPUTE);
+                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind Indirect UAV set (finalize)");
+                }
+                cmd.DispatchIndirect(entry.Pool->SimDispatchArgsBuffer, 24ull);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+                if (stampLogicalTick) {
+                    entry.Pool->LastSimulatedLogicalTickID = entry.Step->LogicalTickID;
+                }
+            }
+
+            // Restore SimDispatchArgsBuffer to ShaderResourceStorage so next tick or frame begins cleanly.
+            {
+                RHIBarrierGroup bRestore;
+                for (const auto& entry : activeEntries) {
+                    if (!includeFn(entry)) continue;
+                    bRestore.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
+                                       RHIAccess::ArgumentBuffer, RHIAccess::ShaderResourceStorage,
+                                       RHIPipelineStage::Indirect, RHIPipelineStage::ComputeShader);
+                }
+                if (!bRestore.IsEmpty()) {
+                    cmd.PipelineBarrier(bRestore);
+                }
+            }
+            return {};
         };
 
         // Wave 0: Initialize newly created or reset pools
@@ -277,157 +447,34 @@ namespace Kite::Passes {
             ++m_LastFrameBarrierCount;
         }
 
-        if (anySim) {
-            // Wave 1: PrepareTickCS writes prevAlive and UpdateAndCompactCS indirect dispatch args (all simulated pools)
-            if (!bindWriteArgsLayout()) {
-                return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs bridge set (prepare)");
-            }
-            cmd.SetPipeline(m_PrepareTickPipeline);
-            for (const auto& entry : activeEntries) {
-                if (!entry.Step->NeedsSimulate) continue;
-                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
-                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
-                if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
-                    return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs UAV set (prepare)");
+        // Bounded GPU prewarm ticks (<= 600 fixed ticks, run only for newly initialized/reset pools)
+        if (maxPrewarmTicks > 0u) {
+            const uint32_t paramsStride = static_cast<uint32_t>(sizeof(VFXGpuUberParams));
+            for (uint32_t pt = 0u; pt < maxPrewarmTicks; ++pt) {
+                auto preResult = runSimWaveSequence(
+                    [pt](const ActiveEntry& e) { return pt < e.Step->PrewarmTickCount; },
+                    [pt](const ActiveEntry& e) {
+                        return pt < e.Step->PrewarmTickSpawns.size() && e.Step->PrewarmTickSpawns[pt] > 0u;
+                    },
+                    [pt, paramsStride](const ActiveEntry& e) {
+                        return e.Step->PrewarmCBBaseOffsetBytes + pt * paramsStride;
+                    },
+                    false);
+                if (preResult.Status != RenderPassStatus::Supported) {
+                    return preResult;
                 }
-                cmd.Dispatch(1u, 1u, 1u);
-                ++m_LastFrameDispatchCount;
-                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-            }
-
-            // Barrier 1: Global compute UAV->UAV + batch transition SimDispatchArgsBuffer -> ArgumentBuffer
-            {
-                RHIBarrierGroup b1;
-                b1.AddGlobal(RHIAccess::ShaderResourceStorage, RHIAccess::ShaderResourceStorage,
-                             RHIPipelineStage::ComputeShader, RHIPipelineStage::ComputeShader);
-                for (const auto& entry : activeEntries) {
-                    if (!entry.Step->NeedsSimulate) continue;
-                    b1.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
-                                 RHIAccess::ShaderResourceStorage, RHIAccess::ArgumentBuffer,
-                                 RHIPipelineStage::ComputeShader, RHIPipelineStage::Indirect);
-                }
-                cmd.PipelineBarrier(b1);
-                ++m_LastFrameBarrierCount;
-            }
-
-            // Wave 2: UpdateAndCompactCS via DispatchIndirect on live prevAlive count
-            if (!bindIndirectLayout()) {
-                return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (update)");
-            }
-            for (const auto& entry : activeEntries) {
-                if (!entry.Step->NeedsSimulate) continue;
-                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
-                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
-                if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
-                    return RenderPassResult::Failed("VFXSimulation: failed to bind Indirect UAV set (update)");
-                }
-                cmd.SetPipeline(entry.UpdatePipe);
-                cmd.DispatchIndirect(entry.Pool->SimDispatchArgsBuffer, 0ull);
-                ++m_LastFrameDispatchCount;
-                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-            }
-
-            // Barrier 2: Global compute UAV->UAV + transition SimDispatchArgsBuffer -> UAV for spawning pools only
-            {
-                RHIBarrierGroup b2;
-                b2.AddGlobal(RHIAccess::ShaderResourceStorage, RHIAccess::ShaderResourceStorage,
-                             RHIPipelineStage::ComputeShader, RHIPipelineStage::ComputeShader);
-                for (const auto& entry : activeEntries) {
-                    if (!entry.HasSpawns) continue;
-                    b2.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
-                                 RHIAccess::ArgumentBuffer, RHIAccess::ShaderResourceStorage,
-                                 RHIPipelineStage::Indirect, RHIPipelineStage::ComputeShader);
-                }
-                cmd.PipelineBarrier(b2);
-                ++m_LastFrameBarrierCount;
-            }
-
-            if (anySpawn) {
-                // Wave 3: ReserveSpawnCS computes clamped spawn count and SpawnCS/FinalizeIndirectCS indirect args
-                if (!bindWriteArgsLayout()) {
-                    return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs bridge set (reserve)");
-                }
-                cmd.SetPipeline(m_ReserveSpawnPipeline);
-                for (const auto& entry : activeEntries) {
-                    if (!entry.HasSpawns) continue;
-                    cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
-                    cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
-                    if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
-                        return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs UAV set (reserve)");
-                    }
-                    cmd.Dispatch(1u, 1u, 1u);
-                    ++m_LastFrameDispatchCount;
-                    if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-                }
-
-                // Barrier 3: Global compute UAV->UAV + transition spawning SimDispatchArgsBuffer -> ArgumentBuffer
-                {
-                    RHIBarrierGroup b3;
-                    b3.AddGlobal(RHIAccess::ShaderResourceStorage, RHIAccess::ShaderResourceStorage,
-                                 RHIPipelineStage::ComputeShader, RHIPipelineStage::ComputeShader);
-                    for (const auto& entry : activeEntries) {
-                        if (!entry.HasSpawns) continue;
-                        b3.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
-                                     RHIAccess::ShaderResourceStorage, RHIAccess::ArgumentBuffer,
-                                     RHIPipelineStage::ComputeShader, RHIPipelineStage::Indirect);
-                    }
-                    cmd.PipelineBarrier(b3);
-                    ++m_LastFrameBarrierCount;
-                }
-
-                // Wave 4: SpawnCS via DispatchIndirect on clamped reserved spawn count
-                if (!bindIndirectLayout()) {
-                    return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (spawn)");
-                }
-                for (const auto& entry : activeEntries) {
-                    if (!entry.HasSpawns) continue;
-                    cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
-                    cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
-                    if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
-                        return RenderPassResult::Failed("VFXSimulation: failed to bind Indirect UAV set (spawn)");
-                    }
-                    cmd.SetPipeline(entry.SpawnPipe);
-                    cmd.DispatchIndirect(entry.Pool->SimDispatchArgsBuffer, 12ull);
-                    ++m_LastFrameDispatchCount;
-                    if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-                }
-
-                // Barrier 4: Global compute UAV->UAV before FinalizeIndirectCS
                 DispatchGlobalComputeBarrier(cmd);
-                ++m_LastFrameBarrierCount;
-            } else {
-                if (!bindIndirectLayout()) {
-                    return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (finalize)");
-                }
             }
+        }
 
-            // Wave 5: FinalizeIndirectCS via DispatchIndirect at offset 24 (live finalAlive count)
-            cmd.SetPipeline(m_FinalizeIndirectPipeline);
-            for (const auto& entry : activeEntries) {
-                if (!entry.Step->NeedsSimulate) continue;
-                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
-                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
-                if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
-                    return RenderPassResult::Failed("VFXSimulation: failed to bind Indirect UAV set (finalize)");
-                }
-                cmd.DispatchIndirect(entry.Pool->SimDispatchArgsBuffer, 24ull);
-                ++m_LastFrameDispatchCount;
-                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-                entry.Pool->LastSimulatedLogicalTickID = entry.Step->LogicalTickID;
-            }
-
-            // Restore SimDispatchArgsBuffer to ShaderResourceStorage so next frame's RenderGraph/PrepareTickCS begins cleanly.
-            {
-                RHIBarrierGroup bRestore;
-                for (const auto& entry : activeEntries) {
-                    if (!entry.Step->NeedsSimulate) continue;
-                    bRestore.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
-                                       RHIAccess::ArgumentBuffer, RHIAccess::ShaderResourceStorage,
-                                       RHIPipelineStage::Indirect, RHIPipelineStage::ComputeShader);
-                }
-                if (!bRestore.IsEmpty()) {
-                    cmd.PipelineBarrier(bRestore);
-                }
+        if (anySim) {
+            auto mainResult = runSimWaveSequence(
+                [](const ActiveEntry& e) { return e.Step->NeedsSimulate; },
+                [](const ActiveEntry& e) { return e.HasSpawns; },
+                [](const ActiveEntry& e) { return e.Step->ParamsCBOffsetBytes; },
+                true);
+            if (mainResult.Status != RenderPassStatus::Supported) {
+                return mainResult;
             }
         }
 
