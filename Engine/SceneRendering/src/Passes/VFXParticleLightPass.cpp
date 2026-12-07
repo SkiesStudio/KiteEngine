@@ -227,6 +227,11 @@ namespace Kite::Passes {
 
         const uint32_t mergedCap = std::max(1u, clusterCuller.GetActiveMergedLightCapacity());
         const uint32_t staticCount = clusterCuller.GetActiveStaticLightCount();
+        const uint32_t cpuParticleLightsUsed = static_cast<uint32_t>(
+            std::min<size_t>(world.VFX.CpuParticleLights.size(), kVFXMaxParticleLightsPerFrame));
+        const uint32_t gpuLightBudget = (cpuParticleLightsUsed < kVFXMaxParticleLightsPerFrame)
+            ? (kVFXMaxParticleLightsPerFrame - cpuParticleLightsUsed)
+            : 0u;
 
         for (const auto& gpuStep : world.VFX.GpuEmitters) {
             if (!gpuStep.LightConfig.Enabled || gpuStep.LightConfig.MaxLights == 0u ||
@@ -257,7 +262,7 @@ namespace Kite::Passes {
             cb.ConfigU32 = {
                 std::min(std::max(1u, gpuStep.LightConfig.MaxLights), kVFXMaxParticleLightsPerEmitter),
                 flags,
-                kVFXMaxParticleLightsPerFrame,
+                gpuLightBudget,
                 mergedCap
             };
 
@@ -273,12 +278,12 @@ namespace Kite::Passes {
         if (m_Steps.empty()) {
             // Still need to copy static cluster lights into Merged* since ClusterLightCuller bound Merged*!
             VFXParticleLightCB mergeOnly{};
-            mergeOnly.ConfigU32 = { 0u, 0u, kVFXMaxParticleLightsPerFrame, mergedCap };
+            mergeOnly.ConfigU32 = { 0u, 0u, gpuLightBudget, mergedCap };
             m_MergeSliceOffsetBytes = 0u;
             m_ScratchCBSlices.push_back(mergeOnly);
         } else {
             VFXParticleLightCB mergeCB{};
-            mergeCB.ConfigU32 = { 0u, 0u, kVFXMaxParticleLightsPerFrame, mergedCap };
+            mergeCB.ConfigU32 = { 0u, 0u, gpuLightBudget, mergedCap };
             m_MergeSliceOffsetBytes = static_cast<uint32_t>(m_ScratchCBSlices.size() * sizeof(VFXParticleLightCB));
             m_ScratchCBSlices.push_back(mergeCB);
         }
@@ -375,12 +380,15 @@ namespace Kite::Passes {
         }
 
         const auto& slot = m_Slots[m_ActiveSlot];
-        graph.AddPass(kMergePassName, RenderGraph::PassQueue::AsyncCompute, {});
+        graph.AddPass(kMergePassName, RenderGraph::PassQueue::AsyncCompute, {}, { kCopyPassName });
         (void)graph.DeclareBuffer(kMergePassName, slot.ParamsCBVBuffer.AcquireLease(), RHIAccess::ConstantBuffer, RenderGraph::Access::Read, true);
         (void)graph.DeclareBuffer(kMergePassName, m_MergedHeaderBuffer->AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, true);
         (void)graph.DeclareBuffer(kMergePassName, m_MergedLightsBuffer->AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, true);
         (void)graph.DeclareBuffer(kMergePassName, slot.StagingLightsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false);
         (void)graph.DeclareBuffer(kMergePassName, slot.StagingCountBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false);
+        (void)graph.DeclareBuffer(kMergePassName, m_DummyParticlesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+        (void)graph.DeclareBuffer(kMergePassName, m_DummyAliveIndicesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+        (void)graph.DeclareBuffer(kMergePassName, m_DummyCountersBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
         for (const auto& step : m_Steps) {
             (void)graph.DeclareBuffer(kMergePassName, step.RenderParticlesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
             (void)graph.DeclareBuffer(kMergePassName, step.AliveIndicesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
@@ -398,24 +406,24 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VFXParticleLight: missing frame inputs");
         }
         m_Recorder.SetContext(&context);
-        auto& commands = *context.Commands;
 
         if (!m_Recorder.BeginPass(kCopyPassName)) {
             return RenderPassResult::Failed("VFXParticleLightCopy: BeginPass failed");
         }
+        auto& copyCmd = m_Recorder.Commands();
         const uint64_t copyLightsBytes =
             static_cast<uint64_t>(std::max(1u, m_StaticLightCount)) * sizeof(ClusteredLightRecord);
-        commands.CopyBuffer(
+        copyCmd.CopyBuffer(
             *m_MergedHeaderBuffer->GetNative(), 0ull,
             *m_UploadHeaderBuffer->GetNative(), 0ull,
             sizeof(ClusterLightHeader));
-        commands.CopyBuffer(
+        copyCmd.CopyBuffer(
             *m_MergedLightsBuffer->GetNative(), 0ull,
             *m_UploadLightsBuffer->GetNative(), 0ull,
             copyLightsBytes);
 
         if (m_Steps.empty()) {
-            return commands.IsRecording()
+            return copyCmd.IsRecording()
                 ? RenderPassResult{}
                 : RenderPassResult::Failed("VFXParticleLightCopy: command recording error");
         }
@@ -424,9 +432,10 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VFXParticleLightMerge: BeginPass failed");
         }
 
+        auto& cmd = m_Recorder.Commands();
         auto& slot = m_Slots[m_ActiveSlot];
-        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputeLayout);
-        slot.DescriptorPool.Bind(commands.GetNative());
+        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputeLayout);
+        slot.DescriptorPool.Bind(cmd.GetNative());
         if (!m_Recorder.BindDescriptor(1u, slot.UavSet, nri::BindPoint::COMPUTE) ||
             !m_Recorder.BindDescriptor(0u, slot.DummySrvSet, nri::BindPoint::COMPUTE)) {
             return RenderPassResult::Failed("VFXParticleLightMerge: initial descriptor bind failed");
@@ -441,34 +450,34 @@ namespace Kite::Passes {
         });
 
         // 1. Clear staging counter
-        commands.SetPipeline(m_ClearStagingPipeline);
-        commands.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), m_MergeSliceOffsetBytes);
-        commands.Dispatch(1u, 1u, 1u);
-        commands.PipelineBarrier(uavBarrier);
+        cmd.SetPipeline(m_ClearStagingPipeline);
+        cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), m_MergeSliceOffsetBytes);
+        cmd.Dispatch(1u, 1u, 1u);
+        cmd.PipelineBarrier(uavBarrier);
 
         // 2. Extract particle lights per GPU emitter (capped at <= 16/emitter, <= 64/frame)
-        commands.SetPipeline(m_ExtractLightsPipeline);
+        cmd.SetPipeline(m_ExtractLightsPipeline);
         for (size_t i = 0u; i < m_Steps.size(); ++i) {
-            commands.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), m_Steps[i].CBSlicesOffsetBytes);
+            cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), m_Steps[i].CBSlicesOffsetBytes);
             if (!m_Recorder.BindDescriptor(0u, slot.EmitterSrvSets[i], nri::BindPoint::COMPUTE)) {
                 return RenderPassResult::Failed("VFXParticleLightMerge: emitter SRV bind failed");
             }
-            commands.Dispatch(1u, 1u, 1u);
+            cmd.Dispatch(1u, 1u, 1u);
         }
-        commands.PipelineBarrier(uavBarrier);
+        cmd.PipelineBarrier(uavBarrier);
 
         // 3. Transform WS -> VS and tail-append into MergedLights + increment LightAndMode.x
-        commands.SetPipeline(m_MergeLightsPipeline);
-        commands.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), m_MergeSliceOffsetBytes);
+        cmd.SetPipeline(m_MergeLightsPipeline);
+        cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), m_MergeSliceOffsetBytes);
         if (!m_Recorder.BindDescriptor(0u, slot.DummySrvSet, nri::BindPoint::COMPUTE)) {
             return RenderPassResult::Failed("VFXParticleLightMerge: dummy SRV bind failed");
         }
-        commands.Dispatch(1u, 1u, 1u);
+        cmd.Dispatch(1u, 1u, 1u);
 
         if (m_PendingInputs.DispatchCount) {
             *m_PendingInputs.DispatchCount += 2u + static_cast<uint32_t>(m_Steps.size());
         }
-        return commands.IsRecording()
+        return cmd.IsRecording()
             ? RenderPassResult{}
             : RenderPassResult::Failed("VFXParticleLightMerge: command recording error");
     }

@@ -401,8 +401,13 @@ namespace Kite {
         }
 
         SlotScratch& sc = m_SlotScratch[slotIdx];
+        const bool useMerged = reserveGpuParticleLights &&
+            sc.MergedHeaderBuffer.IsValid() && sc.MergedLightsBuffer.IsValid();
         m_ActiveHeader = header;
         m_ActiveHeader.LightAndMode.x = lightCount;
+        if (useMerged) {
+            m_ActiveHeader.CapacityParams.z = sc.MergedLightCapacity;
+        }
         m_ActiveHeader.CapacityParams.w = totalClusters;
         if ((m_ActiveHeader.LightAndMode.y & kClusterModeEnabled) != 0u) {
             if (m_DepthTexture && m_DepthTexture->IsValid() && m_DepthTexture->GetSRV()) {
@@ -437,8 +442,6 @@ namespace Kite {
         if (!sc.Space2Set) sc.Space2Set = pool->AllocateDescriptorSet(m_ComputeLayout, 0u);
         if (!sc.Space2Set) return false;
 
-        const bool useMerged = reserveGpuParticleLights &&
-            sc.MergedHeaderBuffer.IsValid() && sc.MergedLightsBuffer.IsValid();
         const RHI::RHIBuffer& activeHeaderBuf = useMerged ? sc.MergedHeaderBuffer : sc.HeaderBuffer;
         const RHI::RHIBuffer& activeLightsBuf = useMerged ? sc.MergedLightsBuffer : sc.LightsBuffer;
 
