@@ -258,6 +258,15 @@ namespace Kite {
                     case CompiledPoseOpKind::OutputPose:
                         active = true;
                         break;
+                    case CompiledPoseOpKind::RuntimeRetarget:
+                        active = (op.DataIndex >= 0 &&
+                                  static_cast<size_t>(op.DataIndex) < m_Program->RuntimeRetargetNodes.size() &&
+                                  m_Program->RuntimeRetargetNodes[static_cast<size_t>(op.DataIndex)].Table != nullptr);
+                        break;
+                    case CompiledPoseOpKind::MotionMatch:
+                        active = (m_CurrentStateIndex >= 0 && op.DataIndex == m_CurrentStateIndex &&
+                                  !(m_IsTransitioning && m_InterruptedFadeActive));
+                        break;
                 }
             }
 
@@ -564,6 +573,37 @@ namespace Kite {
                     }
                     break;
                 }
+                case CompiledPoseOpKind::RuntimeRetarget: {
+                    if (!curvesOnly && op.DataIndex >= 0 &&
+                        static_cast<size_t>(op.DataIndex) < m_Program->RuntimeRetargetNodes.size()) {
+                        const auto& rtNode = m_Program->RuntimeRetargetNodes[static_cast<size_t>(op.DataIndex)];
+                        if (rtNode.Table) {
+                            auto& dst = scratch.Registers[op.DstReg];
+                            const size_t rtIdx = static_cast<size_t>(op.DataIndex);
+                            if (rtIdx < m_RuntimeRetargetStates.size() &&
+                                m_RuntimeRetargetStates[rtIdx].HasExternalSourcePose) {
+                                rtNode.Table->Evaluate(m_RuntimeRetargetStates[rtIdx].ExternalSourcePose,
+                                                       dst.Pose, scratch.RetargetScratch);
+                            } else if (rtNode.SourceClip) {
+                                const float clipT = (rtIdx < m_RuntimeRetargetStates.size())
+                                    ? static_cast<float>(m_RuntimeRetargetStates[rtIdx].ClipTime)
+                                    : 0.0f;
+                                ChannelKeyCursor* cursors = (rtIdx < m_RuntimeRetargetStates.size() &&
+                                                             !m_RuntimeRetargetStates[rtIdx].SourceCursors.empty())
+                                    ? m_RuntimeRetargetStates[rtIdx].SourceCursors.data()
+                                    : nullptr;
+                                rtNode.Table->EvaluateFromClip(*rtNode.SourceClip, clipT, rtNode.Loop,
+                                                               dst.Pose, scratch.RetargetScratch,
+                                                               rtNode.SourceBoneToChannel.empty() ? nullptr : &rtNode.SourceBoneToChannel,
+                                                               cursors);
+                            }
+                        }
+                    }
+                    break;
+                }
+                case CompiledPoseOpKind::MotionMatch: {
+                    break;
+                }
                 case CompiledPoseOpKind::OutputPose: {
                     const auto& srcReg = scratch.Registers[op.SrcRegA];
                     for (size_t c = 0; c < curveCount; ++c) {
@@ -632,7 +672,15 @@ namespace Kite {
         m_AdditiveScaleClampWarning = false;
 
         if (fixedDt == 0.0f) {
-            BuildActiveOpMask(scratch, currentLOD);
+            // Advance runtime retarget clip clocks.
+        for (size_t rtIdx = 0; rtIdx < m_RuntimeRetargetStates.size() && rtIdx < m_Program->RuntimeRetargetNodes.size(); ++rtIdx) {
+            const auto& rtNode = m_Program->RuntimeRetargetNodes[rtIdx];
+            if (rtNode.SourceClip && !m_RuntimeRetargetStates[rtIdx].HasExternalSourcePose) {
+                m_RuntimeRetargetStates[rtIdx].ClipTime += static_cast<double>(fixedDt) * static_cast<double>(rtNode.SpeedMultiplier);
+            }
+        }
+
+        BuildActiveOpMask(scratch, currentLOD);
             m_LastActiveOpCount = scratch.LastActiveOpCount;
             m_LastPrunedOpCount = scratch.LastPrunedOpCount;
             return;
@@ -822,6 +870,14 @@ namespace Kite {
                 });
         }
 
+        // Advance runtime retarget clip clocks.
+        for (size_t rtIdx = 0; rtIdx < m_RuntimeRetargetStates.size() && rtIdx < m_Program->RuntimeRetargetNodes.size(); ++rtIdx) {
+            const auto& rtNode = m_Program->RuntimeRetargetNodes[rtIdx];
+            if (rtNode.SourceClip && !m_RuntimeRetargetStates[rtIdx].HasExternalSourcePose) {
+                m_RuntimeRetargetStates[rtIdx].ClipTime += static_cast<double>(fixedDt) * static_cast<double>(rtNode.SpeedMultiplier);
+            }
+        }
+
         BuildActiveOpMask(scratch, currentLOD);
         m_LastActiveOpCount = scratch.LastActiveOpCount;
         m_LastPrunedOpCount = scratch.LastPrunedOpCount;
@@ -879,6 +935,18 @@ namespace Kite {
         static thread_local PoseEvalScratch t_Scratch;
         UpdateAndPrune(fixedDt, t_Scratch, 0);
         ExecuteActiveOps(t_Scratch, 0);
+    }
+
+    void AnimatorInstanceState::SetRuntimeRetargetSourcePose(uint32_t nodeIndex, const AnimationPose& sourcePose) {
+        if (nodeIndex >= m_RuntimeRetargetStates.size()) return;
+        auto& rtState = m_RuntimeRetargetStates[nodeIndex];
+        rtState.ExternalSourcePose = sourcePose;
+        rtState.HasExternalSourcePose = true;
+    }
+
+    void AnimatorInstanceState::ClearRuntimeRetargetSourcePose(uint32_t nodeIndex) {
+        if (nodeIndex >= m_RuntimeRetargetStates.size()) return;
+        m_RuntimeRetargetStates[nodeIndex].HasExternalSourcePose = false;
     }
 
     float AnimatorInstanceState::GetCurveValue(const std::string& name, float defaultVal) const {

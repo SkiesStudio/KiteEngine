@@ -156,7 +156,8 @@ namespace Kite {
         const AnimatorControllerDefinition& definition,
         std::shared_ptr<const Skeleton> rig,
         const std::unordered_map<std::string, std::shared_ptr<const AnimationClip>>& resolvedClips,
-        std::string* diagnostic) {
+        std::string* diagnostic,
+        const ControllerCompileExtras* extras) {
 
         auto fail = [&](const std::string& msg) -> std::shared_ptr<const CompiledControllerProgram> {
             if (diagnostic) *diagnostic = msg;
@@ -713,6 +714,41 @@ namespace Kite {
                 overrideOp.DataIndex = static_cast<int32_t>(nIdx);
                 overrideOp.MaxLOD = node.MaxLOD;
                 prog->Ops.push_back(overrideOp);
+            } else if (node.NodeType == "RuntimeRetarget") {
+                CompiledRuntimeRetargetNode rtNode;
+                rtNode.Name = node.Name;
+                rtNode.TargetRef = node.TargetRef;
+                rtNode.MaxLOD = node.MaxLOD;
+                if (extras) {
+                    if (auto it = extras->RuntimeRetargetTables.find(node.TargetRef);
+                        it != extras->RuntimeRetargetTables.end()) {
+                        rtNode.Table = it->second;
+                    } else if (auto itN = extras->RuntimeRetargetTables.find(node.Name);
+                               itN != extras->RuntimeRetargetTables.end()) {
+                        rtNode.Table = itN->second;
+                    }
+                    if (auto clipIt = extras->RetargetSourceClips.find(node.TargetRef);
+                        clipIt != extras->RetargetSourceClips.end()) {
+                        rtNode.SourceClip = clipIt->second;
+                    } else if (auto clipItN = extras->RetargetSourceClips.find(node.Name);
+                               clipItN != extras->RetargetSourceClips.end()) {
+                        rtNode.SourceClip = clipItN->second;
+                    }
+                    if (rtNode.Table && rtNode.Table->GetSourceRig() && rtNode.SourceClip) {
+                        rtNode.SourceClip->BuildBoneChannelMap(*rtNode.Table->GetSourceRig(), rtNode.SourceBoneToChannel);
+                    }
+                }
+                const int32_t rtIdx = static_cast<int32_t>(prog->RuntimeRetargetNodes.size());
+                prog->RuntimeRetargetNodes.push_back(std::move(rtNode));
+
+                CompiledPoseOp rtOp;
+                rtOp.Kind = CompiledPoseOpKind::RuntimeRetarget;
+                rtOp.DstReg = vAcc;
+                rtOp.SrcRegA = vAcc;
+                rtOp.SrcRegB = kInvalidReg;
+                rtOp.DataIndex = rtIdx;
+                rtOp.MaxLOD = node.MaxLOD;
+                prog->Ops.push_back(rtOp);
             }
         }
 

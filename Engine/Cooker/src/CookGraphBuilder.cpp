@@ -493,10 +493,19 @@ namespace Kite {
                                   srcProv);
                 }
                 if (actualKind == CookTargetKind::AnimationRetargetProfile) {
-                    AddDiagnostic(CookGraphDiagnosticSeverity::Error, "LINT_EDITOR_ONLY_LEAK",
-                                  sourcePath, fieldOrNode, relPath,
-                                  "Runtime reference targets EditorOnly AnimationRetargetProfile '" + relPath + "'",
-                                  srcProv);
+                    bool allowRuntime = false;
+                    if (targetFile) {
+                        AnimationRetargetProfileDefinition rtProf;
+                        if (AnimationAssetCodec::LoadRetargetProfile(PathToUtf8(targetFile->AbsolutePath), rtProf)) {
+                            allowRuntime = rtProf.AllowRuntimeRetarget;
+                        }
+                    }
+                    if (!allowRuntime) {
+                        AddDiagnostic(CookGraphDiagnosticSeverity::Error, "LINT_EDITOR_ONLY_LEAK",
+                                      sourcePath, fieldOrNode, relPath,
+                                      "Runtime reference targets EditorOnly AnimationRetargetProfile '" + relPath + "'",
+                                      srcProv);
+                    }
                 }
 
                 TypedAssetEdge edge;
@@ -2372,12 +2381,19 @@ namespace Kite {
                     case AssetKind::AnimatorController:
                         InspectAnimationFile(*file);
                         break;
-                    case AssetKind::AnimationRetargetProfile:
-                        AddDiagnostic(CookGraphDiagnosticSeverity::Error, "LINT_EDITOR_ONLY_LEAK",
-                                      file->RelativePath, "AssetKind", file->RelativePath,
-                                      "EditorOnly AnimationRetargetProfile reached runtime cook closure",
-                                      GetProvenance(file->NormalizedPath));
+                    case AssetKind::AnimationRetargetProfile: {
+                        AnimationRetargetProfileDefinition rtProf;
+                        if (AnimationAssetCodec::LoadRetargetProfile(PathToUtf8(file->AbsolutePath), rtProf) &&
+                            rtProf.AllowRuntimeRetarget) {
+                            InspectAnimationFile(*file);
+                        } else {
+                            AddDiagnostic(CookGraphDiagnosticSeverity::Error, "LINT_EDITOR_ONLY_LEAK",
+                                          file->RelativePath, "AssetKind", file->RelativePath,
+                                          "EditorOnly AnimationRetargetProfile reached runtime cook closure",
+                                          GetProvenance(file->NormalizedPath));
+                        }
                         break;
+                    }
                     default:
                         break;
                 }
@@ -2735,7 +2751,12 @@ namespace Kite {
                 if (f.NormalizedPath.rfind(dirPrefix, 0) == 0) {
                     const std::string ext = ToLowerAscii(PathToUtf8(PathFromUtf8(f.RelativePath).extension()));
                     if (IsRawDCCExtension(ext)) continue;
-                    if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(f.AbsolutePath) == AssetKind::AnimationRetargetProfile) continue;
+                    if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(f.AbsolutePath) == AssetKind::AnimationRetargetProfile) {
+                        AnimationRetargetProfileDefinition rtProf;
+                        if (!AnimationAssetCodec::LoadRetargetProfile(PathToUtf8(f.AbsolutePath), rtProf) || !rtProf.AllowRuntimeRetarget) {
+                            continue;
+                        }
+                    }
                     seedFile(f.RelativePath, field, InferTargetKindFromSnapshotOrPath(f.RelativePath, &snapshot));
                     matchedAny = true;
                 }

@@ -257,10 +257,10 @@ void EnumerateAnimationClipDependencies(const AnimationClipDefinition& def, std:
 void EnumerateRetargetProfileDependencies(const AnimationRetargetProfileDefinition& def, std::vector<AnimationDependencyEdge>& outEdges) {
     outEdges.clear();
     if (IsExternalAssetRef(def.SourceSkeletonRef)) {
-        outEdges.push_back({ "sourceSkeletonRef", def.SourceSkeletonRef, AnimationDependencyKind::Skeleton, false });
+        outEdges.push_back({ "sourceSkeletonRef", def.SourceSkeletonRef, AnimationDependencyKind::Skeleton, def.AllowRuntimeRetarget });
     }
     if (IsExternalAssetRef(def.TargetSkeletonRef)) {
-        outEdges.push_back({ "targetSkeletonRef", def.TargetSkeletonRef, AnimationDependencyKind::Skeleton, false });
+        outEdges.push_back({ "targetSkeletonRef", def.TargetSkeletonRef, AnimationDependencyKind::Skeleton, def.AllowRuntimeRetarget });
     }
 }
 

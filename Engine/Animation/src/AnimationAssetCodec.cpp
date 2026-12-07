@@ -1105,6 +1105,7 @@ namespace Kite {
         SetPreciseNumber(*root, "rootTranslationScale", def.RootTranslationScale);
         root->SetBool("useExplicitReferencePoses", def.UseExplicitReferencePoses);
         root->SetUInt("sampleRate", def.SampleRate);
+        if (def.AllowRuntimeRetarget) root->SetBool("allowRuntimeRetarget", true);
 
         auto writeRefPose = [&](const char* blockType, const std::vector<RetargetReferencePoseEntry>& entries) {
             for (const auto& e : entries) {
@@ -1163,6 +1164,7 @@ namespace Kite {
         candidate.RootTranslationScale = doc.Root->GetFloat("rootTranslationScale", 1.0f);
         candidate.UseExplicitReferencePoses = doc.Root->GetBool("useExplicitReferencePoses", false);
         candidate.SampleRate = doc.Root->GetUInt("sampleRate", 30);
+        candidate.AllowRuntimeRetarget = doc.Root->GetBool("allowRuntimeRetarget", false);
 
         for (const auto& child : doc.Root->Children) {
             if (child->Type == "SourceRefPose" || child->Type == "TargetRefPose") {
@@ -1306,7 +1308,9 @@ namespace Kite {
                 raw.push_back(AnimationDependencyEdge{
                     "poseGraphNodes[" + node.Id + "].targetRef",
                     node.TargetRef,
-                    AnimationDependencyKind::AnimationClip,
+                    (node.NodeType == "RuntimeRetarget")
+                        ? AnimationDependencyKind::RetargetProfile
+                        : AnimationDependencyKind::AnimationClip,
                     true
                 });
             }

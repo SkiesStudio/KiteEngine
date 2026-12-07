@@ -18,6 +18,7 @@ namespace Kite {
         m_BoolValues.clear();
         m_TriggerFlags.clear();
         m_LayerStates.clear();
+        m_RuntimeRetargetStates.clear();
         m_CommittedEvents.clear();
         m_EventsOverflowed = false;
         m_RootMotionDelta = {};
@@ -90,6 +91,19 @@ namespace Kite {
             slot.ActionCurveCursors.assign(maxCu, CurveKeyCursor{});
             slot.Action.InterruptedPose.Resize(boneCount);
             initInertializer(slot.Action.ActionInertializer);
+        }
+
+        m_RuntimeRetargetStates.resize(m_Program->RuntimeRetargetNodes.size());
+        for (size_t rtIdx = 0; rtIdx < m_RuntimeRetargetStates.size(); ++rtIdx) {
+            const auto& rtNode = m_Program->RuntimeRetargetNodes[rtIdx];
+            auto& rtState = m_RuntimeRetargetStates[rtIdx];
+            rtState.ClipTime = 0.0;
+            rtState.HasExternalSourcePose = false;
+            if (rtNode.Table && rtNode.Table->GetSourceRig()) {
+                const size_t srcBones = rtNode.Table->GetSourceRig()->GetBoneCount();
+                rtState.SourceCursors.assign(srcBones, ChannelKeyCursor{});
+                rtState.ExternalSourcePose.Resize(srcBones);
+            }
         }
 
         for (const auto& param : m_Program->Parameters) {
@@ -176,6 +190,12 @@ namespace Kite {
             slot.Action.ActionInertializer.Elapsed = 0.0f;
             std::fill(slot.ActionChannelCursors.begin(), slot.ActionChannelCursors.end(), ChannelKeyCursor{});
             std::fill(slot.ActionCurveCursors.begin(), slot.ActionCurveCursors.end(), CurveKeyCursor{});
+        }
+
+        for (auto& rtState : m_RuntimeRetargetStates) {
+            rtState.ClipTime = 0.0;
+            rtState.HasExternalSourcePose = false;
+            std::fill(rtState.SourceCursors.begin(), rtState.SourceCursors.end(), ChannelKeyCursor{});
         }
 
         m_CommittedEvents.clear();

@@ -187,6 +187,7 @@ namespace Kite {
         std::vector<RetargetReferencePoseEntry> TargetReferencePose;
         std::vector<RetargetJointMapping> JointMappings;
         uint32_t SampleRate = 30;
+        bool AllowRuntimeRetarget = false;
 
         bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };

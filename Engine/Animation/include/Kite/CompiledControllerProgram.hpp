@@ -6,6 +6,7 @@
 #include <Kite/AnimationPose.hpp>
 #include <Kite/BlendSpace1D.hpp>
 #include <Kite/BlendSpace2D.hpp>
+#include <Kite/RuntimeRetargetTable.hpp>
 #include <Kite/Skeleton.hpp>
 #include <algorithm>
 #include <array>
@@ -17,6 +18,7 @@
 #include <vector>
 
 namespace Kite {
+    class PoseSearchDatabase;
 
     struct AnimationEventOccurrence {
         AnimationId EventId;
@@ -145,7 +147,9 @@ namespace Kite {
         BlendLayerAdditive = 5,
         ApplyInertialization = 6,
         ApplyLocalBoneOverride = 7,
-        OutputPose = 8
+        OutputPose = 8,
+        RuntimeRetarget = 9,
+        MotionMatch = 10
     };
 
     enum CompiledPoseOpFlags : uint8_t {
@@ -180,6 +184,7 @@ namespace Kite {
         std::array<std::vector<float>, BlendSpace2D::MaxActiveSamples> BlendCurves;
         std::vector<glm::mat4> ScratchGlobals;
         std::vector<uint8_t> ActiveOps;
+        RuntimeRetargetScratch RetargetScratch;
         uint32_t LastActiveOpCount = 0;
         uint32_t LastPrunedOpCount = 0;
         uint64_t TrackedMemoryBytes = 0;
@@ -254,6 +259,23 @@ namespace Kite {
         bool EmitGameplayEvents = true;
     };
 
+    struct CompiledRuntimeRetargetNode {
+        std::string Name;
+        std::string TargetRef;
+        std::shared_ptr<const RuntimeRetargetTable> Table;
+        std::shared_ptr<const AnimationClip> SourceClip;
+        std::vector<int> SourceBoneToChannel;
+        bool Loop = true;
+        float SpeedMultiplier = 1.0f;
+        uint8_t MaxLOD = 255;
+    };
+
+    struct ControllerCompileExtras {
+        std::unordered_map<std::string, std::shared_ptr<const RuntimeRetargetTable>> RuntimeRetargetTables;
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> RetargetSourceClips;
+        std::unordered_map<std::string, std::shared_ptr<const PoseSearchDatabase>> PoseSearchDatabases;
+    };
+
     /// Immutable compiled controller table shared across Scene actors, Preview and Runtime.
     class CompiledControllerProgram {
     public:
@@ -296,6 +318,8 @@ namespace Kite {
         std::vector<std::string> CurveNames;
         std::unordered_map<std::string, uint32_t> CurveLookup;
 
+        std::vector<CompiledRuntimeRetargetNode> RuntimeRetargetNodes;
+
         std::vector<CompiledPoseOp> Ops;
         uint32_t RequiredPoseRegisters = 1;
         uint32_t VirtualRegisterCount = 1;
@@ -312,7 +336,8 @@ namespace Kite {
             const AnimatorControllerDefinition& definition,
             std::shared_ptr<const Skeleton> rig,
             const std::unordered_map<std::string, std::shared_ptr<const AnimationClip>>& resolvedClips,
-            std::string* diagnostic = nullptr);
+            std::string* diagnostic = nullptr,
+            const ControllerCompileExtras* extras = nullptr);
     };
 
     using CompiledPoseProgram = CompiledControllerProgram;
@@ -376,6 +401,9 @@ namespace Kite {
 
         /// Applies a bounded post-evaluation local-pose modifier (e.g. Two-Bone Foot IK) and recomputes global + skinning matrices.
         KITE_API bool ApplyPostEvaluationModifier(const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier);
+
+        KITE_API void SetRuntimeRetargetSourcePose(uint32_t nodeIndex, const AnimationPose& sourcePose);
+        KITE_API void ClearRuntimeRetargetSourcePose(uint32_t nodeIndex);
 
         const AnimationPose& GetCurrentPose() const { return m_FinalLocalPose; }
         const std::vector<glm::mat4>& GetGlobalMatrices() const { return m_GlobalMatrices; }
@@ -532,6 +560,14 @@ namespace Kite {
         float m_LastEvalDt = 0.0f;
         std::vector<glm::mat4> m_GlobalMatrices;
         std::vector<glm::mat4> m_SkinningMatrices;
+
+        struct RuntimeRetargetNodeState {
+            double ClipTime = 0.0;
+            std::vector<ChannelKeyCursor> SourceCursors;
+            bool HasExternalSourcePose = false;
+            AnimationPose ExternalSourcePose;
+        };
+        std::vector<RuntimeRetargetNodeState> m_RuntimeRetargetStates;
 
         uint32_t m_LastActiveOpCount = 0;
         uint32_t m_LastPrunedOpCount = 0;

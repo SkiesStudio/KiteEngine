@@ -830,7 +830,10 @@ namespace Kite {
                     UUID uuid = embeddedId;
                     uint16_t assetType = static_cast<uint16_t>(GetAssetTypeFromPath(path));
                     if (assetType == static_cast<uint16_t>(AssetType::AnimationRetargetProfile)) {
-                        continue;
+                        AnimationRetargetProfileDefinition rtProf;
+                        if (!AnimationAssetCodec::LoadRetargetProfile(PathToUtf8(path), rtProf) || !rtProf.AllowRuntimeRetarget) {
+                            continue;
+                        }
                     }
                     if (settings.CookNavMeshes && ext == ".kitenav") {
                         continue;

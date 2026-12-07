@@ -198,7 +198,8 @@ namespace Kite {
                a.SourceReferencePose == b.SourceReferencePose &&
                a.TargetReferencePose == b.TargetReferencePose &&
                a.JointMappings == b.JointMappings &&
-               a.SampleRate == b.SampleRate;
+               a.SampleRate == b.SampleRate &&
+               a.AllowRuntimeRetarget == b.AllowRuntimeRetarget;
     }
 
     inline bool operator==(const Keyframe<float>& a, const Keyframe<float>& b) {
