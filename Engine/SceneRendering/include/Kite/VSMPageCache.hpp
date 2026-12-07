@@ -37,6 +37,7 @@ namespace Kite {
 
     struct VSMBootstrapCameraFilter {
         glm::vec3 CameraPosition{ 0.0f };
+        glm::vec3 CameraForward{ 0.0f, 0.0f, -1.0f };
         float FovYDegrees = 60.0f;
         float NearClip = 0.1f;
         float OrthoSize = 10.0f;
@@ -85,7 +86,8 @@ namespace Kite {
                                               const glm::vec3& worldMax,
                                               std::span<const VSMViewDesc> views,
                                               std::vector<uint32_t>& ioRequestBits,
-                                              int32_t maxSpanPerAxis = 0) noexcept;
+                                              int32_t maxSpanPerAxis = 0,
+                                              const glm::vec3* focusWorldPos = nullptr) noexcept;
 
         /// Builds conservative CPU requests for dirty/unmapped visible shadow casters or views when needed.
         static void BuildBootstrapPageRequests(const RenderWorld& world,

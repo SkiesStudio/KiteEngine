@@ -549,10 +549,18 @@ namespace Kite {
         } else {
             std::fill(m_MergedRequestBits.begin(), m_MergedRequestBits.end(), 0u);
         }
+        const glm::mat4& camView = camera.GetViewMatrix();
+        glm::vec3 camFwd(-camView[0][2], -camView[1][2], -camView[2][2]);
+        const float camFwdLenSq = glm::dot(camFwd, camFwd);
+        camFwd = (std::isfinite(camFwdLenSq) && camFwdLenSq > 1e-12f)
+            ? (camFwd * (1.0f / std::sqrt(camFwdLenSq)))
+            : glm::vec3(0.0f, 0.0f, -1.0f);
+
         const bool usedFullBootstrap = !m_HasGPURequestSnapshot || anyFullClipmapInvalidation || !anyExistingMapped;
         if (usedFullBootstrap) {
             VSMBootstrapCameraFilter bootFilter{};
             bootFilter.CameraPosition = camera.GetPosition();
+            bootFilter.CameraForward = camFwd;
             bootFilter.FovYDegrees = camera.GetFOV();
             bootFilter.NearClip = camera.GetNearClip();
             bootFilter.OrthoSize = camera.GetOrthographicSize();
@@ -585,6 +593,24 @@ namespace Kite {
         const bool usedAnyBootstrap = usedFullBootstrap || localLayoutChanged;
 
         // 3. Priority-tiered LRU physical allocation & dirty tile collection
+        std::array<glm::ivec2, kVSMMaxTotalViews> viewFocusPages{};
+        viewFocusPages.fill(glm::ivec2(-1, -1));
+        for (uint32_t c = 0u; c < clipmapCount && c < m_Views.size() && c < viewFocusPages.size(); ++c) {
+            const float focusDist = std::min(
+                std::max(camera.GetFarClip() * 0.25f, 4.0f),
+                std::max(m_Views[c].LightPositionOrDir.w * 0.25f, 2.0f));
+            const glm::vec3 focusWorld = camera.GetPosition() + camFwd * focusDist;
+            const glm::vec4 focusClip = m_Views[c].LightViewProjection * glm::vec4(focusWorld, 1.0f);
+            if (std::abs(focusClip.w) > 1e-6f) {
+                const glm::vec3 ndc = glm::vec3(focusClip) / focusClip.w;
+                const float u = ndc.x * 0.5f + 0.5f;
+                const float v = 0.5f - ndc.y * 0.5f;
+                const int32_t iDim = static_cast<int32_t>(std::max(m_Views[c].TableLayoutAndFlags.y, 1u));
+                viewFocusPages[c] = glm::ivec2(
+                    std::clamp(static_cast<int32_t>(std::floor(u * static_cast<float>(iDim))), 0, iDim - 1),
+                    std::clamp(static_cast<int32_t>(std::floor(v * static_cast<float>(iDim))), 0, iDim - 1));
+            }
+        }
         ++m_AllocationSequence;
         const auto allocStats = AllocatePhysicalPagesPriorityTiered(
             m_PoolConfig.MaxPhysicalPages,
@@ -592,7 +618,8 @@ namespace Kite {
             m_Views,
             m_MergedRequestBits,
             m_PageTable,
-            m_PhysicalTiles);
+            m_PhysicalTiles,
+            std::span<const glm::ivec2>(viewFocusPages.data(), std::min(m_Views.size(), viewFocusPages.size())));
 
         VSMPageCache::CollectDirtyPhysicalTiles(m_Views, m_PageTable, m_DirtyPhysicalTiles);
 

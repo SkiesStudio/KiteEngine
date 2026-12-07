@@ -105,7 +105,8 @@ namespace Kite {
         std::span<const VSMViewDesc> views,
         std::span<const uint32_t> requestBits,
         std::vector<uint32_t>& ioPageTable,
-        std::vector<VSMPhysicalTileMeta>& ioPhysicalTiles);
+        std::vector<VSMPhysicalTileMeta>& ioPhysicalTiles,
+        std::span<const glm::ivec2> viewFocusPages = {});
 
     class KITE_API VirtualShadowMapManager {
     public:

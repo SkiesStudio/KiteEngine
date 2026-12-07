@@ -506,7 +506,8 @@ namespace Kite {
         std::span<const VSMViewDesc> views,
         std::span<const uint32_t> requestBits,
         std::vector<uint32_t>& ioPageTable,
-        std::vector<VSMPhysicalTileMeta>& ioPhysicalTiles) {
+        std::vector<VSMPhysicalTileMeta>& ioPhysicalTiles,
+        std::span<const glm::ivec2> viewFocusPages) {
 
         VSMPageAllocationStats stats{};
         const uint32_t tileCap = std::min<uint32_t>(maxPhysicalPages, static_cast<uint32_t>(ioPhysicalTiles.size()));
@@ -523,6 +524,7 @@ namespace Kite {
             uint32_t ViewIndex = 0u;
             VSMPagePriorityTier Priority = VSMPagePriorityTier::LocalFar;
             bool Pinned = false;
+            uint32_t FocusDistSq = 0u;
         };
 
         std::vector<RequestCandidate> unmapped;
@@ -537,6 +539,16 @@ namespace Kite {
             const VSMPagePriorityTier viewPrio = static_cast<VSMPagePriorityTier>(
                 (flags & kVSMViewPriorityMask) >> kVSMViewPriorityShift);
             const bool isPinnedView = (flags & kVSMViewFlagPinnedFallback) != 0u;
+            const int32_t iDim = static_cast<int32_t>(std::max(dim, 1u));
+            const bool isDirView =
+                (views[vi].TableLayoutAndFlags.z == static_cast<uint32_t>(VSMViewType::DirectionalClipmap));
+            const glm::ivec2 toroidalOffset(
+                views[vi].ToroidalPageOffset.x,
+                views[vi].ToroidalPageOffset.y);
+            const glm::ivec2 focusPage =
+                (vi < viewFocusPages.size() && viewFocusPages[vi].x >= 0 && viewFocusPages[vi].y >= 0)
+                    ? viewFocusPages[vi]
+                    : glm::ivec2(iDim / 2, iDim / 2);
 
             const uint32_t count = dim * dim;
             const uint32_t limit = std::min<uint32_t>(base + count, static_cast<uint32_t>(ioPageTable.size()));
@@ -576,7 +588,15 @@ namespace Kite {
                         continue;
                     }
                 }
-                unmapped.push_back({ idx, static_cast<uint32_t>(vi), viewPrio, isPinnedView });
+                const uint32_t localIdx = idx - base;
+                const int32_t tx = static_cast<int32_t>(localIdx % std::max(dim, 1u));
+                const int32_t ty = static_cast<int32_t>(localIdx / std::max(dim, 1u));
+                const int32_t px = isDirView ? EuclideanMod(tx - toroidalOffset.x, iDim) : tx;
+                const int32_t py = isDirView ? EuclideanMod(ty - toroidalOffset.y, iDim) : ty;
+                const int32_t dx = px - focusPage.x;
+                const int32_t dy = py - focusPage.y;
+                const uint32_t distSq = static_cast<uint32_t>(dx * dx + dy * dy);
+                unmapped.push_back({ idx, static_cast<uint32_t>(vi), viewPrio, isPinnedView, distSq });
             }
         }
 
@@ -584,6 +604,7 @@ namespace Kite {
             if (a.Pinned != b.Pinned) return a.Pinned > b.Pinned;
             if (a.Priority != b.Priority) return static_cast<uint32_t>(a.Priority) < static_cast<uint32_t>(b.Priority);
             if (a.ViewIndex != b.ViewIndex) return a.ViewIndex < b.ViewIndex;
+            if (a.FocusDistSq != b.FocusDistSq) return a.FocusDistSq < b.FocusDistSq;
             return a.EntryIndex < b.EntryIndex;
         });
 

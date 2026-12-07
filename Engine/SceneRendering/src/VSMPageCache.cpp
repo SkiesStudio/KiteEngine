@@ -147,6 +147,71 @@ namespace Kite {
             return base + static_cast<uint32_t>(linearY) * dim + static_cast<uint32_t>(linearX);
         }
 
+        bool ProjectWorldPointToViewPage(const glm::vec3& worldPos,
+                                         const VSMViewDesc& view,
+                                         int32_t& outPX,
+                                         int32_t& outPY) noexcept {
+            const uint32_t dim = view.TableLayoutAndFlags.y;
+            if (dim == 0u || (view.TableLayoutAndFlags.w & kVSMViewFlagActive) == 0u) {
+                return false;
+            }
+            const glm::vec4 clip = view.LightViewProjection * glm::vec4(worldPos, 1.0f);
+            if (std::abs(clip.w) <= 1e-6f) {
+                return false;
+            }
+            const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+            const float u = ndc.x * 0.5f + 0.5f;
+            const float v = 0.5f - ndc.y * 0.5f;
+            const float fDim = static_cast<float>(dim);
+            const int32_t iDim = static_cast<int32_t>(dim);
+            outPX = std::clamp(static_cast<int32_t>(std::floor(u * fDim)), 0, iDim - 1);
+            outPY = std::clamp(static_cast<int32_t>(std::floor(v * fDim)), 0, iDim - 1);
+            return true;
+        }
+
+        glm::vec3 ComputeCameraFocusPointOnAABB(const glm::vec3& wMin,
+                                                const glm::vec3& wMax,
+                                                const glm::vec3& camPos,
+                                                const glm::vec3& camFwd,
+                                                float maxRange) noexcept {
+            float tNear = -std::numeric_limits<float>::max();
+            float tFar = std::numeric_limits<float>::max();
+            bool hit = true;
+            for (int axis = 0; axis < 3; ++axis) {
+                const float dir = camFwd[axis];
+                if (std::abs(dir) <= 1e-6f) {
+                    if (camPos[axis] < wMin[axis] || camPos[axis] > wMax[axis]) {
+                        hit = false;
+                        break;
+                    }
+                } else {
+                    const float invD = 1.0f / dir;
+                    float t0 = (wMin[axis] - camPos[axis]) * invD;
+                    float t1 = (wMax[axis] - camPos[axis]) * invD;
+                    if (t0 > t1) {
+                        std::swap(t0, t1);
+                    }
+                    tNear = std::max(tNear, t0);
+                    tFar = std::min(tFar, t1);
+                    if (tNear > tFar) {
+                        hit = false;
+                        break;
+                    }
+                }
+            }
+            if (hit && tFar >= 0.0f && tNear <= tFar) {
+                const float tEntry = std::max(0.0f, tNear);
+                if (tEntry <= maxRange) {
+                    const float tExit = std::min(tFar, maxRange);
+                    const float tHit = (tExit >= tEntry) ? 0.5f * (tEntry + tExit) : tEntry;
+                    return glm::clamp(camPos + camFwd * tHit, wMin, wMax);
+                }
+            }
+            const glm::vec3 center = 0.5f * (wMin + wMax);
+            const float tProj = std::clamp(glm::dot(center - camPos, camFwd), 0.0f, maxRange);
+            return glm::clamp(camPos + camFwd * tProj, wMin, wMax);
+        }
+
     } // namespace
 
     void VSMPageCache::Reset() {
@@ -279,7 +344,8 @@ namespace Kite {
                                                  const glm::vec3& worldMax,
                                                  std::span<const VSMViewDesc> views,
                                                  std::vector<uint32_t>& ioRequestBits,
-                                                 int32_t maxSpanPerAxis) noexcept {
+                                                 int32_t maxSpanPerAxis,
+                                                 const glm::vec3* focusWorldPos) noexcept {
         uint32_t marked = 0u;
         for (const auto& view : views) {
             int32_t minPX = 0, minPY = 0, maxPX = -1, maxPY = -1;
@@ -289,15 +355,25 @@ namespace Kite {
             if (maxSpanPerAxis > 0) {
                 const int32_t iDim = static_cast<int32_t>(std::max(view.TableLayoutAndFlags.y, 1u));
                 const bool isDirectional = (view.TableLayoutAndFlags.z == static_cast<uint32_t>(VSMViewType::DirectionalClipmap));
+                int32_t dirFocusX = iDim / 2;
+                int32_t dirFocusY = iDim / 2;
+                if (isDirectional && focusWorldPos != nullptr) {
+                    int32_t projX = dirFocusX;
+                    int32_t projY = dirFocusY;
+                    if (ProjectWorldPointToViewPage(*focusWorldPos, view, projX, projY)) {
+                        dirFocusX = projX;
+                        dirFocusY = projY;
+                    }
+                }
                 const int32_t spanX = maxPX - minPX + 1;
                 const int32_t spanY = maxPY - minPY + 1;
                 if (spanX > maxSpanPerAxis) {
-                    const int32_t targetX = isDirectional ? std::clamp(iDim / 2, minPX, maxPX) : ((minPX + maxPX) / 2);
+                    const int32_t targetX = isDirectional ? std::clamp(dirFocusX, minPX, maxPX) : ((minPX + maxPX) / 2);
                     minPX = std::clamp(targetX - maxSpanPerAxis / 2, minPX, maxPX - maxSpanPerAxis + 1);
                     maxPX = std::min(iDim - 1, minPX + maxSpanPerAxis - 1);
                 }
                 if (spanY > maxSpanPerAxis) {
-                    const int32_t targetY = isDirectional ? std::clamp(iDim / 2, minPY, maxPY) : ((minPY + maxPY) / 2);
+                    const int32_t targetY = isDirectional ? std::clamp(dirFocusY, minPY, maxPY) : ((minPY + maxPY) / 2);
                     minPY = std::clamp(targetY - maxSpanPerAxis / 2, minPY, maxPY - maxSpanPerAxis + 1);
                     maxPY = std::min(iDim - 1, minPY + maxSpanPerAxis - 1);
                 }
@@ -555,6 +631,13 @@ namespace Kite {
             ? ((2.0f * std::tan(glm::radians(std::clamp(cameraFilter->FovYDegrees, 1.0f, 175.0f)) * 0.5f)) /
                static_cast<float>(cameraFilter->ViewportHeight))
             : 0.0f;
+        glm::vec3 camFwd(0.0f, 0.0f, -1.0f);
+        if (useFilter) {
+            const float fwdLenSq = glm::dot(cameraFilter->CameraForward, cameraFilter->CameraForward);
+            if (std::isfinite(fwdLenSq) && fwdLenSq > 1e-12f) {
+                camFwd = cameraFilter->CameraForward * (1.0f / std::sqrt(fwdLenSq));
+            }
+        }
 
         auto markCasterBootstrap = [&](const glm::vec3& wMin, const glm::vec3& wMax) {
             if (!useFilter) {
@@ -576,7 +659,10 @@ namespace Kite {
                 if ((c + 1u) < dirCount && (views[c].ProjectionParams.x * 2.0f) < minPixelWorldFootprint) {
                     continue;
                 }
-                MarkWorldAABBRequests(wMin, wMax, views.subspan(c, 1u), ioRequestBits, 16);
+                const float maxRange = std::max(views[c].LightPositionOrDir.w * 0.40f, 4.0f);
+                const glm::vec3 focusPt = ComputeCameraFocusPointOnAABB(
+                    wMin, wMax, cameraFilter->CameraPosition, camFwd, maxRange);
+                MarkWorldAABBRequests(wMin, wMax, views.subspan(c, 1u), ioRequestBits, 16, &focusPt);
             }
             if (dirCount < views.size()) {
                 MarkWorldAABBRequests(wMin, wMax, views.subspan(dirCount), ioRequestBits, 12);
