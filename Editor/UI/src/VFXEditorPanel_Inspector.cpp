@@ -65,11 +65,96 @@ namespace Kite {
                     stack->RequestedRoute = static_cast<VFXExecutionRoute>(currentRoute);
                     SyncDocumentFromStacks();
                 }
-                const char* outputKinds[] = { "Billboard", "Ribbon Strip", "Mesh Instance" };
+                const char* outputKinds[] = { "Billboard", "Ribbon Strip", "Mesh Instance", "Beam Strip", "Projected Decal" };
                 int currentOutput = static_cast<int>(stack->OutputKind);
                 if (ImGui::Combo("Output Kind", &currentOutput, outputKinds, IM_ARRAYSIZE(outputKinds))) {
                     stack->OutputKind = static_cast<VFXOutputKind>(currentOutput);
                     SyncDocumentFromStacks();
+                }
+                if (stack->OutputKind == VFXOutputKind::Ribbon) {
+                    if (ImGui::TreeNode("Ribbon Output Settings")) {
+                        ImGui::DragFloat("Ribbon Width", &m_Config.Ribbon.Width, 0.01f, 0.005f, 20.0f);
+                        ImGui::DragFloat("Min Vertex Distance", &m_Config.Ribbon.MinVertexDistance, 0.005f, 0.001f, 5.0f);
+                        ImGui::DragFloat("Trail Max Lifetime", &m_Config.Ribbon.MaxLifetime, 0.05f, 0.05f, 30.0f);
+                        int maxNodes = static_cast<int>(m_Config.Ribbon.MaxNodesPerTrail);
+                        if (ImGui::SliderInt("Max Nodes / Trail", &maxNodes, 2, 64)) {
+                            m_Config.Ribbon.MaxNodesPerTrail = static_cast<uint32_t>(maxNodes);
+                        }
+                        const char* uvModes[] = { "Stretch", "Wrap" };
+                        int uvM = static_cast<int>(m_Config.Ribbon.UVMode);
+                        if (ImGui::Combo("Ribbon UV Mode", &uvM, uvModes, IM_ARRAYSIZE(uvModes))) {
+                            m_Config.Ribbon.UVMode = static_cast<VFXRibbonUVMode>(uvM);
+                        }
+                        const char* alignModes[] = { "CameraFacing", "Axial" };
+                        int alM = static_cast<int>(m_Config.Ribbon.Alignment);
+                        if (ImGui::Combo("Ribbon Alignment", &alM, alignModes, IM_ARRAYSIZE(alignModes))) {
+                            m_Config.Ribbon.Alignment = static_cast<VFXRibbonAlignment>(alM);
+                        }
+                        ImGui::Checkbox("Taper Tail Width", &m_Config.Ribbon.TaperTailWidth);
+                        ImGui::SameLine();
+                        ImGui::Checkbox("Fade Tail Alpha", &m_Config.Ribbon.FadeTailAlpha);
+                        ImGui::TreePop();
+                    }
+                } else if (stack->OutputKind == VFXOutputKind::Beam) {
+                    if (ImGui::TreeNode("Beam Output Settings")) {
+                        ImGui::DragFloat3("Beam Start Offset", glm::value_ptr(m_Config.Beam.StartOffset), 0.05f);
+                        ImGui::DragFloat3("Beam End Offset", glm::value_ptr(m_Config.Beam.EndOffset), 0.05f);
+                        int segs = static_cast<int>(m_Config.Beam.SegmentCount);
+                        if (ImGui::SliderInt("Beam Segments", &segs, 2, 64)) {
+                            m_Config.Beam.SegmentCount = static_cast<uint32_t>(segs);
+                        }
+                        ImGui::DragFloat("Beam Width", &m_Config.Beam.Width, 0.01f, 0.005f, 10.0f);
+                        ImGui::DragFloat("Noise Amplitude", &m_Config.Beam.NoiseAmplitude, 0.01f, 0.0f, 10.0f);
+                        ImGui::DragFloat("Noise Frequency", &m_Config.Beam.NoiseFrequency, 0.1f, 0.0f, 32.0f);
+                        ImGui::DragFloat("Noise Scroll Speed", &m_Config.Beam.NoiseScrollSpeed, 0.1f, -32.0f, 32.0f);
+                        const char* uvModes[] = { "Stretch", "Wrap" };
+                        int uvM = static_cast<int>(m_Config.Beam.UVMode);
+                        if (ImGui::Combo("Beam UV Mode", &uvM, uvModes, IM_ARRAYSIZE(uvModes))) {
+                            m_Config.Beam.UVMode = static_cast<VFXRibbonUVMode>(uvM);
+                        }
+                        if (m_Config.Beam.UVMode == VFXRibbonUVMode::Wrap) {
+                            ImGui::DragFloat("UV Tile Length", &m_Config.Beam.UVTileLength, 0.05f, 0.05f, 100.0f);
+                        }
+                        const char* alignModes[] = { "CameraFacing", "Axial" };
+                        int alM = static_cast<int>(m_Config.Beam.Alignment);
+                        if (ImGui::Combo("Beam Alignment", &alM, alignModes, IM_ARRAYSIZE(alignModes))) {
+                            m_Config.Beam.Alignment = static_cast<VFXRibbonAlignment>(alM);
+                        }
+                        if (m_Config.Beam.Alignment == VFXRibbonAlignment::Axial) {
+                            ImGui::DragFloat3("Axial Axis", glm::value_ptr(m_Config.Beam.AxialAxis), 0.02f, -1.0f, 1.0f);
+                        }
+                        ImGui::Checkbox("Taper Ends", &m_Config.Beam.TaperEnds);
+                        ImGui::Checkbox("Use Particle Endpoints", &m_Config.Beam.UseParticleEndpoints);
+                        if (m_Config.Beam.UseParticleEndpoints) {
+                            int maxBeams = static_cast<int>(m_Config.Beam.MaxParticleBeams);
+                            if (ImGui::SliderInt("Max Particle Beams", &maxBeams, 1, 16)) {
+                                m_Config.Beam.MaxParticleBeams = static_cast<uint32_t>(maxBeams);
+                            }
+                        }
+                        ImGui::TreePop();
+                    }
+                } else if (stack->OutputKind == VFXOutputKind::Decal) {
+                    if (ImGui::TreeNode("Decal Output Settings")) {
+                        DrawResourcePicker("Decal Material (.kiteasset)", m_Config.Decal.MaterialPath, false);
+                        ImGui::DragFloat3("Decal Box Extents", glm::value_ptr(m_Config.Decal.BoxExtents), 0.05f, 0.02f, 50.0f);
+                        ImGui::SliderFloat("Decal Opacity", &m_Config.Decal.Opacity, 0.0f, 1.0f);
+                        ImGui::DragInt("Decal Priority", &m_Config.Decal.Priority, 1, -100, 100);
+                        ImGui::DragInt("Decal Sort Order", &m_Config.Decal.SortOrder, 1, -1000, 1000);
+                        ImGui::DragFloat("Fade Distance", &m_Config.Decal.FadeDistance, 0.5f, 0.0f, 500.0f);
+                        ImGui::DragFloat("Fade Range", &m_Config.Decal.FadeRange, 0.25f, 0.0f, 100.0f);
+                        ImGui::DragFloatRange2("Angle Fade (Start/End)", &m_Config.Decal.AngleFadeStart, &m_Config.Decal.AngleFadeEnd, 0.01f, 0.0f, 1.0f);
+                        ImGui::DragFloat2("Decal UV Scale", glm::value_ptr(m_Config.Decal.UVScale), 0.05f, 0.01f, 64.0f);
+                        ImGui::DragFloat2("Decal UV Offset", glm::value_ptr(m_Config.Decal.UVOffset), 0.01f, -10.0f, 10.0f);
+                        ImGui::Checkbox("Align To Velocity", &m_Config.Decal.AlignToVelocity);
+                        ImGui::Checkbox("Affect Static Meshes", &m_Config.Decal.AffectStaticMeshes);
+                        ImGui::SameLine();
+                        ImGui::Checkbox("Affect Skeletal", &m_Config.Decal.AffectSkeletalMeshes);
+                        int maxDecals = static_cast<int>(m_Config.Decal.MaxDecalsPerEmitter);
+                        if (ImGui::SliderInt("Max Decals / Emitter", &maxDecals, 1, 64)) {
+                            m_Config.Decal.MaxDecalsPerEmitter = static_cast<uint32_t>(maxDecals);
+                        }
+                        ImGui::TreePop();
+                    }
                 }
                 ImGui::DragFloat3("Emitter Offset", glm::value_ptr(stack->LocalTransform.Translation), 0.01f);
                 glm::vec3 rotation = glm::degrees(glm::eulerAngles(stack->LocalTransform.Rotation));
@@ -248,6 +333,46 @@ namespace Kite {
             CurveEditorWidget::DrawCurveEditor("Alpha Multiplier", m_Config.AlphaOverLifetime, 90);
             EndModule();
         }
+        if (ImGuiTextFilter(m_ModuleSearch).PassFilter("Curve Gradient LUT") &&
+            ImGui::CollapsingHeader("Curve / Gradient LUT Preview (128-tap)")) {
+            float sizeSamples[128]{};
+            for (int s = 0; s < 128; ++s) {
+                const float t = static_cast<float>(s) / 127.0f;
+                sizeSamples[s] = (m_Config.UseSizeDistribution)
+                    ? m_Config.SizeDistribution.Evaluate(t, 0.5f)
+                    : m_Config.SizeOverLifetime.Evaluate(t);
+            }
+            ImGui::PlotLines("Baked Size LUT", sizeSamples, 128, 0, nullptr, FLT_MAX, FLT_MAX, ImVec2(-1.0f, 44.0f));
+
+            const ImVec2 stripPos = ImGui::GetCursorScreenPos();
+            const float stripW = std::max(64.0f, ImGui::GetContentRegionAvail().x);
+            const float stripH = 18.0f;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const int bands = 32;
+            for (int b = 0; b < bands; ++b) {
+                const float t = (static_cast<float>(b) + 0.5f) / static_cast<float>(bands);
+                const glm::vec4 cLin = m_Config.UseLinearColorGradient
+                    ? m_Config.LinearColorGradient.EvaluateLinear(t)
+                    : m_Config.ColorOverLifetime.Evaluate(t);
+                auto linToSrgbCh = [](float c) -> float {
+                    c = std::clamp(c, 0.0f, 1.0f);
+                    return (c <= 0.0031308f) ? (12.92f * c) : (1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f);
+                };
+                const glm::vec3 srgb = m_Config.UseLinearColorGradient
+                    ? glm::vec3(linToSrgbCh(cLin.r), linToSrgbCh(cLin.g), linToSrgbCh(cLin.b))
+                    : glm::vec3(cLin);
+                const ImU32 colU32 = ImGui::ColorConvertFloat4ToU32(ImVec4(
+                    std::clamp(srgb.r, 0.0f, 1.0f),
+                    std::clamp(srgb.g, 0.0f, 1.0f),
+                    std::clamp(srgb.b, 0.0f, 1.0f),
+                    std::clamp(cLin.a, 0.0f, 1.0f)));
+                const float x0 = stripPos.x + (stripW * static_cast<float>(b)) / static_cast<float>(bands);
+                const float x1 = stripPos.x + (stripW * static_cast<float>(b + 1)) / static_cast<float>(bands);
+                dl->AddRectFilled(ImVec2(x0, stripPos.y), ImVec2(x1, stripPos.y + stripH), colU32);
+            }
+            dl->AddRect(stripPos, ImVec2(stripPos.x + stripW, stripPos.y + stripH), IM_COL32(180, 180, 180, 140));
+            ImGui::Dummy(ImVec2(stripW, stripH + 4.0f));
+        }
         if (BeginModule(ParticleModule::Rotation)) {
             ImGui::DragFloatRange2("Angular Velocity (rad/s)", &m_Config.AngularVelocity.Min, &m_Config.AngularVelocity.Max, 0.1f, -100, 100);
             EndModule();
@@ -342,6 +467,12 @@ namespace Kite {
                                             currentStack->Resources.UseNormalMap, [&](const std::string &path) {
                                                 currentStack->Resources.NormalMapPath = path;
                                             });
+                ImGui::TextUnformatted("Optical Flow / Motion Vector Map");
+                m_TexturePicker.TextureSlot("ParticleFlowMap", currentStack->Resources.FlowMapPath,
+                                            currentStack->Resources.UseFlowMap, [&](const std::string &path) {
+                                                currentStack->Resources.FlowMapPath = path;
+                                            });
+                ImGui::SliderFloat("Flow Map Distortion", &m_Config.FlowMapStrength, 0.0f, 2.0f, "%.2f");
                 ImGui::Separator();
             }
 
@@ -388,14 +519,24 @@ namespace Kite {
         }
         if (BeginModule(ParticleModule::Collision)) {
             if (m_Config.Collision.Enabled) {
-                const char* collisionModes[] = { "Planes & Boxes", "Floor Plane", "Scene Physics" };
+                const char* collisionModes[] = { "Planes & Boxes", "Floor Plane", "Scene Physics", "Depth Buffer (GPU)" };
                 int currentMode = static_cast<int>(m_Config.Collision.CollisionMode);
                 if (ImGui::Combo("Collision Mode", &currentMode, collisionModes, IM_ARRAYSIZE(collisionModes))) {
                     m_Config.Collision.CollisionMode = static_cast<ParticleCollisionMode>(currentMode);
+                    m_Config.Collision.EnableDepthCollision =
+                        (m_Config.Collision.CollisionMode == ParticleCollisionMode::DepthBuffer);
                     SyncCurrentStackConfig();
                 }
 
-                if (m_Config.Collision.CollisionMode == ParticleCollisionMode::Floor) {
+                if (m_Config.Collision.CollisionMode == ParticleCollisionMode::DepthBuffer ||
+                    m_Config.Collision.EnableDepthCollision) {
+                    if (ImGui::Checkbox("Depth Collision Enabled", &m_Config.Collision.EnableDepthCollision)) {
+                        SyncCurrentStackConfig();
+                    }
+                    if (ImGui::DragFloat("Depth Thickness (m)", &m_Config.Collision.DepthThickness, 0.02f, 0.01f, 25.0f, "%.2f m")) {
+                        SyncCurrentStackConfig();
+                    }
+                } else if (m_Config.Collision.CollisionMode == ParticleCollisionMode::Floor) {
                     if (ImGui::DragFloat("Floor Height (Y)", &m_Config.Collision.FloorHeight, 0.05f, -100.0f, 100.0f, "%.2f m")) {
                         SyncCurrentStackConfig();
                     }
@@ -520,6 +661,22 @@ namespace Kite {
                     break;
                 }
             }
+            ImGui::Separator();
+            ImGui::Checkbox("3D Vector Field (.fga)", &m_Config.VectorField.Enabled);
+            if (m_Config.VectorField.Enabled) {
+                char vfBuf[256]{};
+                strncpy_s(vfBuf, m_Config.VectorField.VectorFieldPath.c_str(), sizeof(vfBuf) - 1);
+                if (ImGui::InputText("Vector Field Path (.fga/.kiteasset)", vfBuf, sizeof(vfBuf))) {
+                    m_Config.VectorField.VectorFieldPath = vfBuf;
+                }
+                ImGui::DragFloat("Field Intensity", &m_Config.VectorField.Intensity, 0.1f, -50.0f, 50.0f);
+                ImGui::SliderFloat("Velocity Tightness", &m_Config.VectorField.Tightness, 0.0f, 1.0f);
+                ImGui::Checkbox("Local Space Field", &m_Config.VectorField.LocalSpace);
+                ImGui::SameLine();
+                ImGui::Checkbox("Tiled Volume", &m_Config.VectorField.Tiled);
+                ImGui::DragFloat3("Field Bounds Scale", glm::value_ptr(m_Config.VectorField.BoundsScale), 0.1f, 0.05f, 200.0f);
+                ImGui::DragFloat3("Field Bounds Offset", glm::value_ptr(m_Config.VectorField.BoundsOffset), 0.1f);
+            }
             EndModule();
         }
     }
@@ -633,10 +790,23 @@ namespace Kite {
                 m_Config.Orientation = static_cast<ParticleOrientation>(currentOrient);
             }
 
-            const char* blendModes[] = { "Additive", "Alpha Blend", "Multiply", "Cutout (Alpha Tested)" };
+            const char* blendModes[] = { "Additive", "Alpha Blend", "Multiply", "Cutout (Alpha Tested)", "Premultiplied Alpha" };
             int currentBlend = static_cast<int>(m_Config.BlendMode);
             if (ImGui::Combo("Blend Mode", &currentBlend, blendModes, IM_ARRAYSIZE(blendModes))) {
                 m_Config.BlendMode = static_cast<ParticleBlendMode>(currentBlend);
+            }
+
+            const char* offscreenModes[] = { "Full Resolution", "Half-Res (Bilateral)", "Quarter-Res (Bilateral)" };
+            int curOffscreen = static_cast<int>(m_Config.OffscreenResolution);
+            if (ImGui::Combo("Render Resolution", &curOffscreen, offscreenModes, IM_ARRAYSIZE(offscreenModes))) {
+                m_Config.OffscreenResolution = static_cast<VFXOffscreenResolution>(curOffscreen);
+            }
+            if (m_Config.OffscreenResolution != VFXOffscreenResolution::Full &&
+                (m_Config.BlendMode == ParticleBlendMode::Cutout ||
+                 m_Config.BlendMode == ParticleBlendMode::Multiply ||
+                 (m_Config.BlendMode == ParticleBlendMode::AlphaBlend && m_Config.SoftnessDistance <= 0.0f))) {
+                ImGui::TextColored(EditorTheme::WarningAmber,
+                    "V003: Prefer Premultiplied Alpha / Additive or Softness > 0 for Half/Quarter-Res compositing.");
             }
 
             ImGui::Checkbox("Lighting", &m_Config.LightingEnabled);
@@ -644,6 +814,21 @@ namespace Kite {
                 ImGui::SliderFloat("Wrap Lighting", &m_Config.WrapLighting, 0, 1);
                 ImGui::SliderFloat("Scattering", &m_Config.ScatteringFactor, 0, 1);
                 ImGui::SliderFloat("Normal Strength", &m_Config.NormalMapStrength, 0, 2);
+            }
+            ImGui::Checkbox("Dynamic Particle Lights", &m_Config.ParticleLight.Enabled);
+            if (m_Config.ParticleLight.Enabled) {
+                ImGui::SliderFloat("Light Emission Ratio", &m_Config.ParticleLight.Ratio, 0.0f, 1.0f);
+                int maxLights = static_cast<int>(m_Config.ParticleLight.MaxLightsPerEmitter);
+                if (ImGui::SliderInt("Max Lights / Emitter", &maxLights, 1, 16)) {
+                    m_Config.ParticleLight.MaxLightsPerEmitter = static_cast<uint32_t>(maxLights);
+                }
+                ImGui::DragFloat("Light Range (m)", &m_Config.ParticleLight.Range, 0.1f, 0.1f, 100.0f);
+                ImGui::DragFloat("Light Intensity", &m_Config.ParticleLight.Intensity, 0.25f, 0.0f, 200.0f);
+                ImGui::ColorEdit3("Light Tint", glm::value_ptr(m_Config.ParticleLight.ColorTint));
+                ImGui::Checkbox("Use Particle Color", &m_Config.ParticleLight.UseParticleColor);
+                ImGui::SameLine();
+                ImGui::Checkbox("Size Affects Range", &m_Config.ParticleLight.SizeAffectsRange);
+                ImGui::Checkbox("Alpha Affects Intensity", &m_Config.ParticleLight.AlphaAffectsIntensity);
             }
             ImGui::Checkbox("Near Fade", &m_Config.NearFadeEnabled);
             if (m_Config.NearFadeEnabled)

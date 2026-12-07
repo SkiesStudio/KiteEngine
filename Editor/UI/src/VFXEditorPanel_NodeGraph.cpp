@@ -15,12 +15,15 @@ namespace Kite {
 
         const char* VFXValueTypeShortName(VFXValueType t) {
             switch (t) {
-                case VFXValueType::Float: return "Float";
-                case VFXValueType::Vec2:  return "Vec2";
-                case VFXValueType::Vec3:  return "Vec3";
-                case VFXValueType::Vec4:  return "Vec4";
-                case VFXValueType::Bool:  return "Bool";
-                case VFXValueType::Int:   return "Int";
+                case VFXValueType::Float:    return "Float";
+                case VFXValueType::Vec2:     return "Vec2";
+                case VFXValueType::Vec3:     return "Vec3";
+                case VFXValueType::Vec4:     return "Vec4";
+                case VFXValueType::Bool:     return "Bool";
+                case VFXValueType::Int:      return "Int";
+                case VFXValueType::Color:    return "Color";
+                case VFXValueType::Curve:    return "Curve";
+                case VFXValueType::Gradient: return "Gradient";
             }
             return "Float";
         }
@@ -478,9 +481,9 @@ namespace Kite {
             ImGui::SetNextItemWidth(110.0f);
             ImGui::InputTextWithHint("##BBName", "Param name", m_NewParamNameBuf, sizeof(m_NewParamNameBuf));
             ImGui::SameLine();
-            const char* bbTypes[] = { "Bool", "Int", "Float", "Vec2", "Vec3", "Vec4" };
-            ImGui::SetNextItemWidth(64.0f);
-            ImGui::Combo("##BBType", &m_NewParamTypeIndex, bbTypes, 6);
+            const char* bbTypes[] = { "Bool", "Int", "Float", "Vec2", "Vec3", "Vec4", "Color", "Curve", "Gradient" };
+            ImGui::SetNextItemWidth(76.0f);
+            ImGui::Combo("##BBType", &m_NewParamTypeIndex, bbTypes, IM_ARRAYSIZE(bbTypes));
             if (ImGui::Button("+ Add Param")) {
                 std::string pName = m_NewParamNameBuf;
                 if (pName.empty()) {
@@ -489,11 +492,14 @@ namespace Kite {
                 VFXExposedParameter param;
                 param.ParamId = pName;
                 param.DisplayName = pName;
-                param.Type = static_cast<VFXValueType>(std::clamp(m_NewParamTypeIndex, 0, 5));
+                param.Type = static_cast<VFXValueType>(std::clamp(m_NewParamTypeIndex, 0, 8));
                 if (param.Type == VFXValueType::Float) param.DefaultValue = VFXTypedValue::FromFloat(1.0f);
                 else if (param.Type == VFXValueType::Vec2) param.DefaultValue = VFXTypedValue::FromVec2(glm::vec2(1.0f));
                 else if (param.Type == VFXValueType::Vec3) param.DefaultValue = VFXTypedValue::FromVec3(glm::vec3(1.0f));
                 else if (param.Type == VFXValueType::Vec4) param.DefaultValue = VFXTypedValue::FromVec4(glm::vec4(1.0f));
+                else if (param.Type == VFXValueType::Color) param.DefaultValue = VFXTypedValue::FromColor(glm::vec4(1.0f));
+                else if (param.Type == VFXValueType::Curve) param.DefaultValue = VFXTypedValue::FromCurve();
+                else if (param.Type == VFXValueType::Gradient) param.DefaultValue = VFXTypedValue::FromGradient();
                 else if (param.Type == VFXValueType::Bool) param.DefaultValue = VFXTypedValue::FromBool(true);
                 else param.DefaultValue = VFXTypedValue::FromInt(1);
                 if (m_Document.AddExposedParameter(param)) {
@@ -922,6 +928,8 @@ namespace Kite {
                 case VFXOutputKind::Billboard: return "Billboard";
                 case VFXOutputKind::Ribbon:    return "Ribbon";
                 case VFXOutputKind::Mesh:      return "Mesh";
+                case VFXOutputKind::Beam:      return "Beam";
+                case VFXOutputKind::Decal:     return "Decal";
             }
             return "Billboard";
         };
@@ -970,12 +978,34 @@ namespace Kite {
         ImGui::Separator();
         ImGui::TextColored(EditorTheme::TextPrimary, "Per-Emitter Route & Dependency Closure");
         const auto& def = m_Document.GetDefinition();
+        VFXLutAtlas diagLutAtlas(128u);
+        uint32_t totalLightBudget = 0u;
+        uint32_t halfResCount = 0u;
+        uint32_t depthCollisionCount = 0u;
+        uint32_t vectorFieldCount = 0u;
         for (const auto& emitter : def.Emitters) {
-            ImGui::BulletText("%s [%s] | Route=%s | Output=%s | MaxParticles=%u",
+            std::unordered_map<std::string, uint32_t> lutRows;
+            (void)VFXEffectCompiler::CollectGraphLutAtlas(def, emitter, diagLutAtlas, &lutRows);
+            if (emitter.Enabled && emitter.Config.ParticleLight.Enabled) {
+                totalLightBudget += emitter.Config.ParticleLight.MaxLightsPerEmitter;
+            }
+            if (emitter.Enabled && emitter.Config.OffscreenResolution != VFXOffscreenResolution::Full) ++halfResCount;
+            if (emitter.Enabled && emitter.Config.Collision.Enabled &&
+                (emitter.Config.Collision.EnableDepthCollision ||
+                 emitter.Config.Collision.CollisionMode == ParticleCollisionMode::DepthBuffer)) {
+                ++depthCollisionCount;
+            }
+            if (emitter.Enabled && emitter.Config.VectorField.Enabled) ++vectorFieldCount;
+
+            ImGui::BulletText("%s [%s] | Route=%s | Output=%s | MaxParticles=%u | LUTRows=%zu",
                 emitter.Name.c_str(), emitter.Id.c_str(),
                 routeName(emitter.RequestedRoute), outputName(emitter.OutputKind),
-                emitter.Config.MaxParticles);
+                emitter.Config.MaxParticles, lutRows.size());
         }
+        ImGui::Text("M39 Summary: Half/Quarter-Res=%u | DepthCollision=%u | VectorFields=%u | Lights=%u/%u | LUTAtlasRows=%u",
+            halfResCount, depthCollisionCount, vectorFieldCount,
+            totalLightBudget, kVFXMaxParticleLightsPerFrame,
+            diagLutAtlas.GetRowCount());
 
         const auto deps = VFXAssetCodec::EnumerateVFXDependencies(def);
         if (!deps.empty()) {
