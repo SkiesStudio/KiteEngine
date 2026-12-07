@@ -704,6 +704,35 @@ add_test(
 )
 set_tests_properties(KiteM29ERadixSortAndClusteredVFXTests PROPERTIES LABELS "gpu;vfx;m29e;validation" TIMEOUT 300)
 
+add_executable(KiteM39GpuParityAndCurvesTests
+    src/Test_M39GpuParityAndCurves.cpp
+)
+target_link_libraries(KiteM39GpuParityAndCurvesTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM39GpuParityAndCurvesTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM39GpuParityAndCurvesTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM39GpuParityAndCurvesTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM39GpuParityAndCurvesTests
+    COMMAND KiteM39GpuParityAndCurvesTests --cpu-only
+)
+set_tests_properties(KiteM39GpuParityAndCurvesTests PROPERTIES LABELS "cpu;vfx;m39" TIMEOUT 120)
+
+add_test(
+    NAME KiteM39GpuParityAndCurvesTests_GPU
+    COMMAND KiteM39GpuParityAndCurvesTests --gpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM39GpuParityAndCurvesTests_GPU PROPERTIES LABELS "gpu;vfx;m39;validation" TIMEOUT 300)
+
 add_executable(KiteM28ContractAndPolicyTests
     src/Test_M28ContractAndPolicy.cpp
 )

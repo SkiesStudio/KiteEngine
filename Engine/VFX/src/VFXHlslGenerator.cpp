@@ -656,7 +656,7 @@ namespace Kite {
             << "    outOffset = float3(0.0, 0.0, 0.0);\n"
             << "    outDir = axis;\n"
             << "    if (shapeType == 0u) {\n"
-            << "        outDir = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 0u);\n"
+            << "        outDir = axis;\n"
             << "    } else if (shapeType == 1u) {\n"
             << "        float3 d = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 1u);\n"
             << "        float rScale = surfaceOnly ? 1.0 : pow(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 2u), 1.0 / 3.0);\n"

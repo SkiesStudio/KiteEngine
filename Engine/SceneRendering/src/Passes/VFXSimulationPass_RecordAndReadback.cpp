@@ -62,7 +62,7 @@ namespace Kite::Passes {
                 { lutRes, RHIResourceLayout::CopyDest, RenderGraph::Access::Write, RenderGraph::Load::None, RenderGraph::Store::Preserve }
             });
             (void)graph.DeclareBuffer("VFXCurveLutUpload", slot.CurveLutStagingBuffer.AcquireLease(),
-                                      RHIAccess::CopySource, RenderGraph::Access::Read, false);
+                                      RHIAccess::CopySource, RenderGraph::Access::Read, true);
         }
 
         std::vector<RenderGraph::Use> simTexUses;

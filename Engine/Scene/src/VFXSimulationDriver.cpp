@@ -504,6 +504,17 @@ namespace Kite {
                             if (stack.Config.Looping || emitAge <= duration + dt) {
                                 emitterSpawns += static_cast<uint32_t>(std::ceil(
                                     std::max(0.0f, stack.Config.EmissionRate) * emitScale * dt)) + 1u;
+                                if (stack.Config.RateOverDistance > 0.0f && stack.GpuHasPrevWorldPos) {
+                                    const auto emT = stack.GetWorldTransform(
+                                        inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
+                                    const float distMoved = glm::length(emT.Translation - stack.GpuPrevWorldPos);
+                                    const bool tpCut = stack.Config.TeleportThreshold > 0.0f &&
+                                        distMoved > stack.Config.TeleportThreshold;
+                                    if (!tpCut && distMoved > 0.0f) {
+                                        emitterSpawns += static_cast<uint32_t>(std::ceil(
+                                            distMoved * stack.Config.RateOverDistance * emitScale)) + 1u;
+                                    }
+                                }
                                 for (const auto& b : stack.Config.Bursts) {
                                     if ((b.Cycles == 0u || b.CompletedCycles < b.Cycles) &&
                                         emitAge + 1e-4f >= b.NextTriggerTime) {

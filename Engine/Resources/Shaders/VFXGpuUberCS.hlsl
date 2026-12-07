@@ -197,7 +197,7 @@ void SampleEmitterShape(uint seed, uint emitterSalt, uint uid, out float3 outOff
     outDir = axis;
 
     if (shapeType == 0u) {
-        outDir = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 0u);
+        outDir = axis;
     } else if (shapeType == 1u) {
         float3 d = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 1u);
         float rScale = surfaceOnly ? 1.0 : pow(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 2u), 1.0 / 3.0);

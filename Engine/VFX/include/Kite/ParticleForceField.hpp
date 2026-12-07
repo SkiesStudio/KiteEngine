@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <glm/glm.hpp>
 #include <vector>
@@ -40,18 +41,18 @@ namespace Kite {
         ParticleForceField() = default;
 
         // Factory helpers
-        static ParticleForceField CreateWind(const glm::vec3& direction, float speed, float influence = 1.0f,
+        KITE_API static ParticleForceField CreateWind(const glm::vec3& direction, float speed, float influence = 1.0f,
                                             float gustFreq = 0.0f, float gustAmp = 0.0f);
-        static ParticleForceField CreateBuoyancy(float liftForce = 4.0f);
-        static ParticleForceField CreateAttractor(const glm::vec3& center, float strength, float radius,
+        KITE_API static ParticleForceField CreateBuoyancy(float liftForce = 4.0f);
+        KITE_API static ParticleForceField CreateAttractor(const glm::vec3& center, float strength, float radius,
                                                   ForceFieldFalloff falloff = ForceFieldFalloff::Linear);
-        static ParticleForceField CreateRepeller(const glm::vec3& center, float strength, float radius,
+        KITE_API static ParticleForceField CreateRepeller(const glm::vec3& center, float strength, float radius,
                                                  ForceFieldFalloff falloff = ForceFieldFalloff::Linear);
-        static ParticleForceField CreateVortex(const glm::vec3& center, const glm::vec3& axis,
+        KITE_API static ParticleForceField CreateVortex(const glm::vec3& center, const glm::vec3& axis,
                                                float radius, float angularSpeed, float suction = 2.0f, float lift = 3.0f);
 
         // Evaluates force acceleration vector (m/s^2) for a particle at position and velocity
-        glm::vec3 Evaluate(const glm::vec3& particlePos, const glm::vec3& particleVel, float time) const;
+        KITE_API glm::vec3 Evaluate(const glm::vec3& particlePos, const glm::vec3& particleVel, float time) const;
     };
 
     class ParticleForceFieldManager {
