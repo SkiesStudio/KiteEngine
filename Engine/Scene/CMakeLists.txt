@@ -18,6 +18,7 @@ add_library(KiteScene OBJECT
     src/SceneAnimationSystem.cpp
     src/SceneAnimationPresentation.cpp
     src/SceneAnimationProceduralIK.cpp
+    src/SceneAnimationLocomotion.cpp
     src/SceneAnimationComponentCodecs.cpp
     src/SceneAnimationMorphs.cpp
     src/SceneUISystem.cpp

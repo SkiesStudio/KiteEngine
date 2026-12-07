@@ -21,11 +21,17 @@ namespace Kite::SceneAnimationDetail {
                                                 const BoneSocketComponent& socket,
                                                 std::string* outDiag = nullptr);
 
+    void ExecuteWave2LocomotionWarping(SceneData& scene,
+                                       float dt,
+                                       bool isRuntime,
+                                       bool forceSerial);
+
     void ExecuteWave1ProceduralIKAndSprings(SceneData& scene,
                                             float dt,
                                             bool isRuntime,
                                             bool forceSerial);
 
+    void RegisterLocomotionWarpingCodec(ComponentCodecRegistry& codecs);
     void RegisterAnimationWave1ComponentCodecs(ComponentCodecRegistry& codecs);
 
 } // namespace Kite::SceneAnimationDetail

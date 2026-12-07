@@ -15,6 +15,7 @@ add_library(KiteAnimation OBJECT
     src/Animator.cpp
     src/AnimationIK.cpp
     src/AnimationIK_Procedural.cpp
+    src/LocomotionWarping.cpp
     src/SpringBoneSolver.cpp
     src/SkeletalMesh.cpp
     src/SkeletalMeshLODBuilder.cpp

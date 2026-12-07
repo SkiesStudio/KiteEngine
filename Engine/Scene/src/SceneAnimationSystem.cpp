@@ -436,6 +436,10 @@ namespace {
             }
         }
 
+        // 1B. Locomotion Warping (Stride & Orientation Warping + LWC Foot Locking) before Foot IK
+        SceneAnimationDetail::ExecuteWave2LocomotionWarping(
+            scene, dt, isRuntime, s_ForceSerialFootIKForTests.load(std::memory_order_acquire));
+
         // 2. Two-Bone Foot IK & Bounded Pelvis Offset using 3-phase parallel PhysicsScene queries
         thread_local std::vector<entt::entity> ikEntities;
         thread_local std::vector<FootIKWorkItem> ikWorkItems;

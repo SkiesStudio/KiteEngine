@@ -4,6 +4,7 @@
 #include <Kite/SkeletalMesh.hpp>
 #include <Kite/Animator.hpp>
 #include <Kite/AnimationIK.hpp>
+#include <Kite/LocomotionWarping.hpp>
 #include <Kite/SpringBoneSolver.hpp>
 #include <Kite/CharacterController.hpp>
 #include <Kite/PhysicsScene.hpp>
@@ -534,6 +535,15 @@ namespace Kite {
         bool Enabled = true;
         SpringBoneConfig Config;
         SpringBoneRuntimeState RuntimeState;
+        std::string Diagnostic;
+    };
+
+    struct LocomotionWarpingComponent {
+        bool Enabled = true;
+        LocomotionWarpingConfig Config;
+        bool UseExplicitVelocityOverride = false;
+        glm::vec3 ExplicitGroundVelocityWorld{ 0.0f };
+        LocomotionWarpingRuntimeState RuntimeState;
         std::string Diagnostic;
     };
 

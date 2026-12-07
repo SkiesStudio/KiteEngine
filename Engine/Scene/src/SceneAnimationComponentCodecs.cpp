@@ -938,6 +938,7 @@ namespace Kite::SceneAnimationDetail {
         RegisterHandIKCodec(codecs);
         RegisterChainIKCodec(codecs);
         RegisterSpringBoneCodec(codecs);
+        RegisterLocomotionWarpingCodec(codecs);
     }
 
 } // namespace Kite::SceneAnimationDetail
