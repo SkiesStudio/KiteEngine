@@ -16,6 +16,8 @@
 #include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHITexture.hpp>
+#include <imgui.h>
+#include <imgui_internal.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -700,6 +702,20 @@ private:
                 m_Editor->SetPerfThreadsExpandedForTest(cmd.Args == "1" || cmd.Args == "true" || cmd.Args == "on");
             } else if (cmd.Op == "perf_overlay") {
                 m_Editor->SetFpsOverlayVisibleForTest(cmd.Args == "1" || cmd.Args == "true" || cmd.Args == "on");
+            } else if (cmd.Op == "resize_scene_split") {
+                const float ratio = std::clamp(std::stof(cmd.Args), 0.15f, 0.85f);
+                if (ImGuiWindow* sceneWin = ImGui::FindWindowByName("Scene")) {
+                    for (ImGuiDockNode* cur = sceneWin->DockNode; cur && cur->ParentNode; cur = cur->ParentNode) {
+                        ImGuiDockNode* parent = cur->ParentNode;
+                        if (parent->IsSplitNode() && parent->SplitAxis == ImGuiAxis_X &&
+                            parent->ChildNodes[0] && parent->ChildNodes[1]) {
+                            const float totalW = std::max(100.0f, parent->Size.x);
+                            parent->ChildNodes[0]->SizeRef.x = totalW * ratio;
+                            parent->ChildNodes[1]->SizeRef.x = totalW * (1.0f - ratio);
+                            break;
+                        }
+                    }
+                }
             } else if (cmd.Op == "compile_scripts") {
                 m_Editor->TriggerScriptCompilationAndReload();
                 if (ScriptCompiler::Get().IsCompiling()) {

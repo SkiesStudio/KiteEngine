@@ -70,25 +70,17 @@ void EditorLayer::RenderSceneViewportWindow() {
     }
 
     ImVec2 viewportSize(std::max(1.0f, contentAvail.x - leftStripW), mainRowH);
-    if (viewportSize.x > 0.0f && viewportSize.y > 0.0f &&
-        (m_ViewportWidth != static_cast<Kite::u32>(viewportSize.x) ||
-         m_ViewportHeight != static_cast<Kite::u32>(viewportSize.y))) {
-        m_ViewportWidth = static_cast<Kite::u32>(viewportSize.x);
-        m_ViewportHeight = static_cast<Kite::u32>(viewportSize.y);
-        auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext());
-        if (rc) rc->DrainAndWait(5000u, true);
-        if (m_RHIViewport && m_RHIViewport->IsValid()) {
-            m_RHIViewport->Resize(m_ViewportWidth, m_ViewportHeight);
-            ClearRHIViewport();
-        }
-        m_CameraController->OnResize(m_ViewportWidth, m_ViewportHeight);
-        if (rc) {
-            rc->ExecuteOnOwnerThread([w = m_ViewportWidth, h = m_ViewportHeight] {
-                Kite::RenderService::Get().SetViewportSize(w, h);
-            });
-        } else {
-            Kite::RenderService::Get().SetViewportSize(m_ViewportWidth, m_ViewportHeight);
-        }
+    const Kite::u32 desiredWidth = static_cast<Kite::u32>(viewportSize.x);
+    const Kite::u32 desiredHeight = static_cast<Kite::u32>(viewportSize.y);
+    if (desiredWidth > 0u && desiredHeight > 0u &&
+        (m_ViewportWidth != desiredWidth || m_ViewportHeight != desiredHeight)) {
+        // Defer viewport target reallocation to the next UpdateSceneViewportRender so
+        // the current frame keeps displaying the last rendered scene without flashing black.
+        m_PendingViewportWidth = desiredWidth;
+        m_PendingViewportHeight = desiredHeight;
+    } else {
+        m_PendingViewportWidth = 0;
+        m_PendingViewportHeight = 0;
     }
 
     if (m_RHIViewport && m_RHIViewport->IsValid()) {

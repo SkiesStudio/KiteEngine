@@ -581,7 +581,7 @@ void EditorLayer::OnDetach() {
 
 void EditorLayer::OnWindowResize(Kite::u32 width, Kite::u32 height) {
     if (auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext())) {
-        rc->DrainAndWait(5000u, true);
+        rc->DrainAndWait(5000u, width == 0u || height == 0u);
         rc->ExecuteOnOwnerThread([width, height] {
             Kite::RenderService::Get().SetViewportSize(width, height);
         });

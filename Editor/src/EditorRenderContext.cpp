@@ -186,8 +186,8 @@ namespace Kite {
         m_PendingCapture = std::move(callback);
     }
 
-    void EditorRenderContext::OnWindowResize(uint32_t /*width*/, uint32_t /*height*/) {
-        DrainAndWait(5000u, true);
+    void EditorRenderContext::OnWindowResize(uint32_t width, uint32_t height) {
+        DrainAndWait(5000u, width == 0u || height == 0u);
     }
 
     bool EditorRenderContext::Flush() {

@@ -50,6 +50,33 @@ bool EditorLayer::Is2DViewMode() const {
 
 void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
     const bool materialWorkspaceActive = IsStudioWorkspaceActive();
+    if (m_PendingViewportWidth > 0u && m_PendingViewportHeight > 0u &&
+        (m_PendingViewportWidth != m_ViewportWidth || m_PendingViewportHeight != m_ViewportHeight)) {
+        m_ViewportWidth = m_PendingViewportWidth;
+        m_ViewportHeight = m_PendingViewportHeight;
+        m_PendingViewportWidth = 0;
+        m_PendingViewportHeight = 0;
+        auto* rc = dynamic_cast<Kite::EditorRenderContext*>(Kite::Application::Get().GetRenderContext());
+        if (rc) rc->DrainAndWait(5000u, false);
+        if (m_RHIViewport && m_RHIViewport->IsValid()) {
+            m_RHIViewport->Resize(m_ViewportWidth, m_ViewportHeight);
+            const bool willRenderMainScene = m_Scene && (!materialWorkspaceActive || m_SceneState == SceneState::Play);
+            if (!willRenderMainScene) {
+                ClearRHIViewport();
+            }
+        }
+        if (m_CameraController) {
+            m_CameraController->OnResize(m_ViewportWidth, m_ViewportHeight);
+        }
+        if (rc) {
+            rc->ExecuteOnOwnerThread([w = m_ViewportWidth, h = m_ViewportHeight] {
+                Kite::RenderService::Get().SetViewportSize(w, h);
+            });
+        } else {
+            Kite::RenderService::Get().SetViewportSize(m_ViewportWidth, m_ViewportHeight);
+        }
+    }
+
     // Editor Free-Fly Camera (Active in Edit mode, Pause mode, or Eject Free-Fly mode during Play)
     if (!materialWorkspaceActive && (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay)) {
         if ((m_ViewportHovered || m_ViewportFocused || m_CursorCaptured || IsCursorLocked()) && !ImGui::GetIO().WantTextInput) {

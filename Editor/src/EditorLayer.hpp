@@ -310,6 +310,8 @@ private:
     std::unique_ptr<Kite::RHIViewportDescriptor> m_RHIViewport;
     Kite::u32 m_ViewportWidth = 1280;
     Kite::u32 m_ViewportHeight = 720;
+    Kite::u32 m_PendingViewportWidth = 0;
+    Kite::u32 m_PendingViewportHeight = 0;
     bool m_ViewportFocused = false;
     bool m_ViewportHovered = false;
     uint64_t m_SuccessfulViewCount = 0;
