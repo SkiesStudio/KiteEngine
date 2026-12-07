@@ -29,6 +29,7 @@
 #include "Passes/VisibilityBufferScenePass.hpp"
 #include <Kite/ComputeSkinningArena.hpp>
 #include "Passes/VFXSimulationPass.hpp"
+#include "Passes/VFXParticleLightPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include <Kite/Log.hpp>
@@ -407,6 +408,13 @@ namespace Kite {
             return false;
         }
 
+        m_VFXParticleLightPass = std::make_unique<Passes::VFXParticleLightPass>();
+        if (!m_VFXParticleLightPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: Failed to initialize VFXParticleLightPass!");
+            Shutdown();
+            return false;
+        }
+
         reportProgress(0.96f, "Initializing GPU picker & geometry arena...");
         (void)enablePhysicsDebug;
         m_PhysicsDebugRenderer = std::make_unique<RHIPhysicsDebugRenderer>();
@@ -478,6 +486,10 @@ namespace Kite {
         if (m_VFXTranslucentPass) {
             m_VFXTranslucentPass->Shutdown();
             m_VFXTranslucentPass.reset();
+        }
+        if (m_VFXParticleLightPass) {
+            m_VFXParticleLightPass->Shutdown();
+            m_VFXParticleLightPass.reset();
         }
         if (m_VFXViewPreparePass) {
             m_VFXViewPreparePass->Shutdown();

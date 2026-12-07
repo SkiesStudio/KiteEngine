@@ -22,6 +22,7 @@
 #include "Passes/TransparentAndRefractionPass.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
 #include "Passes/VFXSimulationPass.hpp"
+#include "Passes/VFXParticleLightPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include "Passes/VSMRenderPass.hpp"
@@ -117,6 +118,7 @@ namespace Kite {
         auto& bs = s.scene;
         bs = {};
         bs.VFXSimulationPass = m_VFXSimulationPass.get();
+        bs.VFXParticleLightPass = m_VFXParticleLightPass.get();
         bs.VFXViewPreparePass = m_VFXViewPreparePass.get();
         bs.VFXTranslucentPass = m_VFXTranslucentPass.get();
         bs.ForwardOpaquePass = m_ForwardOpaquePass.get();

@@ -27,6 +27,7 @@
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include "Passes/TransparentAndRefractionPass.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
+#include <Kite/ClusterLightCuller.hpp>
 #include <Kite/ComputeSkinningArena.hpp>
 #include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
@@ -534,6 +535,16 @@ namespace Kite {
         return (m_VFXTranslucentPass && m_VFXTranslucentPass->IsInitialized())
             ? m_VFXTranslucentPass->GetLastFullResDrawCount()
             : 0u;
+    }
+
+    bool RHISceneRenderer::InspectActiveClusterLightsForTest(uint32_t& outLightCount,
+                                                               std::vector<ClusteredLightRecord>* outLights) const {
+        if (!m_ClusterLightCuller || !m_ClusterLightCuller->IsValid()) {
+            outLightCount = 0u;
+            if (outLights) outLights->clear();
+            return false;
+        }
+        return m_ClusterLightCuller->ReadbackActiveClusterLightCountForTest(outLightCount, outLights);
     }
 
     bool RHISceneRenderer::InspectVFXViewSortForTest(uint64_t viewKey,

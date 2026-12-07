@@ -8,6 +8,7 @@
 #include "Passes/SceneDrawListBuilder.hpp"
 #include "Passes/SceneFrameState.hpp"
 #include "Passes/VFXSimulationPass.hpp"
+#include "Passes/VFXParticleLightPass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VSMClusterCull.hpp"
@@ -285,6 +286,9 @@ namespace Kite {
                 switch (phase) {
                     case RenderFrameSchedulePhase::EarlyLightingCull:
                         AddPass(scheduler, *bs, bs->ForwardOpaquePass->LightingAndShadowsStage());
+                        if (bs->VFXParticleLightPass) {
+                            AddPass(scheduler, *bs, *bs->VFXParticleLightPass);
+                        }
                         if (bs->ClusterLightCullPass) {
                             AddPass(scheduler, *bs, *bs->ClusterLightCullPass);
                         }
@@ -364,6 +368,16 @@ namespace Kite {
                 if (bs->VFXViewPreparePass && fs) {
                     bs->VFXViewPreparePass->SetFrameInputs({
                         ctx.Settings->EnableParticles && bs->VFXViewPreparePass->HasPendingWork(),
+                        &fs->DispatchCount
+                    });
+                }
+                if (bs->VFXParticleLightPass && fs) {
+                    const bool enableLights = lt->UseClusteredLighting &&
+                        ctx.Settings->EnableParticles &&
+                        bs->ClusterCuller &&
+                        bs->ClusterCuller->UsesMergedBuffers();
+                    bs->VFXParticleLightPass->SetFrameInputs({
+                        enableLights,
                         &fs->DispatchCount
                     });
                 }

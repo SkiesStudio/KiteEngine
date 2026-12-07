@@ -35,6 +35,18 @@ namespace Kite {
                                  uint32_t particleUID) const;
     };
 
+    struct VFXParticleLightConfig {
+        bool      Enabled = false;
+        float     Ratio = 0.1f;               // Fraction of live particles emitting light [0..1]
+        uint32_t  MaxLightsPerEmitter = 4u;   // Clamped to [1..16] at runtime
+        float     Range = 6.0f;
+        float     Intensity = 2.0f;
+        glm::vec3 ColorTint{1.0f, 1.0f, 1.0f};
+        bool      UseParticleColor = true;
+        bool      SizeAffectsRange = false;
+        bool      AlphaAffectsIntensity = true;
+    };
+
     // Missing flags in older assets preserve the original simulation behavior.
     struct ParticleModuleState {
         bool Emission = true;
@@ -134,6 +146,7 @@ namespace Kite {
         float WrapLighting = 0.4f;
         float ScatteringFactor = 0.25f;
         float NormalMapStrength = 1.0f;
+        VFXParticleLightConfig ParticleLight;
 
         // Camera Near-Plane & Distance Fading
         bool NearFadeEnabled = true;

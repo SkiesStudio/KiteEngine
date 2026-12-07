@@ -516,6 +516,29 @@ namespace Kite {
         std::vector<uint32_t> SortedIndices;
     };
 
+    inline constexpr uint32_t kVFXMaxParticleLightsPerEmitter = 16u;
+    inline constexpr uint32_t kVFXMaxParticleLightsPerFrame   = 64u;
+
+    struct alignas(16) VFXGpuParticleLight {
+        glm::vec4 PositionAndRange{0.0f};   // xyz = worldPos, w = range
+        glm::vec4 ColorAndIntensity{0.0f};  // rgb = linear tint/color, w = intensity
+    };
+    static_assert(sizeof(VFXGpuParticleLight) == 32, "VFXGpuParticleLight must be 32 bytes");
+
+    struct VFXGpuParticleLightEmitterConfig {
+        bool      Enabled = false;
+        uint32_t  MaxLights = 4u;
+        float     Ratio = 0.1f;
+        float     Range = 6.0f;
+        float     Intensity = 2.0f;
+        glm::vec3 ColorTint{1.0f};
+        bool      UseParticleColor = true;
+        bool      SizeAffectsRange = false;
+        bool      AlphaAffectsIntensity = true;
+        VFXSimulationSpaceMode SimulationSpace = VFXSimulationSpaceMode::World;
+        glm::mat4 LocalToWorld{1.0f};
+    };
+
     struct RenderVFXGpuEmitterStep {
         uint64_t PersistentPoolKey = 0ull;
         uint64_t LogicalTickID = 0ull;
@@ -536,6 +559,7 @@ namespace Kite {
         uint32_t RibbonMaxNodesPerTrail = 32u;
         VFXGpuUberParams Params{};
         VFXGpuRibbonParams RibbonParams{};
+        VFXGpuParticleLightEmitterConfig LightConfig{};
     };
 
     struct RenderVFXSnapshot {
@@ -544,6 +568,7 @@ namespace Kite {
         std::vector<VFXGpuBridgeSpawn> GpuBridgeSpawns;
         std::vector<VFXGpuForceField> GpuForceFields;
         std::vector<VFXGpuCollider> GpuColliders;
+        std::vector<VFXGpuParticleLight> CpuParticleLights;
         std::vector<uint16_t> GpuCurveLutRGBA16F;
         uint32_t GpuCurveLutWidth = 128u;
         uint32_t GpuCurveLutRowCount = 0u;
@@ -562,6 +587,7 @@ namespace Kite {
             GpuBridgeSpawns.clear();
             GpuForceFields.clear();
             GpuColliders.clear();
+            CpuParticleLights.clear();
             GpuCurveLutRGBA16F.clear();
             GpuCurveLutWidth = 128u;
             GpuCurveLutRowCount = 0u;
@@ -630,6 +656,16 @@ namespace Kite {
                 if (b.IsOpaqueOrCutoutMesh) continue;
                 if ((b.SortLayer < 0) != preTransparent) continue;
                 if (b.RenderResolution == res && HasBatchTranslucentGeom(b)) return true;
+            }
+            return false;
+        }
+
+        bool HasAnyGpuLightEmitters() const {
+            for (const auto& step : GpuEmitters) {
+                if (step.LightConfig.Enabled && step.LightConfig.MaxLights > 0u &&
+                    step.LightConfig.Range > 0.0f && step.LightConfig.Intensity > 0.0f) {
+                    return true;
+                }
             }
             return false;
         }

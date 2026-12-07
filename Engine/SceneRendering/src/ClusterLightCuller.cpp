@@ -194,6 +194,8 @@ namespace Kite {
         for (auto& sc : m_SlotScratch) {
             sc.HeaderBuffer.Shutdown();
             sc.LightsBuffer.Shutdown();
+            sc.MergedHeaderBuffer.Shutdown();
+            sc.MergedLightsBuffer.Shutdown();
             sc.GridBuffer.Shutdown();
             sc.IndicesBuffer.Shutdown();
             sc.ScratchCountsBuffer.Shutdown();
@@ -205,6 +207,7 @@ namespace Kite {
             sc.ClusterCapacity = 0u;
             sc.IndexCapacity = 0u;
             sc.LightCapacity = 0u;
+            sc.MergedLightCapacity = 0u;
             sc.ScratchIndexCapacity = 0u;
             sc.MaskWordCapacity = 0u;
         }
@@ -231,11 +234,17 @@ namespace Kite {
         m_ActiveClusterCount = 0u;
         m_ActiveBlockCount = 0u;
         m_Prepared = false;
+        m_UseMergedBuffers = false;
+        m_LastUseMergedBuffers = false;
+        m_ActiveStaticLightCount = 0u;
+        m_ActiveMergedLightCapacity = 0u;
+        m_LastMergedLightCapacity = 0u;
         m_Initialized = false;
     }
 
     bool ClusterLightCuller::EnsureSlotCapacity(size_t slotIdx, uint32_t clusterCount, uint32_t indexCount,
-                                                uint32_t lightCount, uint32_t maxPerCluster) {
+                                                uint32_t lightCount, uint32_t maxPerCluster,
+                                                bool reserveGpuParticleLights) {
         if (slotIdx >= m_SlotScratch.size()) return false;
         SlotScratch& sc = m_SlotScratch[slotIdx];
         const uint32_t reqClusters = std::clamp(clusterCount, 256u, kClusterMaxClusters);
@@ -313,6 +322,25 @@ namespace Kite {
             }
             sc.MaskWordCapacity = newCap;
         }
+        if (reserveGpuParticleLights) {
+            if (!sc.MergedHeaderBuffer.IsValid()) {
+                if (!sc.MergedHeaderBuffer.Init(RHI::RHIBufferDesc::Structured(
+                        1u, sizeof(ClusterLightHeader), true, RHI::RHIMemoryLocation::Device,
+                        m_Desc.DebugName + "_MergedHdr_" + std::to_string(slotIdx)))) {
+                    return false;
+                }
+            }
+            const uint32_t reqMergedLights = std::max(1u, std::min(m_Desc.MaxLights, lightCount + 64u));
+            if (sc.MergedLightCapacity < reqMergedLights) {
+                const uint32_t newCap = std::min(m_Desc.MaxLights, std::max(reqMergedLights, sc.MergedLightCapacity * 2u));
+                if (!sc.MergedLightsBuffer.Init(RHI::RHIBufferDesc::Structured(
+                        newCap, sizeof(ClusteredLightRecord), true, RHI::RHIMemoryLocation::Device,
+                        m_Desc.DebugName + "_MergedLights_" + std::to_string(slotIdx)))) {
+                    return false;
+                }
+                sc.MergedLightCapacity = newCap;
+            }
+        }
         return true;
     }
 
@@ -328,7 +356,8 @@ namespace Kite {
                                               float viewportOriginY,
                                               std::optional<uint32_t> overrideMaxPerCluster,
                                               std::optional<uint32_t> overrideMaxTotalIndices,
-                                              const LightProfileResolver* profileResolver) {
+                                              const LightProfileResolver* profileResolver,
+                                              bool reserveGpuParticleLights) {
         if (!IsValid()) return false;
         uint32_t globalDirCount = 0u;
         m_LastLights = PackClusteredLightsFromWorld(world, viewMatrix, globalDirCount, m_Desc.MaxLights, profileResolver);
@@ -340,11 +369,12 @@ namespace Kite {
             static_cast<uint32_t>(m_LastLights.size()), globalDirCount, gen, enabled,
             m_Desc.TileSizePx, m_Desc.DepthSlices, maxPerCluster, maxTotal,
             viewportOriginX, viewportOriginY);
-        return PrepareFromLights(hdr, m_LastLights);
+        return PrepareFromLights(hdr, m_LastLights, reserveGpuParticleLights);
     }
 
     bool ClusterLightCuller::PrepareFromLights(const ClusterLightHeader& header,
-                                               std::span<const ClusteredLightRecord> lights) {
+                                               std::span<const ClusteredLightRecord> lights,
+                                               bool reserveGpuParticleLights) {
         if (!IsValid()) return false;
         if (!m_DescriptorRing.EnsureIdleSlot(false)) {
             m_Diagnostic = "CLUSTER_LIGHT_CULLER_PREPARE: no idle ring slot.";
@@ -364,7 +394,8 @@ namespace Kite {
         const uint32_t maxTotalIndices = std::max(1u, header.CapacityParams.y);
         const uint32_t lightCount = std::min(static_cast<uint32_t>(lights.size()), m_Desc.MaxLights);
 
-        if (!EnsureSlotCapacity(slotIdx, totalClusters, maxTotalIndices, std::max(1u, lightCount), maxPerCluster)) {
+        if (!EnsureSlotCapacity(slotIdx, totalClusters, maxTotalIndices, std::max(1u, lightCount), maxPerCluster,
+                                reserveGpuParticleLights)) {
             m_Diagnostic = "CLUSTER_LIGHT_CULLER_PREPARE: failed resizing slot buffers.";
             return false;
         }
@@ -406,6 +437,11 @@ namespace Kite {
         if (!sc.Space2Set) sc.Space2Set = pool->AllocateDescriptorSet(m_ComputeLayout, 0u);
         if (!sc.Space2Set) return false;
 
+        const bool useMerged = reserveGpuParticleLights &&
+            sc.MergedHeaderBuffer.IsValid() && sc.MergedLightsBuffer.IsValid();
+        const RHI::RHIBuffer& activeHeaderBuf = useMerged ? sc.MergedHeaderBuffer : sc.HeaderBuffer;
+        const RHI::RHIBuffer& activeLightsBuf = useMerged ? sc.MergedLightsBuffer : sc.LightsBuffer;
+
         nri::Descriptor* depthSRV = (m_DepthTexture && m_DepthTexture->IsValid() && m_DepthTexture->GetSRV())
             ? m_DepthTexture->GetSRV()
             : m_FallbackDepthTex.GetSRV();
@@ -420,8 +456,8 @@ namespace Kite {
                 sc.ActiveClusterMaskBuffer.GetUAV()
             }) &&
             pool->UpdateBufferRange(sc.Space2Set, 1u, 0u, {
-                sc.HeaderBuffer.GetSRV(),
-                sc.LightsBuffer.GetSRV()
+                activeHeaderBuf.GetSRV(),
+                activeLightsBuf.GetSRV()
             }) &&
             pool->UpdateTexture(sc.Space2Set, 2u, 0u, depthSRV);
         if (!updOk) {
@@ -430,6 +466,11 @@ namespace Kite {
         }
 
         m_ActiveSlot = slotIdx;
+        m_UseMergedBuffers = useMerged;
+        m_LastUseMergedBuffers = useMerged;
+        m_ActiveStaticLightCount = lightCount;
+        m_ActiveMergedLightCapacity = useMerged ? sc.MergedLightCapacity : sc.LightCapacity;
+        m_LastMergedLightCapacity = m_ActiveMergedLightCapacity;
         m_ActiveClusterCount = totalClusters;
         m_ActiveBlockCount = std::max(1u, (totalClusters + 255u) / 256u);
         m_Prepared = true;
@@ -439,6 +480,8 @@ namespace Kite {
     bool ClusterLightCuller::DeclareCullPass(RenderGraph& graph, std::string_view passName) const {
         if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
         const SlotScratch& sc = m_SlotScratch[m_ActiveSlot];
+        const RHI::RHIBuffer& activeHeaderBuf = m_UseMergedBuffers ? sc.MergedHeaderBuffer : sc.HeaderBuffer;
+        const RHI::RHIBuffer& activeLightsBuf = m_UseMergedBuffers ? sc.MergedLightsBuffer : sc.LightsBuffer;
         std::vector<RenderGraph::Use> texUses;
         nri::Descriptor* depthSRV = nullptr;
         if ((m_ActiveHeader.LightAndMode.y & kClusterModeDepthActiveMask) != 0u &&
@@ -456,8 +499,10 @@ namespace Kite {
         return
             graph.RequirePassFeatures(passName,
                 M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::ClusterLightCulling)) &&
-            graph.DeclareBuffer(passName, sc.HeaderBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
-            graph.DeclareBuffer(passName, sc.LightsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
+            graph.DeclareBuffer(passName, activeHeaderBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                RenderGraph::Access::Read, true) &&
+            graph.DeclareBuffer(passName, activeLightsBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                RenderGraph::Access::Read, true) &&
             M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::ClusterGridOffsetsCounts,
                                                 sc.GridBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
                                                 RenderGraph::Access::Write, false) &&
@@ -486,15 +531,19 @@ namespace Kite {
         }
         if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
         const SlotScratch& sc = m_SlotScratch[m_ActiveSlot];
+        const RHI::RHIBuffer& activeHeaderBuf = m_UseMergedBuffers ? sc.MergedHeaderBuffer : sc.HeaderBuffer;
+        const RHI::RHIBuffer& activeLightsBuf = m_UseMergedBuffers ? sc.MergedLightsBuffer : sc.LightsBuffer;
         return
-            graph.DeclareBuffer(passName, sc.HeaderBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
+            graph.DeclareBuffer(passName, activeHeaderBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                RenderGraph::Access::Read, true) &&
             M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::ClusterGridOffsetsCounts,
                                                 sc.GridBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
                                                 RenderGraph::Access::Read, true) &&
             M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::ClusterLightIndices,
                                                 sc.IndicesBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
                                                 RenderGraph::Access::Read, true) &&
-            graph.DeclareBuffer(passName, sc.LightsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            graph.DeclareBuffer(passName, activeLightsBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                RenderGraph::Access::Read, true);
     }
 
     bool ClusterLightCuller::RecordCull(RHI::RHICommandBuffer& commands) {
@@ -557,6 +606,7 @@ namespace Kite {
         m_DepthWidth = 0u;
         m_DepthHeight = 0u;
         m_Prepared = false;
+        m_UseMergedBuffers = false;
     }
 
     const RHI::RHIBuffer* ClusterLightCuller::GetActiveClusterMaskBuffer() const {
@@ -564,7 +614,9 @@ namespace Kite {
     }
 
     nri::Descriptor* ClusterLightCuller::GetActiveHeaderSRV() const {
-        return (m_Prepared && m_ActiveSlot < m_SlotScratch.size()) ? m_SlotScratch[m_ActiveSlot].HeaderBuffer.GetSRV() : nullptr;
+        if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return nullptr;
+        const auto& sc = m_SlotScratch[m_ActiveSlot];
+        return m_UseMergedBuffers ? sc.MergedHeaderBuffer.GetSRV() : sc.HeaderBuffer.GetSRV();
     }
     nri::Descriptor* ClusterLightCuller::GetActiveGridSRV() const {
         return (m_Prepared && m_ActiveSlot < m_SlotScratch.size()) ? m_SlotScratch[m_ActiveSlot].GridBuffer.GetSRV() : nullptr;
@@ -573,7 +625,9 @@ namespace Kite {
         return (m_Prepared && m_ActiveSlot < m_SlotScratch.size()) ? m_SlotScratch[m_ActiveSlot].IndicesBuffer.GetSRV() : nullptr;
     }
     nri::Descriptor* ClusterLightCuller::GetActiveLightsSRV() const {
-        return (m_Prepared && m_ActiveSlot < m_SlotScratch.size()) ? m_SlotScratch[m_ActiveSlot].LightsBuffer.GetSRV() : nullptr;
+        if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return nullptr;
+        const auto& sc = m_SlotScratch[m_ActiveSlot];
+        return m_UseMergedBuffers ? sc.MergedLightsBuffer.GetSRV() : sc.LightsBuffer.GetSRV();
     }
     const RHI::RHIBuffer* ClusterLightCuller::GetActiveGridBuffer() const {
         return (m_ActiveSlot < m_SlotScratch.size()) ? &m_SlotScratch[m_ActiveSlot].GridBuffer : nullptr;
@@ -583,6 +637,94 @@ namespace Kite {
     }
     const RHI::RHIBuffer* ClusterLightCuller::GetActiveTelemetryBuffer() const {
         return (m_ActiveSlot < m_SlotScratch.size()) ? &m_SlotScratch[m_ActiveSlot].TelemetryBuffer : nullptr;
+    }
+    const RHI::RHIBuffer* ClusterLightCuller::GetActiveUploadHeaderBuffer() const {
+        return (m_Prepared && m_ActiveSlot < m_SlotScratch.size()) ? &m_SlotScratch[m_ActiveSlot].HeaderBuffer : nullptr;
+    }
+    const RHI::RHIBuffer* ClusterLightCuller::GetActiveUploadLightsBuffer() const {
+        return (m_Prepared && m_ActiveSlot < m_SlotScratch.size()) ? &m_SlotScratch[m_ActiveSlot].LightsBuffer : nullptr;
+    }
+    const RHI::RHIBuffer* ClusterLightCuller::GetActiveMergedHeaderBuffer() const {
+        return (m_Prepared && m_UseMergedBuffers && m_ActiveSlot < m_SlotScratch.size())
+            ? &m_SlotScratch[m_ActiveSlot].MergedHeaderBuffer
+            : nullptr;
+    }
+    const RHI::RHIBuffer* ClusterLightCuller::GetActiveMergedLightsBuffer() const {
+        return (m_Prepared && m_UseMergedBuffers && m_ActiveSlot < m_SlotScratch.size())
+            ? &m_SlotScratch[m_ActiveSlot].MergedLightsBuffer
+            : nullptr;
+    }
+
+    bool ClusterLightCuller::ReadbackActiveClusterLightCountForTest(uint32_t& outLightCount,
+                                                                    std::vector<ClusteredLightRecord>* outLights) const {
+        outLightCount = 0u;
+        if (outLights) outLights->clear();
+        if (!m_Initialized || m_ActiveSlot >= m_SlotScratch.size()) return false;
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.CanSubmit() || !device.WaitIdle()) return false;
+
+        const SlotScratch& sc = m_SlotScratch[m_ActiveSlot];
+        const RHI::RHIBuffer& hdrBuf = (m_LastUseMergedBuffers && sc.MergedHeaderBuffer.IsValid())
+            ? sc.MergedHeaderBuffer
+            : sc.HeaderBuffer;
+        const RHI::RHIBuffer& lightsBuf = (m_LastUseMergedBuffers && sc.MergedLightsBuffer.IsValid())
+            ? sc.MergedLightsBuffer
+            : sc.LightsBuffer;
+        if (!hdrBuf.IsValid() || !lightsBuf.IsValid()) return false;
+
+        RHI::RHIBufferDesc rbDesc{};
+        rbDesc.Size = sizeof(ClusterLightHeader);
+        rbDesc.Usage = RHI::RHIBufferUsage::None;
+        rbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+        rbDesc.DebugName = "ClusterHeaderTestRB";
+        RHI::RHIBuffer hdrRB;
+        if (!hdrRB.Init(rbDesc)) return false;
+
+        RHI::RHICommandBuffer cmd;
+        if (!cmd.Init() || !cmd.Begin()) return false;
+        cmd.TransitionBuffer(hdrBuf.GetNative(), RHI::RHIAccess::ShaderResourceRead, RHI::RHIAccess::CopySource);
+        cmd.CopyBuffer(*hdrRB.GetNative(), 0ull, *hdrBuf.GetNative(), 0ull, sizeof(ClusterLightHeader));
+        cmd.TransitionBuffer(hdrBuf.GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceRead);
+        if (!cmd.End() || !cmd.Submit() || !device.WaitIdle()) return false;
+
+        ClusterLightHeader readHdr{};
+        if (void* p = hdrRB.Map()) {
+            std::memcpy(&readHdr, p, sizeof(readHdr));
+            hdrRB.Unmap();
+        } else {
+            return false;
+        }
+        outLightCount = readHdr.LightAndMode.x;
+
+        if (outLights && outLightCount > 0u) {
+            const uint32_t maxAvail = static_cast<uint32_t>(lightsBuf.GetSize() / sizeof(ClusteredLightRecord));
+            const uint32_t copyCount = std::min(outLightCount, maxAvail);
+            if (copyCount > 0u) {
+                const uint64_t copyBytes = static_cast<uint64_t>(copyCount) * sizeof(ClusteredLightRecord);
+                RHI::RHIBufferDesc lrbDesc{};
+                lrbDesc.Size = copyBytes;
+                lrbDesc.Usage = RHI::RHIBufferUsage::None;
+                lrbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+                lrbDesc.DebugName = "ClusterLightsTestRB";
+                RHI::RHIBuffer lightsRB;
+                RHI::RHICommandBuffer cmd2;
+                if (!lightsRB.Init(lrbDesc) || !cmd2.Init() || !cmd2.Begin()) return false;
+                cmd2.TransitionBuffer(lightsBuf.GetNative(), RHI::RHIAccess::ShaderResourceRead, RHI::RHIAccess::CopySource);
+                cmd2.CopyBuffer(*lightsRB.GetNative(), 0ull, *lightsBuf.GetNative(), 0ull, copyBytes);
+                cmd2.TransitionBuffer(lightsBuf.GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceRead);
+                if (!cmd2.End() || !cmd2.Submit() || !device.WaitIdle()) return false;
+
+                outLights->resize(copyCount);
+                if (void* lp = lightsRB.Map()) {
+                    std::memcpy(outLights->data(), lp, copyBytes);
+                    lightsRB.Unmap();
+                } else {
+                    outLights->clear();
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
 } // namespace Kite

@@ -19,6 +19,7 @@
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
 #include "Passes/VFXSimulationPass.hpp"
+#include "Passes/VFXParticleLightPass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VSMClusterCull.hpp"
@@ -210,6 +211,7 @@ namespace Kite {
             s.clusterCullGuard.Stamped = true;
         }
         if (m_VFXSimulationPass) m_VFXSimulationPass->StampCompletion(frameCompletion);
+        if (m_VFXParticleLightPass) m_VFXParticleLightPass->StampCompletion(frameCompletion);
         if (m_VFXViewPreparePass) m_VFXViewPreparePass->StampCompletion(frameCompletion);
         if (m_VFXTranslucentPass) m_VFXTranslucentPass->StampCompletion(frameCompletion);
         m_SkyboxAndResolvePass->StampCompletion(frameCompletion);

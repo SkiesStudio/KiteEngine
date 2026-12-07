@@ -122,6 +122,21 @@ namespace Kite {
             block.Children.push_back(std::move(rBlock));
         }
 
+        {
+            auto plBlock = std::make_shared<AssetBlock>();
+            plBlock->Type = "ParticleLight";
+            plBlock->SetBool("enabled", config.ParticleLight.Enabled);
+            plBlock->SetFloat("ratio", config.ParticleLight.Ratio);
+            plBlock->SetUInt("maxLightsPerEmitter", config.ParticleLight.MaxLightsPerEmitter);
+            plBlock->SetFloat("range", config.ParticleLight.Range);
+            plBlock->SetFloat("intensity", config.ParticleLight.Intensity);
+            plBlock->SetVec3("colorTint", config.ParticleLight.ColorTint);
+            plBlock->SetBool("useParticleColor", config.ParticleLight.UseParticleColor);
+            plBlock->SetBool("sizeAffectsRange", config.ParticleLight.SizeAffectsRange);
+            plBlock->SetBool("alphaAffectsIntensity", config.ParticleLight.AlphaAffectsIntensity);
+            block.Children.push_back(std::move(plBlock));
+        }
+
         block.SetString("blendMode", BlendModeToString(config.BlendMode));
         block.SetString("simulationSpace", SimSpaceToString(config.SimulationSpace));
         block.SetString("orientation", OrientationToString(config.Orientation));

@@ -63,6 +63,7 @@ namespace Kite {
         class SubsurfaceScatteringPass;
         class TransparentAndRefractionPass;
         class VFXSimulationPass;
+        class VFXParticleLightPass;
         class VFXTranslucentPass;
         class VFXViewPreparePass;
         class VisibilityBufferScenePass;
@@ -75,6 +76,7 @@ namespace Kite {
     struct BlackboardSceneBindings {
         // Non-owning subsystem references active during RecordFramePasses
         Passes::VFXSimulationPass* VFXSimulationPass = nullptr;
+        Passes::VFXParticleLightPass* VFXParticleLightPass = nullptr;
         Passes::VFXViewPreparePass* VFXViewPreparePass = nullptr;
         Passes::VFXTranslucentPass* VFXTranslucentPass = nullptr;
         Passes::ForwardOpaquePass* ForwardOpaquePass = nullptr;

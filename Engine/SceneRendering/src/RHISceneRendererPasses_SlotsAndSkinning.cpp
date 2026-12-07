@@ -8,6 +8,7 @@
 #include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/VFXSimulationPass.hpp"
+#include "Passes/VFXParticleLightPass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 
@@ -909,6 +910,15 @@ namespace Kite {
                                     m_ClusterLightCuller &&
                                     m_ClusterLightCuller->IsValid() &&
                                     m_ClusterLightCullPass != nullptr;
+        const bool hasGpuParticleLights = useClusteredLighting &&
+                                          settings.EnableParticles &&
+                                          m_VFXSimulationPass &&
+                                          m_VFXParticleLightPass &&
+                                          m_VFXParticleLightPass->IsInitialized() &&
+                                          world.VFX.HasAnyGpuLightEmitters();
+        if (m_VFXParticleLightPass) {
+            m_VFXParticleLightPass->ClearPendingWork();
+        }
         if (useClusteredLighting) {
             const uint32_t clusterW = inputs.viewportPixelRect.Width > 0u ? inputs.viewportPixelRect.Width : width;
             const uint32_t clusterH = inputs.viewportPixelRect.Height > 0u ? inputs.viewportPixelRect.Height : height;
@@ -930,8 +940,13 @@ namespace Kite {
                     static_cast<float>(inputs.viewportPixelRect.Y),
                     m_TestClusterMaxPerClusterOverride,
                     m_TestClusterMaxTotalIndicesOverride,
-                    &lightProfileResolver)) {
+                    &lightProfileResolver,
+                    hasGpuParticleLights)) {
                 s.clusterCullGuard.Prepared = true;
+                if (hasGpuParticleLights &&
+                    !m_VFXParticleLightPass->PrepareFrame(world, *m_VFXSimulationPass, *m_ClusterLightCuller)) {
+                    m_VFXParticleLightPass->ClearPendingWork();
+                }
             } else {
                 useClusteredLighting = false;
                 if (!m_ClusterLightCuller->GetDiagnostic().empty()) {

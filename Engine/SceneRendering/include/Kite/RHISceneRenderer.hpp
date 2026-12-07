@@ -88,10 +88,12 @@ namespace Kite {
         class VSMShadowRaster;
         class VisibilityBufferScenePass;
         class VFXSimulationPass;
+        class VFXParticleLightPass;
         class VFXViewPreparePass;
         class VFXTranslucentPass;
     }
 
+    struct ClusteredLightRecord;
     class VirtualShadowMapManager;
     class VirtualGeometryStreamer;
     struct VSMRenderTelemetry;
@@ -561,6 +563,8 @@ namespace Kite {
         KITE_API uint32_t GetLastVFXSimulationDispatchCount() const;
         KITE_API uint32_t GetLastVFXOffscreenDrawCount() const;
         KITE_API uint32_t GetLastVFXFullResDrawCount() const;
+        KITE_API bool InspectActiveClusterLightsForTest(uint32_t& outLightCount,
+                                                       std::vector<ClusteredLightRecord>* outLights = nullptr) const;
         KITE_API const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
         KITE_API void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
         KITE_API void UnregisterVFXCustomGeneration(uint64_t customKey);
@@ -825,6 +829,7 @@ namespace Kite {
         uint8_t m_CurrentMSAASamples = 1;
 
         std::unique_ptr<Passes::VFXSimulationPass> m_VFXSimulationPass;
+        std::unique_ptr<Passes::VFXParticleLightPass> m_VFXParticleLightPass;
         std::unique_ptr<Passes::VFXViewPreparePass> m_VFXViewPreparePass;
         std::unique_ptr<Passes::VFXTranslucentPass> m_VFXTranslucentPass;
         uint64_t m_LastVFXViewKey = 0ull;

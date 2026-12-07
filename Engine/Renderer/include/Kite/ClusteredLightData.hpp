@@ -357,8 +357,11 @@ namespace Kite {
         };
         std::vector<SortKey> keys;
         std::vector<ClusteredLightRecord> unorderedRecords;
+        const size_t cpuParticleLightCap = std::min<size_t>(
+            world.VFX.CpuParticleLights.size(), kVFXMaxParticleLightsPerFrame);
         const size_t reserveCount = world.AdditionalDirectionalLights.size() +
                                     world.PointLights.size() +
+                                    cpuParticleLightCap +
                                     world.SpotLights.size() +
                                     world.RectLights.size();
         keys.reserve(reserveCount);
@@ -409,6 +412,25 @@ namespace Kite {
             const uint32_t idx = static_cast<uint32_t>(unorderedRecords.size());
             unorderedRecords.push_back(r);
             keys.push_back({ kClusterLightTypePoint, idx, key, p.Position });
+        }
+
+        for (size_t i = 0u; i < cpuParticleLightCap; ++i) {
+            const auto& pl = world.VFX.CpuParticleLights[i];
+            const float radius = (std::isfinite(pl.PositionAndRange.w) && pl.PositionAndRange.w > 0.0f) ? pl.PositionAndRange.w : 0.0f;
+            const float inten = artistIntensity(pl.ColorAndIntensity.w);
+            if (radius <= 0.0f || inten <= 0.0f) continue;
+            const glm::vec3 posWS(pl.PositionAndRange);
+            ClusteredLightRecord r{};
+            r.PositionAndRange = glm::vec4(posWS, radius);
+            r.DirectionAndIntensity = glm::vec4(0.0f, 0.0f, 0.0f, inten * 1000.0f);
+            r.ColorAndParam0 = glm::vec4(glm::max(glm::vec3(pl.ColorAndIntensity), glm::vec3(0.0f)), 2.0f);
+            r.AuxAndParam1 = glm::vec4(0.0f, 0.0f, 0.0f, 0.05f * 0.05f);
+            r.ViewPosAndBoundRadius = glm::vec4(glm::vec3(viewMatrix * glm::vec4(posWS, 1.0f)), radius);
+            r.Meta = glm::uvec4(kClusterLightTypePoint, kClusterInvalidShadowSlot, 0u, 0xFFFFFFFFu);
+            const uint64_t key = 0xC000000000000000ull | (static_cast<uint64_t>(i) << 32u) | quantKey(posWS);
+            const uint32_t idx = static_cast<uint32_t>(unorderedRecords.size());
+            unorderedRecords.push_back(r);
+            keys.push_back({ kClusterLightTypePoint, idx, key, posWS });
         }
 
         for (size_t i = 0u; i < world.SpotLights.size(); ++i) {

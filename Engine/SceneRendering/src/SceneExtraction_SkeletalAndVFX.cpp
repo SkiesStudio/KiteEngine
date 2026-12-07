@@ -46,6 +46,7 @@
 #include <Kite/SkeletalMeshLOD.hpp>
 #include <Kite/AnimationPose.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/packing.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -539,6 +540,39 @@ namespace Kite::Detail::SceneExtract {
                             batch.BoundsMax = glm::max(batch.BoundsMax, pMax);
                         }
                     }
+
+                    const auto& plCfg = stack.Config.ParticleLight;
+                    if (plCfg.Enabled && plCfg.Ratio > 0.0f && plCfg.Range > 0.0f && plCfg.Intensity > 0.0f &&
+                        packedCount > 0u && world.VFX.CpuParticleLights.size() < kVFXMaxParticleLightsPerFrame) {
+                        const uint32_t maxForEmitter = std::min(
+                            std::max(1u, plCfg.MaxLightsPerEmitter), kVFXMaxParticleLightsPerEmitter);
+                        const float ratio = std::clamp(plCfg.Ratio, 0.0f, 1.0f);
+                        const uint32_t wantCount = std::min(
+                            maxForEmitter,
+                            std::max(1u, static_cast<uint32_t>(std::ceil(static_cast<float>(packedCount) * ratio))));
+                        for (uint32_t li = 0u; li < wantCount; ++li) {
+                            if (world.VFX.CpuParticleLights.size() >= kVFXMaxParticleLightsPerFrame) break;
+                            const uint32_t pi = std::min(packedCount - 1u, (li * packedCount) / wantCount);
+                            const VFXRenderParticle& rp = world.VFX.Particles[particleOffset + pi];
+                            const glm::vec2 rg = glm::unpackHalf2x16(rp.ColorRG_Half);
+                            const glm::vec2 ba = glm::unpackHalf2x16(rp.ColorBA_Half);
+                            const glm::vec3 posWS = simLocal
+                                ? glm::vec3(l2w * glm::vec4(rp.Position, 1.0f))
+                                : rp.Position;
+                            const float maxScale = std::max({std::abs(rp.ScaleX), std::abs(rp.ScaleY), std::abs(rp.ScaleZ), 0.01f});
+                            const float range = plCfg.Range * (plCfg.SizeAffectsRange ? maxScale : 1.0f);
+                            const float intensity = plCfg.Intensity * (plCfg.AlphaAffectsIntensity ? std::clamp(ba.y, 0.0f, 1.0f) : 1.0f);
+                            const glm::vec3 rgb = plCfg.ColorTint * (plCfg.UseParticleColor
+                                ? glm::max(glm::vec3(rg.x, rg.y, ba.x), glm::vec3(0.0f))
+                                : glm::vec3(1.0f));
+                            if (range > 1e-4f && intensity > 1e-4f) {
+                                VFXGpuParticleLight pl{};
+                                pl.PositionAndRange = glm::vec4(posWS, range);
+                                pl.ColorAndIntensity = glm::vec4(rgb, intensity);
+                                world.VFX.CpuParticleLights.push_back(pl);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -603,6 +637,21 @@ namespace Kite::Detail::SceneExtract {
                 step.LogicalTickID = stack.GpuLogicalTickID;
                 step.PoolCapacity = stack.GpuPoolCapacity;
                 step.BatchIndex = batchIndex;
+                step.LightConfig.Enabled = stack.Config.ParticleLight.Enabled &&
+                    stack.Config.ParticleLight.Ratio > 0.0f &&
+                    stack.Config.ParticleLight.Range > 0.0f &&
+                    stack.Config.ParticleLight.Intensity > 0.0f;
+                step.LightConfig.MaxLights = std::min(
+                    std::max(1u, stack.Config.ParticleLight.MaxLightsPerEmitter), kVFXMaxParticleLightsPerEmitter);
+                step.LightConfig.Ratio = std::clamp(stack.Config.ParticleLight.Ratio, 0.0f, 1.0f);
+                step.LightConfig.Range = stack.Config.ParticleLight.Range;
+                step.LightConfig.Intensity = stack.Config.ParticleLight.Intensity;
+                step.LightConfig.ColorTint = stack.Config.ParticleLight.ColorTint;
+                step.LightConfig.UseParticleColor = stack.Config.ParticleLight.UseParticleColor;
+                step.LightConfig.SizeAffectsRange = stack.Config.ParticleLight.SizeAffectsRange;
+                step.LightConfig.AlphaAffectsIntensity = stack.Config.ParticleLight.AlphaAffectsIntensity;
+                step.LightConfig.SimulationSpace = batch.SimulationSpace;
+                step.LightConfig.LocalToWorld = header.LocalToWorld;
                 step.BridgeSpawnOffset = static_cast<uint32_t>(world.VFX.GpuBridgeSpawns.size());
                 step.BridgeSpawnCount = static_cast<uint32_t>(stack.GpuBridgePositionsAndScales.size());
                 for (size_t bi = 0; bi < step.BridgeSpawnCount; ++bi) {

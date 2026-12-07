@@ -59,10 +59,12 @@ namespace Kite {
                               float viewportOriginY = 0.0f,
                               std::optional<uint32_t> overrideMaxPerCluster = std::nullopt,
                               std::optional<uint32_t> overrideMaxTotalIndices = std::nullopt,
-                              const LightProfileResolver* profileResolver = nullptr);
+                              const LightProfileResolver* profileResolver = nullptr,
+                              bool reserveGpuParticleLights = false);
 
         bool PrepareFromLights(const ClusterLightHeader& header,
-                               std::span<const ClusteredLightRecord> lights);
+                               std::span<const ClusteredLightRecord> lights,
+                               bool reserveGpuParticleLights = false);
 
         bool DeclareCullPass(RenderGraph& graph, std::string_view passName = "ClusterLightCull") const;
         bool DeclareConsumerReads(RenderGraph& graph, std::string_view passName, bool activeClustered = true) const;
@@ -92,6 +94,15 @@ namespace Kite {
         const RHI::RHIBuffer* GetActiveGridBuffer() const;
         const RHI::RHIBuffer* GetActiveIndicesBuffer() const;
         const RHI::RHIBuffer* GetActiveTelemetryBuffer() const;
+        bool UsesMergedBuffers() const { return m_UseMergedBuffers; }
+        const RHI::RHIBuffer* GetActiveUploadHeaderBuffer() const;
+        const RHI::RHIBuffer* GetActiveUploadLightsBuffer() const;
+        const RHI::RHIBuffer* GetActiveMergedHeaderBuffer() const;
+        const RHI::RHIBuffer* GetActiveMergedLightsBuffer() const;
+        uint32_t GetActiveStaticLightCount() const { return m_ActiveStaticLightCount; }
+        uint32_t GetActiveMergedLightCapacity() const { return m_ActiveMergedLightCapacity; }
+        bool ReadbackActiveClusterLightCountForTest(uint32_t& outLightCount,
+                                                   std::vector<ClusteredLightRecord>* outLights = nullptr) const;
 
         const ClusterLightHeader& GetLastHeader() const { return m_ActiveHeader; }
         const std::vector<ClusteredLightRecord>& GetLastLights() const { return m_LastLights; }
@@ -100,6 +111,8 @@ namespace Kite {
         struct SlotScratch {
             RHI::RHIBuffer HeaderBuffer;
             RHI::RHIBuffer LightsBuffer;
+            RHI::RHIBuffer MergedHeaderBuffer;
+            RHI::RHIBuffer MergedLightsBuffer;
             RHI::RHIBuffer GridBuffer;
             RHI::RHIBuffer IndicesBuffer;
             RHI::RHIBuffer ScratchCountsBuffer;
@@ -111,6 +124,7 @@ namespace Kite {
             uint32_t ClusterCapacity = 0u;
             uint32_t IndexCapacity = 0u;
             uint32_t LightCapacity = 0u;
+            uint32_t MergedLightCapacity = 0u;
             uint32_t ScratchIndexCapacity = 0u;
             uint32_t MaskWordCapacity = 0u;
         };
@@ -124,13 +138,19 @@ namespace Kite {
         static_assert(sizeof(PushConstants) == 16, "ClusterLightCuller PushConstants must be 16 bytes");
 
         bool EnsureSlotCapacity(size_t slotIdx, uint32_t clusterCount, uint32_t indexCount,
-                                uint32_t lightCount, uint32_t maxPerCluster);
+                                uint32_t lightCount, uint32_t maxPerCluster,
+                                bool reserveGpuParticleLights = false);
 
         ClusterLightCullerDesc m_Desc{};
         bool m_Initialized = false;
         bool m_Prepared = false;
+        bool m_UseMergedBuffers = false;
+        bool m_LastUseMergedBuffers = false;
         bool m_EnableTelemetry = true;
         size_t m_ActiveSlot = 0u;
+        uint32_t m_ActiveStaticLightCount = 0u;
+        uint32_t m_ActiveMergedLightCapacity = 0u;
+        uint32_t m_LastMergedLightCapacity = 0u;
         uint32_t m_GridGeneration = 0u;
         uint32_t m_ActiveClusterCount = 0u;
         uint32_t m_ActiveBlockCount = 0u;

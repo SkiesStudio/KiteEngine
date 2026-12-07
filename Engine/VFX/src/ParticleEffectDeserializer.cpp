@@ -407,6 +407,20 @@ namespace Kite {
                 outConfig.Ribbon.AxialAxis = child->GetVec3("axialAxis", outConfig.Ribbon.AxialAxis);
                 outConfig.Ribbon.TaperTailWidth = child->GetBool("taperTailWidth", outConfig.Ribbon.TaperTailWidth);
                 outConfig.Ribbon.FadeTailAlpha = child->GetBool("fadeTailAlpha", outConfig.Ribbon.FadeTailAlpha);
+            } else if (child->Type == "ParticleLight") {
+                outConfig.ParticleLight.Enabled = child->GetBool("enabled", outConfig.ParticleLight.Enabled);
+                outConfig.ParticleLight.Ratio = child->GetFloat("ratio", outConfig.ParticleLight.Ratio);
+                outConfig.ParticleLight.MaxLightsPerEmitter =
+                    child->GetUInt("maxLightsPerEmitter", outConfig.ParticleLight.MaxLightsPerEmitter);
+                outConfig.ParticleLight.Range = child->GetFloat("range", outConfig.ParticleLight.Range);
+                outConfig.ParticleLight.Intensity = child->GetFloat("intensity", outConfig.ParticleLight.Intensity);
+                outConfig.ParticleLight.ColorTint = child->GetVec3("colorTint", outConfig.ParticleLight.ColorTint);
+                outConfig.ParticleLight.UseParticleColor =
+                    child->GetBool("useParticleColor", outConfig.ParticleLight.UseParticleColor);
+                outConfig.ParticleLight.SizeAffectsRange =
+                    child->GetBool("sizeAffectsRange", outConfig.ParticleLight.SizeAffectsRange);
+                outConfig.ParticleLight.AlphaAffectsIntensity =
+                    child->GetBool("alphaAffectsIntensity", outConfig.ParticleLight.AlphaAffectsIntensity);
             }
         }
 
