@@ -382,7 +382,17 @@ namespace Kite {
         const double cmdRecMs = m_PassScheduler.GetLastTimings().RecordMs;
         if (!base.CaptureActive && !base.PlanarActive && view.Kind == RenderViewKind::Main) {
             auto& memReg = MemoryTelemetryRegistry::Get();
-            const RHI::RHIVideoMemoryInfo vram = RHI::RHIMemoryManager::QueryVRAMInfo(RHI::RHIMemoryLocation::Device);
+            const int64_t nowNs = std::chrono::steady_clock::now().time_since_epoch().count();
+            const bool refreshVram = !m_HasCachedMainVRAMInfo ||
+                m_CachedMainVRAMDeviceEpoch != base.DeviceEpoch ||
+                (nowNs - m_CachedMainVRAMTimestampNs) >= 250000000ll;
+            if (refreshVram) {
+                m_CachedMainVRAMInfo = RHI::RHIMemoryManager::QueryVRAMInfo(RHI::RHIMemoryLocation::Device);
+                m_CachedMainVRAMDeviceEpoch = base.DeviceEpoch;
+                m_CachedMainVRAMTimestampNs = nowNs;
+                m_HasCachedMainVRAMInfo = true;
+            }
+            const RHI::RHIVideoMemoryInfo vram = m_CachedMainVRAMInfo;
             const bool vramValid = vram.BudgetBytes > 0ull;
             memReg.SetVRAMInfo(vram.UsageBytes, vram.BudgetBytes, vramValid);
             const auto transientDiag = GetTransientDiagnostics();

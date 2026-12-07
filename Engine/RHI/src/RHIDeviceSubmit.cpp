@@ -24,7 +24,7 @@
 namespace Kite::RHI {
     static void SleepForFencePoll(std::chrono::steady_clock::duration remaining) {
         using namespace std::chrono;
-        const auto delay = std::min(remaining, steady_clock::duration(milliseconds(1)));
+        const auto delay = std::min(remaining, steady_clock::duration(microseconds(250)));
 #ifdef _WIN32
         // Sleep(1) can round up to a full scheduler tick at each fence. A local
         // waitable timer keeps polling bounded without changing the process timer period.
@@ -44,6 +44,7 @@ namespace Kite::RHI {
         if (!m_Resources.IsOwnerThread()) return false;
         if (!IsNativeReady() || !fence || GetState() == RHIDeviceState::Lost) return false;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMilliseconds);
+        bool usedNativeWait = false;
         do {
             uint64_t completed = 0;
             const auto result = ScopedRHIFault::Invoke("WaitFence", [&] {
@@ -54,6 +55,11 @@ namespace Kite::RHI {
             if (completed >= value) return true;
             const auto now = std::chrono::steady_clock::now();
             if (now >= deadline) break;
+            if (!usedNativeWait && m_NRI.Core.Wait && timeoutMilliseconds >= 5000u) {
+                usedNativeWait = true;
+                m_NRI.Core.Wait(*fence, value);
+                continue;
+            }
             SleepForFencePoll(deadline - now);
         } while (true);
         return ObserveResult(nri::Result::NOT_READY, "WaitFence", "completion deadline", true);

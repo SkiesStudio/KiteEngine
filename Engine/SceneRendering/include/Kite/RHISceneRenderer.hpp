@@ -900,6 +900,11 @@ namespace Kite {
         uint64_t m_LastPresentedPickDeviceEpoch = 0;
         bool m_HasLastPresentedPickWorld = false;
 
+        RHI::RHIVideoMemoryInfo m_CachedMainVRAMInfo{};
+        uint64_t m_CachedMainVRAMDeviceEpoch = 0;
+        int64_t m_CachedMainVRAMTimestampNs = 0;
+        bool m_HasCachedMainVRAMInfo = false;
+
         uint64_t m_LastLoggedSkinningRTEpoch = 0;
         uint64_t m_LastLoggedSkinningRTRevision = UINT64_MAX;
 
