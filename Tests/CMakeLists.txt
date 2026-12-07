@@ -2974,3 +2974,29 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM38ProceduralIKAndSpringsTests PROPERTIES LABELS "m38;animation;ik;spring;cpu" TIMEOUT 120)
+
+add_executable(KiteM38DQSAndLocomotionWarpingTests
+    src/Test_M38DQSAndLocomotionWarping.cpp
+)
+target_link_libraries(KiteM38DQSAndLocomotionWarpingTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteM38DQSAndLocomotionWarpingTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM38DQSAndLocomotionWarpingTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM38DQSAndLocomotionWarpingTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM38DQSAndLocomotionWarpingTests
+    COMMAND KiteM38DQSAndLocomotionWarpingTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM38DQSAndLocomotionWarpingTests PROPERTIES LABELS "m38;animation;dqs;warping;cpu" TIMEOUT 120)
+add_test(
+    NAME KiteM38DQSAndLocomotionWarpingTests_GPU
+    COMMAND KiteM38DQSAndLocomotionWarpingTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM38DQSAndLocomotionWarpingTests_GPU PROPERTIES LABELS "m38;animation;dqs;warping;gpu;validation" TIMEOUT 300)
