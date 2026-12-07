@@ -1,4 +1,5 @@
 #include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/SkeletalMorphTargets.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
 #include <bit>
@@ -283,6 +284,14 @@ bool AnimationAssetCodec::EncodeGeometryWithLODs(const SkeletalMeshData& data,
         }
     }
 
+    if (data.MorphData && !data.MorphData->Targets.empty()) {
+        SectionedBinaryWriter::SectionInput morphSection;
+        if (!SkeletalMorphTargetData::MakeMRPHSectionInput(*data.MorphData, morphSection, diagnostic)) {
+            return false;
+        }
+        sections.push_back(std::move(morphSection));
+    }
+
     return SectionedBinaryWriter::Serialize(
         kSkeletalGeometryKTDCDomain, productKey, sections, outBytes, 0u, diagnostic);
 }
@@ -374,6 +383,26 @@ bool AnimationAssetCodec::DecodeGeometry(std::span<const uint8_t> bytes, Skeleta
         } else if (scluStatus != SectionedBinaryReader::SectionReadStatus::NotFound) {
             candidate.ClusterDiagnostic = "SKELETAL_SCLU_IGNORED: " +
                 (scluDiag.empty() ? std::string("Corrupt or incompatible SCLU section") : scluDiag);
+        }
+
+        std::span<const uint8_t> mrphSpan;
+        std::string mrphDiag;
+        const auto mrphStatus = reader.ReadSection(
+            kSkeletalMorphSectionFourCC, kSkeletalMorphSchemaVersion, mrphSpan, &mrphDiag);
+        if (mrphStatus == SectionedBinaryReader::SectionReadStatus::Ok) {
+            SkeletalMorphTargetData decodedMorphs;
+            std::string morphValErr;
+            if (SkeletalMorphTargetData::DeserializeMRPHSection(mrphSpan, decodedMorphs, &morphValErr) &&
+                decodedMorphs.Validate(static_cast<uint32_t>(candidate.Vertices.size()), candidate.Vertices, &morphValErr)) {
+                candidate.MorphData = std::make_shared<SkeletalMorphTargetData>(std::move(decodedMorphs));
+                candidate.DeformationSupport = SkeletalDeformationSupport::MorphTargets;
+            } else {
+                candidate.MorphDiagnostic = "SKELETAL_MRPH_IGNORED: " +
+                    (morphValErr.empty() ? std::string("Skeletal MRPH validation failed") : morphValErr);
+            }
+        } else if (mrphStatus != SectionedBinaryReader::SectionReadStatus::NotFound) {
+            candidate.MorphDiagnostic = "SKELETAL_MRPH_IGNORED: " +
+                (mrphDiag.empty() ? std::string("Corrupt or incompatible MRPH section") : mrphDiag);
         }
 
         data = std::move(candidate);

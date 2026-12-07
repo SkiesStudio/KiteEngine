@@ -1,6 +1,7 @@
 #include <Kite/SkeletalMeshImporter.hpp>
 #include "SkeletalImporterCommon.hpp"
 #include <Kite/GeometryTangents.hpp>
+#include <Kite/SkeletalMorphTargets.hpp>
 #include <cgltf.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -186,10 +187,98 @@ bool ExtractGltfClips(const cgltf_data* raw,
         const auto& animation = raw->animations[a];
         auto clip = std::make_shared<AnimationClip>(animation.name ? animation.name : "Clip_" + std::to_string(a), 0.0f);
         std::unordered_map<int, AnimationChannel> channels;
+        std::vector<AnimationFloatCurve> curves;
         std::set<std::pair<int,int>> targets;
+        std::unordered_set<std::string> seenCurveNames;
         float duration = 0;
         for (size_t c = 0; c < animation.channels_count; ++c) {
             const auto& source = animation.channels[c];
+            if (source.target_path == cgltf_animation_path_type_weights) {
+                if (!source.target_node || !source.target_node->mesh || !source.sampler ||
+                    !source.sampler->input || !source.sampler->output ||
+                    source.sampler->input->count == 0 || source.sampler->input->count > 1000000) {
+                    continue;
+                }
+                const cgltf_mesh* targetMesh = source.target_node->mesh;
+                size_t morphTargetCount = targetMesh->weights_count;
+                for (size_t mp = 0; mp < targetMesh->primitives_count; ++mp) {
+                    morphTargetCount = std::max(morphTargetCount, targetMesh->primitives[mp].targets_count);
+                }
+                if (morphTargetCount == 0 || morphTargetCount > kMaxMorphTargetsPerMesh) {
+                    continue;
+                }
+                const auto* sampler = source.sampler;
+                AnimationInterpolation mode;
+                switch (sampler->interpolation) {
+                    case cgltf_interpolation_type_step: mode = AnimationInterpolation::Step; break;
+                    case cgltf_interpolation_type_linear: mode = AnimationInterpolation::Linear; break;
+                    case cgltf_interpolation_type_cubic_spline: mode = AnimationInterpolation::CubicSpline; break;
+                    default: return fail("Unsupported morph animation interpolation");
+                }
+                const bool cubic = (mode == AnimationInterpolation::CubicSpline);
+                const size_t expectedOut = sampler->input->count * morphTargetCount * (cubic ? 3u : 1u);
+                if (sampler->output->count != expectedOut) {
+                    return fail("Morph animation sampler count mismatch");
+                }
+                std::vector<AnimationFloatCurve> targetCurves(morphTargetCount);
+                for (size_t t = 0; t < morphTargetCount; ++t) {
+                    std::string tName = (targetMesh->target_names && t < targetMesh->target_names_count &&
+                                         targetMesh->target_names[t] && *targetMesh->target_names[t])
+                        ? std::string(targetMesh->target_names[t])
+                        : ("MorphTarget_" + std::to_string(t));
+                    if (!seenCurveNames.insert(tName).second) {
+                        tName += "_" + std::to_string(t);
+                        seenCurveNames.insert(tName);
+                    }
+                    targetCurves[t].Id = "morph_" + tName;
+                    targetCurves[t].Name = std::move(tName);
+                    targetCurves[t].Interpolation = (cubic && sampler->input->count < 2)
+                        ? AnimationInterpolation::Linear
+                        : mode;
+                    targetCurves[t].Keys.reserve(sampler->input->count);
+                }
+                for (size_t k = 0; k < sampler->input->count; ++k) {
+                    float time = 0.0f;
+                    if (!cgltf_accessor_read_float(sampler->input, k, &time, 1) || !std::isfinite(time) || time < 0.0f) {
+                        return fail("Unreadable morph animation key time");
+                    }
+                    duration = std::max(duration, time);
+                    for (size_t t = 0; t < morphTargetCount; ++t) {
+                        float val = 0.0f, inTan = 0.0f, outTan = 0.0f;
+                        const size_t valIdx = cubic ? ((k * 3u + 1u) * morphTargetCount + t) : (k * morphTargetCount + t);
+                        if (!cgltf_accessor_read_float(sampler->output, valIdx, &val, 1)) {
+                            return fail("Unreadable morph animation weight value");
+                        }
+                        if (cubic) {
+                            const size_t inIdx = (k * 3u + 0u) * morphTargetCount + t;
+                            const size_t outIdx = (k * 3u + 2u) * morphTargetCount + t;
+                            if (!cgltf_accessor_read_float(sampler->output, inIdx, &inTan, 1) ||
+                                !cgltf_accessor_read_float(sampler->output, outIdx, &outTan, 1)) {
+                                return fail("Unreadable morph animation cubic tangents");
+                            }
+                        }
+                        auto& keys = targetCurves[t].Keys;
+                        if (!keys.empty() && time <= keys.back().TimeStamp) {
+                            continue;
+                        }
+                        Keyframe<float> kf;
+                        kf.TimeStamp = time;
+                        kf.Value = val;
+                        kf.InTangent.x = inTan;
+                        kf.OutTangent.x = outTan;
+                        keys.push_back(kf);
+                    }
+                }
+                for (auto& tc : targetCurves) {
+                    if (!tc.Keys.empty()) {
+                        if (tc.Interpolation == AnimationInterpolation::CubicSpline && tc.Keys.size() < 2) {
+                            tc.Interpolation = AnimationInterpolation::Linear;
+                        }
+                        curves.push_back(std::move(tc));
+                    }
+                }
+                continue;
+            }
             const auto it = nodeToBone.find(source.target_node); if (it == nodeToBone.end()) continue;
             if (source.target_node->has_matrix) return fail("Animated matrix nodes require explicit TRS baking");
             if (!targets.insert({it->second, int(source.target_path)}).second) return fail("Duplicate animated node property");
@@ -221,6 +310,9 @@ bool ExtractGltfClips(const cgltf_data* raw,
             }
         }
         clip->SetDuration(duration);
+        if (!curves.empty()) {
+            clip->SetCurves(std::move(curves));
+        }
         std::vector<int> order; for (const auto& [id, channel] : channels) order.push_back(id);
         std::sort(order.begin(), order.end()); for (auto id : order) clip->AddChannel(channels[id]);
         if (!clip->RebuildDerivedData(&rig)) return fail("Invalid animation channel data");
@@ -264,9 +356,11 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
         geometry.MaterialSlots.push_back({ "slot_" + std::to_string(i), std::move(matName), "" });
     }
     geometry.MaterialSlots.push_back({ "slot_default", "Default", "" });
+    std::vector<SkeletalMorphTargetInput> morphInputs;
     for (const auto* mesh : meshes) for (size_t p = 0; p < mesh->primitives_count; ++p) {
         const auto& primitive = mesh->primitives[p];
-        if (primitive.type != cgltf_primitive_type_triangles || primitive.targets_count) return fail("Only triangle skin primitives without morph targets are supported");
+        if (primitive.type != cgltf_primitive_type_triangles) return fail("Only triangle skin primitives are supported");
+        if (primitive.targets_count > kMaxMorphTargetsPerMesh) return fail("glTF morph target count exceeds 256 limit");
         const cgltf_accessor *position = nullptr, *normal = nullptr, *tangent = nullptr, *uv = nullptr, *color = nullptr;
         const cgltf_accessor* joints[2]{}; const cgltf_accessor* weights[2]{};
         for (size_t a = 0; a < primitive.attributes_count; ++a) {
@@ -325,14 +419,16 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
             if (index >= vertices.size()) return fail("Source index exceeds vertex count"); indices[i] = uint32_t(index);
         }
         const auto first = uint32_t(geometry.Indices.size()), offset = uint32_t(geometry.Vertices.size());
+        std::vector<std::vector<uint32_t>> srcToEmitted(vertices.size());
         if (normal) {
             if (!tangent) {
                 Geometry::ComputeTriangleMeshTangents(vertices.data(), vertices.size(),
                                                       indices.data(), indices.size());
             }
             geometry.Vertices.reserve(geometry.Vertices.size() + vertices.size());
-            for (const auto& uvVert : vertices) {
-                geometry.Vertices.push_back(SkeletalVertex::FromUnpacked(uvVert));
+            for (size_t v = 0; v < vertices.size(); ++v) {
+                srcToEmitted[v].push_back(static_cast<uint32_t>(geometry.Vertices.size()));
+                geometry.Vertices.push_back(SkeletalVertex::FromUnpacked(vertices[v]));
             }
             for (auto index : indices) geometry.Indices.push_back(offset + index);
         } else {
@@ -344,13 +440,16 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
                 auto n = glm::cross(vertices[indices[i+1]].Position - vertices[indices[i]].Position, vertices[indices[i+2]].Position - vertices[indices[i]].Position);
                 n = glm::length(n) > 1e-6f ? glm::normalize(n) : glm::vec3(0, 1, 0);
                 for (int j = 0; j < 3; ++j) {
-                    auto vertex = vertices[indices[i+j]];
+                    const uint32_t srcV = indices[i + j];
+                    auto vertex = vertices[srcV];
                     vertex.Normal = n;
                     if (tangent) {
                         vertex.Tangent = Geometry::OrthogonalizeTangent(n, glm::vec3(vertex.Tangent), vertex.Tangent.w);
                     }
                     sequentialIndices.push_back(uint32_t(i + j));
-                    geometry.Indices.push_back(uint32_t(geometry.Vertices.size() + expanded.size()));
+                    const uint32_t emittedIdx = static_cast<uint32_t>(geometry.Vertices.size() + expanded.size());
+                    srcToEmitted[srcV].push_back(emittedIdx);
+                    geometry.Indices.push_back(emittedIdx);
                     expanded.push_back(vertex);
                 }
             }
@@ -363,8 +462,75 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
                 geometry.Vertices.push_back(SkeletalVertex::FromUnpacked(uvVert));
             }
         }
+        if (primitive.targets_count > 0) {
+            if (morphInputs.size() < primitive.targets_count) {
+                morphInputs.resize(primitive.targets_count);
+            }
+            for (size_t t = 0; t < primitive.targets_count; ++t) {
+                auto& mIn = morphInputs[t];
+                if (mIn.Name.empty()) {
+                    mIn.Name = (mesh->target_names && t < mesh->target_names_count &&
+                                mesh->target_names[t] && *mesh->target_names[t])
+                        ? std::string(mesh->target_names[t])
+                        : ("MorphTarget_" + std::to_string(t));
+                }
+                if (mesh->weights && t < mesh->weights_count) {
+                    mIn.DefaultWeight = static_cast<float>(mesh->weights[t]);
+                }
+                const auto& mTarget = primitive.targets[t];
+                const cgltf_accessor *dpAcc = nullptr, *dnAcc = nullptr, *dtAcc = nullptr;
+                for (size_t ma = 0; ma < mTarget.attributes_count; ++ma) {
+                    const auto& attr = mTarget.attributes[ma];
+                    if (attr.type == cgltf_attribute_type_position) dpAcc = attr.data;
+                    else if (attr.type == cgltf_attribute_type_normal) dnAcc = attr.data;
+                    else if (attr.type == cgltf_attribute_type_tangent) dtAcc = attr.data;
+                }
+                for (size_t srcV = 0; srcV < vertices.size(); ++srcV) {
+                    glm::vec3 dp(0.0f), dn(0.0f), dt(0.0f);
+                    if (dpAcc && srcV < dpAcc->count && !cgltf_accessor_read_float(dpAcc, srcV, &dp.x, 3)) {
+                        return fail("Unreadable glTF morph position delta");
+                    }
+                    const bool hasN = (dnAcc != nullptr && srcV < dnAcc->count);
+                    if (hasN && !cgltf_accessor_read_float(dnAcc, srcV, &dn.x, 3)) {
+                        return fail("Unreadable glTF morph normal delta");
+                    }
+                    const bool hasT = (dtAcc != nullptr && srcV < dtAcc->count);
+                    if (hasT && !cgltf_accessor_read_float(dtAcc, srcV, &dt.x, 3)) {
+                        return fail("Unreadable glTF morph tangent delta");
+                    }
+                    if (glm::length(dp) <= kMorphDeltaEpsilon &&
+                        (!hasN || glm::length(dn) <= kMorphDeltaEpsilon) &&
+                        (!hasT || glm::length(dt) <= kMorphDeltaEpsilon)) {
+                        continue;
+                    }
+                    for (uint32_t emittedV : srcToEmitted[srcV]) {
+                        SkeletalMorphVertexDelta vd{};
+                        vd.VertexIndex = emittedV;
+                        vd.DeltaPos = dp;
+                        vd.DeltaNormal = dn;
+                        vd.DeltaTangent = dt;
+                        vd.HasNormal = hasN;
+                        vd.HasTangent = hasT;
+                        mIn.Deltas.push_back(vd);
+                    }
+                }
+            }
+        }
         geometry.Submeshes.push_back({first, uint32_t(count), primitive.material ? uint32_t(primitive.material - raw->materials) : uint32_t(raw->materials_count)});
         if (geometry.Vertices.size() > 10000000 || geometry.Indices.size() > 30000000) return fail("Combined geometry exceeds import limits");
+    }
+    if (!morphInputs.empty()) {
+        auto morphData = std::make_shared<SkeletalMorphTargetData>();
+        if (!SkeletalMorphTargetData::BuildFromSparseInput(
+                static_cast<uint32_t>(geometry.Vertices.size()),
+                morphInputs,
+                geometry.Vertices,
+                *morphData,
+                diagnostic)) {
+            return false;
+        }
+        geometry.MorphData = std::move(morphData);
+        geometry.DeformationSupport = SkeletalDeformationSupport::MorphTargets;
     }
     if (!ExtractGltfClips(raw, nodeToBone, *rig, clips, diagnostic)) return false;
     geometry.ComputeJointInfluenceBounds();

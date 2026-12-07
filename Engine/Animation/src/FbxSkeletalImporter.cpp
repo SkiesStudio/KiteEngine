@@ -2,6 +2,7 @@
 #include "SkeletalImporterCommon.hpp"
 #include <Kite/FbxCurveBaker.hpp>
 #include <Kite/GeometryTangents.hpp>
+#include <Kite/SkeletalMorphTargets.hpp>
 #include <ufbx.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -175,6 +176,7 @@ bool CollectMeshlessFbxNodes(const ufbx_scene* source,
 bool BakeFbxStacks(const ufbx_scene* source,
                    const std::vector<const ufbx_node*>& nodes,
                    const Skeleton& rig,
+                   const ufbx_mesh* morphMesh,
                    std::vector<std::shared_ptr<AnimationClip>>& outClips,
                    std::string* diagnostic) {
     outClips.clear();
@@ -186,6 +188,58 @@ bool BakeFbxStacks(const ufbx_scene* source,
         if (!clip) {
             if (diagnostic) *diagnostic = bakeError.empty() ? "Failed to bake FBX animation stack" : bakeError;
             return false;
+        }
+        if (morphMesh && morphMesh->blend_deformers.count > 0 && stack->anim && clip->GetDuration() > 0.0f) {
+            std::vector<AnimationFloatCurve> curves = clip->GetCurves();
+            std::unordered_set<std::string> seenNames;
+            for (const auto& existing : curves) seenNames.insert(existing.Name);
+            const double tBeg = stack->time_begin;
+            const double tEnd = stack->time_end;
+            const double dur = std::max(1e-4, tEnd - tBeg);
+            const uint32_t sampleCount = static_cast<uint32_t>(std::clamp(std::ceil(dur * 30.0) + 1.0, 2.0, 3600.0));
+            for (const ufbx_blend_deformer* bd : morphMesh->blend_deformers) {
+                if (!bd) continue;
+                for (const ufbx_blend_channel* ch : bd->channels) {
+                    if (!ch) continue;
+                    bool hasAnim = false;
+                    for (const ufbx_anim_layer* layer : stack->anim->layers) {
+                        if (layer && ufbx_find_anim_prop(layer, &ch->element, UFBX_DeformPercent)) {
+                            hasAnim = true;
+                            break;
+                        }
+                    }
+                    if (!hasAnim) continue;
+                    std::string cName = ch->name.length > 0
+                        ? std::string(ch->name.data, ch->name.length)
+                        : ("MorphTarget_" + std::to_string(curves.size()));
+                    if (!seenNames.insert(cName).second) {
+                        cName += "_" + std::to_string(curves.size());
+                        seenNames.insert(cName);
+                    }
+                    AnimationFloatCurve curve;
+                    curve.Id = "morph_" + cName;
+                    curve.Name = std::move(cName);
+                    curve.Interpolation = AnimationInterpolation::Linear;
+                    curve.Keys.reserve(sampleCount);
+                    for (uint32_t s = 0u; s < sampleCount; ++s) {
+                        const double frac = static_cast<double>(s) / static_cast<double>(sampleCount - 1u);
+                        const double evalT = tBeg + frac * dur;
+                        const float localT = static_cast<float>(frac * dur);
+                        const float w = static_cast<float>(ufbx_evaluate_blend_weight(stack->anim, ch, evalT));
+                        if (!curve.Keys.empty() && localT <= curve.Keys.back().TimeStamp) continue;
+                        Keyframe<float> kf;
+                        kf.TimeStamp = localT;
+                        kf.Value = std::isfinite(w) ? w : 0.0f;
+                        curve.Keys.push_back(kf);
+                    }
+                    if (!curve.Keys.empty()) {
+                        curves.push_back(std::move(curve));
+                    }
+                }
+            }
+            if (!curves.empty()) {
+                clip->SetCurves(std::move(curves));
+            }
         }
         outClips.push_back(std::move(clip));
     }
@@ -232,11 +286,6 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
     if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, skin, inverseGeometryBind, rig, &oldToNew, diagnostic)) return false;
     SkeletalMeshData data; data.Name = std::string(mesh->name.data,mesh->name.length); data.SkeletonRef = rig;
     if (data.Name.empty()) data.Name = path.stem().string();
-    if (mesh->blend_deformers.count > 0) {
-        data.DeformationSupport = SkeletalDeformationSupport::UnsupportedMorphTargets;
-        data.DeformationDiagnostic =
-            "FBX mesh contains blendshape deformers; skeletal LOD simplification retains base LOD0 representation";
-    }
     std::vector<SkeletalVertexUnpacked> vertices(mesh->vertices.count);
     for (size_t i=0;i<vertices.size();++i) vertices[i].Position = glm::vec3(geometryBind*glm::vec4(Vector(mesh->vertices[i]),1));
     // All influences participate before the strongest four are chosen.
@@ -270,6 +319,7 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
     const bool hasAuthoredTangents = mesh->vertex_tangent.exists;
     bool needsTangentGeneration = !hasAuthoredTangents;
     const auto tangentBasis = glm::mat3(geometryBind);
+    std::vector<std::vector<uint32_t>> controlToEmitted(vertices.size());
     for (size_t material=0;material<materialCount;++material) {
         const auto first = uint32_t(data.Indices.size());
         for (size_t f=0;f<mesh->faces.count;++f) {
@@ -306,6 +356,7 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
                         vertex.Tangent = Geometry::OrthogonalizeTangent(vertex.Normal, authoredT, handedness);
                     }
                 }
+                controlToEmitted[control].push_back(static_cast<uint32_t>(data.Vertices.size()));
                 data.Indices.push_back(uint32_t(data.Vertices.size())); data.Vertices.push_back(SkeletalVertex::FromUnpacked(vertex));
             }
         }
@@ -315,10 +366,70 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
     if (needsTangentGeneration) {
         data.ComputeTangents();
     }
+    if (mesh->blend_deformers.count > 0) {
+        std::vector<SkeletalMorphTargetInput> morphInputs;
+        const glm::mat3 posDeltaBasis(geometryBind);
+        for (const ufbx_blend_deformer* bd : mesh->blend_deformers) {
+            if (!bd) continue;
+            for (const ufbx_blend_channel* ch : bd->channels) {
+                if (!ch) continue;
+                const ufbx_blend_shape* shape = ch->target_shape;
+                if (!shape && ch->keyframes.count > 0) {
+                    shape = ch->keyframes[ch->keyframes.count - 1].shape;
+                }
+                if (!shape) continue;
+                if (morphInputs.size() >= kMaxMorphTargetsPerMesh) {
+                    return fail("FBX blendshape target count exceeds 256 limit");
+                }
+                SkeletalMorphTargetInput mIn;
+                mIn.Name = ch->name.length > 0
+                    ? std::string(ch->name.data, ch->name.length)
+                    : ("MorphTarget_" + std::to_string(morphInputs.size()));
+                mIn.DefaultWeight = std::isfinite(ch->weight) ? static_cast<float>(ch->weight) : 0.0f;
+                const bool hasN = (shape->normal_offsets.count == shape->offset_vertices.count);
+                for (size_t oi = 0; oi < shape->offset_vertices.count; ++oi) {
+                    const uint32_t ctrl = shape->offset_vertices[oi];
+                    if (ctrl >= controlToEmitted.size()) continue;
+                    const glm::vec3 dp = (oi < shape->position_offsets.count)
+                        ? (posDeltaBasis * Vector(shape->position_offsets[oi]))
+                        : glm::vec3(0.0f);
+                    const glm::vec3 dn = (hasN && oi < shape->normal_offsets.count)
+                        ? (normalBasis * Vector(shape->normal_offsets[oi]))
+                        : glm::vec3(0.0f);
+                    if (glm::length(dp) <= kMorphDeltaEpsilon && (!hasN || glm::length(dn) <= kMorphDeltaEpsilon)) {
+                        continue;
+                    }
+                    for (uint32_t emittedV : controlToEmitted[ctrl]) {
+                        SkeletalMorphVertexDelta vd{};
+                        vd.VertexIndex = emittedV;
+                        vd.DeltaPos = dp;
+                        vd.DeltaNormal = dn;
+                        vd.HasNormal = hasN;
+                        vd.HasTangent = false;
+                        mIn.Deltas.push_back(vd);
+                    }
+                }
+                morphInputs.push_back(std::move(mIn));
+            }
+        }
+        if (!morphInputs.empty()) {
+            auto morphData = std::make_shared<SkeletalMorphTargetData>();
+            if (!SkeletalMorphTargetData::BuildFromSparseInput(
+                    static_cast<uint32_t>(data.Vertices.size()),
+                    morphInputs,
+                    data.Vertices,
+                    *morphData,
+                    diagnostic)) {
+                return false;
+            }
+            data.MorphData = std::move(morphData);
+            data.DeformationSupport = SkeletalDeformationSupport::MorphTargets;
+        }
+    }
     data.ComputeJointInfluenceBounds();
     if (!data.Validate(diagnostic)) return false;
     std::vector<std::shared_ptr<AnimationClip>> clips;
-    if (!BakeFbxStacks(source.get(), nodes, *rig, clips, diagnostic)) return false;
+    if (!BakeFbxStacks(source.get(), nodes, *rig, mesh, clips, diagnostic)) return false;
     outMesh = std::move(data); outRig = std::move(rig); outClips = std::move(clips); return true;
 }
 
@@ -369,7 +480,7 @@ bool SkeletalMeshImporter::LoadAnimationFBX(const std::filesystem::path& path,
     }
 
     std::vector<std::shared_ptr<AnimationClip>> rawClips;
-    if (!BakeFbxStacks(source.get(), nodes, *sourceRig, rawClips, diagnostic)) return false;
+    if (!BakeFbxStacks(source.get(), nodes, *sourceRig, nullptr, rawClips, diagnostic)) return false;
 
     if (targetSkeleton) {
         std::vector<std::shared_ptr<AnimationClip>> boundClips;

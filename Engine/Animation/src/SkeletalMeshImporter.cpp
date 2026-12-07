@@ -1,4 +1,5 @@
 #include <Kite/SkeletalMeshImporter.hpp>
+#include <Kite/SkeletalMorphTargets.hpp>
 #include <Kite/SkeletalMeshLOD.hpp>
 #include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/AnimationResources.hpp>
@@ -326,7 +327,8 @@ namespace Kite {
         }
 
         if (!AnimationAssetCodec::SaveSkeleton(PathToUtf8(skelPath), skelDef, diagnostic)) return false;
-        if (options.GenerateLODs) {
+        const bool hasMorphs = (meshData.MorphData != nullptr && !meshData.MorphData->Targets.empty());
+        if (options.GenerateLODs || hasMorphs) {
             SkeletalMeshLODProfile lodProfile = options.UseCustomLODProfile
                 ? options.LODProfile
                 : [&]() {
@@ -348,7 +350,7 @@ namespace Kite {
                     skelDef.CompatibilitySignature,
                     productKey,
                     lodProfile,
-                    true,
+                    options.GenerateLODs,
                     diagnostic)) {
                 return false;
             }

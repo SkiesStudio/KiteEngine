@@ -1,6 +1,7 @@
 #include <Kite/SkeletalMesh.hpp>
 #include <Kite/SkeletalClusterData.hpp>
 #include <Kite/SkeletalMeshLOD.hpp>
+#include <Kite/SkeletalMorphTargets.hpp>
 #include <Kite/GeometryTangents.hpp>
 #include <algorithm>
 #include <cmath>
@@ -277,6 +278,9 @@ namespace Kite {
                 }
             }
         }
+        if (MorphData && !MorphData->Validate(static_cast<uint32_t>(Vertices.size()), Vertices, diagnostic)) {
+            return false;
+        }
         return true;
     }
 
@@ -292,6 +296,9 @@ namespace Kite {
             }
             if (meshData.ClusterData) {
                 meshData.ClusterData = std::make_shared<SkeletalClusterData>(*meshData.ClusterData);
+            }
+            if (meshData.MorphData) {
+                meshData.MorphData = std::make_shared<SkeletalMorphTargetData>(*meshData.MorphData);
             }
             if (!meshData.Validate(diagnostic)) return false;
             meshData.BoundsMin = meshData.BoundsMax = meshData.Vertices.front().Position;

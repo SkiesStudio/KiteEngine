@@ -33,6 +33,7 @@ namespace Kite {
         VirtualSplatPool,
         TessellationDiceQueue,
         TransientDeformedArena,
+        MorphDeltaBuffers,
         RHITransientUnaliased,
         RHITransientAliased,
 

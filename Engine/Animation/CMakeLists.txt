@@ -25,6 +25,7 @@ add_library(KiteAnimation OBJECT
     src/AnimationControllerCompiler.cpp
     src/AnimationResources.cpp
     src/SkeletalClusterBuilder.cpp
+    src/SkeletalMorphTargets.cpp
     src/SkeletalGeometryCodec.cpp
     src/AnimationRetargeter.cpp
     src/RetargetEditorDocument.cpp

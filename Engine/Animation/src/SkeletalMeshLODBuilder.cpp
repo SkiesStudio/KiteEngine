@@ -476,6 +476,7 @@ namespace Kite {
             case SkeletalDeformationSupport::RigidOrLinearBlendSkinning: return "RigidOrLinearBlendSkinning";
             case SkeletalDeformationSupport::UnsupportedMorphTargets:    return "UnsupportedMorphTargets";
             case SkeletalDeformationSupport::UnsupportedCustomDeformer:  return "UnsupportedCustomDeformer";
+            case SkeletalDeformationSupport::MorphTargets:               return "MorphTargets";
             default:                                                     return "Unknown";
         }
     }
@@ -780,7 +781,7 @@ namespace Kite {
         if (chain.MeshOptimizerVersion != GetMeshOptimizerVersion()) {
             return fail("Mismatched meshoptimizer version in SkeletalMeshLODChain");
         }
-        if (chain.DeformationSupport > SkeletalDeformationSupport::UnsupportedCustomDeformer) {
+        if (chain.DeformationSupport > SkeletalDeformationSupport::MorphTargets) {
             return fail("Invalid DeformationSupport in SkeletalMeshLODChain");
         }
         if (chain.Levels.empty() || chain.Levels.size() > kSkeletalMeshMaxLODLevels) {
@@ -880,7 +881,8 @@ namespace Kite {
         lod0.SourceTriangleCount = sourceTris;
         lod0.RelativeError = 0.0f;
         lod0.ObjectSpaceError = 0.0f;
-        lod0.StopReason = (effectiveSupport == SkeletalDeformationSupport::RigidOrLinearBlendSkinning)
+        lod0.StopReason = (effectiveSupport == SkeletalDeformationSupport::RigidOrLinearBlendSkinning ||
+                           effectiveSupport == SkeletalDeformationSupport::MorphTargets)
             ? SkeletalMeshLODStopReason::BaseLevel
             : SkeletalMeshLODStopReason::UnsupportedDeformation;
         lod0.CompactPrefixPalette = false;
@@ -905,8 +907,11 @@ namespace Kite {
         res.Chain.Levels.push_back(std::move(lod0));
 
         if (effectiveSupport != SkeletalDeformationSupport::RigidOrLinearBlendSkinning) {
+            const char* prefix = (effectiveSupport == SkeletalDeformationSupport::MorphTargets)
+                ? "SKELETAL_LOD_MORPH_TARGETS_RETAINED_LOD0: "
+                : "SKELETAL_LOD_UNSUPPORTED_DEFORMATION: ";
             res.Diagnostics.push_back(
-                std::string("SKELETAL_LOD_UNSUPPORTED_DEFORMATION: ") +
+                std::string(prefix) +
                 SkeletalDeformationSupportName(effectiveSupport) +
                 "; retaining valid base LOD0 representation");
             res.Success = true;
@@ -1272,7 +1277,7 @@ namespace Kite {
         if (hdr.MeshOptimizerVersion != GetMeshOptimizerVersion()) {
             return fail("Skeletal LODS section meshoptimizer version mismatch");
         }
-        if (hdr.DeformationSupport > static_cast<uint32_t>(SkeletalDeformationSupport::UnsupportedCustomDeformer)) {
+        if (hdr.DeformationSupport > static_cast<uint32_t>(SkeletalDeformationSupport::MorphTargets)) {
             return fail("Skeletal LODS section unsupported DeformationSupport value");
         }
         if (!std::isfinite(hdr.SimplifyScale) || hdr.SimplifyScale < 0.0f) {

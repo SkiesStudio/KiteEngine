@@ -12,12 +12,14 @@ namespace Kite {
 
     struct SkeletalMeshLODChain;
     struct SkeletalClusterData;
+    struct SkeletalMorphTargetData;
     struct ResolvedSkeletalLODView;
 
     enum class SkeletalDeformationSupport : uint8_t {
         RigidOrLinearBlendSkinning = 0,
         UnsupportedMorphTargets = 1,
-        UnsupportedCustomDeformer = 2
+        UnsupportedCustomDeformer = 2,
+        MorphTargets = 3
     };
 
     struct SkeletalMaterialSlot {
@@ -108,6 +110,8 @@ namespace Kite {
         std::string LODDiagnostic;
         std::shared_ptr<SkeletalClusterData> ClusterData;
         std::string ClusterDiagnostic;
+        std::shared_ptr<SkeletalMorphTargetData> MorphData;
+        std::string MorphDiagnostic;
         KITE_API bool Validate(std::string* diagnostic = nullptr) const;
 
         void Normalize(int rootBoneIndex = 0);
@@ -162,6 +166,9 @@ namespace Kite {
         const SkeletalClusterData* GetClusterData() const { return m_Data.ClusterData.get(); }
         bool HasClusterData() const { return m_Data.ClusterData != nullptr; }
         const std::string& GetClusterDiagnostic() const { return m_Data.ClusterDiagnostic; }
+        const SkeletalMorphTargetData* GetMorphData() const { return m_Data.MorphData.get(); }
+        bool HasMorphTargets() const { return m_Data.MorphData != nullptr; }
+        const std::string& GetMorphDiagnostic() const { return m_Data.MorphDiagnostic; }
         SkeletalDeformationSupport GetDeformationSupport() const { return m_Data.DeformationSupport; }
         const std::string& GetDeformationDiagnostic() const { return m_Data.DeformationDiagnostic; }
         ResolvedSkeletalLODView ResolveLODLevel(uint32_t requestedLOD, const BoneLODPlan* activeBoneLODPlan = nullptr) const;
