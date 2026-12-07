@@ -1,6 +1,8 @@
 #include "SceneAnimationInternal.hpp"
 
 #include <Kite/AnimationIK.hpp>
+#include <Kite/SpringBoneSolver.hpp>
+#include <Kite/WindField.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/Scene.hpp>
@@ -73,6 +75,10 @@ namespace Kite::SceneAnimationDetail {
 
             ChainIKComponent* ChainIK = nullptr;
             std::vector<ChainIKTargetInput> ChainTargets;
+
+            SpringBoneComponent* SpringBone = nullptr;
+            glm::dvec3 ActorWorldPosD{ 0.0 };
+            glm::mat4 ActorWorldMatrix{ 1.0f };
         };
 
         bool ResolveEntityTargetPose(SceneData& scene,
@@ -92,7 +98,10 @@ namespace Kite::SceneAnimationDetail {
             return true;
         }
 
-        void ExecuteWorkItem(ProceduralIKWorkItem& item, float dt) {
+        void ExecuteWorkItem(ProceduralIKWorkItem& item,
+                             float dt,
+                             const WindField* windField,
+                             double windSimTime) {
             if (!item.AC || !item.AC->AnimatorInstance || !item.AC->AnimatorInstance->GetSkeleton()) {
                 return;
             }
@@ -134,6 +143,25 @@ namespace Kite::SceneAnimationDetail {
                         item.ChainIK->Diagnostic = std::move(diag);
                     }
 
+                    if (item.SpringBone) {
+                        std::string diag;
+                        const uint32_t windMask = item.SpringBone->Config.WindLayerMask;
+                        SpringBoneSolver::WindSampleFn windFn;
+                        if (windField) {
+                            windFn = [windField, windSimTime, windMask](const glm::dvec3& worldPosD) -> glm::vec3 {
+                                return windField->Sample(glm::vec3(worldPosD), windSimTime, windMask).Velocity;
+                            };
+                        }
+                        if (SpringBoneSolver::Solve(
+                                ioPose, skeleton, evalOrder,
+                                item.ActorWorldPosD, item.ActorWorldMatrix,
+                                item.SpringBone->Config, dt, windFn,
+                                item.SpringBone->RuntimeState, &diag)) {
+                            modified = true;
+                        }
+                        item.SpringBone->Diagnostic = std::move(diag);
+                    }
+
                     return modified;
                 });
         }
@@ -156,7 +184,8 @@ namespace Kite::SceneAnimationDetail {
             const bool hasLookAt = registry.all_of<LookAtIKComponent>(entityID);
             const bool hasHandIK = registry.all_of<HandIKComponent>(entityID);
             const bool hasChainIK = registry.all_of<ChainIKComponent>(entityID);
-            if (!hasLookAt && !hasHandIK && !hasChainIK) {
+            const bool hasSpring = registry.all_of<SpringBoneComponent>(entityID);
+            if (!hasLookAt && !hasHandIK && !hasChainIK && !hasSpring) {
                 continue;
             }
             candidates.push_back(entityID);
@@ -178,6 +207,7 @@ namespace Kite::SceneAnimationDetail {
             auto* lookAt = registry.try_get<LookAtIKComponent>(entityID);
             auto* handIK = registry.try_get<HandIKComponent>(entityID);
             auto* chainIK = registry.try_get<ChainIKComponent>(entityID);
+            auto* springBone = registry.try_get<SpringBoneComponent>(entityID);
 
             const bool activeEntity = IsEntityActive(registry, entityID, isRuntime);
             const bool ragdollFull = SceneRagdollBridge::IsEntityDrivenByFullRagdoll(scene, entityID);
@@ -208,12 +238,22 @@ namespace Kite::SceneAnimationDetail {
                         chainIK->Diagnostic.clear();
                     }
                 }
+                if (springBone) {
+                    springBone->RuntimeState.Reset();
+                    if (!validAnimator && activeEntity) {
+                        springBone->Diagnostic = "SpringBone requires AnimatorComponent with a valid Skeleton.";
+                    } else {
+                        springBone->Diagnostic.clear();
+                    }
+                }
                 continue;
             }
 
             const bool runLookAt = lookAt && lookAt->Enabled && lookAt->Config.Enabled;
             const bool runHandIK = handIK && handIK->Enabled && !handIK->Chains.empty();
             const bool runChainIK = chainIK && chainIK->Enabled && !chainIK->Chains.empty();
+            const bool runSpring = springBone && springBone->Enabled &&
+                                   springBone->Config.Enabled && !springBone->Config.Joints.empty();
 
             if (lookAt && !runLookAt) {
                 lookAt->RuntimeState.Reset();
@@ -227,8 +267,12 @@ namespace Kite::SceneAnimationDetail {
                 chainIK->RuntimeState.Reset();
                 chainIK->Diagnostic.clear();
             }
+            if (springBone && !runSpring) {
+                springBone->RuntimeState.Reset();
+                springBone->Diagnostic.clear();
+            }
 
-            if (!runLookAt && !runHandIK && !runChainIK) {
+            if (!runLookAt && !runHandIK && !runChainIK && !runSpring) {
                 continue;
             }
 
@@ -318,6 +362,12 @@ namespace Kite::SceneAnimationDetail {
                 }
             }
 
+            if (runSpring) {
+                item.SpringBone = springBone;
+                item.ActorWorldPosD = actorWorldPosD;
+                item.ActorWorldMatrix = actorWorld;
+            }
+
             workItems.push_back(std::move(item));
         }
 
@@ -326,13 +376,17 @@ namespace Kite::SceneAnimationDetail {
             return;
         }
 
+        const Scene* runtimeScene = scene.GetRuntimeScene();
+        const WindField* windField = runtimeScene ? &runtimeScene->GetWindField() : nullptr;
+        const double windSimTime = runtimeScene ? runtimeScene->GetDeterministicSimTimeSeconds() : 0.0;
+
         if (!forceSerial && itemCount > 1u && JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
             JobSystem::ParallelFor(itemCount, [&](uint32_t index, uint32_t /*threadNum*/) {
-                ExecuteWorkItem(workItems[index], dt);
+                ExecuteWorkItem(workItems[index], dt, windField, windSimTime);
             }, 1u);
         } else {
             for (uint32_t i = 0u; i < itemCount; ++i) {
-                ExecuteWorkItem(workItems[i], dt);
+                ExecuteWorkItem(workItems[i], dt, windField, windSimTime);
             }
         }
     }

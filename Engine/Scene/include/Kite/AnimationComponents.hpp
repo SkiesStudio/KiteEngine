@@ -4,6 +4,7 @@
 #include <Kite/SkeletalMesh.hpp>
 #include <Kite/Animator.hpp>
 #include <Kite/AnimationIK.hpp>
+#include <Kite/SpringBoneSolver.hpp>
 #include <Kite/CharacterController.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <glm/glm.hpp>
@@ -523,6 +524,13 @@ namespace Kite {
         std::vector<glm::dvec3> PoleWorldPositionsD;
         std::vector<UUID> PoleEntityUUIDs;
         ChainIKRuntimeState RuntimeState;
+        std::string Diagnostic;
+    };
+
+    struct SpringBoneComponent {
+        bool Enabled = true;
+        SpringBoneConfig Config;
+        SpringBoneRuntimeState RuntimeState;
         std::string Diagnostic;
     };
 

@@ -745,12 +745,199 @@ namespace Kite::SceneAnimationDetail {
             RegisterReflectedCodec<ChainIKComponent>(codecs, std::move(desc), std::move(overrides));
         }
 
+        void RegisterSpringBoneCodec(ComponentCodecRegistry& codecs) {
+            TypeDescriptor desc;
+            desc.TypeName = "SpringBoneComponent";
+            desc.DisplayName = "Spring / Jiggle Bones";
+            desc.Category = "Animation";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.CustomInspectorId = "SpringBoneComponent";
+            desc.Properties = {
+                MakeProperty<SpringBoneComponent, &SpringBoneComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeSubProperty<SpringBoneComponent, &SpringBoneComponent::Config, &SpringBoneConfig::Enabled>(
+                    "ConfigEnabled", PropertyType::Bool),
+                MakeSubProperty<SpringBoneComponent, &SpringBoneComponent::Config, &SpringBoneConfig::Gravity>(
+                    "Gravity", PropertyType::Vec3),
+                MakeSubProperty<SpringBoneComponent, &SpringBoneComponent::Config, &SpringBoneConfig::MaxSubstepDt>(
+                    "MaxSubstepDt", PropertyType::Float),
+                MakeSubProperty<SpringBoneComponent, &SpringBoneComponent::Config, &SpringBoneConfig::MaxTipSpeed>(
+                    "MaxTipSpeed", PropertyType::Float),
+                MakeSubProperty<SpringBoneComponent, &SpringBoneComponent::Config, &SpringBoneConfig::TeleportResetDistance>(
+                    "TeleportResetDistance", PropertyType::Float),
+                MakeSubProperty<SpringBoneComponent, &SpringBoneComponent::Config, &SpringBoneConfig::WindLayerMask>(
+                    "WindLayerMask", PropertyType::Bitmask)
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComponent) {
+                auto& copy = *static_cast<SpringBoneComponent*>(dstComponent);
+                copy.RuntimeState.Reset();
+                copy.Diagnostic.clear();
+            };
+
+            ReflectedCodecOverrides overrides;
+            overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("SpringBoneComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity) || !ctx.Registry.all_of<SpringBoneComponent>(ctx.Entity)) return false;
+                const auto& comp = ctx.Registry.get<SpringBoneComponent>(ctx.Entity);
+                if (!ReflectedCodecDetail::WritePropertyTreeFromDescriptor(*d, &comp, out)) return false;
+                out.Properties["JointCount"] = PropertyValue::FromUInt64(comp.Config.Joints.size());
+                for (size_t i = 0; i < comp.Config.Joints.size(); ++i) {
+                    const auto& j = comp.Config.Joints[i];
+                    const std::string p = "Joints[" + std::to_string(i) + "].";
+                    out.Properties[p + "BoneName"] = PropertyValue::FromString(j.BoneName);
+                    out.Properties[p + "ChildTipBoneName"] = PropertyValue::FromString(j.ChildTipBoneName);
+                    out.Properties[p + "LocalAimAxis"] = PropertyValue::FromVec3(j.LocalAimAxis);
+                    out.Properties[p + "TipBoneLength"] = PropertyValue::FromFloat(j.TipBoneLength);
+                    out.Properties[p + "Stiffness"] = PropertyValue::FromFloat(j.Stiffness);
+                    out.Properties[p + "Damping"] = PropertyValue::FromFloat(j.Damping);
+                    out.Properties[p + "GravityFactor"] = PropertyValue::FromFloat(j.GravityFactor);
+                    out.Properties[p + "WindDrag"] = PropertyValue::FromFloat(j.WindDrag);
+                    out.Properties[p + "MaxConeAngleRadians"] = PropertyValue::FromFloat(j.MaxConeAngleRadians);
+                    out.Properties[p + "ColliderRadius"] = PropertyValue::FromFloat(j.ColliderRadius);
+                    out.Properties[p + "Weight"] = PropertyValue::FromFloat(j.Weight);
+                }
+                out.Properties["ColliderCount"] = PropertyValue::FromUInt64(comp.Config.Colliders.size());
+                for (size_t i = 0; i < comp.Config.Colliders.size(); ++i) {
+                    const auto& c = comp.Config.Colliders[i];
+                    const std::string p = "Colliders[" + std::to_string(i) + "].";
+                    out.Properties[p + "BoneName"] = PropertyValue::FromString(c.BoneName);
+                    out.Properties[p + "OffsetA"] = PropertyValue::FromVec3(c.OffsetA);
+                    out.Properties[p + "OffsetB"] = PropertyValue::FromVec3(c.OffsetB);
+                    out.Properties[p + "Radius"] = PropertyValue::FromFloat(c.Radius);
+                }
+                return true;
+            };
+            overrides.CustomReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("SpringBoneComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity)) return false;
+                auto& comp = EnsureComp<SpringBoneComponent>(ctx.Registry, ctx.Entity);
+                if (!ReflectedCodecDetail::ReadPropertyTreeToDescriptor(*d, ctx, &comp, tree)) return false;
+                comp.Config.Joints.clear();
+                comp.Config.Colliders.clear();
+                if (const auto* p = FindTreeProp(tree, "JointCount")) {
+                    comp.Config.Joints.resize(static_cast<size_t>(std::min<uint64_t>(p->AsUInt64(0), 64ull)));
+                }
+                if (const auto* p = FindTreeProp(tree, "ColliderCount")) {
+                    comp.Config.Colliders.resize(static_cast<size_t>(std::min<uint64_t>(p->AsUInt64(0), 32ull)));
+                }
+                for (const auto& [path, val] : tree.Properties) {
+                    if (path.starts_with("Joints[")) {
+                        const size_t cb = path.find("].", 7);
+                        if (cb == std::string::npos) continue;
+                        size_t idx = 0;
+                        try { idx = std::stoul(path.substr(7, cb - 7)); } catch (...) { continue; }
+                        if (idx >= 64) continue;
+                        if (idx >= comp.Config.Joints.size()) comp.Config.Joints.resize(idx + 1);
+                        auto& j = comp.Config.Joints[idx];
+                        const std::string_view rem = std::string_view(path).substr(cb + 2);
+                        if (rem == "BoneName") j.BoneName = val.AsString();
+                        else if (rem == "ChildTipBoneName") j.ChildTipBoneName = val.AsString();
+                        else if (rem == "LocalAimAxis") j.LocalAimAxis = val.AsVec3(j.LocalAimAxis);
+                        else if (rem == "TipBoneLength") j.TipBoneLength = val.AsFloat(j.TipBoneLength);
+                        else if (rem == "Stiffness") j.Stiffness = val.AsFloat(j.Stiffness);
+                        else if (rem == "Damping") j.Damping = val.AsFloat(j.Damping);
+                        else if (rem == "GravityFactor") j.GravityFactor = val.AsFloat(j.GravityFactor);
+                        else if (rem == "WindDrag") j.WindDrag = val.AsFloat(j.WindDrag);
+                        else if (rem == "MaxConeAngleRadians") j.MaxConeAngleRadians = val.AsFloat(j.MaxConeAngleRadians);
+                        else if (rem == "ColliderRadius") j.ColliderRadius = val.AsFloat(j.ColliderRadius);
+                        else if (rem == "Weight") j.Weight = val.AsFloat(j.Weight);
+                    } else if (path.starts_with("Colliders[")) {
+                        const size_t cb = path.find("].", 10);
+                        if (cb == std::string::npos) continue;
+                        size_t idx = 0;
+                        try { idx = std::stoul(path.substr(10, cb - 10)); } catch (...) { continue; }
+                        if (idx >= 32) continue;
+                        if (idx >= comp.Config.Colliders.size()) comp.Config.Colliders.resize(idx + 1);
+                        auto& c = comp.Config.Colliders[idx];
+                        const std::string_view rem = std::string_view(path).substr(cb + 2);
+                        if (rem == "BoneName") c.BoneName = val.AsString();
+                        else if (rem == "OffsetA") c.OffsetA = val.AsVec3(c.OffsetA);
+                        else if (rem == "OffsetB") c.OffsetB = val.AsVec3(c.OffsetB);
+                        else if (rem == "Radius") c.Radius = val.AsFloat(c.Radius);
+                    }
+                }
+                return true;
+            };
+            overrides.CustomWriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("SpringBoneComponent");
+                if (!d) return false;
+                const SpringBoneComponent defComp{};
+                if (!ReflectedCodecDetail::WriteYamlSectionFromDescriptor(*d, tree, &defComp, out)) return false;
+                const uint64_t jCnt = FindTreeProp(tree, "JointCount") ? FindTreeProp(tree, "JointCount")->AsUInt64(0) : 0ull;
+                out << "      JointCount: " << jCnt << "\n";
+                for (uint64_t i = 0; i < jCnt; ++i) {
+                    const std::string p = "Joints[" + std::to_string(i) + "].", yp = "Joint" + std::to_string(i) + "_";
+                    auto sV = [&](const char* k) { const auto* q = FindTreeProp(tree, p + k); return q ? q->AsString() : std::string{}; };
+                    auto fV = [&](const char* k, float defV) { const auto* q = FindTreeProp(tree, p + k); return q ? q->AsFloat(defV) : defV; };
+                    out << "      " << yp << "BoneName: " << CodecYaml::EscapeQuotedString(sV("BoneName")) << "\n";
+                    out << "      " << yp << "ChildTipBoneName: " << CodecYaml::EscapeQuotedString(sV("ChildTipBoneName")) << "\n";
+                    const auto* aim = FindTreeProp(tree, p + "LocalAimAxis");
+                    CodecYaml::WriteVec3(out, yp + "LocalAimAxis", aim ? aim->AsVec3(glm::vec3(0.0f, 1.0f, 0.0f)) : glm::vec3(0.0f, 1.0f, 0.0f));
+                    out << "      " << yp << "TipBoneLength: " << fV("TipBoneLength", 0.15f) << "\n";
+                    out << "      " << yp << "Stiffness: " << fV("Stiffness", 40.0f) << "\n";
+                    out << "      " << yp << "Damping: " << fV("Damping", 8.0f) << "\n";
+                    out << "      " << yp << "GravityFactor: " << fV("GravityFactor", 1.0f) << "\n";
+                    out << "      " << yp << "WindDrag: " << fV("WindDrag", 1.0f) << "\n";
+                    out << "      " << yp << "MaxConeAngleRadians: " << fV("MaxConeAngleRadians", 1.047198f) << "\n";
+                    out << "      " << yp << "ColliderRadius: " << fV("ColliderRadius", 0.03f) << "\n";
+                    out << "      " << yp << "Weight: " << fV("Weight", 1.0f) << "\n";
+                }
+                const uint64_t cCnt = FindTreeProp(tree, "ColliderCount") ? FindTreeProp(tree, "ColliderCount")->AsUInt64(0) : 0ull;
+                out << "      ColliderCount: " << cCnt << "\n";
+                for (uint64_t i = 0; i < cCnt; ++i) {
+                    const std::string p = "Colliders[" + std::to_string(i) + "].", yp = "Collider" + std::to_string(i) + "_";
+                    const auto* bn = FindTreeProp(tree, p + "BoneName");
+                    const auto* oa = FindTreeProp(tree, p + "OffsetA");
+                    const auto* ob = FindTreeProp(tree, p + "OffsetB");
+                    const auto* r = FindTreeProp(tree, p + "Radius");
+                    out << "      " << yp << "BoneName: " << CodecYaml::EscapeQuotedString(bn ? bn->AsString() : std::string{}) << "\n";
+                    CodecYaml::WriteVec3(out, yp + "OffsetA", oa ? oa->AsVec3(glm::vec3(0.0f)) : glm::vec3(0.0f));
+                    CodecYaml::WriteVec3(out, yp + "OffsetB", ob ? ob->AsVec3(glm::vec3(0.0f, 0.2f, 0.0f)) : glm::vec3(0.0f, 0.2f, 0.0f));
+                    out << "      " << yp << "Radius: " << (r ? r->AsFloat(0.08f) : 0.08f) << "\n";
+                }
+                return true;
+            };
+            overrides.CustomReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("SpringBoneComponent");
+                if (!d || !ReflectedCodecDetail::ReadYamlLinesToDescriptor(*d, lines, out)) return false;
+                for (const auto& line : lines) {
+                    const std::string trimmed = CodecYaml::Trim(line);
+                    if (trimmed.empty() || trimmed[0] == '#') continue;
+                    std::string key, val;
+                    std::string_view raw;
+                    if (!CodecYaml::TrySplitKeyValue(trimmed, key, val, &raw)) continue;
+                    if (key == "JointCount" || key == "ColliderCount") {
+                        if (uint64_t cnt = 0; ParseUInt64Strict(val, cnt)) out.Properties[key] = PropertyValue::FromUInt64(cnt);
+                    } else if (key.starts_with("Joint") || key.starts_with("Collider")) {
+                        const bool isJoint = key.starts_with("Joint");
+                        const size_t prefixLen = isJoint ? 5u : 8u;
+                        const size_t sep = key.find('_');
+                        if (sep == std::string::npos || sep <= prefixLen) continue;
+                        size_t idx = 0;
+                        try { idx = std::stoul(key.substr(prefixLen, sep - prefixLen)); } catch (...) { continue; }
+                        if (idx >= (isJoint ? 64u : 32u)) continue;
+                        const std::string suffix = key.substr(sep + 1);
+                        const std::string propPath = (isJoint ? "Joints[" : "Colliders[") + std::to_string(idx) + "]." + suffix;
+                        if (suffix == "BoneName" || suffix == "ChildTipBoneName") {
+                            out.Properties[propPath] = PropertyValue::FromString(CodecYaml::UnescapeQuotedString(raw));
+                        } else if (suffix == "LocalAimAxis" || suffix == "OffsetA" || suffix == "OffsetB") {
+                            if (glm::vec3 v(0.0f); CodecYaml::ParseVec3(val, v)) out.Properties[propPath] = PropertyValue::FromVec3(v);
+                        } else if (double fv = 0.0; ParseDoubleStrict(val, fv)) {
+                            out.Properties[propPath] = PropertyValue::FromFloat(static_cast<float>(fv));
+                        }
+                    }
+                }
+                return true;
+            };
+            RegisterReflectedCodec<SpringBoneComponent>(codecs, std::move(desc), std::move(overrides));
+        }
+
     } // namespace
 
     void RegisterAnimationWave1ComponentCodecs(ComponentCodecRegistry& codecs) {
         RegisterLookAtIKCodec(codecs);
         RegisterHandIKCodec(codecs);
         RegisterChainIKCodec(codecs);
+        RegisterSpringBoneCodec(codecs);
     }
 
 } // namespace Kite::SceneAnimationDetail
