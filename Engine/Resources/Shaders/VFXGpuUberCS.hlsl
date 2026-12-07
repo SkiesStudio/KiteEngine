@@ -144,6 +144,48 @@ float VFXGetLocalToWorldMaxScale() {
     return max(length(c0), max(length(c1), length(c2)));
 }
 
+void VFXEmitGpuEventCurr(uint channel, uint probByte, uint subStream,
+                         float3 posWS, float3 velWS, uint seedUID, float4 col) {
+    if (channel >= u_EventRingConfig.x || probByte == 0u) return;
+    if (probByte < 255u) {
+        float roll = VFXRandFloat01(u_CountsAndSeed.z, u_CountsAndSeed.w, seedUID, VFX_SALT_SUB_EMITTER_PROB, subStream);
+        if (roll > (float(probByte) / 255.0)) return;
+    }
+    uint evIdx = 0u;
+    InterlockedAdd(g_EventCounters[channel], 1u, evIdx);
+    uint evCap = max(1u, u_EventRingConfig.y);
+    if (evIdx < evCap) {
+        VFXGpuEventRecord rec;
+        rec.Position = posWS;
+        rec.Scale = 1.0;
+        rec.Velocity = velWS;
+        rec.SeedSalt = seedUID ^ 0xA3C59AC3u ^ (subStream * 0x9E3779B9u);
+        rec.Color = col;
+        g_CurrEventRing[channel * evCap + evIdx] = rec;
+    }
+}
+
+void VFXEmitGpuEventNext(uint channel, uint probByte, uint subStream,
+                         float3 posWS, float3 velWS, uint seedUID, float4 col) {
+    if (channel >= u_EventRingConfig.x || probByte == 0u) return;
+    if (probByte < 255u) {
+        float roll = VFXRandFloat01(u_CountsAndSeed.z, u_CountsAndSeed.w, seedUID, VFX_SALT_SUB_EMITTER_PROB, subStream);
+        if (roll > (float(probByte) / 255.0)) return;
+    }
+    uint evIdx = 0u;
+    InterlockedAdd(g_EventCounters[128u + channel], 1u, evIdx);
+    uint evCap = max(1u, u_EventRingConfig.y);
+    if (evIdx < evCap) {
+        VFXGpuEventRecord rec;
+        rec.Position = posWS;
+        rec.Scale = 1.0;
+        rec.Velocity = velWS;
+        rec.SeedSalt = seedUID ^ 0xA3C59AC3u ^ (subStream * 0x9E3779B9u);
+        rec.Color = col;
+        g_NextEventRing[channel * evCap + evIdx] = rec;
+    }
+}
+
 float4 VFXSampleLutRow(uint rowIdx, float t) {
     float w = max(2.0, float(u_CurveLutMeta.x));
     float h = max(1.0, float(u_CurveLutMeta.y));
@@ -288,6 +330,22 @@ void SampleEmitterShape(uint seed, uint emitterSalt, uint uid, out float3 outOff
 }
 
 [numthreads(64, 1, 1)]
+void PrepareEventRingCS(uint3 tid : SV_DispatchThreadID) {
+    uint ch = tid.x;
+    if (ch < u_EventRingConfig.x) {
+        if (u_EventRingConfig.z != 0u) {
+            g_EventCounters[ch] = 0u;
+            g_EventCounters[64u + ch] = 0u;
+            g_EventCounters[128u + ch] = 0u;
+        } else {
+            g_EventCounters[64u + ch] = g_EventCounters[128u + ch];
+            g_EventCounters[ch] = 0u;
+            g_EventCounters[128u + ch] = 0u;
+        }
+    }
+}
+
+[numthreads(64, 1, 1)]
 void InitPoolCS(uint3 tid : SV_DispatchThreadID) {
     uint idx = tid.x;
     uint capacity = u_CountsAndSeed.x;
@@ -363,6 +421,10 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
 
     bool died = false;
     bool survived = false;
+    bool collidedEvent = false;
+    float3 colEventPosWS = float3(0.0, 0.0, 0.0);
+    float3 colEventVelWS = float3(0.0, 0.0, 0.0);
+    bool isLocalSim = (u_FlagsAndBridge.x != 0u);
     VFXGpuParticleState s = (VFXGpuParticleState)0;
     if (valid) {
         s = g_StateBuffer[slot];
@@ -373,7 +435,6 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
                 died = true;
             } else {
                 float normAge = clamp(s.Age / max(s.Lifetime, 1e-4), 0.0, 1.0);
-                bool isLocalSim = (u_FlagsAndBridge.x != 0u);
                 if (!isLocalSim) {
                     s.Position += u_LwcOriginShiftAndBuoyancy.xyz;
                 }
@@ -518,6 +579,9 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
                     }
 
                     if (collided) {
+                        collidedEvent = true;
+                        colEventPosWS = colPosWS;
+                        colEventVelWS = colVelWS;
                         if (isLocalSim) {
                             s.Position = VFXWorldToLocalPos(colPosWS);
                             s.Velocity = VFXWorldToLocalDir(colVelWS);
@@ -537,7 +601,19 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
         }
     }
 
+    if (collidedEvent) {
+        uint chCol = (u_CollisionAndEventMeta.w >> 8u) & 0xFFu;
+        uint colProb = (u_EventSubEmitterMeta.y >> 16u) & 0xFFu;
+        VFXEmitGpuEventCurr(chCol, colProb, 1u, colEventPosWS, colEventVelWS, s.SeedUID, s.StartColor);
+    }
     if (died) {
+        uint chDeath = u_CollisionAndEventMeta.w & 0xFFu;
+        if (chDeath < u_EventRingConfig.x) {
+            uint deathProb = (u_EventSubEmitterMeta.y >> 8u) & 0xFFu;
+            float3 dPosWS = collidedEvent ? colEventPosWS : (isLocalSim ? mul(u_LocalToWorld, float4(s.Position, 1.0)).xyz : s.Position);
+            float3 dVelWS = collidedEvent ? colEventVelWS : (isLocalSim ? mul((float3x3)u_LocalToWorld, s.Velocity) : s.Velocity);
+            VFXEmitGpuEventCurr(chDeath, deathProb, 0u, dPosWS, dVelWS, s.SeedUID, s.StartColor);
+        }
         s.AliveFlags = 0u;
         g_StateBuffer[slot] = s;
     } else if (survived) {
@@ -599,7 +675,16 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
 [numthreads(1, 1, 1)]
 void ReserveSpawnCS(uint3 tid : SV_DispatchThreadID) {
     uint freeAvail = min(g_FreeCount[0], u_CountsAndSeed.x);
-    uint desired = u_CountsAndSeed.y + u_FlagsAndBridge.z;
+    uint evCap = max(1u, u_EventRingConfig.y);
+    uint listenCh = (u_CollisionAndEventMeta.w >> 24u) & 0xFFu;
+    uint evSpawns = 0u;
+    if (listenCh < u_EventRingConfig.x) {
+        uint currEv = min(g_EventCounters[listenCh], evCap);
+        uint prevEv = min(g_EventCounters[64u + listenCh], evCap);
+        uint emitPerEvent = max(1u, u_EventSubEmitterMeta.x);
+        evSpawns = min((currEv + prevEv) * emitPerEvent, u_CountsAndSeed.x);
+    }
+    uint desired = u_CountsAndSeed.y + u_FlagsAndBridge.z + evSpawns;
     uint actualSpawns = min(desired, freeAvail);
     uint reservedBase = freeAvail - actualSpawns;
     g_FreeCount[0] = reservedBase;
@@ -633,6 +718,17 @@ void SpawnCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex) {
         uint salt = u_CountsAndSeed.w;
         bool simLocal = (u_FlagsAndBridge.x != 0u);
         uint bridgeCount = u_FlagsAndBridge.z;
+        uint evCap = max(1u, u_EventRingConfig.y);
+        uint listenCh = (u_CollisionAndEventMeta.w >> 24u) & 0xFFu;
+        uint currEvCnt = 0u;
+        uint prevEvCnt = 0u;
+        uint emitPerEvent = max(1u, u_EventSubEmitterMeta.x);
+        uint evSpawns = 0u;
+        if (listenCh < u_EventRingConfig.x) {
+            currEvCnt = min(g_EventCounters[listenCh], evCap);
+            prevEvCnt = min(g_EventCounters[64u + listenCh], evCap);
+            evSpawns = min((currEvCnt + prevEvCnt) * emitPerEvent, u_CountsAndSeed.x);
+        }
 
         float3 localOffset = float3(0.0, 0.0, 0.0);
         float3 localDir = float3(0.0, 1.0, 0.0);
@@ -669,9 +765,46 @@ void SpawnCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex) {
             s.StartColor = b.Color * u_StartColor;
             s.StartSize *= max(b.Scale, 0.01);
             s.EndSize *= max(b.Scale, 0.01);
+        } else if (spawnIdx < bridgeCount + evSpawns) {
+            uint evLocal = spawnIdx - bridgeCount;
+            uint eIdx = evLocal / emitPerEvent;
+            uint subCopy = evLocal % emitPerEvent;
+            VFXGpuEventRecord ev;
+            if (eIdx < currEvCnt) {
+                ev = g_CurrEventRing[listenCh * evCap + eIdx];
+            } else {
+                ev = g_PrevEventRing[listenCh * evCap + (eIdx - currEvCnt)];
+            }
+            uint evUid = uid ^ ev.SeedSalt ^ (subCopy * 0x9E3779B9u);
+            SampleEmitterShape(seed, salt ^ 0x9E37u, evUid, localOffset, localDir);
+            float eSpeed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt ^ 0x9E37u, evUid, VFX_SALT_INITIAL_SPEED, 0u);
+            uint evFlags = u_EventSubEmitterMeta.y;
+            bool inheritVel = (evFlags & 1u) != 0u;
+            bool inheritCol = (evFlags & 2u) != 0u;
+            bool inheritPos = (evFlags & 4u) != 0u;
+            if (simLocal) {
+                s.Position = inheritPos ? (VFXWorldToLocalPos(ev.Position) + localOffset) : localOffset;
+                s.Velocity = localDir * eSpeed;
+                if (inheritVel) {
+                    s.Velocity += VFXWorldToLocalDir(ev.Velocity * u_CollisionParams1.z);
+                }
+            } else {
+                s.Position = inheritPos ? (ev.Position + localOffset) : mul(u_LocalToWorld, float4(localOffset, 1.0)).xyz;
+                float3 shapeDirWS = inheritPos ? localDir : mul((float3x3)u_LocalToWorld, localDir);
+                s.Velocity = shapeDirWS * eSpeed;
+                if (inheritVel) {
+                    s.Velocity += ev.Velocity * u_CollisionParams1.z;
+                }
+            }
+            if (inheritCol) {
+                s.StartColor = ev.Color * u_StartColor;
+            }
+            s.StartSize *= max(ev.Scale, 0.01);
+            s.EndSize *= max(ev.Scale, 0.01);
         } else {
-            uint nonBridgeTotal = actualSpawns - bridgeCount;
-            uint nonBridgeIdx = spawnIdx - bridgeCount;
+            uint nonBridgeBase = min(actualSpawns, bridgeCount + evSpawns);
+            uint nonBridgeTotal = actualSpawns - nonBridgeBase;
+            uint nonBridgeIdx = spawnIdx - nonBridgeBase;
             uint distCount = min(uint(max(0.0, u_PrevEmitterPosAndDistance.w + 0.5)), nonBridgeTotal);
             uint rateCount = nonBridgeTotal - distCount;
             if (simLocal) {
@@ -702,6 +835,14 @@ void SpawnCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex) {
                     s.Velocity += u_EmitterWorldVelocityAndFlags.xyz * u_EmitterWorldVelocityAndFlags.w;
                 }
             }
+        }
+
+        uint chBirth = (u_CollisionAndEventMeta.w >> 16u) & 0xFFu;
+        if (chBirth < u_EventRingConfig.x) {
+            uint birthProb = (u_EventSubEmitterMeta.y >> 24u) & 0xFFu;
+            float3 bPosWS = simLocal ? mul(u_LocalToWorld, float4(s.Position, 1.0)).xyz : s.Position;
+            float3 bVelWS = simLocal ? mul((float3x3)u_LocalToWorld, s.Velocity) : s.Velocity;
+            VFXEmitGpuEventNext(chBirth, birthProb, 2u, bPosWS, bVelWS, s.SeedUID, s.StartColor);
         }
 
         g_StateBuffer[slot] = s;

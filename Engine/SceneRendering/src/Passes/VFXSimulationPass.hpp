@@ -234,6 +234,7 @@ namespace Kite::Passes {
         uint32_t m_ActiveSlot = 0u;
         PassRecorder m_Recorder;
 
+        RHI::RHIShaderBytecode m_PrepareEventRingCS;
         RHI::RHIShaderBytecode m_InitPoolCS;
         RHI::RHIShaderBytecode m_PrepareTickCS;
         RHI::RHIShaderBytecode m_UpdateAndCompactCS;
@@ -243,6 +244,7 @@ namespace Kite::Passes {
 
         RHI::RHIPipelineLayout m_LayoutWriteArgs;
         RHI::RHIPipelineLayout m_LayoutIndirectDispatch;
+        nri::Pipeline* m_PrepareEventRingPipeline = nullptr;
         nri::Pipeline* m_InitPoolPipeline = nullptr;
         nri::Pipeline* m_PrepareTickPipeline = nullptr;
         nri::Pipeline* m_UpdateAndCompactPipeline = nullptr;

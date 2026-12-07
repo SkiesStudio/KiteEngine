@@ -87,6 +87,7 @@ namespace Kite::Passes {
         (void)kEventRingMaxChannels;
         (void)kEventRingEventsPerChannel;
 
+        m_PrepareEventRingPipeline = nullptr;
         m_InitPoolPipeline = nullptr;
         m_PrepareTickPipeline = nullptr;
         m_UpdateAndCompactPipeline = nullptr;
@@ -98,6 +99,7 @@ namespace Kite::Passes {
         m_LastFrameBarrierCount = 0u;
         m_LastFrameDispatchCount = 0u;
 
+        m_PrepareEventRingCS = {};
         m_InitPoolCS = {};
         m_PrepareTickCS = {};
         m_UpdateAndCompactCS = {};
@@ -117,7 +119,8 @@ namespace Kite::Passes {
             return false;
         }
 
-        if (!CompileSceneShaderEntry(device, shaderSource, shaderPath, "InitPoolCS", RHIShaderStage::Compute, m_InitPoolCS, "VFXSimulation InitPoolCS") ||
+        if (!CompileSceneShaderEntry(device, shaderSource, shaderPath, "PrepareEventRingCS", RHIShaderStage::Compute, m_PrepareEventRingCS, "VFXSimulation PrepareEventRingCS") ||
+            !CompileSceneShaderEntry(device, shaderSource, shaderPath, "InitPoolCS", RHIShaderStage::Compute, m_InitPoolCS, "VFXSimulation InitPoolCS") ||
             !CompileSceneShaderEntry(device, shaderSource, shaderPath, "PrepareTickCS", RHIShaderStage::Compute, m_PrepareTickCS, "VFXSimulation PrepareTickCS") ||
             !CompileSceneShaderEntry(device, shaderSource, shaderPath, "UpdateAndCompactCS", RHIShaderStage::Compute, m_UpdateAndCompactCS, "VFXSimulation UpdateAndCompactCS") ||
             !CompileSceneShaderEntry(device, shaderSource, shaderPath, "ReserveSpawnCS", RHIShaderStage::Compute, m_ReserveSpawnCS, "VFXSimulation ReserveSpawnCS") ||
@@ -200,6 +203,7 @@ namespace Kite::Passes {
             return cache.GetOrCreateComputePipeline(desc);
         };
 
+        m_PrepareEventRingPipeline = makeWriteComp(m_PrepareEventRingCS);
         m_InitPoolPipeline = makeWriteComp(m_InitPoolCS);
         m_PrepareTickPipeline = makeWriteComp(m_PrepareTickCS);
         m_ReserveSpawnPipeline = makeWriteComp(m_ReserveSpawnCS);
@@ -207,8 +211,9 @@ namespace Kite::Passes {
         m_SpawnPipeline = makeIndirectComp(m_SpawnCS);
         m_FinalizeIndirectPipeline = makeIndirectComp(m_FinalizeIndirectCS);
 
-        return m_InitPoolPipeline && m_PrepareTickPipeline && m_UpdateAndCompactPipeline &&
-               m_ReserveSpawnPipeline && m_SpawnPipeline && m_FinalizeIndirectPipeline;
+        return m_PrepareEventRingPipeline && m_InitPoolPipeline && m_PrepareTickPipeline &&
+               m_UpdateAndCompactPipeline && m_ReserveSpawnPipeline && m_SpawnPipeline &&
+               m_FinalizeIndirectPipeline;
     }
 
     bool VFXSimulationPass::CreateFrameResources(RHIDevice& device) {
@@ -839,23 +844,7 @@ namespace Kite::Passes {
              depthCtx->PrevDepthTexture->GetSRV())
                 ? depthCtx->PrevDepthTexture
                 : nullptr;
-        {
-            VFXGpuFrameSimCB frameCB{};
-            if (slot.BoundPrevDepthTexture && depthCtx) {
-                const float w = static_cast<float>(std::max(1u, depthCtx->Width));
-                const float h = static_cast<float>(std::max(1u, depthCtx->Height));
-                frameCB.PrevViewProj = depthCtx->PrevViewProj;
-                frameCB.PrevInvViewProj = depthCtx->PrevInvViewProj;
-                frameCB.PrevProj = depthCtx->PrevProj;
-                frameCB.DepthDimsAndFlags = glm::vec4(w, h, 1.0f / w, 1.0f / h);
-                frameCB.CameraPosAndFlags = glm::vec4(depthCtx->PrevCamPosLocal, 1.0f);
-            }
-            frameCB.EventRingConfig = glm::uvec4(64u, 256u, m_EventRingInitialized ? 0u : 1u, 0u);
-            if (!slot.FrameSimCB.IsValid() || !slot.FrameSimCB.UpdateData(&frameCB, sizeof(frameCB))) {
-                return false;
-            }
-        }
-        if (!EnsureSlotCurveLut(slot, world.VFX) || !UpdateSlotSpace2Set(slot)) {
+        if (!EnsureSlotCurveLut(slot, world.VFX)) {
             return false;
         }
 
@@ -982,6 +971,7 @@ namespace Kite::Passes {
                     preParams.LwcOriginShiftAndBuoyancy.x = 0.0f;
                     preParams.LwcOriginShiftAndBuoyancy.y = 0.0f;
                     preParams.LwcOriginShiftAndBuoyancy.z = 0.0f;
+                    preParams.CollisionAndEventMeta.w = 0xFFFFFFFFu;
                     step.PrewarmTickSpawns[pt] = preSpawns;
                     const size_t sliceOffset = static_cast<size_t>(step.PrewarmCBBaseOffsetBytes) +
                                                static_cast<size_t>(pt) * paramsStride;
@@ -990,6 +980,32 @@ namespace Kite::Passes {
                 nextExtraSliceIndex += step.PrewarmTickCount;
             }
             m_PreparedSteps.push_back(step);
+        }
+
+        const bool anyEventRing = std::any_of(m_PreparedSteps.begin(), m_PreparedSteps.end(), [](const PreparedStep& st) {
+            return st.NeedsSimulate && (st.UsesEventRing || st.ListensToEventRing);
+        });
+        if (anyEventRing && m_EventRingInitialized) {
+            m_EventRingParity ^= 1u;
+        }
+        {
+            VFXGpuFrameSimCB frameCB{};
+            if (slot.BoundPrevDepthTexture && depthCtx) {
+                const float w = static_cast<float>(std::max(1u, depthCtx->Width));
+                const float h = static_cast<float>(std::max(1u, depthCtx->Height));
+                frameCB.PrevViewProj = depthCtx->PrevViewProj;
+                frameCB.PrevInvViewProj = depthCtx->PrevInvViewProj;
+                frameCB.PrevProj = depthCtx->PrevProj;
+                frameCB.DepthDimsAndFlags = glm::vec4(w, h, 1.0f / w, 1.0f / h);
+                frameCB.CameraPosAndFlags = glm::vec4(depthCtx->PrevCamPosLocal, 1.0f);
+            }
+            frameCB.EventRingConfig = glm::uvec4(64u, 256u, m_EventRingInitialized ? 0u : 1u, 0u);
+            if (!slot.FrameSimCB.IsValid() || !slot.FrameSimCB.UpdateData(&frameCB, sizeof(frameCB))) {
+                return false;
+            }
+        }
+        if (!UpdateSlotSpace2Set(slot)) {
+            return false;
         }
 
         if (!slot.ParamsCBVBuffer.UpdateData(m_ScratchCBBytes.data(), m_ScratchCBBytes.size())) {

@@ -4,11 +4,49 @@
 namespace Kite::VFXRoutePolicy {
 
     namespace {
-        bool CheckUnsupportedGpuReason(const EmitterDefinition& emitter,
-                                       const ParticleEffectDefinition* parentEffect,
-                                       const VFXRouteContext& context,
-                                       std::string& outCode,
-                                       std::string& outReason) {
+        const EmitterDefinition* FindTargetEmitter(const ParticleEffectDefinition& effect,
+                                                   const std::string& targetName) {
+            if (targetName.empty()) return nullptr;
+            for (const auto& ed : effect.Emitters) {
+                if (ed.Id == targetName) return &ed;
+            }
+            for (const auto& ed : effect.Emitters) {
+                if (ed.Name == targetName) return &ed;
+            }
+            return nullptr;
+        }
+
+        uint32_t CountDistinctGpuEventChannels(const ParticleEffectDefinition& effect) {
+            std::vector<std::string> uniqueTargets;
+            auto addTarget = [&](const std::string& t) {
+                if (t.empty()) return;
+                if (std::find(uniqueTargets.begin(), uniqueTargets.end(), t) == uniqueTargets.end()) {
+                    uniqueTargets.push_back(t);
+                }
+            };
+            for (const auto& ed : effect.Emitters) {
+                if (ed.Config.Modules.SubEmitters) {
+                    for (const auto& sub : ed.Config.SubEmitters) {
+                        if (const auto* target = FindTargetEmitter(effect, sub.TargetEmitterName)) {
+                            addTarget(target->Id.empty() ? target->Name : target->Id);
+                        }
+                    }
+                }
+            }
+            for (const auto& link : effect.EventLinks) {
+                if (const auto* target = FindTargetEmitter(effect, link.TargetEmitterId)) {
+                    addTarget(target->Id.empty() ? target->Name : target->Id);
+                }
+            }
+            return static_cast<uint32_t>(uniqueTargets.size());
+        }
+
+        bool CheckUnsupportedGpuReasonWithDepth(const EmitterDefinition& emitter,
+                                                const ParticleEffectDefinition* parentEffect,
+                                                const VFXRouteContext& context,
+                                                uint32_t recursionDepth,
+                                                std::string& outCode,
+                                                std::string& outReason) {
             if (emitter.OutputKind == VFXOutputKind::Ribbon && !context.SupportsGpuRibbon) {
                 outCode = "VFX_ROUTE_RIBBON_CPU_ONLY";
                 outReason = "GPU execution route does not support Ribbon output; falling back to CPU.";
@@ -86,12 +124,64 @@ namespace Kite::VFXRoutePolicy {
             }
             const bool isEventSource = context.EmitterIsEventSource ||
                                        (parentEffect != nullptr && IsEmitterEventSource(*parentEffect, emitter));
-            if (isEventSource && !context.SupportsGpuSubEmitterSource) {
-                outCode = "VFX_ROUTE_SUBEMITTER_SOURCE_CPU_ONLY";
-                outReason = "Parent emitter driving SubEmitter/EventLink triggers runs on CPU so child GPU bursts stay authoritative.";
-                return true;
+            if (isEventSource) {
+                if (!context.SupportsGpuSubEmitterSource) {
+                    outCode = "VFX_ROUTE_SUBEMITTER_SOURCE_CPU_ONLY";
+                    outReason = "Parent emitter driving SubEmitter/EventLink triggers runs on CPU so child GPU bursts stay authoritative.";
+                    return true;
+                }
+                if (parentEffect != nullptr) {
+                    if (CountDistinctGpuEventChannels(*parentEffect) > context.MaxGpuEventChannels) {
+                        outCode = "VFX_ROUTE_EVENT_CHANNELS_CAP_EXCEEDED";
+                        outReason = "Sub-emitter event channel count exceeds bounded GPU cap; falling back to CPU.";
+                        return true;
+                    }
+                    if (recursionDepth < 4u) {
+                        VFXRouteContext childCtx = context;
+                        childCtx.EmitterIsEventSource = false;
+                        auto checkTarget = [&](const std::string& targetName) -> bool {
+                            const auto* target = FindTargetEmitter(*parentEffect, targetName);
+                            if (!target) return false;
+                            if (target->RequestedRoute == VFXExecutionRoute::CPU) return true;
+                            if (target->RequestedRoute == VFXExecutionRoute::Auto &&
+                                (!context.AllowAutoToGpu || target->Config.MaxParticles < context.AutoGpuMinMaxParticles)) {
+                                return true;
+                            }
+                            std::string childCode;
+                            std::string childReason;
+                            return CheckUnsupportedGpuReasonWithDepth(*target, parentEffect, childCtx,
+                                                                      recursionDepth + 1u, childCode, childReason);
+                        };
+                        if (cfg.Modules.SubEmitters) {
+                            for (const auto& sub : cfg.SubEmitters) {
+                                if (checkTarget(sub.TargetEmitterName)) {
+                                    outCode = "VFX_ROUTE_SUBEMITTER_TARGET_CPU_ONLY";
+                                    outReason = "Parent emitter driving CPU sub-emitter target runs on CPU so CPU child spawns stay authoritative.";
+                                    return true;
+                                }
+                            }
+                        }
+                        for (const auto& link : parentEffect->EventLinks) {
+                            if (!link.SourceEmitterId.empty() && link.SourceEmitterId == emitter.Id) {
+                                if (checkTarget(link.TargetEmitterId)) {
+                                    outCode = "VFX_ROUTE_SUBEMITTER_TARGET_CPU_ONLY";
+                                    outReason = "Parent emitter driving CPU sub-emitter target runs on CPU so CPU child spawns stay authoritative.";
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
             }
             return false;
+        }
+
+        bool CheckUnsupportedGpuReason(const EmitterDefinition& emitter,
+                                       const ParticleEffectDefinition* parentEffect,
+                                       const VFXRouteContext& context,
+                                       std::string& outCode,
+                                       std::string& outReason) {
+            return CheckUnsupportedGpuReasonWithDepth(emitter, parentEffect, context, 0u, outCode, outReason);
         }
     } // namespace
 

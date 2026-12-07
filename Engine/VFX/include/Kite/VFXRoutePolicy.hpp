@@ -25,7 +25,8 @@ namespace Kite {
         uint32_t MaxGpuForceFields = 32u;
         bool SupportsGpuRateOverDistance = true;
         bool SupportsGpuPrewarm = true;
-        bool SupportsGpuSubEmitterSource = false;
+        bool SupportsGpuSubEmitterSource = true;
+        uint32_t MaxGpuEventChannels = 64u;
         bool EmitterIsEventSource = false;
     };
 

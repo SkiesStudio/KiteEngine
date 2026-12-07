@@ -290,7 +290,8 @@ namespace Kite::Passes {
                 }
             }
 
-            const bool hasSpawns = step.NeedsSimulate && (step.PendingRateSpawns + step.BridgeSpawnCount > 0u);
+            const bool hasSpawns = step.NeedsSimulate &&
+                                   (step.PendingRateSpawns + step.BridgeSpawnCount > 0u || step.ListensToEventRing);
             anyInit = anyInit || step.NeedsInit;
             anySim = anySim || step.NeedsSimulate;
             anySpawn = anySpawn || hasSpawns;
@@ -319,16 +320,32 @@ namespace Kite::Passes {
         auto runSimWaveSequence = [&](const auto& includeFn, const auto& hasSpawnsFn, const auto& cbOffsetFn, bool stampLogicalTick) -> RenderPassResult {
             bool seqAnySim = false;
             bool seqAnySpawn = false;
+            bool seqAnyEventRing = false;
+            const ActiveEntry* firstSimEntry = nullptr;
             for (const auto& entry : activeEntries) {
                 if (!includeFn(entry)) continue;
+                if (!firstSimEntry) firstSimEntry = &entry;
                 seqAnySim = true;
                 if (hasSpawnsFn(entry)) seqAnySpawn = true;
+                if (entry.Step->UsesEventRing || entry.Step->ListensToEventRing) seqAnyEventRing = true;
             }
             if (!seqAnySim) return {};
 
-            // Wave 1: PrepareTickCS writes prevAlive and UpdateAndCompactCS indirect dispatch args
+            // Wave 1: PrepareEventRingCS (if active, zero extra barriers) + PrepareTickCS
             if (!bindWriteArgsLayout()) {
                 return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs bridge set (prepare)");
+            }
+            if (stampLogicalTick && seqAnyEventRing && m_PrepareEventRingPipeline && firstSimEntry) {
+                cmd.SetPipeline(m_PrepareEventRingPipeline);
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), cbOffsetFn(*firstSimEntry), nri::BindPoint::COMPUTE);
+                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[firstSimEntry->StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs UAV set (event ring)");
+                }
+                cmd.Dispatch(1u, 1u, 1u);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+                m_EventRingInitialized = true;
             }
             cmd.SetPipeline(m_PrepareTickPipeline);
             for (const auto& entry : activeEntries) {

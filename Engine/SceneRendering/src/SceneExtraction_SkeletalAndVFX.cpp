@@ -289,13 +289,109 @@ namespace Kite::Detail::SceneExtract {
         VFXLutAtlas frameCurveLut(128u);
         world.VFX.ViewOriginD = motionResolver.ViewOriginD;
         world.VFX.HasViewOriginD = motionResolver.ApplyOrigin;
+
+        struct GpuEventWiring {
+            uint8_t DeathChannel = 0xFFu;
+            uint8_t CollisionChannel = 0xFFu;
+            uint8_t BirthChannel = 0xFFu;
+            uint8_t ListenChannel = 0xFFu;
+            uint8_t DeathProb8 = 255u;
+            uint8_t CollisionProb8 = 255u;
+            uint8_t BirthProb8 = 255u;
+            uint32_t EmitCount = 0u;
+            uint32_t ListenFlags = 0u;
+            float VelocityInheritScale = 1.0f;
+            bool UsesEventRing = false;
+            bool ListensToEventRing = false;
+        };
+        uint32_t nextGpuEventChannel = 0u;
+        auto buildInstanceEventWiring = [&](const VFXRuntimeInstance& inst,
+                                            std::vector<GpuEventWiring>& outWiring) {
+            outWiring.assign(inst.Emitters.size(), GpuEventWiring{});
+            auto findGpuStackIndex = [&](const std::string& targetName) -> size_t {
+                if (targetName.empty()) return SIZE_MAX;
+                for (size_t i = 0; i < inst.Emitters.size(); ++i) {
+                    const auto& es = inst.Emitters[i];
+                    if (es.Enabled && es.ResolvedRoute == VFXExecutionRoute::GPU &&
+                        es.GpuPoolKey != 0ull && es.Id == targetName) {
+                        return i;
+                    }
+                }
+                for (size_t i = 0; i < inst.Emitters.size(); ++i) {
+                    const auto& es = inst.Emitters[i];
+                    if (es.Enabled && es.ResolvedRoute == VFXExecutionRoute::GPU &&
+                        es.GpuPoolKey != 0ull && es.Name == targetName) {
+                        return i;
+                    }
+                }
+                return SIZE_MAX;
+            };
+            auto connectLink = [&](size_t srcIdx, size_t dstIdx, SubEmitterTrigger trigger,
+                                   uint32_t emitCount, float prob,
+                                   bool inheritVel, bool inheritCol, bool inheritPos, float velScale) {
+                if (srcIdx >= outWiring.size() || dstIdx >= outWiring.size()) return;
+                auto& dstW = outWiring[dstIdx];
+                if (dstW.ListenChannel >= 64u) {
+                    if (nextGpuEventChannel >= 64u) return;
+                    dstW.ListenChannel = static_cast<uint8_t>(nextGpuEventChannel++);
+                }
+                const uint8_t ch = dstW.ListenChannel;
+                dstW.EmitCount = std::max(dstW.EmitCount, std::clamp(emitCount, 1u, 200u));
+                dstW.ListenFlags |= (inheritVel ? 1u : 0u) | (inheritCol ? 2u : 0u) | (inheritPos ? 4u : 0u);
+                if (inheritVel) {
+                    dstW.VelocityInheritScale = velScale;
+                }
+                dstW.UsesEventRing = true;
+                dstW.ListensToEventRing = true;
+
+                auto& srcW = outWiring[srcIdx];
+                const uint8_t p8 = static_cast<uint8_t>(std::round(std::clamp(prob, 0.0f, 1.0f) * 255.0f));
+                if (trigger == SubEmitterTrigger::Death) {
+                    srcW.DeathChannel = ch;
+                    srcW.DeathProb8 = p8;
+                } else if (trigger == SubEmitterTrigger::Collision) {
+                    srcW.CollisionChannel = ch;
+                    srcW.CollisionProb8 = p8;
+                } else if (trigger == SubEmitterTrigger::Birth) {
+                    srcW.BirthChannel = ch;
+                    srcW.BirthProb8 = p8;
+                }
+                srcW.UsesEventRing = true;
+            };
+
+            for (size_t si = 0; si < inst.Emitters.size(); ++si) {
+                const auto& src = inst.Emitters[si];
+                if (!src.Enabled || src.ResolvedRoute != VFXExecutionRoute::GPU || src.GpuPoolKey == 0ull) {
+                    continue;
+                }
+                if (src.Config.Modules.SubEmitters) {
+                    for (const auto& sub : src.Config.SubEmitters) {
+                        const size_t ti = findGpuStackIndex(sub.TargetEmitterName);
+                        if (ti != SIZE_MAX) {
+                            connectLink(si, ti, sub.Trigger, sub.EmitCount, sub.Probability,
+                                        sub.InheritVelocity, sub.InheritColor, true, sub.VelocityInheritance);
+                        }
+                    }
+                }
+            }
+            for (const auto& link : inst.EffectiveDefinition.EventLinks) {
+                const size_t si = findGpuStackIndex(link.SourceEmitterId);
+                const size_t ti = findGpuStackIndex(link.TargetEmitterId);
+                if (si != SIZE_MAX && ti != SIZE_MAX) {
+                    connectLink(si, ti, link.Trigger, link.SpawnCount, link.Probability,
+                                link.InheritVelocity, link.InheritColor, link.InheritPosition, 1.0f);
+                }
+            }
+        };
+
         auto appendStack = [&](uint32_t entityId,
                                const VFXRuntimeInstance* parentInst,
                                const VFXRuntimeEmitterStack& stack,
                                const glm::vec3& pos,
                                const glm::quat& rot,
                                const glm::vec3& scale,
-                               float maxRenderDistance) {
+                               float maxRenderDistance,
+                               const GpuEventWiring* evWiring) {
             const bool isGpuIndirect = (stack.ResolvedRoute == VFXExecutionRoute::GPU &&
                                         stack.GpuPoolKey != 0ull &&
                                         stack.GpuPoolCapacity > 0u);
@@ -491,12 +587,18 @@ namespace Kite::Detail::SceneExtract {
                 step.ResetPool = stack.GpuResetPending;
                 step.PrewarmTickCount = std::min<uint32_t>(stack.GpuPendingPrewarmTicks, 600u);
                 step.PrewarmStepDt = std::max(stack.GpuPrewarmStepDt, 1e-4f);
+                const bool usesEventRing = (evWiring != nullptr && evWiring->UsesEventRing);
+                const bool listensEventRing = (evWiring != nullptr && evWiring->ListensToEventRing);
+                step.UsesEventRing = usesEventRing;
+                step.ListensToEventRing = listensEventRing;
                 step.SimulateStep = (step.ResetPool ||
                                      step.PrewarmTickCount > 0u ||
                                      stack.GpuLogicalTickID > stack.GpuConsumedTickID ||
                                      stack.GpuPendingDeltaTime > 0.0f ||
                                      stack.GpuPendingSpawns > 0u ||
-                                     step.BridgeSpawnCount > 0u);
+                                     step.BridgeSpawnCount > 0u ||
+                                     usesEventRing ||
+                                     listensEventRing);
 
                 auto& params = step.Params;
                 params.LocalToWorld = header.LocalToWorld;
@@ -780,13 +882,29 @@ namespace Kite::Detail::SceneExtract {
                 const float rebasedFloorY = motionResolver.ApplyOrigin
                     ? static_cast<float>(static_cast<double>(colCfg.FloorHeight) - motionResolver.ViewOriginD.y)
                     : colCfg.FloorHeight;
+                uint32_t packedEvCh = 0xFFFFFFFFu;
+                float subVelScale = 1.0f;
+                glm::uvec4 evSubMeta{0u, 0u, 0u, 0u};
+                if (evWiring && evWiring->UsesEventRing) {
+                    packedEvCh = static_cast<uint32_t>(evWiring->DeathChannel) |
+                                 (static_cast<uint32_t>(evWiring->CollisionChannel) << 8u) |
+                                 (static_cast<uint32_t>(evWiring->BirthChannel) << 16u) |
+                                 (static_cast<uint32_t>(evWiring->ListenChannel) << 24u);
+                    subVelScale = evWiring->VelocityInheritScale;
+                    const uint32_t flagsAndProbs =
+                        (evWiring->ListenFlags & 0xFFu) |
+                        (static_cast<uint32_t>(evWiring->DeathProb8) << 8u) |
+                        (static_cast<uint32_t>(evWiring->CollisionProb8) << 16u) |
+                        (static_cast<uint32_t>(evWiring->BirthProb8) << 24u);
+                    evSubMeta = glm::uvec4(evWiring->EmitCount, flagsAndProbs, 0u, 0u);
+                }
                 step.UsesDepthCollision = usesDepthCollision;
-                params.CollisionAndEventMeta = glm::uvec4(colOffset, colCount, colFlags, 0xFFFFFFFFu);
+                params.CollisionAndEventMeta = glm::uvec4(colOffset, colCount, colFlags, packedEvCh);
                 params.CollisionParams0 = glm::vec4(
                     colCfg.Restitution, colCfg.Friction, colCfg.MinBounceSpeed, colCfg.ParticleRadius);
                 params.CollisionParams1 = glm::vec4(
-                    rebasedFloorY, std::max(0.01f, colCfg.DepthThickness), 1.0f, 0.0f);
-                params.EventSubEmitterMeta = glm::uvec4(0u, 0u, 0u, 0u);
+                    rebasedFloorY, std::max(0.01f, colCfg.DepthThickness), subVelScale, 0.0f);
+                params.EventSubEmitterMeta = evSubMeta;
 
                 world.VFX.GpuEmitters.push_back(std::move(step));
             }
@@ -858,8 +976,12 @@ namespace Kite::Detail::SceneExtract {
             for (int a = 0; a < 3; ++a) axes[a] /= std::max(scale[a], 0.0001f);
             const glm::quat ownerRot = glm::quat_cast(axes);
             const glm::vec3 ownerPos = glm::vec3(owner[3]);
-            for (const auto& stack : inst->Emitters) {
-                appendStack(static_cast<uint32_t>(entity), inst, stack, ownerPos, ownerRot, scale, vfx.MaxRenderDistance);
+            std::vector<GpuEventWiring> evWirings;
+            buildInstanceEventWiring(*inst, evWirings);
+            for (size_t ei = 0; ei < inst->Emitters.size(); ++ei) {
+                appendStack(static_cast<uint32_t>(entity), inst, inst->Emitters[ei],
+                            ownerPos, ownerRot, scale, vfx.MaxRenderDistance,
+                            ei < evWirings.size() ? &evWirings[ei] : nullptr);
             }
         }
         for (const auto& tInst : vfxSystem.GetTransientInstances()) {
@@ -867,10 +989,13 @@ namespace Kite::Detail::SceneExtract {
             const glm::vec3 relPos = motionResolver.ApplyOrigin
                 ? glm::vec3(glm::dvec3(tInst.LastWorldPosition) - motionResolver.ViewOriginD)
                 : tInst.LastWorldPosition;
-            for (const auto& stack : tInst.Emitters) {
-                appendStack(static_cast<uint32_t>(entt::null), &tInst, stack,
+            std::vector<GpuEventWiring> evWirings;
+            buildInstanceEventWiring(tInst, evWirings);
+            for (size_t ei = 0; ei < tInst.Emitters.size(); ++ei) {
+                appendStack(static_cast<uint32_t>(entt::null), &tInst, tInst.Emitters[ei],
                             relPos, tInst.LastWorldRotation, tInst.LastWorldScale,
-                            tInst.MaxRenderDistance);
+                            tInst.MaxRenderDistance,
+                            ei < evWirings.size() ? &evWirings[ei] : nullptr);
             }
         }
         for (auto entity : registry.view<CharacterVFXComponent>()) {
