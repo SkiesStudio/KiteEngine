@@ -447,9 +447,33 @@ namespace Kite {
         glm::vec4  VectorFieldScaleAndReserved{1.0f, 1.0f, 1.0f, 0.0f};               // xyz=BoundsScale, w=0
         glm::vec4  VectorFieldOffsetAndReserved{0.0f, 0.0f, 0.0f, 0.0f};              // xyz=BoundsOffset, w=0
         glm::uvec4 VectorFieldMeta{0u, 0u, 0u, 0u};                                   // x=Flags(bit0=En,bit1=Local,bit2=Tiled), yzw=SizeXYZ
-        glm::vec4  ReservedM39[11]{};
+        // M39 Wave 3: GPU MeshSurface / Skeletal surface sampling params (3 slots)
+        glm::uvec4 MeshSurfaceMeta{0u, 0u, 0u, 0u};                                   // x=TriCount, y=Flags(bit0=Static,bit1=Skinned,bit2=Morph,bit3=DQS,bit4=Hybrid), z=CurrPaletteOffset, w=JointCount
+        glm::uvec4 MeshSurfaceMorph{0u, 0u, 0u, 0u};                                  // x=MorphDeltaBase, y=MorphActiveWeightOff, z=MorphActiveCnt, w=SkinFlags
+        glm::vec4  MeshSurfaceScaleAndHybrid{1.0f, 1.0f, 1.0f, 0.0f};                 // xyz=Scale, w=HybridDQSBlendFactor
+        glm::vec4  ReservedM39[8]{};
     };
     static_assert(sizeof(VFXGpuUberParams) == 1024, "VFXGpuUberParams ABI must be 1024 bytes");
+
+    struct alignas(16) VFXGpuMeshAliasEntry {
+        float    ProbThreshold = 1.0f;
+        uint32_t AliasIndex = 0u;
+        uint32_t I0 = 0u;
+        uint32_t I1 = 0u;
+        uint32_t I2 = 0u;
+        uint32_t Flags = 0u;
+        uint32_t Pad0 = 0u;
+        uint32_t Pad1 = 0u;
+    };
+    static_assert(sizeof(VFXGpuMeshAliasEntry) == 32, "VFXGpuMeshAliasEntry ABI must be 32 bytes");
+
+    struct alignas(16) VFXGpuMeshSurfaceVertex {
+        glm::vec3 Position{0.0f};
+        float     Pad0 = 0.0f;
+        glm::vec3 Normal{0.0f, 1.0f, 0.0f};
+        float     Pad1 = 0.0f;
+    };
+    static_assert(sizeof(VFXGpuMeshSurfaceVertex) == 32, "VFXGpuMeshSurfaceVertex ABI must be 32 bytes");
 
     struct VFXGpuPoolCountersReadback {
         bool Valid = false;
@@ -578,6 +602,11 @@ namespace Kite {
         uint32_t VectorFieldSizeY = 0u;
         uint32_t VectorFieldSizeZ = 0u;
         std::shared_ptr<const std::vector<uint16_t>> VectorFieldRGBA16F;
+        uint64_t MeshSurfaceHash = 0ull;
+        std::shared_ptr<const std::vector<VFXGpuMeshAliasEntry>> MeshSurfaceAlias;
+        std::shared_ptr<const std::vector<VFXGpuMeshSurfaceVertex>> MeshSurfaceVertices;
+        int32_t SkinnedWorldSkinIndex = -1;
+        bool UseSkinnedSurface = false;
         VFXGpuUberParams Params{};
         VFXGpuRibbonParams RibbonParams{};
         VFXGpuParticleLightEmitterConfig LightConfig{};

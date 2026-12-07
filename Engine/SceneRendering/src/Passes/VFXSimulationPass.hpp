@@ -11,6 +11,7 @@
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/RHI/RHISampler.hpp>
 #include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHISkinningPalettePool.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 #include <cstdint>
 #include <memory>
@@ -33,6 +34,18 @@ namespace Kite::Passes {
         uint32_t Width = 0u;
         uint32_t Height = 0u;
         bool Valid = false;
+    };
+
+    struct VFXSkinnedSurfaceBindingContext {
+        const RenderWorld* World = nullptr;
+        const RHI::RHISkinPaletteAllocation* SkinAllocations = nullptr;
+        size_t SkinAllocationCount = 0u;
+        const RHI::RHIBuffer* PaletteBuffer = nullptr;
+        nri::Descriptor* PaletteSRV = nullptr;
+        const RHI::RHIBuffer* MorphDeltaBuffer = nullptr;
+        nri::Descriptor* MorphDeltaSRV = nullptr;
+        const RHI::RHIBuffer* MorphWeightsBuffer = nullptr;
+        nri::Descriptor* MorphWeightsSRV = nullptr;
     };
 
     struct VFXGpuPoolRenderView {
@@ -90,6 +103,7 @@ namespace Kite::Passes {
         bool IsInitialized() const { return m_Initialized; }
 
         bool PrepareFrame(const RenderWorld& world, const VFXDepthCollisionViewContext* depthCtx = nullptr);
+        bool BindSkinnedSurfaceContext(const VFXSkinnedSurfaceBindingContext& skinCtx);
         void SetFrameInputs(const FrameInputs& inputs) { m_PendingInputs = inputs; }
         void StampCompletion(const RHI::RHICompletionToken& token);
         DepthHistoryCopyStage& DepthCopyStage() { return m_DepthCopyStage; }
@@ -169,6 +183,22 @@ namespace Kite::Passes {
             RHI::RHITexture Texture;
         };
 
+        struct CachedGpuMeshSurface {
+            uint64_t ContentHash = 0ull;
+            uint64_t TrackedBytes = 0ull;
+            uint64_t LastTouchedFrame = 0ull;
+            RHI::RHIBuffer AliasBuffer;
+            RHI::RHIBuffer VertexBuffer;
+        };
+
+        struct FrameBridgeBinding {
+            const RHI::RHITexture* VectorFieldTexture = nullptr;
+            const RHI::RHIBuffer* MeshAliasBuffer = nullptr;
+            const RHI::RHIBuffer* MeshVertexBuffer = nullptr;
+            nri::Descriptor* SkeletalVertexSRV = nullptr;
+            RHI::RHIResourceLease SkeletalVertexLease;
+        };
+
         struct PreparedStep {
             uint64_t PoolKey = 0ull;
             uint64_t LogicalTickID = 0ull;
@@ -190,7 +220,9 @@ namespace Kite::Passes {
             bool IsRibbon = false;
             uint32_t RibbonMaxNodesPerTrail = 32u;
             uint32_t RibbonParamsCBOffsetBytes = 0u;
-            uint32_t VectorFieldSlotIndex = 0u;
+            uint32_t BridgeSlotIndex = 0u;
+            int32_t SkinnedWorldSkinIndex = -1;
+            bool UseSkinnedSurface = false;
             VFXGpuUberParams Params{};
             VFXGpuRibbonParams RibbonParams{};
         };
@@ -216,6 +248,7 @@ namespace Kite::Passes {
             RHI::RHIDescriptorPool DescriptorPool;
             nri::DescriptorSet* WriteArgsBridgeSet = nullptr;
             nri::DescriptorSet* IndirectBridgeSet = nullptr;
+            nri::DescriptorSet* SkinningSet = nullptr;
             std::vector<nri::DescriptorSet*> IndirectBridgeSets;
             std::vector<nri::DescriptorSet*> WriteArgsUavSets;
             std::vector<nri::DescriptorSet*> IndirectUavSets;
@@ -252,6 +285,7 @@ namespace Kite::Passes {
         void HarvestCompletedAsyncReadbacks();
         bool EnsureSlotDescriptorSets(FrameSlot& slot, uint32_t emitterCount, uint32_t bridgeSetCount = 1u);
         const RHI::RHITexture* AcquireOrUploadVectorFieldTexture(const RenderVFXGpuEmitterStep& step);
+        const CachedGpuMeshSurface* AcquireOrUploadMeshSurface(const RenderVFXGpuEmitterStep& step);
         bool EnsureSlotParamsCapacity(FrameSlot& slot, uint32_t emitterCount);
         bool EnsureSlotRibbonParamsCapacity(FrameSlot& slot, uint32_t ribbonEmitterCount);
         bool EnsureSlotBridgeCapacity(FrameSlot& slot, uint32_t spawnCount);
@@ -259,6 +293,7 @@ namespace Kite::Passes {
         bool EnsureSlotCollidersCapacity(FrameSlot& slot, uint32_t colliderCount);
         bool EnsureSlotCurveLut(FrameSlot& slot, const RenderVFXSnapshot& vfx);
         bool UpdateSlotSpace2Set(FrameSlot& slot);
+        bool UpdateSlotSkinningSet(FrameSlot& slot, const VFXSkinnedSurfaceBindingContext& skinCtx);
         bool EnsureSlotAsyncReadbackCapacity(FrameSlot& slot, uint32_t poolCount);
         void DispatchGlobalComputeBarrier(RHI::RHICommandBuffer& commands) const;
 
@@ -300,6 +335,12 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_DummyForceFieldBuffer;
         RHI::RHIBuffer m_DummyColliderBuffer;
         RHI::RHIBuffer m_DummyEventRingBuffer;
+        RHI::RHIBuffer m_DummyMeshAliasBuffer;
+        RHI::RHIBuffer m_DummyMeshVertexBuffer;
+        RHI::RHIBuffer m_DummySkeletalVertexBuffer;
+        RHI::RHIBuffer m_DummySkinPaletteBuffer;
+        RHI::RHIBuffer m_DummyMorphDeltaBuffer;
+        RHI::RHIBuffer m_DummyMorphWeightBuffer;
         RHI::RHIBuffer m_EventRingA;
         RHI::RHIBuffer m_EventRingB;
         RHI::RHIBuffer m_CurrEventRing;
@@ -315,7 +356,9 @@ namespace Kite::Passes {
         bool m_EventRingInitialized = false;
         std::unordered_map<uint64_t, RHI::RHITexture> m_FallbackDepthHistory;
         std::unordered_map<uint64_t, CachedGpuVectorField> m_VectorFieldCache;
-        std::vector<const RHI::RHITexture*> m_FrameVectorFieldTextures;
+        std::unordered_map<uint64_t, CachedGpuMeshSurface> m_MeshSurfaceCache;
+        std::vector<FrameBridgeBinding> m_FrameBridgeBindings;
+        std::vector<RHI::RHIResourceLease> m_BoundSkinningLeases;
         DepthHistoryCopyStage m_DepthCopyStage;
         std::vector<FrameSlot> m_Slots;
         std::unordered_map<uint64_t, GpuPool> m_Pools;

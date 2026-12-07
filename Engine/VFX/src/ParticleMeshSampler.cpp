@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
+#include <unordered_map>
 
 namespace Kite {
 
@@ -22,13 +24,109 @@ namespace Kite {
             });
             return ext;
         }
+
+        uint64_t FNV1aMix(uint64_t h, const void* data, size_t size) noexcept {
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            for (size_t i = 0; i < size; ++i) {
+                h ^= static_cast<uint64_t>(bytes[i]);
+                h *= 1099511628211ULL;
+            }
+            return h;
+        }
+
+        std::mutex& SamplerCacheMutex() {
+            static std::mutex m;
+            return m;
+        }
+
+        std::unordered_map<std::string, std::shared_ptr<const ParticleMeshSampler>>& SamplerCacheMap() {
+            static std::unordered_map<std::string, std::shared_ptr<const ParticleMeshSampler>> cache;
+            return cache;
+        }
     } // namespace
 
     void ParticleMeshSampler::Reset() {
         m_Triangles.clear();
+        m_Vertices.clear();
+        m_AliasTable.clear();
         m_Cdf.clear();
         m_TotalArea = 0.0f;
+        m_ContentHash = 0ull;
         m_LastError.clear();
+    }
+
+    void ParticleMeshSampler::RebuildDistributionAndHash() {
+        const size_t n = m_Triangles.size();
+        m_Cdf.resize(n);
+        m_AliasTable.resize(n);
+
+        double accum = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            accum += static_cast<double>(m_Triangles[i].Area);
+            m_Cdf[i] = static_cast<float>(accum / static_cast<double>(m_TotalArea));
+        }
+        m_Cdf.back() = 1.0f;
+
+        if (n == 1u) {
+            m_AliasTable[0].ProbThreshold = 1.0f;
+            m_AliasTable[0].AliasIndex = 0u;
+        } else {
+            // Vose O(N) alias table weighted by triangle surface area
+            std::vector<double> scaled(n, 0.0);
+            std::vector<uint32_t> smallWork;
+            std::vector<uint32_t> largeWork;
+            smallWork.reserve(n);
+            largeWork.reserve(n);
+
+            const double invTotal = static_cast<double>(n) / static_cast<double>(m_TotalArea);
+            for (size_t i = 0; i < n; ++i) {
+                scaled[i] = static_cast<double>(m_Triangles[i].Area) * invTotal;
+                if (scaled[i] < 1.0) {
+                    smallWork.push_back(static_cast<uint32_t>(i));
+                } else {
+                    largeWork.push_back(static_cast<uint32_t>(i));
+                }
+            }
+
+            while (!smallWork.empty() && !largeWork.empty()) {
+                const uint32_t s = smallWork.back();
+                smallWork.pop_back();
+                const uint32_t l = largeWork.back();
+                largeWork.pop_back();
+
+                m_AliasTable[s].ProbThreshold = std::clamp(static_cast<float>(scaled[s]), 0.0f, 1.0f);
+                m_AliasTable[s].AliasIndex = l;
+
+                scaled[l] = (scaled[l] + scaled[s]) - 1.0;
+                if (scaled[l] < 1.0) {
+                    smallWork.push_back(l);
+                } else {
+                    largeWork.push_back(l);
+                }
+            }
+
+            for (uint32_t idx : largeWork) {
+                m_AliasTable[idx].ProbThreshold = 1.0f;
+                m_AliasTable[idx].AliasIndex = idx;
+            }
+            for (uint32_t idx : smallWork) {
+                m_AliasTable[idx].ProbThreshold = 1.0f;
+                m_AliasTable[idx].AliasIndex = idx;
+            }
+        }
+
+        uint64_t h = 14695981039346656037ULL;
+        const uint32_t vCount = static_cast<uint32_t>(m_Vertices.size());
+        const uint32_t tCount = static_cast<uint32_t>(m_AliasTable.size());
+        h = FNV1aMix(h, &vCount, sizeof(vCount));
+        h = FNV1aMix(h, &tCount, sizeof(tCount));
+        if (!m_Vertices.empty()) {
+            h = FNV1aMix(h, m_Vertices.data(), m_Vertices.size() * sizeof(ParticleMeshVertex));
+        }
+        if (!m_AliasTable.empty()) {
+            h = FNV1aMix(h, m_AliasTable.data(), m_AliasTable.size() * sizeof(ParticleMeshAliasEntry));
+        }
+        m_ContentHash = h;
     }
 
     bool ParticleMeshSampler::Build(const std::vector<glm::vec3>& positions,
@@ -40,24 +138,31 @@ namespace Kite {
             return false;
         }
 
-        bool hasNormals = (normals.size() == positions.size());
-        std::vector<ParticleMeshTriangle> candidateTriangles;
-        candidateTriangles.reserve(indices.size() / 3);
+        const bool hasNormals = (normals.size() == positions.size());
+        m_Vertices.resize(positions.size());
+        for (size_t vi = 0; vi < positions.size(); ++vi) {
+            m_Vertices[vi].Position = positions[vi];
+            m_Vertices[vi].Normal = hasNormals ? normals[vi] : glm::vec3(0.0f, 1.0f, 0.0f);
+        }
+
+        m_Triangles.reserve(indices.size() / 3);
+        m_AliasTable.reserve(indices.size() / 3);
+        float accumArea = 0.0f;
 
         for (size_t i = 0; i + 2 < indices.size(); i += 3) {
-            uint32_t idx0 = indices[i];
-            uint32_t idx1 = indices[i + 1];
-            uint32_t idx2 = indices[i + 2];
+            const uint32_t idx0 = indices[i];
+            const uint32_t idx1 = indices[i + 1];
+            const uint32_t idx2 = indices[i + 2];
             if (idx0 >= positions.size() || idx1 >= positions.size() || idx2 >= positions.size()) {
                 continue;
             }
 
-            glm::vec3 v0 = positions[idx0];
-            glm::vec3 v1 = positions[idx1];
-            glm::vec3 v2 = positions[idx2];
+            const glm::vec3& v0 = positions[idx0];
+            const glm::vec3& v1 = positions[idx1];
+            const glm::vec3& v2 = positions[idx2];
 
-            glm::vec3 crossP = glm::cross(v1 - v0, v2 - v0);
-            float area = 0.5f * glm::length(crossP);
+            const glm::vec3 crossP = glm::cross(v1 - v0, v2 - v0);
+            const float area = 0.5f * glm::length(crossP);
             if (area <= 1e-7f || !std::isfinite(area)) {
                 continue; // Exclude degenerate triangle
             }
@@ -73,37 +178,62 @@ namespace Kite {
                 tri.N1 = normals[idx1];
                 tri.N2 = normals[idx2];
             }
-            candidateTriangles.push_back(tri);
+            m_Triangles.push_back(tri);
+
+            ParticleMeshAliasEntry alias{};
+            alias.I0 = idx0;
+            alias.I1 = idx1;
+            alias.I2 = idx2;
+            alias.Flags = hasNormals ? 1u : 0u;
+            m_AliasTable.push_back(alias);
+            accumArea += area;
         }
 
-        return BuildFromTriangles(candidateTriangles);
+        if (m_Triangles.empty() || accumArea <= 1e-7f) {
+            Reset();
+            m_LastError = "No non-degenerate triangles found in mesh";
+            return false;
+        }
+
+        m_TotalArea = accumArea;
+        RebuildDistributionAndHash();
+        return true;
     }
 
     bool ParticleMeshSampler::BuildFromTriangles(const std::vector<ParticleMeshTriangle>& triangles) {
         Reset();
         m_Triangles.reserve(triangles.size());
+        m_Vertices.reserve(triangles.size() * 3u);
+        m_AliasTable.reserve(triangles.size());
         float accumArea = 0.0f;
 
         for (const auto& tri : triangles) {
             if (tri.Area > 1e-7f && std::isfinite(tri.Area)) {
+                const uint32_t baseV = static_cast<uint32_t>(m_Vertices.size());
+                m_Vertices.push_back({ tri.V0, tri.HasNormals ? tri.N0 : glm::vec3(0.0f, 1.0f, 0.0f) });
+                m_Vertices.push_back({ tri.V1, tri.HasNormals ? tri.N1 : glm::vec3(0.0f, 1.0f, 0.0f) });
+                m_Vertices.push_back({ tri.V2, tri.HasNormals ? tri.N2 : glm::vec3(0.0f, 1.0f, 0.0f) });
+
+                ParticleMeshAliasEntry alias{};
+                alias.I0 = baseV + 0u;
+                alias.I1 = baseV + 1u;
+                alias.I2 = baseV + 2u;
+                alias.Flags = tri.HasNormals ? 1u : 0u;
+                m_AliasTable.push_back(alias);
+
                 m_Triangles.push_back(tri);
                 accumArea += tri.Area;
             }
         }
 
         if (m_Triangles.empty() || accumArea <= 1e-7f) {
+            Reset();
             m_LastError = "No non-degenerate triangles found in mesh";
             return false;
         }
 
         m_TotalArea = accumArea;
-        m_Cdf.resize(m_Triangles.size());
-        float runningSum = 0.0f;
-        for (size_t i = 0; i < m_Triangles.size(); ++i) {
-            runningSum += m_Triangles[i].Area;
-            m_Cdf[i] = runningSum / m_TotalArea;
-        }
-        m_Cdf.back() = 1.0f;
+        RebuildDistributionAndHash();
         return true;
     }
 
@@ -310,6 +440,33 @@ namespace Kite {
         return false;
     }
 
+    std::shared_ptr<const ParticleMeshSampler> ParticleMeshSampler::AcquireCached(const std::string& vfsPath) {
+        if (vfsPath.empty()) return nullptr;
+        const std::string key = vfsPath + "|" + PathToUtf8(FileSystem::GetAssetDirectory());
+        {
+            std::scoped_lock lock(SamplerCacheMutex());
+            const auto it = SamplerCacheMap().find(key);
+            if (it != SamplerCacheMap().end()) {
+                return it->second;
+            }
+        }
+
+        auto sampler = std::make_shared<ParticleMeshSampler>();
+        if (!sampler->LoadFromVFS(vfsPath) || !sampler->IsValid()) {
+            return nullptr;
+        }
+
+        std::scoped_lock lock(SamplerCacheMutex());
+        const auto [it, inserted] = SamplerCacheMap().emplace(key, sampler);
+        (void)inserted;
+        return it->second;
+    }
+
+    void ParticleMeshSampler::ClearCache() {
+        std::scoped_lock lock(SamplerCacheMutex());
+        SamplerCacheMap().clear();
+    }
+
     bool ParticleMeshSampler::Sample(glm::vec3& outPos, glm::vec3& outNormal, std::mt19937& rng) const {
         if (!IsValid()) {
             m_LastError = "MeshSurface sampler has no valid geometry (empty or degenerate); falling back to origin point.";
@@ -370,6 +527,55 @@ namespace Kite {
         } else {
             outNormal = glm::vec3(0.0f, 1.0f, 0.0f);
         }
+        return true;
+    }
+
+    bool ParticleMeshSampler::SampleAliasDeterministic(glm::vec3& outPos,
+                                                       glm::vec3& outNormal,
+                                                       float uTri,
+                                                       float uCoin,
+                                                       float uBary1,
+                                                       float uBary2) const {
+        if (!IsValid() || m_AliasTable.empty() || m_Vertices.empty()) {
+            m_LastError = "MeshSurface sampler has no valid geometry (empty or degenerate); falling back to origin point.";
+            outPos = glm::vec3(0.0f);
+            outNormal = glm::vec3(0.0f, 1.0f, 0.0f);
+            return false;
+        }
+
+        const uint32_t triCount = static_cast<uint32_t>(m_AliasTable.size());
+        const float triScaled = std::clamp(uTri, 0.0f, 0.9999999f) * static_cast<float>(triCount);
+        const uint32_t bucket = std::min(triCount - 1u, static_cast<uint32_t>(triScaled));
+        const auto& bEntry = m_AliasTable[bucket];
+        const uint32_t chosenIdx = (std::clamp(uCoin, 0.0f, 1.0f) < bEntry.ProbThreshold)
+            ? bucket
+            : bEntry.AliasIndex;
+        const auto& chosen = m_AliasTable[std::min(chosenIdx, triCount - 1u)];
+
+        const float b1 = std::clamp(uBary1, 0.0f, 1.0f);
+        const float b2 = std::clamp(uBary2, 0.0f, 1.0f);
+        const float sqrtU1 = std::sqrt(b1);
+        const float u = 1.0f - sqrtU1;
+        const float v = b2 * sqrtU1;
+        const float w = 1.0f - u - v;
+
+        const auto& v0 = m_Vertices[chosen.I0];
+        const auto& v1 = m_Vertices[chosen.I1];
+        const auto& v2 = m_Vertices[chosen.I2];
+        outPos = u * v0.Position + v * v1.Position + w * v2.Position;
+
+        if ((chosen.Flags & 1u) != 0u) {
+            const glm::vec3 interpNormal = u * v0.Normal + v * v1.Normal + w * v2.Normal;
+            const float lenSq = glm::dot(interpNormal, interpNormal);
+            if (lenSq > 1e-8f) {
+                outNormal = interpNormal * (1.0f / std::sqrt(lenSq));
+                return true;
+            }
+        }
+
+        const glm::vec3 faceNormal = glm::cross(v1.Position - v0.Position, v2.Position - v0.Position);
+        const float fnLenSq = glm::dot(faceNormal, faceNormal);
+        outNormal = (fnLenSq > 1e-8f) ? (faceNormal * (1.0f / std::sqrt(fnLenSq))) : glm::vec3(0.0f, 1.0f, 0.0f);
         return true;
     }
 

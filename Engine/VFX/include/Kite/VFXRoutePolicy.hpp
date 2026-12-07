@@ -16,7 +16,7 @@ namespace Kite {
         bool SupportsGpuRibbon = true;
         uint32_t MaxGpuRibbonTotalNodes = 262144u;
         bool SupportsGpuMeshOutput = true;
-        bool SupportsGpuMeshSurfaceShape = false;
+        bool SupportsGpuMeshSurfaceShape = true;
         bool SupportsGpuScenePhysicsCollision = false;
         bool SupportsGpuAnalyticCollision = true;
         bool SupportsGpuDepthCollision = true;

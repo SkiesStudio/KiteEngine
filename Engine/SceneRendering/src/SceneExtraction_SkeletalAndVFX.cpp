@@ -20,6 +20,7 @@
 #include <Kite/VFXRenderPlanner.hpp>
 #include <Kite/VFXProgramIR.hpp>
 #include <Kite/VFXHashPRNG.hpp>
+#include <Kite/ParticleMeshSampler.hpp>
 #include <Kite/ParticleVectorField.hpp>
 #include <Kite/MaterialCache.hpp>
 #include <Kite/MaterialGraph.hpp>
@@ -67,6 +68,7 @@ namespace Kite::Detail::SceneExtract {
                                const PresentationMotionResolver& motionResolver,
                                RenderWorld& world) {
         const auto& registry = scene.GetRegistry();
+        std::unordered_map<uint32_t, int32_t> entityToSkinIndex;
         // Extract skinned instances strictly on CPU (GPU upload occurs in ResolveRenderWorldResources).
         for (auto entity : registry.view<TransformComponent, SkeletalMeshComponent>()) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
@@ -284,6 +286,7 @@ namespace Kite::Detail::SceneExtract {
                 skin.HasValidBounds = true;
             }
 
+            entityToSkinIndex[skin.EntityID] = static_cast<int32_t>(world.Skins.size());
             world.Skins.push_back(std::move(skin));
         }
         const auto& vfxSystem = scene.GetVFXSystem();
@@ -1018,6 +1021,118 @@ namespace Kite::Detail::SceneExtract {
                             glm::max(vfCfg.BoundsScale, glm::vec3(1e-5f)), 0.0f);
                         params.VectorFieldOffsetAndReserved = glm::vec4(offsetPos, 0.0f);
                         params.VectorFieldMeta = glm::uvec4(vfFlags, vfData->SizeX, vfData->SizeY, vfData->SizeZ);
+                    }
+                }
+
+                if (stack.Config.Modules.Shape &&
+                    stack.Config.Shape.Type == ParticleEmitterShapeType::MeshSurface) {
+                    int32_t matchedSkinIdx = -1;
+                    if (!stack.Config.Shape.MeshSampler && entityId != static_cast<uint32_t>(entt::null)) {
+                        entt::entity cur = static_cast<entt::entity>(entityId);
+                        for (int depth = 0; depth < 8 && registry.valid(cur); ++depth) {
+                            auto sIt = entityToSkinIndex.find(static_cast<uint32_t>(cur));
+                            if (sIt != entityToSkinIndex.end()) {
+                                const int32_t cand = sIt->second;
+                                if (cand >= 0 && static_cast<size_t>(cand) < world.Skins.size() &&
+                                    world.Skins[cand].SourceSkinnedMesh &&
+                                    (stack.Config.Shape.MeshPath.empty() ||
+                                     stack.Config.Shape.MeshPath == world.Skins[cand].MeshURI)) {
+                                    matchedSkinIdx = cand;
+                                    break;
+                                }
+                            }
+                            const auto* hc = registry.try_get<HierarchyComponent>(cur);
+                            if (!hc || hc->Parent == entt::null) break;
+                            cur = hc->Parent;
+                        }
+                    }
+
+                    auto convertAliasEntries = [](const std::vector<ParticleMeshAliasEntry>& srcAlias) {
+                        auto out = std::make_shared<std::vector<VFXGpuMeshAliasEntry>>();
+                        out->reserve(srcAlias.size());
+                        for (const auto& a : srcAlias) {
+                            VFXGpuMeshAliasEntry e{};
+                            e.ProbThreshold = a.ProbThreshold;
+                            e.AliasIndex = a.AliasIndex;
+                            e.I0 = a.I0;
+                            e.I1 = a.I1;
+                            e.I2 = a.I2;
+                            e.Flags = a.Flags;
+                            out->push_back(e);
+                        }
+                        return out;
+                    };
+
+                    if (matchedSkinIdx >= 0) {
+                        const auto skelMesh = std::static_pointer_cast<const SkeletalMesh>(
+                            world.Skins[matchedSkinIdx].SourceSkinnedMesh);
+                        if (skelMesh) {
+                            const auto verts = skelMesh->GetVertices();
+                            const auto idxSpan = skelMesh->GetIndices();
+                            if (!verts.empty() && idxSpan.size() >= 3u) {
+                                static std::mutex s_SkelSamplerMutex;
+                                static std::unordered_map<const SkeletalMesh*, std::pair<uint64_t, std::shared_ptr<const ParticleMeshSampler>>> s_SkelSamplerCache;
+                                const uint64_t geomSig = (static_cast<uint64_t>(verts.size()) << 32u) |
+                                                         static_cast<uint64_t>(idxSpan.size());
+                                std::shared_ptr<const ParticleMeshSampler> skelSampler;
+                                {
+                                    std::scoped_lock lk(s_SkelSamplerMutex);
+                                    auto it = s_SkelSamplerCache.find(skelMesh.get());
+                                    if (it != s_SkelSamplerCache.end() && it->second.first == geomSig) {
+                                        skelSampler = it->second.second;
+                                    }
+                                }
+                                if (!skelSampler) {
+                                    std::vector<glm::vec3> posVec(verts.size());
+                                    std::vector<glm::vec3> nrmVec(verts.size());
+                                    for (size_t vi = 0u; vi < verts.size(); ++vi) {
+                                        posVec[vi] = verts[vi].Position;
+                                        nrmVec[vi] = verts[vi].GetNormal();
+                                    }
+                                    std::vector<uint32_t> idxVec(idxSpan.begin(), idxSpan.end());
+                                    auto built = std::make_shared<ParticleMeshSampler>();
+                                    if (built->Build(posVec, idxVec, nrmVec) && built->IsValid()) {
+                                        std::scoped_lock lk(s_SkelSamplerMutex);
+                                        s_SkelSamplerCache[skelMesh.get()] = { geomSig, built };
+                                        skelSampler = std::move(built);
+                                    }
+                                }
+                                if (skelSampler && skelSampler->IsValid()) {
+                                    step.MeshSurfaceAlias = convertAliasEntries(skelSampler->GetAliasTable());
+                                    step.MeshSurfaceHash = skelSampler->GetContentHash();
+                                    step.SkinnedWorldSkinIndex = matchedSkinIdx;
+                                    step.UseSkinnedSurface = true;
+                                    params.MeshSurfaceMeta = glm::uvec4(
+                                        static_cast<uint32_t>(step.MeshSurfaceAlias->size()), 2u, 0u, 0u);
+                                    params.MeshSurfaceScaleAndHybrid = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+                                }
+                            }
+                        }
+                    } else {
+                        std::shared_ptr<const ParticleMeshSampler> staticSampler;
+                        if (stack.Config.Shape.MeshSampler && stack.Config.Shape.MeshSampler->IsValid()) {
+                            staticSampler = stack.Config.Shape.MeshSampler;
+                        } else if (!stack.Config.Shape.MeshPath.empty()) {
+                            staticSampler = ParticleMeshSampler::AcquireCached(stack.Config.Shape.MeshPath);
+                        }
+                        if (staticSampler && staticSampler->IsValid()) {
+                            step.MeshSurfaceAlias = convertAliasEntries(staticSampler->GetAliasTable());
+                            const auto& srcVerts = staticSampler->GetVertices();
+                            auto outVerts = std::make_shared<std::vector<VFXGpuMeshSurfaceVertex>>();
+                            outVerts->reserve(srcVerts.size());
+                            for (const auto& v : srcVerts) {
+                                VFXGpuMeshSurfaceVertex gv{};
+                                gv.Position = v.Position;
+                                gv.Normal = v.Normal;
+                                outVerts->push_back(gv);
+                            }
+                            step.MeshSurfaceVertices = std::move(outVerts);
+                            step.MeshSurfaceHash = staticSampler->GetContentHash();
+                            step.UseSkinnedSurface = false;
+                            params.MeshSurfaceMeta = glm::uvec4(
+                                static_cast<uint32_t>(step.MeshSurfaceAlias->size()), 1u, 0u, 0u);
+                            params.MeshSurfaceScaleAndHybrid = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+                        }
                     }
                 }
 

@@ -99,12 +99,12 @@ namespace Kite::Passes {
             simTexUses.push_back({ depthRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
                                    RenderGraph::Load::None, RenderGraph::Store::Preserve });
         }
-        for (size_t vfIdx = 0u; vfIdx < m_FrameVectorFieldTextures.size(); ++vfIdx) {
-            const RHITexture* vfTex = m_FrameVectorFieldTextures[vfIdx];
+        for (size_t bIdx = 0u; bIdx < m_FrameBridgeBindings.size(); ++bIdx) {
+            const RHITexture* vfTex = m_FrameBridgeBindings[bIdx].VectorFieldTexture;
             if (!vfTex || !vfTex->IsValid()) continue;
-            const std::string vfName = (vfIdx == 0u)
+            const std::string vfName = (bIdx == 0u)
                 ? std::string("VFXDummyVectorField3D")
-                : ("VFXVectorField3D_" + std::to_string(vfIdx));
+                : ("VFXVectorField3D_" + std::to_string(bIdx));
             const RenderGraph::Resource vfRes = graph.Import(vfName, vfTex->GetNative(), true);
             if (vfRes != UINT32_MAX) {
                 simTexUses.push_back({ vfRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
@@ -183,6 +183,40 @@ namespace Kite::Passes {
         }
         if (m_EventCounters.IsValid()) {
             (void)graph.DeclareBuffer(GetName(), m_EventCounters.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "EventCounters");
+        }
+        if (m_DummyMeshAliasBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_DummyMeshAliasBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyMeshAlias");
+        }
+        if (m_DummyMeshVertexBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_DummyMeshVertexBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyMeshVert");
+        }
+        if (m_DummySkeletalVertexBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_DummySkeletalVertexBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummySkelVert");
+        }
+        if (m_DummySkinPaletteBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_DummySkinPaletteBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummySkinPal");
+        }
+        if (m_DummyMorphDeltaBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_DummyMorphDeltaBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyMorphDelta");
+        }
+        if (m_DummyMorphWeightBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_DummyMorphWeightBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyMorphWt");
+        }
+        for (const auto& b : m_FrameBridgeBindings) {
+            if (b.MeshAliasBuffer && b.MeshAliasBuffer->IsValid()) {
+                (void)graph.DeclareBuffer(GetName(), b.MeshAliasBuffer->AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "MeshSurfaceAlias");
+            }
+            if (b.MeshVertexBuffer && b.MeshVertexBuffer->IsValid()) {
+                (void)graph.DeclareBuffer(GetName(), b.MeshVertexBuffer->AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "MeshSurfaceVert");
+            }
+            if (b.SkeletalVertexLease.IsLive()) {
+                (void)graph.DeclareBuffer(GetName(), b.SkeletalVertexLease, RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "SkelSourceVert");
+            }
+        }
+        for (const auto& skLease : m_BoundSkinningLeases) {
+            if (skLease.IsLive()) {
+                (void)graph.DeclareBuffer(GetName(), skLease, RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "SkelSkinningBuf");
+            }
         }
 
         if (hasAsyncReadback) {
@@ -348,11 +382,17 @@ namespace Kite::Passes {
             if (slot.WriteArgsBridgeSet && !m_Recorder.BindDescriptor(1u, slot.WriteArgsBridgeSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
+            if (slot.SkinningSet && !m_Recorder.BindDescriptor(2u, slot.SkinningSet, nri::BindPoint::COMPUTE)) {
+                return false;
+            }
             return true;
         };
         auto bindIndirectLayout = [&]() -> bool {
             cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_LayoutIndirectDispatch);
             if (slot.IndirectBridgeSet && !m_Recorder.BindDescriptor(1u, slot.IndirectBridgeSet, nri::BindPoint::COMPUTE)) {
+                return false;
+            }
+            if (slot.SkinningSet && !m_Recorder.BindDescriptor(2u, slot.SkinningSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             return true;
@@ -424,13 +464,13 @@ namespace Kite::Passes {
             for (const auto& entry : activeEntries) {
                 if (!includeFn(entry)) continue;
                 nri::DescriptorSet* wantSpace2Set =
-                    (entry.Step->VectorFieldSlotIndex < slot.IndirectBridgeSets.size() &&
-                     slot.IndirectBridgeSets[entry.Step->VectorFieldSlotIndex])
-                        ? slot.IndirectBridgeSets[entry.Step->VectorFieldSlotIndex]
+                    (entry.Step->BridgeSlotIndex < slot.IndirectBridgeSets.size() &&
+                     slot.IndirectBridgeSets[entry.Step->BridgeSlotIndex])
+                        ? slot.IndirectBridgeSets[entry.Step->BridgeSlotIndex]
                         : slot.IndirectBridgeSet;
                 if (wantSpace2Set && wantSpace2Set != currentSpace2Set) {
                     if (!m_Recorder.BindDescriptor(1u, wantSpace2Set, nri::BindPoint::COMPUTE)) {
-                        return RenderPassResult::Failed("VFXSimulation: failed to bind vector field space2 descriptor set");
+                        return RenderPassResult::Failed("VFXSimulation: failed to bind bridge space2 descriptor set");
                     }
                     currentSpace2Set = wantSpace2Set;
                 }
@@ -497,8 +537,20 @@ namespace Kite::Passes {
                 if (!bindIndirectLayout()) {
                     return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (spawn)");
                 }
+                nri::DescriptorSet* currentSpawnSpace2Set = slot.IndirectBridgeSet;
                 for (const auto& entry : activeEntries) {
                     if (!includeFn(entry) || !hasSpawnsFn(entry)) continue;
+                    nri::DescriptorSet* wantSpace2Set =
+                        (entry.Step->BridgeSlotIndex < slot.IndirectBridgeSets.size() &&
+                         slot.IndirectBridgeSets[entry.Step->BridgeSlotIndex])
+                            ? slot.IndirectBridgeSets[entry.Step->BridgeSlotIndex]
+                            : slot.IndirectBridgeSet;
+                    if (wantSpace2Set && wantSpace2Set != currentSpawnSpace2Set) {
+                        if (!m_Recorder.BindDescriptor(1u, wantSpace2Set, nri::BindPoint::COMPUTE)) {
+                            return RenderPassResult::Failed("VFXSimulation: failed to bind bridge space2 descriptor set (spawn)");
+                        }
+                        currentSpawnSpace2Set = wantSpace2Set;
+                    }
                     cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), cbOffsetFn(entry), nri::BindPoint::COMPUTE);
                     cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
                     if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
@@ -728,6 +780,8 @@ namespace Kite::Passes {
         (void)context;
         (void)result;
         m_Recorder.Reset();
+        m_BoundSkinningLeases.clear();
+        m_FrameBridgeBindings.clear();
     }
 
     bool VFXSimulationPass::ReadbackPoolDiagnosticsForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const {

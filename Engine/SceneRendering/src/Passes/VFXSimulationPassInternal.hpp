@@ -9,6 +9,7 @@
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/RHI/RHIMesh.hpp>
 #include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 #include <algorithm>
 #include <array>

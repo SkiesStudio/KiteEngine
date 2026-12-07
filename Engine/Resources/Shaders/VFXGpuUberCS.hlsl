@@ -87,7 +87,57 @@ cbuffer VFXGpuUberParams : register(b0, space0) {
     float4   u_VectorFieldScaleAndReserved;
     float4   u_VectorFieldOffsetAndReserved;
     uint4    u_VectorFieldMeta;
-    float4   u_ReservedM39[11];
+    uint4    u_MeshSurfaceMeta;           // x=TriCount, y=Flags(b0=Static,b1=Skinned,b2=Morph,b3=DQS,b4=Hybrid), z=CurrPaletteOffset, w=JointCount
+    uint4    u_MeshSurfaceMorph;          // x=MorphDeltaBase, y=MorphActiveWeightOff, z=MorphActiveCnt, w=SkinFlags
+    float4   u_MeshSurfaceScaleAndHybrid; // xyz=Scale, w=HybridDQSBlendFactor
+    float4   u_ReservedM39[8];
+};
+
+struct VFXGpuMeshAliasEntry {
+    float ProbThreshold;
+    uint  AliasIndex;
+    uint  I0;
+    uint  I1;
+    uint  I2;
+    uint  Flags;
+    uint  Pad0;
+    uint  Pad1;
+};
+
+struct VFXGpuMeshSurfaceVertex {
+    float3 Position;
+    float  Pad0;
+    float3 Normal;
+    float  Pad1;
+};
+
+struct VFXGpuSkeletalVertex {
+    float3 Position;
+    uint   NormalOctXY;
+    uint   TangentOctXY;
+    uint   UV0_Half2;
+    uint   ColorRGBA8;
+    uint   JointIndices01;
+    uint   JointIndices23;
+    uint   JointWeightsUnorm8x4;
+    uint   UV1_Half2;
+    uint   MorphVertexIndexOrAux;
+};
+
+struct VFXMorphCSRDelta {
+    float3 DeltaPos;
+    uint   TargetIndexAndFlags;
+    uint   DeltaNormalXY;
+    uint   DeltaNormalZTangentX;
+    uint   DeltaTangentYZ;
+    uint   Reserved;
+};
+
+struct VFXMorphActiveWeight {
+    uint  TargetIndex;
+    float CurrWeight;
+    float PrevWeight;
+    uint  Reserved;
 };
 
 RWStructuredBuffer<VFXGpuParticleState> g_StateBuffer     : register(u0, space1);
@@ -104,9 +154,12 @@ StructuredBuffer<VFXGpuBridgeSpawn>   g_BridgeSpawns     : register(t0, space2);
 StructuredBuffer<VFXGpuForceField>    g_ForceFields      : register(t1, space2);
 StructuredBuffer<VFXGpuCollider>      g_Colliders        : register(t2, space2);
 StructuredBuffer<VFXGpuEventRecord>   g_PrevEventRing    : register(t3, space2);
-Texture2D<float4>                       g_VFXCurveLutAtlas : register(t4, space2);
-Texture2D<float>                        g_PrevSceneDepth   : register(t5, space2);
-Texture3D<float4>                       g_VectorField3D    : register(t6, space2);
+Texture2D<float4>                       g_VFXCurveLutAtlas       : register(t4, space2);
+Texture2D<float>                        g_PrevSceneDepth         : register(t5, space2);
+Texture3D<float4>                       g_VectorField3D          : register(t6, space2);
+StructuredBuffer<VFXGpuMeshAliasEntry>    g_MeshSurfaceAlias       : register(t13, space2);
+StructuredBuffer<VFXGpuMeshSurfaceVertex> g_MeshSurfaceVertices    : register(t14, space2);
+StructuredBuffer<VFXGpuSkeletalVertex>    g_SkeletalSourceVertices : register(t15, space2);
 cbuffer VFXGpuFrameSimCB : register(b8, space2) {
     float4x4 u_DepthPrevViewProj;
     float4x4 u_DepthPrevInvViewProj;
@@ -116,12 +169,16 @@ cbuffer VFXGpuFrameSimCB : register(b8, space2) {
     uint4    u_EventRingConfig;     // x=MaxChannels, y=EventsPerChannel, z=ResetCountersFlag, w=Reserved
     float4   u_FrameSimPad;
 };
-SamplerState                            g_VFXLutSampler    : register(s0, space2);
-SamplerState                            g_VFXPointSampler  : register(s1, space2);
-SamplerState                            g_VFXWrapSampler   : register(s2, space2);
-RWStructuredBuffer<VFXGpuEventRecord> g_CurrEventRing    : register(u10, space2);
-RWStructuredBuffer<VFXGpuEventRecord> g_NextEventRing    : register(u11, space2);
-RWStructuredBuffer<uint>                g_EventCounters    : register(u12, space2);
+SamplerState                            g_VFXLutSampler          : register(s0, space2);
+SamplerState                            g_VFXPointSampler        : register(s1, space2);
+SamplerState                            g_VFXWrapSampler         : register(s2, space2);
+RWStructuredBuffer<VFXGpuEventRecord>   g_CurrEventRing          : register(u10, space2);
+RWStructuredBuffer<VFXGpuEventRecord>   g_NextEventRing          : register(u11, space2);
+RWStructuredBuffer<uint>                g_EventCounters          : register(u12, space2);
+
+StructuredBuffer<float4>                g_SkinBonePalette        : register(t0, space6);
+StructuredBuffer<VFXMorphCSRDelta>      g_MorphDeltaArena        : register(t1, space6);
+StructuredBuffer<VFXMorphActiveWeight>  g_MorphActiveWeights     : register(t2, space6);
 
 float3 VFXWorldToLocalPos(float3 pWS) {
     float3 t = float3(u_LocalToWorld[0][3], u_LocalToWorld[1][3], u_LocalToWorld[2][3]);
@@ -314,6 +371,182 @@ void BuildBasis(float3 n, out float3 t, out float3 b) {
     b = cross(n, t);
 }
 
+float2 VFXUnpackSnorm16x2(uint packed) {
+    int lo = int(packed << 16) >> 16;
+    int hi = int(packed) >> 16;
+    return clamp(float2(float(lo), float(hi)) / 32767.0, -1.0, 1.0);
+}
+
+float3 VFXDecodeOctahedral(float2 oct) {
+    float3 n = float3(oct.x, oct.y, 1.0 - abs(oct.x) - abs(oct.y));
+    float t = max(-n.z, 0.0);
+    n.x += (n.x >= 0.0) ? -t : t;
+    n.y += (n.y >= 0.0) ? -t : t;
+    float lenSq = dot(n, n);
+    return (lenSq > 1e-12) ? (n * rsqrt(lenSq)) : float3(0.0, 1.0, 0.0);
+}
+
+float4 VFXUnpackUnorm8x4(uint packed) {
+    return float4(
+        float((packed >> 0u) & 0xFFu),
+        float((packed >> 8u) & 0xFFu),
+        float((packed >> 16u) & 0xFFu),
+        float((packed >> 24u) & 0xFFu)) / 255.0;
+}
+
+float VFXLookupActiveMorphWeight(uint targetIndex) {
+    uint count = min(u_MeshSurfaceMorph.z, 32u);
+    uint lo = 0u;
+    uint hi = count;
+    while (lo < hi) {
+        uint mid = (lo + hi) >> 1u;
+        VFXMorphActiveWeight entry = g_MorphActiveWeights[u_MeshSurfaceMorph.y + mid];
+        if (entry.TargetIndex == targetIndex) return entry.CurrWeight;
+        if (entry.TargetIndex < targetIndex) lo = mid + 1u;
+        else hi = mid;
+    }
+    return 0.0;
+}
+
+float3 VFXQuatRotate(float4 q, float3 v) {
+    float3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
+float3 VFXDualQuatTranslation(float4 qr, float4 qd) {
+    return 2.0 * (-qd.w * qr.xyz + qr.w * qd.xyz + cross(qr.xyz, qd.xyz));
+}
+
+void VFXLoadSkinRows(uint paletteOffset, uint jointCount, uint jointIndex,
+                     out float4 r0, out float4 r1, out float4 r2) {
+    uint clamped = (jointCount > 0u) ? min(jointIndex, jointCount - 1u) : 0u;
+    uint baseIdx = (paletteOffset + clamped) * 3u;
+    r0 = g_SkinBonePalette[baseIdx + 0u];
+    r1 = g_SkinBonePalette[baseIdx + 1u];
+    r2 = g_SkinBonePalette[baseIdx + 2u];
+}
+
+void VFXEvalSkinnedSurfaceVertex(uint vIdx, out float3 outPos, out float3 outNormal) {
+    VFXGpuSkeletalVertex sv = g_SkeletalSourceVertices[vIdx];
+    float3 pos = sv.Position;
+    float3 nrm = VFXDecodeOctahedral(VFXUnpackSnorm16x2(sv.NormalOctXY));
+
+    uint skinFlags = u_MeshSurfaceMorph.w;
+    if ((u_MeshSurfaceMeta.y & 4u) != 0u && (skinFlags & 4u) != 0u && u_MeshSurfaceMorph.z > 0u) {
+        uint spanCount = (sv.MorphVertexIndexOrAux >> 24u) & 0xFFu;
+        uint spanStart = u_MeshSurfaceMorph.x + (sv.MorphVertexIndexOrAux & 0x00FFFFFFu);
+        float3 deltaPos = float3(0.0, 0.0, 0.0);
+        float3 deltaNrm = float3(0.0, 0.0, 0.0);
+        bool anyNrm = false;
+        for (uint mi = 0u; mi < spanCount; ++mi) {
+            VFXMorphCSRDelta d = g_MorphDeltaArena[spanStart + mi];
+            uint tid = d.TargetIndexAndFlags & 0xFFFFu;
+            float w = VFXLookupActiveMorphWeight(tid);
+            if (abs(w) > 1e-6) {
+                deltaPos += d.DeltaPos * w;
+                if ((d.TargetIndexAndFlags & (1u << 16u)) != 0u) {
+                    float2 nxy = VFXUnpackSnorm16x2(d.DeltaNormalXY) * 2.0;
+                    float2 nzt = VFXUnpackSnorm16x2(d.DeltaNormalZTangentX) * 2.0;
+                    deltaNrm += float3(nxy.x, nxy.y, nzt.x) * w;
+                    anyNrm = true;
+                }
+            }
+        }
+        pos += deltaPos;
+        if (anyNrm) {
+            float3 nn = nrm + deltaNrm;
+            float nLenSq = dot(nn, nn);
+            if (nLenSq > 1e-12) nrm = nn * rsqrt(nLenSq);
+        }
+    }
+
+    uint paletteOffset = u_MeshSurfaceMeta.z;
+    uint jointCount = u_MeshSurfaceMeta.w;
+    uint4 jIdx = uint4(
+        sv.JointIndices01 & 0xFFFFu,
+        sv.JointIndices01 >> 16u,
+        sv.JointIndices23 & 0xFFFFu,
+        sv.JointIndices23 >> 16u);
+    float4 jW = VFXUnpackUnorm8x4(sv.JointWeightsUnorm8x4);
+    float wSum = jW.x + jW.y + jW.z + jW.w;
+    bool skinEnabled = ((skinFlags & 2u) != 0u) && (jointCount > 0u) && (wSum > 1e-6);
+    if (!skinEnabled) {
+        outPos = pos;
+        outNormal = nrm;
+        return;
+    }
+
+    float4 w = jW / wSum;
+    uint dqsFlags = skinFlags & 48u;
+    if (dqsFlags == 0u) {
+        float4 r0 = float4(0.0, 0.0, 0.0, 0.0), r1 = r0, r2 = r0;
+        [unroll]
+        for (uint bi = 0u; bi < 4u; ++bi) {
+            if (w[bi] > 0.0) {
+                float4 jr0, jr1, jr2;
+                VFXLoadSkinRows(paletteOffset, jointCount, jIdx[bi], jr0, jr1, jr2);
+                r0 += jr0 * w[bi];
+                r1 += jr1 * w[bi];
+                r2 += jr2 * w[bi];
+            }
+        }
+        float4 p4 = float4(pos, 1.0);
+        outPos = float3(dot(r0, p4), dot(r1, p4), dot(r2, p4));
+        float3 sn = float3(dot(r0.xyz, nrm), dot(r1.xyz, nrm), dot(r2.xyz, nrm));
+        float snLenSq = dot(sn, sn);
+        outNormal = (snLenSq > 1e-12) ? (sn * rsqrt(snLenSq)) : nrm;
+        return;
+    }
+
+    float4 qRef = float4(0.0, 0.0, 0.0, 1.0);
+    bool hasRef = false;
+    float4 qr = float4(0.0, 0.0, 0.0, 0.0);
+    float4 qd = float4(0.0, 0.0, 0.0, 0.0);
+    float3 sc = float3(0.0, 0.0, 0.0);
+    float blendAlpha = 0.0;
+    [unroll]
+    for (uint di = 0u; di < 4u; ++di) {
+        if (w[di] > 0.0) {
+            float4 jqr, jqd, jsc;
+            VFXLoadSkinRows(paletteOffset, jointCount, jIdx[di], jqr, jqd, jsc);
+            if (!hasRef) { qRef = jqr; hasRef = true; }
+            else if (dot(qRef, jqr) < 0.0) { jqr = -jqr; jqd = -jqd; }
+            qr += jqr * w[di];
+            qd += jqd * w[di];
+            sc += jsc.xyz * w[di];
+            blendAlpha += jsc.w * w[di];
+        }
+    }
+    float qrLenSq = dot(qr, qr);
+    float invLen = (qrLenSq > 1e-12) ? rsqrt(qrLenSq) : 1.0;
+    qr = (qrLenSq > 1e-12) ? (qr * invLen) : float4(0.0, 0.0, 0.0, 1.0);
+    qd *= invLen;
+    qd -= qr * dot(qr, qd);
+    float3 posDQS = VFXQuatRotate(qr, pos * sc) + VFXDualQuatTranslation(qr, qd);
+    float3 nrmDQS = VFXQuatRotate(qr, nrm);
+    if ((skinFlags & 32u) == 0u) {
+        outPos = posDQS;
+        float nl = dot(nrmDQS, nrmDQS);
+        outNormal = (nl > 1e-12) ? (nrmDQS * rsqrt(nl)) : nrm;
+        return;
+    }
+    float3 posLBS = float3(0.0, 0.0, 0.0);
+    float3 nrmLBS = float3(0.0, 0.0, 0.0);
+    [unroll]
+    for (uint hi = 0u; hi < 4u; ++hi) {
+        if (w[hi] > 0.0) {
+            float4 jr0, jr1, jr2;
+            VFXLoadSkinRows(paletteOffset, jointCount, jIdx[hi], jr0, jr1, jr2);
+            posLBS += (VFXQuatRotate(jr0, pos * jr2.xyz) + VFXDualQuatTranslation(jr0, jr1)) * w[hi];
+            nrmLBS += VFXQuatRotate(jr0, nrm) * w[hi];
+        }
+    }
+    outPos = lerp(posLBS, posDQS, saturate(blendAlpha));
+    float3 bn = lerp(nrmLBS, nrmDQS, saturate(blendAlpha));
+    float bnl = dot(bn, bn);
+    outNormal = (bnl > 1e-12) ? (bn * rsqrt(bnl)) : nrm;
+}
+
 void SampleEmitterShape(uint seed, uint emitterSalt, uint uid, out float3 outOffset, out float3 outDir) {
     uint shapeType = u_FlagsAndBridge.y;
     float3 axis = normalize(u_ShapeDirAndSurface.xyz);
@@ -354,13 +587,57 @@ void SampleEmitterShape(uint seed, uint emitterSalt, uint uid, out float3 outOff
         float s = VFXRandRange(-0.5, 0.5, seed, emitterSalt, uid, VFX_SALT_SHAPE, 11u);
         outOffset = axis * (s * u_ShapeParams.w);
         outDir = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 12u);
-    } else {
+    } else if (shapeType == 6u) {
         float3 t, b;
         BuildBasis(axis, t, b);
         float phi = VFXRandRange(0.0, 6.28318530718, seed, emitterSalt, uid, VFX_SALT_SHAPE, 13u);
         float rad = surfaceOnly ? u_ShapeParams.x : (u_ShapeParams.x * sqrt(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 14u)));
         outOffset = (cos(phi) * t + sin(phi) * b) * rad;
         outDir = axis;
+    } else if (shapeType == 7u) {
+        uint triCount = u_MeshSurfaceMeta.x;
+        uint msFlags = u_MeshSurfaceMeta.y;
+        if (triCount > 0u && ((msFlags & 3u) != 0u)) {
+            float uTri  = VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 15u);
+            float uCoin = VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 16u);
+            float b1    = VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 17u);
+            float b2    = VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 18u);
+            uint bucket = min(triCount - 1u, uint(clamp(uTri, 0.0, 0.9999999) * float(triCount)));
+            VFXGpuMeshAliasEntry bEntry = g_MeshSurfaceAlias[bucket];
+            uint chosenIdx = (uCoin < bEntry.ProbThreshold) ? bucket : bEntry.AliasIndex;
+            VFXGpuMeshAliasEntry chosen = g_MeshSurfaceAlias[min(chosenIdx, triCount - 1u)];
+
+            float3 p0 = float3(0.0, 0.0, 0.0), p1 = p0, p2 = p0;
+            float3 n0 = float3(0.0, 1.0, 0.0), n1 = n0, n2 = n0;
+            if ((msFlags & 2u) != 0u) {
+                VFXEvalSkinnedSurfaceVertex(chosen.I0, p0, n0);
+                VFXEvalSkinnedSurfaceVertex(chosen.I1, p1, n1);
+                VFXEvalSkinnedSurfaceVertex(chosen.I2, p2, n2);
+            } else {
+                VFXGpuMeshSurfaceVertex v0 = g_MeshSurfaceVertices[chosen.I0];
+                VFXGpuMeshSurfaceVertex v1 = g_MeshSurfaceVertices[chosen.I1];
+                VFXGpuMeshSurfaceVertex v2 = g_MeshSurfaceVertices[chosen.I2];
+                p0 = v0.Position; n0 = v0.Normal;
+                p1 = v1.Position; n1 = v1.Normal;
+                p2 = v2.Position; n2 = v2.Normal;
+            }
+            float sqrtU1 = sqrt(clamp(b1, 0.0, 1.0));
+            float bu = 1.0 - sqrtU1;
+            float bv = clamp(b2, 0.0, 1.0) * sqrtU1;
+            float bw = 1.0 - bu - bv;
+            outOffset = (bu * p0 + bv * p1 + bw * p2) * u_MeshSurfaceScaleAndHybrid.xyz;
+            if ((chosen.Flags & 1u) != 0u) {
+                float3 interpN = bu * n0 + bv * n1 + bw * n2;
+                float nLenSq = dot(interpN, interpN);
+                if (nLenSq > 1e-8) {
+                    outDir = interpN * rsqrt(nLenSq);
+                    return;
+                }
+            }
+            float3 fn = cross(p1 - p0, p2 - p0);
+            float fnLenSq = dot(fn, fn);
+            outDir = (fnLenSq > 1e-8) ? (fn * rsqrt(fnLenSq)) : axis;
+        }
     }
 }
 

@@ -80,7 +80,20 @@ namespace Kite::Passes {
             entry.Texture.Shutdown();
         }
         m_VectorFieldCache.clear();
-        m_FrameVectorFieldTextures.clear();
+        for (auto& [hash, entry] : m_MeshSurfaceCache) {
+            if (entry.TrackedBytes > 0ull) {
+                MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, entry.TrackedBytes);
+                entry.TrackedBytes = 0ull;
+            }
+            entry.AliasBuffer.Shutdown();
+            entry.VertexBuffer.Shutdown();
+        }
+        m_MeshSurfaceCache.clear();
+        m_FrameBridgeBindings.clear();
+        m_BoundSkinningLeases.clear();
+        for (auto& slot : m_Slots) {
+            slot.SkinningSet = nullptr;
+        }
         m_DepthCopyStage.SetFrameInputs({});
         m_ScratchCBBytes.clear();
         m_ScratchRibbonCBBytes.clear();
@@ -88,6 +101,12 @@ namespace Kite::Passes {
         m_DummyForceFieldBuffer.Shutdown();
         m_DummyColliderBuffer.Shutdown();
         m_DummyEventRingBuffer.Shutdown();
+        m_DummyMeshAliasBuffer.Shutdown();
+        m_DummyMeshVertexBuffer.Shutdown();
+        m_DummySkeletalVertexBuffer.Shutdown();
+        m_DummySkinPaletteBuffer.Shutdown();
+        m_DummyMorphDeltaBuffer.Shutdown();
+        m_DummyMorphWeightBuffer.Shutdown();
         m_EventRingA.Shutdown();
         m_EventRingB.Shutdown();
         m_CurrEventRing.Shutdown();
@@ -170,7 +189,7 @@ namespace Kite::Passes {
             uavRange.descriptorType = nri::DescriptorType::STORAGE_STRUCTURED_BUFFER;
             uavRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-            nri::DescriptorRangeDesc space2Ranges[5]{};
+            nri::DescriptorRangeDesc space2Ranges[6]{};
             space2Ranges[0].baseRegisterIndex = 0u;
             space2Ranges[0].descriptorNum = 4u; // t0..t3 = BridgeSpawns, ForceFields, Colliders, PrevEventRing
             space2Ranges[0].descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
@@ -191,21 +210,34 @@ namespace Kite::Passes {
             space2Ranges[4].descriptorNum = 3u; // u10..u12 = CurrEventRing, NextEventRing, EventCounters
             space2Ranges[4].descriptorType = nri::DescriptorType::STORAGE_STRUCTURED_BUFFER;
             space2Ranges[4].shaderStages = nri::StageBits::COMPUTE_SHADER;
+            space2Ranges[5].baseRegisterIndex = 13u;
+            space2Ranges[5].descriptorNum = 3u; // t13..t15 = MeshSurfaceAlias, MeshSurfaceVertices, SkeletalSourceVertices
+            space2Ranges[5].descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+            space2Ranges[5].shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-            nri::DescriptorSetDesc sets[2]{};
+            nri::DescriptorRangeDesc space6Range{};
+            space6Range.baseRegisterIndex = 0u;
+            space6Range.descriptorNum = 3u; // t0..t2 = g_SkinBonePalette, g_MorphDeltaArena, g_MorphActiveWeights
+            space6Range.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+            space6Range.shaderStages = nri::StageBits::COMPUTE_SHADER;
+
+            nri::DescriptorSetDesc sets[3]{};
             sets[0].registerSpace = 1u;
             sets[0].ranges = &uavRange;
             sets[0].rangeNum = 1u;
             sets[1].registerSpace = 2u;
             sets[1].ranges = space2Ranges;
-            sets[1].rangeNum = 5u;
+            sets[1].rangeNum = 6u;
+            sets[2].registerSpace = 6u;
+            sets[2].ranges = &space6Range;
+            sets[2].rangeNum = 1u;
 
             nri::PipelineLayoutDesc layoutDesc{};
             layoutDesc.rootRegisterSpace = 0u;
             layoutDesc.rootDescriptors = rootCBVs;
             layoutDesc.rootDescriptorNum = 2u;
             layoutDesc.descriptorSets = sets;
-            layoutDesc.descriptorSetNum = 2u;
+            layoutDesc.descriptorSetNum = 3u;
             layoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
             return outLayout.Init(layoutDesc);
         };
@@ -325,6 +357,39 @@ namespace Kite::Passes {
         VFXGpuEventRecord zeroEv{};
         m_DummyEventRingBuffer.UpdateData(&zeroEv, sizeof(zeroEv));
 
+        if (!m_DummyMeshAliasBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(VFXGpuMeshAliasEntry), false, RHIMemoryLocation::HostUpload, "VFXSim_DummyMeshAlias")) ||
+            !m_DummyMeshVertexBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(VFXGpuMeshSurfaceVertex), false, RHIMemoryLocation::HostUpload, "VFXSim_DummyMeshVert")) ||
+            !m_DummySkeletalVertexBuffer.Init(RHIBufferDesc::Structured(
+                1u, 48u, false, RHIMemoryLocation::HostUpload, "VFXSim_DummySkelVert")) ||
+            !m_DummySkinPaletteBuffer.Init(RHIBufferDesc::Structured(
+                3u, sizeof(glm::vec4), false, RHIMemoryLocation::HostUpload, "VFXSim_DummySkinPal")) ||
+            !m_DummyMorphDeltaBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(RHIMorphCSRDelta), false, RHIMemoryLocation::HostUpload, "VFXSim_DummyMorphDelta")) ||
+            !m_DummyMorphWeightBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(RHIMorphActiveWeight), false, RHIMemoryLocation::HostUpload, "VFXSim_DummyMorphWt"))) {
+            return false;
+        }
+        {
+            const VFXGpuMeshAliasEntry zeroAlias{};
+            const VFXGpuMeshSurfaceVertex zeroVert{};
+            const std::array<uint8_t, 48> zeroSkelVert{};
+            const std::array<glm::vec4, 3> idRows{
+                glm::vec4(1.0f, 0.0f, 0.0f, 0.0f),
+                glm::vec4(0.0f, 1.0f, 0.0f, 0.0f),
+                glm::vec4(0.0f, 0.0f, 1.0f, 0.0f)
+            };
+            const RHIMorphCSRDelta zeroDelta{};
+            const RHIMorphActiveWeight zeroWt{};
+            m_DummyMeshAliasBuffer.UpdateData(&zeroAlias, sizeof(zeroAlias));
+            m_DummyMeshVertexBuffer.UpdateData(&zeroVert, sizeof(zeroVert));
+            m_DummySkeletalVertexBuffer.UpdateData(zeroSkelVert.data(), zeroSkelVert.size());
+            m_DummySkinPaletteBuffer.UpdateData(idRows.data(), sizeof(idRows));
+            m_DummyMorphDeltaBuffer.UpdateData(&zeroDelta, sizeof(zeroDelta));
+            m_DummyMorphWeightBuffer.UpdateData(&zeroWt, sizeof(zeroWt));
+        }
+
         constexpr uint32_t eventRingCapacity = 64u * 256u;
         if (!m_EventRingA.Init(RHIBufferDesc::Structured(
                 eventRingCapacity, sizeof(VFXGpuEventRecord), true, RHIMemoryLocation::Device, "VFXSim_EventRingA")) ||
@@ -413,10 +478,10 @@ namespace Kite::Passes {
                 }
             }
             RHIDescriptorPoolDesc poolDesc{};
-            poolDesc.MaxDescriptorSets = kMaxInitialSlotUavSets * 3u + 16u;
-            poolDesc.MaxConstantBuffers = 16u;
-            poolDesc.MaxStorageStructuredBuffers = kMaxInitialSlotUavSets * 25u + 40u;
-            poolDesc.MaxStructuredBuffers = 96u;
+            poolDesc.MaxDescriptorSets = kMaxInitialSlotUavSets * 3u + 32u;
+            poolDesc.MaxConstantBuffers = 24u;
+            poolDesc.MaxStorageStructuredBuffers = kMaxInitialSlotUavSets * 25u + 64u;
+            poolDesc.MaxStructuredBuffers = 256u;
             poolDesc.MaxTextures = 64u;
             poolDesc.MaxSamplers = 48u;
             poolDesc.DebugName = "VFXSimDescriptorPool_" + std::to_string(i);
@@ -425,9 +490,11 @@ namespace Kite::Passes {
             }
             slot.WriteArgsBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutWriteArgs, 1u);
             slot.IndirectBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 1u);
+            slot.SkinningSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 2u);
             slot.IndirectBridgeSets.clear();
             if (slot.IndirectBridgeSet) slot.IndirectBridgeSets.push_back(slot.IndirectBridgeSet);
-            if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet || !UpdateSlotSpace2Set(slot)) {
+            if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet || !slot.SkinningSet ||
+                !UpdateSlotSpace2Set(slot) || !UpdateSlotSkinningSet(slot, {})) {
                 return false;
             }
         }
@@ -455,15 +522,16 @@ namespace Kite::Passes {
             slot.CachedRibbonUavKeys.clear();
             slot.WriteArgsBridgeSet = nullptr;
             slot.IndirectBridgeSet = nullptr;
+            slot.SkinningSet = nullptr;
             slot.IndirectBridgeSets.clear();
 
             const uint32_t setCap = NextPow2(std::max(needed, static_cast<uint32_t>(slot.WriteArgsUavSets.size())) + 8u, kMaxInitialSlotUavSets + 8u);
             const uint32_t brCap = NextPow2(wantBridgeSets + 4u, 8u);
             RHIDescriptorPoolDesc poolDesc{};
-            poolDesc.MaxDescriptorSets = setCap * 3u + brCap + 8u;
-            poolDesc.MaxConstantBuffers = brCap + 8u;
-            poolDesc.MaxStorageStructuredBuffers = setCap * 25u + brCap * 4u + 16u;
-            poolDesc.MaxStructuredBuffers = brCap * 5u + 32u;
+            poolDesc.MaxDescriptorSets = setCap * 3u + brCap + 16u;
+            poolDesc.MaxConstantBuffers = brCap + 16u;
+            poolDesc.MaxStorageStructuredBuffers = setCap * 25u + brCap * 4u + 32u;
+            poolDesc.MaxStructuredBuffers = brCap * 9u + 64u;
             poolDesc.MaxTextures = brCap * 4u + 16u;
             poolDesc.MaxSamplers = brCap * 4u + 16u;
             poolDesc.DebugName = "VFXSimDescriptorPool_Expanded";
@@ -472,11 +540,12 @@ namespace Kite::Passes {
             }
             slot.WriteArgsBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutWriteArgs, 1u);
             slot.IndirectBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 1u);
-            if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet) {
+            slot.SkinningSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 2u);
+            if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet || !slot.SkinningSet) {
                 return false;
             }
             slot.IndirectBridgeSets.push_back(slot.IndirectBridgeSet);
-            if (!UpdateSlotSpace2Set(slot)) {
+            if (!UpdateSlotSpace2Set(slot) || !UpdateSlotSkinningSet(slot, {})) {
                 return false;
             }
         }
@@ -570,6 +639,9 @@ namespace Kite::Passes {
         nri::Descriptor* dummyVfSrv = (m_DummyVectorField3D.IsValid() && m_DummyVectorField3D.GetSRV())
             ? m_DummyVectorField3D.GetSRV()
             : nullptr;
+        nri::Descriptor* dummyAliasSrv = m_DummyMeshAliasBuffer.GetSRV();
+        nri::Descriptor* dummyVertSrv = m_DummyMeshVertexBuffer.GetSRV();
+        nri::Descriptor* dummySkelVertSrv = m_DummySkeletalVertexBuffer.GetSRV();
         nri::Descriptor* frameCbDesc = slot.FrameSimCB.GetCBV();
         nri::Descriptor* lutSampler = m_LutSampler.GetNative();
         nri::Descriptor* ptSampler = m_DepthPointSampler.GetNative();
@@ -578,30 +650,111 @@ namespace Kite::Passes {
         nri::Descriptor* nextEvUav = nextEvBuf.GetUAV();
         nri::Descriptor* evCntUav = m_EventCounters.GetUAV();
         if (!bridgeSrv || !ffSrv || !colSrv || !prevEvSrv || !lutSrv || !depthSrv || !dummyVfSrv ||
+            !dummyAliasSrv || !dummyVertSrv || !dummySkelVertSrv ||
             !frameCbDesc || !lutSampler || !ptSampler || !wrapSampler || !currEvUav || !nextEvUav || !evCntUav) {
             return false;
         }
         bool ok = true;
-        auto updateSet = [&](nri::DescriptorSet* set, nri::Descriptor* vfSrv) {
+        auto updateSet = [&](nri::DescriptorSet* set,
+                             nri::Descriptor* vfSrv,
+                             nri::Descriptor* aliasSrv,
+                             nri::Descriptor* vertSrv,
+                             nri::Descriptor* skelVertSrv) {
             if (!set) return;
             ok &= slot.DescriptorPool.UpdateBufferRange(set, 0u, 0u, { bridgeSrv, ffSrv, colSrv, prevEvSrv });
             ok &= slot.DescriptorPool.UpdateTextureRange(set, 1u, 0u, { lutSrv, depthSrv, vfSrv ? vfSrv : dummyVfSrv });
             ok &= slot.DescriptorPool.UpdateBufferRange(set, 2u, 0u, { frameCbDesc });
             ok &= slot.DescriptorPool.UpdateSamplerRange(set, 3u, 0u, { lutSampler, ptSampler, wrapSampler });
             ok &= slot.DescriptorPool.UpdateBufferRange(set, 4u, 0u, { currEvUav, nextEvUav, evCntUav });
+            ok &= slot.DescriptorPool.UpdateBufferRange(set, 5u, 0u, {
+                aliasSrv ? aliasSrv : dummyAliasSrv,
+                vertSrv ? vertSrv : dummyVertSrv,
+                skelVertSrv ? skelVertSrv : dummySkelVertSrv
+            });
         };
-        updateSet(slot.WriteArgsBridgeSet, dummyVfSrv);
+        updateSet(slot.WriteArgsBridgeSet, dummyVfSrv, dummyAliasSrv, dummyVertSrv, dummySkelVertSrv);
         for (size_t k = 0u; k < slot.IndirectBridgeSets.size(); ++k) {
             nri::Descriptor* vfSrv = dummyVfSrv;
-            if (k < m_FrameVectorFieldTextures.size() &&
-                m_FrameVectorFieldTextures[k] &&
-                m_FrameVectorFieldTextures[k]->IsValid() &&
-                m_FrameVectorFieldTextures[k]->GetSRV()) {
-                vfSrv = m_FrameVectorFieldTextures[k]->GetSRV();
+            nri::Descriptor* aliasSrv = dummyAliasSrv;
+            nri::Descriptor* vertSrv = dummyVertSrv;
+            nri::Descriptor* skelVertSrv = dummySkelVertSrv;
+            if (k < m_FrameBridgeBindings.size()) {
+                const auto& b = m_FrameBridgeBindings[k];
+                if (b.VectorFieldTexture && b.VectorFieldTexture->IsValid() && b.VectorFieldTexture->GetSRV()) {
+                    vfSrv = b.VectorFieldTexture->GetSRV();
+                }
+                if (b.MeshAliasBuffer && b.MeshAliasBuffer->IsValid() && b.MeshAliasBuffer->GetSRV()) {
+                    aliasSrv = b.MeshAliasBuffer->GetSRV();
+                }
+                if (b.MeshVertexBuffer && b.MeshVertexBuffer->IsValid() && b.MeshVertexBuffer->GetSRV()) {
+                    vertSrv = b.MeshVertexBuffer->GetSRV();
+                }
+                if (b.SkeletalVertexSRV) {
+                    skelVertSrv = b.SkeletalVertexSRV;
+                }
             }
-            updateSet(slot.IndirectBridgeSets[k], vfSrv);
+            updateSet(slot.IndirectBridgeSets[k], vfSrv, aliasSrv, vertSrv, skelVertSrv);
         }
         return ok;
+    }
+
+    bool VFXSimulationPass::UpdateSlotSkinningSet(FrameSlot& slot, const VFXSkinnedSurfaceBindingContext& skinCtx) {
+        if (!slot.SkinningSet) return false;
+        nri::Descriptor* palSrv = skinCtx.PaletteSRV ? skinCtx.PaletteSRV : m_DummySkinPaletteBuffer.GetSRV();
+        nri::Descriptor* morphDeltaSrv = skinCtx.MorphDeltaSRV ? skinCtx.MorphDeltaSRV : m_DummyMorphDeltaBuffer.GetSRV();
+        nri::Descriptor* morphWtSrv = skinCtx.MorphWeightsSRV ? skinCtx.MorphWeightsSRV : m_DummyMorphWeightBuffer.GetSRV();
+        if (!palSrv || !morphDeltaSrv || !morphWtSrv) return false;
+        return slot.DescriptorPool.UpdateBufferRange(slot.SkinningSet, 0u, 0u, { palSrv, morphDeltaSrv, morphWtSrv });
+    }
+
+    const VFXSimulationPass::CachedGpuMeshSurface* VFXSimulationPass::AcquireOrUploadMeshSurface(
+        const RenderVFXGpuEmitterStep& step) {
+        if (step.MeshSurfaceHash == 0ull || !step.MeshSurfaceAlias || step.MeshSurfaceAlias->empty()) {
+            return nullptr;
+        }
+        auto it = m_MeshSurfaceCache.find(step.MeshSurfaceHash);
+        if (it != m_MeshSurfaceCache.end()) {
+            if (it->second.AliasBuffer.IsValid() && it->second.AliasBuffer.GetSRV()) {
+                it->second.LastTouchedFrame = m_FrameCounter;
+                return &it->second;
+            }
+            if (it->second.TrackedBytes > 0ull) {
+                MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, it->second.TrackedBytes);
+                it->second.TrackedBytes = 0ull;
+            }
+            it->second.AliasBuffer.Shutdown();
+            it->second.VertexBuffer.Shutdown();
+            m_MeshSurfaceCache.erase(it);
+        }
+
+        CachedGpuMeshSurface entry{};
+        entry.ContentHash = step.MeshSurfaceHash;
+        entry.LastTouchedFrame = m_FrameCounter;
+        const size_t aliasBytes = step.MeshSurfaceAlias->size() * sizeof(VFXGpuMeshAliasEntry);
+        if (!entry.AliasBuffer.Init(
+                RHIBufferDesc::Structured(
+                    step.MeshSurfaceAlias->size(), sizeof(VFXGpuMeshAliasEntry), false,
+                    RHIMemoryLocation::DeviceUpload, "VFXSim_MeshAlias_" + std::to_string(step.MeshSurfaceHash)),
+                step.MeshSurfaceAlias->data())) {
+            return nullptr;
+        }
+        uint64_t tracked = aliasBytes;
+        if (!step.UseSkinnedSurface && step.MeshSurfaceVertices && !step.MeshSurfaceVertices->empty()) {
+            const size_t vertBytes = step.MeshSurfaceVertices->size() * sizeof(VFXGpuMeshSurfaceVertex);
+            if (!entry.VertexBuffer.Init(
+                    RHIBufferDesc::Structured(
+                        step.MeshSurfaceVertices->size(), sizeof(VFXGpuMeshSurfaceVertex), false,
+                        RHIMemoryLocation::DeviceUpload, "VFXSim_MeshVerts_" + std::to_string(step.MeshSurfaceHash)),
+                    step.MeshSurfaceVertices->data())) {
+                entry.AliasBuffer.Shutdown();
+                return nullptr;
+            }
+            tracked += vertBytes;
+        }
+        entry.TrackedBytes = tracked;
+        MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::VFXPools, entry.TrackedBytes);
+        auto [inserted, ok] = m_MeshSurfaceCache.emplace(step.MeshSurfaceHash, std::move(entry));
+        return ok ? &inserted->second : nullptr;
     }
 
     const RHITexture* VFXSimulationPass::AcquireOrUploadVectorFieldTexture(const RenderVFXGpuEmitterStep& step) {
@@ -1040,23 +1193,58 @@ namespace Kite::Passes {
         slot.AsyncReadbackPending = false;
 
         const uint32_t stepCount = static_cast<uint32_t>(world.VFX.GpuEmitters.size());
-        m_FrameVectorFieldTextures.clear();
-        m_FrameVectorFieldTextures.push_back(m_DummyVectorField3D.IsValid() ? &m_DummyVectorField3D : nullptr);
-        std::vector<uint32_t> stepVectorFieldSlot(stepCount, 0u);
-        std::unordered_map<uint64_t, uint32_t> hashToBridgeSlot;
+        m_BoundSkinningLeases.clear();
+        m_FrameBridgeBindings.clear();
+        {
+            FrameBridgeBinding defaultBinding{};
+            defaultBinding.VectorFieldTexture = m_DummyVectorField3D.IsValid() ? &m_DummyVectorField3D : nullptr;
+            m_FrameBridgeBindings.push_back(defaultBinding);
+        }
+        struct BridgeKey {
+            uint64_t VectorFieldHash = 0ull;
+            uint64_t MeshSurfaceHash = 0ull;
+            int32_t SkinIndex = -1;
+            bool operator==(const BridgeKey&) const = default;
+        };
+        struct BridgeKeyHasher {
+            size_t operator()(const BridgeKey& k) const noexcept {
+                size_t h = static_cast<size_t>(k.VectorFieldHash);
+                h ^= static_cast<size_t>(k.MeshSurfaceHash) * 0x9E3779B97F4A7C15ULL;
+                h ^= static_cast<size_t>(k.SkinIndex + 1) * 0xBF58476D1CE4E5B9ULL;
+                return h;
+            }
+        };
+        std::vector<uint32_t> stepBridgeSlot(stepCount, 0u);
+        std::unordered_map<BridgeKey, uint32_t, BridgeKeyHasher> keyToBridgeSlot;
         for (uint32_t idx = 0u; idx < stepCount; ++idx) {
             const auto& src = world.VFX.GpuEmitters[idx];
-            if (src.VectorFieldHash != 0ull) {
-                auto foundSlot = hashToBridgeSlot.find(src.VectorFieldHash);
-                if (foundSlot != hashToBridgeSlot.end()) {
-                    stepVectorFieldSlot[idx] = foundSlot->second;
-                } else if (const RHITexture* vfTex = AcquireOrUploadVectorFieldTexture(src)) {
-                    const uint32_t slotIdx = static_cast<uint32_t>(m_FrameVectorFieldTextures.size());
-                    m_FrameVectorFieldTextures.push_back(vfTex);
-                    hashToBridgeSlot.emplace(src.VectorFieldHash, slotIdx);
-                    stepVectorFieldSlot[idx] = slotIdx;
+            const int32_t skinIdx = src.UseSkinnedSurface ? src.SkinnedWorldSkinIndex : -1;
+            if (src.VectorFieldHash == 0ull && src.MeshSurfaceHash == 0ull && skinIdx < 0) {
+                continue;
+            }
+            const BridgeKey key{ src.VectorFieldHash, src.MeshSurfaceHash, skinIdx };
+            auto foundSlot = keyToBridgeSlot.find(key);
+            if (foundSlot != keyToBridgeSlot.end()) {
+                stepBridgeSlot[idx] = foundSlot->second;
+                continue;
+            }
+            FrameBridgeBinding binding{};
+            binding.VectorFieldTexture = (src.VectorFieldHash != 0ull)
+                ? AcquireOrUploadVectorFieldTexture(src)
+                : nullptr;
+            if (!binding.VectorFieldTexture && m_DummyVectorField3D.IsValid()) {
+                binding.VectorFieldTexture = &m_DummyVectorField3D;
+            }
+            if (src.MeshSurfaceHash != 0ull) {
+                if (const auto* msEntry = AcquireOrUploadMeshSurface(src)) {
+                    binding.MeshAliasBuffer = msEntry->AliasBuffer.IsValid() ? &msEntry->AliasBuffer : nullptr;
+                    binding.MeshVertexBuffer = msEntry->VertexBuffer.IsValid() ? &msEntry->VertexBuffer : nullptr;
                 }
             }
+            const uint32_t slotIdx = static_cast<uint32_t>(m_FrameBridgeBindings.size());
+            m_FrameBridgeBindings.push_back(std::move(binding));
+            keyToBridgeSlot.emplace(key, slotIdx);
+            stepBridgeSlot[idx] = slotIdx;
         }
 
         uint32_t totalCbSlices = stepCount;
@@ -1069,7 +1257,7 @@ namespace Kite::Passes {
         }
         if (!EnsureSlotParamsCapacity(slot, totalCbSlices) ||
             !EnsureSlotRibbonParamsCapacity(slot, std::max(1u, ribbonStepCount)) ||
-            !EnsureSlotDescriptorSets(slot, stepCount, static_cast<uint32_t>(m_FrameVectorFieldTextures.size())) ||
+            !EnsureSlotDescriptorSets(slot, stepCount, static_cast<uint32_t>(m_FrameBridgeBindings.size())) ||
             !EnsureSlotAsyncReadbackCapacity(slot, stepCount)) {
             return false;
         }
@@ -1198,7 +1386,9 @@ namespace Kite::Passes {
             step.ListensToEventRing = src.ListensToEventRing;
             step.IsRibbon = src.IsRibbon && pool->IsRibbon;
             step.RibbonMaxNodesPerTrail = pool->IsRibbon ? pool->RibbonMaxNodesPerTrail : 0u;
-            step.VectorFieldSlotIndex = (idx < stepVectorFieldSlot.size()) ? stepVectorFieldSlot[idx] : 0u;
+            step.BridgeSlotIndex = (idx < stepBridgeSlot.size()) ? stepBridgeSlot[idx] : 0u;
+            step.SkinnedWorldSkinIndex = src.SkinnedWorldSkinIndex;
+            step.UseSkinnedSurface = src.UseSkinnedSurface;
             step.Params = src.Params;
             step.Params.CountsAndSeed.x = pool->Capacity;
             step.Params.BridgeSliceAndReserved.x = step.BridgeSpawnOffset;
@@ -1310,7 +1500,7 @@ namespace Kite::Passes {
                 return false;
             }
         }
-        if (!UpdateSlotSpace2Set(slot)) {
+        if (!UpdateSlotSpace2Set(slot) || !UpdateSlotSkinningSet(slot, {})) {
             return false;
         }
 
@@ -1329,7 +1519,7 @@ namespace Kite::Passes {
             }
         }
 
-        // Reclaim pools & 3D vector fields untouched for > 240 frames cleanly
+        // Reclaim pools, 3D vector fields, and mesh surface alias caches untouched for > 240 frames cleanly
         for (auto it = m_Pools.begin(); it != m_Pools.end();) {
             if (it->second.LastTouchedFrame + 240ull < m_FrameCounter) {
                 DestroyPool(it->second);
@@ -1350,7 +1540,121 @@ namespace Kite::Passes {
                 ++it;
             }
         }
+        for (auto it = m_MeshSurfaceCache.begin(); it != m_MeshSurfaceCache.end();) {
+            if (it->second.LastTouchedFrame + 240ull < m_FrameCounter) {
+                if (it->second.TrackedBytes > 0ull) {
+                    MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, it->second.TrackedBytes);
+                    it->second.TrackedBytes = 0ull;
+                }
+                it->second.AliasBuffer.Shutdown();
+                it->second.VertexBuffer.Shutdown();
+                it = m_MeshSurfaceCache.erase(it);
+            } else {
+                ++it;
+            }
+        }
 
+        return true;
+    }
+
+    bool VFXSimulationPass::BindSkinnedSurfaceContext(const VFXSkinnedSurfaceBindingContext& skinCtx) {
+        if (!m_Initialized || m_PreparedSteps.empty() || m_ActiveSlot >= m_Slots.size()) {
+            return true;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        m_BoundSkinningLeases.clear();
+        if (skinCtx.PaletteBuffer && skinCtx.PaletteBuffer->IsValid()) {
+            m_BoundSkinningLeases.push_back(skinCtx.PaletteBuffer->AcquireLease());
+        }
+        if (skinCtx.MorphDeltaBuffer && skinCtx.MorphDeltaBuffer->IsValid()) {
+            m_BoundSkinningLeases.push_back(skinCtx.MorphDeltaBuffer->AcquireLease());
+        }
+        if (skinCtx.MorphWeightsBuffer && skinCtx.MorphWeightsBuffer->IsValid()) {
+            m_BoundSkinningLeases.push_back(skinCtx.MorphWeightsBuffer->AcquireLease());
+        }
+        if (!UpdateSlotSkinningSet(slot, skinCtx)) {
+            return false;
+        }
+
+        if (!skinCtx.World || !skinCtx.SkinAllocations || skinCtx.SkinAllocationCount == 0u) {
+            return true;
+        }
+
+        bool anyPatchedCB = false;
+        bool needSpace2Refresh = false;
+        const auto& skins = skinCtx.World->Skins;
+        const uint32_t paramsStride = static_cast<uint32_t>(sizeof(VFXGpuUberParams));
+
+        for (auto& step : m_PreparedSteps) {
+            if (!step.UseSkinnedSurface || step.SkinnedWorldSkinIndex < 0) continue;
+            const size_t skinIdx = static_cast<size_t>(step.SkinnedWorldSkinIndex);
+            if (skinIdx >= skins.size() || skinIdx >= skinCtx.SkinAllocationCount) continue;
+
+            const auto& skin = skins[skinIdx];
+            const auto& alloc = skinCtx.SkinAllocations[skinIdx];
+            if (!alloc.Valid || !skin.NativeView || !skin.NativeView->IsValid() ||
+                !skin.NativeView->GetSourceVertexSRV()) {
+                continue;
+            }
+
+            if (step.BridgeSlotIndex < m_FrameBridgeBindings.size()) {
+                auto& b = m_FrameBridgeBindings[step.BridgeSlotIndex];
+                nri::Descriptor* srcVertSrv = skin.NativeView->GetSourceVertexSRV();
+                if (b.SkeletalVertexSRV != srcVertSrv) {
+                    b.SkeletalVertexSRV = srcVertSrv;
+                    b.SkeletalVertexLease = skin.NativeView->AcquireVertexLease();
+                    needSpace2Refresh = true;
+                }
+            }
+
+            uint32_t msFlags = step.Params.MeshSurfaceMeta.y | 2u;
+            if (alloc.MorphActiveCount > 0u && (alloc.Flags & RHI::RHISkinningPalettePool::kSkinFlagMorphEnabled) != 0u) {
+                msFlags |= 4u;
+            } else {
+                msFlags &= ~4u;
+            }
+            if ((alloc.Flags & RHI::RHISkinningPalettePool::kSkinFlagDualQuaternion) != 0u) {
+                msFlags |= 8u;
+            }
+            if ((alloc.Flags & RHI::RHISkinningPalettePool::kSkinFlagHybridLBSDQS) != 0u) {
+                msFlags |= 16u;
+            }
+
+            step.Params.MeshSurfaceMeta.y = msFlags;
+            step.Params.MeshSurfaceMeta.z = alloc.CurrJointOffset;
+            step.Params.MeshSurfaceMeta.w = alloc.JointCount;
+            step.Params.MeshSurfaceMorph = glm::uvec4(
+                alloc.MorphDeltaBaseOffset,
+                alloc.MorphActiveWeightOffset,
+                alloc.MorphActiveCount,
+                alloc.Flags);
+            step.Params.MeshSurfaceScaleAndHybrid.w = skin.HybridDQSBlendFactor;
+
+            if (step.ParamsCBOffsetBytes + paramsStride <= m_ScratchCBBytes.size()) {
+                std::memcpy(m_ScratchCBBytes.data() + step.ParamsCBOffsetBytes, &step.Params, sizeof(VFXGpuUberParams));
+                anyPatchedCB = true;
+            }
+            for (uint32_t pt = 0u; pt < step.PrewarmTickCount; ++pt) {
+                const size_t preOff = static_cast<size_t>(step.PrewarmCBBaseOffsetBytes) +
+                                      static_cast<size_t>(pt) * paramsStride;
+                if (preOff + paramsStride <= m_ScratchCBBytes.size()) {
+                    VFXGpuUberParams preP{};
+                    std::memcpy(&preP, m_ScratchCBBytes.data() + preOff, sizeof(preP));
+                    preP.MeshSurfaceMeta = step.Params.MeshSurfaceMeta;
+                    preP.MeshSurfaceMorph = step.Params.MeshSurfaceMorph;
+                    preP.MeshSurfaceScaleAndHybrid = step.Params.MeshSurfaceScaleAndHybrid;
+                    std::memcpy(m_ScratchCBBytes.data() + preOff, &preP, sizeof(preP));
+                    anyPatchedCB = true;
+                }
+            }
+        }
+
+        if (needSpace2Refresh && !UpdateSlotSpace2Set(slot)) {
+            return false;
+        }
+        if (anyPatchedCB && !slot.ParamsCBVBuffer.UpdateData(m_ScratchCBBytes.data(), m_ScratchCBBytes.size())) {
+            return false;
+        }
         return true;
     }
 

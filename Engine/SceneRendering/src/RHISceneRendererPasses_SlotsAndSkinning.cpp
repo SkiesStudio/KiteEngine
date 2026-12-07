@@ -890,6 +890,19 @@ namespace Kite {
                 fs.Skinning.DrawConstantsCBV = m_SkinningPalettePool.GetActiveDrawConstantsCBV();
                 fs.Skinning.ForwardSkinningSet = m_ForwardOpaquePass->GetSkinningPaletteDescriptorSet();
                 fs.Skinning.PoolSlotGeneration = m_SkinningPalettePool.GetActiveSlotGeneration();
+                if (m_VFXSimulationPass && m_VFXSimulationPass->IsInitialized()) {
+                    Passes::VFXSkinnedSurfaceBindingContext vfxSkinCtx{};
+                    vfxSkinCtx.World = &world;
+                    vfxSkinCtx.SkinAllocations = fs.Skinning.SkinAllocations.data();
+                    vfxSkinCtx.SkinAllocationCount = fs.Skinning.SkinAllocations.size();
+                    vfxSkinCtx.PaletteBuffer = fs.Skinning.PaletteBuffer;
+                    vfxSkinCtx.PaletteSRV = fs.Skinning.PaletteSRV;
+                    vfxSkinCtx.MorphDeltaBuffer = m_MorphDeltaArena.GetArenaBuffer();
+                    vfxSkinCtx.MorphDeltaSRV = fs.Skinning.MorphDeltaArenaSRV;
+                    vfxSkinCtx.MorphWeightsBuffer = m_SkinningPalettePool.GetActiveMorphWeightsBuffer();
+                    vfxSkinCtx.MorphWeightsSRV = fs.Skinning.MorphActiveWeightsSRV;
+                    (void)m_VFXSimulationPass->BindSkinnedSurfaceContext(vfxSkinCtx);
+                }
             }
         } else if (m_SkinningPalettePool.IsValid()) {
             m_ForwardOpaquePass->UpdateActiveSkinningPalette(
