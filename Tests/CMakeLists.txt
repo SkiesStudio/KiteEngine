@@ -2931,3 +2931,29 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM37BLiveRenderWorkerTests PROPERTIES LABELS "m37b;concurrency;gpu;validation" TIMEOUT 600)
+
+add_executable(KiteM38MorphTargetsTests
+    src/Test_M38MorphTargets.cpp
+)
+target_link_libraries(KiteM38MorphTargetsTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteM38MorphTargetsTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM38MorphTargetsTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM38MorphTargetsTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM38MorphTargetsTests
+    COMMAND KiteM38MorphTargetsTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM38MorphTargetsTests PROPERTIES LABELS "m38;animation;morph;cpu" TIMEOUT 120)
+add_test(
+    NAME KiteM38MorphTargetsTests_GPU
+    COMMAND KiteM38MorphTargetsTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM38MorphTargetsTests_GPU PROPERTIES LABELS "m38;animation;morph;gpu;validation" TIMEOUT 300)
