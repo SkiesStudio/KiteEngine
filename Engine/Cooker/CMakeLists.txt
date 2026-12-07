@@ -10,6 +10,7 @@ add_library(KiteCookerLib STATIC
     src/NavigationCooker.cpp
     src/NavigationGeometryAdapter.cpp
     src/PhysicsShapeCooker.cpp
+    src/PoseSearchCooker.cpp
     src/ProjectCooker.cpp
     src/ShaderPrewarmer.cpp
     src/SplineCooker.cpp

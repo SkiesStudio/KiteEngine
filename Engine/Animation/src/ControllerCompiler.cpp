@@ -322,6 +322,37 @@ namespace Kite {
                     cs.PointClipIndices.push_back(clipIdx);
                 }
                 cs.Blend2D = std::move(b2d);
+            } else if (s.NodeType == AnimationNodeType::MotionMatching) {
+                if (extras) {
+                    if (auto dbIt = extras->PoseSearchDatabases.find(s.MotionAssetRef);
+                        dbIt != extras->PoseSearchDatabases.end()) {
+                        cs.PoseDatabase = dbIt->second;
+                    } else if (auto dbItName = extras->PoseSearchDatabases.find(s.Name);
+                               dbItName != extras->PoseSearchDatabases.end()) {
+                        cs.PoseDatabase = dbItName->second;
+                    }
+                }
+                if (cs.PoseDatabase) {
+                    cs.MotionMatchInertializeSeconds = cs.PoseDatabase->GetInertializeDuration();
+                    const auto& dbClips = cs.PoseDatabase->GetClipRefs();
+                    cs.PoseDbClipToProgramClip.reserve(dbClips.size());
+                    for (const auto& cRef : dbClips) {
+                        int32_t cIdx = -1;
+                        if (!addClipEntry(cRef, cIdx, ("State '" + s.Name + "' PoseDB").c_str())) {
+                            cIdx = -1;
+                        }
+                        cs.PoseDbClipToProgramClip.push_back(cIdx);
+                        if (cs.FallbackClipIndex < 0 && cIdx >= 0) {
+                            cs.FallbackClipIndex = cIdx;
+                        }
+                    }
+                }
+                if (!s.BlendPoints.empty()) {
+                    int32_t fbIdx = -1;
+                    if (addClipEntry(s.BlendPoints.front().ClipRef, fbIdx, ("State '" + s.Name + "' fallback").c_str()) && fbIdx >= 0) {
+                        cs.FallbackClipIndex = fbIdx;
+                    }
+                }
             }
 
             const uint32_t sIdx = static_cast<uint32_t>(prog->States.size());
@@ -569,6 +600,7 @@ namespace Kite {
             switch (nt) {
                 case AnimationNodeType::BlendSpace1D: return CompiledPoseOpKind::SampleBlendSpace1D;
                 case AnimationNodeType::BlendSpace2D: return CompiledPoseOpKind::SampleBlendSpace2D;
+                case AnimationNodeType::MotionMatching: return CompiledPoseOpKind::MotionMatch;
                 case AnimationNodeType::Clip:
                 default: return CompiledPoseOpKind::SampleClip;
             }

@@ -233,6 +233,7 @@ namespace Kite {
                         case AssetKind::AnimationClip: return CookTargetKind::AnimationClip;
                         case AssetKind::AnimatorController: return CookTargetKind::AnimatorController;
                         case AssetKind::AnimationRetargetProfile: return CookTargetKind::AnimationRetargetProfile;
+                        case AssetKind::PoseSearchDatabase: return CookTargetKind::PoseSearchDatabase;
                         case AssetKind::ParticleEmitter: return CookTargetKind::ParticleEmitter;
                         case AssetKind::Mesh: return CookTargetKind::Mesh;
                         case AssetKind::PhysicsMaterial: return CookTargetKind::PhysicsMaterial;
@@ -2244,6 +2245,7 @@ namespace Kite {
                         case AnimationDependencyKind::AnimatorController: k = CookTargetKind::AnimatorController; break;
                         case AnimationDependencyKind::SkeletalMesh: k = CookTargetKind::SkeletalMesh; break;
                         case AnimationDependencyKind::RetargetProfile: k = CookTargetKind::AnimationRetargetProfile; break;
+                        case AnimationDependencyKind::PoseSearchDatabase: k = CookTargetKind::PoseSearchDatabase; break;
                         case AnimationDependencyKind::SourceImport: k = CookTargetKind::RawImportSource; break;
                         default: break;
                     }
@@ -2376,6 +2378,7 @@ namespace Kite {
                     case AssetKind::Skeleton:
                     case AssetKind::SkeletalMesh:
                     case AssetKind::AnimationClip:
+                    case AssetKind::PoseSearchDatabase:
                         InspectAnimationFile(*file);
                         break;
                     case AssetKind::AnimatorController:

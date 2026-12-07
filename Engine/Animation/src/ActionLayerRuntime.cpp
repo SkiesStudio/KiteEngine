@@ -198,6 +198,15 @@ namespace Kite {
             std::fill(rtState.SourceCursors.begin(), rtState.SourceCursors.end(), ChannelKeyCursor{});
         }
 
+        m_MotionMatchQuery = PoseSearchQuery{};
+        m_HasMotionMatchQuery = false;
+        m_MotionMatchActiveDbClip = -1;
+        m_MotionMatchActiveTime = 0.0;
+        m_MotionMatchSearchAccum = 0.0f;
+        m_LastMotionMatchResult = PoseSearchResult{};
+        m_MotionMatchJumpCount = 0;
+        m_MotionMatchSearchCount = 0;
+
         m_CommittedEvents.clear();
         m_EventsOverflowed = false;
         m_RootMotionDelta = {};
@@ -604,6 +613,17 @@ namespace Kite {
         if (s.NodeType == AnimationNodeType::BlendSpace2D && s.Blend2D) {
             return std::max(0.0f, s.Blend2D->GetBlendedDuration(glm::vec2(getFloat(s.BlendParamXIndex), getFloat(s.BlendParamYIndex))));
         }
+        if (s.NodeType == AnimationNodeType::MotionMatching) {
+            int32_t activeClip = s.FallbackClipIndex;
+            if (m_MotionMatchActiveDbClip >= 0 &&
+                static_cast<size_t>(m_MotionMatchActiveDbClip) < s.PoseDbClipToProgramClip.size()) {
+                const int32_t mapped = s.PoseDbClipToProgramClip[static_cast<size_t>(m_MotionMatchActiveDbClip)];
+                if (mapped >= 0) activeClip = mapped;
+            }
+            if (activeClip >= 0 && static_cast<size_t>(activeClip) < m_Program->Clips.size()) {
+                return std::max(0.0f, m_Program->Clips[static_cast<size_t>(activeClip)].Clip->GetDuration());
+            }
+        }
         return 1.0f;
     }
 
@@ -611,6 +631,14 @@ namespace Kite {
         if (!m_Program || stateIndex < 0 || static_cast<size_t>(stateIndex) >= m_Program->States.size()) return -1;
         const auto& s = m_Program->States[static_cast<size_t>(stateIndex)];
         if (s.NodeType == AnimationNodeType::Clip) return s.ClipIndex;
+        if (s.NodeType == AnimationNodeType::MotionMatching) {
+            if (m_MotionMatchActiveDbClip >= 0 &&
+                static_cast<size_t>(m_MotionMatchActiveDbClip) < s.PoseDbClipToProgramClip.size()) {
+                const int32_t mapped = s.PoseDbClipToProgramClip[static_cast<size_t>(m_MotionMatchActiveDbClip)];
+                if (mapped >= 0) return mapped;
+            }
+            return s.FallbackClipIndex;
+        }
 
         auto getFloat = [&](int32_t idx) -> float {
             if (idx < 0) return 0.0f;

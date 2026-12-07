@@ -38,6 +38,7 @@ namespace Kite {
         AnimationClip,
         AnimatorController,
         AnimationRetargetProfile,
+        PoseSearchDatabase,
         ParticleEmitter,
         Mesh,
         PhysicsMaterial,

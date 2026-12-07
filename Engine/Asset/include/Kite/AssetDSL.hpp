@@ -32,7 +32,8 @@ namespace Kite {
         NavMesh,
         FoliageSpecies,
         MaterialInstance,
-        MaterialFunction
+        MaterialFunction,
+        PoseSearchDatabase
     };
 
     using AssetSourceLocation = TextSourceLocation;

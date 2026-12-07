@@ -93,7 +93,8 @@ namespace Kite {
     enum class AnimationNodeType : uint32_t {
         Clip = 0,
         BlendSpace1D = 1,
-        BlendSpace2D = 2
+        BlendSpace2D = 2,
+        MotionMatching = 3
     };
 
     struct BlendClipDefinition {

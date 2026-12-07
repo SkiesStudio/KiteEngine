@@ -607,6 +607,7 @@ namespace Kite {
             case AnimationNodeType::Clip: return "Clip";
             case AnimationNodeType::BlendSpace1D: return "BlendSpace1D";
             case AnimationNodeType::BlendSpace2D: return "BlendSpace2D";
+            case AnimationNodeType::MotionMatching: return "MotionMatching";
             default: return "Clip";
         }
     }
@@ -615,6 +616,7 @@ namespace Kite {
         if (str == "Clip") return AnimationNodeType::Clip;
         if (str == "BlendSpace1D") return AnimationNodeType::BlendSpace1D;
         if (str == "BlendSpace2D") return AnimationNodeType::BlendSpace2D;
+        if (str == "MotionMatching") return AnimationNodeType::MotionMatching;
         return AnimationNodeType(255);
     }
 
@@ -1358,6 +1360,12 @@ namespace Kite {
             case AssetKind::AnimationRetargetProfile: {
                 AnimationRetargetProfileDefinition def;
                 if (!LoadRetargetProfile(pathStr, def, outError)) return false;
+                outDeps = EnumerateAnimationDependencies(def);
+                return true;
+            }
+            case AssetKind::PoseSearchDatabase: {
+                PoseSearchDatabaseDefinition def;
+                if (!LoadPoseSearchDatabase(pathStr, def, outError)) return false;
                 outDeps = EnumerateAnimationDependencies(def);
                 return true;
             }

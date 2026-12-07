@@ -136,6 +136,7 @@ namespace Kite {
         bool HasCompiledProgram() const { return m_Program != nullptr; }
         const std::shared_ptr<const CompiledControllerProgram>& GetCompiledProgram() const { return m_Program; }
         const AnimatorInstanceState& GetInstanceState() const { return m_InstanceState; }
+        AnimatorInstanceState& GetMutableInstanceState() { return m_InstanceState; }
 
         KITE_API ActionCommandResult TriggerAction(const std::string& nameOrId);
         KITE_API ActionCommandResult CancelAction(uint64_t handle);

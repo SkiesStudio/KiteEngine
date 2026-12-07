@@ -99,6 +99,7 @@ namespace Kite {
                 AddBuiltin(MemoryDomain::RHI_Textures, "RHI_Textures", MemoryDomainKind::PhysicalBacking);
                 AddBuiltin(MemoryDomain::RHI_MemoryBlocks, "RHI_MemoryBlocks", MemoryDomainKind::PhysicalBacking);
                 AddBuiltin(MemoryDomain::RenderExtractionScratch, "RenderExtractionScratch", MemoryDomainKind::PhysicalBacking);
+                AddBuiltin(MemoryDomain::PoseSearchDatabase, "PoseSearchDatabase", MemoryDomainKind::PhysicalBacking);
 
                 AddBuiltin(MemoryDomain::UnifiedGeometryArena, "UnifiedGeometryArena", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::NaniteFixedSlotPagePool, "NaniteFixedSlotPagePool", MemoryDomainKind::LogicalBreakdown);
@@ -106,7 +107,6 @@ namespace Kite {
                 AddBuiltin(MemoryDomain::VirtualSplatPool, "VirtualSplatPool", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::TessellationDiceQueue, "TessellationDiceQueue", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::TransientDeformedArena, "TransientDeformedArena", MemoryDomainKind::LogicalBreakdown);
-                AddBuiltin(MemoryDomain::MorphDeltaBuffers, "MorphDeltaBuffers", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::MorphDeltaBuffers, "MorphDeltaBuffers", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientUnaliased, "RHITransientUnaliased", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientAliased, "RHITransientAliased", MemoryDomainKind::LogicalBreakdown);

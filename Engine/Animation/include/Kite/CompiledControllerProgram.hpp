@@ -6,6 +6,7 @@
 #include <Kite/AnimationPose.hpp>
 #include <Kite/BlendSpace1D.hpp>
 #include <Kite/BlendSpace2D.hpp>
+#include <Kite/PoseSearchDatabase.hpp>
 #include <Kite/RuntimeRetargetTable.hpp>
 #include <Kite/Skeleton.hpp>
 #include <algorithm>
@@ -18,7 +19,6 @@
 #include <vector>
 
 namespace Kite {
-    class PoseSearchDatabase;
 
     struct AnimationEventOccurrence {
         AnimationId EventId;
@@ -92,6 +92,12 @@ namespace Kite {
         std::shared_ptr<const BlendSpace2D> Blend2D;
         std::vector<int32_t> PointClipIndices;
         std::vector<const std::vector<int>*> PointChannelMaps;
+
+        std::shared_ptr<const PoseSearchDatabase> PoseDatabase;
+        std::vector<int32_t> PoseDbClipToProgramClip;
+        int32_t FallbackClipIndex = -1;
+        float MotionMatchSearchInterval = 0.05f;
+        float MotionMatchInertializeSeconds = 0.2f;
     };
 
     struct CompiledCondition {
@@ -405,6 +411,14 @@ namespace Kite {
         KITE_API void SetRuntimeRetargetSourcePose(uint32_t nodeIndex, const AnimationPose& sourcePose);
         KITE_API void ClearRuntimeRetargetSourcePose(uint32_t nodeIndex);
 
+        KITE_API void SetMotionMatchQuery(const PoseSearchQuery& query);
+        const PoseSearchQuery& GetMotionMatchQuery() const noexcept { return m_MotionMatchQuery; }
+        const PoseSearchResult& GetLastMotionMatchResult() const noexcept { return m_LastMotionMatchResult; }
+        uint32_t GetMotionMatchJumpCount() const noexcept { return m_MotionMatchJumpCount; }
+        uint32_t GetMotionMatchSearchCount() const noexcept { return m_MotionMatchSearchCount; }
+        int32_t GetMotionMatchActiveClipIndex() const noexcept { return m_MotionMatchActiveDbClip; }
+        float GetMotionMatchActiveTime() const noexcept { return static_cast<float>(m_MotionMatchActiveTime); }
+
         const AnimationPose& GetCurrentPose() const { return m_FinalLocalPose; }
         const std::vector<glm::mat4>& GetGlobalMatrices() const { return m_GlobalMatrices; }
         const std::vector<glm::mat4>& GetSkinningMatrices() const { return m_SkinningMatrices; }
@@ -513,6 +527,12 @@ namespace Kite {
                                                 const AnimationPose& prevSrcPose, const float* prevSrcCurves,
                                                 float srcDt, int32_t targetStateIndex, float blendDuration,
                                                 PoseEvalScratch& scratch);
+        KITE_API void CaptureInertializationForClipJump(const AnimationPose& srcPose, const float* srcCurves,
+                                                        const AnimationPose& prevSrcPose, const float* prevSrcCurves,
+                                                        float srcDt, int32_t targetClipIndex, float targetTimeSeconds,
+                                                        bool loop, float blendDuration, PoseEvalScratch& scratch);
+        void StepMotionMatchingAndRetarget(float fixedDt, PoseEvalScratch& scratch);
+        void ExecuteRuntimeRetargetOp(const CompiledPoseOp& op, PoseEvalScratch& scratch);
         KITE_API void EmitClipEventsForSpan(int32_t clipIndex, double startTime, double advanceTime, bool loop,
                                    bool includeZeroBoundary, uint64_t playbackId, uint32_t layerIndex,
                                    float traversalOffset, bool fromAction);
@@ -568,6 +588,15 @@ namespace Kite {
             AnimationPose ExternalSourcePose;
         };
         std::vector<RuntimeRetargetNodeState> m_RuntimeRetargetStates;
+
+        PoseSearchQuery m_MotionMatchQuery{};
+        bool m_HasMotionMatchQuery = false;
+        int32_t m_MotionMatchActiveDbClip = -1;
+        double m_MotionMatchActiveTime = 0.0;
+        float m_MotionMatchSearchAccum = 0.0f;
+        PoseSearchResult m_LastMotionMatchResult{};
+        uint32_t m_MotionMatchJumpCount = 0;
+        uint32_t m_MotionMatchSearchCount = 0;
 
         uint32_t m_LastActiveOpCount = 0;
         uint32_t m_LastPrunedOpCount = 0;

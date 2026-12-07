@@ -60,6 +60,12 @@ namespace Kite {
             }
         } else if (Type == AnimationNodeType::BlendSpace2D) {
             Sample2D(time, glm::vec2(blendParam, 0.0f), skeleton, outPose);
+        } else if (Type == AnimationNodeType::MotionMatching) {
+            if (Clip) {
+                Clip->SamplePose(time, skeleton, outPose, Loop);
+            } else {
+                outPose.InitFromSkeletonBindPose(skeleton);
+            }
         }
     }
 

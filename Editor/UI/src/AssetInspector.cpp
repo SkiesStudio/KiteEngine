@@ -118,7 +118,7 @@ namespace Kite {
         bool isMaterialFunction = (dslKind == AssetKind::MaterialFunction);
         bool isAnimationAsset = (dslKind == AssetKind::Skeleton || dslKind == AssetKind::SkeletalMesh ||
                                  dslKind == AssetKind::AnimationClip || dslKind == AssetKind::AnimatorController ||
-                                 dslKind == AssetKind::AnimationRetargetProfile);
+                                 dslKind == AssetKind::AnimationRetargetProfile || dslKind == AssetKind::PoseSearchDatabase);
         bool isVFXAsset = (dslKind == AssetKind::ParticleEmitter);
         bool isMesh = (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         bool isTexture = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr");
@@ -141,6 +141,7 @@ namespace Kite {
         else if (dslKind == AssetKind::AnimationClip) badgeLabel = "ANIM CLIP";
         else if (dslKind == AssetKind::AnimatorController) badgeLabel = "ANIM CTRL";
         else if (dslKind == AssetKind::AnimationRetargetProfile) badgeLabel = "RETARGET";
+        else if (dslKind == AssetKind::PoseSearchDatabase) badgeLabel = "POSE DB";
         else if (isMesh) badgeLabel = "3D MESH";
         else if (isTexture) badgeLabel = "TEXTURE";
         else if (ext == ".kitescene" || ext == ".scene") badgeLabel = "SCENE";

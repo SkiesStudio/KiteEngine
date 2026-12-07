@@ -25,6 +25,7 @@ namespace Kite {
         RHI_Textures,
         RHI_MemoryBlocks,
         RenderExtractionScratch,
+        PoseSearchDatabase,
 
         // LogicalBreakdown domains (non-additive breakdown views; never summed into TotalPhysicalBytes)
         UnifiedGeometryArena,

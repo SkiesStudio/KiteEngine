@@ -257,11 +257,18 @@ namespace Kite {
             ReportError("GraphPosition coordinates must be finite");
         }
 
-        if (NodeType != AnimationNodeType::Clip && NodeType != AnimationNodeType::BlendSpace1D && NodeType != AnimationNodeType::BlendSpace2D)
+        if (NodeType != AnimationNodeType::Clip &&
+            NodeType != AnimationNodeType::BlendSpace1D &&
+            NodeType != AnimationNodeType::BlendSpace2D &&
+            NodeType != AnimationNodeType::MotionMatching)
             ReportError("Unknown motion node type");
 
         std::unordered_set<std::string> pointIds;
-        if (NodeType == AnimationNodeType::BlendSpace2D) {
+        if (NodeType == AnimationNodeType::MotionMatching) {
+            if (MotionAssetRef.empty() && BlendPoints.empty()) {
+                ReportError("MotionMatching state requires a PoseSearchDatabase MotionAssetRef or fallback clip");
+            }
+        } else if (NodeType == AnimationNodeType::BlendSpace2D) {
             for (size_t i = 0; i < BlendPoints.size(); ++i) {
                 const auto& point = BlendPoints[i];
                 if (!IsFinite(point.Position) || point.ClipRef.empty()) {

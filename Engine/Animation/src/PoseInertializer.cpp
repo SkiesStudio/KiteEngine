@@ -106,6 +106,69 @@ namespace Kite {
         }
     }
 
+    void AnimatorInstanceState::CaptureInertializationForClipJump(
+        const AnimationPose& srcPose, const float* srcCurves,
+        const AnimationPose& prevSrcPose, const float* prevSrcCurves,
+        float srcDt, int32_t targetClipIndex, float targetTimeSeconds,
+        bool loop, float blendDuration, PoseEvalScratch& scratch) {
+        if (!m_Program || !m_Program->Rig || blendDuration <= 1e-5f ||
+            targetClipIndex < 0 || static_cast<size_t>(targetClipIndex) >= m_Program->Clips.size()) {
+            return;
+        }
+        const size_t boneCount = m_Program->Rig->GetBoneCount();
+        const size_t curveCount = m_Program->CurveNames.size();
+        scratch.EnsureCapacity(std::max<uint32_t>(4u, m_Program->RequiredPoseRegisters),
+                               static_cast<uint32_t>(boneCount),
+                               static_cast<uint32_t>(curveCount),
+                               std::max<size_t>(1u, m_Program->Ops.size()));
+
+        constexpr float kEps = 1e-3f;
+        auto& regDst0 = scratch.Registers[2];
+        auto& regDstEps = scratch.Registers[3];
+        SampleClipAndCurves(targetClipIndex, targetTimeSeconds, loop, nullptr, nullptr,
+                            &regDst0.Pose, curveCount ? regDst0.Curves.data() : nullptr);
+        SampleClipAndCurves(targetClipIndex, targetTimeSeconds + kEps, loop, nullptr, nullptr,
+                            &regDstEps.Pose, curveCount ? regDstEps.Curves.data() : nullptr);
+
+        m_Inertializer.Active = true;
+        m_Inertializer.Elapsed = 0.0f;
+        m_Inertializer.Duration = blendDuration;
+
+        const float invSrcDt = (srcDt > 1e-6f) ? (1.0f / srcDt) : 0.0f;
+        const float invDstDt = 1.0f / kEps;
+        const bool havePrev = (invSrcDt > 0.0f) && (prevSrcPose.Transforms.size() == boneCount);
+
+        for (size_t b = 0; b < boneCount; ++b) {
+            const auto& s0 = srcPose.Transforms[b];
+            const auto& d0 = regDst0.Pose.Transforms[b];
+            const auto& de = regDstEps.Pose.Transforms[b];
+
+            m_Inertializer.TransX0[b] = s0.Translation - d0.Translation;
+            const glm::vec3 vSrcT = havePrev ? (s0.Translation - prevSrcPose.Transforms[b].Translation) * invSrcDt : glm::vec3(0.0f);
+            const glm::vec3 vDstT = (de.Translation - d0.Translation) * invDstDt;
+            m_Inertializer.TransV0[b] = vSrcT - vDstT;
+
+            m_Inertializer.RotX0[b] = QuatLogDiff(s0.Rotation, d0.Rotation);
+            const glm::vec3 vSrcR = havePrev ? QuatLogDiff(s0.Rotation, prevSrcPose.Transforms[b].Rotation) * invSrcDt : glm::vec3(0.0f);
+            const glm::vec3 vDstR = QuatLogDiff(de.Rotation, d0.Rotation) * invDstDt;
+            m_Inertializer.RotV0[b] = vSrcR - vDstR;
+
+            m_Inertializer.ScaleX0[b] = s0.Scale - d0.Scale;
+            const glm::vec3 vSrcS = havePrev ? (s0.Scale - prevSrcPose.Transforms[b].Scale) * invSrcDt : glm::vec3(0.0f);
+            const glm::vec3 vDstS = (de.Scale - d0.Scale) * invDstDt;
+            m_Inertializer.ScaleV0[b] = vSrcS - vDstS;
+        }
+        for (size_t c = 0; c < curveCount; ++c) {
+            const float s0c = srcCurves ? srcCurves[c] : 0.0f;
+            const float d0c = regDst0.Curves[c];
+            const float dec = regDstEps.Curves[c];
+            m_Inertializer.CurveX0[c] = s0c - d0c;
+            const float vSrcC = (havePrev && prevSrcCurves) ? (s0c - prevSrcCurves[c]) * invSrcDt : 0.0f;
+            const float vDstC = (dec - d0c) * invDstDt;
+            m_Inertializer.CurveV0[c] = vSrcC - vDstC;
+        }
+    }
+
     bool AnimatorInstanceState::CheckAndStartTransition(bool allowInterruption, PoseEvalScratch& scratch) {
         if (!m_Program || m_CurrentStateIndex < 0) return false;
         if (m_IsTransitioning && !allowInterruption) return false;

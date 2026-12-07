@@ -2,6 +2,7 @@
 #include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/CompiledControllerProgram.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/PoseSearchDatabase.hpp>
 #include <Kite/QuantizedAnimationClip.hpp>
 #include <Kite/SkeletalMeshLOD.hpp>
 #include <algorithm>
@@ -84,6 +85,7 @@ struct AnimationResourceStorage {
     std::unordered_map<ResourceKey3, std::weak_ptr<const AnimationClip>, ResourceKey3Hash> Clips;
     std::unordered_map<ResourceKey2, std::weak_ptr<const SkeletalMesh>, ResourceKey2Hash> Meshes;
     std::unordered_map<ResourceKey3, std::weak_ptr<const CompiledControllerProgram>, ResourceKey3Hash> Programs;
+    std::unordered_map<ResourceKey3, std::weak_ptr<const PoseSearchDatabase>, ResourceKey3Hash> PoseDatabases;
 };
 
 AnimationResourceStorage& GetResourceStorage() {
@@ -193,6 +195,28 @@ void AnimationResourceCache::StoreProgram(const std::string& assetKey,
     storage.Programs[{ assetKey, semanticRevision, rigSignature }] = program;
 }
 
+std::shared_ptr<const PoseSearchDatabase> AnimationResourceCache::FindPoseDatabase(
+    const std::string& pathKey, uint64_t revision, const std::string& rigSignature) const {
+    if (pathKey.empty() || revision == 0) return nullptr;
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    auto it = storage.PoseDatabases.find({ pathKey, revision, rigSignature });
+    if (it == storage.PoseDatabases.end()) return nullptr;
+    auto locked = it->second.lock();
+    if (!locked) { storage.PoseDatabases.erase(it); return nullptr; }
+    return locked;
+}
+
+void AnimationResourceCache::StorePoseDatabase(const std::string& pathKey,
+                                               uint64_t revision,
+                                               const std::string& rigSignature,
+                                               const std::shared_ptr<const PoseSearchDatabase>& db) {
+    if (pathKey.empty() || revision == 0 || !db) return;
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    storage.PoseDatabases[{ pathKey, revision, rigSignature }] = db;
+}
+
 void AnimationResourceCache::Clear() {
     auto& storage = GetResourceStorage();
     std::lock_guard<std::mutex> lock(storage.Mutex);
@@ -200,6 +224,7 @@ void AnimationResourceCache::Clear() {
     storage.Clips.clear();
     storage.Meshes.clear();
     storage.Programs.clear();
+    storage.PoseDatabases.clear();
 }
 
 size_t AnimationResourceCache::GetCachedCount() const {
@@ -208,7 +233,8 @@ size_t AnimationResourceCache::GetCachedCount() const {
     return CountAndPruneMap(storage.Skeletons) +
            CountAndPruneMap(storage.Clips) +
            CountAndPruneMap(storage.Meshes) +
-           CountAndPruneMap(storage.Programs);
+           CountAndPruneMap(storage.Programs) +
+           CountAndPruneMap(storage.PoseDatabases);
 }
 
 void EnumerateSkeletalMeshDependencies(const SkeletalMeshDefinition& def, std::vector<AnimationDependencyEdge>& outEdges) {
@@ -274,6 +300,20 @@ void EnumerateAnimatorControllerDependencies(const AnimatorControllerDefinition&
         if (state.NodeType == AnimationNodeType::Clip) {
             if (IsExternalAssetRef(state.MotionAssetRef)) {
                 outEdges.push_back({ "states[" + state.Id + "].motionAssetRef", state.MotionAssetRef, AnimationDependencyKind::AnimationClip, true });
+            }
+        } else if (state.NodeType == AnimationNodeType::MotionMatching) {
+            if (IsExternalAssetRef(state.MotionAssetRef)) {
+                outEdges.push_back({ "states[" + state.Id + "].motionAssetRef", state.MotionAssetRef, AnimationDependencyKind::PoseSearchDatabase, true });
+            }
+            for (size_t p = 0; p < state.BlendPoints.size(); ++p) {
+                if (IsExternalAssetRef(state.BlendPoints[p].ClipRef)) {
+                    outEdges.push_back({
+                        "states[" + state.Id + "].blendPoints[" + std::to_string(p) + "].clipRef",
+                        state.BlendPoints[p].ClipRef,
+                        AnimationDependencyKind::AnimationClip,
+                        true
+                    });
+                }
             }
         } else {
             for (size_t p = 0; p < state.BlendPoints.size(); ++p) {
@@ -511,5 +551,73 @@ std::shared_ptr<Animator> LoadAnimationAnimator(const std::string& reference,
     animator->SetStateMachine(machine);
     animator->Update(0.0f);
     return animator;
+}
+
+std::shared_ptr<const PoseSearchDatabase> LoadPoseSearchDatabaseResource(
+    const std::string& reference,
+    const std::shared_ptr<const Skeleton>& rig,
+    const std::string& owner,
+    std::string* diagnostic) {
+    if (diagnostic) diagnostic->clear();
+    if (!rig || !rig->IsValid()) {
+        if (diagnostic) *diagnostic = "PoseSearchDatabase load requires a validated target skeleton";
+        return nullptr;
+    }
+    const std::string resolved = ResolveAnimationReference(reference, owner);
+    if (resolved.empty() || !FileSystem::Exists(resolved)) {
+        if (diagnostic) *diagnostic = "Missing PoseSearchDatabase resource: " + reference;
+        return nullptr;
+    }
+    if (!IsNativeKiteAssetPath(resolved)) {
+        if (diagnostic) *diagnostic = "Unsupported PoseSearchDatabase format (expected .kiteasset): " + resolved;
+        return nullptr;
+    }
+
+    const std::string signature = SkeletonDefinition::ComputeSignature(rig->GetBones());
+    const uint64_t revision = ComputeFileRevisionTag(resolved);
+    if (auto cached = AnimationResourceCache::Get().FindPoseDatabase(resolved, revision, signature)) {
+        return cached;
+    }
+
+    const std::vector<uint8_t> rawBytes = FileSystem::ReadBinaryFile(resolved);
+    if (rawBytes.size() >= 4u && std::memcmp(rawBytes.data(), "KTDC", 4) == 0) {
+        std::shared_ptr<PoseSearchDatabase> db;
+        if (!PoseSearchDatabase::DeserializeFromKTDC(rawBytes, db, diagnostic) || !db) {
+            return nullptr;
+        }
+        const std::string& compatSig = db->GetCompatibilitySignature();
+        if (!compatSig.empty() && compatSig != signature) {
+            if (diagnostic) *diagnostic = "PoseSearchDatabase/rig compatibility mismatch: " + reference;
+            return nullptr;
+        }
+        std::shared_ptr<const PoseSearchDatabase> immutableDb = db;
+        AnimationResourceCache::Get().StorePoseDatabase(resolved, revision, signature, immutableDb);
+        return immutableDb;
+    }
+
+    PoseSearchDatabaseDefinition def;
+    if (!AnimationAssetCodec::LoadPoseSearchDatabase(resolved, def, diagnostic)) {
+        return nullptr;
+    }
+    if (!def.CompatibilitySignature.empty() && def.CompatibilitySignature != signature) {
+        if (diagnostic) *diagnostic = "PoseSearchDatabase/rig compatibility mismatch: " + reference;
+        return nullptr;
+    }
+
+    std::vector<std::shared_ptr<const AnimationClip>> clips;
+    clips.reserve(def.ClipRefs.size());
+    for (const auto& clipRef : def.ClipRefs) {
+        auto clip = LoadAnimationClipResource(clipRef, rig, resolved, diagnostic);
+        if (!clip) return nullptr;
+        clips.push_back(std::move(clip));
+    }
+
+    std::shared_ptr<PoseSearchDatabase> builtDb;
+    if (!PoseSearchDatabase::BuildFromClips(def, *rig, clips, builtDb, diagnostic) || !builtDb) {
+        return nullptr;
+    }
+    std::shared_ptr<const PoseSearchDatabase> immutableDb = builtDb;
+    AnimationResourceCache::Get().StorePoseDatabase(resolved, revision, signature, immutableDb);
+    return immutableDb;
 }
 }

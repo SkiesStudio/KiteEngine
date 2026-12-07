@@ -58,13 +58,46 @@ std::shared_ptr<AnimationStateMachine> AnimationAssetCodec::CompileStateMachineF
     if (program && program->SourceDefinition) {
         source = *program->SourceDefinition;
     } else if (!program) {
+        ControllerCompileExtras extras;
         for (const auto& state : definition.States) {
             if (state.NodeType == AnimationNodeType::Clip) {
                 if (!resolveClip(state.MotionAssetRef)) return nullptr;
+            } else if (state.NodeType == AnimationNodeType::MotionMatching) {
+                if (!state.MotionAssetRef.empty()) {
+                    auto db = LoadPoseSearchDatabaseResource(state.MotionAssetRef, rig, ownerPath, diagnostic);
+                    if (db) {
+                        extras.PoseSearchDatabases[state.MotionAssetRef] = db;
+                        for (const auto& cRef : db->GetClipRefs()) {
+                            resolveClip(cRef);
+                        }
+                    }
+                }
+                for (const auto& point : state.BlendPoints) {
+                    if (!point.ClipRef.empty()) {
+                        resolveClip(point.ClipRef);
+                    }
+                }
             } else {
                 if (state.BlendPoints.empty()) return fail("BlendSpace state requires clip samples");
                 for (const auto& point : state.BlendPoints) {
                     if (!resolveClip(point.ClipRef)) return nullptr;
+                }
+            }
+        }
+        for (const auto& node : definition.PoseGraphNodes) {
+            if (node.NodeType == "RuntimeRetarget" && !node.TargetRef.empty()) {
+                const std::string resolvedProf = ResolveAnimationReference(node.TargetRef, ownerPath);
+                if (!resolvedProf.empty() && FileSystem::Exists(resolvedProf)) {
+                    AnimationRetargetProfileDefinition prof;
+                    if (AnimationAssetCodec::LoadRetargetProfile(resolvedProf, prof, diagnostic) && prof.AllowRuntimeRetarget) {
+                        auto srcRig = LoadAnimationSkeleton(prof.SourceSkeletonRef, resolvedProf, diagnostic);
+                        if (srcRig) {
+                            auto table = RuntimeRetargetTable::Compile(prof, srcRig, rig, diagnostic);
+                            if (table) {
+                                extras.RuntimeRetargetTables[node.TargetRef] = table;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -76,7 +109,7 @@ std::shared_ptr<AnimationStateMachine> AnimationAssetCodec::CompileStateMachineF
             if (!resolveClip(action.ClipRef)) return nullptr;
         }
 
-        program = CompiledControllerProgram::Compile(source, rig, resolvedClips, diagnostic);
+        program = CompiledControllerProgram::Compile(source, rig, resolvedClips, diagnostic, &extras);
         if (!program) return nullptr;
         if (!ownerPath.empty()) {
             AnimationResourceCache::Get().StoreProgram(ownerPath, semanticHash, signature, program);

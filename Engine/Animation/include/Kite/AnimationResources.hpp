@@ -11,6 +11,7 @@
 
 namespace Kite {
     struct CompiledControllerProgram;
+    class PoseSearchDatabase;
 
     enum class AnimationDependencyKind : uint32_t {
         Skeleton = 0,
@@ -21,7 +22,8 @@ namespace Kite {
         Material = 5,
         AvatarMask = 6,
         RetargetProfile = 7,
-        SourceImport = 8
+        SourceImport = 8,
+        PoseSearchDatabase = 9
     };
 
     struct AnimationDependencyEdge {
@@ -58,6 +60,14 @@ namespace Kite {
                           const std::string& rigSignature,
                           const std::shared_ptr<const CompiledControllerProgram>& program);
 
+        std::shared_ptr<const PoseSearchDatabase> FindPoseDatabase(const std::string& pathKey,
+                                                                   uint64_t revision,
+                                                                   const std::string& rigSignature) const;
+        void StorePoseDatabase(const std::string& pathKey,
+                               uint64_t revision,
+                               const std::string& rigSignature,
+                               const std::shared_ptr<const PoseSearchDatabase>& db);
+
         KITE_API void Clear();
         size_t GetCachedCount() const;
     };
@@ -70,9 +80,9 @@ namespace Kite {
     // Reads through FileSystem so cooked resources also work in mounted packages.
     KITE_API std::string ResolveAnimationReference(const std::string& reference, const std::string& ownerPath = "");
     KITE_API std::shared_ptr<Skeleton> BuildAnimationSkeleton(const SkeletonDefinition& definition, std::string* diagnostic = nullptr);
-    std::shared_ptr<const Skeleton> LoadAnimationSkeleton(const std::string& reference,
-                                                          const std::string& ownerPath = "",
-                                                          std::string* diagnostic = nullptr);
+    KITE_API std::shared_ptr<const Skeleton> LoadAnimationSkeleton(const std::string& reference,
+                                                                   const std::string& ownerPath = "",
+                                                                   std::string* diagnostic = nullptr);
     KITE_API std::shared_ptr<const AnimationClip> LoadAnimationClipResource(const std::string& reference,
                                                                    const std::shared_ptr<const Skeleton>& rig,
                                                                    const std::string& ownerPath = "",
@@ -84,4 +94,9 @@ namespace Kite {
                                                     std::shared_ptr<const Skeleton> rig,
                                                     const std::string& ownerPath = "",
                                                     std::string* diagnostic = nullptr);
+    KITE_API std::shared_ptr<const PoseSearchDatabase> LoadPoseSearchDatabaseResource(
+        const std::string& reference,
+        const std::shared_ptr<const Skeleton>& rig,
+        const std::string& ownerPath = "",
+        std::string* diagnostic = nullptr);
 }

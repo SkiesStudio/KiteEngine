@@ -32,7 +32,8 @@ namespace Kite {
         NavMesh,
         FoliageSpecies,
         MaterialInstance,
-        MaterialFunction
+        MaterialFunction,
+        PoseSearchDatabase
     };
 
     inline const char* AssetTypeToString(AssetType type) {
@@ -59,6 +60,7 @@ namespace Kite {
             case AssetType::FoliageSpecies:  return "FoliageSpecies";
             case AssetType::MaterialInstance: return "MaterialInstance";
             case AssetType::MaterialFunction: return "MaterialFunction";
+            case AssetType::PoseSearchDatabase: return "PoseSearchDatabase";
             case AssetType::None:
             default:                         return "None";
         }
@@ -87,6 +89,7 @@ namespace Kite {
         if (typeStr == "FoliageSpecies")                         return AssetType::FoliageSpecies;
         if (typeStr == "MaterialInstance")                       return AssetType::MaterialInstance;
         if (typeStr == "MaterialFunction")                       return AssetType::MaterialFunction;
+        if (typeStr == "PoseSearchDatabase")                     return AssetType::PoseSearchDatabase;
         return AssetType::None;
     }
 
@@ -117,6 +120,7 @@ namespace Kite {
                 case AssetKind::FoliageSpecies:  return AssetType::FoliageSpecies;
                 case AssetKind::MaterialInstance: return AssetType::MaterialInstance;
                 case AssetKind::MaterialFunction: return AssetType::MaterialFunction;
+                case AssetKind::PoseSearchDatabase: return AssetType::PoseSearchDatabase;
                 default:                         return AssetType::None;
             }
         }

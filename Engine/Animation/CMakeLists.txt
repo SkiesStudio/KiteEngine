@@ -11,6 +11,7 @@ add_library(KiteAnimation OBJECT
     src/ActionLayerRuntime.cpp
     src/PoseInertializer.cpp
     src/PoseVMExecutor.cpp
+    src/PoseVMExecutor_M38Ops.cpp
     src/AnimationStateMachine.cpp
     src/Animator.cpp
     src/AnimationIK.cpp
@@ -32,6 +33,8 @@ add_library(KiteAnimation OBJECT
     src/SkeletalGeometryCodec.cpp
     src/AnimationRetargeter.cpp
     src/RuntimeRetargetTable.cpp
+    src/PoseSearchDatabase.cpp
+    src/PoseSearchAssetCodec.cpp
     src/RetargetEditorDocument.cpp
     src/AnimationEditorDocument.cpp
     src/AnimatorEditorDocument.cpp
