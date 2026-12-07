@@ -600,7 +600,56 @@ namespace Kite::Detail::SceneExtract {
                         parentInst->EffectiveDefinition, stack.VisualGraph, frameCurveLut, &graphBaseRow);
                     params.CurveLutRows1.w = graphBaseRow;
                 }
-                params.CurveLutMeta = glm::uvec4(128u, 1u, 0u, 0u);
+                uint32_t ffOffset = static_cast<uint32_t>(world.VFX.GpuForceFields.size());
+                uint32_t ffCount = 0u;
+                if (stack.Config.Modules.Forces) {
+                    const size_t maxFields = std::min<size_t>(stack.Config.ForceFields.size(), 32u);
+                    const bool rebaseFieldPos =
+                        (stack.Config.SimulationSpace == ParticleSimulationSpace::World) && motionResolver.ApplyOrigin;
+                    for (size_t fi = 0u; fi < maxFields; ++fi) {
+                        const auto& srcF = stack.Config.ForceFields[fi];
+                        VFXGpuForceField dst{};
+                        glm::vec3 fPos = srcF.Position;
+                        if (rebaseFieldPos &&
+                            (srcF.Type == ForceFieldType::PointAttractor || srcF.Type == ForceFieldType::Vortex)) {
+                            fPos = glm::vec3(glm::dvec3(srcF.Position) - motionResolver.ViewOriginD);
+                        }
+                        const float dirLen = glm::length(srcF.Direction);
+                        const glm::vec3 normDir = (dirLen > 1e-5f) ? (srcF.Direction / dirLen) : glm::vec3(0.0f, 1.0f, 0.0f);
+                        dst.PositionAndRadius = glm::vec4(fPos, srcF.Radius);
+                        dst.DirectionAndStrength = glm::vec4(normDir, srcF.Strength);
+                        dst.Params0 = glm::vec4(srcF.WindInfluence, srcF.GustFrequency, srcF.GustAmplitude, srcF.RadialSuction);
+                        dst.Type = static_cast<uint32_t>(srcF.Type);
+                        dst.Falloff = static_cast<uint32_t>(srcF.Falloff);
+                        dst.AxialLift = srcF.AxialLift;
+                        world.VFX.GpuForceFields.push_back(dst);
+                        ++ffCount;
+                    }
+                }
+                params.CurveLutMeta = glm::uvec4(128u, 1u, ffOffset, ffCount);
+                params.CurlNoiseParams0 = glm::vec4(
+                    stack.Config.CurlNoise.Frequency,
+                    stack.Config.CurlNoise.Strength,
+                    stack.Config.CurlNoise.Lacunarity,
+                    stack.Config.CurlNoise.Persistence);
+                const float curlOctavesF =
+                    (stack.Config.CurlNoise.Enabled && stack.Config.CurlNoise.Strength != 0.0f)
+                        ? static_cast<float>(std::max(1u, stack.Config.CurlNoise.Octaves))
+                        : 0.0f;
+                params.CurlNoiseScrollAndOctaves = glm::vec4(stack.Config.CurlNoise.ScrollSpeed, curlOctavesF);
+                params.LwcOriginShiftAndBuoyancy = glm::vec4(
+                    0.0f, 0.0f, 0.0f,
+                    stack.Config.Modules.Forces ? stack.Config.Buoyancy : 0.0f);
+                params.OrbitalVelAndRadial = glm::vec4(
+                    stack.Config.OrbitalVelocity, stack.Config.OrbitalRadialVelocity);
+                params.OrbitalCenterAndFlags = glm::vec4(
+                    stack.Config.OrbitalCenterOffset,
+                    stack.Config.OrbitalVelocityEnabled ? 1.0f : 0.0f);
+                if (stack.Config.Modules.Forces && glm::length(stack.Config.Wind) > 1e-5f) {
+                    params.EmitterWindAndInfluence = glm::vec4(stack.Config.Wind, stack.Config.WindInfluence);
+                } else {
+                    params.EmitterWindAndInfluence = glm::vec4(0.0f);
+                }
                 const uint32_t packedWindInf = static_cast<uint32_t>(
                     std::clamp(stack.Config.WindInfluence, 0.0f, 16.0f) * 4095.0f + 0.5f);
                 simFlags |= (packedWindInf & 0xFFFFu) << 16u;

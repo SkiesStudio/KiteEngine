@@ -7,6 +7,7 @@
 
 #include "VFXHashPRNG.hlsli"
 #include "WindCommon.hlsli"
+#include "VFXSimParityCommon.hlsli"
 
 struct VFXGpuParticleState {
     float3 Position;
@@ -31,15 +32,6 @@ struct VFXGpuBridgeSpawn {
     float3 Velocity;
     uint   SeedSalt;
     float4 Color;
-};
-
-struct VFXGpuForceField {
-    float3 PositionOrDirection;
-    float  Strength;
-    float3 Axis;
-    uint   Type;
-    float4 Params0; // x = Radius, y = Falloff, z = Attenuation, w = SpaceAndEnabled
-    float4 Reserved;
 };
 
 struct VFXRenderParticle {
@@ -336,12 +328,10 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
                 bool isLocalSim = (u_FlagsAndBridge.x != 0u);
                 float3 accel = float3(
                     u_ConstantAccelAndGravity.x,
-                    u_ConstantAccelAndGravity.y + u_ConstantAccelAndGravity.w,
+                    u_ConstantAccelAndGravity.y + u_ConstantAccelAndGravity.w + u_LwcOriginShiftAndBuoyancy.w,
                     u_ConstantAccelAndGravity.z);
-                if (u_CurveLutRows1.y != 0xFFFFFFFFu) {
-                    float3 forceVec = VFXSampleLutRow(u_CurveLutRows1.y, normAge).xyz;
-                    bool forceLocal = (u_FlagsAndBridge.w & 128u) != 0u;
-                    accel += VFXTransformVecSpace(forceVec, forceLocal, isLocalSim);
+                if (dot(u_EmitterWindAndInfluence.xyz, u_EmitterWindAndInfluence.xyz) > 1e-10) {
+                    accel += (u_EmitterWindAndInfluence.xyz - s.Velocity) * u_EmitterWindAndInfluence.w;
                 }
                 if ((u_FlagsAndBridge.w & 16u) != 0u) {
                     float windInf = float(u_FlagsAndBridge.w >> 16u) / 4095.0;
@@ -359,9 +349,31 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
                     }
                     accel += (windSim - s.Velocity) * windInf;
                 }
-                s.Velocity += accel * dt;
+                uint ffCount = min(u_CurveLutMeta.w, 32u);
+                [loop]
+                for (uint fi = 0u; fi < ffCount; ++fi) {
+                    accel += KiteEvalForceField(g_ForceFields[u_CurveLutMeta.z + fi], s.Position, s.Velocity, u_TimeAndDrag.y);
+                }
+                if (u_CurlNoiseScrollAndOctaves.w > 0.5 && u_CurlNoiseParams0.y != 0.0) {
+                    uint oct = max(1u, uint(u_CurlNoiseScrollAndOctaves.w + 0.5));
+                    accel += VFXEvaluateCurlNoiseAnimated(
+                        s.Position,
+                        u_TimeAndDrag.y,
+                        u_CurlNoiseParams0.x,
+                        u_CurlNoiseParams0.y,
+                        u_CurlNoiseScrollAndOctaves.xyz,
+                        oct,
+                        u_CurlNoiseParams0.z,
+                        u_CurlNoiseParams0.w);
+                }
+                if (u_CurveLutRows1.y != 0xFFFFFFFFu) {
+                    float3 forceVec = VFXSampleLutRow(u_CurveLutRows1.y, normAge).xyz;
+                    bool forceLocal = (u_FlagsAndBridge.w & 128u) != 0u;
+                    accel += VFXTransformVecSpace(forceVec, forceLocal, isLocalSim);
+                }
                 float dragFactor = max(0.0, 1.0 - u_TimeAndDrag.z * dt);
                 s.Velocity *= dragFactor;
+                s.Velocity += accel * dt;
                 float3 currentVel = s.Velocity;
                 if ((u_FlagsAndBridge.w & 512u) != 0u && u_CurveLutRows0.w != 0xFFFFFFFFu) {
                     float fracSpeed = VFXRandFloat01(u_CountsAndSeed.z, u_CountsAndSeed.w, s.SeedUID, VFX_SALT_SPEED_CURVE_FRAC, 0u);
@@ -372,6 +384,18 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
                     float3 velVec = VFXSampleLutRow(u_CurveLutRows1.x, normAge).xyz;
                     bool velLocal = (u_FlagsAndBridge.w & 64u) != 0u;
                     currentVel += VFXTransformVecSpace(velVec, velLocal, isLocalSim);
+                }
+                if (u_OrbitalCenterAndFlags.w > 0.5) {
+                    float3 centerSim = isLocalSim
+                        ? u_OrbitalCenterAndFlags.xyz
+                        : mul(u_LocalToWorld, float4(u_OrbitalCenterAndFlags.xyz, 1.0)).xyz;
+                    float3 radialVec = s.Position - centerSim;
+                    float3 omegaSim = VFXTransformVecSpace(u_OrbitalVelAndRadial.xyz, true, isLocalSim);
+                    currentVel += cross(omegaSim, radialVec);
+                    float rLen = length(radialVec);
+                    if (rLen > 1e-5 && u_OrbitalVelAndRadial.w != 0.0) {
+                        currentVel += (radialVec / rLen) * u_OrbitalVelAndRadial.w;
+                    }
                 }
                 s.Position += currentVel * dt;
                 s.Rotation += s.AngularVelocity * dt;
