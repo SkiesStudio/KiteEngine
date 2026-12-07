@@ -557,4 +557,8 @@ namespace Kite {
         return m_VFXViewPreparePass->ReadbackViewSortDiagnosticsForTest(viewKey, poolKey, out);
     }
 
+    uint32_t RHISceneRenderer::GetForwardPoolAllocatedSetsTotalForTest() const {
+        return m_ForwardOpaquePass ? m_ForwardOpaquePass->GetTotalAllocatedDescriptorSetsForTest() : 0u;
+    }
+
 } // namespace Kite

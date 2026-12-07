@@ -314,6 +314,21 @@ namespace Kite::Passes {
                                        const std::optional<GeometrySurfaceFrameBinding>& binding,
                                        PassRecorder& recorder);
 
+        /// Non-owning handle pair referencing a pool-owned descriptor set without retaining stale pools.
+        struct CachedDescriptorSet {
+            RHI::RHIResourceHandle PoolHandle{};
+            RHI::RHIResourceHandle SetHandle{};
+            nri::DescriptorSet* Set = nullptr;
+        };
+        /// Returns an idle descriptor set from `cache` for `pool`, or allocates and caches one.
+        /// ForwardDescriptorPool is never reset across frames, and per-stage caches prevent sibling
+        /// stages (MotionVectors/ReactiveMask/VisComposite) from aliasing sets during Prepare before Record pins them.
+        nri::DescriptorSet* AcquireReusableDescriptorSet(
+            std::vector<CachedDescriptorSet>& cache,
+            RHI::RHIDescriptorPool& pool,
+            const RHI::RHIPipelineLayout& layout,
+            uint32_t setIndex) const;
+
         bool CompileShaders(const RHI::RHIDevice& device);
         bool CreateVelocityPipelineLayout();
         bool CreateVelocityPipeline();
@@ -345,6 +360,9 @@ namespace Kite::Passes {
         bool m_Initialized = false;
         mutable std::unordered_map<uint64_t, RHI::RHIResourceRef<nri::Pipeline>> m_LocalPipelineCache;
         mutable uint64_t m_LocalPipelineCacheEpoch = 0;
+        mutable std::vector<CachedDescriptorSet> m_MotionVectorsSpace2Sets;
+        mutable std::vector<CachedDescriptorSet> m_VisCompositeSets;
+        mutable std::vector<CachedDescriptorSet> m_ReactiveMaskSpace2Sets;
         std::optional<GeometrySurfaceFrameBinding> m_Frame;
         PassRecorder m_Recorder;
         StagePass m_SurfaceNormalStage{*this, GeometrySurfaceMode::SurfaceNormals};

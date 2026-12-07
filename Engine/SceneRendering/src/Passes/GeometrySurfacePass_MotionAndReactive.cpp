@@ -588,7 +588,8 @@ namespace Kite::Passes {
                 nri::Descriptor* prevSRV = (f.PrevDecalCorrespondenceHash && f.PrevDecalCorrespondenceHash->IsValid())
                     ? f.PrevDecalCorrespondenceHash->GetSRV() : m_FallbackDecalHashTexture.GetSRV();
                 if (f.ForwardDescriptorPool && f.ForwardDescriptorPool->IsValid()) {
-                    f.PreparedVelocitySpace2Set = f.ForwardDescriptorPool->AllocateDescriptorSet(m_VelocityMeshPipelineLayout, 2u);
+                    f.PreparedVelocitySpace2Set = AcquireReusableDescriptorSet(
+                        m_MotionVectorsSpace2Sets, *f.ForwardDescriptorPool, m_VelocityMeshPipelineLayout, 2u);
                     if (!f.PreparedVelocitySpace2Set ||
                         !f.ForwardDescriptorPool->UpdateTextureRange(f.PreparedVelocitySpace2Set, 0u, 0u, { currSRV, prevSRV }) ||
                         !passGraph.DeclareRead("MotionVectors", f.PreparedVelocitySpace2Set) ||
@@ -631,7 +632,8 @@ namespace Kite::Passes {
                     !f.VisReceiverMotionValidityTex || !f.VisReceiverMotionValidityTex->IsValid()) {
                     return RenderPassResult::Failed("GeometrySurfacePass: MotionVectorsVisComposite missing pool or ReceiverMotionValidity");
                 }
-                f.PreparedVisMotionCompositeSet = f.ForwardDescriptorPool->AllocateDescriptorSet(m_VelVisCompositeLayout, 0u);
+                f.PreparedVisMotionCompositeSet = AcquireReusableDescriptorSet(
+                    m_VisCompositeSets, *f.ForwardDescriptorPool, m_VelVisCompositeLayout, 0u);
                 if (!f.PreparedVisMotionCompositeSet ||
                     !f.ForwardDescriptorPool->UpdateTextureRange(f.PreparedVisMotionCompositeSet, 0u, 0u,
                         { f.VisReceiverMotionValidityTex->GetSRV() }) ||
@@ -646,7 +648,8 @@ namespace Kite::Passes {
                 nri::Descriptor* currSRV = m_FallbackDecalHashTexture.GetSRV();
                 nri::Descriptor* prevSRV = m_FallbackDecalHashTexture.GetSRV();
                 if (f.ForwardDescriptorPool && f.ForwardDescriptorPool->IsValid()) {
-                    f.PreparedVelocitySpace2Set = f.ForwardDescriptorPool->AllocateDescriptorSet(m_VelocityMeshPipelineLayout, 2u);
+                    f.PreparedVelocitySpace2Set = AcquireReusableDescriptorSet(
+                        m_ReactiveMaskSpace2Sets, *f.ForwardDescriptorPool, m_VelocityMeshPipelineLayout, 2u);
                     if (!f.PreparedVelocitySpace2Set ||
                         !f.ForwardDescriptorPool->UpdateTextureRange(f.PreparedVelocitySpace2Set, 0u, 0u, { currSRV, prevSRV }) ||
                         !passGraph.DeclareRead("ReactiveMask", f.PreparedVelocitySpace2Set) ||

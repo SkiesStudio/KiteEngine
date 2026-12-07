@@ -3139,3 +3139,23 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM38RuntimeRetargetAndMotionMatchTests PROPERTIES LABELS "m38;animation;retarget;motionmatch;cpu" TIMEOUT 180)
+
+add_executable(KiteGeometrySurfaceSteadyStateTests
+    src/Test_GeometrySurfaceSteadyState.cpp
+)
+target_link_libraries(KiteGeometrySurfaceSteadyStateTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteGeometrySurfaceSteadyStateTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteGeometrySurfaceSteadyStateTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteGeometrySurfaceSteadyStateTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteGeometrySurfaceSteadyStateTests
+    COMMAND KiteGeometrySurfaceSteadyStateTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteGeometrySurfaceSteadyStateTests PROPERTIES LABELS "render;gpu;validation" TIMEOUT 300)

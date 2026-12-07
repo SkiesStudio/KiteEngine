@@ -186,6 +186,13 @@ namespace Kite::Passes {
         CameraIndirectCullStagePass& CameraIndirectCullStage() { return m_CameraIndirectStage; }
         uint32_t GetCameraIndirectBatchCount() const { return m_CameraIndirectActive ? static_cast<uint32_t>(m_IndirectBuckets.size()) : 0u; }
         uint32_t GetCameraIndirectCandidateCount() const { return m_CameraIndirectCandidateCount; }
+        uint32_t GetTotalAllocatedDescriptorSetsForTest() const {
+            uint32_t total = 0u;
+            for (const auto& slot : m_Slots) {
+                total += slot.DescriptorPool.GetAllocatedSetCount();
+            }
+            return total;
+        }
 
         void SetDependencies(ShadowPass* shadowPass,
                              SceneDrawListBuilder* drawListBuilder,

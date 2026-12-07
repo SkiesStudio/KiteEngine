@@ -85,6 +85,58 @@ namespace Kite::Passes {
     }
 
 
+    nri::DescriptorSet* GeometrySurfacePass::AcquireReusableDescriptorSet(
+        std::vector<CachedDescriptorSet>& cache,
+        RHI::RHIDescriptorPool& pool,
+        const RHI::RHIPipelineLayout& layout,
+        uint32_t setIndex) const {
+        if (!pool.IsValid() || !layout.IsValid()) {
+            return nullptr;
+        }
+
+        auto& resources = RHI::RHIDevice::Get().GetResources();
+        const RHI::RHIResourceHandle poolHandle = pool.AcquireLease().GetHandle();
+        if (!poolHandle) {
+            return nullptr;
+        }
+
+        for (size_t i = 0; i < cache.size();) {
+            const auto& entry = cache[i];
+            if (!entry.Set || !entry.SetHandle || entry.PoolHandle.Epoch != poolHandle.Epoch) {
+                cache[i] = cache.back();
+                cache.pop_back();
+                continue;
+            }
+            const RHI::RHIResourceLease setLease = resources.Acquire(entry.SetHandle);
+            if (!setLease.IsLive()) {
+                cache[i] = cache.back();
+                cache.pop_back();
+                continue;
+            }
+            if (entry.PoolHandle == poolHandle && !resources.IsInUse(setLease)) {
+                return entry.Set;
+            }
+            ++i;
+        }
+
+        nri::DescriptorSet* allocated = pool.AllocateDescriptorSet(layout, setIndex);
+        if (!allocated) {
+            return nullptr;
+        }
+
+        const RHI::RHIResourceHandle setHandle = resources.AcquireNative(allocated).GetHandle();
+        if (!setHandle) {
+            return nullptr;
+        }
+
+        cache.push_back(CachedDescriptorSet{
+            .PoolHandle = poolHandle,
+            .SetHandle = setHandle,
+            .Set = allocated,
+        });
+        return allocated;
+    }
+
     void GeometrySurfacePass::Shutdown() {
         m_Frame.reset();
         m_Recorder.Reset();
@@ -98,6 +150,9 @@ namespace Kite::Passes {
         m_FallbackVelocitySpace2Set = nullptr;
         m_FallbackVelocitySpace2Pool.Shutdown();
         m_FallbackDecalHashTexture.Shutdown();
+        m_MotionVectorsSpace2Sets.clear();
+        m_VisCompositeSets.clear();
+        m_ReactiveMaskSpace2Sets.clear();
         m_LocalPipelineCache.clear();
         m_LocalPipelineCacheEpoch = 0;
         m_SurfaceNormalPixelShader = {};

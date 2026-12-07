@@ -449,6 +449,7 @@ namespace Kite {
         KITE_API void RetireView(uint64_t viewKey);
         KITE_API size_t GetDecalViewHistoryCountForTest() const;
         KITE_API uint64_t GetLastProductViewKeyForTest() const { return m_LastViewKey; }
+        KITE_API uint32_t GetForwardPoolAllocatedSetsTotalForTest() const;
         KITE_API const RHI::RHITexture* GetLastOpaqueSceneNormalTexture() const;
         SkyboxComponent& GetSkyboxParameters();
         nri::Pipeline* GetSkyboxPipeline() const;
