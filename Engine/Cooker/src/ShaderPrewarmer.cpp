@@ -179,12 +179,29 @@ namespace Kite {
                     { "PSReceiverPrep", S::Fragment }
                 } },
                 { "VFXGpuUberCS.hlsl", {
+                    { "PrepareEventRingCS", S::Compute },
                     { "InitPoolCS", S::Compute },
                     { "PrepareTickCS", S::Compute },
                     { "UpdateAndCompactCS", S::Compute },
                     { "ReserveSpawnCS", S::Compute },
                     { "SpawnCS", S::Compute },
                     { "FinalizeIndirectCS", S::Compute }
+                } },
+                { "VFXGpuRibbonCS.hlsl", {
+                    { "InitRibbonTrailsCS", S::Compute },
+                    { "PrepareRibbonTickCS", S::Compute },
+                    { "UpdateRibbonTrailsAndBuildCS", S::Compute },
+                    { "FinalizeRibbonIndirectCS", S::Compute }
+                } },
+                { "VFXOffscreenComposite.hlsl", {
+                    { "VSMainFullscreen", S::Vertex },
+                    { "PSDownsampleDepth", S::Fragment },
+                    { "PSBilateralComposite", S::Fragment }
+                } },
+                { "VFXMergeParticleLights.hlsl", {
+                    { "ClearParticleLightStagingCS", S::Compute },
+                    { "ExtractGpuParticleLightsCS", S::Compute },
+                    { "VFXMergeParticleLightsCS", S::Compute }
                 } },
                 { "VFXViewPrepareCS.hlsl", {
                     { "ResetViewCountersCS", S::Compute },

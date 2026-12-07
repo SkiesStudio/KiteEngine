@@ -792,6 +792,36 @@ add_test(
 )
 set_tests_properties(KiteM39HalfResLightsVectorFieldsTests_GPU PROPERTIES LABELS "gpu;vfx;m39;validation" TIMEOUT 300)
 
+add_executable(KiteM39MeshSurfaceBeamDecalTests
+    src/Test_M39MeshSurfaceBeamDecal.cpp
+)
+target_link_libraries(KiteM39MeshSurfaceBeamDecalTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM39MeshSurfaceBeamDecalTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM39MeshSurfaceBeamDecalTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM39MeshSurfaceBeamDecalTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM39MeshSurfaceBeamDecalTests
+    COMMAND KiteM39MeshSurfaceBeamDecalTests --cpu-only
+)
+set_tests_properties(KiteM39MeshSurfaceBeamDecalTests PROPERTIES LABELS "cpu;vfx;m39" TIMEOUT 120)
+
+add_test(
+    NAME KiteM39MeshSurfaceBeamDecalTests_GPU
+    COMMAND KiteM39MeshSurfaceBeamDecalTests --gpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM39MeshSurfaceBeamDecalTests_GPU PROPERTIES LABELS "gpu;vfx;m39;validation" TIMEOUT 300)
+
 add_executable(KiteM28ContractAndPolicyTests
     src/Test_M28ContractAndPolicy.cpp
 )

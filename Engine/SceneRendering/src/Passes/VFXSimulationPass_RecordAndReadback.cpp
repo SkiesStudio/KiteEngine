@@ -91,25 +91,39 @@ namespace Kite::Passes {
         }
 
         std::vector<RenderGraph::Use> simTexUses;
-        if (lutRes != UINT32_MAX) {
-            simTexUses.push_back({ lutRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
+        std::vector<const nri::Texture*> seenSimTextures;
+        auto pushSimTexOnce = [&](RenderGraph::Resource res, const nri::Texture* nativeTex) {
+            if (res == UINT32_MAX || !nativeTex) return;
+            if (std::find(seenSimTextures.begin(), seenSimTextures.end(), nativeTex) != seenSimTextures.end()) {
+                return;
+            }
+            seenSimTextures.push_back(nativeTex);
+            simTexUses.push_back({ res, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
                                    RenderGraph::Load::None, RenderGraph::Store::Preserve });
+        };
+        if (slot.CurveLutTexture.IsValid()) {
+            pushSimTexOnce(lutRes, slot.CurveLutTexture.GetNative());
+        } else if (auto whiteTex = RHIMaterial::GetDefaultWhiteTexture(); whiteTex && whiteTex->IsValid()) {
+            pushSimTexOnce(lutRes, whiteTex->GetNative());
         }
-        if (depthRes != UINT32_MAX) {
-            simTexUses.push_back({ depthRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
-                                   RenderGraph::Load::None, RenderGraph::Store::Preserve });
+        if (hasBoundPrevDepth) {
+            pushSimTexOnce(depthRes, slot.BoundPrevDepthTexture->GetNative());
+        } else if (m_DummyDepthTexture.IsValid()) {
+            pushSimTexOnce(depthRes, m_DummyDepthTexture.GetNative());
         }
         for (size_t bIdx = 0u; bIdx < m_FrameBridgeBindings.size(); ++bIdx) {
             const RHITexture* vfTex = m_FrameBridgeBindings[bIdx].VectorFieldTexture;
             if (!vfTex || !vfTex->IsValid()) continue;
+            nri::Texture* nativeVf = vfTex->GetNative();
+            if (!nativeVf ||
+                std::find(seenSimTextures.begin(), seenSimTextures.end(), nativeVf) != seenSimTextures.end()) {
+                continue;
+            }
             const std::string vfName = (bIdx == 0u)
                 ? std::string("VFXDummyVectorField3D")
                 : ("VFXVectorField3D_" + std::to_string(bIdx));
-            const RenderGraph::Resource vfRes = graph.Import(vfName, vfTex->GetNative(), true);
-            if (vfRes != UINT32_MAX) {
-                simTexUses.push_back({ vfRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
-                                       RenderGraph::Load::None, RenderGraph::Store::Preserve });
-            }
+            const RenderGraph::Resource vfRes = graph.Import(vfName, nativeVf, true);
+            pushSimTexOnce(vfRes, nativeVf);
         }
         std::vector<std::string> deps;
         if (doLutUpload) deps.emplace_back("VFXCurveLutUpload");
@@ -184,38 +198,49 @@ namespace Kite::Passes {
         if (m_EventCounters.IsValid()) {
             (void)graph.DeclareBuffer(GetName(), m_EventCounters.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "EventCounters");
         }
+        std::vector<RHIResourceHandle> seenReadBuffers;
+        auto declareReadBufferOnce = [&](const RHIResourceLease& lease, const char* label) {
+            if (!lease.IsLive()) return;
+            const RHIResourceHandle handle = lease.GetHandle();
+            if (!handle ||
+                std::find(seenReadBuffers.begin(), seenReadBuffers.end(), handle) != seenReadBuffers.end()) {
+                return;
+            }
+            seenReadBuffers.push_back(handle);
+            (void)graph.DeclareBuffer(GetName(), lease, RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, label);
+        };
         if (m_DummyMeshAliasBuffer.IsValid()) {
-            (void)graph.DeclareBuffer(GetName(), m_DummyMeshAliasBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyMeshAlias");
+            declareReadBufferOnce(m_DummyMeshAliasBuffer.AcquireLease(), "DummyMeshAlias");
         }
         if (m_DummyMeshVertexBuffer.IsValid()) {
-            (void)graph.DeclareBuffer(GetName(), m_DummyMeshVertexBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyMeshVert");
+            declareReadBufferOnce(m_DummyMeshVertexBuffer.AcquireLease(), "DummyMeshVert");
         }
         if (m_DummySkeletalVertexBuffer.IsValid()) {
-            (void)graph.DeclareBuffer(GetName(), m_DummySkeletalVertexBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummySkelVert");
+            declareReadBufferOnce(m_DummySkeletalVertexBuffer.AcquireLease(), "DummySkelVert");
         }
         if (m_DummySkinPaletteBuffer.IsValid()) {
-            (void)graph.DeclareBuffer(GetName(), m_DummySkinPaletteBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummySkinPal");
+            declareReadBufferOnce(m_DummySkinPaletteBuffer.AcquireLease(), "DummySkinPal");
         }
         if (m_DummyMorphDeltaBuffer.IsValid()) {
-            (void)graph.DeclareBuffer(GetName(), m_DummyMorphDeltaBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyMorphDelta");
+            declareReadBufferOnce(m_DummyMorphDeltaBuffer.AcquireLease(), "DummyMorphDelta");
         }
         if (m_DummyMorphWeightBuffer.IsValid()) {
-            (void)graph.DeclareBuffer(GetName(), m_DummyMorphWeightBuffer.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "DummyMorphWt");
+            declareReadBufferOnce(m_DummyMorphWeightBuffer.AcquireLease(), "DummyMorphWt");
         }
         for (const auto& b : m_FrameBridgeBindings) {
             if (b.MeshAliasBuffer && b.MeshAliasBuffer->IsValid()) {
-                (void)graph.DeclareBuffer(GetName(), b.MeshAliasBuffer->AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "MeshSurfaceAlias");
+                declareReadBufferOnce(b.MeshAliasBuffer->AcquireLease(), "MeshSurfaceAlias");
             }
             if (b.MeshVertexBuffer && b.MeshVertexBuffer->IsValid()) {
-                (void)graph.DeclareBuffer(GetName(), b.MeshVertexBuffer->AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "MeshSurfaceVert");
+                declareReadBufferOnce(b.MeshVertexBuffer->AcquireLease(), "MeshSurfaceVert");
             }
             if (b.SkeletalVertexLease.IsLive()) {
-                (void)graph.DeclareBuffer(GetName(), b.SkeletalVertexLease, RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "SkelSourceVert");
+                declareReadBufferOnce(b.SkeletalVertexLease, "SkelSourceVert");
             }
         }
         for (const auto& skLease : m_BoundSkinningLeases) {
             if (skLease.IsLive()) {
-                (void)graph.DeclareBuffer(GetName(), skLease, RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "SkelSkinningBuf");
+                declareReadBufferOnce(skLease, "SkelSkinningBuf");
             }
         }
 
