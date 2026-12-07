@@ -49,6 +49,7 @@ namespace Kite::Passes {
             slot.AsyncCountersReadbackBuffer.Shutdown();
             slot.WriteArgsBridgeSet = nullptr;
             slot.IndirectBridgeSet = nullptr;
+            slot.IndirectBridgeSets.clear();
             slot.WriteArgsUavSets.clear();
             slot.IndirectUavSets.clear();
             slot.RibbonUavSets.clear();
@@ -71,6 +72,15 @@ namespace Kite::Passes {
         }
         m_Slots.clear();
         m_FallbackDepthHistory.clear();
+        for (auto& [hash, entry] : m_VectorFieldCache) {
+            if (entry.TrackedBytes > 0ull) {
+                MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXVectorFields, entry.TrackedBytes);
+                entry.TrackedBytes = 0ull;
+            }
+            entry.Texture.Shutdown();
+        }
+        m_VectorFieldCache.clear();
+        m_FrameVectorFieldTextures.clear();
         m_DepthCopyStage.SetFrameInputs({});
         m_ScratchCBBytes.clear();
         m_ScratchRibbonCBBytes.clear();
@@ -85,8 +95,10 @@ namespace Kite::Passes {
         m_DummyDepthStaging.Shutdown();
         m_DummyDepthTexture.Shutdown();
         m_DummyDepthUploaded = false;
+        m_DummyVectorField3D.Shutdown();
         m_LutSampler.Shutdown();
         m_DepthPointSampler.Shutdown();
+        m_WrapSampler.Shutdown();
         m_EventRingParity = 0u;
         m_EventRingInitialized = false;
         (void)kEventRingMaxChannels;
@@ -164,7 +176,7 @@ namespace Kite::Passes {
             space2Ranges[0].descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
             space2Ranges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
             space2Ranges[1].baseRegisterIndex = 4u;
-            space2Ranges[1].descriptorNum = 2u; // t4 = CurveLutAtlas, t5 = PrevSceneDepth
+            space2Ranges[1].descriptorNum = 3u; // t4 = CurveLutAtlas, t5 = PrevSceneDepth, t6 = VectorField3D
             space2Ranges[1].descriptorType = nri::DescriptorType::TEXTURE;
             space2Ranges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
             space2Ranges[2].baseRegisterIndex = 8u;
@@ -172,7 +184,7 @@ namespace Kite::Passes {
             space2Ranges[2].descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
             space2Ranges[2].shaderStages = nri::StageBits::COMPUTE_SHADER;
             space2Ranges[3].baseRegisterIndex = 0u;
-            space2Ranges[3].descriptorNum = 2u; // s0 = Linear Clamp, s1 = Point Clamp
+            space2Ranges[3].descriptorNum = 3u; // s0 = Linear Clamp, s1 = Point Clamp, s2 = Linear Wrap
             space2Ranges[3].descriptorType = nri::DescriptorType::SAMPLER;
             space2Ranges[3].shaderStages = nri::StageBits::COMPUTE_SHADER;
             space2Ranges[4].baseRegisterIndex = 10u;
@@ -348,8 +360,20 @@ namespace Kite::Passes {
             m_DummyDepthUploaded = false;
         }
 
+        {
+            const auto vfDesc = RHITextureDesc::Volume3D(1u, 1u, 1u, RHITextureFormat::RGBA16_FLOAT, "VFXSim_DummyVectorField3D");
+            if (!m_DummyVectorField3D.Init(vfDesc)) {
+                return false;
+            }
+            const std::array<uint16_t, 4> zeroHalf{};
+            if (!m_DummyVectorField3D.UploadVolume3D(zeroHalf.data(), sizeof(zeroHalf), nri::StageBits::COMPUTE_SHADER)) {
+                return false;
+            }
+        }
+
         if (!m_LutSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
-            !m_DepthPointSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
+            !m_DepthPointSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge)) ||
+            !m_WrapSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::Repeat))) {
             return false;
         }
 
@@ -389,18 +413,20 @@ namespace Kite::Passes {
                 }
             }
             RHIDescriptorPoolDesc poolDesc{};
-            poolDesc.MaxDescriptorSets = kMaxInitialSlotUavSets * 3u + 8u;
-            poolDesc.MaxConstantBuffers = 8u;
-            poolDesc.MaxStorageStructuredBuffers = kMaxInitialSlotUavSets * 25u + 16u;
-            poolDesc.MaxStructuredBuffers = 64u;
-            poolDesc.MaxTextures = 32u;
-            poolDesc.MaxSamplers = 16u;
+            poolDesc.MaxDescriptorSets = kMaxInitialSlotUavSets * 3u + 16u;
+            poolDesc.MaxConstantBuffers = 16u;
+            poolDesc.MaxStorageStructuredBuffers = kMaxInitialSlotUavSets * 25u + 40u;
+            poolDesc.MaxStructuredBuffers = 96u;
+            poolDesc.MaxTextures = 64u;
+            poolDesc.MaxSamplers = 48u;
             poolDesc.DebugName = "VFXSimDescriptorPool_" + std::to_string(i);
             if (!slot.DescriptorPool.Init(poolDesc)) {
                 return false;
             }
             slot.WriteArgsBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutWriteArgs, 1u);
             slot.IndirectBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 1u);
+            slot.IndirectBridgeSets.clear();
+            if (slot.IndirectBridgeSet) slot.IndirectBridgeSets.push_back(slot.IndirectBridgeSet);
             if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet || !UpdateSlotSpace2Set(slot)) {
                 return false;
             }
@@ -408,14 +434,19 @@ namespace Kite::Passes {
         return true;
     }
 
-    bool VFXSimulationPass::EnsureSlotDescriptorSets(FrameSlot& slot, uint32_t emitterCount) {
+    bool VFXSimulationPass::EnsureSlotDescriptorSets(FrameSlot& slot, uint32_t emitterCount, uint32_t bridgeSetCount) {
+        const uint32_t wantBridgeSets = std::max(1u, bridgeSetCount);
         if (emitterCount <= slot.WriteArgsUavSets.size() &&
             emitterCount <= slot.IndirectUavSets.size() &&
-            emitterCount <= slot.RibbonUavSets.size()) {
+            emitterCount <= slot.RibbonUavSets.size() &&
+            wantBridgeSets <= slot.IndirectBridgeSets.size()) {
             return true;
         }
         const uint32_t needed = emitterCount;
-        if (needed > kMaxInitialSlotUavSets) {
+        const bool poolNeedsRebuild =
+            (needed > kMaxInitialSlotUavSets && needed > slot.WriteArgsUavSets.size()) ||
+            (wantBridgeSets > 8u && wantBridgeSets > slot.IndirectBridgeSets.size());
+        if (poolNeedsRebuild) {
             slot.DescriptorPool.Shutdown();
             slot.WriteArgsUavSets.clear();
             slot.IndirectUavSets.clear();
@@ -424,24 +455,36 @@ namespace Kite::Passes {
             slot.CachedRibbonUavKeys.clear();
             slot.WriteArgsBridgeSet = nullptr;
             slot.IndirectBridgeSet = nullptr;
+            slot.IndirectBridgeSets.clear();
 
-            const uint32_t setCap = NextPow2(needed + 8u, kMaxInitialSlotUavSets + 8u);
+            const uint32_t setCap = NextPow2(std::max(needed, static_cast<uint32_t>(slot.WriteArgsUavSets.size())) + 8u, kMaxInitialSlotUavSets + 8u);
+            const uint32_t brCap = NextPow2(wantBridgeSets + 4u, 8u);
             RHIDescriptorPoolDesc poolDesc{};
-            poolDesc.MaxDescriptorSets = setCap * 3u + 8u;
-            poolDesc.MaxConstantBuffers = 8u;
-            poolDesc.MaxStorageStructuredBuffers = setCap * 25u + 16u;
-            poolDesc.MaxStructuredBuffers = 64u;
-            poolDesc.MaxTextures = 32u;
-            poolDesc.MaxSamplers = 16u;
+            poolDesc.MaxDescriptorSets = setCap * 3u + brCap + 8u;
+            poolDesc.MaxConstantBuffers = brCap + 8u;
+            poolDesc.MaxStorageStructuredBuffers = setCap * 25u + brCap * 4u + 16u;
+            poolDesc.MaxStructuredBuffers = brCap * 5u + 32u;
+            poolDesc.MaxTextures = brCap * 4u + 16u;
+            poolDesc.MaxSamplers = brCap * 4u + 16u;
             poolDesc.DebugName = "VFXSimDescriptorPool_Expanded";
             if (!slot.DescriptorPool.Init(poolDesc)) {
                 return false;
             }
             slot.WriteArgsBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutWriteArgs, 1u);
             slot.IndirectBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 1u);
-            if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet || !UpdateSlotSpace2Set(slot)) {
+            if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet) {
                 return false;
             }
+            slot.IndirectBridgeSets.push_back(slot.IndirectBridgeSet);
+            if (!UpdateSlotSpace2Set(slot)) {
+                return false;
+            }
+        }
+
+        while (slot.IndirectBridgeSets.size() < wantBridgeSets) {
+            nri::DescriptorSet* bSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 1u);
+            if (!bSet) return false;
+            slot.IndirectBridgeSets.push_back(bSet);
         }
 
         while (slot.WriteArgsUavSets.size() < needed) {
@@ -524,28 +567,86 @@ namespace Kite::Passes {
                                      slot.BoundPrevDepthTexture->GetSRV())
             ? slot.BoundPrevDepthTexture->GetSRV()
             : m_DummyDepthTexture.GetSRV();
+        nri::Descriptor* dummyVfSrv = (m_DummyVectorField3D.IsValid() && m_DummyVectorField3D.GetSRV())
+            ? m_DummyVectorField3D.GetSRV()
+            : nullptr;
         nri::Descriptor* frameCbDesc = slot.FrameSimCB.GetCBV();
         nri::Descriptor* lutSampler = m_LutSampler.GetNative();
         nri::Descriptor* ptSampler = m_DepthPointSampler.GetNative();
+        nri::Descriptor* wrapSampler = m_WrapSampler.GetNative();
         nri::Descriptor* currEvUav = m_CurrEventRing.GetUAV();
         nri::Descriptor* nextEvUav = nextEvBuf.GetUAV();
         nri::Descriptor* evCntUav = m_EventCounters.GetUAV();
-        if (!bridgeSrv || !ffSrv || !colSrv || !prevEvSrv || !lutSrv || !depthSrv ||
-            !frameCbDesc || !lutSampler || !ptSampler || !currEvUav || !nextEvUav || !evCntUav) {
+        if (!bridgeSrv || !ffSrv || !colSrv || !prevEvSrv || !lutSrv || !depthSrv || !dummyVfSrv ||
+            !frameCbDesc || !lutSampler || !ptSampler || !wrapSampler || !currEvUav || !nextEvUav || !evCntUav) {
             return false;
         }
         bool ok = true;
-        auto updateSet = [&](nri::DescriptorSet* set) {
+        auto updateSet = [&](nri::DescriptorSet* set, nri::Descriptor* vfSrv) {
             if (!set) return;
             ok &= slot.DescriptorPool.UpdateBufferRange(set, 0u, 0u, { bridgeSrv, ffSrv, colSrv, prevEvSrv });
-            ok &= slot.DescriptorPool.UpdateTextureRange(set, 1u, 0u, { lutSrv, depthSrv });
+            ok &= slot.DescriptorPool.UpdateTextureRange(set, 1u, 0u, { lutSrv, depthSrv, vfSrv ? vfSrv : dummyVfSrv });
             ok &= slot.DescriptorPool.UpdateBufferRange(set, 2u, 0u, { frameCbDesc });
-            ok &= slot.DescriptorPool.UpdateSamplerRange(set, 3u, 0u, { lutSampler, ptSampler });
+            ok &= slot.DescriptorPool.UpdateSamplerRange(set, 3u, 0u, { lutSampler, ptSampler, wrapSampler });
             ok &= slot.DescriptorPool.UpdateBufferRange(set, 4u, 0u, { currEvUav, nextEvUav, evCntUav });
         };
-        updateSet(slot.WriteArgsBridgeSet);
-        updateSet(slot.IndirectBridgeSet);
+        updateSet(slot.WriteArgsBridgeSet, dummyVfSrv);
+        for (size_t k = 0u; k < slot.IndirectBridgeSets.size(); ++k) {
+            nri::Descriptor* vfSrv = dummyVfSrv;
+            if (k < m_FrameVectorFieldTextures.size() &&
+                m_FrameVectorFieldTextures[k] &&
+                m_FrameVectorFieldTextures[k]->IsValid() &&
+                m_FrameVectorFieldTextures[k]->GetSRV()) {
+                vfSrv = m_FrameVectorFieldTextures[k]->GetSRV();
+            }
+            updateSet(slot.IndirectBridgeSets[k], vfSrv);
+        }
         return ok;
+    }
+
+    const RHITexture* VFXSimulationPass::AcquireOrUploadVectorFieldTexture(const RenderVFXGpuEmitterStep& step) {
+        if (step.VectorFieldHash == 0ull || step.VectorFieldSizeX == 0u ||
+            step.VectorFieldSizeY == 0u || step.VectorFieldSizeZ == 0u ||
+            !step.VectorFieldRGBA16F || step.VectorFieldRGBA16F->empty()) {
+            return nullptr;
+        }
+        auto it = m_VectorFieldCache.find(step.VectorFieldHash);
+        if (it != m_VectorFieldCache.end()) {
+            if (it->second.Texture.IsValid() && it->second.Texture.GetSRV()) {
+                it->second.LastTouchedFrame = m_FrameCounter;
+                return &it->second.Texture;
+            }
+            if (it->second.TrackedBytes > 0ull) {
+                MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXVectorFields, it->second.TrackedBytes);
+                it->second.TrackedBytes = 0ull;
+            }
+            it->second.Texture.Shutdown();
+            m_VectorFieldCache.erase(it);
+        }
+
+        CachedGpuVectorField entry{};
+        entry.ContentHash = step.VectorFieldHash;
+        entry.LastTouchedFrame = m_FrameCounter;
+        const auto vfDesc = RHITextureDesc::Volume3D(
+            step.VectorFieldSizeX,
+            step.VectorFieldSizeY,
+            step.VectorFieldSizeZ,
+            RHITextureFormat::RGBA16_FLOAT,
+            "VFXSim_VF3D_" + std::to_string(step.VectorFieldHash));
+        const size_t expectedBytes = static_cast<size_t>(step.VectorFieldSizeX) *
+                                     static_cast<size_t>(step.VectorFieldSizeY) *
+                                     static_cast<size_t>(step.VectorFieldSizeZ) * 8ull;
+        const size_t dataBytes = step.VectorFieldRGBA16F->size() * sizeof(uint16_t);
+        if (dataBytes < expectedBytes ||
+            !entry.Texture.Init(vfDesc) ||
+            !entry.Texture.UploadVolume3D(step.VectorFieldRGBA16F->data(), dataBytes, nri::StageBits::COMPUTE_SHADER)) {
+            entry.Texture.Shutdown();
+            return nullptr;
+        }
+        entry.TrackedBytes = expectedBytes;
+        MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::VFXVectorFields, entry.TrackedBytes);
+        auto [inserted, ok] = m_VectorFieldCache.emplace(step.VectorFieldHash, std::move(entry));
+        return ok ? &inserted->second.Texture : nullptr;
     }
 
     bool VFXSimulationPass::EnsureSlotCollidersCapacity(FrameSlot& slot, uint32_t colliderCount) {
@@ -939,6 +1040,25 @@ namespace Kite::Passes {
         slot.AsyncReadbackPending = false;
 
         const uint32_t stepCount = static_cast<uint32_t>(world.VFX.GpuEmitters.size());
+        m_FrameVectorFieldTextures.clear();
+        m_FrameVectorFieldTextures.push_back(m_DummyVectorField3D.IsValid() ? &m_DummyVectorField3D : nullptr);
+        std::vector<uint32_t> stepVectorFieldSlot(stepCount, 0u);
+        std::unordered_map<uint64_t, uint32_t> hashToBridgeSlot;
+        for (uint32_t idx = 0u; idx < stepCount; ++idx) {
+            const auto& src = world.VFX.GpuEmitters[idx];
+            if (src.VectorFieldHash != 0ull) {
+                auto foundSlot = hashToBridgeSlot.find(src.VectorFieldHash);
+                if (foundSlot != hashToBridgeSlot.end()) {
+                    stepVectorFieldSlot[idx] = foundSlot->second;
+                } else if (const RHITexture* vfTex = AcquireOrUploadVectorFieldTexture(src)) {
+                    const uint32_t slotIdx = static_cast<uint32_t>(m_FrameVectorFieldTextures.size());
+                    m_FrameVectorFieldTextures.push_back(vfTex);
+                    hashToBridgeSlot.emplace(src.VectorFieldHash, slotIdx);
+                    stepVectorFieldSlot[idx] = slotIdx;
+                }
+            }
+        }
+
         uint32_t totalCbSlices = stepCount;
         uint32_t ribbonStepCount = 0u;
         for (uint32_t idx = 0u; idx < stepCount; ++idx) {
@@ -949,7 +1069,7 @@ namespace Kite::Passes {
         }
         if (!EnsureSlotParamsCapacity(slot, totalCbSlices) ||
             !EnsureSlotRibbonParamsCapacity(slot, std::max(1u, ribbonStepCount)) ||
-            !EnsureSlotDescriptorSets(slot, stepCount) ||
+            !EnsureSlotDescriptorSets(slot, stepCount, static_cast<uint32_t>(m_FrameVectorFieldTextures.size())) ||
             !EnsureSlotAsyncReadbackCapacity(slot, stepCount)) {
             return false;
         }
@@ -1078,6 +1198,7 @@ namespace Kite::Passes {
             step.ListensToEventRing = src.ListensToEventRing;
             step.IsRibbon = src.IsRibbon && pool->IsRibbon;
             step.RibbonMaxNodesPerTrail = pool->IsRibbon ? pool->RibbonMaxNodesPerTrail : 0u;
+            step.VectorFieldSlotIndex = (idx < stepVectorFieldSlot.size()) ? stepVectorFieldSlot[idx] : 0u;
             step.Params = src.Params;
             step.Params.CountsAndSeed.x = pool->Capacity;
             step.Params.BridgeSliceAndReserved.x = step.BridgeSpawnOffset;
@@ -1208,11 +1329,23 @@ namespace Kite::Passes {
             }
         }
 
-        // Reclaim pools untouched for > 240 frames cleanly
+        // Reclaim pools & 3D vector fields untouched for > 240 frames cleanly
         for (auto it = m_Pools.begin(); it != m_Pools.end();) {
             if (it->second.LastTouchedFrame + 240ull < m_FrameCounter) {
                 DestroyPool(it->second);
                 it = m_Pools.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = m_VectorFieldCache.begin(); it != m_VectorFieldCache.end();) {
+            if (it->second.LastTouchedFrame + 240ull < m_FrameCounter) {
+                if (it->second.TrackedBytes > 0ull) {
+                    MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXVectorFields, it->second.TrackedBytes);
+                    it->second.TrackedBytes = 0ull;
+                }
+                it->second.Texture.Shutdown();
+                it = m_VectorFieldCache.erase(it);
             } else {
                 ++it;
             }

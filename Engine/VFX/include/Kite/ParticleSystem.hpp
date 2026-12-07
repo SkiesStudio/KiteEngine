@@ -3,6 +3,7 @@
 
 #include <Kite/ParticlePool.hpp>
 #include <Kite/ParticleEmitter.hpp>
+#include <Kite/ParticleVectorField.hpp>
 #include <algorithm>
 #include <cstring>
 #include <functional>
@@ -247,6 +248,8 @@ namespace Kite {
         SceneWindSampler m_SceneWindSampler{};
         std::unordered_map<std::string, std::shared_ptr<ParticleSystem>> m_ChildSystems;
         std::vector<ParticleEvent> m_EventQueue;
+        std::shared_ptr<const ParticleVectorFieldData> m_VectorFieldCache;
+        std::string m_CachedVectorFieldPath;
     };
 
 }

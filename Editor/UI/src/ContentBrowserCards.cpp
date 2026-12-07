@@ -56,6 +56,9 @@ namespace Kite {
         if (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") {
             return { CBAssetKind::Audio, EditorIconId::Audio, "Audio Clip", "AUDIO", EditorTheme::ToU32(EditorTheme::CatAudio) };
         }
+        if (ext == ".fga" || ext == ".kitevfield") {
+            return { CBAssetKind::Other, EditorIconId::VFX, "Vector Field", "VFLD", EditorTheme::ToU32(EditorTheme::CatVFX) };
+        }
         if (ext == ".kiteasset") {
             auto dslKind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path()));
             switch (dslKind) {
@@ -92,6 +95,8 @@ namespace Kite {
                     return { CBAssetKind::Other, EditorIconId::Animation, "Retarget Profile", "RETARGET", EditorTheme::ToU32(EditorTheme::CatAnimation) };
                 case Kite::AssetKind::Prefab:
                     return { CBAssetKind::Assembly, EditorIconId::Prefab, "Prefab Asset", "PREFAB", EditorTheme::ToU32(EditorTheme::CatPrefab) };
+                case Kite::AssetKind::VectorField:
+                    return { CBAssetKind::Other, EditorIconId::VFX, "Vector Field Asset", "VFLD", EditorTheme::ToU32(EditorTheme::CatVFX) };
                 default:
                     return { CBAssetKind::Other, EditorIconId::Entity, "Kite Asset", "ASSET", EditorTheme::ToU32(EditorTheme::TextSecondary) };
             }

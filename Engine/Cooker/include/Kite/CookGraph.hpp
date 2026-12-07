@@ -40,6 +40,7 @@ namespace Kite {
         AnimationRetargetProfile,
         PoseSearchDatabase,
         ParticleEmitter,
+        VectorField,
         Mesh,
         PhysicsMaterial,
         CookedPhysicsShape,

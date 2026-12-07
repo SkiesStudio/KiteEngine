@@ -120,18 +120,20 @@ namespace Kite {
                                  dslKind == AssetKind::AnimationClip || dslKind == AssetKind::AnimatorController ||
                                  dslKind == AssetKind::AnimationRetargetProfile || dslKind == AssetKind::PoseSearchDatabase);
         bool isVFXAsset = (dslKind == AssetKind::ParticleEmitter);
+        bool isVectorFieldAsset = (dslKind == AssetKind::VectorField || ext == ".fga" || ext == ".kitevfield");
         bool isMesh = (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         bool isTexture = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr");
 
         // Top Asset Header Card (UE5 Category Icon + Bold Name + Category Badge + File Info)
         const ImVec4 catCol = isAnimationAsset
             ? EditorTheme::CatAnimation
-            : (isVFXAsset ? EditorTheme::CatVFX
+            : ((isVFXAsset || isVectorFieldAsset) ? EditorTheme::CatVFX
                           : (isPrefab ? EditorTheme::CatPrefab
                                       : EditorTheme::GetAssetCategoryColor(isMaterial ? ".kitemat" : (isMesh ? ".kitemesh" : ext))));
         const char* badgeLabel = "ASSET";
         if (isPrefab) badgeLabel = "PREFAB";
         else if (isVFXAsset) badgeLabel = "VFX EFFECT";
+        else if (isVectorFieldAsset) badgeLabel = "VECTOR FIELD";
         else if (isMaterialFunction) badgeLabel = "MAT FUNC";
         else if (isMaterialInstance) badgeLabel = "MAT INSTANCE";
         else if (isMaterialGraph) badgeLabel = "MAT GRAPH";

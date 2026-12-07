@@ -601,6 +601,14 @@ namespace Kite {
                 pushDep(VFXDependencyKind::NormalMap, VFXDependencyRole::RequiredForRuntime,
                         emitter.Resources.NormalMapPath, 0, emitter.Id);
             }
+            if (emitter.Resources.UseFlowMap && !emitter.Resources.FlowMapPath.empty()) {
+                pushDep(VFXDependencyKind::FlowMap, VFXDependencyRole::RequiredForRuntime,
+                        emitter.Resources.FlowMapPath, 0, emitter.Id);
+            }
+            if (emitter.Config.VectorField.Enabled && !emitter.Config.VectorField.VectorFieldPath.empty()) {
+                pushDep(VFXDependencyKind::VectorField, VFXDependencyRole::RequiredForRuntime,
+                        emitter.Config.VectorField.VectorFieldPath, 0, emitter.Id);
+            }
 
             const std::string& matPath = !emitter.Resources.MaterialPath.empty()
                 ? emitter.Resources.MaterialPath

@@ -137,6 +137,24 @@ namespace Kite {
             block.Children.push_back(std::move(plBlock));
         }
 
+        if (config.VectorField.Enabled || !config.VectorField.VectorFieldPath.empty()) {
+            auto vfBlock = std::make_shared<AssetBlock>();
+            vfBlock->Type = "VectorField";
+            vfBlock->SetBool("enabled", config.VectorField.Enabled);
+            vfBlock->SetString("path", config.VectorField.VectorFieldPath);
+            vfBlock->SetFloat("intensity", config.VectorField.Intensity);
+            vfBlock->SetFloat("tightness", config.VectorField.Tightness);
+            vfBlock->SetBool("localSpace", config.VectorField.LocalSpace);
+            vfBlock->SetBool("tiled", config.VectorField.Tiled);
+            vfBlock->SetVec3("boundsScale", config.VectorField.BoundsScale);
+            vfBlock->SetVec3("boundsOffset", config.VectorField.BoundsOffset);
+            block.Children.push_back(std::move(vfBlock));
+        }
+
+        if (config.FlowMapStrength > 0.0f) {
+            block.SetFloat("flowMapStrength", config.FlowMapStrength);
+        }
+
         block.SetString("blendMode", BlendModeToString(config.BlendMode));
         block.SetString("simulationSpace", SimSpaceToString(config.SimulationSpace));
         block.SetString("orientation", OrientationToString(config.Orientation));
@@ -396,6 +414,13 @@ namespace Kite {
             eBlock->SetString("normalMapRef", emitter.Resources.NormalMapPath);
         }
         eBlock->SetBool("useNormalMap", emitter.Resources.UseNormalMap);
+
+        if (!emitter.Resources.FlowMapPath.empty()) {
+            eBlock->SetString("flowMapRef", emitter.Resources.FlowMapPath);
+        }
+        if (emitter.Resources.UseFlowMap || !emitter.Resources.FlowMapPath.empty()) {
+            eBlock->SetBool("useFlowMap", emitter.Resources.UseFlowMap);
+        }
 
         if (!emitter.Resources.MaterialPath.empty()) {
             eBlock->SetString("materialRef", emitter.Resources.MaterialPath);

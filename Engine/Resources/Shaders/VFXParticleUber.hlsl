@@ -75,6 +75,7 @@ SamplerState u_LinearWrapSampler  : register(s1, space0);
 // space1 Per-Emitter Material Textures
 Texture2D u_ParticleTexture   : register(t0, space1);
 Texture2D u_ParticleNormalMap : register(t1, space1);
+Texture2D u_ParticleFlowMap   : register(t2, space1);
 
 // space2 Scene Shared Snapshots & IBL
 TextureCube      u_IrradianceMap     : register(t0, space2);
@@ -326,12 +327,34 @@ float4 SampleParticleFlipbook(PSInput input, VFXEmitterHeader hdr) {
     float2 uv0 = input.TexCoord * u_VFXUVTransform.xy + u_VFXUVTransform.zw;
     float2 uv1 = input.TexCoordNext * u_VFXUVTransform.xy + u_VFXUVTransform.zw;
 
-    float4 colA = u_ParticleTexture.Sample(u_LinearClampSampler, uv0);
     if ((u_VFXRenderFlags & 2u) != 0u && input.SubFrameBlend > 0.0) {
+        if ((u_VFXRenderFlags & 32768u) != 0u && u_VFXFlowMapParams.x > 0.0) {
+            float blend = saturate(input.SubFrameBlend);
+            float strength = u_VFXFlowMapParams.x;
+            float2 cellSize = max(u_VFXFlowMapParams.yz, float2(1e-4, 1e-4));
+            float2 pad = (cellSize.x < 0.99 || cellSize.y < 0.99)
+                ? min(0.5 * max(u_VFXAtlasAndRibbonParams.xy, float2(0.0, 0.0)), cellSize * 0.45)
+                : float2(0.0, 0.0);
+            uint2 cellIdx0 = uint2(floor(clamp(uv0, 0.0, 0.99999) / cellSize));
+            uint2 cellIdx1 = uint2(floor(clamp(uv1, 0.0, 0.99999) / cellSize));
+            float2 cellMin0 = float2(cellIdx0) * cellSize + pad;
+            float2 cellMax0 = (float2(cellIdx0) + 1.0) * cellSize - pad;
+            float2 cellMin1 = float2(cellIdx1) * cellSize + pad;
+            float2 cellMax1 = (float2(cellIdx1) + 1.0) * cellSize - pad;
+
+            float2 flowA = u_ParticleFlowMap.Sample(u_LinearClampSampler, clamp(uv0, cellMin0, cellMax0)).rg * 2.0 - 1.0;
+            float2 flowB = u_ParticleFlowMap.Sample(u_LinearClampSampler, clamp(uv1, cellMin1, cellMax1)).rg * 2.0 - 1.0;
+            float2 advUV0 = clamp(uv0 - flowA * (blend * strength) * cellSize, cellMin0, cellMax0);
+            float2 advUV1 = clamp(uv1 + flowB * ((1.0 - blend) * strength) * cellSize, cellMin1, cellMax1);
+            float4 colA = u_ParticleTexture.Sample(u_LinearClampSampler, advUV0);
+            float4 colB = u_ParticleTexture.Sample(u_LinearClampSampler, advUV1);
+            return lerp(colA, colB, blend);
+        }
+        float4 colA = u_ParticleTexture.Sample(u_LinearClampSampler, uv0);
         float4 colB = u_ParticleTexture.Sample(u_LinearClampSampler, uv1);
         return lerp(colA, colB, input.SubFrameBlend);
     }
-    return colA;
+    return u_ParticleTexture.Sample(u_LinearClampSampler, uv0);
 }
 
 float ApplyParticleDistanceFade(PSInput input, VFXEmitterHeader hdr, float alpha) {

@@ -5,6 +5,7 @@ add_library(KiteVFX OBJECT
     src/CurlNoise.cpp
     src/ParticleCollision.cpp
     src/ParticleForceField.cpp
+    src/ParticleVectorField.cpp
     src/ParticleEffectDefinition.cpp
     src/ParticleEffectSerializer.cpp
     src/ParticleEffectDeserializer.cpp

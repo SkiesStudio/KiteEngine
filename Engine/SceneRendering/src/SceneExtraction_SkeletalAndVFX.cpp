@@ -20,6 +20,7 @@
 #include <Kite/VFXRenderPlanner.hpp>
 #include <Kite/VFXProgramIR.hpp>
 #include <Kite/VFXHashPRNG.hpp>
+#include <Kite/ParticleVectorField.hpp>
 #include <Kite/MaterialCache.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphSession.hpp>
@@ -597,8 +598,11 @@ namespace Kite::Detail::SceneExtract {
             batch.MaterialPath = resources.MaterialPath;
             batch.TexturePath = resources.TexturePath;
             batch.NormalMapPath = resources.NormalMapPath;
+            batch.FlowMapPath = resources.FlowMapPath;
             batch.UseTexture = resources.UseTexture;
             batch.UseNormalMap = resources.UseNormalMap;
+            batch.UseFlowMap = resources.UseFlowMap;
+            batch.FlowMapStrength = stack.Config.FlowMapStrength;
 
             batch.Position = transform.Translation;
             batch.Rotation = transform.Rotation;
@@ -987,6 +991,36 @@ namespace Kite::Detail::SceneExtract {
                     rebasedFloorY, std::max(0.01f, colCfg.DepthThickness), subVelScale, 0.0f);
                 params.EventSubEmitterMeta = evSubMeta;
 
+                if (stack.Config.Modules.Forces &&
+                    stack.Config.VectorField.Enabled &&
+                    !stack.Config.VectorField.VectorFieldPath.empty()) {
+                    const auto vfData = ParticleVectorFieldData::AcquireCached(stack.Config.VectorField.VectorFieldPath);
+                    if (vfData && vfData->IsValid()) {
+                        step.VectorFieldHash = vfData->ContentHash;
+                        step.VectorFieldSizeX = vfData->SizeX;
+                        step.VectorFieldSizeY = vfData->SizeY;
+                        step.VectorFieldSizeZ = vfData->SizeZ;
+                        step.VectorFieldRGBA16F = std::shared_ptr<const std::vector<uint16_t>>(vfData, &vfData->PackedRGBA16F);
+
+                        const auto& vfCfg = stack.Config.VectorField;
+                        glm::vec3 offsetPos = vfCfg.BoundsOffset;
+                        if (!vfCfg.LocalSpace && motionResolver.ApplyOrigin) {
+                            offsetPos = glm::vec3(glm::dvec3(vfCfg.BoundsOffset) - motionResolver.ViewOriginD);
+                        }
+                        uint32_t vfFlags = 1u;
+                        if (vfCfg.LocalSpace) vfFlags |= 2u;
+                        if (vfCfg.Tiled) vfFlags |= 4u;
+
+                        params.VectorFieldBoundsMinAndIntensity = glm::vec4(vfData->BoundsMin, vfCfg.Intensity);
+                        params.VectorFieldBoundsMaxAndTightness = glm::vec4(
+                            vfData->BoundsMax, std::clamp(vfCfg.Tightness, 0.0f, 1.0f));
+                        params.VectorFieldScaleAndReserved = glm::vec4(
+                            glm::max(vfCfg.BoundsScale, glm::vec3(1e-5f)), 0.0f);
+                        params.VectorFieldOffsetAndReserved = glm::vec4(offsetPos, 0.0f);
+                        params.VectorFieldMeta = glm::uvec4(vfFlags, vfData->SizeX, vfData->SizeY, vfData->SizeZ);
+                    }
+                }
+
                 step.IsRibbon = isRibbon;
                 step.RibbonMaxNodesPerTrail = std::clamp(stack.Config.Ribbon.MaxNodesPerTrail, 2u, 64u);
                 if (isRibbon) {
@@ -1062,6 +1096,7 @@ namespace Kite::Detail::SceneExtract {
 
             EmitterResources res;
             res.MaterialPath = cfg.MaterialPath;
+            batch.FlowMapStrength = cfg.FlowMapStrength;
             VFXEmitterHeader header{};
             ResolveBatchMaterialAndHeader(batch, header, cfg, res);
             world.VFX.EmitterHeaders.push_back(header);

@@ -18,6 +18,7 @@ add_library(KiteCookerLib STATIC
     src/TerrainCooker.cpp
     src/TerrainCooker_Nanite.cpp
     src/TextureCooker.cpp
+    src/VectorFieldCooker.cpp
 )
 add_library(Kite::Cooker ALIAS KiteCookerLib)
 

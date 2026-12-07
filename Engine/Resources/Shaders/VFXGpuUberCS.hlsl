@@ -82,6 +82,12 @@ cbuffer VFXGpuUberParams : register(b0, space0) {
     float4   u_CollisionParams0;      // Restitution, Friction, MinBounceSpeed, ParticleRadius
     float4   u_CollisionParams1;      // FloorHeight, DepthThickness, SubEmitterVelScale, Reserved
     uint4    u_EventSubEmitterMeta;   // x=EmitCountPerEvent, y=EventFlags, z=Reserved, w=Reserved
+    float4   u_VectorFieldBoundsMinAndIntensity;
+    float4   u_VectorFieldBoundsMaxAndTightness;
+    float4   u_VectorFieldScaleAndReserved;
+    float4   u_VectorFieldOffsetAndReserved;
+    uint4    u_VectorFieldMeta;
+    float4   u_ReservedM39[11];
 };
 
 RWStructuredBuffer<VFXGpuParticleState> g_StateBuffer     : register(u0, space1);
@@ -100,6 +106,7 @@ StructuredBuffer<VFXGpuCollider>      g_Colliders        : register(t2, space2);
 StructuredBuffer<VFXGpuEventRecord>   g_PrevEventRing    : register(t3, space2);
 Texture2D<float4>                       g_VFXCurveLutAtlas : register(t4, space2);
 Texture2D<float>                        g_PrevSceneDepth   : register(t5, space2);
+Texture3D<float4>                       g_VectorField3D    : register(t6, space2);
 cbuffer VFXGpuFrameSimCB : register(b8, space2) {
     float4x4 u_DepthPrevViewProj;
     float4x4 u_DepthPrevInvViewProj;
@@ -111,6 +118,7 @@ cbuffer VFXGpuFrameSimCB : register(b8, space2) {
 };
 SamplerState                            g_VFXLutSampler    : register(s0, space2);
 SamplerState                            g_VFXPointSampler  : register(s1, space2);
+SamplerState                            g_VFXWrapSampler   : register(s2, space2);
 RWStructuredBuffer<VFXGpuEventRecord> g_CurrEventRing    : register(u10, space2);
 RWStructuredBuffer<VFXGpuEventRecord> g_NextEventRing    : register(u11, space2);
 RWStructuredBuffer<uint>                g_EventCounters    : register(u12, space2);
@@ -203,6 +211,33 @@ float3 VFXTransformVecSpace(float3 vec, bool vecIsLocal, bool simIsLocal) {
         return c0 * vec.x + c1 * vec.y + c2 * vec.z;
     }
     return float3(dot(vec, c0), dot(vec, c1), dot(vec, c2));
+}
+
+float3 VFXSampleVectorField(float3 simPos, bool isLocalSim) {
+    if ((u_VectorFieldMeta.x & 1u) == 0u) return float3(0.0, 0.0, 0.0);
+    bool vfLocal = (u_VectorFieldMeta.x & 2u) != 0u;
+    bool vfTiled = (u_VectorFieldMeta.x & 4u) != 0u;
+    float3 samplePos = simPos;
+    if (vfLocal && !isLocalSim) {
+        samplePos = VFXWorldToLocalPos(simPos);
+    } else if (!vfLocal && isLocalSim) {
+        samplePos = mul(u_LocalToWorld, float4(simPos, 1.0)).xyz;
+    }
+    float3 vfScale = max(u_VectorFieldScaleAndReserved.xyz, float3(1e-5, 1e-5, 1e-5));
+    float3 normPos = (samplePos - u_VectorFieldOffsetAndReserved.xyz) / vfScale;
+    float3 bMin = u_VectorFieldBoundsMinAndIntensity.xyz;
+    float3 bMax = u_VectorFieldBoundsMaxAndTightness.xyz;
+    float3 extent = max(bMax - bMin, float3(1e-5, 1e-5, 1e-5));
+    float3 uvw = (normPos - bMin) / extent;
+    float3 sampled = float3(0.0, 0.0, 0.0);
+    if (vfTiled) {
+        uvw = frac(uvw);
+        sampled = g_VectorField3D.SampleLevel(g_VFXWrapSampler, uvw, 0.0).xyz;
+    } else {
+        if (any(uvw < 0.0) || any(uvw > 1.0)) return float3(0.0, 0.0, 0.0);
+        sampled = g_VectorField3D.SampleLevel(g_VFXLutSampler, uvw, 0.0).xyz;
+    }
+    return VFXTransformVecSpace(sampled * u_VectorFieldBoundsMinAndIntensity.w, vfLocal, isLocalSim);
 }
 
 uint PackHalf2(float2 v) {
@@ -486,6 +521,12 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
                 float dragFactor = max(0.0, 1.0 - u_TimeAndDrag.z * dt);
                 s.Velocity *= dragFactor;
                 s.Velocity += accel * dt;
+                if ((u_VectorFieldMeta.x & 1u) != 0u) {
+                    float3 vfForce = VFXSampleVectorField(s.Position, isLocalSim);
+                    float vfTight = clamp(u_VectorFieldBoundsMaxAndTightness.w, 0.0, 1.0);
+                    s.Velocity += vfForce * (1.0 - vfTight) * dt;
+                    s.Velocity = lerp(s.Velocity, vfForce, vfTight);
+                }
                 float3 currentVel = s.Velocity;
                 if ((u_FlagsAndBridge.w & 512u) != 0u && u_CurveLutRows0.w != 0xFFFFFFFFu) {
                     float fracSpeed = VFXRandFloat01(u_CountsAndSeed.z, u_CountsAndSeed.w, s.SeedUID, VFX_SALT_SPEED_CURVE_FRAC, 0u);

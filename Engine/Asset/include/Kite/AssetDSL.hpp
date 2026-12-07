@@ -33,7 +33,8 @@ namespace Kite {
         FoliageSpecies,
         MaterialInstance,
         MaterialFunction,
-        PoseSearchDatabase
+        PoseSearchDatabase,
+        VectorField
     };
 
     using AssetSourceLocation = TextSourceLocation;

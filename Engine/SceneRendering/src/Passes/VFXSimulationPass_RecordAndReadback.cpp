@@ -99,6 +99,18 @@ namespace Kite::Passes {
             simTexUses.push_back({ depthRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
                                    RenderGraph::Load::None, RenderGraph::Store::Preserve });
         }
+        for (size_t vfIdx = 0u; vfIdx < m_FrameVectorFieldTextures.size(); ++vfIdx) {
+            const RHITexture* vfTex = m_FrameVectorFieldTextures[vfIdx];
+            if (!vfTex || !vfTex->IsValid()) continue;
+            const std::string vfName = (vfIdx == 0u)
+                ? std::string("VFXDummyVectorField3D")
+                : ("VFXVectorField3D_" + std::to_string(vfIdx));
+            const RenderGraph::Resource vfRes = graph.Import(vfName, vfTex->GetNative(), true);
+            if (vfRes != UINT32_MAX) {
+                simTexUses.push_back({ vfRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
+                                       RenderGraph::Load::None, RenderGraph::Store::Preserve });
+            }
+        }
         std::vector<std::string> deps;
         if (doLutUpload) deps.emplace_back("VFXCurveLutUpload");
         if (doDummyDepthUpload) deps.emplace_back("VFXDummyDepthUpload");
@@ -408,8 +420,20 @@ namespace Kite::Passes {
             if (!bindIndirectLayout()) {
                 return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (update)");
             }
+            nri::DescriptorSet* currentSpace2Set = slot.IndirectBridgeSet;
             for (const auto& entry : activeEntries) {
                 if (!includeFn(entry)) continue;
+                nri::DescriptorSet* wantSpace2Set =
+                    (entry.Step->VectorFieldSlotIndex < slot.IndirectBridgeSets.size() &&
+                     slot.IndirectBridgeSets[entry.Step->VectorFieldSlotIndex])
+                        ? slot.IndirectBridgeSets[entry.Step->VectorFieldSlotIndex]
+                        : slot.IndirectBridgeSet;
+                if (wantSpace2Set && wantSpace2Set != currentSpace2Set) {
+                    if (!m_Recorder.BindDescriptor(1u, wantSpace2Set, nri::BindPoint::COMPUTE)) {
+                        return RenderPassResult::Failed("VFXSimulation: failed to bind vector field space2 descriptor set");
+                    }
+                    currentSpace2Set = wantSpace2Set;
+                }
                 cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), cbOffsetFn(entry), nri::BindPoint::COMPUTE);
                 cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
                 if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {

@@ -213,6 +213,7 @@ namespace Kite {
             if (ext == ".skelgeom") return CookTargetKind::SkeletalGeometry;
             if (ext == ".hlsl" || ext == ".hlsli") return CookTargetKind::Shader;
             if (ext == ".ttf" || ext == ".otf") return CookTargetKind::Font;
+            if (ext == ".fga" || ext == ".kitevfield") return CookTargetKind::VectorField;
             if (IsRawDCCExtension(ext)) return CookTargetKind::RawImportSource;
             if (IsAudioExtension(ext)) return CookTargetKind::Audio;
             if (IsImageExtension(ext) || ext == ".ies" || ext == ".cube") return CookTargetKind::Texture;
@@ -235,6 +236,7 @@ namespace Kite {
                         case AssetKind::AnimationRetargetProfile: return CookTargetKind::AnimationRetargetProfile;
                         case AssetKind::PoseSearchDatabase: return CookTargetKind::PoseSearchDatabase;
                         case AssetKind::ParticleEmitter: return CookTargetKind::ParticleEmitter;
+                        case AssetKind::VectorField: return CookTargetKind::VectorField;
                         case AssetKind::Mesh: return CookTargetKind::Mesh;
                         case AssetKind::PhysicsMaterial: return CookTargetKind::PhysicsMaterial;
                         case AssetKind::PhysicsRagdoll: return CookTargetKind::PhysicsRagdoll;
@@ -595,8 +597,10 @@ namespace Kite {
                     TextureUsageTag tag = TextureUsageTag::None;
                     if (dep.Kind == VFXDependencyKind::Texture) { k = CookTargetKind::Texture; tag = TextureUsageTag::Color_sRGB; }
                     else if (dep.Kind == VFXDependencyKind::NormalMap) { k = CookTargetKind::Texture; tag = TextureUsageTag::NormalMap; }
+                    else if (dep.Kind == VFXDependencyKind::FlowMap) { k = CookTargetKind::Texture; tag = TextureUsageTag::Data_Linear; }
                     else if (dep.Kind == VFXDependencyKind::Material) k = CookTargetKind::Material;
                     else if (dep.Kind == VFXDependencyKind::MeshSurfaceGeometry || dep.Kind == VFXDependencyKind::RenderedMesh) k = CookTargetKind::Mesh;
+                    else if (dep.Kind == VFXDependencyKind::VectorField) k = CookTargetKind::VectorField;
                     else if (dep.Kind == VFXDependencyKind::ChildEffect) k = CookTargetKind::ParticleEmitter;
                     EmitReferenceEdge(UUID(0), sourcePath, sourceDirRel, fieldOrNode + "." + dep.EmitterId, dep.Path, k, req, tag);
                 }
@@ -2272,12 +2276,32 @@ namespace Kite {
                     TextureUsageTag tag = TextureUsageTag::None;
                     if (dep.Kind == VFXDependencyKind::Texture) { k = CookTargetKind::Texture; tag = TextureUsageTag::Color_sRGB; }
                     else if (dep.Kind == VFXDependencyKind::NormalMap) { k = CookTargetKind::Texture; tag = TextureUsageTag::NormalMap; }
+                    else if (dep.Kind == VFXDependencyKind::FlowMap) { k = CookTargetKind::Texture; tag = TextureUsageTag::Data_Linear; }
                     else if (dep.Kind == VFXDependencyKind::Material) k = CookTargetKind::Material;
                     else if (dep.Kind == VFXDependencyKind::MeshSurfaceGeometry || dep.Kind == VFXDependencyKind::RenderedMesh) k = CookTargetKind::Mesh;
+                    else if (dep.Kind == VFXDependencyKind::VectorField) k = CookTargetKind::VectorField;
                     else if (dep.Kind == VFXDependencyKind::ChildEffect) k = CookTargetKind::ParticleEmitter;
                     EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
                                       dep.EmitterId.empty() ? "EditorLayout.editorOnlyRefs" : ("Emitter[" + dep.EmitterId + "]"),
                                       dep.Path, k, req, tag);
+                }
+            }
+
+            void InspectVectorFieldFile(const CookSnapshotFile& file) {
+                AssetDocument doc;
+                std::string err;
+                if (!AssetDSL::ParseFile(file.AbsolutePath, doc, &err) || !doc.Root) {
+                    return;
+                }
+                std::string src = doc.Root->GetString("source", "");
+                if (src.empty()) src = doc.Root->GetString("sourcePath", "");
+                if (src.empty()) src = doc.Root->GetString("fgaPath", "");
+                if (src.empty()) src = doc.Root->GetString("file", "");
+                if (!src.empty()) {
+                    const std::filesystem::path dirRel = PathFromUtf8(file.RelativePath).parent_path();
+                    EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                      "VectorField.source", src,
+                                      CookTargetKind::VectorField, AssetEdgeRequirement::RequiredRuntime);
                 }
             }
 
@@ -2374,6 +2398,9 @@ namespace Kite {
                         break;
                     case AssetKind::ParticleEmitter:
                         InspectVFXFile(*file);
+                        break;
+                    case AssetKind::VectorField:
+                        InspectVectorFieldFile(*file);
                         break;
                     case AssetKind::Skeleton:
                     case AssetKind::SkeletalMesh:

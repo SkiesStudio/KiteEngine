@@ -162,6 +162,13 @@ namespace Kite::Passes {
             RHI::RHIBuffer RibbonCountersBuffer;
         };
 
+        struct CachedGpuVectorField {
+            uint64_t ContentHash = 0ull;
+            uint64_t TrackedBytes = 0ull;
+            uint64_t LastTouchedFrame = 0ull;
+            RHI::RHITexture Texture;
+        };
+
         struct PreparedStep {
             uint64_t PoolKey = 0ull;
             uint64_t LogicalTickID = 0ull;
@@ -183,6 +190,7 @@ namespace Kite::Passes {
             bool IsRibbon = false;
             uint32_t RibbonMaxNodesPerTrail = 32u;
             uint32_t RibbonParamsCBOffsetBytes = 0u;
+            uint32_t VectorFieldSlotIndex = 0u;
             VFXGpuUberParams Params{};
             VFXGpuRibbonParams RibbonParams{};
         };
@@ -208,6 +216,7 @@ namespace Kite::Passes {
             RHI::RHIDescriptorPool DescriptorPool;
             nri::DescriptorSet* WriteArgsBridgeSet = nullptr;
             nri::DescriptorSet* IndirectBridgeSet = nullptr;
+            std::vector<nri::DescriptorSet*> IndirectBridgeSets;
             std::vector<nri::DescriptorSet*> WriteArgsUavSets;
             std::vector<nri::DescriptorSet*> IndirectUavSets;
             std::vector<nri::DescriptorSet*> RibbonUavSets;
@@ -241,7 +250,8 @@ namespace Kite::Passes {
         void DestroyPool(GpuPool& pool);
         uint64_t ComputePoolBytes(uint32_t capacity, bool isRibbon, uint32_t ribbonMaxNodesPerTrail) const;
         void HarvestCompletedAsyncReadbacks();
-        bool EnsureSlotDescriptorSets(FrameSlot& slot, uint32_t emitterCount);
+        bool EnsureSlotDescriptorSets(FrameSlot& slot, uint32_t emitterCount, uint32_t bridgeSetCount = 1u);
+        const RHI::RHITexture* AcquireOrUploadVectorFieldTexture(const RenderVFXGpuEmitterStep& step);
         bool EnsureSlotParamsCapacity(FrameSlot& slot, uint32_t emitterCount);
         bool EnsureSlotRibbonParamsCapacity(FrameSlot& slot, uint32_t ribbonEmitterCount);
         bool EnsureSlotBridgeCapacity(FrameSlot& slot, uint32_t spawnCount);
@@ -297,11 +307,15 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_DummyDepthStaging;
         RHI::RHITexture m_DummyDepthTexture;
         bool m_DummyDepthUploaded = false;
+        RHI::RHITexture m_DummyVectorField3D;
         RHI::RHISampler m_LutSampler;
         RHI::RHISampler m_DepthPointSampler;
+        RHI::RHISampler m_WrapSampler;
         uint32_t m_EventRingParity = 0u;
         bool m_EventRingInitialized = false;
         std::unordered_map<uint64_t, RHI::RHITexture> m_FallbackDepthHistory;
+        std::unordered_map<uint64_t, CachedGpuVectorField> m_VectorFieldCache;
+        std::vector<const RHI::RHITexture*> m_FrameVectorFieldTextures;
         DepthHistoryCopyStage m_DepthCopyStage;
         std::vector<FrameSlot> m_Slots;
         std::unordered_map<uint64_t, GpuPool> m_Pools;

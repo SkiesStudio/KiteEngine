@@ -24,6 +24,7 @@ namespace Kite {
         bool SupportsGpuCurlNoise = true;
         bool SupportsGpuForceFields = true;
         uint32_t MaxGpuForceFields = 32u;
+        bool SupportsGpuVectorField = true;
         bool SupportsGpuRateOverDistance = true;
         bool SupportsGpuPrewarm = true;
         bool SupportsGpuSubEmitterSource = true;

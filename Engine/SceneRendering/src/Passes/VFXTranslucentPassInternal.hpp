@@ -42,6 +42,7 @@ namespace Kite::Passes::Detail {
         inline uint32_t PackRenderFlags(const RenderVFXEmitterBatch& batch,
                                  nri::Descriptor* texSRV,
                                  nri::Descriptor* normSRV,
+                                 nri::Descriptor* flowSRV,
                                  bool softEnabled,
                                  bool softDepthAvailable) {
             uint32_t flags = 0u;
@@ -54,6 +55,7 @@ namespace Kite::Passes::Detail {
             if (softEnabled && batch.SoftnessDistance > 0.0f) flags |= VFXDrawFlag_SoftParticles;
             if (softDepthAvailable) flags |= VFXDrawFlag_SoftDepthAvailable;
             if (batch.GeometryMode == VFXGeometryMode::Billboard) flags |= VFXDrawFlag_IsBillboard;
+            if (flowSRV && batch.Material.UseFlowMap && batch.Material.FlowMapStrength > 0.0f) flags |= VFXDrawFlag_HasFlowMap;
             flags |= (static_cast<uint32_t>(batch.ShadingModel) & 3u) << 7u;
             flags |= (static_cast<uint32_t>(batch.BlendMode) & 7u) << 9u;
             return flags;

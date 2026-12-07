@@ -214,6 +214,7 @@ namespace Kite {
         outConfig.OrbitalVelocity = block.GetVec3("orbitalVelocity", outConfig.OrbitalVelocity);
         outConfig.OrbitalCenterOffset = block.GetVec3("orbitalCenterOffset", outConfig.OrbitalCenterOffset);
         outConfig.OrbitalRadialVelocity = block.GetFloat("orbitalRadialVelocity", outConfig.OrbitalRadialVelocity);
+        outConfig.FlowMapStrength = block.GetFloat("flowMapStrength", outConfig.FlowMapStrength);
 
         outConfig.Collision.Enabled = block.GetBool("collisionEnabled", outConfig.Collision.Enabled);
         outConfig.Collision.Restitution = block.GetFloat("collisionRestitution", outConfig.Collision.Restitution);
@@ -421,6 +422,15 @@ namespace Kite {
                     child->GetBool("sizeAffectsRange", outConfig.ParticleLight.SizeAffectsRange);
                 outConfig.ParticleLight.AlphaAffectsIntensity =
                     child->GetBool("alphaAffectsIntensity", outConfig.ParticleLight.AlphaAffectsIntensity);
+            } else if (child->Type == "VectorField") {
+                outConfig.VectorField.Enabled = child->GetBool("enabled", outConfig.VectorField.Enabled);
+                outConfig.VectorField.VectorFieldPath = child->GetString("path", outConfig.VectorField.VectorFieldPath);
+                outConfig.VectorField.Intensity = child->GetFloat("intensity", outConfig.VectorField.Intensity);
+                outConfig.VectorField.Tightness = child->GetFloat("tightness", outConfig.VectorField.Tightness);
+                outConfig.VectorField.LocalSpace = child->GetBool("localSpace", outConfig.VectorField.LocalSpace);
+                outConfig.VectorField.Tiled = child->GetBool("tiled", outConfig.VectorField.Tiled);
+                outConfig.VectorField.BoundsScale = child->GetVec3("boundsScale", outConfig.VectorField.BoundsScale);
+                outConfig.VectorField.BoundsOffset = child->GetVec3("boundsOffset", outConfig.VectorField.BoundsOffset);
             }
         }
 
@@ -466,6 +476,10 @@ namespace Kite {
             ? emitterBlock.GetString("normalMapRef", "")
             : emitterBlock.GetString("normalMap", "");
         outEmitter.Resources.UseNormalMap = emitterBlock.GetBool("useNormalMap", !outEmitter.Resources.NormalMapPath.empty());
+        outEmitter.Resources.FlowMapPath = emitterBlock.HasProperty("flowMapRef")
+            ? emitterBlock.GetString("flowMapRef", "")
+            : emitterBlock.GetString("flowMap", "");
+        outEmitter.Resources.UseFlowMap = emitterBlock.GetBool("useFlowMap", !outEmitter.Resources.FlowMapPath.empty());
         outEmitter.Resources.MaterialPath = emitterBlock.HasProperty("materialRef")
             ? emitterBlock.GetString("materialRef", "")
             : emitterBlock.GetString("material", "");

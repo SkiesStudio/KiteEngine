@@ -33,15 +33,19 @@ namespace Kite {
         std::string TexturePath;
         std::string NormalMapPath;
         std::string MaterialPath;
+        std::string FlowMapPath;
         bool UseTexture = false;
         bool UseNormalMap = false;
+        bool UseFlowMap = false;
 
         bool operator==(const EmitterResources& other) const {
             return TexturePath == other.TexturePath &&
                    NormalMapPath == other.NormalMapPath &&
                    MaterialPath == other.MaterialPath &&
+                   FlowMapPath == other.FlowMapPath &&
                    UseTexture == other.UseTexture &&
-                   UseNormalMap == other.UseNormalMap;
+                   UseNormalMap == other.UseNormalMap &&
+                   UseFlowMap == other.UseFlowMap;
         }
         bool operator!=(const EmitterResources& other) const {
             return !(*this == other);

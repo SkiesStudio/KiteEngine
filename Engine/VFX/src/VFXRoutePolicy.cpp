@@ -105,6 +105,12 @@ namespace Kite::VFXRoutePolicy {
                     }
                 }
             }
+            if (cfg.VectorField.Enabled && !cfg.VectorField.VectorFieldPath.empty() &&
+                !context.SupportsGpuVectorField) {
+                outCode = "VFX_ROUTE_VECTOR_FIELD_CPU_ONLY";
+                outReason = "3D Vector Field GPU advection is not enabled on this route; falling back to CPU.";
+                return true;
+            }
             if (cfg.CurlNoise.Enabled && cfg.CurlNoise.Strength != 0.0f && !context.SupportsGpuCurlNoise) {
                 outCode = "VFX_ROUTE_CURL_NOISE_CPU_ONLY";
                 outReason = "CurlNoise GPU turbulence is not enabled on this route; falling back to CPU.";

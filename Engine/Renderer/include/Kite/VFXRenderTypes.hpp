@@ -123,7 +123,8 @@ namespace Kite {
         glm::vec4 CameraPosAndTime{0.0f};                                // 176..191
         glm::uvec4 CustomDataInfo{0u, 0u, 0u, 0u};                       // 192..207 (x = BaseCustomDataOffset)
         glm::vec4 AtlasAndRibbonParams{0.0f, 0.0f, 2.0f, 0.0f};          // 208..223 (xy=InvAtlasTexSize, z=MaxMiter, w=RibbonFlags)
-        uint32_t  Padding[8]{};                                          // 224..255
+        glm::vec4 FlowMapParams{0.0f, 1.0f, 1.0f, 0.0f};                 // 224..239 (x=Strength, y=1/Cols, z=1/Rows, w=0)
+        uint32_t  Padding[4]{};                                          // 240..255
     };
     static_assert(sizeof(VFXDrawConstants) == 256, "VFXDrawConstants must be exactly 256 bytes!");
 
@@ -137,6 +138,7 @@ namespace Kite {
         VFXDrawFlag_SoftParticles        = 1u << 6,
         VFXDrawFlag_SoftDepthAvailable   = 1u << 13,
         VFXDrawFlag_IsBillboard          = 1u << 14,
+        VFXDrawFlag_HasFlowMap           = 1u << 15,
     };
 
     inline uint16_t VFXFloatToHalf(float value) {
@@ -224,6 +226,7 @@ namespace Kite {
         std::string TexturePath;
         std::string NormalMapPath;
         std::string MaterialPath;
+        std::string FlowMapPath;
         VFXBlendMode BlendMode = VFXBlendMode::AlphaBlend;
         VFXShadingModel ShadingModel = VFXShadingModel::VolumetricWrap;
         float AlphaCutoff = 0.5f;
@@ -231,6 +234,8 @@ namespace Kite {
         bool UseTexture = false;
         bool UseNormalMap = false;
         bool UseMaterialGraph = false;
+        bool UseFlowMap = false;
+        float FlowMapStrength = 0.0f;
 
         bool LightingEnabled = false;
         float WrapLighting = 0.4f;
@@ -312,11 +317,14 @@ namespace Kite {
         std::string TexturePath;
         std::string NormalMapPath;
         std::string MaterialPath;
+        std::string FlowMapPath;
         std::string MeshPath;
         std::shared_ptr<RHI::RHIMesh> MeshAsset;
         std::shared_ptr<const RHI::RHIMeshView> MeshView;
         bool UseTexture = false;
         bool UseNormalMap = false;
+        bool UseFlowMap = false;
+        float FlowMapStrength = 0.0f;
 
         VFXMaterialSettings Material;
         bool MaterialResolved = false;
@@ -432,8 +440,16 @@ namespace Kite {
         glm::vec4  CollisionParams0{0.5f, 0.2f, 0.1f, 0.05f};                         // Restitution, Friction, MinBounceSpeed, ParticleRadius
         glm::vec4  CollisionParams1{0.0f, 0.5f, 1.0f, 0.0f};                          // FloorHeight, DepthThickness, SubEmitterVelScale, Reserved
         glm::uvec4 EventSubEmitterMeta{0u, 0u, 0u, 0u};                               // x=EmitCountPerEvent, y=EventFlags, z=Reserved, w=Reserved
+
+        // M39 Wave 2: 3D Vector Field advection params (+16 slots -> 1024 B)
+        glm::vec4  VectorFieldBoundsMinAndIntensity{-1.0f, -1.0f, -1.0f, 0.0f};       // xyz=BoundsMin, w=Intensity
+        glm::vec4  VectorFieldBoundsMaxAndTightness{ 1.0f,  1.0f,  1.0f, 0.0f};       // xyz=BoundsMax, w=Tightness
+        glm::vec4  VectorFieldScaleAndReserved{1.0f, 1.0f, 1.0f, 0.0f};               // xyz=BoundsScale, w=0
+        glm::vec4  VectorFieldOffsetAndReserved{0.0f, 0.0f, 0.0f, 0.0f};              // xyz=BoundsOffset, w=0
+        glm::uvec4 VectorFieldMeta{0u, 0u, 0u, 0u};                                   // x=Flags(bit0=En,bit1=Local,bit2=Tiled), yzw=SizeXYZ
+        glm::vec4  ReservedM39[11]{};
     };
-    static_assert(sizeof(VFXGpuUberParams) == 768, "VFXGpuUberParams ABI must be 768 bytes");
+    static_assert(sizeof(VFXGpuUberParams) == 1024, "VFXGpuUberParams ABI must be 1024 bytes");
 
     struct VFXGpuPoolCountersReadback {
         bool Valid = false;
@@ -557,6 +573,11 @@ namespace Kite {
         bool ListensToEventRing = false;
         bool IsRibbon = false;
         uint32_t RibbonMaxNodesPerTrail = 32u;
+        uint64_t VectorFieldHash = 0ull;
+        uint32_t VectorFieldSizeX = 0u;
+        uint32_t VectorFieldSizeY = 0u;
+        uint32_t VectorFieldSizeZ = 0u;
+        std::shared_ptr<const std::vector<uint16_t>> VectorFieldRGBA16F;
         VFXGpuUberParams Params{};
         VFXGpuRibbonParams RibbonParams{};
         VFXGpuParticleLightEmitterConfig LightConfig{};

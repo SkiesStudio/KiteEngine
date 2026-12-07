@@ -55,7 +55,8 @@ cbuffer VFXDrawConstantsBuffer : register(KITE_VFX_DRAW_CONSTANTS_REGISTER, spac
     float4 u_VFXCameraPosAndTime;     // Camera world pos xyz, time w
     uint4  u_VFXCustomDataInfo;       // x = BaseCustomDataOffset
     float4 u_VFXAtlasAndRibbonParams; // xy = InvAtlasTexSize, z = MaxMiterRatio, w = RibbonFlags
-    uint4  u_VFXReserved[2];
+    float4 u_VFXFlowMapParams;        // x = FlowMapStrength, y = 1/Cols, z = 1/Rows, w = reserved
+    uint4  u_VFXReserved;
 };
 
 StructuredBuffer<VFXRenderParticle> g_VFXParticles      : register(t0, space7);

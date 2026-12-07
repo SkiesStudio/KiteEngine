@@ -64,6 +64,7 @@ namespace Kite::Passes {
         nri::DescriptorSet* MaterialSet = nullptr;
         nri::Descriptor* TextureSRV = nullptr;
         nri::Descriptor* NormalSRV = nullptr;
+        nri::Descriptor* FlowMapSRV = nullptr;
         bool UseMaterialGraph = false;
         uint32_t GraphDrawIndex = UINT32_MAX;
         bool IsGpuIndirect = false;

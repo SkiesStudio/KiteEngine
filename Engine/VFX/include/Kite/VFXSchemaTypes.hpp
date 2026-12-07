@@ -227,7 +227,9 @@ namespace Kite {
         MeshSurfaceGeometry,
         RenderedMesh,
         ChildEffect,
-        EditorReference
+        EditorReference,
+        FlowMap,
+        VectorField
     };
 
     struct VFXAssetDependency {

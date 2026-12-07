@@ -195,10 +195,10 @@ namespace Kite::Passes {
         rootSamplers[1].desc = RHISamplerDesc::Bilinear(RHIAddressMode::Repeat).ToNRIDesc();
         rootSamplers[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
 
-        // Set 0 -> space1 (Particle textures t0..t1)
+        // Set 0 -> space1 (Particle textures t0..t2)
         nri::DescriptorRangeDesc space1Range{};
         space1Range.baseRegisterIndex = 0u;
-        space1Range.descriptorNum = 2u;
+        space1Range.descriptorNum = 3u;
         space1Range.descriptorType = nri::DescriptorType::TEXTURE;
         space1Range.shaderStages = nri::StageBits::FRAGMENT_SHADER;
         space1Range.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;

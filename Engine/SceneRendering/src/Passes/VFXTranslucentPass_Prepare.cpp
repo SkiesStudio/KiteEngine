@@ -303,8 +303,11 @@ namespace Kite::Passes {
                         ? fs.MaterialTextures->Get(batch.Material.TexturePath, true) : nullptr;
                     auto normPtr = (batch.Material.UseNormalMap && fs.MaterialTextures && !batch.Material.NormalMapPath.empty())
                         ? fs.MaterialTextures->Get(batch.Material.NormalMapPath, false) : nullptr;
+                    auto flowPtr = (batch.Material.UseFlowMap && fs.MaterialTextures && !batch.Material.FlowMapPath.empty())
+                        ? fs.MaterialTextures->Get(batch.Material.FlowMapPath, false) : nullptr;
                     nri::Descriptor* texSRV = (texPtr && texPtr->IsValid()) ? texPtr->GetSRV() : nullptr;
                     nri::Descriptor* normSRV = (normPtr && normPtr->IsValid()) ? normPtr->GetSRV() : nullptr;
+                    nri::Descriptor* flowSRV = (flowPtr && flowPtr->IsValid()) ? flowPtr->GetSRV() : nullptr;
 
                     while (activeSlot.Space1Sets.size() <= drawCursor) {
                         nri::DescriptorSet* newSet = activeSlot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0u);
@@ -317,7 +320,8 @@ namespace Kite::Passes {
                     nri::DescriptorSet* matSet = activeSlot.Space1Sets[drawCursor];
                     if (!activeSlot.DescriptorPool.UpdateTextureRange(matSet, 0u, 0u, {
                             texSRV ? texSRV : whiteTex->GetSRV(),
-                            normSRV ? normSRV : flatNormal->GetSRV()})) {
+                            normSRV ? normSRV : flatNormal->GetSRV(),
+                            flowSRV ? flowSRV : flatNormal->GetSRV()})) {
                         outError = "VFXTranslucentPass: failed to update space1 descriptor set";
                         return false;
                     }
@@ -331,7 +335,7 @@ namespace Kite::Passes {
                     cb.EmitterHeaderIdx = headerCursor;
                     cb.BaseParticleOffset = batchBaseOffset;
                     cb.BaseIndexOffset = batchBaseIndexOffset;
-                    cb.RenderFlags = PackRenderFlags(batch, texSRV, normSRV, useSoftDepth, softDepthAvailable);
+                    cb.RenderFlags = PackRenderFlags(batch, texSRV, normSRV, flowSRV, useSoftDepth, softDepthAvailable);
                     cb.FrameDeltaSeconds = frameDt;
                     cb.CustomDataStride = batchCustomStride;
                     cb.MaterialTint = batch.Material.BaseColor;
@@ -362,6 +366,11 @@ namespace Kite::Passes {
                         invAtlasW, invAtlasH,
                         batch.MaxMiterRatio,
                         batch.RibbonAxial ? 1.0f : 0.0f);
+                    cb.FlowMapParams = glm::vec4(
+                        std::max(0.0f, batch.Material.FlowMapStrength),
+                        1.0f / std::max(1.0f, static_cast<float>(batch.TextureCols)),
+                        1.0f / std::max(1.0f, static_cast<float>(batch.TextureRows)),
+                        0.0f);
 
                     const uint32_t cbOffset = drawCursor * static_cast<uint32_t>(sizeof(VFXDrawConstants));
                     std::memcpy(m_ScratchDrawCBBytes.data() + cbOffset, &cb, sizeof(VFXDrawConstants));
@@ -383,6 +392,7 @@ namespace Kite::Passes {
                     item.MaterialSet = matSet;
                     item.TextureSRV = texSRV ? texSRV : whiteTex->GetSRV();
                     item.NormalSRV = normSRV ? normSRV : flatNormal->GetSRV();
+                    item.FlowMapSRV = flowSRV ? flowSRV : flatNormal->GetSRV();
                     item.IsGpuIndirect = batch.IsGpuIndirect;
                     item.RenderResolution = batch.RenderResolution;
                     item.GpuPoolKey = batch.GpuPoolKey;

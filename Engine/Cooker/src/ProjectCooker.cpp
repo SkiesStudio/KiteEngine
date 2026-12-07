@@ -37,6 +37,7 @@
 #include <Kite/SplineCooker.hpp>
 #include <Kite/TerrainCooker.hpp>
 #include <Kite/TextureCooker.hpp>
+#include <Kite/VectorFieldCooker.hpp>
 #include <Kite/WorldPartitionContainer.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include <Kite/UUID.hpp>
@@ -1045,6 +1046,46 @@ namespace Kite {
 
                         if (!writer.AddData(virtPath, ktdcBytes.data(), ktdcBytes.size(), uuid, assetType)) {
                             throw std::runtime_error("Failed to append cooked pose search database");
+                        }
+                        packagedNormPaths.insert(normVirt);
+                        result.TotalAssetsCooked++;
+                        if (progressCb) {
+                            const float p = 0.80f * static_cast<float>(i + 1) / static_cast<float>(std::max<size_t>(total, 1));
+                            progressCb(virtPath, p);
+                        }
+                        continue;
+                    } else if (ext == ".fga" || ext == ".kitevfield" ||
+                               (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::VectorField)) {
+                        bool hashOk = false;
+                        const SHA256Digest srcHash = SHA256Hasher::ComputeFile(path, &hashOk);
+                        if (!hashOk) {
+                            throw std::runtime_error("Failed hashing vector field source: " + PathToUtf8(path));
+                        }
+
+                        const SHA256Digest productKey = VectorFieldCooker::ComputeVectorFieldProductKey(
+                            static_cast<uint64_t>(uuid), normVirt, srcHash, profileHash);
+
+                        auto produceVf = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                            return VectorFieldCooker::CookVectorFieldBinary(path, productKey, outBytes, outErr);
+                        };
+
+                        std::vector<uint8_t> ktdcBytes;
+                        std::string cacheErr;
+                        if (derivedCache) {
+                            bool fromCache = false;
+                            if (!derivedCache->GetOrBuild(productKey, "VFLD", produceVf, ktdcBytes, &fromCache, &cacheErr)) {
+                                throw std::runtime_error(cacheErr.empty() ? ("Failed derived vector field cache build: " + PathToUtf8(path)) : cacheErr);
+                            }
+                            if (fromCache) ++result.DerivedCacheHits;
+                            else ++result.DerivedCacheMisses;
+                        } else {
+                            if (!produceVf(ktdcBytes, cacheErr)) {
+                                throw std::runtime_error(cacheErr);
+                            }
+                        }
+
+                        if (!writer.AddData(virtPath, ktdcBytes.data(), ktdcBytes.size(), uuid, assetType)) {
+                            throw std::runtime_error("Failed to append cooked vector field binary");
                         }
                         packagedNormPaths.insert(normVirt);
                         result.TotalAssetsCooked++;

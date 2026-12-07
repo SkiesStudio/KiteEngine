@@ -73,12 +73,15 @@ namespace Kite {
         settings.TexturePath = resources.TexturePath;
         settings.NormalMapPath = resources.NormalMapPath;
         settings.MaterialPath = resources.MaterialPath;
+        settings.FlowMapPath = resources.FlowMapPath;
         settings.BlendMode = ToVFXBlendMode(config.BlendMode);
         settings.ShadingModel = ToVFXShadingModel(config.ShadingModel);
         settings.AlphaCutoff = 0.5f;
         settings.DepthWrite = (config.BlendMode == ParticleBlendMode::Cutout);
         settings.UseTexture = resources.UseTexture && !resources.TexturePath.empty();
         settings.UseNormalMap = resources.UseNormalMap && !resources.NormalMapPath.empty();
+        settings.UseFlowMap = resources.UseFlowMap && !resources.FlowMapPath.empty();
+        settings.FlowMapStrength = std::max(0.0f, config.FlowMapStrength);
 
         settings.LightingEnabled = config.LightingEnabled;
         settings.WrapLighting = config.WrapLighting;

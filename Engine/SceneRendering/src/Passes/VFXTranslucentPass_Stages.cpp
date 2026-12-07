@@ -69,7 +69,8 @@ namespace Kite::Passes {
             }
             if (!graph.DeclareRead(passName, draw.MaterialSet) ||
                 !graph.DeclareRead(passName, draw.TextureSRV) ||
-                !graph.DeclareRead(passName, draw.NormalSRV)) {
+                !graph.DeclareRead(passName, draw.NormalSRV) ||
+                !graph.DeclareRead(passName, draw.FlowMapSRV)) {
                 return false;
             }
         }

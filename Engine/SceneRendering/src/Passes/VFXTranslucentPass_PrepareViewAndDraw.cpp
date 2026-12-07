@@ -168,7 +168,8 @@ namespace Kite::Passes {
                 } else {
                     if (!graph.DeclareRead(passName, draw.MaterialSet) ||
                         !graph.DeclareRead(passName, draw.TextureSRV) ||
-                        !graph.DeclareRead(passName, draw.NormalSRV)) {
+                        !graph.DeclareRead(passName, draw.NormalSRV) ||
+                        !graph.DeclareRead(passName, draw.FlowMapSRV)) {
                         outError = "VFXTranslucentPass: failed to declare material descriptor reads";
                         return false;
                     }
@@ -361,7 +362,8 @@ namespace Kite::Passes {
             } else {
                 if (!graph.DeclareRead(passName, draw.MaterialSet) ||
                     !graph.DeclareRead(passName, draw.TextureSRV) ||
-                    !graph.DeclareRead(passName, draw.NormalSRV)) {
+                    !graph.DeclareRead(passName, draw.NormalSRV) ||
+                    !graph.DeclareRead(passName, draw.FlowMapSRV)) {
                     return false;
                 }
             }

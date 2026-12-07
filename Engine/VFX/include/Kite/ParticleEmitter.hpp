@@ -47,6 +47,19 @@ namespace Kite {
         bool      AlphaAffectsIntensity = true;
     };
 
+    struct VFXVectorFieldConfig {
+        bool Enabled = false;
+        std::string VectorFieldPath;
+        float Intensity = 1.0f;
+        float Tightness = 0.0f;
+        bool LocalSpace = true;
+        bool Tiled = false;
+        glm::vec3 BoundsScale{ 1.0f, 1.0f, 1.0f };
+        glm::vec3 BoundsOffset{ 0.0f, 0.0f, 0.0f };
+
+        bool operator==(const VFXVectorFieldConfig&) const = default;
+    };
+
     // Missing flags in older assets preserve the original simulation behavior.
     struct ParticleModuleState {
         bool Emission = true;
@@ -131,6 +144,7 @@ namespace Kite {
         float AnimationCycles = 1.0f;
         bool SubFrameBlending = false;
         ParticleFlipbookLoopMode FlipbookLoopMode = ParticleFlipbookLoopMode::Wrap;
+        float FlowMapStrength = 0.0f;
 
         // Native Ribbon & Indexed Mesh Output Controls (M20-B2.3)
         VFXRibbonConfig Ribbon;
@@ -180,6 +194,7 @@ namespace Kite {
         bool FollowSceneWind = false;
         float Buoyancy = 0.0f;
         std::vector<ParticleForceField> ForceFields;
+        VFXVectorFieldConfig VectorField;
 
         bool UseVelocityOverLifetime = false;
         bool VelocityOverLifetimeLocalSpace = true;

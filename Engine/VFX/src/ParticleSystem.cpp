@@ -26,6 +26,10 @@ namespace Kite {
             if (a.Time!=b.Time || a.Cycles!=b.Cycles || a.Interval!=b.Interval) scheduleChanged=true;
         }
         m_Config = config;
+        if (!m_Config.VectorField.Enabled || m_Config.VectorField.VectorFieldPath != m_CachedVectorFieldPath) {
+            m_VectorFieldCache.reset();
+            m_CachedVectorFieldPath.clear();
+        }
         if (config.MaxParticles != m_Pool.GetCapacity()) m_Pool.Allocate(config.MaxParticles);
         if (scheduleChanged) {
             m_BurstRuntime.resize(m_Config.Bursts.size());
@@ -102,6 +106,8 @@ namespace Kite {
         m_LastContinuityEpoch = 0;
         m_RNG.seed(m_InitialSeed);
         m_EventQueue.clear();
+        m_VectorFieldCache.reset();
+        m_CachedVectorFieldPath.clear();
 
         m_BurstRuntime.resize(m_Config.Bursts.size());
         for (size_t i = 0; i < m_Config.Bursts.size(); ++i) {
@@ -657,7 +663,15 @@ namespace Kite {
         float dragFactor = (m_Config.Drag > 0.0f) ? glm::clamp(1.0f - m_Config.Drag * dt, 0.0f, 1.0f) : 1.0f;
         uint32_t emitterQueriesUsed = 0;
         const bool simLocal = (m_Config.SimulationSpace == ParticleSimulationSpace::Local);
-        const glm::quat invEmitterRot = simLocal ? glm::inverse(emitterWorldRot) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        const glm::quat invEmitterRot = glm::inverse(emitterWorldRot);
+
+        if (m_Config.Modules.Forces && m_Config.VectorField.Enabled && !m_Config.VectorField.VectorFieldPath.empty()) {
+            m_VectorFieldCache = ParticleVectorFieldData::AcquireCached(m_Config.VectorField.VectorFieldPath);
+            m_CachedVectorFieldPath = m_Config.VectorField.VectorFieldPath;
+        } else {
+            m_VectorFieldCache.reset();
+            m_CachedVectorFieldPath.clear();
+        }
 
         while (i < m_Pool.GetActiveCount()) {
             const uint32_t particleUID = m_Pool.GetParticleUIDs()[i];
@@ -714,6 +728,26 @@ namespace Kite {
             // Kinematics integration
             velocities[i] *= dragFactor;
             velocities[i] += particleAccel * dt;
+
+            // 3D Vector Field Advection (KTDC VFLD / .fga)
+            if (m_Config.Modules.Forces && m_Config.VectorField.Enabled && m_VectorFieldCache && m_VectorFieldCache->IsValid()) {
+                const bool vfLocal = m_Config.VectorField.LocalSpace;
+                const glm::vec3 safeScale = glm::max(emitterWorldScale, glm::vec3(1e-5f));
+                glm::vec3 samplePos = positions[i];
+                if (vfLocal && !simLocal) {
+                    samplePos = (invEmitterRot * (positions[i] - emitterWorldPos)) / safeScale;
+                } else if (!vfLocal && simLocal) {
+                    samplePos = emitterWorldPos + emitterWorldRot * (positions[i] * emitterWorldScale);
+                }
+                const glm::vec3 vfScale = glm::max(m_Config.VectorField.BoundsScale, glm::vec3(1e-5f));
+                const glm::vec3 normPos = (samplePos - m_Config.VectorField.BoundsOffset) / vfScale;
+                const glm::vec3 sampled = m_VectorFieldCache->SampleTrilinear(normPos, m_Config.VectorField.Tiled) *
+                                          m_Config.VectorField.Intensity;
+                const glm::vec3 vfForce = toSimSpace(sampled, vfLocal);
+                const float vfTight = glm::clamp(m_Config.VectorField.Tightness, 0.0f, 1.0f);
+                velocities[i] += vfForce * (1.0f - vfTight) * dt;
+                velocities[i] = glm::mix(velocities[i], vfForce, vfTight);
+            }
 
             // Speed over Lifetime curve modulation
             const glm::vec4& fracs = m_Pool.GetRandomFractions()[i];

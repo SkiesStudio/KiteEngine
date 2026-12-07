@@ -372,6 +372,15 @@ namespace Kite {
             require(finite(config.OrbitalVelocity) && finite(config.OrbitalCenterOffset) &&
                         std::isfinite(config.OrbitalRadialVelocity),
                     "orbital velocity parameters");
+            require(std::isfinite(config.FlowMapStrength) && config.FlowMapStrength >= 0.0f,
+                    "flow map strength");
+            const auto& vf = config.VectorField;
+            require(std::isfinite(vf.Intensity) && std::isfinite(vf.Tightness) &&
+                        vf.Tightness >= 0.0f && vf.Tightness <= 1.0f &&
+                        finite(vf.BoundsScale) && vf.BoundsScale.x > 1e-5f &&
+                        vf.BoundsScale.y > 1e-5f && vf.BoundsScale.z > 1e-5f &&
+                        finite(vf.BoundsOffset),
+                    "vector field parameters");
         }
 
         for (size_t i = 0; i < definition.ParameterBindings.size(); ++i) {
