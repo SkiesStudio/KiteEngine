@@ -1,6 +1,7 @@
 add_library(KiteCookerLib STATIC
     src/AnimationClipCooker.cpp
     src/AssetLinter.cpp
+    src/AssetLinter_Animation.cpp
     src/AssetLinter_Nanite.cpp
     src/CookGraphBuilder.cpp
     src/DerivedCacheStore.cpp

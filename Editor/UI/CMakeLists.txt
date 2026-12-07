@@ -47,6 +47,7 @@ add_library(KiteEditorUI STATIC
     src/AnimationControllerModel.cpp
     src/AnimationControllerGraphView.cpp
     src/AnimationRetargetView.cpp
+    src/AnimationStudioM38Tools.cpp
     src/RHIViewportDescriptor.cpp
     src/RectTransformGizmo.cpp
     src/UIPalettePanel.cpp

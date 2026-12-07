@@ -484,8 +484,13 @@ using namespace Kite::AnimationStudioInternal;
             }
             if (m_PreviewScene && m_PreviewActor && m_PreviewActor.HasComponent<AnimatorComponent>()) {
                 const AnimationClipDefinition* baked = m_RetargetDoc.GetLastReadyBakedClip();
-                if (baked && (!m_RetargetBakedPreviewClip || !m_RetargetTargetAnimator ||
-                              m_RetargetTargetAnimator->GetSkeleton() != m_Skeleton)) {
+                if (m_RetargetLiveRuntimePreview) {
+                    if (m_RuntimeRetargetRev != m_RetargetDoc.GetCurrentRevision() || !m_RuntimeRetargetTable ||
+                        !m_RetargetTargetAnimator || m_RetargetTargetAnimator->GetSkeleton() != m_Skeleton) {
+                        EvaluateLiveRuntimeRetargetPreview();
+                    }
+                } else if (baked && (!m_RetargetBakedPreviewClip || !m_RetargetTargetAnimator ||
+                                     m_RetargetTargetAnimator->GetSkeleton() != m_Skeleton)) {
                     m_RetargetBakedPreviewClip = BuildRuntimeClipFromDef(*baked, m_Skeleton);
                     BuildSingleClipPreviewProgramAndAnimator(
                         *baked, m_Skeleton, m_SkeletonDef, m_SkeletonPath,
@@ -658,6 +663,7 @@ using namespace Kite::AnimationStudioInternal;
             }
             SyncPreviewSocketProp();
         }
+        ApplyPreviewMorphWeightsToActor();
     }
 
     void AnimationStudioPanel::EnsurePrimaryPreviewTargets(uint32_t width, uint32_t height) {
@@ -806,6 +812,7 @@ using namespace Kite::AnimationStudioInternal;
                 AppendWireTriad(outLines, socketWorld, std::clamp(m_PreviewFocusRadius * 0.12f, 0.08f, 0.25f));
             }
         }
+        AppendPreviewIKAndSpringGizmos(outLines);
     }
 
     void AnimationStudioPanel::ComputeSourcePreviewDebugLines(std::vector<RenderDebugLine>& outLines) const {

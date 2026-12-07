@@ -58,6 +58,11 @@ namespace Kite::Detail {
         const ProjectCookProfileConfig& profile,
         bool isShippingProfile,
         std::vector<CookGraphDiagnostic>& outDiagnostics);
+    void ValidateM38AnimationAssets(
+        const CookSnapshot& snapshot,
+        const CookGraph& graph,
+        bool isShippingProfile,
+        std::vector<CookGraphDiagnostic>& outDiagnostics);
 }
 
 namespace Kite {
@@ -4386,6 +4391,7 @@ namespace Kite {
         if (options.ValidateLightingAndColorAssets) {
             ValidateM37LightingAndColorAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
         }
+        Detail::ValidateM38AnimationAssets(snapshot, graph, isShippingProfile, report.Diagnostics);
 
         std::sort(report.Diagnostics.begin(), report.Diagnostics.end(),
                   [](const CookGraphDiagnostic& a, const CookGraphDiagnostic& b) {

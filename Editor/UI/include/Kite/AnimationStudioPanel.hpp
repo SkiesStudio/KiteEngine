@@ -20,6 +20,8 @@
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/Skeleton.hpp>
+#include <Kite/RuntimeRetargetTable.hpp>
+#include <Kite/PoseSearchDatabase.hpp>
 #include <imgui.h>
 #include <cstdint>
 #include <filesystem>
@@ -220,6 +222,22 @@ namespace Kite {
         bool GetShowBones() const noexcept { return m_ShowBones; }
         void SetShowInfluenceAABBs(bool show) { m_ShowInfluenceAABBs = show; }
         bool GetShowInfluenceAABBs() const noexcept { return m_ShowInfluenceAABBs; }
+        void SetShowIKAndSpringGizmos(bool show) noexcept { m_ShowIKAndSpringGizmos = show; }
+        bool GetShowIKAndSpringGizmos() const noexcept { return m_ShowIKAndSpringGizmos; }
+        void AppendPreviewIKAndSpringGizmos(std::vector<RenderDebugLine>& outLines) const;
+
+        // M38 Morph Preview, Live Runtime Retarget & Pose Search Debugger
+        void SetPreviewMorphWeight(const std::string& targetName, float weight);
+        void ClearPreviewMorphWeights();
+        const std::unordered_map<std::string, float>& GetPreviewMorphWeights() const noexcept { return m_PreviewMorphWeights; }
+        void ApplyPreviewMorphWeightsToActor();
+
+        void SetRetargetLiveRuntimePreview(bool enabled) noexcept { m_RetargetLiveRuntimePreview = enabled; }
+        bool IsRetargetLiveRuntimePreview() const noexcept { return m_RetargetLiveRuntimePreview; }
+        bool EvaluateLiveRuntimeRetargetPreview(std::string* outError = nullptr);
+        const std::shared_ptr<const RuntimeRetargetTable>& GetLastRuntimeRetargetTable() const noexcept { return m_RuntimeRetargetTable; }
+
+        void SetPreviewMotionMatchDirection(float yawDegrees, float speed);
         void SetSelectedBoneName(const std::string& boneName) { m_SelectedBoneName = boneName; }
         const std::string& GetSelectedBoneName() const noexcept { return m_SelectedBoneName; }
         const std::string& GetRevealedBoneTrack() const noexcept { return m_RevealedBoneTrack; }
@@ -433,6 +451,8 @@ namespace Kite {
         void RenderSharedPreviewPane(float width, float height);
         void RenderTransportBar();
         void RenderRigMode(float height);
+        void RenderRigMorphPreviewSection();
+        void RenderPoseSearchDebuggerSection();
         void RenderClipMode(float height);
         void RenderClipDopeSheet(float width, float height);
         void RenderClipFloatCurveEditor(float height);
@@ -656,6 +676,13 @@ namespace Kite {
         bool m_PreviewCameraReset = true;
         bool m_ShowBones = true;
         bool m_ShowInfluenceAABBs = false;
+        bool m_ShowIKAndSpringGizmos = true;
+        bool m_RetargetLiveRuntimePreview = false;
+        std::unordered_map<std::string, float> m_PreviewMorphWeights;
+        std::shared_ptr<const RuntimeRetargetTable> m_RuntimeRetargetTable;
+        uint64_t m_RuntimeRetargetRev = 0;
+        float m_PoseSearchDebugYawDeg = 0.0f;
+        float m_PoseSearchDebugSpeed = 1.5f;
         bool m_ShowPedestal = true;
         bool m_Wireframe = false;
 

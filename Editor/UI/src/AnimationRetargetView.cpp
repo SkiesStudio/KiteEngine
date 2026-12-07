@@ -626,6 +626,8 @@ using namespace Kite::AnimationStudioInternal;
         if (!m_LastBakedClipPath.empty()) {
             ImGui::TextColored(EditorTheme::PlayGreen, "Last Baked: %s", PathToUtf8(m_LastBakedClipPath.filename()).c_str());
         }
+        ImGui::Separator();
+        ImGui::Checkbox("Live Runtime Retarget Preview", &m_RetargetLiveRuntimePreview);
     }
 
     void AnimationStudioPanel::RenderRetargetMappingsTab() {

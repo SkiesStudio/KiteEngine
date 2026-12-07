@@ -806,6 +806,7 @@ using namespace Kite::AnimationStudioInternal;
                 ImGui::BulletText("%s", it->c_str());
             }
         }
+        RenderPoseSearchDebuggerSection();
     }
 
     void AnimationStudioPanel::RenderControllerFSMGraphPane(float width, float height) {

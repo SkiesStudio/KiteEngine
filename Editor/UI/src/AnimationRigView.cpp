@@ -191,6 +191,8 @@ using namespace Kite::AnimationStudioInternal;
             ImGui::SameLine();
             ImGui::Checkbox("AABBs", &m_ShowInfluenceAABBs);
             ImGui::SameLine();
+            ImGui::Checkbox("IK/Spring", &m_ShowIKAndSpringGizmos);
+            ImGui::SameLine();
             if (ImGui::Checkbox("Pedestal", &m_ShowPedestal)) m_PreviewSceneDirty = true;
             ImGui::SameLine();
             if (ImGui::Button("Focus")) FocusPreviewBounds();
@@ -402,6 +404,9 @@ using namespace Kite::AnimationStudioInternal;
                 }
             }
         }
+
+        // M38 Morph Target Preview (Rig Mode)
+        RenderRigMorphPreviewSection();
 
         // Socket Preview Tester
         if (ImGui::CollapsingHeader("Socket Preview Attachment", ImGuiTreeNodeFlags_DefaultOpen)) {
