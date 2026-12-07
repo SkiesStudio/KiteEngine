@@ -1,6 +1,6 @@
 # Milestone 37B — Post-M37 Render Polish, Shading-Tile Binning, Live `RenderWorker` & Core Hygiene Plan
 
-**Status:** Proposed — executes sequentially after [M36B](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/PLAN.md) and [M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) (`M30 -> M36 -> M36B -> M37 -> M37B`).  
+**Status:** **Completed & Verified** — closed in [M37B_CLOSURE_REPORT.md](../../reviews/M37B_CLOSURE_REPORT.md) (`M30 -> M36 -> M36B -> M37 -> M37B`).  
 **Execution Structure:** **3 Release Waves / 6 Batches (`M37B-A0`..`M37B-C2`) / 12 Atomic Checkpoints (`M37B-A0.1` -> `M37B-C2.2`)** across Phases `66B.0`–`66B.2`, covering **9 canonical requirements (`C37B-01`..`C37B-09`)**.  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
 **Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...`, use `-j 8` for builds & `-L cpu` tests, and keep `-L gpu` tests sequential (`-j 1`) per [`GEMINI.md`](../../../GEMINI.md).
@@ -54,15 +54,15 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C37B-01` | `8x8` `VisDeferredTileClassify.hlsl` + `CSMainSimplePBR`/`CSMainFullExtended` indirect dispatch (`35%–50%` speedup, `PSNR >= 40 dB`) | `M37B-A0.1`, `M37B-A0.2`, `M37B-A1.2` | §1.1, §4.1 | `KiteM37BVisDeferredBinningTests` | Pending |
-| `C37B-02` | Deferred tile counters (`SimpleTiles`/`ExtendedTiles`/`SkippedTiles`) in `ProfilerPanel` & `ExportSummaryJson` v2 | `M37B-A1.1`, `M37B-A1.2` | §1.1 | `KiteM37BVisDeferredBinningTests`, `KiteProfilerCoreTests` | Pending |
-| `C37B-03` | Live pipelined `RenderWorker` (`QueueCapacity = 2`, `--sync-render` fallback) active by default in `KiteRuntime` | `M37B-B1.1`, `M37B-B2.2` | §1.2, §4.2 | `KiteM37BLiveRenderWorkerTests`, `verify_runtime_export.py` | Pending |
-| `C37B-04` | Live `RenderWorker` in `KiteEditor` (`ImDrawData` snapshot, async picker, Preview/PiP isolation, `UseAsyncRenderThread` toggle) | `M37B-B1.2`, `M37B-B2.2` | §1.2, §4.2 | `KiteM37BLiveRenderWorkerTests` | Pending |
-| `C37B-05` | Cross-thread resize, minimize, M40 DPI rebuild, `DEVICE_LOST` `DeviceEpoch` recovery & clean teardown barrier | `M37B-B2.1`, `M37B-B2.2` | §1.2, §4.2 | `KiteM37BLiveRenderWorkerTests` | Pending |
-| `C37B-06` | Mechanical split of `RHIShader.cpp`, `RenderContracts.cpp`, `RenderGraph.cpp`, `RHIResource.cpp` (`0` render TUs `> 1,000` lines) | `M37B-C1.1`, `M37B-C2.2` | §1.3, §4.3 | `KiteM29BUnifiedRDGAndAliasingTests`, TU line-count gate | Pending |
-| `C37B-07` | Full rewrite/sync of `RENDERING_SYSTEM.md` & `MATERIAL_SYSTEM.md` covering post-M37B (`M28`–`M37B`) | `M37B-C1.2` | §1.4, §4.3 | Markdown link & contract review | Pending |
-| `C37B-08` | Multi-vendor GPU qualification matrix + live `KiteEditor` visual inspection checklist (explicit `NOT RUN` ledger if HW absent) | `M37B-C2.1` | §1.4 | `KiteM30ParityMatrixTests`, visual checklist | Pending |
-| `C37B-09` | Full Debug/Release D3D12 & Vulkan regression, `check_architecture.py` (`0`), `verify_runtime_export.py` (`5/5`) & `M37B_CLOSURE_REPORT.md` | `M37B-C2.2` | §1, §4 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Pending |
+| `C37B-01` | `8x8` `VisDeferredTileClassify.hlsl` + `CSMainSimplePBR`/`CSMainFullExtended` indirect dispatch (`35%–50%` speedup, `PSNR >= 40 dB`) | `M37B-A0.1`, `M37B-A0.2`, `M37B-A1.2` | §1.1, §4.1 | `KiteM37BVisDeferredBinningTests` | **Completed** (`41.69%–47.38%`, `55.63–100 dB`) |
+| `C37B-02` | Deferred tile counters (`SimpleTiles`/`ExtendedTiles`/`SkippedTiles`) in `ProfilerPanel` & `ExportSummaryJson` v2 | `M37B-A1.1`, `M37B-A1.2` | §1.1 | `KiteM37BVisDeferredBinningTests`, `KiteProfilerCoreTests` | **Completed** |
+| `C37B-03` | Live pipelined `RenderWorker` (`QueueCapacity = 2`, `--sync-render` fallback) active by default in `KiteRuntime` | `M37B-B1.1`, `M37B-B2.2` | §1.2, §4.2 | `KiteM37BLiveRenderWorkerTests`, `verify_runtime_export.py` | **Completed** (`500f`, `5/5` exports) |
+| `C37B-04` | Live `RenderWorker` in `KiteEditor` (`ImDrawData` snapshot, async picker, Preview/PiP isolation, `UseAsyncRenderThread` toggle) | `M37B-B1.2`, `M37B-B2.2` | §1.2, §4.2 | `KiteM37BLiveRenderWorkerTests` | **Completed** (`PSNR 120 dB`) |
+| `C37B-05` | Cross-thread resize, minimize, M40 DPI rebuild, `DEVICE_LOST` `DeviceEpoch` recovery & clean teardown barrier | `M37B-B2.1`, `M37B-B2.2` | §1.2, §4.2 | `KiteM37BLiveRenderWorkerTests` | **Completed** |
+| `C37B-06` | Mechanical split of `RHIShader.cpp`, `RenderContracts.cpp`, `RenderGraph.cpp`, `RHIResource.cpp` (`0` render TUs `> 1,000` lines) | `M37B-C1.1`, `M37B-C2.2` | §1.3, §4.3 | `KiteM29BUnifiedRDGAndAliasingTests`, TU line-count gate | **Completed** (`OVER_1000_COUNT=0`) |
+| `C37B-07` | Full rewrite/sync of `RENDERING_SYSTEM.md` & `MATERIAL_SYSTEM.md` covering post-M37B (`M28`–`M37B`) | `M37B-C1.2` | §1.4, §4.3 | Markdown link & contract review | **Completed** (`182` links, `0` broken) |
+| `C37B-08` | Multi-vendor GPU qualification matrix + live `KiteEditor` visual inspection checklist (explicit `NOT RUN` ledger if HW absent) | `M37B-C2.1` | §1.4 | `KiteM30ParityMatrixTests`, visual checklist | **Completed** (AMD/Arc HW & manual GUI `NOT RUN`) |
+| `C37B-09` | Full Debug/Release D3D12 & Vulkan regression, `check_architecture.py` (`0`), `verify_runtime_export.py` (`5/5`) & `M37B_CLOSURE_REPORT.md` | `M37B-C2.2` | §1, §4 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | **Completed** |
 
 ---
 
