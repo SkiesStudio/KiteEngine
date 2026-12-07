@@ -416,6 +416,17 @@ namespace Kite {
                 ImGui::Checkbox("Visible##Skm", &skm.Visible);
                 ImGui::SameLine();
                 ImGui::Checkbox("Cast Shadows##Skm", &skm.CastShadows);
+                const char* skinModes[] = { "LBS", "Dual Quaternion (DQS)", "Hybrid LBS/DQS" };
+                int skinModeIdx = static_cast<int>(skm.Skinning);
+                if (ImGui::Combo("Skinning Mode##SkmMode", &skinModeIdx, skinModes, IM_ARRAYSIZE(skinModes))) {
+                    skm.Skinning = static_cast<SkinningMode>(std::clamp(skinModeIdx, 0, 2));
+                    skm.OverrideMeshSkinningMode = true;
+                }
+                if (skm.Skinning == SkinningMode::HybridLBSDQS) {
+                    if (ImGui::SliderFloat("Hybrid DQS Blend##SkmBlend", &skm.HybridDQSBlendFactor, 0.0f, 1.0f, "%.2f")) {
+                        skm.OverrideMeshSkinningMode = true;
+                    }
+                }
                 ImGui::Checkbox("Enable Nanite Deformation (Compute Arena)##SkmNanite", &skm.EnableNaniteDeformation);
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
                     ImGui::SetTooltip("Opt this skeletal rig into M29 ComputeSkinningArena -> VisibilityBuffer & VSM (requires cooked SCLU clusters).");
@@ -540,6 +551,64 @@ namespace Kite {
             }, true);
         }
 
+        void DrawLocomotionWarpingInspector(const InspectorDrawContext& ctx) {
+            Entity entity = ctx.SelectedEntity;
+            DrawCustomComponentCard<LocomotionWarpingComponent>("LocomotionWarpingComponent", entity, [&](LocomotionWarpingComponent& lw) {
+                ImGui::Checkbox("Enabled##Loco", &lw.Enabled);
+                ImGui::SameLine();
+                ImGui::Checkbox("Solver Active##Loco", &lw.Config.Enabled);
+                const auto skel = ResolveSkeletonForEntity(ctx.ScenePtr, entity, 0);
+                DrawBoneCombo("Pelvis Joint##Loco", lw.Config.PelvisBoneName, skel);
+                DrawBoneCombo("Spine Root Joint##Loco", lw.Config.SpineRootBoneName, skel);
+                ImGui::DragFloat("Reference Clip Speed", &lw.Config.ReferenceClipSpeed, 0.05f, 0.05f, 20.0f);
+                ImGui::DragFloat("Min Stride Scale", &lw.Config.MinStrideScale, 0.02f, 0.05f, 2.0f);
+                ImGui::DragFloat("Max Stride Scale", &lw.Config.MaxStrideScale, 0.05f, 0.25f, 5.0f);
+                ImGui::SliderFloat("Stride Weight", &lw.Config.StrideWeight, 0.0f, 1.0f);
+                ImGui::SliderFloat("Orientation Weight", &lw.Config.OrientationWeight, 0.0f, 1.0f);
+                ImGui::DragFloat("Max Orient Warp (rad)", &lw.Config.MaxOrientationWarpRadians, 0.02f, 0.0f, 3.14f);
+                ImGui::Checkbox("Enable Foot Locking", &lw.Config.EnableFootLocking);
+                if (lw.Config.EnableFootLocking) {
+                    ImGui::DragFloat("Lock Curve Threshold", &lw.Config.LockCurveThreshold, 0.02f, 0.0f, 1.0f);
+                }
+
+                size_t lockedCount = 0;
+                for (const auto& fs : lw.RuntimeState.FootStates) {
+                    if (fs.Anchored && fs.LockWeight > 1e-3f) ++lockedCount;
+                }
+                ImGui::TextDisabled("Live: Stride=%.2f Yaw=%.2f rad LockedFeet=%zu",
+                                    lw.RuntimeState.SmoothedStrideScale,
+                                    lw.RuntimeState.SmoothedOrientationYaw,
+                                    lockedCount);
+
+                if (ImGui::Button("+ Add Warping Foot##Loco")) {
+                    LocomotionFootConfig fc;
+                    fc.Label = "Foot_" + std::to_string(lw.Config.Feet.size());
+                    lw.Config.Feet.push_back(std::move(fc));
+                }
+                int removeIdx = -1;
+                for (size_t i = 0; i < lw.Config.Feet.size(); ++i) {
+                    auto& f = lw.Config.Feet[i];
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::TreeNode((f.Label + "##LocoFootHdr").c_str())) {
+                        DrawBoneCombo("Hip Joint", f.HipBoneName, skel);
+                        DrawBoneCombo("Knee Joint", f.KneeBoneName, skel);
+                        DrawBoneCombo("Ankle Joint", f.AnkleBoneName, skel);
+                        char curveBuf[128]{};
+                        std::strncpy(curveBuf, f.LockCurveName.c_str(), sizeof(curveBuf) - 1);
+                        if (ImGui::InputText("Lock Curve Name", curveBuf, sizeof(curveBuf))) {
+                            f.LockCurveName = curveBuf;
+                        }
+                        ImGui::SliderFloat("Weight", &f.Weight, 0.0f, 1.0f);
+                        if (ImGui::SmallButton("Remove Foot")) removeIdx = static_cast<int>(i);
+                        ImGui::TreePop();
+                    }
+                    ImGui::PopID();
+                }
+                if (removeIdx >= 0) lw.Config.Feet.erase(lw.Config.Feet.begin() + removeIdx);
+                if (!lw.Diagnostic.empty()) ImGui::TextColored(EditorTheme::StopRed, "%s", lw.Diagnostic.c_str());
+            }, true);
+        }
+
     } // namespace
 
     void RegisterBuiltinCustomInspectors_Gameplay() {
@@ -568,6 +637,9 @@ namespace Kite {
 
         CustomInspectorEntry fik; fik.DrawCardFn = DrawFootIKInspector;
         reg.Register("FootIKComponent", std::move(fik));
+
+        CustomInspectorEntry loco; loco.DrawCardFn = DrawLocomotionWarpingInspector;
+        reg.Register("LocomotionWarpingComponent", std::move(loco));
 
         CustomInspectorEntry sim;
         sim.OnEditedFn = [](const InspectorDrawContext& ctx, void*) {

@@ -27,6 +27,7 @@ namespace Kite {
         void ComputeConservativeLocalBoundsFromPalette(const glm::vec3& bindMin,
                                                        const glm::vec3& bindMax,
                                                        std::span<const RenderPackedBoneMatrix3x4> palette,
+                                                       bool isDualQuaternion,
                                                        glm::vec3& outLocalMin,
                                                        glm::vec3& outLocalMax) noexcept {
             if (palette.empty()) {
@@ -51,7 +52,9 @@ namespace Kite {
                     mx = glm::max(mx, q);
                 }
             }
-            const glm::vec3 pad(0.05f);
+            const glm::vec3 extent = glm::max(mx - mn, glm::vec3(0.0f));
+            const float dqsPad = isDualQuaternion ? (0.08f * glm::length(extent) + 0.02f) : 0.0f;
+            const glm::vec3 pad(0.05f + dqsPad);
             outLocalMin = mn - pad;
             outLocalMax = mx + pad;
         }
@@ -791,6 +794,7 @@ namespace Kite {
                 ps.View->GetBoundingMin(),
                 ps.View->GetBoundingMax(),
                 skin.CurrPalette,
+                skin.SkinningMode != 0u,
                 defLocalMin,
                 defLocalMax);
             defLocalMin -= skin.MorphMaxAbsLocalDelta;

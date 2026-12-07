@@ -219,8 +219,11 @@ namespace Kite::Detail::SceneExtract {
                         localMax = defMax;
                     }
                 }
-                localMin -= skin.MorphMaxAbsLocalDelta;
-                localMax += skin.MorphMaxAbsLocalDelta;
+                const float dqsPad = (skin.SkinningMode != 0u)
+                    ? (0.08f * glm::length(glm::max(localMax - localMin, glm::vec3(0.0f))) + 0.02f)
+                    : 0.0f;
+                localMin -= skin.MorphMaxAbsLocalDelta + glm::vec3(dqsPad);
+                localMax += skin.MorphMaxAbsLocalDelta + glm::vec3(dqsPad);
                 TransformLocalAABBToWorld(localMin, localMax, skin.WorldTransform,
                                           skin.WorldBoundsMin, skin.WorldBoundsMax);
                 skin.HasValidBounds = true;
@@ -265,8 +268,11 @@ namespace Kite::Detail::SceneExtract {
                     skin.MorphMaxAbsLocalDelta = morphFrame.ConservativeMaxAbsLocalDelta;
                     skin.HasPrevMorphWeights = morphFrame.HasPrevWeights;
                 }
-                localMin -= skin.MorphMaxAbsLocalDelta;
-                localMax += skin.MorphMaxAbsLocalDelta;
+                const float dqsPad = (skin.SkinningMode != 0u)
+                    ? (0.08f * glm::length(glm::max(localMax - localMin, glm::vec3(0.0f))) + 0.02f)
+                    : 0.0f;
+                localMin -= skin.MorphMaxAbsLocalDelta + glm::vec3(dqsPad);
+                localMax += skin.MorphMaxAbsLocalDelta + glm::vec3(dqsPad);
 
                 skin.PrevPalette = skin.CurrPalette;
                 skin.PrevWorldTransform = skin.WorldTransform;
