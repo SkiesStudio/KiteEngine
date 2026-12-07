@@ -120,6 +120,8 @@ namespace Kite {
         switch (k) {
             case VFXOutputKind::Ribbon:    return "Ribbon";
             case VFXOutputKind::Mesh:      return "Mesh";
+            case VFXOutputKind::Beam:      return "Beam";
+            case VFXOutputKind::Decal:     return "Decal";
             case VFXOutputKind::Billboard:
             default:                       return "Billboard";
         }
@@ -128,6 +130,8 @@ namespace Kite {
         inline VFXOutputKind StringToOutputKind(std::string_view s) {
         if (s == "Ribbon") return VFXOutputKind::Ribbon;
         if (s == "Mesh")   return VFXOutputKind::Mesh;
+        if (s == "Beam")   return VFXOutputKind::Beam;
+        if (s == "Decal")  return VFXOutputKind::Decal;
         return VFXOutputKind::Billboard;
     }
 

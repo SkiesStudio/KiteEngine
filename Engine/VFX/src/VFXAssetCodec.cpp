@@ -613,17 +613,22 @@ namespace Kite {
             const std::string& matPath = !emitter.Resources.MaterialPath.empty()
                 ? emitter.Resources.MaterialPath
                 : emitter.Config.MaterialPath;
-            if (!matPath.empty()) {
+            auto registerMaterialAndTextures = [&](const std::string& path, uint64_t uuid) {
+                if (path.empty()) return;
                 pushDep(VFXDependencyKind::Material, VFXDependencyRole::RequiredForRuntime,
-                        matPath, emitter.MaterialAssetUUID, emitter.Id);
+                        path, uuid, emitter.Id);
 
-                const std::string matText = FileSystem::ReadTextFile(PathFromUtf8(matPath));
+                const std::string matText = FileSystem::ReadTextFile(PathFromUtf8(path));
                 if (!matText.empty()) {
                     AssetDocument matDoc;
                     if (AssetDSL::ParseSource(matText, matDoc) && matDoc.Root) {
                         CollectMaterialTexturesFromBlock(*matDoc.Root, emitter.Id, deps, seenKeys);
                     }
                 }
+            };
+            registerMaterialAndTextures(matPath, emitter.MaterialAssetUUID);
+            if (emitter.OutputKind == VFXOutputKind::Decal && !emitter.Config.Decal.MaterialPath.empty()) {
+                registerMaterialAndTextures(emitter.Config.Decal.MaterialPath, 0);
             }
 
             const std::string& shapePath = !emitter.ShapeMeshRef.empty()

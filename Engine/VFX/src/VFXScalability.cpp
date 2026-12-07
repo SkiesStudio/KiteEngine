@@ -87,7 +87,15 @@ namespace Kite {
                 const float ribbonPad = (em.OutputKind == VFXOutputKind::Ribbon)
                     ? std::max(0.0f, std::isfinite(em.Config.Ribbon.Width) ? em.Config.Ribbon.Width : 0.0f)
                     : 0.0f;
-                const float emitterPad = 0.5f * std::max(sizeMax * scale3Max, ribbonPad);
+                const float beamPad = (em.OutputKind == VFXOutputKind::Beam)
+                    ? (glm::length(em.Config.Beam.EndOffset - em.Config.Beam.StartOffset) +
+                       std::max(0.0f, std::isfinite(em.Config.Beam.Width) ? em.Config.Beam.Width : 0.0f) +
+                       std::max(0.0f, std::isfinite(em.Config.Beam.NoiseAmplitude) ? em.Config.Beam.NoiseAmplitude : 0.0f))
+                    : 0.0f;
+                const float decalPad = (em.OutputKind == VFXOutputKind::Decal && FiniteVec3(em.Config.Decal.BoxExtents))
+                    ? glm::length(em.Config.Decal.BoxExtents)
+                    : 0.0f;
+                const float emitterPad = 0.5f * std::max({sizeMax * scale3Max, ribbonPad, beamPad, decalPad});
                 if (std::isfinite(emitterPad)) {
                     maxExtentPad = std::max(maxExtentPad, emitterPad);
                 }

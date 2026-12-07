@@ -277,6 +277,23 @@ namespace Kite {
                         finite(config.Ribbon.AxialAxis) && finite(config.StartScale3D) &&
                         finite(config.StartRotation3DEuler) && finite(config.AngularVelocity3D),
                     "ribbon or 3d transform settings");
+            require(finite(config.Beam.StartOffset) && finite(config.Beam.EndOffset) &&
+                        config.Beam.SegmentCount >= 2u &&
+                        std::isfinite(config.Beam.Width) && config.Beam.Width >= 0.0f &&
+                        std::isfinite(config.Beam.NoiseAmplitude) && config.Beam.NoiseAmplitude >= 0.0f &&
+                        std::isfinite(config.Beam.NoiseFrequency) && config.Beam.NoiseFrequency >= 0.0f &&
+                        std::isfinite(config.Beam.NoiseScrollSpeed) &&
+                        std::isfinite(config.Beam.UVTileLength) && config.Beam.UVTileLength > 0.0f &&
+                        finite(config.Beam.AxialAxis),
+                    "beam settings");
+            require(finite(config.Decal.BoxExtents) && config.Decal.BoxExtents.x > 0.0f &&
+                        config.Decal.BoxExtents.y > 0.0f && config.Decal.BoxExtents.z > 0.0f &&
+                        unit(config.Decal.Opacity) &&
+                        std::isfinite(config.Decal.FadeDistance) && config.Decal.FadeDistance >= 0.0f &&
+                        std::isfinite(config.Decal.FadeRange) && config.Decal.FadeRange >= 0.0f &&
+                        std::isfinite(config.Decal.AngleFadeStart) && std::isfinite(config.Decal.AngleFadeEnd) &&
+                        finite(config.Decal.UVScale) && finite(config.Decal.UVOffset),
+                    "decal settings");
             require(finite(config.StartColor) && config.StartColor.a >= 0 && config.StartColor.a <= 1, "start color");
             require(finite(config.ConstantAcceleration) && finite(config.Wind) &&
                         finite(config.Shape.Direction) && finite(config.Shape.BoxExtents),

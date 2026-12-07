@@ -58,7 +58,9 @@ namespace Kite {
     enum class VFXOutputKind : uint8_t {
         Billboard = 0,
         Ribbon = 1,
-        Mesh = 2
+        Mesh = 2,
+        Beam = 3,
+        Decal = 4
     };
 
     enum class VFXRibbonUVMode : uint8_t {
@@ -85,6 +87,47 @@ namespace Kite {
         bool FadeTailAlpha = true;
 
         bool operator==(const VFXRibbonConfig&) const = default;
+    };
+
+    struct VFXBeamConfig {
+        glm::vec3 StartOffset{0.0f, 0.0f, 0.0f};
+        glm::vec3 EndOffset{0.0f, 0.0f, 5.0f};
+        uint32_t SegmentCount = 16u;
+        float Width = 0.15f;
+        float NoiseAmplitude = 0.0f;
+        float NoiseFrequency = 2.0f;
+        float NoiseScrollSpeed = 4.0f;
+        float UVTileLength = 1.0f;
+        VFXRibbonUVMode UVMode = VFXRibbonUVMode::Stretch;
+        VFXRibbonAlignment Alignment = VFXRibbonAlignment::CameraFacing;
+        glm::vec3 AxialAxis{0.0f, 1.0f, 0.0f};
+        bool TaperEnds = false;
+        bool UseParticleEndpoints = false;
+        uint32_t MaxParticleBeams = 16u;
+
+        bool operator==(const VFXBeamConfig&) const = default;
+    };
+
+    struct VFXDecalConfig {
+        std::string MaterialPath;
+        glm::vec3 BoxExtents{1.0f, 1.0f, 1.0f};
+        float Opacity = 1.0f;
+        int32_t Priority = 0;
+        int32_t SortOrder = 0;
+        uint32_t LayerMask = 0xFFFFFFFFu;
+        uint32_t ChannelMask = 0xFu;
+        float FadeDistance = 100.0f;
+        float FadeRange = 10.0f;
+        float AngleFadeStart = 0.05f;
+        float AngleFadeEnd = 0.25f;
+        glm::vec2 UVScale{1.0f, 1.0f};
+        glm::vec2 UVOffset{0.0f, 0.0f};
+        bool AlignToVelocity = false;
+        bool AffectStaticMeshes = true;
+        bool AffectSkeletalMeshes = true;
+        uint32_t MaxDecalsPerEmitter = 32u;
+
+        bool operator==(const VFXDecalConfig&) const = default;
     };
 
     enum class VFXValueType : uint8_t {

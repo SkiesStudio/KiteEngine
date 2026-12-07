@@ -122,6 +122,51 @@ namespace Kite {
             block.Children.push_back(std::move(rBlock));
         }
 
+        if (config.Beam != VFXBeamConfig{}) {
+            auto bBlock = std::make_shared<AssetBlock>();
+            bBlock->Type = "Beam";
+            bBlock->SetVec3("startOffset", config.Beam.StartOffset);
+            bBlock->SetVec3("endOffset", config.Beam.EndOffset);
+            bBlock->SetUInt("segmentCount", config.Beam.SegmentCount);
+            bBlock->SetFloat("width", config.Beam.Width);
+            bBlock->SetFloat("noiseAmplitude", config.Beam.NoiseAmplitude);
+            bBlock->SetFloat("noiseFrequency", config.Beam.NoiseFrequency);
+            bBlock->SetFloat("noiseScrollSpeed", config.Beam.NoiseScrollSpeed);
+            bBlock->SetFloat("uvTileLength", config.Beam.UVTileLength);
+            bBlock->SetString("uvMode", config.Beam.UVMode == VFXRibbonUVMode::Wrap ? "Wrap" : "Stretch");
+            bBlock->SetString("alignment", config.Beam.Alignment == VFXRibbonAlignment::Axial ? "Axial" : "CameraFacing");
+            bBlock->SetVec3("axialAxis", config.Beam.AxialAxis);
+            bBlock->SetBool("taperEnds", config.Beam.TaperEnds);
+            bBlock->SetBool("useParticleEndpoints", config.Beam.UseParticleEndpoints);
+            bBlock->SetUInt("maxParticleBeams", config.Beam.MaxParticleBeams);
+            block.Children.push_back(std::move(bBlock));
+        }
+
+        if (config.Decal != VFXDecalConfig{}) {
+            auto dBlock = std::make_shared<AssetBlock>();
+            dBlock->Type = "Decal";
+            if (!config.Decal.MaterialPath.empty()) {
+                dBlock->SetString("materialRef", config.Decal.MaterialPath);
+            }
+            dBlock->SetVec3("boxExtents", config.Decal.BoxExtents);
+            dBlock->SetFloat("opacity", config.Decal.Opacity);
+            dBlock->SetInt("priority", config.Decal.Priority);
+            dBlock->SetInt("sortOrder", config.Decal.SortOrder);
+            dBlock->SetUInt("layerMask", config.Decal.LayerMask);
+            dBlock->SetUInt("channelMask", config.Decal.ChannelMask);
+            dBlock->SetFloat("fadeDistance", config.Decal.FadeDistance);
+            dBlock->SetFloat("fadeRange", config.Decal.FadeRange);
+            dBlock->SetFloat("angleFadeStart", config.Decal.AngleFadeStart);
+            dBlock->SetFloat("angleFadeEnd", config.Decal.AngleFadeEnd);
+            dBlock->SetVec2("uvScale", config.Decal.UVScale);
+            dBlock->SetVec2("uvOffset", config.Decal.UVOffset);
+            dBlock->SetBool("alignToVelocity", config.Decal.AlignToVelocity);
+            dBlock->SetBool("affectStaticMeshes", config.Decal.AffectStaticMeshes);
+            dBlock->SetBool("affectSkeletalMeshes", config.Decal.AffectSkeletalMeshes);
+            dBlock->SetUInt("maxDecalsPerEmitter", config.Decal.MaxDecalsPerEmitter);
+            block.Children.push_back(std::move(dBlock));
+        }
+
         {
             auto plBlock = std::make_shared<AssetBlock>();
             plBlock->Type = "ParticleLight";

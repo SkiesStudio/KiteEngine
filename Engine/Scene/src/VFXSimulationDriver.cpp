@@ -104,6 +104,7 @@ namespace Kite {
                     stack.ObservedTeleportCount = stack.System->GetTeleportCutCount();
                 }
                 stack.RibbonBuilder.Reset();
+                stack.BeamBuilder.Reset();
                 ResetGpuStackState(stack);
             }
         };
@@ -225,6 +226,7 @@ namespace Kite {
                 stack.ObservedTeleportCount = stack.System->GetTeleportCutCount();
             }
             stack.RibbonBuilder.Reset();
+            stack.BeamBuilder.Reset();
             ResetGpuStackState(stack);
         }
         inst->Transport.NotifyExternalReset(inst->Playing ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
@@ -334,7 +336,8 @@ namespace Kite {
             }
             uint64_t instSpawnedThisTick = 0u;
             uint64_t instQueriesThisTick = 0u;
-            for (auto& stack : inst.Emitters) {
+            for (size_t emitterIdx = 0u; emitterIdx < inst.Emitters.size(); ++emitterIdx) {
+                auto& stack = inst.Emitters[emitterIdx];
                 if (stack.Enabled && stack.ResolvedRoute == VFXExecutionRoute::GPU) {
                     const float effectiveEmitScale = stack.System ? stack.System->GetEmissionScale() : 1.0f;
                     const auto emTransform = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
@@ -469,6 +472,15 @@ namespace Kite {
                             glm::scale(glm::mat4(1.0f), t.Scale);
                         stack.RibbonBuilder.Update(
                             stack.System->GetPool(), stack.Config, inst.Handle.Generation, dt, tpCut, localToWorld);
+                    } else if (stack.OutputKind == VFXOutputKind::Beam) {
+                        const glm::mat4 localToWorld =
+                            glm::translate(glm::mat4(1.0f), t.Translation) *
+                            glm::mat4_cast(t.Rotation) *
+                            glm::scale(glm::mat4(1.0f), t.Scale);
+                        stack.BeamBuilder.Update(
+                            &stack.System->GetPool(), stack.Config,
+                            inst.Seed ^ static_cast<uint32_t>(emitterIdx * 2654435761u),
+                            dt, localToWorld);
                     }
                 }
             }
@@ -808,6 +820,8 @@ namespace Kite {
                     if (s.GpuPendingSpawns > 0u || !s.GpuBridgePositionsAndScales.empty() || s.GpuLogicalTickID > 0u) {
                         curAlive += 1u;
                     }
+                } else if (s.OutputKind == VFXOutputKind::Beam && !s.Config.Beam.UseParticleEndpoints && s.Enabled) {
+                    curAlive += 1u;
                 } else if (s.System) {
                     curAlive += s.System->GetActiveParticleCount();
                 }
@@ -1002,7 +1016,12 @@ namespace Kite {
                         if (!hasCollisionPos && stack.System->GetLastCollisionWorldPosition(collisionWorldPos)) {
                             hasCollisionPos = true;
                         }
-                        if (stack.Enabled && stack.Config.Looping && stack.System->IsEmitting()) {
+                        if (stack.Enabled && stack.OutputKind == VFXOutputKind::Beam &&
+                            !stack.Config.Beam.UseParticleEndpoints) {
+                            if (stack.Config.Looping || stack.System->GetEmitterTime() < stack.Config.Duration) {
+                                anyFinished = false;
+                            }
+                        } else if (stack.Enabled && stack.Config.Looping && stack.System->IsEmitting()) {
                             anyFinished = false;
                         } else if (stack.Enabled && stack.Config.Duration > 0.0f &&
                                    stack.System->GetEmitterTime() < stack.Config.Duration &&
@@ -1030,6 +1049,11 @@ namespace Kite {
                     for (const auto& s : inst.Emitters) {
                         if (!s.System) continue;
                         if (s.System->GetActiveParticleCount() > 0u) {
+                            allDrained = false;
+                            break;
+                        }
+                        if (s.Enabled && s.OutputKind == VFXOutputKind::Beam && !s.Config.Beam.UseParticleEndpoints &&
+                            (s.Config.Looping || s.System->GetEmitterTime() < s.Config.Duration)) {
                             allDrained = false;
                             break;
                         }

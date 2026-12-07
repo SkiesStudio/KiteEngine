@@ -408,6 +408,45 @@ namespace Kite {
                 outConfig.Ribbon.AxialAxis = child->GetVec3("axialAxis", outConfig.Ribbon.AxialAxis);
                 outConfig.Ribbon.TaperTailWidth = child->GetBool("taperTailWidth", outConfig.Ribbon.TaperTailWidth);
                 outConfig.Ribbon.FadeTailAlpha = child->GetBool("fadeTailAlpha", outConfig.Ribbon.FadeTailAlpha);
+            } else if (child->Type == "Beam") {
+                outConfig.Beam.StartOffset = child->GetVec3("startOffset", outConfig.Beam.StartOffset);
+                outConfig.Beam.EndOffset = child->GetVec3("endOffset", outConfig.Beam.EndOffset);
+                outConfig.Beam.SegmentCount = child->GetUInt("segmentCount", outConfig.Beam.SegmentCount);
+                outConfig.Beam.Width = child->GetFloat("width", outConfig.Beam.Width);
+                outConfig.Beam.NoiseAmplitude = child->GetFloat("noiseAmplitude", outConfig.Beam.NoiseAmplitude);
+                outConfig.Beam.NoiseFrequency = child->GetFloat("noiseFrequency", outConfig.Beam.NoiseFrequency);
+                outConfig.Beam.NoiseScrollSpeed = child->GetFloat("noiseScrollSpeed", outConfig.Beam.NoiseScrollSpeed);
+                outConfig.Beam.UVTileLength = child->GetFloat("uvTileLength", outConfig.Beam.UVTileLength);
+                outConfig.Beam.UVMode = (child->GetString("uvMode", "Stretch") == "Wrap")
+                    ? VFXRibbonUVMode::Wrap : VFXRibbonUVMode::Stretch;
+                outConfig.Beam.Alignment = (child->GetString("alignment", "CameraFacing") == "Axial")
+                    ? VFXRibbonAlignment::Axial : VFXRibbonAlignment::CameraFacing;
+                outConfig.Beam.AxialAxis = child->GetVec3("axialAxis", outConfig.Beam.AxialAxis);
+                outConfig.Beam.TaperEnds = child->GetBool("taperEnds", outConfig.Beam.TaperEnds);
+                outConfig.Beam.UseParticleEndpoints = child->GetBool("useParticleEndpoints", outConfig.Beam.UseParticleEndpoints);
+                outConfig.Beam.MaxParticleBeams = child->GetUInt("maxParticleBeams", outConfig.Beam.MaxParticleBeams);
+            } else if (child->Type == "Decal") {
+                if (child->HasProperty("materialRef")) {
+                    outConfig.Decal.MaterialPath = child->GetString("materialRef", outConfig.Decal.MaterialPath);
+                } else {
+                    outConfig.Decal.MaterialPath = child->GetString("materialPath", outConfig.Decal.MaterialPath);
+                }
+                outConfig.Decal.BoxExtents = child->GetVec3("boxExtents", outConfig.Decal.BoxExtents);
+                outConfig.Decal.Opacity = child->GetFloat("opacity", outConfig.Decal.Opacity);
+                outConfig.Decal.Priority = child->GetInt("priority", outConfig.Decal.Priority);
+                outConfig.Decal.SortOrder = child->GetInt("sortOrder", outConfig.Decal.SortOrder);
+                outConfig.Decal.LayerMask = child->GetUInt("layerMask", outConfig.Decal.LayerMask);
+                outConfig.Decal.ChannelMask = child->GetUInt("channelMask", outConfig.Decal.ChannelMask);
+                outConfig.Decal.FadeDistance = child->GetFloat("fadeDistance", outConfig.Decal.FadeDistance);
+                outConfig.Decal.FadeRange = child->GetFloat("fadeRange", outConfig.Decal.FadeRange);
+                outConfig.Decal.AngleFadeStart = child->GetFloat("angleFadeStart", outConfig.Decal.AngleFadeStart);
+                outConfig.Decal.AngleFadeEnd = child->GetFloat("angleFadeEnd", outConfig.Decal.AngleFadeEnd);
+                outConfig.Decal.UVScale = child->GetVec2("uvScale", outConfig.Decal.UVScale);
+                outConfig.Decal.UVOffset = child->GetVec2("uvOffset", outConfig.Decal.UVOffset);
+                outConfig.Decal.AlignToVelocity = child->GetBool("alignToVelocity", outConfig.Decal.AlignToVelocity);
+                outConfig.Decal.AffectStaticMeshes = child->GetBool("affectStaticMeshes", outConfig.Decal.AffectStaticMeshes);
+                outConfig.Decal.AffectSkeletalMeshes = child->GetBool("affectSkeletalMeshes", outConfig.Decal.AffectSkeletalMeshes);
+                outConfig.Decal.MaxDecalsPerEmitter = child->GetUInt("maxDecalsPerEmitter", outConfig.Decal.MaxDecalsPerEmitter);
             } else if (child->Type == "ParticleLight") {
                 outConfig.ParticleLight.Enabled = child->GetBool("enabled", outConfig.ParticleLight.Enabled);
                 outConfig.ParticleLight.Ratio = child->GetFloat("ratio", outConfig.ParticleLight.Ratio);

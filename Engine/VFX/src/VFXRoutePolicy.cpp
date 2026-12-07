@@ -67,6 +67,16 @@ namespace Kite::VFXRoutePolicy {
                 outReason = "GPU execution route does not support Mesh output; falling back to CPU.";
                 return true;
             }
+            if (emitter.OutputKind == VFXOutputKind::Beam) {
+                outCode = "VFX_ROUTE_BEAM_CPU_ONLY";
+                outReason = "Beam procedural output runs on CPU and packs into the native ribbon geometry stream.";
+                return true;
+            }
+            if (emitter.OutputKind == VFXOutputKind::Decal) {
+                outCode = "VFX_ROUTE_DECAL_CPU_ONLY";
+                outReason = "Decal particle output runs on CPU and routes into DecalBufferPass.";
+                return true;
+            }
             const auto& cfg = emitter.Config;
             if (cfg.Modules.Shape && cfg.Shape.Type == ParticleEmitterShapeType::MeshSurface &&
                 !context.SupportsGpuMeshSurfaceShape) {

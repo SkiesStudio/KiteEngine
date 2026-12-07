@@ -16,6 +16,7 @@ add_library(KiteVFX OBJECT
     src/VFXTransportController.cpp
     src/VFXEditorDocument.cpp
     src/ParticleMeshSampler.cpp
+    src/VFXBeamBuilder.cpp
     src/VFXRibbonBuilder.cpp
     src/VFXScalability.cpp
     src/VFXInstancePool.cpp

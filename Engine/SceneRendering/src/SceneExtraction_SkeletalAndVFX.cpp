@@ -310,6 +310,8 @@ namespace Kite::Detail::SceneExtract {
             bool ListensToEventRing = false;
         };
         uint32_t nextGpuEventChannel = 0u;
+        uint32_t vfxDecalsEmittedThisFrame = 0u;
+        bool appendedVfxDecals = false;
         auto buildInstanceEventWiring = [&](const VFXRuntimeInstance& inst,
                                             std::vector<GpuEventWiring>& outWiring) {
             outWiring.assign(inst.Emitters.size(), GpuEventWiring{});
@@ -397,20 +399,126 @@ namespace Kite::Detail::SceneExtract {
                                const glm::vec3& scale,
                                float maxRenderDistance,
                                const GpuEventWiring* evWiring) {
-            const bool isGpuIndirect = (stack.ResolvedRoute == VFXExecutionRoute::GPU &&
+            const bool isRibbon = (stack.OutputKind == VFXOutputKind::Ribbon);
+            const bool isBeam = (stack.OutputKind == VFXOutputKind::Beam);
+            const bool isDecal = (stack.OutputKind == VFXOutputKind::Decal);
+            const bool isStripOutput = (isRibbon || isBeam);
+            const bool isGpuIndirect = (!isBeam && !isDecal &&
+                                        stack.ResolvedRoute == VFXExecutionRoute::GPU &&
                                         stack.GpuPoolKey != 0ull &&
                                         stack.GpuPoolCapacity > 0u);
             if (!stack.Visible || !stack.Enabled || (!isGpuIndirect && !stack.System)) return;
-            const auto& ribbonOut = stack.RibbonBuilder.GetOutput();
-            const bool isRibbon = (stack.OutputKind == VFXOutputKind::Ribbon);
-            if (!isGpuIndirect) {
-                const auto& pool = stack.System->GetPool();
-                const uint32_t activeCount = pool.GetActiveCount();
-                if (isRibbon ? ribbonOut.Indices.empty() : (activeCount == 0)) return;
-            }
 
             EmitterResources resources = stack.Resources;
             if (resources.MaterialPath.empty()) resources.MaterialPath = stack.Config.MaterialPath;
+
+            if (isDecal) {
+                const auto& decalCfg = stack.Config.Decal;
+                const std::string& decalMatPath = !decalCfg.MaterialPath.empty()
+                    ? decalCfg.MaterialPath
+                    : resources.MaterialPath;
+                if (decalMatPath.empty() || vfxDecalsEmittedThisFrame >= kVFXMaxDecalsPerFrame) {
+                    return;
+                }
+                const auto& pool = stack.System->GetPool();
+                const uint32_t activeCount = pool.GetActiveCount();
+                if (activeCount == 0u) return;
+
+                const uint32_t room = kVFXMaxDecalsPerFrame - vfxDecalsEmittedThisFrame;
+                const uint32_t maxForEmitter = std::min(std::max(1u, decalCfg.MaxDecalsPerEmitter), room);
+                const uint32_t emitCount = std::min(activeCount, maxForEmitter);
+
+                const auto transform = stack.GetWorldTransform(pos, rot, scale);
+                const bool simLocal = (stack.Config.SimulationSpace == ParticleSimulationSpace::Local);
+                const glm::mat4 l2w = glm::translate(glm::mat4(1.0f), transform.Translation) *
+                                      glm::mat4_cast(transform.Rotation) *
+                                      glm::scale(glm::mat4(1.0f), transform.Scale);
+                UUID baseUuid = 0;
+                if (entityId != static_cast<uint32_t>(entt::null)) {
+                    if (const auto foundUuid = world.EntityToStableUUID.Find(entityId)) {
+                        baseUuid = *foundUuid;
+                    }
+                }
+                const auto& positions = pool.GetPositions();
+                const auto& velocities = pool.GetVelocities();
+                const auto& colors = pool.GetColors();
+                const auto& sizes = pool.GetSizes();
+                const auto& rotations = pool.GetRotations();
+                const auto& uids = pool.GetParticleUIDs();
+                const glm::vec3 safeBoxExtents = glm::max(decalCfg.BoxExtents, glm::vec3(0.01f));
+
+                for (uint32_t pi = 0u; pi < emitCount; ++pi) {
+                    const glm::vec3 posWS = simLocal ? glm::vec3(l2w * glm::vec4(positions[pi], 1.0f)) : positions[pi];
+                    const float rollRad = (pi < rotations.size()) ? rotations[pi] : 0.0f;
+                    glm::mat4 rotMat = glm::mat4_cast(transform.Rotation) *
+                                       glm::rotate(glm::mat4(1.0f), rollRad, glm::vec3(0.0f, 0.0f, 1.0f));
+                    if (decalCfg.AlignToVelocity && pi < velocities.size()) {
+                        const glm::vec3 velWS = simLocal
+                            ? (glm::mat3(l2w) * velocities[pi])
+                            : velocities[pi];
+                        const float velLenSq = glm::dot(velWS, velWS);
+                        if (velLenSq > 1e-8f && std::isfinite(velLenSq)) {
+                            const glm::vec3 fwd = velWS * glm::inversesqrt(velLenSq);
+                            const glm::vec3 upRef = (std::abs(fwd.y) < 0.99f)
+                                ? glm::vec3(0.0f, 1.0f, 0.0f)
+                                : glm::vec3(1.0f, 0.0f, 0.0f);
+                            const glm::vec3 right = glm::normalize(glm::cross(fwd, upRef));
+                            const glm::vec3 orthoUp = glm::normalize(glm::cross(right, fwd));
+                            rotMat = glm::mat4(glm::mat3(right, orthoUp, -fwd));
+                        }
+                    }
+
+                    const float pScale = (pi < sizes.size()) ? std::max(0.01f, sizes[pi]) : 1.0f;
+                    const glm::vec3 scaledBox = glm::max(glm::vec3(0.01f), safeBoxExtents * pScale);
+                    const glm::mat4 scaledWorld = glm::translate(glm::mat4(1.0f), posWS) *
+                                                  rotMat *
+                                                  glm::scale(glm::mat4(1.0f), scaledBox);
+                    if (std::abs(glm::determinant(scaledWorld)) <= 1e-8f) continue;
+
+                    RenderDecalVolume rdecal{};
+                    rdecal.EntityID = entityId;
+                    const uint64_t pUid = (pi < uids.size()) ? static_cast<uint64_t>(uids[pi]) : static_cast<uint64_t>(pi + 1u);
+                    rdecal.StableUUID = UUID(static_cast<uint64_t>(baseUuid) ^ (pUid * 11400714819323198485ull));
+                    rdecal.WorldTransform = scaledWorld;
+                    rdecal.WorldToLocal = glm::inverse(scaledWorld);
+                    rdecal.BoundsCenter = glm::vec3(scaledWorld[3]);
+                    const glm::vec3 halfX = glm::vec3(scaledWorld[0]) * 0.5f;
+                    const glm::vec3 halfY = glm::vec3(scaledWorld[1]) * 0.5f;
+                    const glm::vec3 halfZ = glm::vec3(scaledWorld[2]) * 0.5f;
+                    rdecal.BoundsRadius = glm::length(glm::abs(halfX) + glm::abs(halfY) + glm::abs(halfZ));
+                    rdecal.MaterialPath = decalMatPath;
+                    rdecal.MaterialHandle = 0;
+                    rdecal.Priority = decalCfg.Priority;
+                    rdecal.SortOrder = stack.SortOrder + decalCfg.SortOrder;
+                    rdecal.LayerMask = decalCfg.LayerMask;
+                    rdecal.ChannelMask = static_cast<DecalChannelMask>(decalCfg.ChannelMask);
+                    rdecal.NormalBlendMode = DecalNormalBlendMode::ReorientedNormalMapping;
+                    rdecal.FadeDistance = std::max(0.0f, decalCfg.FadeDistance);
+                    rdecal.FadeRange = std::max(0.0f, decalCfg.FadeRange);
+                    rdecal.AngleFadeStart = decalCfg.AngleFadeStart;
+                    rdecal.AngleFadeEnd = decalCfg.AngleFadeEnd;
+                    const glm::vec4 pCol = (pi < colors.size()) ? colors[pi] : glm::vec4(1.0f);
+                    rdecal.TintColor = glm::vec4(glm::max(glm::vec3(pCol), glm::vec3(0.0f)), 1.0f);
+                    rdecal.Opacity = std::clamp(pCol.a * decalCfg.Opacity, 0.0f, 1.0f);
+                    rdecal.UVScale = decalCfg.UVScale;
+                    rdecal.UVOffset = decalCfg.UVOffset;
+                    rdecal.AffectStaticMeshes = decalCfg.AffectStaticMeshes;
+                    rdecal.AffectSkeletalMeshes = decalCfg.AffectSkeletalMeshes;
+                    rdecal.EditorOnly = false;
+                    rdecal.Selected = false;
+                    rdecal.DistanceToCamera = glm::distance(world.Camera.Position, rdecal.BoundsCenter);
+                    world.Decals.push_back(std::move(rdecal));
+                    ++vfxDecalsEmittedThisFrame;
+                    appendedVfxDecals = true;
+                }
+                return;
+            }
+
+            const auto& ribbonOut = isBeam ? stack.BeamBuilder.GetOutput() : stack.RibbonBuilder.GetOutput();
+            if (!isGpuIndirect) {
+                const uint32_t activeCount = stack.System ? stack.System->GetPool().GetActiveCount() : 0u;
+                if (isStripOutput ? ribbonOut.Indices.empty() : (activeCount == 0u)) return;
+            }
 
             RenderVFXEmitterBatch batch{};
             batch.EntityID = entityId;
@@ -428,11 +536,17 @@ namespace Kite::Detail::SceneExtract {
                 batch.BoundsMax = parentInst->WorldBoundsMax;
                 batch.HasValidBounds = true;
             }
-            if (isRibbon) {
+            if (isStripOutput) {
                 batch.GeometryMode = VFXGeometryMode::Ribbon;
-                batch.RibbonAxial = (stack.Config.Ribbon.Alignment == VFXRibbonAlignment::Axial);
-                batch.MaxMiterRatio = stack.Config.Ribbon.MaxMiterRatio;
-                batch.CustomAxis = batch.RibbonAxial ? stack.Config.Ribbon.AxialAxis : stack.Config.CustomAxis;
+                if (isBeam) {
+                    batch.RibbonAxial = (stack.Config.Beam.Alignment == VFXRibbonAlignment::Axial);
+                    batch.MaxMiterRatio = 2.0f;
+                    batch.CustomAxis = batch.RibbonAxial ? stack.Config.Beam.AxialAxis : stack.Config.CustomAxis;
+                } else {
+                    batch.RibbonAxial = (stack.Config.Ribbon.Alignment == VFXRibbonAlignment::Axial);
+                    batch.MaxMiterRatio = stack.Config.Ribbon.MaxMiterRatio;
+                    batch.CustomAxis = batch.RibbonAxial ? stack.Config.Ribbon.AxialAxis : stack.Config.CustomAxis;
+                }
                 if (isGpuIndirect) {
                     batch.IsGpuIndirect = true;
                     batch.RequiresViewSort = false;
@@ -1270,6 +1384,15 @@ namespace Kite::Detail::SceneExtract {
                     if (stack.Enabled) appendSystem(static_cast<uint32_t>(entity), stack.System);
                 }
             }
+        }
+        if (appendedVfxDecals) {
+            std::sort(world.Decals.begin(), world.Decals.end(), [](const RenderDecalVolume& a, const RenderDecalVolume& b) {
+                const int32_t orderA = GetEffectiveDecalSortOrder(a.Priority, a.SortOrder);
+                const int32_t orderB = GetEffectiveDecalSortOrder(b.Priority, b.SortOrder);
+                if (orderA != orderB) return orderA < orderB;
+                if (a.StableUUID != b.StableUUID) return a.StableUUID < b.StableUUID;
+                return a.EntityID < b.EntityID;
+            });
         }
         if (frameCurveLut.GetRowCount() > 0u) {
             world.VFX.GpuCurveLutWidth = frameCurveLut.GetWidth();

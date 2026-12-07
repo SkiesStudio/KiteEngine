@@ -146,8 +146,10 @@ namespace Kite {
         ParticleFlipbookLoopMode FlipbookLoopMode = ParticleFlipbookLoopMode::Wrap;
         float FlowMapStrength = 0.0f;
 
-        // Native Ribbon & Indexed Mesh Output Controls (M20-B2.3)
+        // Native Ribbon, Beam, Decal & Indexed Mesh Output Controls (M20-B2.3, M39-D1.2)
         VFXRibbonConfig Ribbon;
+        VFXBeamConfig Beam;
+        VFXDecalConfig Decal;
         bool CastShadows = false;
         bool Enable3DOrientation = false;
         glm::vec3 StartScale3D{1.0f, 1.0f, 1.0f};

@@ -6,6 +6,7 @@
 #include <Kite/SceneData.hpp>
 #include <Kite/Timestep.hpp>
 #include <Kite/VFXBlackboard.hpp>
+#include <Kite/VFXBeamBuilder.hpp>
 #include <Kite/VFXInstancePool.hpp>
 #include <Kite/VFXRenderTypes.hpp>
 #include <Kite/VFXResourceCache.hpp>
@@ -54,6 +55,7 @@ namespace Kite {
         EmitterResources Resources;
         std::shared_ptr<ParticleSystem> System;
         VFXRibbonBuilder RibbonBuilder;
+        VFXBeamBuilder BeamBuilder;
         uint64_t ObservedTeleportCount = 0;
 
         VFXExecutionRoute ResolvedRoute = VFXExecutionRoute::CPU;

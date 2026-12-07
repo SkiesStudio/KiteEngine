@@ -58,6 +58,7 @@ namespace Kite {
             System->SetConfig(Config);
         }
         RibbonBuilder.Reset();
+        BeamBuilder.Reset();
         ObservedTeleportCount = System->GetTeleportCutCount();
         System->SetSeed(HashEmitterSeed(baseSeed, Id));
         System->SetDeterministicIdentity(baseSeed, VFXHashPRNG::HashString32(Id.empty() ? Name : Id));
@@ -602,6 +603,7 @@ namespace Kite {
                     stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
                 }
                 stack.RibbonBuilder.Reset();
+                stack.BeamBuilder.Reset();
                 ResetGpuStackState(stack);
             }
             inst.Transport.NotifyExternalReset(VFXPlaybackState::Playing);
@@ -666,6 +668,7 @@ namespace Kite {
                     stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
                 }
                 stack.RibbonBuilder.Reset();
+                stack.BeamBuilder.Reset();
                 ResetGpuStackState(stack);
             }
             inst.Transport.NotifyExternalReset(VFXPlaybackState::Playing);
@@ -756,6 +759,7 @@ namespace Kite {
                         s.System->Reset();
                     }
                     s.RibbonBuilder.Reset();
+                    s.BeamBuilder.Reset();
                 }
                 inst.Stats = {};
                 inst.Handle = {};

@@ -558,6 +558,7 @@ namespace Kite {
 
     inline constexpr uint32_t kVFXMaxParticleLightsPerEmitter = 16u;
     inline constexpr uint32_t kVFXMaxParticleLightsPerFrame   = 64u;
+    inline constexpr uint32_t kVFXMaxDecalsPerFrame           = 64u;
 
     struct alignas(16) VFXGpuParticleLight {
         glm::vec4 PositionAndRange{0.0f};   // xyz = worldPos, w = range
