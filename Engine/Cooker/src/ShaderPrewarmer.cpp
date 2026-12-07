@@ -930,7 +930,6 @@ namespace Kite {
                             dlEntries.push_back({ "CSMainSimplePBR", RHI::RHIShaderStage::Compute, std::move(dlSimpleMacros) });
                             dlEntries.push_back({ "CSMainFullExtended", RHI::RHIShaderStage::Compute, std::move(dlExtMacros) });
                         }
-                        };
                         if (!prewarmVisEntries(fmt, visDeferredLightLoaded, "VisDeferredLighting.hlsl", dlEntries, "VisDeferredLighting")) {
                             return result;
                         }
