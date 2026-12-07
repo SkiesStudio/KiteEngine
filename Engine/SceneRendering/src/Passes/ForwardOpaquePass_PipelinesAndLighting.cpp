@@ -282,6 +282,8 @@ namespace Kite::Passes {
         const ShadowSkinningInputs* shadowSkinningPtr = nullptr;
         if (fs.Skinning.HasActiveSkins && fs.Skinning.PaletteSRV && fs.Skinning.DrawConstantsCBV) {
             shadowSkinning.PaletteSRV = fs.Skinning.PaletteSRV;
+            shadowSkinning.MorphDeltaArenaSRV = fs.Skinning.MorphDeltaArenaSRV;
+            shadowSkinning.MorphActiveWeightsSRV = fs.Skinning.MorphActiveWeightsSRV;
             shadowSkinning.DrawConstantsCBV = fs.Skinning.DrawConstantsCBV;
             shadowSkinning.SkinAllocations = fs.Skinning.SkinAllocations;
             shadowSkinningPtr = &shadowSkinning;

@@ -256,7 +256,9 @@ namespace Kite::Passes {
         nri::Descriptor* GetFallbackVSMBufferSRV() const { return m_FallbackVSMBuffer.GetSRV(); }
         bool UpdateActiveVSMDescriptors(const VirtualShadowMapManager* vsm);
         bool UpdateActiveBindlessDescriptors();
-        bool UpdateActiveSkinningPalette(nri::Descriptor* paletteSRV);
+        bool UpdateActiveSkinningPalette(nri::Descriptor* paletteSRV,
+                                         nri::Descriptor* morphDeltaSRV = nullptr,
+                                         nri::Descriptor* morphWeightsSRV = nullptr);
         bool SetClusteredLightFallbackSRVs(nri::Descriptor* hdr, nri::Descriptor* grid, nri::Descriptor* indices, nri::Descriptor* lights);
         bool UpdateActiveClusteredLights(nri::Descriptor* hdr, nri::Descriptor* grid, nri::Descriptor* indices, nri::Descriptor* lights);
         std::vector<nri::DescriptorSet*>& GetForwardFogSets() { return m_Slots[m_ActiveSlot].ForwardFogSets; }
@@ -305,7 +307,7 @@ namespace Kite::Passes {
             std::vector<nri::DescriptorSet*> ForwardFogSets;
             RHI::RHIResourceHandle BoundLocalAtlas{};
             RHI::RHIResourceHandle BoundCascadeAtlas{};
-            RHI::RHIResourceHandle BoundSkinningPaletteSRV{};
+            std::array<RHI::RHIResourceHandle, 3> BoundSkinningSRVs{};
             RHI::RHIResourceHandle BoundIndirectInstanceSRV{};
             RHI::RHIResourceHandle BoundIndirectMaterialSRV{};
             RHI::RHIResourceHandle BoundIndirectFoliageMetaSRV{};
@@ -393,6 +395,8 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_FallbackVSMCB;
         RHI::RHITexture m_FallbackVSMTexture;
         RHI::RHIBuffer m_FallbackVSMBuffer;
+        RHI::RHIBuffer m_FallbackMorphDeltaBuffer;
+        RHI::RHIBuffer m_FallbackMorphWeightsBuffer;
         RHI::RHITexture m_AreaLightLTC;
         RHI::RHIShaderBytecode m_VertexShader;
         RHI::RHIShaderBytecode m_VertexShaderSkinned;

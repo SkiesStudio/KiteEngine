@@ -594,6 +594,10 @@ namespace Kite::Passes {
                                 } else if (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER) {
                                     if (item.IsSkinned && address == ShaderAddress{6, 0}) {
                                         descriptor = ctx.SkinningPaletteSRV;
+                                    } else if (item.IsSkinned && address == ShaderAddress{6, 1}) {
+                                        descriptor = ctx.MorphDeltaArenaSRV;
+                                    } else if (item.IsSkinned && address == ShaderAddress{6, 2}) {
+                                        descriptor = ctx.MorphActiveWeightsSRV;
                                     } else if (address.RegisterSpace == 3) {
                                         if (address.RegisterIndex == 1) descriptor = ctx.ClusterHeaderSRV;
                                         else if (address.RegisterIndex == 2) descriptor = ctx.ClusterGridSRV;

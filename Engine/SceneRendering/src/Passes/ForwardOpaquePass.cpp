@@ -45,7 +45,11 @@ namespace Kite::Passes {
             !m_FallbackVSMCB.Init(RHIBufferDesc::Constant(
                 sizeof(VSMReceiverConstants), RHIMemoryLocation::HostUpload, "ForwardFallbackVSMCB")) ||
             !m_FallbackVSMBuffer.Init(RHIBufferDesc::Structured(
-                4u, 256u, false, RHIMemoryLocation::HostUpload, "ForwardFallbackVSMBuf"))) {
+                4u, 256u, false, RHIMemoryLocation::HostUpload, "ForwardFallbackVSMBuf")) ||
+            !m_FallbackMorphDeltaBuffer.Init(RHIBufferDesc::Structured(
+                1u, 32u, false, RHIMemoryLocation::HostUpload, "ForwardFallbackMorphDelta")) ||
+            !m_FallbackMorphWeightsBuffer.Init(RHIBufferDesc::Structured(
+                1u, 16u, false, RHIMemoryLocation::HostUpload, "ForwardFallbackMorphWeights"))) {
             Shutdown();
             return false;
         }
@@ -86,7 +90,9 @@ namespace Kite::Passes {
                 !m_FallbackIndirectMaterialBuffer.UpdateData(&dummyMat, sizeof(dummyMat)) ||
                 !m_FallbackFoliageMetaBuffer.UpdateData(&dummyMeta, sizeof(dummyMeta)) ||
                 !m_FallbackVSMCB.UpdateData(&zeroVsmCB, sizeof(zeroVsmCB)) ||
-                !m_FallbackVSMBuffer.UpdateData(zerosBuf.data(), zerosBuf.size())) {
+                !m_FallbackVSMBuffer.UpdateData(zerosBuf.data(), zerosBuf.size()) ||
+                !m_FallbackMorphDeltaBuffer.UpdateData(zerosBuf.data(), 32u) ||
+                !m_FallbackMorphWeightsBuffer.UpdateData(zerosBuf.data(), 16u)) {
                 Shutdown();
                 return false;
             }
@@ -164,6 +170,7 @@ namespace Kite::Passes {
             materialSets * kForwardTextureCount + 16u + m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube,
             materialSets);
         materialPoolDesc.MaxSamplers = std::max(16u, m_Space9Budget.MaxSamplers);
+        materialPoolDesc.MaxStructuredBuffers = std::max(materialPoolDesc.MaxStructuredBuffers, 64u);
         materialPoolDesc.DebugName = "ForwardDescriptorPool_Slot" + std::to_string(slotIndex);
         if (!slot.DescriptorPool.Init(materialPoolDesc)) {
             return false;
@@ -342,7 +349,7 @@ namespace Kite::Passes {
         }
         slot.BoundLocalAtlas = {};
         slot.BoundCascadeAtlas = {};
-        slot.BoundSkinningPaletteSRV = {};
+        slot.BoundSkinningSRVs = {};
         slot.BoundClusterLightSRVs = {};
         slot.BoundIBL = {};
         slot.LastUsedToken = {};
@@ -444,25 +451,37 @@ namespace Kite::Passes {
         }
     }
 
-    bool ForwardOpaquePass::UpdateActiveSkinningPalette(nri::Descriptor* paletteSRV) {
+    bool ForwardOpaquePass::UpdateActiveSkinningPalette(nri::Descriptor* paletteSRV,
+                                                        nri::Descriptor* morphDeltaSRV,
+                                                        nri::Descriptor* morphWeightsSRV) {
         if (!m_Initialized || !m_Device || m_ActiveSlot >= m_Slots.size()) {
             return false;
         }
         auto& slot = m_Slots[m_ActiveSlot];
-        if (!slot.SkinningPaletteDescriptorSet || !paletteSRV) {
+        nri::Descriptor* resolvedMorphDeltaSRV = morphDeltaSRV ? morphDeltaSRV : m_FallbackMorphDeltaBuffer.GetSRV();
+        nri::Descriptor* resolvedMorphWeightsSRV = morphWeightsSRV ? morphWeightsSRV : m_FallbackMorphWeightsBuffer.GetSRV();
+        if (!slot.SkinningPaletteDescriptorSet || !paletteSRV ||
+            !resolvedMorphDeltaSRV || !resolvedMorphWeightsSRV) {
             return false;
         }
-        const auto handle = m_Device->GetResources().AcquireNative(paletteSRV).GetHandle();
-        if (!handle) {
+        const auto& resources = m_Device->GetResources();
+        const auto paletteHandle = resources.AcquireNative(paletteSRV).GetHandle();
+        const auto deltaHandle = resources.AcquireNative(resolvedMorphDeltaSRV).GetHandle();
+        const auto weightsHandle = resources.AcquireNative(resolvedMorphWeightsSRV).GetHandle();
+        if (!paletteHandle || !deltaHandle || !weightsHandle) {
             return false;
         }
-        if (slot.BoundSkinningPaletteSRV == handle) {
+        if (slot.BoundSkinningSRVs[0] == paletteHandle &&
+            slot.BoundSkinningSRVs[1] == deltaHandle &&
+            slot.BoundSkinningSRVs[2] == weightsHandle) {
             return true;
         }
-        if (!slot.DescriptorPool.UpdateStructuredBuffer(slot.SkinningPaletteDescriptorSet, 0, 0, paletteSRV)) {
+        if (!slot.DescriptorPool.UpdateStructuredBuffer(slot.SkinningPaletteDescriptorSet, 0, 0, paletteSRV) ||
+            !slot.DescriptorPool.UpdateStructuredBuffer(slot.SkinningPaletteDescriptorSet, 0, 1, resolvedMorphDeltaSRV) ||
+            !slot.DescriptorPool.UpdateStructuredBuffer(slot.SkinningPaletteDescriptorSet, 0, 2, resolvedMorphWeightsSRV)) {
             return false;
         }
-        slot.BoundSkinningPaletteSRV = handle;
+        slot.BoundSkinningSRVs = { paletteHandle, deltaHandle, weightsHandle };
         return true;
     }
 
@@ -641,6 +660,8 @@ namespace Kite::Passes {
         m_FallbackVSMCB.Shutdown();
         m_FallbackVSMTexture.Shutdown();
         m_FallbackVSMBuffer.Shutdown();
+        m_FallbackMorphDeltaBuffer.Shutdown();
+        m_FallbackMorphWeightsBuffer.Shutdown();
 
         m_DDGICapturePipeline = nullptr;
         m_DDGICapturePipelineSkinned = nullptr;
@@ -681,7 +702,7 @@ namespace Kite::Passes {
             slot.IndirectSpace8Set = nullptr;
             slot.BoundLocalAtlas = {};
             slot.BoundCascadeAtlas = {};
-            slot.BoundSkinningPaletteSRV = {};
+            slot.BoundSkinningSRVs = {};
             slot.BoundIndirectInstanceSRV = {};
             slot.BoundIndirectMaterialSRV = {};
             slot.BoundIndirectFoliageMetaSRV = {};
@@ -839,7 +860,7 @@ namespace Kite::Passes {
 
         nri::DescriptorRangeDesc skinningPaletteRange{};
         skinningPaletteRange.baseRegisterIndex = 0;
-        skinningPaletteRange.descriptorNum = 1;
+        skinningPaletteRange.descriptorNum = 3;
         skinningPaletteRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
         skinningPaletteRange.shaderStages = nri::StageBits::VERTEX_SHADER;
         skinningPaletteRange.flags = nri::DescriptorRangeBits::NONE;

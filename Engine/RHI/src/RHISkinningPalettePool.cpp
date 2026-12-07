@@ -53,8 +53,10 @@ namespace Kite::RHI {
         for (auto& slot : m_Slots) {
             slot.PaletteBuffer.Shutdown();
             slot.DrawConstantsBuffer.Shutdown();
+            slot.MorphWeightsBuffer.Shutdown();
             slot.JointCapacity = 0;
             slot.DrawCapacity = 0;
+            slot.MorphWeightCapacity = 0;
             slot.Generation = 0;
             slot.LastUsedToken = {};
             slot.NeedsCompletionStamp = false;
@@ -65,6 +67,7 @@ namespace Kite::RHI {
         m_Initialized = false;
         m_StagingFloat4s.clear();
         m_StagingDrawBytes.clear();
+        m_StagingMorphWeights.clear();
         m_StagedDrawCount = 0;
     }
 
@@ -72,15 +75,17 @@ namespace Kite::RHI {
         if (!m_Initialized || m_ActiveSlot >= m_Slots.size()) return false;
         const auto& slot = m_Slots[m_ActiveSlot];
         return slot.PaletteBuffer.IsValid() && slot.DrawConstantsBuffer.IsValid() &&
+               slot.MorphWeightsBuffer.IsValid() &&
                RHIDevice::Get().GetEpoch() == m_DeviceEpoch;
     }
 
-    bool RHISkinningPalettePool::InitSlotBuffers(size_t slotIndex, uint32_t jointCap, uint32_t drawCap) {
+    bool RHISkinningPalettePool::InitSlotBuffers(size_t slotIndex, uint32_t jointCap, uint32_t drawCap, uint32_t morphWeightCap) {
         if (slotIndex >= m_Slots.size()) return false;
         auto& slot = m_Slots[slotIndex];
 
         const uint32_t safeJointCap = std::max(jointCap, m_Desc.InitialJointCapacity);
         const uint32_t safeDrawCap = std::max(drawCap, m_Desc.InitialDrawCapacity);
+        const uint32_t safeMorphCap = std::max<uint32_t>(std::max<uint32_t>(morphWeightCap, 256u), safeDrawCap * 8u);
 
         const uint64_t float4Count = static_cast<uint64_t>(safeJointCap) * kFloat4sPerJoint;
         RHIBufferDesc paletteDesc = RHIBufferDesc::Structured(
@@ -91,16 +96,27 @@ namespace Kite::RHI {
             safeDrawCap, kDrawConstantSliceBytes, RHIMemoryLocation::HostUpload,
             m_Desc.DebugName + "_DrawCB_Slot" + std::to_string(slotIndex));
 
+        RHIBufferDesc morphWeightDesc = RHIBufferDesc::Structured(
+            safeMorphCap, sizeof(RHIMorphActiveWeight), false, RHIMemoryLocation::HostUpload,
+            m_Desc.DebugName + "_MorphWeights_Slot" + std::to_string(slotIndex));
+
         RHIBuffer newPalette;
         RHIBuffer newDrawCB;
-        if (!newPalette.Init(paletteDesc) || !newDrawCB.Init(drawDesc)) {
+        RHIBuffer newMorphWeights;
+        if (!newPalette.Init(paletteDesc) || !newDrawCB.Init(drawDesc) || !newMorphWeights.Init(morphWeightDesc)) {
+            return false;
+        }
+        const RHIMorphActiveWeight zeroMorphWeight{};
+        if (!newMorphWeights.UpdateData(&zeroMorphWeight, sizeof(zeroMorphWeight), 0)) {
             return false;
         }
 
         slot.PaletteBuffer = std::move(newPalette);
         slot.DrawConstantsBuffer = std::move(newDrawCB);
+        slot.MorphWeightsBuffer = std::move(newMorphWeights);
         slot.JointCapacity = safeJointCap;
         slot.DrawCapacity = safeDrawCap;
+        slot.MorphWeightCapacity = safeMorphCap;
         slot.Generation += 1;
         slot.LastUsedToken = {};
         slot.NeedsCompletionStamp = false;
@@ -116,18 +132,23 @@ namespace Kite::RHI {
         }
         const auto& resources = device.GetResources();
         return resources.IsInUse(slot.PaletteBuffer.AcquireLease()) ||
-               resources.IsInUse(slot.DrawConstantsBuffer.AcquireLease());
+               resources.IsInUse(slot.DrawConstantsBuffer.AcquireLease()) ||
+               (slot.MorphWeightsBuffer.IsValid() && resources.IsInUse(slot.MorphWeightsBuffer.AcquireLease()));
     }
 
     void RHISkinningPalettePool::ResetStaging() {
         m_StagingFloat4s.clear();
         m_StagingDrawBytes.clear();
+        m_StagingMorphWeights.clear();
         m_StagedDrawCount = 0;
 
         // Reserve joint 0 as identity 3x4 affine matrix.
         m_StagingFloat4s.push_back(glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
         m_StagingFloat4s.push_back(glm::vec4(0.0f, 1.0f, 0.0f, 0.0f));
         m_StagingFloat4s.push_back(glm::vec4(0.0f, 0.0f, 1.0f, 0.0f));
+
+        // Reserve active morph weight 0 as zero sentinel.
+        m_StagingMorphWeights.push_back(RHIMorphActiveWeight{});
 
         // Reserve draw slice 0 as identity/disabled SkinnedDrawConstants.
         m_StagingDrawBytes.resize(kDrawConstantSliceBytes, 0u);
@@ -195,7 +216,8 @@ namespace Kite::RHI {
         std::span<const glm::vec4> prevRows3x4,
         uint32_t jointCount,
         bool hasMotionHistory,
-        std::string* outDiagnostic) {
+        std::string* outDiagnostic,
+        const RHISkinMorphParams* morphParams) {
         RHISkinPaletteAllocation out{};
         if (!ValidateJointCount(jointCount, outDiagnostic)) {
             return out;
@@ -236,17 +258,45 @@ namespace Kite::RHI {
         const uint32_t cbOffsetBytes = drawSliceIndex * kDrawConstantSliceBytes;
         m_StagingDrawBytes.resize(static_cast<size_t>(m_StagedDrawCount) * kDrawConstantSliceBytes, 0u);
 
+        uint32_t morphDeltaBaseOffset = 0u;
+        uint32_t morphWeightOffset = 0u;
+        uint32_t morphActiveCount = 0u;
+        uint32_t flags = kSkinFlagEnabled | (hasMotionHistory ? kSkinFlagHasMotionHistory : 0u);
+        if (morphParams && !morphParams->ActiveWeights.empty()) {
+            const uint32_t clampedCount = static_cast<uint32_t>(
+                std::min<size_t>(morphParams->ActiveWeights.size(), kMaxActiveMorphTargetsPerDraw));
+            morphDeltaBaseOffset = morphParams->MorphDeltaBaseOffset;
+            morphWeightOffset = static_cast<uint32_t>(m_StagingMorphWeights.size());
+            morphActiveCount = clampedCount;
+            m_StagingMorphWeights.insert(
+                m_StagingMorphWeights.end(),
+                morphParams->ActiveWeights.begin(),
+                morphParams->ActiveWeights.begin() + clampedCount);
+            flags |= kSkinFlagMorphEnabled;
+            if (morphParams->HasPrevMorphWeights) {
+                flags |= kSkinFlagPrevMorphValid;
+            }
+        }
+
         RHISkinnedDrawConstants drawConsts{};
         drawConsts.CurrPaletteOffset = currJointOffset;
         drawConsts.PrevPaletteOffset = prevJointOffset;
         drawConsts.JointCount = jointCount;
-        drawConsts.Flags = kSkinFlagEnabled | (hasMotionHistory ? kSkinFlagHasMotionHistory : 0u);
+        drawConsts.Flags = flags;
+        drawConsts.MorphDeltaBaseOffset = morphDeltaBaseOffset;
+        drawConsts.MorphActiveWeightOffset = morphWeightOffset;
+        drawConsts.MorphActiveCount = morphActiveCount;
+        drawConsts.MorphReserved = 0u;
         std::memcpy(m_StagingDrawBytes.data() + cbOffsetBytes, &drawConsts, sizeof(drawConsts));
 
         out.CurrJointOffset = currJointOffset;
         out.PrevJointOffset = prevJointOffset;
         out.JointCount = jointCount;
         out.DrawCBOffsetBytes = cbOffsetBytes;
+        out.MorphDeltaBaseOffset = morphDeltaBaseOffset;
+        out.MorphActiveWeightOffset = morphWeightOffset;
+        out.MorphActiveCount = morphActiveCount;
+        out.Flags = flags;
         out.Valid = true;
         return out;
     }
@@ -257,16 +307,19 @@ namespace Kite::RHI {
             device.GetEpoch() != m_DeviceEpoch) {
             return false;
         }
-        if (m_StagingFloat4s.empty() || m_StagingDrawBytes.empty()) {
+        if (m_StagingFloat4s.empty() || m_StagingDrawBytes.empty() || m_StagingMorphWeights.empty()) {
             ResetStaging();
         }
 
         auto& slot = m_Slots[m_ActiveSlot];
         const uint32_t neededJoints = GetStagedJointCount();
         const uint32_t neededDraws = m_StagedDrawCount;
+        const uint32_t neededMorphWeights = static_cast<uint32_t>(m_StagingMorphWeights.size());
 
         if (!slot.PaletteBuffer.IsValid() || !slot.DrawConstantsBuffer.IsValid() ||
-            neededJoints > slot.JointCapacity || neededDraws > slot.DrawCapacity) {
+            !slot.MorphWeightsBuffer.IsValid() ||
+            neededJoints > slot.JointCapacity || neededDraws > slot.DrawCapacity ||
+            neededMorphWeights > slot.MorphWeightCapacity) {
             if (IsSlotBusy(device, slot) && slot.LastUsedToken) {
                 device.WaitForCompletion(slot.LastUsedToken);
             }
@@ -274,7 +327,9 @@ namespace Kite::RHI {
                                                    std::max(neededJoints, neededJoints + neededJoints / 2u));
             const uint32_t nextDrawCap = std::max(slot.DrawCapacity ? slot.DrawCapacity : m_Desc.InitialDrawCapacity,
                                                   std::max(neededDraws, neededDraws * 2u));
-            if (!InitSlotBuffers(m_ActiveSlot, nextJointCap, nextDrawCap)) {
+            const uint32_t nextMorphCap = std::max(slot.MorphWeightCapacity ? slot.MorphWeightCapacity : 256u,
+                                                   std::max(neededMorphWeights, neededMorphWeights * 2u));
+            if (!InitSlotBuffers(m_ActiveSlot, nextJointCap, nextDrawCap, nextMorphCap)) {
                 return false;
             }
             slot.NeedsCompletionStamp = true;
@@ -282,8 +337,10 @@ namespace Kite::RHI {
 
         const uint64_t paletteBytes = static_cast<uint64_t>(m_StagingFloat4s.size()) * sizeof(glm::vec4);
         const uint64_t drawBytes = static_cast<uint64_t>(m_StagingDrawBytes.size());
+        const uint64_t morphWeightBytes = static_cast<uint64_t>(m_StagingMorphWeights.size()) * sizeof(RHIMorphActiveWeight);
         return slot.PaletteBuffer.UpdateData(m_StagingFloat4s.data(), paletteBytes, 0) &&
-               slot.DrawConstantsBuffer.UpdateData(m_StagingDrawBytes.data(), drawBytes, 0);
+               slot.DrawConstantsBuffer.UpdateData(m_StagingDrawBytes.data(), drawBytes, 0) &&
+               slot.MorphWeightsBuffer.UpdateData(m_StagingMorphWeights.data(), morphWeightBytes, 0);
     }
 
     void RHISkinningPalettePool::EndFrame(RHICompletionToken token) {
@@ -319,6 +376,16 @@ namespace Kite::RHI {
     nri::Descriptor* RHISkinningPalettePool::GetActiveDrawConstantsCBV() const {
         if (!IsValid()) return nullptr;
         return m_Slots[m_ActiveSlot].DrawConstantsBuffer.GetCBV();
+    }
+
+    const RHIBuffer* RHISkinningPalettePool::GetActiveMorphWeightsBuffer() const {
+        if (!IsValid()) return nullptr;
+        return &m_Slots[m_ActiveSlot].MorphWeightsBuffer;
+    }
+
+    nri::Descriptor* RHISkinningPalettePool::GetActiveMorphWeightsSRV() const {
+        if (!IsValid()) return nullptr;
+        return m_Slots[m_ActiveSlot].MorphWeightsBuffer.GetSRV();
     }
 
     uint64_t RHISkinningPalettePool::GetActiveSlotGeneration() const {

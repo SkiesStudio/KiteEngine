@@ -80,6 +80,11 @@ namespace Kite {
             Shutdown();
             return false;
         }
+        if (!m_MorphDeltaArena.Init(64u, "ObjectPickerMorphDeltaArena")) {
+            KITE_CORE_ERROR("RHIObjectPicker: Failed to initialize morph delta arena!");
+            Shutdown();
+            return false;
+        }
 
         m_Initialized = true;
         KITE_CORE_INFO("RHIObjectPicker: Successfully initialized RenderWorld GPU Object ID picking pipeline (R32_UINT, skinned + cutout).");
@@ -91,6 +96,7 @@ namespace Kite {
             m_Device->WaitIdle();
         }
 
+        m_MorphDeltaArena.Shutdown();
         m_SkinningPalettePool.Shutdown();
         m_VFXDrawCBVBuffer.Shutdown();
         m_VFXHeadersBuffer.Shutdown();
@@ -106,7 +112,7 @@ namespace Kite {
         m_DefaultAlbedoSet = nullptr;
         m_SkinningPaletteSet = nullptr;
         m_VFXSpace7Set = nullptr;
-        m_BoundSkinningPaletteSRV = {};
+        m_BoundSkinningSRVs = {};
         m_AlbedoSlots.clear();
 
         m_PickingTexture.reset();
@@ -257,7 +263,7 @@ namespace Kite {
 
         nri::DescriptorRangeDesc skinPaletteRange = {};
         skinPaletteRange.baseRegisterIndex = 0;
-        skinPaletteRange.descriptorNum = 1;
+        skinPaletteRange.descriptorNum = 3;
         skinPaletteRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
         skinPaletteRange.shaderStages = nri::StageBits::VERTEX_SHADER;
 

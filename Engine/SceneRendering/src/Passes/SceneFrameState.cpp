@@ -103,6 +103,8 @@ namespace Kite::Passes {
         ctx.CascadeShadowSRV = ShadowsPass->GetCascadedShadows().GetSRV();
         ctx.LocalShadowSRV = ShadowsPass->GetLocalShadows().GetSRV();
         ctx.SkinningPaletteSRV = Skinning.PaletteSRV;
+        ctx.MorphDeltaArenaSRV = Skinning.MorphDeltaArenaSRV;
+        ctx.MorphActiveWeightsSRV = Skinning.MorphActiveWeightsSRV;
         ctx.SkinDrawConstantsCBV = Skinning.DrawConstantsCBV;
         ctx.ClusterHeaderSRV = ClusterHeaderSRV;
         ctx.ClusterGridSRV = ClusterGridSRV;

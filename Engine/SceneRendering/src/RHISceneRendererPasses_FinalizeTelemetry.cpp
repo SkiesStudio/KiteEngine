@@ -278,6 +278,7 @@ namespace Kite {
                         skinHistory.InstanceGeneration = skinInst.InstanceGeneration;
                         skinHistory.ContinuityEpoch = skinInst.ContinuityEpoch;
                         skinHistory.Palette = skinInst.CurrPalette;
+                        skinHistory.ActiveMorphWeights = skinInst.ActiveMorphWeights;
                         frameSkinStates.emplace_back(objKey, std::move(skinHistory));
                     }
                 }

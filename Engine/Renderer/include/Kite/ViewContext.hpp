@@ -138,6 +138,7 @@ namespace Kite {
         uint32_t InstanceGeneration = 0;
         uint64_t ContinuityEpoch = 0;
         std::vector<RenderPackedBoneMatrix3x4> Palette;
+        std::vector<RenderActiveMorphWeight> ActiveMorphWeights;
     };
 
     struct LODPickSnapshot {

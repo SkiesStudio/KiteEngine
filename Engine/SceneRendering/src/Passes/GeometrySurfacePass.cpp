@@ -197,7 +197,7 @@ namespace Kite::Passes {
 
         nri::DescriptorRangeDesc skinRange{};
         skinRange.baseRegisterIndex = 0;
-        skinRange.descriptorNum = 1;
+        skinRange.descriptorNum = 3;
         skinRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
         skinRange.shaderStages = nri::StageBits::VERTEX_SHADER;
         skinRange.flags = nri::DescriptorRangeBits::NONE;

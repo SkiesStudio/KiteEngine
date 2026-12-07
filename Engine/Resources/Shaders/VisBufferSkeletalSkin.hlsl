@@ -33,6 +33,7 @@ struct KiteSkinnedSourceVertexUnpacked {
     float4 Color;
     uint4  JointIndices;
     float4 JointWeights;
+    uint   MorphAux;
 };
 
 cbuffer ComputeSkinDispatchCB : register(b0, space0) {
@@ -87,6 +88,7 @@ KiteSkinnedSourceVertexUnpacked KiteLoadSkeletalSourceVertex(uint vertIdx) {
     o.Color = KiteUnpackUnorm8x4(p.Color);
     o.JointIndices = KiteUnpackUint16x4(p.JointIndices01, p.JointIndices23);
     o.JointWeights = KiteUnpackUnorm8x4(p.JointWeights);
+    o.MorphAux = p.MorphAux;
     return o;
 }
 
@@ -102,7 +104,10 @@ void CSSkinVertices(uint3 dtid : SV_DispatchThreadID) {
     float3 basePosCurr = src.Position;
     float3 basePosPrev = src.Position;
     float3 baseNormal = src.Normal;
-    const bool hasPrevMorph = (u_MorphFlags & 1u) != 0u;
+    float4 baseTangent = src.Tangent;
+    const bool hasPrevDenseMorph = (u_MorphTargetCount > 0u) && ((u_MorphFlags & 1u) != 0u);
+    const bool hasCSRMorph = (u_MorphTargetCount == 0u) && ((u_SkinFlags & 4u) != 0u);
+    const bool hasPrevCSRMorph = hasCSRMorph && ((u_SkinFlags & 8u) != 0u);
     if (u_MorphTargetCount > 0u) {
         const uint wVecs = (u_MorphTargetCount + 3u) >> 2u;
         const uint currWBase = u_MorphDataFloat4Offset;
@@ -112,7 +117,7 @@ void CSSkinVertices(uint3 dtid : SV_DispatchThreadID) {
             const uint vecIdx = t >> 2u;
             const uint compIdx = t & 3u;
             const float cw = g_MorphData[currWBase + vecIdx][compIdx];
-            const float pw = hasPrevMorph ? g_MorphData[prevWBase + vecIdx][compIdx] : cw;
+            const float pw = hasPrevDenseMorph ? g_MorphData[prevWBase + vecIdx][compIdx] : cw;
             if (abs(cw) > 1e-6f || abs(pw) > 1e-6f) {
                 const uint dBase = deltasBase + (t * u_VertexCount + vIdx) * 2u;
                 const float3 dp = g_MorphData[dBase + 0u].xyz;
@@ -126,16 +131,23 @@ void CSSkinVertices(uint3 dtid : SV_DispatchThreadID) {
         if (nLen > 1e-5f) {
             baseNormal /= nLen;
         }
+    } else if (hasCSRMorph) {
+        KiteApplyMorphVertex(src.MorphAux, basePosCurr, baseNormal, baseTangent);
+        if (hasPrevCSRMorph) {
+            KiteApplyMorphPosition(src.MorphAux, true, basePosPrev);
+        } else {
+            basePosPrev = basePosCurr;
+        }
     }
 
     float3 outPos = basePosCurr;
     float3 outNormal = baseNormal;
-    float4 outTangent = src.Tangent;
+    float4 outTangent = baseTangent;
     KiteSkinVertex(
         u_SkinCurrPaletteOffset,
         basePosCurr,
         baseNormal,
-        src.Tangent,
+        baseTangent,
         src.JointIndices,
         src.JointWeights,
         outPos,
@@ -152,8 +164,9 @@ void CSSkinVertices(uint3 dtid : SV_DispatchThreadID) {
     u_DeformedArena.Store4(dstVertByte + 48u, asuint(src.Color));
 
     bool hasPrevHistory = (u_SkinFlags & 1u) != 0u;
+    bool hasPrevAnyMorph = hasPrevDenseMorph || hasPrevCSRMorph;
     float3 prevPos = outPos;
-    if (hasPrevHistory || hasPrevMorph) {
+    if (hasPrevHistory || hasPrevAnyMorph) {
         uint paletteOff = hasPrevHistory ? u_SkinPrevPaletteOffset : u_SkinCurrPaletteOffset;
         prevPos = KiteSkinPosition(
             paletteOff,
@@ -164,7 +177,7 @@ void CSSkinVertices(uint3 dtid : SV_DispatchThreadID) {
 
     uint dstPrevByte = u_PrevPosByteOffset + vIdx * 16u;
     u_DeformedArena.Store4(dstPrevByte,
-        uint4(asuint(prevPos.x), asuint(prevPos.y), asuint(prevPos.z), asuint((hasPrevHistory || hasPrevMorph) ? 1.0f : 0.0f)));
+        uint4(asuint(prevPos.x), asuint(prevPos.y), asuint(prevPos.z), asuint((hasPrevHistory || hasPrevAnyMorph) ? 1.0f : 0.0f)));
 }
 
 groupshared float3 gs_ClusterMin[64];

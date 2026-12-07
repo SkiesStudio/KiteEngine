@@ -2,6 +2,7 @@
 
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMorphDeltaArena.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <span>
@@ -15,14 +16,28 @@ namespace Kite::RHI {
         uint32_t PrevPaletteOffset = 0;
         uint32_t JointCount = 0;
         uint32_t Flags = 0;
+        uint32_t MorphDeltaBaseOffset = 0;
+        uint32_t MorphActiveWeightOffset = 0;
+        uint32_t MorphActiveCount = 0;
+        uint32_t MorphReserved = 0;
     };
-    static_assert(sizeof(RHISkinnedDrawConstants) == 16, "RHISkinnedDrawConstants must be 16 bytes");
+    static_assert(sizeof(RHISkinnedDrawConstants) == 32, "RHISkinnedDrawConstants must be 32 bytes");
+
+    struct RHISkinMorphParams {
+        uint32_t MorphDeltaBaseOffset = 0;
+        std::span<const RHIMorphActiveWeight> ActiveWeights{};
+        bool HasPrevMorphWeights = false;
+    };
 
     struct RHISkinPaletteAllocation {
         uint32_t CurrJointOffset = 0;
         uint32_t PrevJointOffset = 0;
         uint32_t JointCount = 0;
         uint32_t DrawCBOffsetBytes = 0;
+        uint32_t MorphDeltaBaseOffset = 0;
+        uint32_t MorphActiveWeightOffset = 0;
+        uint32_t MorphActiveCount = 0;
+        uint32_t Flags = 0;
         bool Valid = false;
     };
 
@@ -43,6 +58,9 @@ namespace Kite::RHI {
         static constexpr uint32_t kDrawConstantSliceBytes = 256;
         static constexpr uint32_t kSkinFlagHasMotionHistory = 1u << 0;
         static constexpr uint32_t kSkinFlagEnabled = 1u << 1;
+        static constexpr uint32_t kSkinFlagMorphEnabled = 1u << 2;
+        static constexpr uint32_t kSkinFlagPrevMorphValid = 1u << 3;
+        static constexpr uint32_t kMaxActiveMorphTargetsPerDraw = 32u;
 
         RHISkinningPalettePool() = default;
         ~RHISkinningPalettePool() { Shutdown(); }
@@ -70,7 +88,8 @@ namespace Kite::RHI {
                                                     std::span<const glm::vec4> prevRows3x4,
                                                     uint32_t jointCount,
                                                     bool hasMotionHistory,
-                                                    std::string* outDiagnostic = nullptr);
+                                                    std::string* outDiagnostic = nullptr,
+                                                    const RHISkinMorphParams* morphParams = nullptr);
 
         // Ensures the active GPU slot buffers fit staged data and uploads contiguous ranges to HostUpload VRAM.
         KITE_API bool FlushToGPU();
@@ -82,6 +101,8 @@ namespace Kite::RHI {
         KITE_API nri::Descriptor* GetActivePaletteSRV() const;
         KITE_API const RHIBuffer* GetActiveDrawConstantsBuffer() const;
         KITE_API nri::Descriptor* GetActiveDrawConstantsCBV() const;
+        KITE_API const RHIBuffer* GetActiveMorphWeightsBuffer() const;
+        KITE_API nri::Descriptor* GetActiveMorphWeightsSRV() const;
 
         size_t GetActiveSlotIndex() const { return m_ActiveSlot; }
         KITE_API uint64_t GetActiveSlotGeneration() const;
@@ -99,14 +120,16 @@ namespace Kite::RHI {
         struct Slot {
             RHIBuffer PaletteBuffer;
             RHIBuffer DrawConstantsBuffer;
+            RHIBuffer MorphWeightsBuffer;
             uint32_t JointCapacity = 0;
             uint32_t DrawCapacity = 0;
+            uint32_t MorphWeightCapacity = 0;
             uint64_t Generation = 0;
             RHICompletionToken LastUsedToken{};
             bool NeedsCompletionStamp = false;
         };
 
-        bool InitSlotBuffers(size_t slotIndex, uint32_t jointCap, uint32_t drawCap);
+        bool InitSlotBuffers(size_t slotIndex, uint32_t jointCap, uint32_t drawCap, uint32_t morphWeightCap = 0u);
         static bool IsSlotBusy(RHIDevice& device, const Slot& slot);
 
         RHISkinningPalettePoolDesc m_Desc{};
@@ -117,6 +140,7 @@ namespace Kite::RHI {
 
         std::vector<glm::vec4> m_StagingFloat4s;
         std::vector<uint8_t> m_StagingDrawBytes;
+        std::vector<RHIMorphActiveWeight> m_StagingMorphWeights;
         uint32_t m_StagedDrawCount = 0;
     };
 

@@ -259,13 +259,15 @@ struct VSInputSkinned {
 
 PSInput VSMainSkinned(VSInputSkinned input) {
     PSInput output;
+    float3 localPos = input.Position;
     float3 bindNormal = KiteDecodeOctahedral(input.NormalOct);
     float4 bindTangent = KiteDecodeOctahedralTangent(input.TangentOct);
+    KiteApplyMorphVertex(input.MorphAux, localPos, bindNormal, bindTangent);
     float3 skinnedPos;
     float3 skinnedNormal;
     float4 skinnedTangent;
     KiteSkinVertex(u_SkinCurrPaletteOffset,
-                   input.Position, bindNormal, bindTangent,
+                   localPos, bindNormal, bindTangent,
                    input.JointIndices, input.JointWeights,
                    skinnedPos, skinnedNormal, skinnedTangent);
 

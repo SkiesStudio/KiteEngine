@@ -765,11 +765,88 @@ namespace Kite {
                     ? std::span<const glm::vec4>(&skin.PrevPalette[0].Row0, static_cast<size_t>(requiredJointCount) * 3u)
                     : std::span<const glm::vec4>{});
             const bool hasPrevHistory = !prevRows.empty();
+            static_assert(sizeof(RenderActiveMorphWeight) == sizeof(RHI::RHIMorphActiveWeight));
+
+            RHI::RHISkinMorphParams morphParams{};
+            std::vector<RHI::RHIMorphActiveWeight> resolvedMorphWeights;
+            bool useMorph = false;
+            const auto morphSourceView = skin.NativeView
+                ? skin.NativeView
+                : ((!skin.LODEntries.empty() && skin.LODEntries[0].NativeView) ? skin.LODEntries[0].NativeView : nullptr);
+            const bool hasCurrOrPrevMorph = !skin.ActiveMorphWeights.empty() ||
+                (cachedPrev && !cachedPrev->ActiveMorphWeights.empty());
+            if (hasCurrOrPrevMorph && morphSourceView && morphSourceView->HasMorphDeltas()) {
+                RHI::RHIMorphDeltaAllocation morphAlloc{};
+                if (m_MorphDeltaArena.EnsureMeshUploaded(
+                        morphSourceView->GetMorphSourceId(), morphSourceView->GetMorphDeltas(), morphAlloc) &&
+                    morphAlloc.Valid) {
+                    if (skin.HasPrevMorphWeights || !cachedPrev || cachedPrev->ActiveMorphWeights.empty()) {
+                        const size_t wCount = std::min<size_t>(
+                            skin.ActiveMorphWeights.size(), RHI::RHISkinningPalettePool::kMaxActiveMorphTargetsPerDraw);
+                        resolvedMorphWeights.resize(wCount);
+                        if (wCount > 0u) {
+                            std::memcpy(resolvedMorphWeights.data(), skin.ActiveMorphWeights.data(),
+                                        wCount * sizeof(RHI::RHIMorphActiveWeight));
+                        }
+                        morphParams.HasPrevMorphWeights = skin.HasPrevMorphWeights;
+                    } else {
+                        resolvedMorphWeights.reserve(
+                            skin.ActiveMorphWeights.size() + cachedPrev->ActiveMorphWeights.size());
+                        for (const auto& cur : skin.ActiveMorphWeights) {
+                            float prevW = cur.PrevWeight;
+                            for (const auto& prv : cachedPrev->ActiveMorphWeights) {
+                                if (prv.TargetIndex == cur.TargetIndex) {
+                                    prevW = prv.CurrWeight;
+                                    break;
+                                }
+                            }
+                            resolvedMorphWeights.push_back(RHI::RHIMorphActiveWeight{
+                                cur.TargetIndex, cur.CurrWeight, prevW, 0u });
+                        }
+                        for (const auto& prv : cachedPrev->ActiveMorphWeights) {
+                            bool found = false;
+                            for (const auto& cur : skin.ActiveMorphWeights) {
+                                if (cur.TargetIndex == prv.TargetIndex) {
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            if (!found && std::abs(prv.CurrWeight) > 1e-6f) {
+                                resolvedMorphWeights.push_back(RHI::RHIMorphActiveWeight{
+                                    prv.TargetIndex, 0.0f, prv.CurrWeight, 0u });
+                            }
+                        }
+                        if (resolvedMorphWeights.size() > RHI::RHISkinningPalettePool::kMaxActiveMorphTargetsPerDraw) {
+                            std::sort(resolvedMorphWeights.begin(), resolvedMorphWeights.end(),
+                                      [](const RHI::RHIMorphActiveWeight& a, const RHI::RHIMorphActiveWeight& b) {
+                                          const float ma = std::max(std::abs(a.CurrWeight), std::abs(a.PrevWeight));
+                                          const float mb = std::max(std::abs(b.CurrWeight), std::abs(b.PrevWeight));
+                                          if (ma != mb) return ma > mb;
+                                          return a.TargetIndex < b.TargetIndex;
+                                      });
+                            resolvedMorphWeights.resize(RHI::RHISkinningPalettePool::kMaxActiveMorphTargetsPerDraw);
+                        }
+                        std::sort(resolvedMorphWeights.begin(), resolvedMorphWeights.end(),
+                                  [](const RHI::RHIMorphActiveWeight& a, const RHI::RHIMorphActiveWeight& b) {
+                                      return a.TargetIndex < b.TargetIndex;
+                                  });
+                        morphParams.HasPrevMorphWeights = true;
+                    }
+
+                    if (!resolvedMorphWeights.empty()) {
+                        morphParams.MorphDeltaBaseOffset = morphAlloc.BaseDeltaOffset;
+                        morphParams.ActiveWeights = resolvedMorphWeights;
+                        useMorph = true;
+                    }
+                }
+            }
+
             std::string skinDiag;
             const auto alloc = m_SkinningPalettePool.AppendActorPalette(
                 currRows, prevRows,
                 requiredJointCount,
-                hasPrevHistory, &skinDiag);
+                hasPrevHistory, &skinDiag,
+                useMorph ? &morphParams : nullptr);
             if (!alloc.Valid) {
                 if (!skinDiag.empty()) {
                     viewCtx.Diagnostics().AddFallback(skinDiag);
@@ -792,7 +869,10 @@ namespace Kite {
         }
         if (fs.Skinning.HasActiveSkins) {
             const bool skinFlushOk = m_SkinningPalettePool.IsValid() && m_SkinningPalettePool.FlushToGPU();
-            const bool skinBindOk = skinFlushOk && m_ForwardOpaquePass->UpdateActiveSkinningPalette(m_SkinningPalettePool.GetActivePaletteSRV());
+            const bool skinBindOk = skinFlushOk && m_ForwardOpaquePass->UpdateActiveSkinningPalette(
+                m_SkinningPalettePool.GetActivePaletteSRV(),
+                m_MorphDeltaArena.GetArenaSRV(),
+                m_SkinningPalettePool.GetActiveMorphWeightsSRV());
             if (!skinBindOk) {
                 viewCtx.Diagnostics().AddFallback("SKIN_PALETTE_UPLOAD_FAILED: skinning palette pool flush or descriptor update failed");
                 fs.Skinning.SkinAllocations.clear();
@@ -800,13 +880,18 @@ namespace Kite {
             } else {
                 fs.Skinning.PaletteBuffer = m_SkinningPalettePool.GetActivePaletteBuffer();
                 fs.Skinning.PaletteSRV = m_SkinningPalettePool.GetActivePaletteSRV();
+                fs.Skinning.MorphDeltaArenaSRV = m_MorphDeltaArena.GetArenaSRV();
+                fs.Skinning.MorphActiveWeightsSRV = m_SkinningPalettePool.GetActiveMorphWeightsSRV();
                 fs.Skinning.DrawConstantsBuffer = m_SkinningPalettePool.GetActiveDrawConstantsBuffer();
                 fs.Skinning.DrawConstantsCBV = m_SkinningPalettePool.GetActiveDrawConstantsCBV();
                 fs.Skinning.ForwardSkinningSet = m_ForwardOpaquePass->GetSkinningPaletteDescriptorSet();
                 fs.Skinning.PoolSlotGeneration = m_SkinningPalettePool.GetActiveSlotGeneration();
             }
         } else if (m_SkinningPalettePool.IsValid()) {
-            m_ForwardOpaquePass->UpdateActiveSkinningPalette(m_SkinningPalettePool.GetActivePaletteSRV());
+            m_ForwardOpaquePass->UpdateActiveSkinningPalette(
+                m_SkinningPalettePool.GetActivePaletteSRV(),
+                m_MorphDeltaArena.GetArenaSRV(),
+                m_SkinningPalettePool.GetActiveMorphWeightsSRV());
         }
 
         s.computeSkinGuard.Arena = m_ComputeSkinningArena.get();
@@ -929,7 +1014,9 @@ namespace Kite {
                     prevWorlds,
                     hasMotions,
                     m_GeometryArena.get(),
-                    uploadCmd)) {
+                    uploadCmd,
+                    fs.Skinning.MorphDeltaArenaSRV,
+                    fs.Skinning.MorphActiveWeightsSRV)) {
                 viewCtx.Diagnostics().AddFallback(
                     "COMPUTE_SKINNING_ARENA_PREPFAILED: " + m_ComputeSkinningArena->GetDiagnostic());
                 fs.DeformedSkinSlice = {};

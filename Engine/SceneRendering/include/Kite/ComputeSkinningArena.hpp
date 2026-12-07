@@ -122,7 +122,9 @@ namespace Kite {
                           std::span<const glm::mat4> prevWorldOverrides = {},
                           std::span<const uint8_t> hasMotionOverrides = {},
                           UnifiedGeometryArena* geometryArena = nullptr,
-                          RHI::RHICommandBuffer* uploadCmd = nullptr);
+                          RHI::RHICommandBuffer* uploadCmd = nullptr,
+                          nri::Descriptor* morphDeltaArenaSRV = nullptr,
+                          nri::Descriptor* morphActiveWeightsSRV = nullptr);
 
         bool RecordComputeDispatches(RHI::RHICommandBuffer& commands, uint32_t* outDispatchCount = nullptr);
         void MarkSlotSubmitted(RHI::RHICompletionToken completion);
@@ -223,9 +225,13 @@ namespace Kite {
         std::array<FrameSlot, FrameSlotCount> m_Slots{};
         size_t m_ActiveSlot = 0u;
         RHI::RHIBuffer m_DummyMorphBuffer;
+        RHI::RHIBuffer m_DummyMorphDeltaBuffer;
+        RHI::RHIBuffer m_DummyMorphWeightsBuffer;
         bool m_AnyMorphUsed = false;
         std::unique_ptr<GPUSplineClusterDeformer> m_SplineDeformer;
         nri::Descriptor* m_ActivePaletteSRV = nullptr;
+        nri::Descriptor* m_ActiveMorphDeltaSRV = nullptr;
+        nri::Descriptor* m_ActiveMorphWeightsSRV = nullptr;
         nri::Descriptor* m_ActiveSkinDrawConstantsCBV = nullptr;
         std::vector<PendingSkinDispatch> m_PendingDispatches;
         ComputeSkinningTelemetry m_Telemetry{};

@@ -41,6 +41,7 @@
 #include <Kite/RHI/RHISkinnedMesh.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/SkeletalMesh.hpp>
+#include <Kite/SkeletalMorphTargets.hpp>
 #include <Kite/SkeletalClusterData.hpp>
 #include <Kite/SkeletalMeshLOD.hpp>
 #include <Kite/AnimationPose.hpp>
@@ -198,6 +199,16 @@ namespace Kite {
                 if (SkeletalClusterBuilder::PackGPUBlob(*clusterData, scluBlob, &packErr)) {
                     (void)uploaded->InitClusterMetadata(
                         scluBlob, static_cast<uint32_t>(clusterData->Clusters.size()));
+                }
+            }
+            if (resolved.SelectedLOD == 0u && mesh->HasMorphTargets()) {
+                const auto* morphData = mesh->GetMorphData();
+                if (morphData && !morphData->CSRDeltas.empty()) {
+                    static_assert(sizeof(SkeletalMorphCSRDelta) == sizeof(RHI::RHIMorphCSRDelta));
+                    std::vector<RHI::RHIMorphCSRDelta> rhiDeltas(morphData->CSRDeltas.size());
+                    std::memcpy(rhiDeltas.data(), morphData->CSRDeltas.data(),
+                                morphData->CSRDeltas.size() * sizeof(RHI::RHIMorphCSRDelta));
+                    uploaded->SetMorphDeltas(rhiDeltas);
                 }
             }
 

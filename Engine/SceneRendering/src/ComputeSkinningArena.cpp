@@ -129,6 +129,14 @@ namespace Kite {
             !context.Graph->DeclareRead(GetName(), m_Owner->m_ActivePaletteSRV)) {
             return RenderPassResult::Failed("ComputeSkinningArena: failed declaring skin palette SRV");
         }
+        if (m_Owner->m_ActiveMorphDeltaSRV &&
+            !context.Graph->DeclareRead(GetName(), m_Owner->m_ActiveMorphDeltaSRV)) {
+            return RenderPassResult::Failed("ComputeSkinningArena: failed declaring skin morph delta SRV");
+        }
+        if (m_Owner->m_ActiveMorphWeightsSRV &&
+            !context.Graph->DeclareRead(GetName(), m_Owner->m_ActiveMorphWeightsSRV)) {
+            return RenderPassResult::Failed("ComputeSkinningArena: failed declaring skin morph weights SRV");
+        }
         if (m_Owner->m_ActiveSkinDrawConstantsCBV &&
             !context.Graph->DeclareRead(GetName(), m_Owner->m_ActiveSkinDrawConstantsCBV)) {
             return RenderPassResult::Failed("ComputeSkinningArena: failed declaring skin constants CBV");
@@ -209,8 +217,13 @@ namespace Kite {
             Shutdown();
             return false;
         }
+        const uint32_t zeroUint[8]{};
         if (!m_DummyMorphBuffer.Init(RHI::RHIBufferDesc::Structured(
-                1u, 16u, false, RHI::RHIMemoryLocation::Device, "ComputeSkinDummyMorph"))) {
+                1u, 16u, false, RHI::RHIMemoryLocation::HostUpload, "ComputeSkinDummyMorph"), zeroUint) ||
+            !m_DummyMorphDeltaBuffer.Init(RHI::RHIBufferDesc::Structured(
+                1u, 32u, false, RHI::RHIMemoryLocation::HostUpload, "ComputeSkinDummyMorphDelta"), zeroUint) ||
+            !m_DummyMorphWeightsBuffer.Init(RHI::RHIBufferDesc::Structured(
+                1u, 16u, false, RHI::RHIMemoryLocation::HostUpload, "ComputeSkinDummyMorphWeights"), zeroUint)) {
             Shutdown();
             return false;
         }
@@ -239,8 +252,12 @@ namespace Kite {
         m_Prepared = false;
         m_AnyMorphUsed = false;
         if (m_SplineDeformer) m_SplineDeformer.reset();
+        m_DummyMorphWeightsBuffer.Shutdown();
+        m_DummyMorphDeltaBuffer.Shutdown();
         m_DummyMorphBuffer.Shutdown();
         m_ActivePaletteSRV = nullptr;
+        m_ActiveMorphDeltaSRV = nullptr;
+        m_ActiveMorphWeightsSRV = nullptr;
         m_ActiveSkinDrawConstantsCBV = nullptr;
 
         for (auto& slot : m_Slots) {
@@ -295,7 +312,7 @@ namespace Kite {
         s2Ranges[0] = { 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
         s2Ranges[1] = { 3u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
-        nri::DescriptorRangeDesc s6Range{ 0u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+        nri::DescriptorRangeDesc s6Range{ 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
         std::array<nri::DescriptorSetDesc, 2> sets{};
         sets[0] = { 2u, s2Ranges.data(), static_cast<uint32_t>(s2Ranges.size()), nri::DescriptorSetBits::NONE };
@@ -449,7 +466,7 @@ namespace Kite {
         if (!slot.Pool.IsValid() || slot.Pool.GetDesc().MaxDescriptorSets < neededSets) {
             RHI::RHIDescriptorPoolDesc poolDesc{};
             poolDesc.MaxDescriptorSets = neededSets * 2u;
-            poolDesc.MaxStructuredBuffers = neededSets * 6u;
+            poolDesc.MaxStructuredBuffers = neededSets * 6u + 8u;
             poolDesc.MaxStorageStructuredBuffers = neededSets * 2u;
             poolDesc.DebugName = "ComputeSkinningPool_Slot" + std::to_string(slotIdx);
             if (!slot.Pool.Init(poolDesc)) {
@@ -499,6 +516,8 @@ namespace Kite {
         m_AnyMorphUsed = false;
         m_Prepared = false;
         m_ActivePaletteSRV = nullptr;
+        m_ActiveMorphDeltaSRV = nullptr;
+        m_ActiveMorphWeightsSRV = nullptr;
         m_ActiveSkinDrawConstantsCBV = nullptr;
     }
 
@@ -513,7 +532,9 @@ namespace Kite {
         std::span<const glm::mat4> prevWorldOverrides,
         std::span<const uint8_t> hasMotionOverrides,
         UnifiedGeometryArena* geometryArena,
-        RHI::RHICommandBuffer* uploadCmd) {
+        RHI::RHICommandBuffer* uploadCmd,
+        nri::Descriptor* morphDeltaArenaSRV,
+        nri::Descriptor* morphActiveWeightsSRV) {
 
         outSlice = {};
         outSlice.SkinAllocations.resize(world.Skins.size());
@@ -678,8 +699,19 @@ namespace Kite {
                                static_cast<uint32_t>(morphUploadVecs.size()))) {
             return false;
         }
-        if (!planned.empty() && !slot.Pool.UpdateStructuredBuffer(slot.Space6Set, 0u, 0u, paletteSRV)) {
-            return false;
+        if (!planned.empty()) {
+            nri::Descriptor* resolvedMorphDeltaSRV =
+                morphDeltaArenaSRV ? morphDeltaArenaSRV : m_DummyMorphDeltaBuffer.GetSRV();
+            nri::Descriptor* resolvedMorphWeightsSRV =
+                morphActiveWeightsSRV ? morphActiveWeightsSRV : m_DummyMorphWeightsBuffer.GetSRV();
+            if (!resolvedMorphDeltaSRV || !resolvedMorphWeightsSRV ||
+                !slot.Pool.UpdateStructuredBuffer(slot.Space6Set, 0u, 0u, paletteSRV) ||
+                !slot.Pool.UpdateStructuredBuffer(slot.Space6Set, 0u, 1u, resolvedMorphDeltaSRV) ||
+                !slot.Pool.UpdateStructuredBuffer(slot.Space6Set, 0u, 2u, resolvedMorphWeightsSRV)) {
+                return false;
+            }
+            m_ActiveMorphDeltaSRV = resolvedMorphDeltaSRV;
+            m_ActiveMorphWeightsSRV = resolvedMorphWeightsSRV;
         }
         if (!morphUploadVecs.empty()) {
             if (!slot.MorphDataBuffer.UpdateData(
@@ -761,6 +793,8 @@ namespace Kite {
                 skin.CurrPalette,
                 defLocalMin,
                 defLocalMax);
+            defLocalMin -= skin.MorphMaxAbsLocalDelta;
+            defLocalMax += skin.MorphMaxAbsLocalDelta;
             glm::vec3 defWorldMin(0.0f), defWorldMax(0.0f);
             TransformAABB(defLocalMin, defLocalMax, skin.WorldTransform, defWorldMin, defWorldMax);
             if (skin.HasValidBounds) {

@@ -9,6 +9,8 @@
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHISkinningPalettePool.hpp>
+#include <Kite/RHI/RHIMorphDeltaArena.hpp>
+#include <array>
 #include <Kite/RHI/RHITexture.hpp>
 
 #include <array>
@@ -176,7 +178,7 @@ namespace Kite {
         nri::DescriptorSet* m_DefaultAlbedoSet = nullptr;
         nri::DescriptorSet* m_SkinningPaletteSet = nullptr;
         nri::DescriptorSet* m_VFXSpace7Set = nullptr;
-        RHI::RHIResourceHandle m_BoundSkinningPaletteSRV;
+        std::array<RHI::RHIResourceHandle, 3> m_BoundSkinningSRVs{};
         std::vector<AlbedoSetSlot> m_AlbedoSlots;
 
         RHI::RHIBuffer m_VFXParticlesBuffer;
@@ -191,6 +193,7 @@ namespace Kite {
         uint32_t m_VFXDrawSliceCapacity = 0;
 
         RHI::RHISkinningPalettePool m_SkinningPalettePool;
+        RHI::RHIMorphDeltaArena m_MorphDeltaArena;
         RHI::RHICommandBuffer m_CommandBuffer;
 
         std::vector<PickEntry> m_LastPickEntries;

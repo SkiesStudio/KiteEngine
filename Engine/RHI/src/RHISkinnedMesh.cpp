@@ -3,6 +3,7 @@
 #include <Kite/Log.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -119,12 +120,15 @@ namespace Kite::RHI {
         , m_Submeshes(std::move(other.m_Submeshes))
         , m_BoundingMin(other.m_BoundingMin)
         , m_BoundingMax(other.m_BoundingMax)
-        , m_DebugName(std::move(other.m_DebugName)) {
+        , m_DebugName(std::move(other.m_DebugName))
+        , m_MorphDeltas(std::move(other.m_MorphDeltas))
+        , m_MorphSourceId(other.m_MorphSourceId) {
         other.m_VertexCount = 0;
         other.m_IndexCount = 0;
         other.m_ClusterCount = 0;
         other.m_ClusterBlobBytes = 0;
         other.m_ClusterHeaderWords = {};
+        other.m_MorphSourceId = 0ull;
     }
 
     RHISkinnedMesh& RHISkinnedMesh::operator=(RHISkinnedMesh&& other) noexcept {
@@ -142,11 +146,14 @@ namespace Kite::RHI {
             m_BoundingMin = other.m_BoundingMin;
             m_BoundingMax = other.m_BoundingMax;
             m_DebugName = std::move(other.m_DebugName);
+            m_MorphDeltas = std::move(other.m_MorphDeltas);
+            m_MorphSourceId = other.m_MorphSourceId;
             other.m_VertexCount = 0;
             other.m_IndexCount = 0;
             other.m_ClusterCount = 0;
             other.m_ClusterBlobBytes = 0;
             other.m_ClusterHeaderWords = {};
+            other.m_MorphSourceId = 0ull;
         }
         return *this;
     }
@@ -163,6 +170,8 @@ namespace Kite::RHI {
         m_Submeshes.clear();
         m_BoundingMin = glm::vec3(0.0f);
         m_BoundingMax = glm::vec3(0.0f);
+        m_MorphDeltas.clear();
+        m_MorphSourceId = 0ull;
     }
 
     void RHISkinnedMesh::UpdateBoundingBox(std::span<const RHISkinnedVertex3D> vertices) {
@@ -324,6 +333,16 @@ namespace Kite::RHI {
         return true;
     }
 
+    void RHISkinnedMesh::SetMorphDeltas(std::span<const RHIMorphCSRDelta> deltas) {
+        m_MorphDeltas.assign(deltas.begin(), deltas.end());
+        if (m_MorphDeltas.empty()) {
+            m_MorphSourceId = 0ull;
+        } else {
+            static std::atomic<uint64_t> s_NextMorphSourceId{ 1ull };
+            m_MorphSourceId = s_NextMorphSourceId.fetch_add(1ull, std::memory_order_relaxed);
+        }
+    }
+
     std::shared_ptr<const RHISkinnedMeshView> RHISkinnedMesh::CaptureView() const {
         if (!IsValid()) return {};
         auto view = std::make_shared<RHISkinnedMeshView>();
@@ -346,6 +365,8 @@ namespace Kite::RHI {
         view->m_Submeshes = m_Submeshes;
         view->m_BoundingMin = m_BoundingMin;
         view->m_BoundingMax = m_BoundingMax;
+        view->m_MorphDeltas = m_MorphDeltas;
+        view->m_MorphSourceId = m_MorphSourceId;
         return view;
     }
 

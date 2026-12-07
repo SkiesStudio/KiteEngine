@@ -94,7 +94,9 @@ VSOutput VSMain(VSInput input) {
 #ifdef KITE_SKINNED_VERTEX
 VSOutput VSMainSkinned(SkinnedVSInput input) {
     VSOutput output;
-    float3 skinnedPos = KiteSkinPosition(u_SkinCurrPaletteOffset, input.Position, input.JointIndices, input.JointWeights);
+    float3 localPos = input.Position;
+    KiteApplyMorphPosition(input.MorphAux, false, localPos);
+    float3 skinnedPos = KiteSkinPosition(u_SkinCurrPaletteOffset, localPos, input.JointIndices, input.JointWeights);
     output.Position = mul(u_ModelViewProjection, float4(skinnedPos, 1.0f));
     output.TexCoord = input.TexCoord;
     return output;

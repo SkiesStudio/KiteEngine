@@ -16,6 +16,8 @@
 namespace Kite {
     struct ShadowSkinningInputs {
         nri::Descriptor* PaletteSRV = nullptr;
+        nri::Descriptor* MorphDeltaArenaSRV = nullptr;
+        nri::Descriptor* MorphActiveWeightsSRV = nullptr;
         nri::Descriptor* DrawConstantsCBV = nullptr;
         std::span<const RHI::RHISkinPaletteAllocation> SkinAllocations{};
     };
@@ -82,7 +84,7 @@ namespace Kite {
             std::vector<SlotDrawSet> Draws;
             nri::DescriptorSet* SkinningSet = nullptr;
             nri::DescriptorSet* IndirectSpace8Set = nullptr;
-            RHI::RHIResourceHandle BoundPaletteSRV{};
+            std::array<RHI::RHIResourceHandle, 3> BoundSkinningSRVs{};
             std::array<RHI::RHIBuffer, 16> Cameras;
             bool CamerasInitialized = false;
             nri::DescriptorSet* VFXSpace7Set = nullptr;

@@ -314,13 +314,15 @@ struct SkinnedVSInput {
 
 PSInput VSMainSkinned(SkinnedVSInput input) {
     PSInput output;
+    float3 localPos = input.Position;
     float3 bindNormal = KiteDecodeOctahedral(input.NormalOct);
     float4 bindTangent = KiteDecodeOctahedralTangent(input.TangentOct);
+    KiteApplyMorphVertex(input.MorphAux, localPos, bindNormal, bindTangent);
     float3 skinnedPos;
     float3 skinnedNormal;
     float4 skinnedTangent;
     KiteSkinVertex(u_SkinCurrPaletteOffset,
-                   input.Position, bindNormal, bindTangent,
+                   localPos, bindNormal, bindTangent,
                    input.JointIndices, input.JointWeights,
                    skinnedPos, skinnedNormal, skinnedTangent);
     float4 world = mul(u_Model, float4(skinnedPos, 1.0));

@@ -375,6 +375,10 @@ namespace Kite {
                 Shutdown();
                 return false;
             }
+            if (!m_MorphDeltaArena.Init(256u, "SceneRendererMorphDeltaArena")) {
+                Shutdown();
+                return false;
+            }
         }
         if (m_ComputeSkinningArena && !m_ComputeSkinningArena->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: ComputeSkinningArena init failed ({0})",
@@ -519,6 +523,7 @@ namespace Kite {
         if (m_ShadowPass) m_ShadowPass->Shutdown();
         if (m_EnvironmentCoordinator) m_EnvironmentCoordinator->Shutdown();
         if (m_DrawListBuilder) m_DrawListBuilder->Shutdown();
+        m_MorphDeltaArena.Shutdown();
         m_SkinningPalettePool.Shutdown();
 
         m_MSAAColorTarget = nullptr;

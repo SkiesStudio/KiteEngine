@@ -733,8 +733,7 @@ namespace Kite::Passes {
                 item.SkinCurrPaletteOffset = alloc.CurrJointOffset;
                 item.SkinPrevPaletteOffset = alloc.PrevJointOffset;
                 item.SkinJointCount = alloc.JointCount;
-                item.SkinFlags = RHISkinningPalettePool::kSkinFlagEnabled |
-                    (hasSkinMotion ? RHISkinningPalettePool::kSkinFlagHasMotionHistory : 0u);
+                item.SkinFlags = alloc.Flags;
                 item.DiagnosticEntity = entityID;
                 item.DecalReceiverMask = skin.DecalReceiverMask;
                 item.LightChannelMask = skin.LightChannelMask;

@@ -15,9 +15,31 @@ cbuffer SkinnedDrawConstants : register(KITE_SKIN_CONSTANTS_REGISTER, space0) {
     uint u_SkinPrevPaletteOffset;
     uint u_SkinJointCount;
     uint u_SkinFlags;
+    uint u_MorphDeltaBaseOffset;
+    uint u_MorphActiveWeightOffset;
+    uint u_MorphActiveCount;
+    uint u_MorphReserved;
 };
 
-StructuredBuffer<float4> g_SkinBonePalette : register(t0, space6);
+struct KiteMorphCSRDelta {
+    float3 DeltaPos;
+    uint   TargetIndexAndFlags;
+    uint   DeltaNormalXY;
+    uint   DeltaNormalZTangentX;
+    uint   DeltaTangentYZ;
+    uint   Reserved;
+};
+
+struct KiteMorphActiveWeight {
+    uint  TargetIndex;
+    float CurrWeight;
+    float PrevWeight;
+    uint  Reserved;
+};
+
+StructuredBuffer<float4>                g_SkinBonePalette    : register(t0, space6);
+StructuredBuffer<KiteMorphCSRDelta>     g_MorphDeltaArena    : register(t1, space6);
+StructuredBuffer<KiteMorphActiveWeight> g_MorphActiveWeights : register(t2, space6);
 
 // 48-byte compacted vertex unpacking helpers (must match Kite::VertexPacking bit-for-bit).
 float3 KiteDecodeOctahedral(float2 oct) {
@@ -57,6 +79,101 @@ float4 KiteUnpackUnorm8x4(uint packed) {
 
 uint4 KiteUnpackUint16x4(uint lo, uint hi) {
     return uint4(lo & 0xFFFFu, lo >> 16u, hi & 0xFFFFu, hi >> 16u);
+}
+
+float KiteLookupActiveMorphWeight(uint targetIndex, bool usePrevWeight) {
+    const uint count = min(u_MorphActiveCount, 32u);
+    uint lo = 0u;
+    uint hi = count;
+    while (lo < hi) {
+        const uint mid = (lo + hi) >> 1u;
+        const KiteMorphActiveWeight entry = g_MorphActiveWeights[u_MorphActiveWeightOffset + mid];
+        if (entry.TargetIndex == targetIndex) {
+            return usePrevWeight ? entry.PrevWeight : entry.CurrWeight;
+        }
+        if (entry.TargetIndex < targetIndex) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0.0f;
+}
+
+void KiteApplyMorphPosition(uint morphAux, bool usePrevWeight, inout float3 pos) {
+    if ((u_SkinFlags & 4u) == 0u || u_MorphActiveCount == 0u) {
+        return;
+    }
+    const uint spanCount = (morphAux >> 24u) & 0xFFu;
+    if (spanCount == 0u) {
+        return;
+    }
+    const uint spanStart = u_MorphDeltaBaseOffset + (morphAux & 0x00FFFFFFu);
+    float3 deltaPos = float3(0.0f, 0.0f, 0.0f);
+    for (uint i = 0u; i < spanCount; ++i) {
+        const KiteMorphCSRDelta entry = g_MorphDeltaArena[spanStart + i];
+        const uint targetIdx = entry.TargetIndexAndFlags & 0xFFFFu;
+        const float weight = KiteLookupActiveMorphWeight(targetIdx, usePrevWeight);
+        if (abs(weight) > 1e-6f) {
+            deltaPos += entry.DeltaPos * weight;
+        }
+    }
+    pos += deltaPos;
+}
+
+void KiteApplyMorphVertex(uint morphAux, inout float3 pos, inout float3 nrm, inout float4 tan) {
+    if ((u_SkinFlags & 4u) == 0u || u_MorphActiveCount == 0u) {
+        return;
+    }
+    const uint spanCount = (morphAux >> 24u) & 0xFFu;
+    if (spanCount == 0u) {
+        return;
+    }
+    const uint spanStart = u_MorphDeltaBaseOffset + (morphAux & 0x00FFFFFFu);
+    float3 deltaPos = float3(0.0f, 0.0f, 0.0f);
+    float3 deltaNrm = float3(0.0f, 0.0f, 0.0f);
+    float3 deltaTan = float3(0.0f, 0.0f, 0.0f);
+    bool anyNrm = false;
+    bool anyTan = false;
+    for (uint i = 0u; i < spanCount; ++i) {
+        const KiteMorphCSRDelta entry = g_MorphDeltaArena[spanStart + i];
+        const uint targetIdx = entry.TargetIndexAndFlags & 0xFFFFu;
+        const float weight = KiteLookupActiveMorphWeight(targetIdx, false);
+        if (abs(weight) > 1e-6f) {
+            deltaPos += entry.DeltaPos * weight;
+            const bool hasNrm = (entry.TargetIndexAndFlags & (1u << 16u)) != 0u;
+            const bool hasTan = (entry.TargetIndexAndFlags & (1u << 17u)) != 0u;
+            if (hasNrm || hasTan) {
+                const float2 nxy = KiteUnpackSnorm16x2(entry.DeltaNormalXY) * 2.0f;
+                const float2 nzt = KiteUnpackSnorm16x2(entry.DeltaNormalZTangentX) * 2.0f;
+                const float2 tyz = KiteUnpackSnorm16x2(entry.DeltaTangentYZ) * 2.0f;
+                if (hasNrm) {
+                    deltaNrm += float3(nxy.x, nxy.y, nzt.x) * weight;
+                    anyNrm = true;
+                }
+                if (hasTan) {
+                    deltaTan += float3(nzt.y, tyz.x, tyz.y) * weight;
+                    anyTan = true;
+                }
+            }
+        }
+    }
+    pos += deltaPos;
+    if (anyNrm) {
+        const float3 nn = nrm + deltaNrm;
+        const float lenSq = dot(nn, nn);
+        if (lenSq > 1e-12f) {
+            nrm = nn * rsqrt(lenSq);
+        }
+    }
+    if (anyNrm || anyTan) {
+        float3 nt = tan.xyz + (anyTan ? deltaTan : float3(0.0f, 0.0f, 0.0f));
+        nt -= nrm * dot(nrm, nt);
+        const float lenSq = dot(nt, nt);
+        if (lenSq > 1e-12f) {
+            tan.xyz = nt * rsqrt(lenSq);
+        }
+    }
 }
 
 void KiteLoadSkinRows(uint paletteOffset, uint jointIndex, out float4 r0, out float4 r1, out float4 r2) {

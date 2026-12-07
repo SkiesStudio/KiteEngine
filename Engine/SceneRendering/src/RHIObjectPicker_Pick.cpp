@@ -205,10 +205,36 @@ namespace Kite {
             for (const size_t skinIdx : visibleSkinIndices) {
                 const auto& skin = world.Skins[skinIdx];
                 static_assert(sizeof(RenderPackedBoneMatrix3x4) == sizeof(glm::vec4) * 3u);
+                static_assert(sizeof(RenderActiveMorphWeight) == sizeof(RHI::RHIMorphActiveWeight));
                 const std::span<const glm::vec4> currRows(
                     &skin.CurrPalette[0].Row0, skin.CurrPalette.size() * 3u);
+
+                RHI::RHISkinMorphParams morphParams{};
+                std::vector<RHI::RHIMorphActiveWeight> activeWeights;
+                bool useMorph = false;
+                const auto morphSourceView = skin.NativeView
+                    ? skin.NativeView
+                    : ((!skin.LODEntries.empty() && skin.LODEntries[0].NativeView) ? skin.LODEntries[0].NativeView : nullptr);
+                if (!skin.ActiveMorphWeights.empty() && morphSourceView && morphSourceView->HasMorphDeltas()) {
+                    RHI::RHIMorphDeltaAllocation morphAlloc{};
+                    if (m_MorphDeltaArena.EnsureMeshUploaded(
+                            morphSourceView->GetMorphSourceId(), morphSourceView->GetMorphDeltas(), morphAlloc) &&
+                        morphAlloc.Valid) {
+                        const size_t wCount = std::min<size_t>(
+                            skin.ActiveMorphWeights.size(), RHI::RHISkinningPalettePool::kMaxActiveMorphTargetsPerDraw);
+                        activeWeights.resize(wCount);
+                        std::memcpy(activeWeights.data(), skin.ActiveMorphWeights.data(),
+                                    wCount * sizeof(RHI::RHIMorphActiveWeight));
+                        morphParams.MorphDeltaBaseOffset = morphAlloc.BaseDeltaOffset;
+                        morphParams.ActiveWeights = activeWeights;
+                        morphParams.HasPrevMorphWeights = skin.HasPrevMorphWeights;
+                        useMorph = true;
+                    }
+                }
+
                 const auto alloc = m_SkinningPalettePool.AppendActorPalette(
-                    currRows, {}, static_cast<uint32_t>(skin.CurrPalette.size()), false, nullptr);
+                    currRows, {}, static_cast<uint32_t>(skin.CurrPalette.size()), false, nullptr,
+                    useMorph ? &morphParams : nullptr);
                 if (!alloc.Valid) continue;
 
                 m_LastPickEntries.push_back({ skin.EntityID, skin.StableUUID });
@@ -304,18 +330,27 @@ namespace Kite {
                     return;
                 }
                 nri::Descriptor* paletteSRV = m_SkinningPalettePool.GetActivePaletteSRV();
+                nri::Descriptor* morphDeltaSRV = m_MorphDeltaArena.GetArenaSRV();
+                nri::Descriptor* morphWeightsSRV = m_SkinningPalettePool.GetActiveMorphWeightsSRV();
                 activeSkinDrawCBV = m_SkinningPalettePool.GetActiveDrawConstantsCBV();
-                if (!paletteSRV || !activeSkinDrawCBV) {
+                if (!paletteSRV || !morphDeltaSRV || !morphWeightsSRV || !activeSkinDrawCBV) {
                     m_SkinningPalettePool.EndFrame(RHI::RHICompletionToken{});
                     return;
                 }
-                const auto srvHandle = m_Device->GetResources().AcquireNative(paletteSRV).GetHandle();
-                if (m_BoundSkinningPaletteSRV != srvHandle) {
-                    if (!m_DescriptorPool.UpdateStructuredBuffer(m_SkinningPaletteSet, 0, 0, paletteSRV)) {
+                const auto& resources = m_Device->GetResources();
+                const auto paletteHandle = resources.AcquireNative(paletteSRV).GetHandle();
+                const auto deltaHandle = resources.AcquireNative(morphDeltaSRV).GetHandle();
+                const auto weightHandle = resources.AcquireNative(morphWeightsSRV).GetHandle();
+                if (m_BoundSkinningSRVs[0] != paletteHandle ||
+                    m_BoundSkinningSRVs[1] != deltaHandle ||
+                    m_BoundSkinningSRVs[2] != weightHandle) {
+                    if (!m_DescriptorPool.UpdateStructuredBuffer(m_SkinningPaletteSet, 0, 0, paletteSRV) ||
+                        !m_DescriptorPool.UpdateStructuredBuffer(m_SkinningPaletteSet, 0, 1, morphDeltaSRV) ||
+                        !m_DescriptorPool.UpdateStructuredBuffer(m_SkinningPaletteSet, 0, 2, morphWeightsSRV)) {
                         m_SkinningPalettePool.EndFrame(RHI::RHICompletionToken{});
                         return;
                     }
-                    m_BoundSkinningPaletteSRV = srvHandle;
+                    m_BoundSkinningSRVs = { paletteHandle, deltaHandle, weightHandle };
                 }
             } else {
                 m_SkinningPalettePool.EndFrame(RHI::RHICompletionToken{});

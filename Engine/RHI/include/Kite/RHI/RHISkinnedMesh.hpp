@@ -4,6 +4,7 @@
 #include <Kite/RHI/RHIVertexLayout.hpp>
 #include <Kite/RHI/RHIStreamer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIMorphDeltaArena.hpp>
 
 #include <glm/glm.hpp>
 #include <array>
@@ -62,6 +63,10 @@ namespace Kite::RHI {
         uint32_t GetClusterMetadataByteSize() const { return m_ClusterBlobBytes; }
         const std::array<uint32_t, 20>& GetClusterHeaderWords() const { return m_ClusterHeaderWords; }
 
+        bool HasMorphDeltas() const { return !m_MorphDeltas.empty() && m_MorphSourceId != 0ull; }
+        std::span<const RHIMorphCSRDelta> GetMorphDeltas() const { return m_MorphDeltas; }
+        uint64_t GetMorphSourceId() const { return m_MorphSourceId; }
+
     private:
         friend class RHISkinnedMesh;
         RHIResourceLease m_Vertices;
@@ -81,6 +86,8 @@ namespace Kite::RHI {
         std::vector<RHISkinnedSubmesh> m_Submeshes;
         glm::vec3 m_BoundingMin{ 0.0f };
         glm::vec3 m_BoundingMax{ 0.0f };
+        std::vector<RHIMorphCSRDelta> m_MorphDeltas;
+        uint64_t m_MorphSourceId = 0ull;
     };
 
     class RHISkinnedMesh {
@@ -109,6 +116,7 @@ namespace Kite::RHI {
                           const std::string& debugName = "SkinnedMesh");
 
         KITE_API bool InitClusterMetadata(std::span<const uint8_t> packedSCLUBlob, uint32_t clusterCount = 0u);
+        KITE_API void SetMorphDeltas(std::span<const RHIMorphCSRDelta> deltas);
 
         KITE_API void Shutdown();
         KITE_API std::shared_ptr<const RHISkinnedMeshView> CaptureView() const;
@@ -130,6 +138,9 @@ namespace Kite::RHI {
         uint32_t GetClusterCount() const { return m_ClusterCount; }
         uint32_t GetClusterMetadataByteSize() const { return m_ClusterBlobBytes; }
         const std::array<uint32_t, 20>& GetClusterHeaderWords() const { return m_ClusterHeaderWords; }
+        bool HasMorphDeltas() const { return !m_MorphDeltas.empty() && m_MorphSourceId != 0ull; }
+        std::span<const RHIMorphCSRDelta> GetMorphDeltas() const { return m_MorphDeltas; }
+        uint64_t GetMorphSourceId() const { return m_MorphSourceId; }
         uint32_t GetVertexCount() const { return m_VertexCount; }
         uint32_t GetIndexCount() const { return m_IndexCount; }
         const std::vector<RHISkinnedSubmesh>& GetSubmeshes() const { return m_Submeshes; }
@@ -153,6 +164,8 @@ namespace Kite::RHI {
         glm::vec3 m_BoundingMin{ 0.0f };
         glm::vec3 m_BoundingMax{ 0.0f };
         std::string m_DebugName;
+        std::vector<RHIMorphCSRDelta> m_MorphDeltas;
+        uint64_t m_MorphSourceId = 0ull;
     };
 
 }

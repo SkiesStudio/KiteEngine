@@ -74,7 +74,7 @@ using namespace RHI;
         roots[3].registerIndex=11; roots[3].descriptorType=nri::DescriptorType::CONSTANT_BUFFER; roots[3].shaderStages=nri::StageBits::VERTEX_SHADER;
         nri::DescriptorRangeDesc range{};range.baseRegisterIndex=0;range.descriptorNum=1;
         range.descriptorType=nri::DescriptorType::TEXTURE;range.shaderStages=nri::StageBits::FRAGMENT_SHADER;
-        nri::DescriptorRangeDesc skinRange{};skinRange.baseRegisterIndex=0;skinRange.descriptorNum=1;
+        nri::DescriptorRangeDesc skinRange{};skinRange.baseRegisterIndex=0;skinRange.descriptorNum=3;
         skinRange.descriptorType=nri::DescriptorType::STRUCTURED_BUFFER;skinRange.shaderStages=nri::StageBits::VERTEX_SHADER;
         nri::DescriptorRangeDesc vfxRange{};vfxRange.baseRegisterIndex=0;vfxRange.descriptorNum=5;
         vfxRange.descriptorType=nri::DescriptorType::STRUCTURED_BUFFER;vfxRange.shaderStages=nri::StageBits::VERTEX_SHADER;
@@ -602,9 +602,17 @@ using namespace RHI;
                             if(!activeSlotData.SkinningSet) return false;
                         }
                         const auto paletteHandle=RHIDevice::Get().GetResources().AcquireNative(skinning->PaletteSRV).GetHandle();
-                        if(activeSlotData.BoundPaletteSRV != paletteHandle) {
-                            if(!activePool->UpdateStructuredBuffer(activeSlotData.SkinningSet,0,0,skinning->PaletteSRV)) return false;
-                            activeSlotData.BoundPaletteSRV=paletteHandle;
+                        nri::Descriptor* morphDeltaSRV = skinning->MorphDeltaArenaSRV ? skinning->MorphDeltaArenaSRV : skinning->PaletteSRV;
+                        nri::Descriptor* morphWeightsSRV = skinning->MorphActiveWeightsSRV ? skinning->MorphActiveWeightsSRV : skinning->PaletteSRV;
+                        const auto morphDeltaHandle = RHIDevice::Get().GetResources().AcquireNative(morphDeltaSRV).GetHandle();
+                        const auto morphWeightsHandle = RHIDevice::Get().GetResources().AcquireNative(morphWeightsSRV).GetHandle();
+                        if(activeSlotData.BoundSkinningSRVs[0] != paletteHandle ||
+                           activeSlotData.BoundSkinningSRVs[1] != morphDeltaHandle ||
+                           activeSlotData.BoundSkinningSRVs[2] != morphWeightsHandle) {
+                            if(!activePool->UpdateStructuredBuffer(activeSlotData.SkinningSet,0,0,skinning->PaletteSRV) ||
+                               !activePool->UpdateStructuredBuffer(activeSlotData.SkinningSet,0,1,morphDeltaSRV) ||
+                               !activePool->UpdateStructuredBuffer(activeSlotData.SkinningSet,0,2,morphWeightsSRV)) return false;
+                            activeSlotData.BoundSkinningSRVs={paletteHandle, morphDeltaHandle, morphWeightsHandle};
                         }
                         m_HasSkinnedDraws=true;
                         cacheable=false;

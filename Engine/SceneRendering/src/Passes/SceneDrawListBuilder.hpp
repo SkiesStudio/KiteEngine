@@ -66,6 +66,8 @@ namespace Kite::Passes {
     struct SkinningFrameData {
         const RHI::RHIBuffer* PaletteBuffer = nullptr;
         nri::Descriptor* PaletteSRV = nullptr;
+        nri::Descriptor* MorphDeltaArenaSRV = nullptr;
+        nri::Descriptor* MorphActiveWeightsSRV = nullptr;
         const RHI::RHIBuffer* DrawConstantsBuffer = nullptr;
         nri::Descriptor* DrawConstantsCBV = nullptr;
         nri::DescriptorSet* ForwardSkinningSet = nullptr;
@@ -248,6 +250,8 @@ namespace Kite::Passes {
         nri::Descriptor* CascadeShadowSRV = nullptr;
         nri::Descriptor* LocalShadowSRV = nullptr;
         nri::Descriptor* SkinningPaletteSRV = nullptr;
+        nri::Descriptor* MorphDeltaArenaSRV = nullptr;
+        nri::Descriptor* MorphActiveWeightsSRV = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         nri::Descriptor* ClusterHeaderSRV = nullptr;
         nri::Descriptor* ClusterGridSRV = nullptr;

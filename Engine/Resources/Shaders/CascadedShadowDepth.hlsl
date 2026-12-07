@@ -84,7 +84,9 @@ Pixel VSMain(Input input) {
 #ifdef KITE_SKINNED_VERTEX
 Pixel VSMainSkinned(SkinnedInput input) {
     Pixel p;
-    float3 skinnedPos=KiteSkinPosition(u_SkinCurrPaletteOffset,input.Position,input.JointIndices,input.JointWeights);
+    float3 localPos = input.Position;
+    KiteApplyMorphPosition(input.MorphAux, false, localPos);
+    float3 skinnedPos=KiteSkinPosition(u_SkinCurrPaletteOffset,localPos,input.JointIndices,input.JointWeights);
     float4 world=mul(Object.Model,float4(skinnedPos,1));
     p.Position=mul(LightViewProjection,world);
     p.World=world.xyz; p.Local=skinnedPos; p.UV=input.UV; p.Color=input.Color;

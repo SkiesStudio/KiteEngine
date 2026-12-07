@@ -30,6 +30,7 @@ add_library(KiteRHI OBJECT
     src/RHIMeshProcedural.cpp
     src/RHISkinnedMesh.cpp
     src/RHISkinningPalettePool.cpp
+    src/RHIMorphDeltaArena.cpp
     src/RHIMaterial.cpp
     src/RHISampler.cpp
     src/RHIDescriptorPool.cpp

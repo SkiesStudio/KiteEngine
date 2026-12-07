@@ -159,10 +159,22 @@ MeshVSOutput VSMesh(MeshVSInput input) {
 #ifdef KITE_SKINNED_VERTEX
 MeshVSOutput VSMeshSkinned(SkinnedMeshVSInput input) {
     MeshVSOutput output;
-    float3 currSkinnedPos = KiteSkinPosition(u_SkinCurrPaletteOffset, input.Position, input.JointIndices, input.JointWeights);
-    float3 prevSkinnedPos = ((u_SkinFlags & 1u) != 0u)
-        ? KiteSkinPosition(u_SkinPrevPaletteOffset, input.Position, input.JointIndices, input.JointWeights)
-        : currSkinnedPos;
+    float3 currLocalPos = input.Position;
+    KiteApplyMorphPosition(input.MorphAux, false, currLocalPos);
+    float3 currSkinnedPos = KiteSkinPosition(u_SkinCurrPaletteOffset, currLocalPos, input.JointIndices, input.JointWeights);
+    float3 prevSkinnedPos = currSkinnedPos;
+    const bool hasBoneMotion = (u_SkinFlags & 1u) != 0u;
+    const bool hasMorphMotion = (u_SkinFlags & 8u) != 0u;
+    if (hasBoneMotion || hasMorphMotion) {
+        float3 prevLocalPos = input.Position;
+        if (hasMorphMotion) {
+            KiteApplyMorphPosition(input.MorphAux, true, prevLocalPos);
+        } else {
+            prevLocalPos = currLocalPos;
+        }
+        const uint prevPaletteOffset = hasBoneMotion ? u_SkinPrevPaletteOffset : u_SkinCurrPaletteOffset;
+        prevSkinnedPos = KiteSkinPosition(prevPaletteOffset, prevLocalPos, input.JointIndices, input.JointWeights);
+    }
     float4 currWorldPos = mul(u_CurrModel, float4(currSkinnedPos, 1.0));
     float4 prevWorldPos = mul(u_PrevModel, float4(prevSkinnedPos, 1.0));
     output.PositionCS  = mul(u_CurrJitteredVP, currWorldPos);

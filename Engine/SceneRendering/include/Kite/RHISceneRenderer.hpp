@@ -35,6 +35,7 @@
 #include <Kite/RHI/RHIDescriptorPool.hpp>
 #include <Kite/RHI/RHILight.hpp>
 #include <Kite/RHI/RHISkinningPalettePool.hpp>
+#include <Kite/RHI/RHIMorphDeltaArena.hpp>
 #include <Kite/RHIMeshRegistry.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/LightingComponents.hpp>
@@ -762,6 +763,7 @@ namespace Kite {
         bool m_SimulateBindlessTierZeroForTest = false;
         bool m_ForceVSMHWIndexedFallbackForTest = false;
         RHI::RHISkinningPalettePool m_SkinningPalettePool;
+        RHI::RHIMorphDeltaArena m_MorphDeltaArena;
 
         struct GPUTimestampPassMeta {
             std::string Name;
