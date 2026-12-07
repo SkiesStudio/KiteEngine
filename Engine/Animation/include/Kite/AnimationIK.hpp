@@ -132,6 +132,41 @@ namespace Kite {
         }
     };
 
+    enum class ChainIKAlgorithm : uint8_t {
+        FABRIK = 0,
+        CCD = 1
+    };
+
+    struct ChainIKConfig {
+        std::string Label;
+        std::string RootBoneName; // Optional: if empty, climbs ChainLength parent links from TipBoneName
+        std::string TipBoneName;
+        uint32_t ChainLength = 3u;
+        ChainIKAlgorithm Algorithm = ChainIKAlgorithm::FABRIK;
+        uint32_t MaxIterations = 12u;
+        float Tolerance = 1e-3f;
+        float Weight = 1.0f;
+        float SmoothSpeed = 20.0f;
+        float MaxBoneBendRadians = 3.14159265f;
+    };
+
+    struct ChainIKTargetInput {
+        bool Active = false;
+        glm::vec3 TargetActorLocalPos{ 0.0f };
+        bool HasPoleTarget = false;
+        glm::vec3 PoleActorLocalPos{ 0.0f };
+    };
+
+    struct ChainIKRuntimeState {
+        std::vector<glm::vec3> SmoothedTargetPos;
+        std::vector<uint8_t> ContinuityValid;
+        std::vector<glm::mat4> ScratchGlobals;
+
+        void Reset() noexcept {
+            std::fill(ContinuityValid.begin(), ContinuityValid.end(), uint8_t{ 0 });
+        }
+    };
+
     /// Pure CPU analytical two-bone Foot IK, Look-At / Aim IK, Hand IK, and Multi-Bone FABRIK/CCD solver.
     /// Scene provides contact trace callbacks (using filtered PhysicsScene queries); Animation never depends on Physics.
     class AnimationIKSolver {
@@ -175,6 +210,16 @@ namespace Kite {
                                          float fixedDt,
                                          HandIKRuntimeState& ioState,
                                          std::string* outDiagnostic = nullptr);
+
+        /// M38-B1.2: Multi-bone FABRIK / CCD chain IK solver for tails, tentacles, spines, and robot arms.
+        KITE_API static bool SolveChainIK(AnimationPose& ioPose,
+                                          const Skeleton& skeleton,
+                                          const std::vector<size_t>& evalOrder,
+                                          std::span<const ChainIKConfig> chains,
+                                          std::span<const ChainIKTargetInput> targets,
+                                          float fixedDt,
+                                          ChainIKRuntimeState& ioState,
+                                          std::string* outDiagnostic = nullptr);
     };
 
 }

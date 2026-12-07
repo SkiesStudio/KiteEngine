@@ -514,11 +514,243 @@ namespace Kite::SceneAnimationDetail {
             RegisterReflectedCodec<HandIKComponent>(codecs, std::move(desc), std::move(overrides));
         }
 
+        void EnsureChainIKArraySizes(ChainIKComponent& comp, size_t count) {
+            comp.Chains.resize(count);
+            comp.TargetWorldPositionsD.resize(count, glm::dvec3(0.0));
+            comp.TargetEntityUUIDs.resize(count, UUID{ 0 });
+            comp.TargetActives.resize(count, uint8_t{ 0 });
+            comp.HasPoleWorldPositions.resize(count, uint8_t{ 0 });
+            comp.PoleWorldPositionsD.resize(count, glm::dvec3(0.0));
+            comp.PoleEntityUUIDs.resize(count, UUID{ 0 });
+        }
+
+        void RegisterChainIKCodec(ComponentCodecRegistry& codecs) {
+            TypeDescriptor desc;
+            desc.TypeName = "ChainIKComponent";
+            desc.DisplayName = "Multi-Bone Chain IK";
+            desc.Category = "Animation";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.CustomInspectorId = "ChainIKComponent";
+            desc.Properties = {
+                MakeProperty<ChainIKComponent, &ChainIKComponent::Enabled>("Enabled", PropertyType::Bool)
+            };
+            desc.DynamicEntityRefPathFn = [](std::string_view propPath) -> bool {
+                return propPath.ends_with(".TargetEntityUUID") || propPath.ends_with(".PoleEntityUUID");
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext& ctx, void* dstComponent) {
+                auto& copy = *static_cast<ChainIKComponent*>(dstComponent);
+                for (UUID& id : copy.TargetEntityUUIDs) RemapCopyUUID(id, ctx);
+                for (UUID& id : copy.PoleEntityUUIDs) RemapCopyUUID(id, ctx);
+                copy.RuntimeState.Reset();
+                copy.Diagnostic.clear();
+            };
+
+            ReflectedCodecOverrides overrides;
+            overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("ChainIKComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity) || !ctx.Registry.all_of<ChainIKComponent>(ctx.Entity)) {
+                    return false;
+                }
+                const auto& comp = ctx.Registry.get<ChainIKComponent>(ctx.Entity);
+                if (!ReflectedCodecDetail::WritePropertyTreeFromDescriptor(*d, &comp, out)) {
+                    return false;
+                }
+                const size_t n = comp.Chains.size();
+                out.Properties["ChainCount"] = PropertyValue::FromUInt64(n);
+                for (size_t i = 0; i < n; ++i) {
+                    const auto& c = comp.Chains[i];
+                    const std::string p = "Chains[" + std::to_string(i) + "].";
+                    out.Properties[p + "Label"] = PropertyValue::FromString(c.Label);
+                    out.Properties[p + "RootBoneName"] = PropertyValue::FromString(c.RootBoneName);
+                    out.Properties[p + "TipBoneName"] = PropertyValue::FromString(c.TipBoneName);
+                    out.Properties[p + "ChainLength"] = PropertyValue::FromUInt64(c.ChainLength);
+                    out.Properties[p + "Algorithm"] = PropertyValue::FromUInt64(static_cast<uint64_t>(c.Algorithm));
+                    out.Properties[p + "MaxIterations"] = PropertyValue::FromUInt64(c.MaxIterations);
+                    out.Properties[p + "Tolerance"] = PropertyValue::FromFloat(c.Tolerance);
+                    out.Properties[p + "Weight"] = PropertyValue::FromFloat(c.Weight);
+                    out.Properties[p + "SmoothSpeed"] = PropertyValue::FromFloat(c.SmoothSpeed);
+                    out.Properties[p + "MaxBoneBendRadians"] = PropertyValue::FromFloat(c.MaxBoneBendRadians);
+
+                    const glm::dvec3 tPos = (i < comp.TargetWorldPositionsD.size()) ? comp.TargetWorldPositionsD[i] : glm::dvec3(0.0);
+                    const UUID tUUID = (i < comp.TargetEntityUUIDs.size()) ? comp.TargetEntityUUIDs[i] : UUID{ 0 };
+                    const bool tAct = (i < comp.TargetActives.size()) && (comp.TargetActives[i] != 0u);
+                    const bool hPole = (i < comp.HasPoleWorldPositions.size()) && (comp.HasPoleWorldPositions[i] != 0u);
+                    const glm::dvec3 pPos = (i < comp.PoleWorldPositionsD.size()) ? comp.PoleWorldPositionsD[i] : glm::dvec3(0.0);
+                    const UUID pUUID = (i < comp.PoleEntityUUIDs.size()) ? comp.PoleEntityUUIDs[i] : UUID{ 0 };
+
+                    WriteDVec3Tree(out, p + "TargetWorld", tPos);
+                    out.Properties[p + "TargetEntityUUID"] = PropertyValue::FromUInt64(static_cast<u64>(tUUID));
+                    out.Properties[p + "TargetActive"] = PropertyValue::FromBool(tAct);
+                    out.Properties[p + "HasPole"] = PropertyValue::FromBool(hPole);
+                    WriteDVec3Tree(out, p + "PoleWorld", pPos);
+                    out.Properties[p + "PoleEntityUUID"] = PropertyValue::FromUInt64(static_cast<u64>(pUUID));
+                }
+                return true;
+            };
+            overrides.CustomReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("ChainIKComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity)) {
+                    return false;
+                }
+                auto& comp = EnsureComp<ChainIKComponent>(ctx.Registry, ctx.Entity);
+                if (!ReflectedCodecDetail::ReadPropertyTreeToDescriptor(*d, ctx, &comp, tree)) {
+                    return false;
+                }
+                comp.Chains.clear();
+                comp.TargetWorldPositionsD.clear();
+                comp.TargetEntityUUIDs.clear();
+                comp.TargetActives.clear();
+                comp.HasPoleWorldPositions.clear();
+                comp.PoleWorldPositionsD.clear();
+                comp.PoleEntityUUIDs.clear();
+                if (const auto* p = FindTreeProp(tree, "ChainCount")) {
+                    const size_t cnt = static_cast<size_t>(std::min<uint64_t>(p->AsUInt64(0), 16ull));
+                    EnsureChainIKArraySizes(comp, cnt);
+                }
+                for (const auto& [path, val] : tree.Properties) {
+                    if (!path.starts_with("Chains[")) continue;
+                    const size_t closeBracket = path.find("].", 7);
+                    if (closeBracket == std::string::npos) continue;
+                    size_t idx = 0;
+                    try { idx = std::stoul(path.substr(7, closeBracket - 7)); } catch (...) { continue; }
+                    if (idx >= 16) continue;
+                    if (idx >= comp.Chains.size()) EnsureChainIKArraySizes(comp, idx + 1);
+                    auto& c = comp.Chains[idx];
+                    const std::string_view rem = std::string_view(path).substr(closeBracket + 2);
+                    if (rem == "Label") c.Label = val.AsString();
+                    else if (rem == "RootBoneName") c.RootBoneName = val.AsString();
+                    else if (rem == "TipBoneName") c.TipBoneName = val.AsString();
+                    else if (rem == "ChainLength") c.ChainLength = static_cast<uint32_t>(val.AsUInt64(c.ChainLength));
+                    else if (rem == "Algorithm") c.Algorithm = val.AsUInt64(0) == 1ull ? ChainIKAlgorithm::CCD : ChainIKAlgorithm::FABRIK;
+                    else if (rem == "MaxIterations") c.MaxIterations = static_cast<uint32_t>(val.AsUInt64(c.MaxIterations));
+                    else if (rem == "Tolerance") c.Tolerance = val.AsFloat(c.Tolerance);
+                    else if (rem == "Weight") c.Weight = val.AsFloat(c.Weight);
+                    else if (rem == "SmoothSpeed") c.SmoothSpeed = val.AsFloat(c.SmoothSpeed);
+                    else if (rem == "MaxBoneBendRadians") c.MaxBoneBendRadians = val.AsFloat(c.MaxBoneBendRadians);
+                    else if (rem == "TargetWorldX") comp.TargetWorldPositionsD[idx].x = val.AsDouble(0.0);
+                    else if (rem == "TargetWorldY") comp.TargetWorldPositionsD[idx].y = val.AsDouble(0.0);
+                    else if (rem == "TargetWorldZ") comp.TargetWorldPositionsD[idx].z = val.AsDouble(0.0);
+                    else if (rem == "TargetEntityUUID") comp.TargetEntityUUIDs[idx] = UUID(val.AsUInt64(0));
+                    else if (rem == "TargetActive") comp.TargetActives[idx] = val.AsBool(false) ? uint8_t{ 1 } : uint8_t{ 0 };
+                    else if (rem == "HasPole") comp.HasPoleWorldPositions[idx] = val.AsBool(false) ? uint8_t{ 1 } : uint8_t{ 0 };
+                    else if (rem == "PoleWorldX") comp.PoleWorldPositionsD[idx].x = val.AsDouble(0.0);
+                    else if (rem == "PoleWorldY") comp.PoleWorldPositionsD[idx].y = val.AsDouble(0.0);
+                    else if (rem == "PoleWorldZ") comp.PoleWorldPositionsD[idx].z = val.AsDouble(0.0);
+                    else if (rem == "PoleEntityUUID") comp.PoleEntityUUIDs[idx] = UUID(val.AsUInt64(0));
+                }
+                return true;
+            };
+            overrides.CustomWriteYamlFn = [](const ComponentWriteContext&,
+                                             const ComponentPropertyTree& tree,
+                                             std::ostream& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("ChainIKComponent");
+                if (!d) return false;
+                const ChainIKComponent defComp{};
+                ScopedYamlDoublePrecision precGuard(out, 17);
+                if (!ReflectedCodecDetail::WriteYamlSectionFromDescriptor(*d, tree, &defComp, out)) {
+                    return false;
+                }
+                const uint64_t cnt = FindTreeProp(tree, "ChainCount") ? FindTreeProp(tree, "ChainCount")->AsUInt64(0) : 0ull;
+                out << "      ChainCount: " << cnt << "\n";
+                for (uint64_t i = 0; i < cnt; ++i) {
+                    const std::string p = "Chains[" + std::to_string(i) + "].";
+                    const std::string yp = "Chain" + std::to_string(i) + "_";
+                    auto strVal = [&](const char* k) -> std::string {
+                        const auto* prop = FindTreeProp(tree, p + k);
+                        return prop ? prop->AsString() : std::string{};
+                    };
+                    auto fltVal = [&](const char* k, float defV) -> float {
+                        const auto* prop = FindTreeProp(tree, p + k);
+                        return prop ? prop->AsFloat(defV) : defV;
+                    };
+                    auto uVal = [&](const char* k, uint64_t defV) -> uint64_t {
+                        const auto* prop = FindTreeProp(tree, p + k);
+                        return prop ? prop->AsUInt64(defV) : defV;
+                    };
+                    auto dblVal = [&](const char* k) -> double {
+                        const auto* prop = FindTreeProp(tree, p + k);
+                        return prop ? prop->AsDouble(0.0) : 0.0;
+                    };
+                    out << "      " << yp << "Label: " << CodecYaml::EscapeQuotedString(strVal("Label")) << "\n";
+                    out << "      " << yp << "RootBoneName: " << CodecYaml::EscapeQuotedString(strVal("RootBoneName")) << "\n";
+                    out << "      " << yp << "TipBoneName: " << CodecYaml::EscapeQuotedString(strVal("TipBoneName")) << "\n";
+                    out << "      " << yp << "ChainLength: " << uVal("ChainLength", 3u) << "\n";
+                    out << "      " << yp << "Algorithm: " << uVal("Algorithm", 0u) << "\n";
+                    out << "      " << yp << "MaxIterations: " << uVal("MaxIterations", 12u) << "\n";
+                    out << "      " << yp << "Tolerance: " << fltVal("Tolerance", 1e-3f) << "\n";
+                    out << "      " << yp << "Weight: " << fltVal("Weight", 1.0f) << "\n";
+                    out << "      " << yp << "SmoothSpeed: " << fltVal("SmoothSpeed", 20.0f) << "\n";
+                    out << "      " << yp << "MaxBoneBendRadians: " << fltVal("MaxBoneBendRadians", 3.14159265f) << "\n";
+                    out << "      " << yp << "TargetWorldX: " << dblVal("TargetWorldX") << "\n";
+                    out << "      " << yp << "TargetWorldY: " << dblVal("TargetWorldY") << "\n";
+                    out << "      " << yp << "TargetWorldZ: " << dblVal("TargetWorldZ") << "\n";
+                    out << "      " << yp << "TargetEntityUUID: " << uVal("TargetEntityUUID", 0u) << "\n";
+                    const auto* tAct = FindTreeProp(tree, p + "TargetActive");
+                    out << "      " << yp << "TargetActive: " << ((tAct && tAct->AsBool(false)) ? "true" : "false") << "\n";
+                    const auto* hPole = FindTreeProp(tree, p + "HasPole");
+                    out << "      " << yp << "HasPole: " << ((hPole && hPole->AsBool(false)) ? "true" : "false") << "\n";
+                    out << "      " << yp << "PoleWorldX: " << dblVal("PoleWorldX") << "\n";
+                    out << "      " << yp << "PoleWorldY: " << dblVal("PoleWorldY") << "\n";
+                    out << "      " << yp << "PoleWorldZ: " << dblVal("PoleWorldZ") << "\n";
+                    out << "      " << yp << "PoleEntityUUID: " << uVal("PoleEntityUUID", 0u) << "\n";
+                }
+                return true;
+            };
+            overrides.CustomReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("ChainIKComponent");
+                if (!d) return false;
+                if (!ReflectedCodecDetail::ReadYamlLinesToDescriptor(*d, lines, out)) {
+                    return false;
+                }
+                for (const auto& line : lines) {
+                    const std::string trimmed = CodecYaml::Trim(line);
+                    if (trimmed.empty() || trimmed[0] == '#') continue;
+                    std::string key, val;
+                    std::string_view raw;
+                    if (!CodecYaml::TrySplitKeyValue(trimmed, key, val, &raw)) continue;
+                    if (key == "ChainCount") {
+                        if (uint64_t cnt = 0; ParseUInt64Strict(val, cnt)) {
+                            out.Properties["ChainCount"] = PropertyValue::FromUInt64(cnt);
+                        }
+                    } else if (key.starts_with("Chain")) {
+                        const size_t sep = key.find('_');
+                        if (sep == std::string::npos || sep <= 5) continue;
+                        size_t idx = 0;
+                        try { idx = std::stoul(key.substr(5, sep - 5)); } catch (...) { continue; }
+                        if (idx >= 16) continue;
+                        const std::string suffix = key.substr(sep + 1);
+                        const std::string propPath = "Chains[" + std::to_string(idx) + "]." + suffix;
+                        if (suffix == "Label" || suffix == "RootBoneName" || suffix == "TipBoneName") {
+                            out.Properties[propPath] = PropertyValue::FromString(CodecYaml::UnescapeQuotedString(raw));
+                        } else if (suffix == "ChainLength" || suffix == "Algorithm" || suffix == "MaxIterations" ||
+                                   suffix == "TargetEntityUUID" || suffix == "PoleEntityUUID") {
+                            if (uint64_t u = 0; ParseUInt64Strict(val, u)) {
+                                out.Properties[propPath] = PropertyValue::FromUInt64(u);
+                            }
+                        } else if (suffix == "TargetActive" || suffix == "HasPole") {
+                            if (bool b = false; CodecYaml::ParseBool(val, b)) {
+                                out.Properties[propPath] = PropertyValue::FromBool(b);
+                            }
+                        } else if (suffix.starts_with("TargetWorld") || suffix.starts_with("PoleWorld")) {
+                            if (double dv = 0.0; ParseDoubleStrict(val, dv)) {
+                                out.Properties[propPath] = PropertyValue::FromDouble(dv);
+                            }
+                        } else if (double fv = 0.0; ParseDoubleStrict(val, fv)) {
+                            out.Properties[propPath] = PropertyValue::FromFloat(static_cast<float>(fv));
+                        }
+                    }
+                }
+                return true;
+            };
+            RegisterReflectedCodec<ChainIKComponent>(codecs, std::move(desc), std::move(overrides));
+        }
+
     } // namespace
 
     void RegisterAnimationWave1ComponentCodecs(ComponentCodecRegistry& codecs) {
         RegisterLookAtIKCodec(codecs);
         RegisterHandIKCodec(codecs);
+        RegisterChainIKCodec(codecs);
     }
 
 } // namespace Kite::SceneAnimationDetail

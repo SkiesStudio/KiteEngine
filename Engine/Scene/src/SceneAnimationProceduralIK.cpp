@@ -70,6 +70,9 @@ namespace Kite::SceneAnimationDetail {
 
             HandIKComponent* HandIK = nullptr;
             std::vector<HandIKTargetInput> HandTargets;
+
+            ChainIKComponent* ChainIK = nullptr;
+            std::vector<ChainIKTargetInput> ChainTargets;
         };
 
         bool ResolveEntityTargetPose(SceneData& scene,
@@ -120,6 +123,17 @@ namespace Kite::SceneAnimationDetail {
                         item.HandIK->Diagnostic = std::move(diag);
                     }
 
+                    if (item.ChainIK) {
+                        std::string diag;
+                        if (AnimationIKSolver::SolveChainIK(
+                                ioPose, skeleton, evalOrder,
+                                item.ChainIK->Chains, item.ChainTargets,
+                                dt, item.ChainIK->RuntimeState, &diag)) {
+                            modified = true;
+                        }
+                        item.ChainIK->Diagnostic = std::move(diag);
+                    }
+
                     return modified;
                 });
         }
@@ -141,7 +155,8 @@ namespace Kite::SceneAnimationDetail {
         for (auto entityID : registry.view<AnimatorComponent>()) {
             const bool hasLookAt = registry.all_of<LookAtIKComponent>(entityID);
             const bool hasHandIK = registry.all_of<HandIKComponent>(entityID);
-            if (!hasLookAt && !hasHandIK) {
+            const bool hasChainIK = registry.all_of<ChainIKComponent>(entityID);
+            if (!hasLookAt && !hasHandIK && !hasChainIK) {
                 continue;
             }
             candidates.push_back(entityID);
@@ -162,6 +177,7 @@ namespace Kite::SceneAnimationDetail {
             auto& ac = registry.get<AnimatorComponent>(entityID);
             auto* lookAt = registry.try_get<LookAtIKComponent>(entityID);
             auto* handIK = registry.try_get<HandIKComponent>(entityID);
+            auto* chainIK = registry.try_get<ChainIKComponent>(entityID);
 
             const bool activeEntity = IsEntityActive(registry, entityID, isRuntime);
             const bool ragdollFull = SceneRagdollBridge::IsEntityDrivenByFullRagdoll(scene, entityID);
@@ -184,11 +200,20 @@ namespace Kite::SceneAnimationDetail {
                         handIK->Diagnostic.clear();
                     }
                 }
+                if (chainIK) {
+                    chainIK->RuntimeState.Reset();
+                    if (!validAnimator && activeEntity) {
+                        chainIK->Diagnostic = "ChainIK requires AnimatorComponent with a valid Skeleton.";
+                    } else {
+                        chainIK->Diagnostic.clear();
+                    }
+                }
                 continue;
             }
 
             const bool runLookAt = lookAt && lookAt->Enabled && lookAt->Config.Enabled;
             const bool runHandIK = handIK && handIK->Enabled && !handIK->Chains.empty();
+            const bool runChainIK = chainIK && chainIK->Enabled && !chainIK->Chains.empty();
 
             if (lookAt && !runLookAt) {
                 lookAt->RuntimeState.Reset();
@@ -198,8 +223,12 @@ namespace Kite::SceneAnimationDetail {
                 handIK->RuntimeState.Reset();
                 handIK->Diagnostic.clear();
             }
+            if (chainIK && !runChainIK) {
+                chainIK->RuntimeState.Reset();
+                chainIK->Diagnostic.clear();
+            }
 
-            if (!runLookAt && !runHandIK) {
+            if (!runLookAt && !runHandIK && !runChainIK) {
                 continue;
             }
 
@@ -249,6 +278,38 @@ namespace Kite::SceneAnimationDetail {
                         : glm::dvec3(0.0);
                     glm::quat unusedPoleRot(1.0f, 0.0f, 0.0f, 0.0f);
                     const UUID poleUUID = (i < handIK->PoleEntityUUIDs.size()) ? handIK->PoleEntityUUIDs[i] : UUID{ 0 };
+                    const bool resolvedPole = ResolveEntityTargetPose(scene, poleUUID, poleWorldD, unusedPoleRot);
+                    dst.HasPoleTarget = explicitPole || resolvedPole;
+                    if (dst.HasPoleTarget) {
+                        dst.PoleActorLocalPos = WorldDoubleToActorLocal(poleWorldD, actorWorldPosD, invActorLinearD);
+                    }
+                }
+            }
+
+            if (runChainIK) {
+                item.ChainIK = chainIK;
+                const size_t chainCount = chainIK->Chains.size();
+                item.ChainTargets.resize(chainCount);
+                for (size_t i = 0u; i < chainCount; ++i) {
+                    ChainIKTargetInput& dst = item.ChainTargets[i];
+                    const bool explicitActive = (i < chainIK->TargetActives.size()) ? (chainIK->TargetActives[i] != 0u) : false;
+
+                    glm::dvec3 targetWorldD = (i < chainIK->TargetWorldPositionsD.size())
+                        ? chainIK->TargetWorldPositionsD[i]
+                        : glm::dvec3(0.0);
+                    glm::quat unusedTargetRot(1.0f, 0.0f, 0.0f, 0.0f);
+                    const UUID targetUUID = (i < chainIK->TargetEntityUUIDs.size()) ? chainIK->TargetEntityUUIDs[i] : UUID{ 0 };
+                    const bool resolvedTarget = ResolveEntityTargetPose(scene, targetUUID, targetWorldD, unusedTargetRot);
+
+                    dst.Active = explicitActive || resolvedTarget;
+                    dst.TargetActorLocalPos = WorldDoubleToActorLocal(targetWorldD, actorWorldPosD, invActorLinearD);
+
+                    const bool explicitPole = (i < chainIK->HasPoleWorldPositions.size()) && (chainIK->HasPoleWorldPositions[i] != 0u);
+                    glm::dvec3 poleWorldD = (i < chainIK->PoleWorldPositionsD.size())
+                        ? chainIK->PoleWorldPositionsD[i]
+                        : glm::dvec3(0.0);
+                    glm::quat unusedPoleRot(1.0f, 0.0f, 0.0f, 0.0f);
+                    const UUID poleUUID = (i < chainIK->PoleEntityUUIDs.size()) ? chainIK->PoleEntityUUIDs[i] : UUID{ 0 };
                     const bool resolvedPole = ResolveEntityTargetPose(scene, poleUUID, poleWorldD, unusedPoleRot);
                     dst.HasPoleTarget = explicitPole || resolvedPole;
                     if (dst.HasPoleTarget) {

@@ -513,6 +513,19 @@ namespace Kite {
         std::string Diagnostic;
     };
 
+    struct ChainIKComponent {
+        bool Enabled = true;
+        std::vector<ChainIKConfig> Chains;
+        std::vector<glm::dvec3> TargetWorldPositionsD;
+        std::vector<UUID> TargetEntityUUIDs;
+        std::vector<uint8_t> TargetActives;
+        std::vector<uint8_t> HasPoleWorldPositions;
+        std::vector<glm::dvec3> PoleWorldPositionsD;
+        std::vector<UUID> PoleEntityUUIDs;
+        ChainIKRuntimeState RuntimeState;
+        std::string Diagnostic;
+    };
+
     struct AnimationEventBufferComponent {
         std::vector<AnimationEventOccurrence> Events;
         uint64_t TickIndex = 0;
