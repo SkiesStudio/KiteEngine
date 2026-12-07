@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/AnimationClip.hpp>
 #include <Kite/AnimationDefinition.hpp>
 #include <Kite/AnimationResources.hpp>
@@ -31,7 +32,7 @@ namespace Kite {
         std::vector<std::string> Diagnostics;
     };
 
-    class AnimationRetargeter {
+    class KITE_API AnimationRetargeter {
     public:
         static RetargetValidationResult ValidateProfileForRigs(const AnimationRetargetProfileDefinition& profile,
                                                                const SkeletonDefinition& sourceRig,

@@ -3000,3 +3000,24 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM38DQSAndLocomotionWarpingTests_GPU PROPERTIES LABELS "m38;animation;dqs;warping;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM38RuntimeRetargetAndMotionMatchTests
+    src/Test_M38RuntimeRetargetAndMotionMatch.cpp
+)
+target_link_libraries(KiteM38RuntimeRetargetAndMotionMatchTests PRIVATE Kite::Engine Kite::Cooker)
+if(KITE_BUILD_EDITOR AND TARGET KiteEditorUI)
+    target_link_libraries(KiteM38RuntimeRetargetAndMotionMatchTests PRIVATE Kite::EditorUI)
+    target_compile_definitions(KiteM38RuntimeRetargetAndMotionMatchTests PRIVATE KITE_TEST_HAS_EDITOR_UI=1)
+endif()
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM38RuntimeRetargetAndMotionMatchTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM38RuntimeRetargetAndMotionMatchTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM38RuntimeRetargetAndMotionMatchTests
+    COMMAND KiteM38RuntimeRetargetAndMotionMatchTests --frames 30 --actors 500
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM38RuntimeRetargetAndMotionMatchTests PROPERTIES LABELS "m38;animation;retarget;motionmatch;cpu" TIMEOUT 180)
