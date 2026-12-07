@@ -32,9 +32,16 @@ namespace Kite {
         constexpr float kCardPadX = 8.0f;
         constexpr float kCardPadY = 7.0f;
         constexpr float kChartHeight = 40.0f;
-        constexpr float kViewportMargin = 12.0f;
+        constexpr float kAnchorMargin = 8.0f;
+        constexpr float kAnchorGapY = 6.0f;
         constexpr float kReadoutUpdateIntervalSec = 0.25f;
         constexpr float kMaxChartSampleFps = 1000.0f;
+
+        // Semi-transparent frosted glass palette so underlying panels or viewport remain readable.
+        inline constexpr ImVec4 kTranslucentCardBg     = ImVec4(0.055f, 0.055f, 0.062f, 0.62f);
+        inline constexpr ImVec4 kTranslucentChartBg    = ImVec4(0.025f, 0.025f, 0.030f, 0.45f);
+        inline constexpr ImVec4 kTranslucentTrackBg    = ImVec4(0.030f, 0.030f, 0.035f, 0.50f);
+        inline constexpr ImVec4 kTranslucentCardBorder = ImVec4(1.000f, 1.000f, 1.000f, 0.14f);
 
         std::string ToLowerAscii(std::string_view text) {
             std::string out(text);
@@ -162,7 +169,7 @@ namespace Kite {
             const float barH = 3.0f;
             const ImVec2 barMin(colStart.x, barY0);
             const ImVec2 barMax(colStart.x + colWidth, barY0 + barH);
-            dl->AddRectFilled(barMin, barMax, EditorTheme::ToU32(EditorTheme::BgInput), 1.5f);
+            dl->AddRectFilled(barMin, barMax, EditorTheme::ToU32(kTranslucentTrackBg), 1.5f);
             if (hasValue && percent > 0.5f) {
                 const float fillW = std::max(2.0f, colWidth * std::clamp(percent / 100.0f, 0.0f, 1.0f));
                 dl->AddRectFilled(barMin, ImVec2(barMin.x + fillW, barMax.y), EditorTheme::ToU32(valCol), 1.5f);
@@ -554,36 +561,67 @@ namespace Kite {
         return stats;
     }
 
-    ImVec4 PerformanceOverlayWidget::DrawViewportOverlay(const ImVec2& viewportMin,
-                                                         const ImVec2& viewportMax,
+    ImVec4 PerformanceOverlayWidget::DrawAnchoredOverlay(const ImVec2& anchorBottomCenter,
+                                                         const ImVec2& boundsMin,
+                                                         const ImVec2& boundsMax,
                                                          bool* p_open) {
         if (p_open && !*p_open) {
             SetHardwarePollingEnabled(false);
             return ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
         }
 
-        const float vpW = viewportMax.x - viewportMin.x;
-        const float vpH = viewportMax.y - viewportMin.y;
-        if (vpW < 240.0f || vpH < 140.0f) {
+        const float boundsW = boundsMax.x - boundsMin.x;
+        const float boundsH = boundsMax.y - boundsMin.y;
+        if (boundsW < kCardWidth + 16.0f || boundsH < 120.0f) {
             return ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
         }
 
         SetHardwarePollingEnabled(true);
         const FramePerformanceStats stats = GetStatsSnapshot();
         const float innerW = kCardWidth - kCardPadX * 2.0f;
-        const ImVec2 cardMin(viewportMax.x - kViewportMargin - kCardWidth, viewportMin.y + kViewportMargin);
+        const float textH = ImGui::GetTextLineHeight();
+        const float metricsH = textH + 3.0f + 3.0f;
+        const float cardH = kCardPadY * 2.0f + textH + 5.0f + kChartHeight + 6.0f + metricsH;
 
-        ImGui::PushClipRect(viewportMin, viewportMax, true);
-        ImGui::SetCursorScreenPos(cardMin);
-        ImDrawListSplitter splitter;
-        EditorWidgets::BeginFloatingHudPill(splitter, ImVec2(kCardPadX, kCardPadY));
-        {
-            ImGui::BeginGroup();
+        const float cardX = std::clamp(anchorBottomCenter.x - kCardWidth * 0.5f,
+                                       boundsMin.x + kAnchorMargin,
+                                       boundsMax.x - kCardWidth - kAnchorMargin);
+        const float cardY = std::clamp(anchorBottomCenter.y - kAnchorGapY - cardH,
+                                       boundsMin.y + kAnchorMargin,
+                                       boundsMax.y - cardH - kAnchorMargin);
+
+        ImGui::SetNextWindowPos(ImVec2(cardX, cardY), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(kCardWidth, cardH), ImGuiCond_Always);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kCardPadX, kCardPadY));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 7.0f);
+
+        constexpr ImGuiWindowFlags kOverlayFlags =
+            ImGuiWindowFlags_NoDecoration |
+            ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoFocusOnAppearing |
+            ImGuiWindowFlags_NoNav |
+            ImGuiWindowFlags_NoDocking |
+            ImGuiWindowFlags_NoBackground;
+
+        ImVec4 outRect(0.0f, 0.0f, 0.0f, 0.0f);
+        if (ImGui::Begin("##PerformanceMiniMonitor", nullptr, kOverlayFlags)) {
             ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 winMin = ImGui::GetWindowPos();
+            const ImVec2 winSize = ImGui::GetWindowSize();
+            const ImVec2 winMax(winMin.x + winSize.x, winMin.y + winSize.y);
+            outRect = ImVec4(winMin.x, winMin.y, winMax.x, winMax.y);
+
+            // Soft drop shadow + translucent smoked-glass backdrop + hairline rim
+            dl->AddRectFilled(ImVec2(winMin.x + 1.0f, winMin.y + 3.0f),
+                              ImVec2(winMax.x + 1.0f, winMax.y + 4.0f),
+                              IM_COL32(0, 0, 0, 72), 8.0f);
+            dl->AddRectFilled(winMin, winMax, EditorTheme::ToU32(kTranslucentCardBg), 7.0f);
+            dl->AddRect(winMin, winMax, EditorTheme::ToU32(kTranslucentCardBorder), 7.0f, 0, 1.0f);
 
             // 1. Compact Header Strip: Live FPS + Frame Time + Close button
             const ImVec2 rowStart = ImGui::GetCursorScreenPos();
-            const float textH = ImGui::GetTextLineHeight();
             const ImVec4 fpsCol = GetFpsColor(stats.DisplayFps);
             const float dotRadius = 3.5f;
             dl->AddCircleFilled(ImVec2(rowStart.x + dotRadius, rowStart.y + textH * 0.5f),
@@ -609,7 +647,7 @@ namespace Kite {
             const bool closeHovered = ImGui::IsItemHovered();
             if (closeHovered) {
                 dl->AddRectFilled(closeMin, ImVec2(closeMin.x + closeSz, closeMin.y + closeSz),
-                                  EditorTheme::ToU32(EditorTheme::BgHover), 3.0f);
+                                  EditorTheme::ToU32(EditorTheme::WithAlpha(EditorTheme::BgHover, 0.75f)), 3.0f);
                 ImGui::SetTooltip("Hide FPS monitor (toggle from Status Bar FPS or View menu)");
             }
             const float cx = closeMin.x + closeSz * 0.5f;
@@ -626,8 +664,8 @@ namespace Kite {
             ImGui::InvisibleButton("##PerfFpsChart", ImVec2(innerW, kChartHeight));
             const bool chartHovered = ImGui::IsItemHovered();
 
-            dl->AddRectFilled(chartMin, chartMax, EditorTheme::ToU32(EditorTheme::BgInput), 3.0f);
-            dl->AddRect(chartMin, chartMax, EditorTheme::ToU32(EditorTheme::BorderSubtle), 3.0f, 0, 1.0f);
+            dl->AddRectFilled(chartMin, chartMax, EditorTheme::ToU32(kTranslucentChartBg), 4.0f);
+            dl->AddRect(chartMin, chartMax, EditorTheme::ToU32(EditorTheme::WithAlpha(EditorTheme::BorderSubtle, 0.65f)), 4.0f, 0, 1.0f);
 
             auto fpsToY = [&](float fps) -> float {
                 const float norm = std::clamp(fps / std::max(1.0f, stats.ScaleMaxFps), 0.0f, 1.0f);
@@ -658,7 +696,7 @@ namespace Kite {
                 }
 
                 const ImVec4 lineColVec = GetFpsColor(stats.DisplayFps);
-                const ImU32 fillCol = EditorTheme::ToU32(EditorTheme::WithAlpha(lineColVec, 0.20f));
+                const ImU32 fillCol = EditorTheme::ToU32(EditorTheme::WithAlpha(lineColVec, 0.22f));
                 const ImU32 lineCol = EditorTheme::ToU32(lineColVec);
                 for (size_t i = 0u; i + 1u < n; ++i) {
                     dl->AddQuadFilled(points[i],
@@ -699,7 +737,7 @@ namespace Kite {
 
             char cpuTip[96];
             if (stats.HasCpuPercent) {
-                std::snprintf(cpuTip, sizeof(cpuTip), "System CPU: %.0f%% (Frame CPU: %.2f ms)",
+                std::snprintf(cpuTip, sizeof(cpuTip), "System CPU (all cores): %.0f%% (Frame CPU: %.2f ms)",
                               stats.CpuPercent, stats.FrameCpuMs);
             } else {
                 std::snprintf(cpuTip, sizeof(cpuTip), "Frame CPU: %.2f ms", stats.FrameCpuMs);
@@ -712,23 +750,19 @@ namespace Kite {
                 std::snprintf(gpuTip, sizeof(gpuTip),
                               stats.GpuUsesFrameFallback
                                   ? "GPU Occupancy: %.0f%% (Frame GPU: %.2f ms)"
-                                  : "GPU Usage: %.0f%% (Frame GPU: %.2f ms)",
+                                  : "GPU Engine Usage: %.0f%% (Frame GPU: %.2f ms)",
                               stats.GpuPercent, stats.FrameGpuMs);
             } else if (stats.HasGpuPercent) {
-                std::snprintf(gpuTip, sizeof(gpuTip), "GPU Usage: %.0f%%", stats.GpuPercent);
+                std::snprintf(gpuTip, sizeof(gpuTip), "GPU Engine Usage: %.0f%%", stats.GpuPercent);
             } else {
                 std::snprintf(gpuTip, sizeof(gpuTip), "GPU usage sampling...");
             }
             DrawUsageMetricColumn(dl, "GPU", stats.HasGpuPercent, stats.GpuPercent, true, colW, gpuTip);
-
-            ImGui::EndGroup();
         }
-        EditorWidgets::EndFloatingHudPill(splitter, ImVec2(kCardPadX, kCardPadY), 6.0f);
-        const ImVec2 rectMin = ImGui::GetItemRectMin();
-        const ImVec2 rectMax = ImGui::GetItemRectMax();
-        ImGui::PopClipRect();
+        ImGui::End();
+        ImGui::PopStyleVar(3);
 
-        return ImVec4(rectMin.x, rectMin.y, rectMax.x, rectMax.y);
+        return outRect;
     }
 
     bool PerformanceOverlayWidget::ComputeSystemCpuPercent(uint64_t prevIdleTicks,

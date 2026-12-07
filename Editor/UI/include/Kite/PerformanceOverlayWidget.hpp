@@ -69,11 +69,13 @@ namespace Kite {
         void RecordFrame(float deltaTimeSeconds, const RenderFrameDiagnostics& diagnostics);
 
         /**
-         * @brief Renders the compact HUD card at the top-right corner of the given viewport rect.
-         * @return Bounding screen rectangle of the drawn pill, or zero rect if hidden/too small.
+         * @brief Renders the compact translucent HUD card anchored directly above the given
+         *        bottom-center screen point (e.g. above the status-bar FPS button).
+         * @return Bounding screen rectangle of the rendered overlay, or zero rect if hidden/clipped.
          */
-        ImVec4 DrawViewportOverlay(const ImVec2& viewportMin,
-                                   const ImVec2& viewportMax,
+        ImVec4 DrawAnchoredOverlay(const ImVec2& anchorBottomCenter,
+                                   const ImVec2& boundsMin,
+                                   const ImVec2& boundsMax,
                                    bool* p_open = nullptr);
 
         FramePerformanceStats GetStatsSnapshot() const;

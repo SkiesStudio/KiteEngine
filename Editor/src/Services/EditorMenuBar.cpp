@@ -292,6 +292,7 @@ void EditorLayer::RenderToolbar(float yPos) {
                                   | ImGuiWindowFlags_NoScrollbar
                                   | ImGuiWindowFlags_NoSavedSettings;
 
+    m_HasStatusBarFpsAnchor = false;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 5.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, Kite::EditorTheme::BgElevated);
@@ -523,6 +524,7 @@ void EditorLayer::RenderMainMenuBar() {
     const float menuPadY = std::max(4.0f, (kTitlebarHeight - fontH) * 0.5f);
 
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, menuPadY));
+    m_HasStatusBarFpsAnchor = false;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 4.0f));
     ImGui::PushStyleColor(ImGuiCol_MenuBarBg, Kite::EditorTheme::BgVoid);
@@ -1013,6 +1015,7 @@ void EditorLayer::RenderStatusBar() {
                                  | ImGuiWindowFlags_NoScrollbar
                                  | ImGuiWindowFlags_NoSavedSettings;
 
+    m_HasStatusBarFpsAnchor = false;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 3.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, Kite::EditorTheme::BgVoid);
@@ -1054,6 +1057,8 @@ void EditorLayer::RenderStatusBar() {
             ImGui::TextColored(Kite::EditorTheme::TextMuted, "%s", prefixText.c_str());
             ImGui::SameLine(0.0f, 0.0f);
             const ImVec2 fpsPos = ImGui::GetCursorScreenPos();
+            m_StatusBarFpsAnchor = ImVec2(fpsPos.x + fpsSz.x * 0.5f, statusBarPos.y);
+            m_HasStatusBarFpsAnchor = true;
             if (ImGui::InvisibleButton("##StatusBarFpsToggle", ImVec2(fpsSz.x, fpsSz.y))) {
                 m_ShowFpsOverlay = !m_ShowFpsOverlay;
             }

@@ -959,7 +959,6 @@ void EditorLayer::OnImGuiRender() {
         m_ViewportHovered = false;
         m_ViewportFocused = false;
         Kite::Input::SetViewportHovered(false);
-        m_FpsOverlay.SetHardwarePollingEnabled(false);
 
         RenderActiveWorkspaceTab(*activeStudioTab, dockspacePos, dockspaceSize);
     } else {
@@ -1129,6 +1128,17 @@ void EditorLayer::OnImGuiRender() {
 
     // 13. Unity Style Persistent Status Bar (Bottom edge)
     RenderStatusBar();
+    if (m_ShowFpsOverlay && m_HasStatusBarFpsAnchor) {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        m_ViewportHudPerfRect = m_FpsOverlay.DrawAnchoredOverlay(
+            m_StatusBarFpsAnchor,
+            vp->WorkPos,
+            ImVec2(vp->WorkPos.x + vp->WorkSize.x, vp->WorkPos.y + vp->WorkSize.y),
+            &m_ShowFpsOverlay);
+    } else {
+        m_FpsOverlay.SetHardwarePollingEnabled(false);
+        m_ViewportHudPerfRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
     if (!materialWorkspaceActive && m_PendingInspectorScroll.has_value()) {
         if (ImGui::Begin("Inspector", nullptr)) {
             ImGui::SetScrollY(std::clamp(*m_PendingInspectorScroll, 0.0f, 1.0f) * ImGui::GetScrollMaxY());

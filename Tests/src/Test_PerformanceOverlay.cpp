@@ -137,14 +137,11 @@ namespace {
         }
 
         ImGui::NewFrame();
-        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(1280.0f, 720.0f));
-        ImGui::Begin("Scene");
         bool open = true;
-        const ImVec4 rect = widget.DrawViewportOverlay(ImVec2(0.0f, 0.0f), ImVec2(1280.0f, 720.0f), &open);
+        const ImVec4 rect = widget.DrawAnchoredOverlay(
+            ImVec2(1140.0f, 696.0f), ImVec2(0.0f, 0.0f), ImVec2(1280.0f, 720.0f), &open);
         widget.SetHardwarePollingEnabled(false);
         widget.Shutdown();
-        ImGui::End();
         ImGui::Render();
         ImGui::DestroyContext(ctx);
 
@@ -155,8 +152,8 @@ namespace {
         const float cardH = rect.w - rect.y;
         ok &= Check(cardW >= 200.0f && cardW <= 220.0f, "Overlay width must remain compact (~212px)");
         ok &= Check(cardH >= 75.0f && cardH <= 130.0f, "Overlay height must remain compact");
-        ok &= Check(rect.z <= 1280.0f && rect.x >= 1000.0f && rect.y >= 0.0f && rect.w <= 160.0f,
-                    "Overlay must stay tucked cleanly into viewport top-right corner");
+        ok &= Check(rect.z <= 1280.0f && rect.x >= 950.0f && rect.w <= 696.0f && rect.y >= 540.0f,
+                    "Overlay must stay anchored directly above the bottom-right FPS button");
         return ok;
     }
 

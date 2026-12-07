@@ -991,14 +991,6 @@ void EditorLayer::RenderSceneViewportWindow() {
     // Collapsible Camera PiP Preview Inset
     RenderCameraPiPOverlay(viewportMin, viewportMax);
 
-    // Compact Top-Right FPS / CPU% / GPU% Monitor Overlay
-    if (m_ShowFpsOverlay) {
-        m_ViewportHudPerfRect = m_FpsOverlay.DrawViewportOverlay(viewportMin, viewportMax, &m_ShowFpsOverlay);
-    } else {
-        m_FpsOverlay.SetHardwarePollingEnabled(false);
-        m_ViewportHudPerfRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    }
-
     const bool showNaniteBadge = (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None &&
         (viewportMax.x - viewportMin.x) >= 220.0f && (viewportMax.y - viewportMin.y) >= 120.0f);
     if (showNaniteBadge) {

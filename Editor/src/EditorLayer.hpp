@@ -204,6 +204,8 @@ private:
     ImVec4 m_ViewportHudRightRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     ImVec4 m_ViewportHudPilotRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     ImVec4 m_ViewportHudPerfRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    ImVec2 m_StatusBarFpsAnchor = ImVec2(0.0f, 0.0f);
+    bool m_HasStatusBarFpsAnchor = false;
     float m_ViewportHudRightWidth = 270.0f;
     // Advanced Post-Processing & Lighting Features (Group 1 - M30 Tier-A High Defaults)
     bool m_EnableShadows = true;
