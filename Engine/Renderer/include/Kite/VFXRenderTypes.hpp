@@ -444,6 +444,62 @@ namespace Kite {
         uint64_t GpuPoolBytes = 0ull;
     };
 
+    struct alignas(16) VFXGpuRibbonTrailHeader {
+        uint32_t LastParticleUID = 0u;
+        uint32_t LastGeneration = 0u;
+        uint32_t Head = 0u;
+        uint32_t Count = 0u;
+        float    TotalArcLength = 0.0f;
+        uint32_t TrailActive = 0u;
+        uint32_t Reserved0 = 0u;
+        uint32_t Reserved1 = 0u;
+    };
+    static_assert(sizeof(VFXGpuRibbonTrailHeader) == 32, "VFXGpuRibbonTrailHeader must be 32 bytes");
+
+    struct alignas(16) VFXGpuRibbonSample {
+        glm::vec3 Position{0.0f};
+        float     SpawnTime = 0.0f;
+        glm::vec3 Velocity{0.0f};
+        float     BaseHalfWidth = 0.25f;
+        uint32_t  ColorRG_Half = 0u;
+        uint32_t  ColorBA_Half = 0u;
+        float     ArcDist = 0.0f;
+        uint32_t  SampleFlags = 0u;
+    };
+    static_assert(sizeof(VFXGpuRibbonSample) == 48, "VFXGpuRibbonSample must be 48 bytes");
+
+    struct alignas(256) VFXGpuRibbonParams {
+        uint32_t PoolCapacity = 0u;
+        uint32_t MaxNodesPerTrail = 32u;
+        uint32_t RibbonFlags = 0u;      // bit0=TaperTailWidth, bit1=FadeTailAlpha, bit2=Axial, bit3=UVWrap, bit4=UVFixed
+        uint32_t ResetAllTrails = 0u;
+        float    CurrentTime = 0.0f;
+        float    DeltaTime = 0.0f;
+        float    MinVertexDistSq = 0.0025f;
+        float    MaxLifetime = 2.0f;
+        float    DefaultHalfWidth = 0.25f;
+        float    MaxMiterRatio = 2.0f;
+        float    InvUVTileLength = 1.0f;
+        float    ReservedScalar = 0.0f;
+        glm::vec4 AxialAxis{0.0f, 1.0f, 0.0f, 0.0f};
+        glm::vec4 LwcOriginShift{0.0f};
+        uint32_t Padding[44]{};
+    };
+    static_assert(sizeof(VFXGpuRibbonParams) == 256, "VFXGpuRibbonParams must be 256 bytes");
+
+    struct VFXGpuRibbonDiagnosticsReadback {
+        bool Valid = false;
+        uint32_t PoolCapacity = 0u;
+        uint32_t MaxNodesPerTrail = 0u;
+        uint32_t ActiveTrails = 0u;
+        uint32_t TotalNodes = 0u;
+        uint32_t TotalIndices = 0u;
+        uint32_t IndirectIndexNum = 0u;
+        uint32_t IndirectInstanceNum = 0u;
+        std::vector<VFXRibbonNode> Nodes;
+        std::vector<uint32_t> Indices;
+    };
+
     struct VFXGpuViewSortReadback {
         bool Valid = false;
         uint32_t VisibleCount = 0u;
@@ -469,7 +525,10 @@ namespace Kite {
         bool UsesDepthCollision = false;
         bool UsesEventRing = false;
         bool ListensToEventRing = false;
+        bool IsRibbon = false;
+        uint32_t RibbonMaxNodesPerTrail = 32u;
         VFXGpuUberParams Params{};
+        VFXGpuRibbonParams RibbonParams{};
     };
 
     struct RenderVFXSnapshot {
@@ -513,11 +572,17 @@ namespace Kite {
             return Batches.empty() || (Particles.empty() && RibbonNodes.empty() && GpuEmitters.empty());
         }
 
+        static bool HasBatchTranslucentGeom(const RenderVFXEmitterBatch& b) {
+            if (b.IsGpuIndirect) {
+                return b.GpuPoolCapacity > 0u;
+            }
+            return (b.GeometryMode == VFXGeometryMode::Ribbon) ? (b.RibbonIndexCount > 0u) : (b.ParticleCount > 0u);
+        }
+
         bool HasPreTransparent() const {
             for (const auto& b : Batches) {
                 if (b.IsOpaqueOrCutoutMesh) continue;
-                const bool hasGeom = (b.GeometryMode == VFXGeometryMode::Ribbon) ? (b.RibbonIndexCount > 0) : (b.ParticleCount > 0);
-                if (hasGeom && b.SortLayer < 0) return true;
+                if (HasBatchTranslucentGeom(b) && b.SortLayer < 0) return true;
             }
             return false;
         }
@@ -525,22 +590,21 @@ namespace Kite {
         bool HasPostTransparent() const {
             for (const auto& b : Batches) {
                 if (b.IsOpaqueOrCutoutMesh) continue;
-                const bool hasGeom = (b.GeometryMode == VFXGeometryMode::Ribbon) ? (b.RibbonIndexCount > 0) : (b.ParticleCount > 0);
-                if (hasGeom && b.SortLayer >= 0) return true;
+                if (HasBatchTranslucentGeom(b) && b.SortLayer >= 0) return true;
             }
             return false;
         }
 
         bool HasOpaqueMeshes() const {
             for (const auto& b : Batches) {
-                if (b.IsOpaqueOrCutoutMesh && b.ParticleCount > 0 && b.MeshView) return true;
+                if (b.IsOpaqueOrCutoutMesh && (b.IsGpuIndirect ? (b.GpuPoolCapacity > 0u) : (b.ParticleCount > 0)) && b.MeshView) return true;
             }
             return false;
         }
 
         bool HasShadowCastingMeshes() const {
             for (const auto& b : Batches) {
-                if (b.IsOpaqueOrCutoutMesh && b.CastShadows && b.ParticleCount > 0 && b.MeshView) return true;
+                if (b.IsOpaqueOrCutoutMesh && b.CastShadows && (b.IsGpuIndirect ? (b.GpuPoolCapacity > 0u) : (b.ParticleCount > 0)) && b.MeshView) return true;
             }
             return false;
         }
@@ -548,8 +612,7 @@ namespace Kite {
         bool AnySoftParticles() const {
             for (const auto& b : Batches) {
                 if (b.IsOpaqueOrCutoutMesh) continue;
-                const bool hasGeom = (b.GeometryMode == VFXGeometryMode::Ribbon) ? (b.RibbonIndexCount > 0) : (b.ParticleCount > 0);
-                if (hasGeom && (b.SoftnessDistance > 0.0f || b.Material.UseMaterialGraph)) return true;
+                if (HasBatchTranslucentGeom(b) && (b.SoftnessDistance > 0.0f || b.Material.UseMaterialGraph)) return true;
             }
             return false;
         }

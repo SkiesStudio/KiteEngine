@@ -47,10 +47,20 @@ namespace Kite::VFXRoutePolicy {
                                                 uint32_t recursionDepth,
                                                 std::string& outCode,
                                                 std::string& outReason) {
-            if (emitter.OutputKind == VFXOutputKind::Ribbon && !context.SupportsGpuRibbon) {
-                outCode = "VFX_ROUTE_RIBBON_CPU_ONLY";
-                outReason = "GPU execution route does not support Ribbon output; falling back to CPU.";
-                return true;
+            if (emitter.OutputKind == VFXOutputKind::Ribbon) {
+                if (!context.SupportsGpuRibbon) {
+                    outCode = "VFX_ROUTE_RIBBON_CPU_ONLY";
+                    outReason = "GPU execution route does not support Ribbon output; falling back to CPU.";
+                    return true;
+                }
+                const uint32_t cap = ComputeGpuPoolCapacity(emitter.Config.MaxParticles);
+                const uint32_t maxNodes = std::clamp(emitter.Config.Ribbon.MaxNodesPerTrail, 2u, 64u);
+                const uint64_t totalNodes = static_cast<uint64_t>(cap) * static_cast<uint64_t>(maxNodes);
+                if (totalNodes > static_cast<uint64_t>(context.MaxGpuRibbonTotalNodes)) {
+                    outCode = "VFX_ROUTE_RIBBON_NODES_CAP_EXCEEDED";
+                    outReason = "GPU ribbon total trail nodes exceed bounded VRAM cap; falling back to CPU.";
+                    return true;
+                }
             }
             if (emitter.OutputKind == VFXOutputKind::Mesh && !context.SupportsGpuMeshOutput) {
                 outCode = "VFX_ROUTE_MESH_OUTPUT_CPU_ONLY";

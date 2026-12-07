@@ -504,6 +504,14 @@ namespace Kite {
         return m_VFXSimulationPass->ReadbackRenderParticlesForTest(poolKey, outParticles);
     }
 
+    bool RHISceneRenderer::InspectVFXRibbonForTest(uint64_t poolKey, VFXGpuRibbonDiagnosticsReadback& out) const {
+        if (!m_VFXSimulationPass || !m_VFXSimulationPass->IsInitialized()) {
+            out = {};
+            return false;
+        }
+        return m_VFXSimulationPass->ReadbackRibbonDiagnosticsForTest(poolKey, out);
+    }
+
     uint32_t RHISceneRenderer::GetLastVFXSimulationBarrierCount() const {
         return (m_VFXSimulationPass && m_VFXSimulationPass->IsInitialized())
             ? m_VFXSimulationPass->GetLastFrameBarrierCount()

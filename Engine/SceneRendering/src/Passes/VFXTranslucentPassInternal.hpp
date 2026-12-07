@@ -77,6 +77,14 @@ namespace Kite::Passes::Detail {
                     if (!draw.MeshView || !draw.MeshView->IsValid()) return;
                     boundQuadOrRibbonIB = nullptr;
                     draw.MeshView->Bind(commands);
+                } else if (draw.GeometryMode == VFXGeometryMode::Ribbon) {
+                    if (!draw.GpuRibbonIndicesBuffer || !draw.GpuRibbonIndicesBuffer->IsValid()) return;
+                    if (boundQuadOrRibbonIB != draw.GpuRibbonIndicesBuffer->GetNative() ||
+                        boundIndexType != nri::IndexType::UINT32) {
+                        commands.SetIndexBuffer(*draw.GpuRibbonIndicesBuffer, 0u, nri::IndexType::UINT32);
+                        boundQuadOrRibbonIB = draw.GpuRibbonIndicesBuffer->GetNative();
+                        boundIndexType = nri::IndexType::UINT32;
+                    }
                 } else {
                     if (!quadIndexBuffer.IsValid()) return;
                     if (boundQuadOrRibbonIB != quadIndexBuffer.GetNative() || boundIndexType != nri::IndexType::UINT16) {

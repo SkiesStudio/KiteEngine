@@ -115,6 +115,13 @@ namespace Kite::Passes {
                     outError = "VFXTranslucentPass: failed to declare GPU indirect buffer reads";
                     return false;
                 }
+                if (draw.GeometryMode == VFXGeometryMode::Ribbon &&
+                    (!draw.GpuRibbonNodesBuffer || !draw.GpuRibbonIndicesBuffer ||
+                     !graph.DeclareBuffer(targetPassName, draw.GpuRibbonNodesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                     !graph.DeclareBuffer(targetPassName, draw.GpuRibbonIndicesBuffer->AcquireLease(), RHIAccess::IndexBuffer))) {
+                    outError = "VFXTranslucentPass: failed to declare GPU indirect ribbon buffer reads";
+                    return false;
+                }
             }
             if (draw.GeometryMode == VFXGeometryMode::Mesh && draw.MeshView &&
                 !SceneDrawListBuilder::DeclareMesh(graph, *m_Device, targetPassName, *draw.MeshView)) {

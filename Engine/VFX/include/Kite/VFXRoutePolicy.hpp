@@ -13,7 +13,8 @@ namespace Kite {
         bool GpuSimulationAvailable = true;
         bool AllowAutoToGpu = true;
         uint32_t AutoGpuMinMaxParticles = 0u;
-        bool SupportsGpuRibbon = false;
+        bool SupportsGpuRibbon = true;
+        uint32_t MaxGpuRibbonTotalNodes = 262144u;
         bool SupportsGpuMeshOutput = true;
         bool SupportsGpuMeshSurfaceShape = false;
         bool SupportsGpuScenePhysicsCollision = false;

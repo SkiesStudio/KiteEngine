@@ -402,8 +402,6 @@ namespace Kite::Detail::SceneExtract {
                 const auto& pool = stack.System->GetPool();
                 const uint32_t activeCount = pool.GetActiveCount();
                 if (isRibbon ? ribbonOut.Indices.empty() : (activeCount == 0)) return;
-            } else if (isRibbon) {
-                return;
             }
 
             EmitterResources resources = stack.Resources;
@@ -430,19 +428,41 @@ namespace Kite::Detail::SceneExtract {
                 batch.RibbonAxial = (stack.Config.Ribbon.Alignment == VFXRibbonAlignment::Axial);
                 batch.MaxMiterRatio = stack.Config.Ribbon.MaxMiterRatio;
                 batch.CustomAxis = batch.RibbonAxial ? stack.Config.Ribbon.AxialAxis : stack.Config.CustomAxis;
-                VFXRenderPlanner::PackRibbonOutput(
-                    ribbonOut, world.VFX.RibbonNodes, world.VFX.RibbonIndices,
-                    batch.RibbonNodeOffset, batch.RibbonNodeCount,
-                    batch.RibbonIndexOffset, batch.RibbonIndexCount);
-                if (batch.RibbonIndexCount == 0u) return;
-                if (ribbonOut.HasBounds) {
-                    if (batch.HasValidBounds) {
-                        batch.BoundsMin = glm::min(batch.BoundsMin, ribbonOut.BoundsMin);
-                        batch.BoundsMax = glm::max(batch.BoundsMax, ribbonOut.BoundsMax);
-                    } else {
-                        batch.BoundsMin = ribbonOut.BoundsMin;
-                        batch.BoundsMax = ribbonOut.BoundsMax;
+                if (isGpuIndirect) {
+                    batch.IsGpuIndirect = true;
+                    batch.RequiresViewSort = false;
+                    batch.GpuPoolKey = stack.GpuPoolKey;
+                    batch.GpuPoolCapacity = stack.GpuPoolCapacity;
+                    batch.RibbonNodeOffset = 0u;
+                    batch.RibbonNodeCount = 0u;
+                    batch.RibbonIndexOffset = 0u;
+                    batch.RibbonIndexCount = 1u;
+                    const glm::vec3 halfExt(5.0f);
+                    const glm::vec3 pMin = transform.Translation - halfExt;
+                    const glm::vec3 pMax = transform.Translation + halfExt;
+                    if (!batch.HasValidBounds) {
+                        batch.BoundsMin = pMin;
+                        batch.BoundsMax = pMax;
                         batch.HasValidBounds = true;
+                    } else {
+                        batch.BoundsMin = glm::min(batch.BoundsMin, pMin);
+                        batch.BoundsMax = glm::max(batch.BoundsMax, pMax);
+                    }
+                } else {
+                    VFXRenderPlanner::PackRibbonOutput(
+                        ribbonOut, world.VFX.RibbonNodes, world.VFX.RibbonIndices,
+                        batch.RibbonNodeOffset, batch.RibbonNodeCount,
+                        batch.RibbonIndexOffset, batch.RibbonIndexCount);
+                    if (batch.RibbonIndexCount == 0u) return;
+                    if (ribbonOut.HasBounds) {
+                        if (batch.HasValidBounds) {
+                            batch.BoundsMin = glm::min(batch.BoundsMin, ribbonOut.BoundsMin);
+                            batch.BoundsMax = glm::max(batch.BoundsMax, ribbonOut.BoundsMax);
+                        } else {
+                            batch.BoundsMin = ribbonOut.BoundsMin;
+                            batch.BoundsMax = ribbonOut.BoundsMax;
+                            batch.HasValidBounds = true;
+                        }
                     }
                 }
             } else {
@@ -554,6 +574,7 @@ namespace Kite::Detail::SceneExtract {
             ResolveBatchMaterialAndHeader(batch, header, stack.Config, resources);
             batch.IsOpaqueOrCutoutMesh = (batch.GeometryMode == VFXGeometryMode::Mesh && batch.Material.DepthWrite);
             batch.RequiresViewSort = batch.IsGpuIndirect && !batch.IsOpaqueOrCutoutMesh &&
+                (batch.GeometryMode != VFXGeometryMode::Ribbon) &&
                 (batch.BlendMode == VFXBlendMode::AlphaBlend ||
                  batch.BlendMode == VFXBlendMode::PremultipliedAlpha ||
                  batch.BlendMode == VFXBlendMode::Multiply);
@@ -905,6 +926,32 @@ namespace Kite::Detail::SceneExtract {
                 params.CollisionParams1 = glm::vec4(
                     rebasedFloorY, std::max(0.01f, colCfg.DepthThickness), subVelScale, 0.0f);
                 params.EventSubEmitterMeta = evSubMeta;
+
+                step.IsRibbon = isRibbon;
+                step.RibbonMaxNodesPerTrail = std::clamp(stack.Config.Ribbon.MaxNodesPerTrail, 2u, 64u);
+                if (isRibbon) {
+                    const auto& rc = stack.Config.Ribbon;
+                    auto& rp = step.RibbonParams;
+                    rp.PoolCapacity = stack.GpuPoolCapacity;
+                    rp.MaxNodesPerTrail = step.RibbonMaxNodesPerTrail;
+                    uint32_t rFlags = 0u;
+                    if (rc.TaperTailWidth) rFlags |= 1u;
+                    if (rc.FadeTailAlpha) rFlags |= 2u;
+                    if (rc.Alignment == VFXRibbonAlignment::Axial) rFlags |= 4u;
+                    if (rc.UVMode == VFXRibbonUVMode::Wrap) rFlags |= 8u;
+                    rp.RibbonFlags = rFlags;
+                    rp.ResetAllTrails = step.ResetPool ? 1u : 0u;
+                    rp.CurrentTime = stack.GpuSimulationTime;
+                    rp.DeltaTime = stack.GpuPendingDeltaTime;
+                    const float minDist = std::max(0.0001f, rc.MinVertexDistance);
+                    rp.MinVertexDistSq = minDist * minDist;
+                    rp.MaxLifetime = std::max(0.01f, rc.MaxLifetime);
+                    rp.DefaultHalfWidth = 0.5f * std::max(0.0f, rc.Width);
+                    rp.MaxMiterRatio = std::max(1.0f, rc.MaxMiterRatio);
+                    rp.InvUVTileLength = 1.0f / std::max(0.0001f, rc.UVTileLength);
+                    rp.AxialAxis = glm::vec4(rc.AxialAxis, 0.0f);
+                    rp.LwcOriginShift = glm::vec4(0.0f);
+                }
 
                 world.VFX.GpuEmitters.push_back(std::move(step));
             }

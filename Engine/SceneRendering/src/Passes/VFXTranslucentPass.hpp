@@ -70,6 +70,8 @@ namespace Kite::Passes {
         uint64_t GpuPoolKey = 0ull;
         const RHI::RHIBuffer* GpuParticlesBuffer = nullptr;
         const RHI::RHIBuffer* GpuAliveIndicesBuffer = nullptr;
+        const RHI::RHIBuffer* GpuRibbonNodesBuffer = nullptr;
+        const RHI::RHIBuffer* GpuRibbonIndicesBuffer = nullptr;
         const RHI::RHIBuffer* GpuIndirectArgsBuffer = nullptr;
         nri::DescriptorSet* GpuSpace7Set = nullptr;
     };

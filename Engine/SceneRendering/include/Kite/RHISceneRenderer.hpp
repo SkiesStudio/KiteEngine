@@ -554,6 +554,7 @@ namespace Kite {
         Passes::VFXTranslucentPass* GetVFXTranslucentPass() const { return m_VFXTranslucentPass.get(); }
         KITE_API bool InspectVFXGpuPoolCountersForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
         KITE_API bool InspectVFXRenderParticlesForTest(uint64_t poolKey, std::vector<VFXRenderParticle>& outParticles) const;
+        KITE_API bool InspectVFXRibbonForTest(uint64_t poolKey, VFXGpuRibbonDiagnosticsReadback& out) const;
         KITE_API bool InspectVFXViewSortForTest(uint64_t viewKey, uint64_t poolKey, VFXGpuViewSortReadback& out) const;
         uint64_t GetLastProductVFXViewKey() const { return m_LastVFXViewKey; }
         KITE_API uint32_t GetLastVFXSimulationBarrierCount() const;

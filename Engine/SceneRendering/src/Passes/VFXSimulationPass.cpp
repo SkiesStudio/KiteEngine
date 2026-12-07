@@ -37,6 +37,7 @@ namespace Kite::Passes {
             }
             slot.DescriptorPool.Shutdown();
             slot.ParamsCBVBuffer.Shutdown();
+            slot.RibbonParamsCBVBuffer.Shutdown();
             slot.WindCB.Shutdown();
             slot.FrameSimCB.Shutdown();
             slot.BridgeSpawnBuffer.Shutdown();
@@ -50,10 +51,13 @@ namespace Kite::Passes {
             slot.IndirectBridgeSet = nullptr;
             slot.WriteArgsUavSets.clear();
             slot.IndirectUavSets.clear();
+            slot.RibbonUavSets.clear();
             slot.CachedUavKeys.clear();
+            slot.CachedRibbonUavKeys.clear();
             slot.AsyncReadbackPoolKeys.clear();
             slot.AsyncReadbackCapacities.clear();
             slot.ParamsCapacityCount = 0u;
+            slot.RibbonParamsCapacityCount = 0u;
             slot.BridgeCapacityCount = 0u;
             slot.ForceFieldsCapacityCount = 0u;
             slot.CollidersCapacityCount = 0u;
@@ -69,6 +73,7 @@ namespace Kite::Passes {
         m_FallbackDepthHistory.clear();
         m_DepthCopyStage.SetFrameInputs({});
         m_ScratchCBBytes.clear();
+        m_ScratchRibbonCBBytes.clear();
         m_DummyBridgeBuffer.Shutdown();
         m_DummyForceFieldBuffer.Shutdown();
         m_DummyColliderBuffer.Shutdown();
@@ -94,8 +99,13 @@ namespace Kite::Passes {
         m_ReserveSpawnPipeline = nullptr;
         m_SpawnPipeline = nullptr;
         m_FinalizeIndirectPipeline = nullptr;
+        m_InitRibbonTrailsPipeline = nullptr;
+        m_PrepareRibbonTickPipeline = nullptr;
+        m_UpdateRibbonTrailsAndBuildPipeline = nullptr;
+        m_FinalizeRibbonIndirectPipeline = nullptr;
         m_LayoutWriteArgs.Shutdown();
         m_LayoutIndirectDispatch.Shutdown();
+        m_LayoutRibbonBuild.Shutdown();
         m_LastFrameBarrierCount = 0u;
         m_LastFrameDispatchCount = 0u;
 
@@ -106,6 +116,10 @@ namespace Kite::Passes {
         m_ReserveSpawnCS = {};
         m_SpawnCS = {};
         m_FinalizeIndirectCS = {};
+        m_InitRibbonTrailsCS = {};
+        m_PrepareRibbonTickCS = {};
+        m_UpdateRibbonTrailsAndBuildCS = {};
+        m_FinalizeRibbonIndirectCS = {};
 
         m_PendingInputs = {};
         m_Initialized = false;
@@ -189,6 +203,48 @@ namespace Kite::Passes {
             return false;
         }
 
+        // Ribbon synthesis compute layout: RootCBV (b0, space0) + 8 storage structured buffers (u0..u7, space1)
+        {
+            nri::RootDescriptorDesc ribbonCBV{};
+            ribbonCBV.registerIndex = 0u;
+            ribbonCBV.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+            ribbonCBV.shaderStages = nri::StageBits::COMPUTE_SHADER;
+
+            nri::DescriptorRangeDesc ribUavRange{};
+            ribUavRange.baseRegisterIndex = 0u;
+            ribUavRange.descriptorNum = 8u;
+            ribUavRange.descriptorType = nri::DescriptorType::STORAGE_STRUCTURED_BUFFER;
+            ribUavRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
+
+            nri::DescriptorSetDesc ribSet{};
+            ribSet.registerSpace = 1u;
+            ribSet.ranges = &ribUavRange;
+            ribSet.rangeNum = 1u;
+
+            nri::PipelineLayoutDesc ribLayoutDesc{};
+            ribLayoutDesc.rootRegisterSpace = 0u;
+            ribLayoutDesc.rootDescriptors = &ribbonCBV;
+            ribLayoutDesc.rootDescriptorNum = 1u;
+            ribLayoutDesc.descriptorSets = &ribSet;
+            ribLayoutDesc.descriptorSetNum = 1u;
+            ribLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+            if (!m_LayoutRibbonBuild.Init(ribLayoutDesc)) {
+                return false;
+            }
+        }
+
+        std::filesystem::path ribbonShaderPath;
+        std::string ribbonShaderSource;
+        if (!LoadSceneShaderSource("VFXGpuRibbonCS.hlsl", ribbonShaderPath, ribbonShaderSource, "VFXSimulationPass")) {
+            return false;
+        }
+        if (!CompileSceneShaderEntry(device, ribbonShaderSource, ribbonShaderPath, "InitRibbonTrailsCS", RHIShaderStage::Compute, m_InitRibbonTrailsCS, "VFXSimulation InitRibbonTrailsCS") ||
+            !CompileSceneShaderEntry(device, ribbonShaderSource, ribbonShaderPath, "PrepareRibbonTickCS", RHIShaderStage::Compute, m_PrepareRibbonTickCS, "VFXSimulation PrepareRibbonTickCS") ||
+            !CompileSceneShaderEntry(device, ribbonShaderSource, ribbonShaderPath, "UpdateRibbonTrailsAndBuildCS", RHIShaderStage::Compute, m_UpdateRibbonTrailsAndBuildCS, "VFXSimulation UpdateRibbonTrailsAndBuildCS") ||
+            !CompileSceneShaderEntry(device, ribbonShaderSource, ribbonShaderPath, "FinalizeRibbonIndirectCS", RHIShaderStage::Compute, m_FinalizeRibbonIndirectCS, "VFXSimulation FinalizeRibbonIndirectCS")) {
+            return false;
+        }
+
         auto& cache = RHIPipelineCache::Get();
         auto makeWriteComp = [&](const RHIShaderBytecode& cs) -> nri::Pipeline* {
             RHIComputePipelineDesc desc{};
@@ -202,6 +258,12 @@ namespace Kite::Passes {
             desc.ComputeShader = cs;
             return cache.GetOrCreateComputePipeline(desc);
         };
+        auto makeRibbonComp = [&](const RHIShaderBytecode& cs) -> nri::Pipeline* {
+            RHIComputePipelineDesc desc{};
+            desc.Layout = &m_LayoutRibbonBuild;
+            desc.ComputeShader = cs;
+            return cache.GetOrCreateComputePipeline(desc);
+        };
 
         m_PrepareEventRingPipeline = makeWriteComp(m_PrepareEventRingCS);
         m_InitPoolPipeline = makeWriteComp(m_InitPoolCS);
@@ -210,10 +272,16 @@ namespace Kite::Passes {
         m_UpdateAndCompactPipeline = makeIndirectComp(m_UpdateAndCompactCS);
         m_SpawnPipeline = makeIndirectComp(m_SpawnCS);
         m_FinalizeIndirectPipeline = makeIndirectComp(m_FinalizeIndirectCS);
+        m_InitRibbonTrailsPipeline = makeRibbonComp(m_InitRibbonTrailsCS);
+        m_PrepareRibbonTickPipeline = makeRibbonComp(m_PrepareRibbonTickCS);
+        m_UpdateRibbonTrailsAndBuildPipeline = makeRibbonComp(m_UpdateRibbonTrailsAndBuildCS);
+        m_FinalizeRibbonIndirectPipeline = makeRibbonComp(m_FinalizeRibbonIndirectCS);
 
         return m_PrepareEventRingPipeline && m_InitPoolPipeline && m_PrepareTickPipeline &&
                m_UpdateAndCompactPipeline && m_ReserveSpawnPipeline && m_SpawnPipeline &&
-               m_FinalizeIndirectPipeline;
+               m_FinalizeIndirectPipeline &&
+               m_InitRibbonTrailsPipeline && m_PrepareRibbonTickPipeline &&
+               m_UpdateRibbonTrailsAndBuildPipeline && m_FinalizeRibbonIndirectPipeline;
     }
 
     bool VFXSimulationPass::CreateFrameResources(RHIDevice& device) {
@@ -289,6 +357,7 @@ namespace Kite::Passes {
         for (uint32_t i = 0u; i < kFrameSlotCount; ++i) {
             auto& slot = m_Slots[i];
             if (!EnsureSlotParamsCapacity(slot, 16u) ||
+                !EnsureSlotRibbonParamsCapacity(slot, 8u) ||
                 !EnsureSlotBridgeCapacity(slot, 64u) ||
                 !EnsureSlotForceFieldsCapacity(slot, 16u) ||
                 !EnsureSlotCollidersCapacity(slot, 32u) ||
@@ -320,9 +389,9 @@ namespace Kite::Passes {
                 }
             }
             RHIDescriptorPoolDesc poolDesc{};
-            poolDesc.MaxDescriptorSets = kMaxInitialSlotUavSets * 2u + 8u;
+            poolDesc.MaxDescriptorSets = kMaxInitialSlotUavSets * 3u + 8u;
             poolDesc.MaxConstantBuffers = 8u;
-            poolDesc.MaxStorageStructuredBuffers = kMaxInitialSlotUavSets * 17u + 16u;
+            poolDesc.MaxStorageStructuredBuffers = kMaxInitialSlotUavSets * 25u + 16u;
             poolDesc.MaxStructuredBuffers = 64u;
             poolDesc.MaxTextures = 32u;
             poolDesc.MaxSamplers = 16u;
@@ -341,7 +410,8 @@ namespace Kite::Passes {
 
     bool VFXSimulationPass::EnsureSlotDescriptorSets(FrameSlot& slot, uint32_t emitterCount) {
         if (emitterCount <= slot.WriteArgsUavSets.size() &&
-            emitterCount <= slot.IndirectUavSets.size()) {
+            emitterCount <= slot.IndirectUavSets.size() &&
+            emitterCount <= slot.RibbonUavSets.size()) {
             return true;
         }
         const uint32_t needed = emitterCount;
@@ -349,15 +419,17 @@ namespace Kite::Passes {
             slot.DescriptorPool.Shutdown();
             slot.WriteArgsUavSets.clear();
             slot.IndirectUavSets.clear();
+            slot.RibbonUavSets.clear();
             slot.CachedUavKeys.clear();
+            slot.CachedRibbonUavKeys.clear();
             slot.WriteArgsBridgeSet = nullptr;
             slot.IndirectBridgeSet = nullptr;
 
             const uint32_t setCap = NextPow2(needed + 8u, kMaxInitialSlotUavSets + 8u);
             RHIDescriptorPoolDesc poolDesc{};
-            poolDesc.MaxDescriptorSets = setCap * 2u + 8u;
+            poolDesc.MaxDescriptorSets = setCap * 3u + 8u;
             poolDesc.MaxConstantBuffers = 8u;
-            poolDesc.MaxStorageStructuredBuffers = setCap * 17u + 16u;
+            poolDesc.MaxStorageStructuredBuffers = setCap * 25u + 16u;
             poolDesc.MaxStructuredBuffers = 64u;
             poolDesc.MaxTextures = 32u;
             poolDesc.MaxSamplers = 16u;
@@ -375,10 +447,13 @@ namespace Kite::Passes {
         while (slot.WriteArgsUavSets.size() < needed) {
             nri::DescriptorSet* wSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutWriteArgs, 0u);
             nri::DescriptorSet* iSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 0u);
-            if (!wSet || !iSet) return false;
+            nri::DescriptorSet* rSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutRibbonBuild, 0u);
+            if (!wSet || !iSet || !rSet) return false;
             slot.WriteArgsUavSets.push_back(wSet);
             slot.IndirectUavSets.push_back(iSet);
+            slot.RibbonUavSets.push_back(rSet);
             slot.CachedUavKeys.push_back({});
+            slot.CachedRibbonUavKeys.push_back({});
         }
         return true;
     }
@@ -395,6 +470,21 @@ namespace Kite::Passes {
             return false;
         }
         slot.ParamsCapacityCount = newCap;
+        return true;
+    }
+
+    bool VFXSimulationPass::EnsureSlotRibbonParamsCapacity(FrameSlot& slot, uint32_t ribbonEmitterCount) {
+        if (ribbonEmitterCount <= slot.RibbonParamsCapacityCount && slot.RibbonParamsCBVBuffer.IsValid()) {
+            return true;
+        }
+        const uint32_t newCap = NextPow2(ribbonEmitterCount, 8u);
+        slot.RibbonParamsCBVBuffer.Shutdown();
+        if (!slot.RibbonParamsCBVBuffer.Init(RHIBufferDesc::DynamicConstantPool(
+                newCap, sizeof(VFXGpuRibbonParams), RHIMemoryLocation::HostUpload, "VFXSim_RibbonParamsCBV"))) {
+            slot.RibbonParamsCapacityCount = 0u;
+            return false;
+        }
+        slot.RibbonParamsCapacityCount = newCap;
         return true;
     }
 
@@ -591,9 +681,21 @@ namespace Kite::Passes {
         return true;
     }
 
-    uint64_t VFXSimulationPass::ComputePoolBytes(uint32_t capacity) const {
+    uint64_t VFXSimulationPass::ComputePoolBytes(uint32_t capacity,
+                                                 bool isRibbon,
+                                                 uint32_t ribbonMaxNodesPerTrail) const {
         // State(96) + FreeStack(4) + AliveA(4) + AliveB(4) + RenderParticle(64) = 172 B/particle + 116B headers
-        return static_cast<uint64_t>(capacity) * 172ull + 116ull;
+        uint64_t bytes = static_cast<uint64_t>(capacity) * 172ull + 116ull;
+        if (isRibbon) {
+            const uint32_t maxNodes = std::clamp(ribbonMaxNodesPerTrail, 2u, 64u);
+            const uint64_t totalNodes = static_cast<uint64_t>(capacity) * static_cast<uint64_t>(maxNodes);
+            const uint64_t totalIndices = static_cast<uint64_t>(capacity) * static_cast<uint64_t>(maxNodes - 1u) * 6ull;
+            bytes += static_cast<uint64_t>(capacity) * sizeof(VFXGpuRibbonTrailHeader) +
+                     totalNodes * (sizeof(VFXGpuRibbonSample) + sizeof(VFXRibbonNode)) +
+                     totalIndices * sizeof(uint32_t) +
+                     16ull;
+        }
+        return bytes;
     }
 
     void VFXSimulationPass::HarvestCompletedAsyncReadbacks() {
@@ -612,7 +714,10 @@ namespace Kite::Passes {
                         entry.PoolKey = pk;
                         entry.AliveCount = alive;
                         entry.Capacity = cap;
-                        entry.GpuPoolBytes = ComputePoolBytes(cap);
+                        const auto poolIt = m_Pools.find(pk);
+                        entry.GpuPoolBytes = (poolIt != m_Pools.end() && poolIt->second.TrackedTelemetryBytes > 0ull)
+                            ? poolIt->second.TrackedTelemetryBytes
+                            : ComputePoolBytes(cap, false, 0u);
 
                         auto it = std::find_if(m_LatestAsyncTelemetry.begin(), m_LatestAsyncTelemetry.end(),
                             [pk](const VFXGpuAsyncPoolTelemetry& e) { return e.PoolKey == pk; });
@@ -631,14 +736,20 @@ namespace Kite::Passes {
 
     VFXSimulationPass::GpuPool* VFXSimulationPass::AcquireOrResizePool(uint64_t poolKey,
                                                                        uint32_t capacity,
-                                                                       bool forceReset) {
+                                                                       bool forceReset,
+                                                                       bool isRibbon,
+                                                                       uint32_t ribbonMaxNodesPerTrail) {
+        const uint32_t clampedNodes = isRibbon ? std::clamp(ribbonMaxNodesPerTrail, 2u, 64u) : 0u;
         auto it = m_Pools.find(poolKey);
         if (it != m_Pools.end()) {
             GpuPool& existing = it->second;
-            if (existing.Capacity == capacity) {
+            if (existing.Capacity == capacity &&
+                existing.IsRibbon == isRibbon &&
+                (!isRibbon || existing.RibbonMaxNodesPerTrail == clampedNodes)) {
                 existing.LastTouchedFrame = m_FrameCounter;
                 if (forceReset) {
                     existing.Initialized = false;
+                    existing.RibbonInitialized = false;
                 }
                 return &existing;
             }
@@ -651,6 +762,9 @@ namespace Kite::Passes {
         pool.Capacity = std::max(1u, capacity);
         pool.LastTouchedFrame = m_FrameCounter;
         pool.Initialized = false;
+        pool.IsRibbon = isRibbon;
+        pool.RibbonMaxNodesPerTrail = clampedNodes;
+        pool.RibbonInitialized = false;
 
         const std::string tag = std::to_string(poolKey);
         if (!pool.StateBuffer.Init(RHIBufferDesc::Structured(
@@ -691,8 +805,29 @@ namespace Kite::Passes {
             return nullptr;
         }
 
+        if (pool.IsRibbon) {
+            const uint32_t maxNodes = std::clamp(pool.RibbonMaxNodesPerTrail, 2u, 64u);
+            const uint32_t totalNodes = pool.Capacity * maxNodes;
+            const uint32_t totalIndices = pool.Capacity * (maxNodes - 1u) * 6u;
+            RHIBufferDesc ribIdxDesc = RHIBufferDesc::Structured(
+                totalIndices, sizeof(uint32_t), true, RHIMemoryLocation::Device, "VFXSim_RibbonIndices_" + tag);
+            ribIdxDesc.Usage = ribIdxDesc.Usage | RHIBufferUsage::Index;
+            if (!pool.RibbonTrailHeadersBuffer.Init(RHIBufferDesc::Structured(
+                    pool.Capacity, sizeof(VFXGpuRibbonTrailHeader), true, RHIMemoryLocation::Device, "VFXSim_RibbonHeaders_" + tag)) ||
+                !pool.RibbonSamplesBuffer.Init(RHIBufferDesc::Structured(
+                    totalNodes, sizeof(VFXGpuRibbonSample), true, RHIMemoryLocation::Device, "VFXSim_RibbonSamples_" + tag)) ||
+                !pool.RibbonNodesBuffer.Init(RHIBufferDesc::Structured(
+                    totalNodes, sizeof(VFXRibbonNode), true, RHIMemoryLocation::Device, "VFXSim_RibbonNodes_" + tag)) ||
+                !pool.RibbonIndicesBuffer.Init(ribIdxDesc) ||
+                !pool.RibbonCountersBuffer.Init(RHIBufferDesc::Structured(
+                    4u, sizeof(uint32_t), true, RHIMemoryLocation::Device, "VFXSim_RibbonCounters_" + tag))) {
+                DestroyPool(pool);
+                return nullptr;
+            }
+        }
+
         pool.BufferGeneration = m_NextBufferGeneration++;
-        pool.TrackedTelemetryBytes = ComputePoolBytes(pool.Capacity);
+        pool.TrackedTelemetryBytes = ComputePoolBytes(pool.Capacity, pool.IsRibbon, pool.RibbonMaxNodesPerTrail);
         if (pool.TrackedTelemetryBytes > 0ull) {
             MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::VFXPools, pool.TrackedTelemetryBytes);
         }
@@ -715,6 +850,11 @@ namespace Kite::Passes {
         pool.RenderParticlesBuffer.Shutdown();
         pool.IndirectArgsBuffer.Shutdown();
         pool.SimDispatchArgsBuffer.Shutdown();
+        pool.RibbonTrailHeadersBuffer.Shutdown();
+        pool.RibbonSamplesBuffer.Shutdown();
+        pool.RibbonNodesBuffer.Shutdown();
+        pool.RibbonIndicesBuffer.Shutdown();
+        pool.RibbonCountersBuffer.Shutdown();
     }
 
     bool VFXSimulationPass::HasAnyDepthCollisionEmitter() const {
@@ -800,10 +940,15 @@ namespace Kite::Passes {
 
         const uint32_t stepCount = static_cast<uint32_t>(world.VFX.GpuEmitters.size());
         uint32_t totalCbSlices = stepCount;
+        uint32_t ribbonStepCount = 0u;
         for (uint32_t idx = 0u; idx < stepCount; ++idx) {
             totalCbSlices += std::min<uint32_t>(world.VFX.GpuEmitters[idx].PrewarmTickCount, 600u);
+            if (world.VFX.GpuEmitters[idx].IsRibbon) {
+                ++ribbonStepCount;
+            }
         }
         if (!EnsureSlotParamsCapacity(slot, totalCbSlices) ||
+            !EnsureSlotRibbonParamsCapacity(slot, std::max(1u, ribbonStepCount)) ||
             !EnsureSlotDescriptorSets(slot, stepCount) ||
             !EnsureSlotAsyncReadbackCapacity(slot, stepCount)) {
             return false;
@@ -851,7 +996,11 @@ namespace Kite::Passes {
         const uint32_t paramsStride = static_cast<uint32_t>(sizeof(VFXGpuUberParams));
         m_ScratchCBBytes.resize(static_cast<size_t>(totalCbSlices) * paramsStride);
         std::fill(m_ScratchCBBytes.begin(), m_ScratchCBBytes.end(), static_cast<uint8_t>(0u));
+        const uint32_t ribbonParamsStride = static_cast<uint32_t>(sizeof(VFXGpuRibbonParams));
+        m_ScratchRibbonCBBytes.resize(static_cast<size_t>(std::max(1u, ribbonStepCount)) * ribbonParamsStride);
+        std::fill(m_ScratchRibbonCBBytes.begin(), m_ScratchRibbonCBBytes.end(), static_cast<uint8_t>(0u));
         uint32_t nextExtraSliceIndex = stepCount;
+        uint32_t nextRibbonSliceIndex = 0u;
         const bool hasOrigin = world.VFX.HasViewOriginD || world.HasViewOrigin;
         const glm::dvec3 currentOriginD = world.VFX.HasViewOriginD
             ? world.VFX.ViewOriginD
@@ -860,7 +1009,8 @@ namespace Kite::Passes {
         m_PreparedSteps.reserve(stepCount);
         for (uint32_t idx = 0u; idx < stepCount; ++idx) {
             const auto& src = world.VFX.GpuEmitters[idx];
-            GpuPool* pool = AcquireOrResizePool(src.PersistentPoolKey, src.PoolCapacity, src.ResetPool);
+            GpuPool* pool = AcquireOrResizePool(
+                src.PersistentPoolKey, src.PoolCapacity, src.ResetPool, src.IsRibbon, src.RibbonMaxNodesPerTrail);
             if (!pool) {
                 return false;
             }
@@ -892,6 +1042,21 @@ namespace Kite::Passes {
                 }
                 slot.CachedUavKeys[idx] = wantKey;
             }
+            if (pool->IsRibbon && slot.CachedRibbonUavKeys[idx] != wantKey) {
+                if (!slot.DescriptorPool.UpdateBufferRange(slot.RibbonUavSets[idx], 0u, 0u, {
+                        pool->StateBuffer.GetUAV(),
+                        pool->RibbonTrailHeadersBuffer.GetUAV(),
+                        pool->RibbonSamplesBuffer.GetUAV(),
+                        pool->RibbonNodesBuffer.GetUAV(),
+                        pool->RibbonIndicesBuffer.GetUAV(),
+                        pool->RibbonCountersBuffer.GetUAV(),
+                        pool->IndirectArgsBuffer.GetUAV(),
+                        pool->RenderParticlesBuffer.GetUAV()
+                    })) {
+                    return false;
+                }
+                slot.CachedRibbonUavKeys[idx] = wantKey;
+            }
 
             PreparedStep step{};
             step.PoolKey = src.PersistentPoolKey;
@@ -911,9 +1076,19 @@ namespace Kite::Passes {
             step.UsesDepthCollision = src.UsesDepthCollision;
             step.UsesEventRing = src.UsesEventRing;
             step.ListensToEventRing = src.ListensToEventRing;
+            step.IsRibbon = src.IsRibbon && pool->IsRibbon;
+            step.RibbonMaxNodesPerTrail = pool->IsRibbon ? pool->RibbonMaxNodesPerTrail : 0u;
             step.Params = src.Params;
             step.Params.CountsAndSeed.x = pool->Capacity;
             step.Params.BridgeSliceAndReserved.x = step.BridgeSpawnOffset;
+            step.RibbonParams = src.RibbonParams;
+            if (step.IsRibbon) {
+                step.RibbonParams.PoolCapacity = pool->Capacity;
+                step.RibbonParams.MaxNodesPerTrail = pool->RibbonMaxNodesPerTrail;
+                step.RibbonParams.ResetAllTrails = (!pool->RibbonInitialized || src.ResetPool) ? 1u : 0u;
+                step.RibbonParamsCBOffsetBytes = nextRibbonSliceIndex * ribbonParamsStride;
+                ++nextRibbonSliceIndex;
+            }
 
             if (hasOrigin && pool->HasLastViewOriginD && !step.NeedsInit && (src.Params.FlagsAndBridge.x == 0u)) {
                 const glm::dvec3 deltaD = currentOriginD - pool->LastViewOriginD;
@@ -921,6 +1096,11 @@ namespace Kite::Passes {
                     step.Params.LwcOriginShiftAndBuoyancy.x = static_cast<float>(-deltaD.x);
                     step.Params.LwcOriginShiftAndBuoyancy.y = static_cast<float>(-deltaD.y);
                     step.Params.LwcOriginShiftAndBuoyancy.z = static_cast<float>(-deltaD.z);
+                    step.RibbonParams.LwcOriginShift = glm::vec4(
+                        static_cast<float>(deltaD.x),
+                        static_cast<float>(deltaD.y),
+                        static_cast<float>(deltaD.z),
+                        0.0f);
                     if (!step.NeedsSimulate) {
                         step.NeedsSimulate = true;
                         step.Params.TimeAndDrag.x = 0.0f;
@@ -928,6 +1108,7 @@ namespace Kite::Passes {
                         step.PendingRateSpawns = 0u;
                         step.Params.FlagsAndBridge.z = 0u;
                         step.BridgeSpawnCount = 0u;
+                        step.RibbonParams.DeltaTime = 0.0f;
                     }
                 }
             }
@@ -953,6 +1134,10 @@ namespace Kite::Passes {
             }
 
             std::memcpy(m_ScratchCBBytes.data() + step.ParamsCBOffsetBytes, &step.Params, sizeof(VFXGpuUberParams));
+            if (step.IsRibbon) {
+                std::memcpy(m_ScratchRibbonCBBytes.data() + step.RibbonParamsCBOffsetBytes,
+                            &step.RibbonParams, sizeof(VFXGpuRibbonParams));
+            }
             if (step.PrewarmTickCount > 0u) {
                 step.PrewarmCBBaseOffsetBytes = nextExtraSliceIndex * paramsStride;
                 step.PrewarmTickSpawns.resize(step.PrewarmTickCount, 0u);
@@ -1009,6 +1194,10 @@ namespace Kite::Passes {
         }
 
         if (!slot.ParamsCBVBuffer.UpdateData(m_ScratchCBBytes.data(), m_ScratchCBBytes.size())) {
+            return false;
+        }
+        if (ribbonStepCount > 0u &&
+            !slot.RibbonParamsCBVBuffer.UpdateData(m_ScratchRibbonCBBytes.data(), m_ScratchRibbonCBBytes.size())) {
             return false;
         }
         {

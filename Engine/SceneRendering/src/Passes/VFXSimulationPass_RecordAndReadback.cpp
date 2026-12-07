@@ -15,6 +15,11 @@ namespace Kite::Passes {
         view.AliveIndicesBuffer = &it->second.AliveABuffer;
         view.IndirectArgsBuffer = &it->second.IndirectArgsBuffer;
         view.CountersBuffer = &it->second.CountersBuffer;
+        if (it->second.IsRibbon) {
+            view.RibbonNodesBuffer = &it->second.RibbonNodesBuffer;
+            view.RibbonIndicesBuffer = &it->second.RibbonIndicesBuffer;
+            view.IsRibbon = true;
+        }
         view.PoolCapacity = it->second.Capacity;
         view.LastSimulatedLogicalTickID = it->second.LastSimulatedLogicalTickID;
         return view;
@@ -103,6 +108,7 @@ namespace Kite::Passes {
         (void)graph.DeclareRead(GetName(), slot.FrameSimCB.GetCBV());
 
         bool hasAsyncReadback = false;
+        bool anyRibbonStep = false;
         for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
             const auto& step = m_PreparedSteps[i];
             if (!step.NeedsInit && !step.NeedsSimulate) continue;
@@ -122,6 +128,17 @@ namespace Kite::Passes {
             (void)graph.DeclareBuffer(GetName(), pool.RenderParticlesBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "RenderParticles");
             (void)graph.DeclareBuffer(GetName(), pool.IndirectArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "IndirectArgs");
             (void)graph.DeclareBuffer(GetName(), pool.SimDispatchArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage | RHIAccess::ArgumentBuffer, RenderGraph::Access::ReadWrite, true, "SimDispatchArgs");
+            if (step.IsRibbon && pool.IsRibbon) {
+                anyRibbonStep = true;
+                (void)graph.DeclareBuffer(GetName(), pool.RibbonTrailHeadersBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "RibbonHeaders");
+                (void)graph.DeclareBuffer(GetName(), pool.RibbonSamplesBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "RibbonSamples");
+                (void)graph.DeclareBuffer(GetName(), pool.RibbonNodesBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "RibbonNodes");
+                (void)graph.DeclareBuffer(GetName(), pool.RibbonIndicesBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "RibbonIndices");
+                (void)graph.DeclareBuffer(GetName(), pool.RibbonCountersBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true, "RibbonCounters");
+            }
+        }
+        if (anyRibbonStep && slot.RibbonParamsCBVBuffer.IsValid()) {
+            (void)graph.DeclareRead(GetName(), slot.RibbonParamsCBVBuffer.GetCBV());
         }
 
         if (slot.BridgeSpawnBuffer.IsValid()) {
@@ -263,6 +280,8 @@ namespace Kite::Passes {
         bool anyInit = false;
         bool anySim = false;
         bool anySpawn = false;
+        bool anyRibbonInit = false;
+        bool anyRibbonWork = false;
         uint32_t maxPrewarmTicks = 0u;
 
         for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
@@ -275,6 +294,10 @@ namespace Kite::Passes {
                 return RenderPassResult::Failed("VFXSimulation: missing pool or UAV descriptor set");
             }
             GpuPool& pool = it->second;
+            if (step.IsRibbon && pool.IsRibbon &&
+                (i >= slot.RibbonUavSets.size() || !slot.RibbonUavSets[i])) {
+                return RenderPassResult::Failed("VFXSimulation: missing ribbon UAV descriptor set");
+            }
 
             nri::Pipeline* updatePipe = m_UpdateAndCompactPipeline;
             nri::Pipeline* spawnPipe = m_SpawnPipeline;
@@ -295,6 +318,12 @@ namespace Kite::Passes {
             anyInit = anyInit || step.NeedsInit;
             anySim = anySim || step.NeedsSimulate;
             anySpawn = anySpawn || hasSpawns;
+            if (step.IsRibbon && pool.IsRibbon) {
+                anyRibbonWork = true;
+                if (step.NeedsInit || !pool.RibbonInitialized) {
+                    anyRibbonInit = true;
+                }
+            }
             if (step.PrewarmTickCount > maxPrewarmTicks) {
                 maxPrewarmTicks = step.PrewarmTickCount;
             }
@@ -499,24 +528,45 @@ namespace Kite::Passes {
             return {};
         };
 
-        // Wave 0: Initialize newly created or reset pools
-        if (anyInit) {
-            if (!bindWriteArgsLayout()) {
-                return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs bridge set (init)");
-            }
-            cmd.SetPipeline(m_InitPoolPipeline);
-            for (const auto& entry : activeEntries) {
-                if (!entry.Step->NeedsInit) continue;
-                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
-                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
-                if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
-                    return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs UAV set (init)");
+        // Wave 0: Initialize newly created or reset pools (and ribbon headers in the same barrier epoch)
+        if (anyInit || anyRibbonInit) {
+            if (anyInit) {
+                if (!bindWriteArgsLayout()) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs bridge set (init)");
                 }
-                const uint32_t poolGroups = (entry.Step->PoolCapacity + kThreadGroupSize - 1u) / kThreadGroupSize;
-                cmd.Dispatch(poolGroups, 1u, 1u);
-                ++m_LastFrameDispatchCount;
-                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-                entry.Pool->Initialized = true;
+                cmd.SetPipeline(m_InitPoolPipeline);
+                for (const auto& entry : activeEntries) {
+                    if (!entry.Step->NeedsInit) continue;
+                    cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                    cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                    if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                        return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs UAV set (init)");
+                    }
+                    const uint32_t poolGroups = (entry.Step->PoolCapacity + kThreadGroupSize - 1u) / kThreadGroupSize;
+                    cmd.Dispatch(poolGroups, 1u, 1u);
+                    ++m_LastFrameDispatchCount;
+                    if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+                    entry.Pool->Initialized = true;
+                }
+            }
+            if (anyRibbonInit && m_InitRibbonTrailsPipeline) {
+                cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_LayoutRibbonBuild);
+                cmd.SetPipeline(m_InitRibbonTrailsPipeline);
+                for (const auto& entry : activeEntries) {
+                    if (!entry.Step->IsRibbon || !entry.Pool->IsRibbon ||
+                        (!entry.Step->NeedsInit && entry.Pool->RibbonInitialized)) {
+                        continue;
+                    }
+                    cmd.SetRootDescriptor(0u, slot.RibbonParamsCBVBuffer.GetCBV(), entry.Step->RibbonParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                    if (!m_Recorder.BindDescriptor(0u, slot.RibbonUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                        return RenderPassResult::Failed("VFXSimulation: failed to bind Ribbon UAV set (init)");
+                    }
+                    const uint32_t poolGroups = (entry.Step->PoolCapacity + kThreadGroupSize - 1u) / kThreadGroupSize;
+                    cmd.Dispatch(poolGroups, 1u, 1u);
+                    ++m_LastFrameDispatchCount;
+                    if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+                    entry.Pool->RibbonInitialized = true;
+                }
             }
             DispatchGlobalComputeBarrier(cmd);
             ++m_LastFrameBarrierCount;
@@ -550,6 +600,53 @@ namespace Kite::Passes {
                 true);
             if (mainResult.Status != RenderPassStatus::Supported) {
                 return mainResult;
+            }
+        }
+
+        // Wave 6 (strictly gated on active ribbon emitters): Build GPU Ribbon strip topology & indirect draw args
+        if (anyRibbonWork && m_PrepareRibbonTickPipeline && m_UpdateRibbonTrailsAndBuildPipeline && m_FinalizeRibbonIndirectPipeline) {
+            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_LayoutRibbonBuild);
+            cmd.SetPipeline(m_PrepareRibbonTickPipeline);
+            for (const auto& entry : activeEntries) {
+                if (!entry.Step->IsRibbon || !entry.Pool->IsRibbon) continue;
+                cmd.SetRootDescriptor(0u, slot.RibbonParamsCBVBuffer.GetCBV(), entry.Step->RibbonParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.RibbonUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind Ribbon UAV set (prepare)");
+                }
+                cmd.Dispatch(1u, 1u, 1u);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+            }
+
+            DispatchGlobalComputeBarrier(cmd);
+            ++m_LastFrameBarrierCount;
+
+            cmd.SetPipeline(m_UpdateRibbonTrailsAndBuildPipeline);
+            for (const auto& entry : activeEntries) {
+                if (!entry.Step->IsRibbon || !entry.Pool->IsRibbon) continue;
+                cmd.SetRootDescriptor(0u, slot.RibbonParamsCBVBuffer.GetCBV(), entry.Step->RibbonParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.RibbonUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind Ribbon UAV set (build)");
+                }
+                const uint32_t poolGroups = (entry.Step->PoolCapacity + kThreadGroupSize - 1u) / kThreadGroupSize;
+                cmd.Dispatch(poolGroups, 1u, 1u);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+            }
+
+            DispatchGlobalComputeBarrier(cmd);
+            ++m_LastFrameBarrierCount;
+
+            cmd.SetPipeline(m_FinalizeRibbonIndirectPipeline);
+            for (const auto& entry : activeEntries) {
+                if (!entry.Step->IsRibbon || !entry.Pool->IsRibbon) continue;
+                cmd.SetRootDescriptor(0u, slot.RibbonParamsCBVBuffer.GetCBV(), entry.Step->RibbonParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.RibbonUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind Ribbon UAV set (finalize)");
+                }
+                cmd.Dispatch(1u, 1u, 1u);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
             }
         }
 
@@ -714,6 +811,119 @@ namespace Kite::Passes {
             return true;
         }
         return false;
+    }
+
+    bool VFXSimulationPass::ReadbackRibbonDiagnosticsForTest(uint64_t poolKey,
+                                                             VFXGpuRibbonDiagnosticsReadback& out) const {
+        out = {};
+        if (!m_Initialized || !m_Device) return false;
+        const auto it = m_Pools.find(poolKey);
+        if (it == m_Pools.end()) return false;
+        const GpuPool& pool = it->second;
+        if (!pool.IsRibbon || !pool.RibbonCountersBuffer.IsValid() ||
+            !pool.IndirectArgsBuffer.IsValid() || !pool.RibbonNodesBuffer.IsValid() ||
+            !pool.RibbonIndicesBuffer.IsValid()) {
+            return false;
+        }
+
+        m_Device->WaitIdle();
+
+        RHIBufferDesc rbCntDesc{};
+        rbCntDesc.Size = 16u;
+        rbCntDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        rbCntDesc.DebugName = "VFXTest_RibbonCntRB";
+
+        RHIBufferDesc rbArgsDesc{};
+        rbArgsDesc.Size = sizeof(nri::DrawIndexedDesc);
+        rbArgsDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        rbArgsDesc.DebugName = "VFXTest_RibbonArgsRB";
+
+        RHIBuffer rbCnt;
+        RHIBuffer rbArgs;
+        if (!rbCnt.Init(rbCntDesc) || !rbArgs.Init(rbArgsDesc)) {
+            return false;
+        }
+
+        RHICommandBuffer cmd;
+        if (!cmd.Init() || !cmd.Reset() || !cmd.Begin()) return false;
+        cmd.CopyBuffer(*rbCnt.GetNative(), 0u, *pool.RibbonCountersBuffer.GetNative(), 0u, 16u);
+        cmd.CopyBuffer(*rbArgs.GetNative(), 0u, *pool.IndirectArgsBuffer.GetNative(), 0u, sizeof(nri::DrawIndexedDesc));
+        if (!cmd.End() || !cmd.Submit()) return false;
+        m_Device->WaitIdle();
+
+        uint32_t cntWords[4]{};
+        nri::DrawIndexedDesc argDesc{};
+        if (const void* p = rbCnt.Map()) {
+            std::memcpy(cntWords, p, sizeof(cntWords));
+            rbCnt.Unmap();
+        }
+        if (const void* p = rbArgs.Map()) {
+            std::memcpy(&argDesc, p, sizeof(argDesc));
+            rbArgs.Unmap();
+        }
+
+        const uint32_t maxNodes = std::clamp(pool.RibbonMaxNodesPerTrail, 2u, 64u);
+        const uint32_t capNodes = pool.Capacity * maxNodes;
+        const uint32_t capIndices = pool.Capacity * (maxNodes - 1u) * 6u;
+        const uint32_t totalNodes = std::min(cntWords[1], capNodes);
+        const uint32_t totalIndices = std::min(cntWords[2], capIndices);
+
+        out.Valid = true;
+        out.PoolCapacity = pool.Capacity;
+        out.MaxNodesPerTrail = maxNodes;
+        out.ActiveTrails = cntWords[0];
+        out.TotalNodes = totalNodes;
+        out.TotalIndices = totalIndices;
+        out.IndirectIndexNum = argDesc.indexNum;
+        out.IndirectInstanceNum = argDesc.instanceNum;
+
+        if (totalNodes > 0u || totalIndices > 0u) {
+            RHIBuffer rbNodes;
+            RHIBuffer rbIndices;
+            if (totalNodes > 0u) {
+                RHIBufferDesc d{};
+                d.Size = static_cast<uint64_t>(totalNodes) * sizeof(VFXRibbonNode);
+                d.MemoryLocation = RHIMemoryLocation::HostReadback;
+                d.DebugName = "VFXTest_RibbonNodesRB";
+                if (!rbNodes.Init(d)) return false;
+            }
+            if (totalIndices > 0u) {
+                RHIBufferDesc d{};
+                d.Size = static_cast<uint64_t>(totalIndices) * sizeof(uint32_t);
+                d.MemoryLocation = RHIMemoryLocation::HostReadback;
+                d.DebugName = "VFXTest_RibbonIndicesRB";
+                if (!rbIndices.Init(d)) return false;
+            }
+
+            RHICommandBuffer dataCmd;
+            if (!dataCmd.Init() || !dataCmd.Reset() || !dataCmd.Begin()) return false;
+            if (totalNodes > 0u) {
+                dataCmd.CopyBuffer(*rbNodes.GetNative(), 0u, *pool.RibbonNodesBuffer.GetNative(), 0u,
+                                   static_cast<uint64_t>(totalNodes) * sizeof(VFXRibbonNode));
+            }
+            if (totalIndices > 0u) {
+                dataCmd.CopyBuffer(*rbIndices.GetNative(), 0u, *pool.RibbonIndicesBuffer.GetNative(), 0u,
+                                   static_cast<uint64_t>(totalIndices) * sizeof(uint32_t));
+            }
+            if (!dataCmd.End() || !dataCmd.Submit()) return false;
+            m_Device->WaitIdle();
+
+            if (totalNodes > 0u) {
+                out.Nodes.resize(totalNodes);
+                if (const void* p = rbNodes.Map()) {
+                    std::memcpy(out.Nodes.data(), p, static_cast<size_t>(totalNodes) * sizeof(VFXRibbonNode));
+                    rbNodes.Unmap();
+                }
+            }
+            if (totalIndices > 0u) {
+                out.Indices.resize(totalIndices);
+                if (const void* p = rbIndices.Map()) {
+                    std::memcpy(out.Indices.data(), p, static_cast<size_t>(totalIndices) * sizeof(uint32_t));
+                    rbIndices.Unmap();
+                }
+            }
+        }
+        return true;
     }
 
     RenderPassResult VFXSimulationPass::DepthHistoryCopyStage::Configure(const RenderPassContext& context) {

@@ -40,8 +40,11 @@ namespace Kite::Passes {
         const RHI::RHIBuffer* AliveIndicesBuffer = nullptr;
         const RHI::RHIBuffer* IndirectArgsBuffer = nullptr;
         const RHI::RHIBuffer* CountersBuffer = nullptr;
+        const RHI::RHIBuffer* RibbonNodesBuffer = nullptr;
+        const RHI::RHIBuffer* RibbonIndicesBuffer = nullptr;
         uint32_t PoolCapacity = 0u;
         uint64_t LastSimulatedLogicalTickID = 0ull;
+        bool IsRibbon = false;
     };
 
     class VFXSimulationPass final : public IRenderPass {
@@ -118,6 +121,7 @@ namespace Kite::Passes {
         // Test-only post-frame counter inspection (WaitIdle + Copy; NEVER called inside RenderScene).
         bool ReadbackPoolDiagnosticsForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
         bool ReadbackRenderParticlesForTest(uint64_t poolKey, std::vector<VFXRenderParticle>& outParticles) const;
+        bool ReadbackRibbonDiagnosticsForTest(uint64_t poolKey, VFXGpuRibbonDiagnosticsReadback& out) const;
 
         uint32_t GetLastFrameBarrierCount() const { return m_LastFrameBarrierCount; }
         uint32_t GetLastFrameDispatchCount() const { return m_LastFrameDispatchCount; }
@@ -136,6 +140,9 @@ namespace Kite::Passes {
             uint64_t LastSimulatedLogicalTickID = 0ull;
             uint64_t LastTouchedFrame = 0ull;
             bool Initialized = false;
+            bool IsRibbon = false;
+            uint32_t RibbonMaxNodesPerTrail = 0u;
+            bool RibbonInitialized = false;
             glm::dvec3 LastViewOriginD{0.0};
             bool HasLastViewOriginD = false;
 
@@ -148,6 +155,11 @@ namespace Kite::Passes {
             RHI::RHIBuffer RenderParticlesBuffer;
             RHI::RHIBuffer IndirectArgsBuffer;
             RHI::RHIBuffer SimDispatchArgsBuffer;
+            RHI::RHIBuffer RibbonTrailHeadersBuffer;
+            RHI::RHIBuffer RibbonSamplesBuffer;
+            RHI::RHIBuffer RibbonNodesBuffer;
+            RHI::RHIBuffer RibbonIndicesBuffer;
+            RHI::RHIBuffer RibbonCountersBuffer;
         };
 
         struct PreparedStep {
@@ -168,7 +180,11 @@ namespace Kite::Passes {
             bool UsesDepthCollision = false;
             bool UsesEventRing = false;
             bool ListensToEventRing = false;
+            bool IsRibbon = false;
+            uint32_t RibbonMaxNodesPerTrail = 32u;
+            uint32_t RibbonParamsCBOffsetBytes = 0u;
             VFXGpuUberParams Params{};
+            VFXGpuRibbonParams RibbonParams{};
         };
 
         struct FrameSlot {
@@ -179,6 +195,7 @@ namespace Kite::Passes {
             };
 
             RHI::RHIBuffer ParamsCBVBuffer;
+            RHI::RHIBuffer RibbonParamsCBVBuffer;
             RHI::RHIBuffer WindCB;
             RHI::RHIBuffer FrameSimCB;
             RHI::RHIBuffer BridgeSpawnBuffer;
@@ -193,10 +210,13 @@ namespace Kite::Passes {
             nri::DescriptorSet* IndirectBridgeSet = nullptr;
             std::vector<nri::DescriptorSet*> WriteArgsUavSets;
             std::vector<nri::DescriptorSet*> IndirectUavSets;
+            std::vector<nri::DescriptorSet*> RibbonUavSets;
             std::vector<CachedUavKey> CachedUavKeys;
+            std::vector<CachedUavKey> CachedRibbonUavKeys;
             std::vector<uint64_t> AsyncReadbackPoolKeys;
             std::vector<uint32_t> AsyncReadbackCapacities;
             uint32_t ParamsCapacityCount = 0u;
+            uint32_t RibbonParamsCapacityCount = 0u;
             uint32_t BridgeCapacityCount = 0u;
             uint32_t ForceFieldsCapacityCount = 0u;
             uint32_t CollidersCapacityCount = 0u;
@@ -213,12 +233,17 @@ namespace Kite::Passes {
 
         bool CompileComputePipelines(RHI::RHIDevice& device);
         bool CreateFrameResources(RHI::RHIDevice& device);
-        GpuPool* AcquireOrResizePool(uint64_t poolKey, uint32_t capacity, bool forceReset);
+        GpuPool* AcquireOrResizePool(uint64_t poolKey,
+                                     uint32_t capacity,
+                                     bool forceReset,
+                                     bool isRibbon,
+                                     uint32_t ribbonMaxNodesPerTrail);
         void DestroyPool(GpuPool& pool);
-        uint64_t ComputePoolBytes(uint32_t capacity) const;
+        uint64_t ComputePoolBytes(uint32_t capacity, bool isRibbon, uint32_t ribbonMaxNodesPerTrail) const;
         void HarvestCompletedAsyncReadbacks();
         bool EnsureSlotDescriptorSets(FrameSlot& slot, uint32_t emitterCount);
         bool EnsureSlotParamsCapacity(FrameSlot& slot, uint32_t emitterCount);
+        bool EnsureSlotRibbonParamsCapacity(FrameSlot& slot, uint32_t ribbonEmitterCount);
         bool EnsureSlotBridgeCapacity(FrameSlot& slot, uint32_t spawnCount);
         bool EnsureSlotForceFieldsCapacity(FrameSlot& slot, uint32_t fieldCount);
         bool EnsureSlotCollidersCapacity(FrameSlot& slot, uint32_t colliderCount);
@@ -241,9 +266,14 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_ReserveSpawnCS;
         RHI::RHIShaderBytecode m_SpawnCS;
         RHI::RHIShaderBytecode m_FinalizeIndirectCS;
+        RHI::RHIShaderBytecode m_InitRibbonTrailsCS;
+        RHI::RHIShaderBytecode m_PrepareRibbonTickCS;
+        RHI::RHIShaderBytecode m_UpdateRibbonTrailsAndBuildCS;
+        RHI::RHIShaderBytecode m_FinalizeRibbonIndirectCS;
 
         RHI::RHIPipelineLayout m_LayoutWriteArgs;
         RHI::RHIPipelineLayout m_LayoutIndirectDispatch;
+        RHI::RHIPipelineLayout m_LayoutRibbonBuild;
         nri::Pipeline* m_PrepareEventRingPipeline = nullptr;
         nri::Pipeline* m_InitPoolPipeline = nullptr;
         nri::Pipeline* m_PrepareTickPipeline = nullptr;
@@ -251,6 +281,10 @@ namespace Kite::Passes {
         nri::Pipeline* m_ReserveSpawnPipeline = nullptr;
         nri::Pipeline* m_SpawnPipeline = nullptr;
         nri::Pipeline* m_FinalizeIndirectPipeline = nullptr;
+        nri::Pipeline* m_InitRibbonTrailsPipeline = nullptr;
+        nri::Pipeline* m_PrepareRibbonTickPipeline = nullptr;
+        nri::Pipeline* m_UpdateRibbonTrailsAndBuildPipeline = nullptr;
+        nri::Pipeline* m_FinalizeRibbonIndirectPipeline = nullptr;
 
         RHI::RHIBuffer m_DummyBridgeBuffer;
         RHI::RHIBuffer m_DummyForceFieldBuffer;
@@ -275,6 +309,7 @@ namespace Kite::Passes {
         uint32_t m_LastFrameBarrierCount = 0u;
         uint32_t m_LastFrameDispatchCount = 0u;
         std::vector<uint8_t> m_ScratchCBBytes;
+        std::vector<uint8_t> m_ScratchRibbonCBBytes;
         std::vector<PreparedStep> m_PreparedSteps;
         std::vector<VFXGpuAsyncPoolTelemetry> m_LatestAsyncTelemetry;
         std::unordered_map<uint64_t, std::shared_ptr<const VFXReadyGeneration>> m_CustomGenerations;

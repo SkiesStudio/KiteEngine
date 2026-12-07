@@ -178,9 +178,11 @@ namespace Kite::Passes {
 
                     const RHI::RHIBuffer* gpuParticlesBuf = nullptr;
                     const RHI::RHIBuffer* gpuAliveIndicesBuf = nullptr;
+                    const RHI::RHIBuffer* gpuRibbonNodesBuf = nullptr;
+                    const RHI::RHIBuffer* gpuRibbonIndicesBuf = nullptr;
                     const RHI::RHIBuffer* gpuIndirectArgsBuf = nullptr;
 
-                    if (batch.GeometryMode == VFXGeometryMode::Ribbon) {
+                    if (batch.GeometryMode == VFXGeometryMode::Ribbon && !batch.IsGpuIndirect) {
                         if (batch.RibbonNodeCount == 0 || batch.RibbonIndexCount == 0 ||
                             batch.RibbonNodeOffset + batch.RibbonNodeCount > vfx.RibbonNodes.size() ||
                             batch.RibbonIndexOffset + batch.RibbonIndexCount > vfx.RibbonIndices.size()) {
@@ -221,6 +223,16 @@ namespace Kite::Passes {
                         if (batch.GeometryMode == VFXGeometryMode::Mesh &&
                             (!batch.MeshView || !batch.MeshView->IsValid())) {
                             continue;
+                        }
+                        if (batch.GeometryMode == VFXGeometryMode::Ribbon) {
+                            if (!gpuView.IsRibbon ||
+                                !gpuView.RibbonNodesBuffer || !gpuView.RibbonNodesBuffer->IsValid() ||
+                                !gpuView.RibbonIndicesBuffer || !gpuView.RibbonIndicesBuffer->IsValid()) {
+                                continue;
+                            }
+                            batchRibbonIndexCount = 1u;
+                            gpuRibbonNodesBuf = gpuView.RibbonNodesBuffer;
+                            gpuRibbonIndicesBuf = gpuView.RibbonIndicesBuffer;
                         }
                         batchBaseOffset = 0u;
                         batchBaseIndexOffset = 0u;
@@ -370,6 +382,8 @@ namespace Kite::Passes {
                     item.GpuPoolKey = batch.GpuPoolKey;
                     item.GpuParticlesBuffer = gpuParticlesBuf;
                     item.GpuAliveIndicesBuffer = gpuAliveIndicesBuf;
+                    item.GpuRibbonNodesBuffer = gpuRibbonNodesBuf;
+                    item.GpuRibbonIndicesBuffer = gpuRibbonIndicesBuf;
                     item.GpuIndirectArgsBuffer = gpuIndirectArgsBuf;
                     if (item.IsGpuIndirect) {
                         uint32_t gpuSetIdx = 0u;
@@ -666,9 +680,13 @@ namespace Kite::Passes {
                                         ? draw.GpuAliveIndicesBuffer->GetSRV()
                                         : activeSlot.IndicesBuffer.GetSRV();
                                 } else if (address.RegisterIndex == 2u) {
-                                    desc = activeSlot.RibbonNodesBuffer.IsValid()
-                                        ? activeSlot.RibbonNodesBuffer.GetSRV()
-                                        : m_DummyRibbonBuffer.GetSRV();
+                                    if (draw.IsGpuIndirect && draw.GeometryMode == VFXGeometryMode::Ribbon && draw.GpuRibbonNodesBuffer) {
+                                        desc = draw.GpuRibbonNodesBuffer->GetSRV();
+                                    } else {
+                                        desc = activeSlot.RibbonNodesBuffer.IsValid()
+                                            ? activeSlot.RibbonNodesBuffer.GetSRV()
+                                            : m_DummyRibbonBuffer.GetSRV();
+                                    }
                                 } else if (address.RegisterIndex == 3u) desc = activeSlot.HeadersBuffer.GetSRV();
                                 else if (address.RegisterIndex == 4u) {
                                     desc = activeSlot.CustomDataBuffer.IsValid()
@@ -840,10 +858,14 @@ namespace Kite::Passes {
                             !draw.GpuParticlesBuffer || !draw.GpuAliveIndicesBuffer) {
                             continue;
                         }
+                        nri::Descriptor* ribbonSRV =
+                            (draw.GeometryMode == VFXGeometryMode::Ribbon && draw.GpuRibbonNodesBuffer)
+                                ? draw.GpuRibbonNodesBuffer->GetSRV()
+                                : dummyRibbonSRV;
                         if (!activeSlot.DescriptorPool.UpdateBufferRange(draw.GpuSpace7Set, 0u, 0u, {
                                 draw.GpuParticlesBuffer->GetSRV(),
                                 draw.GpuAliveIndicesBuffer->GetSRV(),
-                                dummyRibbonSRV,
+                                ribbonSRV,
                                 activeSlot.HeadersBuffer.GetSRV(),
                                 dummyCustomSRV})) {
                             outError = "VFXTranslucentPass: failed to update GPU indirect space7 descriptor set";

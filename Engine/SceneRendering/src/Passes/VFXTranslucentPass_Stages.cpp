@@ -45,6 +45,12 @@ namespace Kite::Passes {
                     !graph.DeclareBuffer(passName, draw.GpuIndirectArgsBuffer->AcquireLease(), RHIAccess::ArgumentBuffer)) {
                     return false;
                 }
+                if (draw.GeometryMode == VFXGeometryMode::Ribbon &&
+                    (!draw.GpuRibbonNodesBuffer || !draw.GpuRibbonIndicesBuffer ||
+                     !graph.DeclareBuffer(passName, draw.GpuRibbonNodesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                     !graph.DeclareBuffer(passName, draw.GpuRibbonIndicesBuffer->AcquireLease(), RHIAccess::IndexBuffer))) {
+                    return false;
+                }
             }
             if (draw.UseMaterialGraph && draw.GraphDrawIndex < activeSlot.GraphDraws.size()) {
                 const auto& gres = activeSlot.GraphDraws[draw.GraphDrawIndex];
