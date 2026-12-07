@@ -167,6 +167,16 @@ namespace Kite {
         outConfig.SortLayer = block.GetInt("sortLayer", outConfig.SortLayer);
         outConfig.SortOrder = block.GetInt("sortOrder", outConfig.SortOrder);
         outConfig.IncludeInReflectionCaptures = block.GetBool("includeInReflectionCaptures", outConfig.IncludeInReflectionCaptures);
+        if (block.HasProperty("offscreenResolution")) {
+            const std::string resStr = block.GetString("offscreenResolution", "Full");
+            if (resStr == "Quarter") {
+                outConfig.OffscreenResolution = VFXOffscreenResolution::Quarter;
+            } else if (resStr == "Half") {
+                outConfig.OffscreenResolution = VFXOffscreenResolution::Half;
+            } else {
+                outConfig.OffscreenResolution = VFXOffscreenResolution::Full;
+            }
+        }
 
         outConfig.LightingEnabled = block.GetBool("lightingEnabled", outConfig.LightingEnabled);
         if (block.HasProperty("shadingModel")) {

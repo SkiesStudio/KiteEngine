@@ -185,7 +185,12 @@ namespace Kite {
                 return std::any_of(skin.SubmeshMaterials.begin(), skin.SubmeshMaterials.end(), materialRequiresRefraction);
             }));
         const bool hasSoftVFX = base.AllowCaptureParticlesAndOverlays && settings.EnableParticles &&
-            m_VFXTranslucentPass && !world.VFX.IsEmpty() && world.VFX.AnySoftParticles();
+            m_VFXTranslucentPass && !world.VFX.IsEmpty() &&
+            (world.VFX.AnySoftParticles() ||
+             world.VFX.HasOffscreenTranslucent(true, VFXRenderResolution::Half) ||
+             world.VFX.HasOffscreenTranslucent(true, VFXRenderResolution::Quarter) ||
+             world.VFX.HasOffscreenTranslucent(false, VFXRenderResolution::Half) ||
+             world.VFX.HasOffscreenTranslucent(false, VFXRenderResolution::Quarter));
         base.CopyVFXDepth = hasSoftVFX && base.SampleCount == 1 && inputs.sceneDepthDSV && inputs.sceneDepthTexture;
 
         s.activeDecalIndices.clear();

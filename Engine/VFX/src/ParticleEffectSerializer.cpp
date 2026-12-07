@@ -132,6 +132,10 @@ namespace Kite {
         if (config.SortLayer != 0) block.SetInt("sortLayer", config.SortLayer);
         if (config.SortOrder != 0) block.SetInt("sortOrder", config.SortOrder);
         if (config.IncludeInReflectionCaptures) block.SetBool("includeInReflectionCaptures", true);
+        if (config.OffscreenResolution != VFXOffscreenResolution::Full) {
+            block.SetString("offscreenResolution",
+                            config.OffscreenResolution == VFXOffscreenResolution::Quarter ? "Quarter" : "Half");
+        }
 
         block.SetBool("lightingEnabled", config.LightingEnabled);
         block.SetString("shadingModel", ShadingModelToString(config.ShadingModel));

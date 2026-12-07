@@ -573,6 +573,17 @@ namespace Kite::Detail::SceneExtract {
             VFXEmitterHeader header{};
             ResolveBatchMaterialAndHeader(batch, header, stack.Config, resources);
             batch.IsOpaqueOrCutoutMesh = (batch.GeometryMode == VFXGeometryMode::Mesh && batch.Material.DepthWrite);
+            if (!batch.IsOpaqueOrCutoutMesh && batch.BlendMode != VFXBlendMode::Multiply) {
+                if (stack.Config.OffscreenResolution == VFXOffscreenResolution::Half) {
+                    batch.RenderResolution = VFXRenderResolution::Half;
+                } else if (stack.Config.OffscreenResolution == VFXOffscreenResolution::Quarter) {
+                    batch.RenderResolution = VFXRenderResolution::Quarter;
+                } else {
+                    batch.RenderResolution = VFXRenderResolution::Full;
+                }
+            } else {
+                batch.RenderResolution = VFXRenderResolution::Full;
+            }
             batch.RequiresViewSort = batch.IsGpuIndirect && !batch.IsOpaqueOrCutoutMesh &&
                 (batch.GeometryMode != VFXGeometryMode::Ribbon) &&
                 (batch.BlendMode == VFXBlendMode::AlphaBlend ||

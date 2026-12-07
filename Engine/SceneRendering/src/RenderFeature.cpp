@@ -368,9 +368,19 @@ namespace Kite {
                     });
                 }
                 if (bs->VFXTranslucentPass) {
+                    const bool allowOffscreenRes = ctx.World && base->SampleCount == 1u;
+                    const bool preHalf = allowOffscreenRes &&
+                        ctx.World->VFX.HasOffscreenTranslucent(true, VFXRenderResolution::Half);
+                    const bool preQuarter = allowOffscreenRes &&
+                        ctx.World->VFX.HasOffscreenTranslucent(true, VFXRenderResolution::Quarter);
+                    const bool postHalf = allowOffscreenRes &&
+                        ctx.World->VFX.HasOffscreenTranslucent(false, VFXRenderResolution::Half);
+                    const bool postQuarter = allowOffscreenRes &&
+                        ctx.World->VFX.HasOffscreenTranslucent(false, VFXRenderResolution::Quarter);
                     bs->VFXTranslucentPass->ResetViewPreparation();
                     bs->VFXTranslucentPass->PreTransparentStage().SetFrameInputs({
                         pp->HasVFXPre, true, pp->VFXPreCopyDepth, base->CopyVFXDepth, pp->UseFog,
+                        preHalf, preQuarter,
                         base->SampleCount, base->Width, base->Height, bs->ViewportPixelRect, base->SceneTargetFormat, base->DepthFormat,
                         base->BaseSceneColorRes, base->SceneDepth, pp->VFXPreDepthRes, pp->FogIntegrated, pp->FogResolved,
                         lt->DDGIOutput, lt->DDGIDistanceOutput,
@@ -379,6 +389,7 @@ namespace Kite {
                     });
                     bs->VFXTranslucentPass->PostTransparentStage().SetFrameInputs({
                         pp->HasVFXPost, false, pp->VFXPostCopyDepth, base->CopyVFXDepth, pp->UseFog,
+                        postHalf, postQuarter,
                         base->SampleCount, base->Width, base->Height, bs->ViewportPixelRect, base->SceneTargetFormat, base->DepthFormat,
                         base->BaseSceneColorRes, base->SceneDepth, pp->VFXPostDepthRes, pp->FogIntegrated, pp->FogResolved,
                         lt->DDGIOutput, lt->DDGIDistanceOutput,

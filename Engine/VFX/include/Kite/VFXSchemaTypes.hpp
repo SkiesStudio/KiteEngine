@@ -36,6 +36,12 @@ namespace Kite {
         SleepAfterDrain = 1
     };
 
+    enum class VFXOffscreenResolution : uint8_t {
+        Full = 0,
+        Half = 1,
+        Quarter = 2
+    };
+
     enum class VFXQualityLevel : uint8_t {
         Low = 0,
         Medium = 1,

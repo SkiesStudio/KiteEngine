@@ -559,6 +559,8 @@ namespace Kite {
         uint64_t GetLastProductVFXViewKey() const { return m_LastVFXViewKey; }
         KITE_API uint32_t GetLastVFXSimulationBarrierCount() const;
         KITE_API uint32_t GetLastVFXSimulationDispatchCount() const;
+        KITE_API uint32_t GetLastVFXOffscreenDrawCount() const;
+        KITE_API uint32_t GetLastVFXFullResDrawCount() const;
         KITE_API const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
         KITE_API void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
         KITE_API void UnregisterVFXCustomGeneration(uint64_t customKey);

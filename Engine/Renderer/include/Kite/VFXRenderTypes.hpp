@@ -47,6 +47,12 @@ namespace Kite {
         Local = 1
     };
 
+    enum class VFXRenderResolution : uint8_t {
+        Full = 0,
+        Half = 1,
+        Quarter = 2
+    };
+
     // =========================================================================
     // SM 6.0 space7 Binary Draw Contracts (ARCHITECTURE.md §4.2 - §4.3)
     // =========================================================================
@@ -273,6 +279,7 @@ namespace Kite {
         bool CastShadows = false;
         bool IsOpaqueOrCutoutMesh = false;
         bool RibbonAxial = false;
+        VFXRenderResolution RenderResolution = VFXRenderResolution::Full;
         float MaxMiterRatio = 2.0f;
 
         // Rendering params copied cleanly on CPU (zero ParticlePool copy!)
@@ -613,6 +620,16 @@ namespace Kite {
             for (const auto& b : Batches) {
                 if (b.IsOpaqueOrCutoutMesh) continue;
                 if (HasBatchTranslucentGeom(b) && (b.SoftnessDistance > 0.0f || b.Material.UseMaterialGraph)) return true;
+            }
+            return false;
+        }
+
+        bool HasOffscreenTranslucent(bool preTransparent, VFXRenderResolution res) const {
+            if (res == VFXRenderResolution::Full) return false;
+            for (const auto& b : Batches) {
+                if (b.IsOpaqueOrCutoutMesh) continue;
+                if ((b.SortLayer < 0) != preTransparent) continue;
+                if (b.RenderResolution == res && HasBatchTranslucentGeom(b)) return true;
             }
             return false;
         }

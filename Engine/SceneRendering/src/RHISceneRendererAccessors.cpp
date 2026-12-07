@@ -524,6 +524,18 @@ namespace Kite {
             : 0u;
     }
 
+    uint32_t RHISceneRenderer::GetLastVFXOffscreenDrawCount() const {
+        return (m_VFXTranslucentPass && m_VFXTranslucentPass->IsInitialized())
+            ? m_VFXTranslucentPass->GetLastOffscreenDrawCount()
+            : 0u;
+    }
+
+    uint32_t RHISceneRenderer::GetLastVFXFullResDrawCount() const {
+        return (m_VFXTranslucentPass && m_VFXTranslucentPass->IsInitialized())
+            ? m_VFXTranslucentPass->GetLastFullResDrawCount()
+            : 0u;
+    }
+
     bool RHISceneRenderer::InspectVFXViewSortForTest(uint64_t viewKey,
                                                    uint64_t poolKey,
                                                    VFXGpuViewSortReadback& out) const {

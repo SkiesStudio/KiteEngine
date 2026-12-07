@@ -67,6 +67,7 @@ namespace Kite::Passes {
         bool UseMaterialGraph = false;
         uint32_t GraphDrawIndex = UINT32_MAX;
         bool IsGpuIndirect = false;
+        VFXRenderResolution RenderResolution = VFXRenderResolution::Full;
         uint64_t GpuPoolKey = 0ull;
         const RHI::RHIBuffer* GpuParticlesBuffer = nullptr;
         const RHI::RHIBuffer* GpuAliveIndicesBuffer = nullptr;
@@ -82,6 +83,8 @@ namespace Kite::Passes {
         bool CopyDepth = false;
         bool UseSoftDepth = false;
         bool UseFog = false;
+        bool HasHalfRes = false;
+        bool HasQuarterRes = false;
         uint8_t SampleCount = 1;
         uint32_t Width = 0;
         uint32_t Height = 0;
@@ -125,6 +128,8 @@ namespace Kite::Passes {
         private:
             VFXTranslucentPass* m_Owner = nullptr;
             bool m_PreTransparent = false;
+            bool m_ActiveHalfRes = false;
+            bool m_ActiveQuarterRes = false;
             std::optional<VFXStageBinding> m_Binding;
             PassRecorder m_Recorder;
         };
@@ -175,7 +180,9 @@ namespace Kite::Passes {
                              uint32_t width,
                              uint32_t height,
                              ViewContext& viewCtx,
-                             std::string& outError);
+                             std::string& outError,
+                             bool hasHalfRes = false,
+                             bool hasQuarterRes = false);
 
         bool HasOpaqueMeshDraws() const;
 
@@ -247,7 +254,8 @@ namespace Kite::Passes {
                                            bool sssTerms = false,
                                            bool reverseWinding = false,
                                            bool receiverPrepPass = false,
-                                           bool depthEqual = false);
+                                           bool depthEqual = false,
+                                           bool offscreenAccum = false);
 
         nri::Pipeline* GetOrCreateVelocityMeshPipeline(nri::Format depthFormat,
                                                        CullMode cull = CullMode::None,
@@ -255,8 +263,26 @@ namespace Kite::Passes {
 
         uint32_t GetLastDrawCallCount() const { return m_LastDrawCallCount; }
         uint32_t GetLastRenderedParticleCount() const { return m_LastRenderedParticleCount; }
+        uint32_t GetLastOffscreenDrawCount() const { return m_LastOffscreenDrawCount; }
+        uint32_t GetLastFullResDrawCount() const { return m_LastFullResDrawCount; }
 
     private:
+        struct alignas(256) VFXOffscreenCompositeConstants {
+            glm::mat4 Projection{1.0f};
+            glm::vec4 FullExtentAndInv{1.0f};
+            glm::vec4 OffExtentAndInv{1.0f};
+            glm::vec4 BilateralParams{2.0f, 1.0f, 0.0f, 0.0f};
+            uint32_t  Padding[36]{};
+        };
+        static_assert(sizeof(VFXOffscreenCompositeConstants) == 256, "VFXOffscreenCompositeConstants must be 256 bytes");
+
+        struct OffscreenTierTargets {
+            RHI::RHITexture ColorTex;
+            RHI::RHITexture LinearDepthTex;
+            RHI::RHITexture DepthTex;
+            uint32_t Width = 0u;
+            uint32_t Height = 0u;
+        };
         struct VFXGraphDrawResources {
             std::shared_ptr<const CustomReadyGeneration> Generation;
             nri::Pipeline* Pipeline = nullptr;
@@ -280,13 +306,17 @@ namespace Kite::Passes {
             RHI::RHIBuffer RibbonNodesBuffer;
             RHI::RHIBuffer RibbonIndexBuffer;
             RHI::RHIBuffer VelocityMatBuffer;
+            RHI::RHIBuffer OffscreenCBVBuffer;
             RHI::RHIDescriptorPool DescriptorPool;
             RHI::RHIDescriptorPool GraphDescriptorPool;
+            RHI::RHIDescriptorPool OffscreenDescPool;
             nri::DescriptorSet* Space2Set = nullptr;
             nri::DescriptorSet* Space3Set = nullptr;
             nri::DescriptorSet* Space5Set = nullptr;
             nri::DescriptorSet* Space7Set = nullptr;
             nri::DescriptorSet* VelocitySpace2Set = nullptr;
+            std::array<nri::DescriptorSet*, 4> OffscreenDSSets{};
+            std::array<nri::DescriptorSet*, 4> OffscreenCompSets{};
             std::array<RHI::RHIResourceHandle, 4> BoundSpace3SRVs{};
             uint64_t TrackedGpuBytes = 0ull;
             std::vector<nri::DescriptorSet*> Space1Sets;
@@ -324,6 +354,9 @@ namespace Kite::Passes {
                                 const char* passName,
                                 const SceneFrameState& fs,
                                 const FrameSlot& activeSlot) const;
+        bool EnsureOffscreenTierTargets(VFXRenderResolution res, uint32_t fullW, uint32_t fullH);
+        nri::Pipeline* GetOrCreateOffscreenDepthDownsamplePipeline();
+        nri::Pipeline* GetOrCreateOffscreenCompositePipeline(nri::Format colorFormat);
         void UpdateSlotTelemetry(FrameSlot& slot);
 
         RHI::RHIDevice* m_Device = nullptr;
@@ -338,9 +371,14 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_ReceiverPrepPixelShader;
         RHI::RHIShaderBytecode m_VelocityMeshVertexShader;
         RHI::RHIShaderBytecode m_VelocityMeshPixelShader;
+        RHI::RHIShaderBytecode m_OffscreenFullscreenVS;
+        RHI::RHIShaderBytecode m_OffscreenDepthDownsamplePS;
+        RHI::RHIShaderBytecode m_OffscreenBilateralCompositePS;
         VFXShaderReflectionAudit m_ReflectionAudit{};
         RHI::RHIPipelineLayout m_PipelineLayout;
         RHI::RHIPipelineLayout m_VelocityParticlePipelineLayout;
+        RHI::RHIPipelineLayout m_OffscreenLayout;
+        std::array<OffscreenTierTargets, 2> m_OffscreenTargets{};
 
         RHI::RHIBuffer m_QuadIndexBuffer;
         RHI::RHIBuffer m_DummyRibbonBuffer;
@@ -380,6 +418,8 @@ namespace Kite::Passes {
 
         uint32_t m_LastDrawCallCount = 0;
         uint32_t m_LastRenderedParticleCount = 0;
+        uint32_t m_LastOffscreenDrawCount = 0;
+        uint32_t m_LastFullResDrawCount = 0;
     };
 
 } // namespace Kite::Passes

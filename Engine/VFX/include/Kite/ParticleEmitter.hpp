@@ -153,6 +153,7 @@ namespace Kite {
         int32_t SortLayer = 0;
         int32_t SortOrder = 0;
         bool IncludeInReflectionCaptures = false;
+        VFXOffscreenResolution OffscreenResolution = VFXOffscreenResolution::Full;
 
         // Shape
         ParticleEmitterShape Shape;

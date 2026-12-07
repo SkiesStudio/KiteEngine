@@ -15,7 +15,9 @@ namespace Kite::Passes {
                                                uint32_t width,
                                                uint32_t height,
                                                ViewContext& viewCtx,
-                                               std::string& outError) {
+                                               std::string& outError,
+                                               bool hasHalfRes,
+                                               bool hasQuarterRes) {
         if (!PrepareSharedGeometryAndDraws(fs, useSoftDepth, useFog, softDepthTex, width, height, viewCtx, outError)) {
             return false;
         }
@@ -67,130 +69,222 @@ namespace Kite::Passes {
             return false;
         }
 
-        if (!graph.DeclareRead(targetPassName, fs.ForwardPass->GetSceneConstantBuffer().GetCBV()) ||
-            !graph.DeclareRead(targetPassName, fs.ForwardPass->GetWindConstantBuffer().GetCBV()) ||
-            !graph.DeclareRead(targetPassName, fs.ForwardPass->GetLightBuffer().GetCBV()) ||
-            !graph.DeclareRead(targetPassName, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV()) ||
-            !graph.DeclareRead(targetPassName, fogCBV) ||
-            !graph.DeclareRead(targetPassName, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV()) ||
-            !graph.DeclareRead(targetPassName, activeSlot.DrawCBVBuffer.GetCBV()) ||
-            !graph.DeclareBuffer(targetPassName, m_QuadIndexBuffer.AcquireLease(), RHIAccess::IndexBuffer) ||
-            !graph.DeclareRead(targetPassName, activeSlot.Space2Set) ||
-            !graph.DeclareRead(targetPassName, activeSlot.Space5Set) ||
-            !graph.DeclareRead(targetPassName, activeSlot.Space7Set) ||
-            !DeclareSpace3Reads(graph, targetPassName, fs, activeSlot) ||
-            !graph.DeclareRead(targetPassName, defaultIrr->GetSRV()) ||
-            !graph.DeclareRead(targetPassName, defaultPref->GetSRV()) ||
-            !graph.DeclareRead(targetPassName, defaultBRDF->GetSRV()) ||
-            !graph.DeclareRead(targetPassName, opaqueColorSRV) ||
-            !graph.DeclareRead(targetPassName, softDepthSRV) ||
-            !graph.DeclareRead(targetPassName, fogIntSRV) ||
-            !graph.DeclareRead(targetPassName, fogMediaSRV) ||
-            !graph.DeclareBuffer(targetPassName, activeSlot.ParticlesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
-            !graph.DeclareBuffer(targetPassName, activeSlot.IndicesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
-            !graph.DeclareBuffer(targetPassName, activeSlot.RibbonNodesBuffer.IsValid() ? activeSlot.RibbonNodesBuffer.AcquireLease() : m_DummyRibbonBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
-            !graph.DeclareBuffer(targetPassName, m_DummyRibbonBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
-            !graph.DeclareBuffer(targetPassName, activeSlot.HeadersBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
-            !graph.DeclareBuffer(targetPassName, activeSlot.CustomDataBuffer.IsValid() ? activeSlot.CustomDataBuffer.AcquireLease() : m_DummyCustomDataBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
-            !graph.DeclareBuffer(targetPassName, m_DummyCustomDataBuffer.AcquireLease(), RHIAccess::ShaderResourceRead)) {
-            outError = "VFXTranslucentPass: failed to declare RenderGraph reads";
-            return false;
-        }
-        if (activeSlot.RibbonIndexBuffer.IsValid() && !m_ScratchRibbonIndices.empty()) {
-            if (!graph.DeclareBuffer(targetPassName, activeSlot.RibbonIndexBuffer.AcquireLease(), RHIAccess::IndexBuffer)) {
-                outError = "VFXTranslucentPass: failed to declare ribbon index buffer read";
+        auto resolveDrawTier = [&](const VFXPreparedDrawItem& draw) -> VFXRenderResolution {
+            if (!draw.UseMaterialGraph) {
+                if (draw.RenderResolution == VFXRenderResolution::Half && hasHalfRes) {
+                    return VFXRenderResolution::Half;
+                }
+                if (draw.RenderResolution == VFXRenderResolution::Quarter && hasQuarterRes) {
+                    return VFXRenderResolution::Quarter;
+                }
+            }
+            return VFXRenderResolution::Full;
+        };
+
+        auto declareAccumPassReads = [&](const char* passName, VFXRenderResolution resFilter) -> bool {
+            if (!graph.DeclareRead(passName, fs.ForwardPass->GetSceneConstantBuffer().GetCBV()) ||
+                !graph.DeclareRead(passName, fs.ForwardPass->GetWindConstantBuffer().GetCBV()) ||
+                !graph.DeclareRead(passName, fs.ForwardPass->GetLightBuffer().GetCBV()) ||
+                !graph.DeclareRead(passName, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV()) ||
+                !graph.DeclareRead(passName, fogCBV) ||
+                !graph.DeclareRead(passName, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV()) ||
+                !graph.DeclareRead(passName, activeSlot.DrawCBVBuffer.GetCBV()) ||
+                !graph.DeclareBuffer(passName, m_QuadIndexBuffer.AcquireLease(), RHIAccess::IndexBuffer) ||
+                !graph.DeclareRead(passName, activeSlot.Space2Set) ||
+                !graph.DeclareRead(passName, activeSlot.Space5Set) ||
+                !graph.DeclareRead(passName, activeSlot.Space7Set) ||
+                !DeclareSpace3Reads(graph, passName, fs, activeSlot) ||
+                !graph.DeclareRead(passName, defaultIrr->GetSRV()) ||
+                !graph.DeclareRead(passName, defaultPref->GetSRV()) ||
+                !graph.DeclareRead(passName, defaultBRDF->GetSRV()) ||
+                !graph.DeclareRead(passName, opaqueColorSRV) ||
+                !graph.DeclareRead(passName, softDepthSRV) ||
+                !graph.DeclareRead(passName, fogIntSRV) ||
+                !graph.DeclareRead(passName, fogMediaSRV) ||
+                !graph.DeclareBuffer(passName, activeSlot.ParticlesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                !graph.DeclareBuffer(passName, activeSlot.IndicesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                !graph.DeclareBuffer(passName, activeSlot.RibbonNodesBuffer.IsValid() ? activeSlot.RibbonNodesBuffer.AcquireLease() : m_DummyRibbonBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                !graph.DeclareBuffer(passName, m_DummyRibbonBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                !graph.DeclareBuffer(passName, activeSlot.HeadersBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                !graph.DeclareBuffer(passName, activeSlot.CustomDataBuffer.IsValid() ? activeSlot.CustomDataBuffer.AcquireLease() : m_DummyCustomDataBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                !graph.DeclareBuffer(passName, m_DummyCustomDataBuffer.AcquireLease(), RHIAccess::ShaderResourceRead)) {
+                outError = "VFXTranslucentPass: failed to declare RenderGraph reads";
+                return false;
+            }
+            if (activeSlot.RibbonIndexBuffer.IsValid() && !m_ScratchRibbonIndices.empty()) {
+                if (!graph.DeclareBuffer(passName, activeSlot.RibbonIndexBuffer.AcquireLease(), RHIAccess::IndexBuffer)) {
+                    outError = "VFXTranslucentPass: failed to declare ribbon index buffer read";
+                    return false;
+                }
+            }
+
+            bool anyGraphDraw = false;
+            for (const auto& draw : m_PreparedDraws) {
+                if (draw.IsOpaqueOrCutoutMesh || draw.PreTransparent != preTransparentStage) continue;
+                if (resolveDrawTier(draw) != resFilter) continue;
+                if (draw.IsGpuIndirect) {
+                    if (!draw.GpuSpace7Set || !draw.GpuParticlesBuffer || !draw.GpuAliveIndicesBuffer || !draw.GpuIndirectArgsBuffer ||
+                        !graph.DeclareRead(passName, draw.GpuSpace7Set) ||
+                        !graph.DeclareBuffer(passName, draw.GpuParticlesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                        !graph.DeclareBuffer(passName, draw.GpuAliveIndicesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                        !graph.DeclareBuffer(passName, draw.GpuIndirectArgsBuffer->AcquireLease(), RHIAccess::ArgumentBuffer)) {
+                        outError = "VFXTranslucentPass: failed to declare GPU indirect buffer reads";
+                        return false;
+                    }
+                    if (draw.GeometryMode == VFXGeometryMode::Ribbon &&
+                        (!draw.GpuRibbonNodesBuffer || !draw.GpuRibbonIndicesBuffer ||
+                         !graph.DeclareBuffer(passName, draw.GpuRibbonNodesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                         !graph.DeclareBuffer(passName, draw.GpuRibbonIndicesBuffer->AcquireLease(), RHIAccess::IndexBuffer))) {
+                        outError = "VFXTranslucentPass: failed to declare GPU indirect ribbon buffer reads";
+                        return false;
+                    }
+                }
+                if (draw.GeometryMode == VFXGeometryMode::Mesh && draw.MeshView &&
+                    !SceneDrawListBuilder::DeclareMesh(graph, *m_Device, passName, *draw.MeshView)) {
+                    outError = "VFXTranslucentPass: failed to declare translucent mesh buffers";
+                    return false;
+                }
+                if (draw.UseMaterialGraph && draw.GraphDrawIndex < activeSlot.GraphDraws.size()) {
+                    anyGraphDraw = true;
+                    const auto& gres = activeSlot.GraphDraws[draw.GraphDrawIndex];
+                    for (const auto& buf : gres.ConstantBuffers) {
+                        if (!graph.DeclareRead(passName, buf.GetCBV())) {
+                            outError = "VFXTranslucentPass: failed to declare graph cbuffer read";
+                            return false;
+                        }
+                    }
+                    for (auto* set : gres.Sets) {
+                        if (!graph.DeclareRead(passName, set)) {
+                            outError = "VFXTranslucentPass: failed to declare graph descriptor set read";
+                            return false;
+                        }
+                    }
+                    for (const auto& tex : gres.Textures) {
+                        if (tex && tex->GetSRV() && !graph.DeclareRead(passName, tex->GetSRV())) {
+                            outError = "VFXTranslucentPass: failed to declare graph texture read";
+                            return false;
+                        }
+                    }
+                } else {
+                    if (!graph.DeclareRead(passName, draw.MaterialSet) ||
+                        !graph.DeclareRead(passName, draw.TextureSRV) ||
+                        !graph.DeclareRead(passName, draw.NormalSRV)) {
+                        outError = "VFXTranslucentPass: failed to declare material descriptor reads";
+                        return false;
+                    }
+                }
+            }
+            if (anyGraphDraw) {
+                if ((fs.AdditiveFogCBV && !graph.DeclareRead(passName, fs.AdditiveFogCBV)) ||
+                    !graph.DeclareRead(passName, fs.ShadowsPass->GetCascadedShadows().GetConstantsCBV()) ||
+                    !graph.DeclareRead(passName, fs.ShadowsPass->GetLocalShadows().GetConstantsCBV()) ||
+                    !graph.DeclareRead(passName, fs.ShadowsPass->GetCascadedShadows().GetSRV()) ||
+                    !graph.DeclareRead(passName, fs.ShadowsPass->GetLocalShadows().GetSRV()) ||
+                    (fs.ForwardPass->GetAreaLightLTC().IsValid() &&
+                     !graph.DeclareRead(passName, fs.ForwardPass->GetAreaLightLTC().GetSRV()))) {
+                    outError = "VFXTranslucentPass: failed to declare graph lighting reads";
+                    return false;
+                }
+                if (fs.UseDDGI) {
+                    if ((fs.DDGIIrradTex && fs.DDGIIrradTex->GetSRV() &&
+                         !graph.DeclareRead(passName, fs.DDGIIrradTex->GetSRV())) ||
+                        (fs.DDGIDistTex && fs.DDGIDistTex->GetSRV() &&
+                         !graph.DeclareRead(passName, fs.DDGIDistTex->GetSRV()))) {
+                        outError = "VFXTranslucentPass: failed to declare graph DDGI reads";
+                        return false;
+                    }
+                }
+                for (const auto& probeTex : fs.EnvCoordinator->GetActiveProbePrefilters()) {
+                    if (probeTex && probeTex->IsValid() && !fs.FeedbackFilter.IsFeedbackTexture(*probeTex) &&
+                        !graph.DeclareRead(passName, probeTex->GetSRV())) {
+                        outError = "VFXTranslucentPass: failed to declare graph probe reads";
+                        return false;
+                    }
+                }
+                for (const auto& octTex : fs.EnvCoordinator->GetActiveProbeOctahedrals()) {
+                    if (octTex && octTex->IsValid() && !fs.FeedbackFilter.IsFeedbackTexture(*octTex) &&
+                        !graph.DeclareRead(passName, octTex->GetSRV())) {
+                        outError = "VFXTranslucentPass: failed to declare graph octahedral probe reads";
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+
+        if (HasStageTierDraws(m_PreparedDraws, preTransparentStage, VFXRenderResolution::Full, hasHalfRes, hasQuarterRes)) {
+            if (!declareAccumPassReads(targetPassName, VFXRenderResolution::Full)) {
                 return false;
             }
         }
 
-        bool anyGraphDraw = false;
-        for (const auto& draw : m_PreparedDraws) {
-            if (draw.IsOpaqueOrCutoutMesh || draw.PreTransparent != preTransparentStage) continue;
-            if (draw.IsGpuIndirect) {
-                if (!draw.GpuSpace7Set || !draw.GpuParticlesBuffer || !draw.GpuAliveIndicesBuffer || !draw.GpuIndirectArgsBuffer ||
-                    !graph.DeclareRead(targetPassName, draw.GpuSpace7Set) ||
-                    !graph.DeclareBuffer(targetPassName, draw.GpuParticlesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
-                    !graph.DeclareBuffer(targetPassName, draw.GpuAliveIndicesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
-                    !graph.DeclareBuffer(targetPassName, draw.GpuIndirectArgsBuffer->AcquireLease(), RHIAccess::ArgumentBuffer)) {
-                    outError = "VFXTranslucentPass: failed to declare GPU indirect buffer reads";
-                    return false;
-                }
-                if (draw.GeometryMode == VFXGeometryMode::Ribbon &&
-                    (!draw.GpuRibbonNodesBuffer || !draw.GpuRibbonIndicesBuffer ||
-                     !graph.DeclareBuffer(targetPassName, draw.GpuRibbonNodesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
-                     !graph.DeclareBuffer(targetPassName, draw.GpuRibbonIndicesBuffer->AcquireLease(), RHIAccess::IndexBuffer))) {
-                    outError = "VFXTranslucentPass: failed to declare GPU indirect ribbon buffer reads";
-                    return false;
-                }
+        const std::array<std::pair<VFXRenderResolution, bool>, 2> offTiers = {{
+            { VFXRenderResolution::Half, hasHalfRes },
+            { VFXRenderResolution::Quarter, hasQuarterRes }
+        }};
+        for (const auto& [res, active] : offTiers) {
+            if (!active || !HasStageTierDraws(m_PreparedDraws, preTransparentStage, res, hasHalfRes, hasQuarterRes)) {
+                continue;
             }
-            if (draw.GeometryMode == VFXGeometryMode::Mesh && draw.MeshView &&
-                !SceneDrawListBuilder::DeclareMesh(graph, *m_Device, targetPassName, *draw.MeshView)) {
-                outError = "VFXTranslucentPass: failed to declare translucent mesh buffers";
+            const size_t tierIdx = (res == VFXRenderResolution::Quarter) ? 1u : 0u;
+            const size_t slotIdx = (preTransparentStage ? 0u : 2u) + tierIdx;
+            const auto& tierTargets = m_OffscreenTargets[tierIdx];
+            if (!tierTargets.ColorTex.IsValid() || !tierTargets.LinearDepthTex.IsValid() || !tierTargets.DepthTex.IsValid() ||
+                !activeSlot.OffscreenCBVBuffer.IsValid() || !activeSlot.OffscreenDSSets[slotIdx] || !activeSlot.OffscreenCompSets[slotIdx]) {
+                outError = "VFXTranslucentPass: offscreen tier targets or descriptors unavailable";
                 return false;
             }
-            if (draw.UseMaterialGraph && draw.GraphDrawIndex < activeSlot.GraphDraws.size()) {
-                anyGraphDraw = true;
-                const auto& gres = activeSlot.GraphDraws[draw.GraphDrawIndex];
-                for (const auto& buf : gres.ConstantBuffers) {
-                    if (!graph.DeclareRead(targetPassName, buf.GetCBV())) {
-                        outError = "VFXTranslucentPass: failed to declare graph cbuffer read";
-                        return false;
-                    }
-                }
-                for (auto* set : gres.Sets) {
-                    if (!graph.DeclareRead(targetPassName, set)) {
-                        outError = "VFXTranslucentPass: failed to declare graph descriptor set read";
-                        return false;
-                    }
-                }
-                for (const auto& tex : gres.Textures) {
-                    if (tex && tex->GetSRV() && !graph.DeclareRead(targetPassName, tex->GetSRV())) {
-                        outError = "VFXTranslucentPass: failed to declare graph texture read";
-                        return false;
-                    }
-                }
-            } else {
-                if (!graph.DeclareRead(targetPassName, draw.MaterialSet) ||
-                    !graph.DeclareRead(targetPassName, draw.TextureSRV) ||
-                    !graph.DeclareRead(targetPassName, draw.NormalSRV)) {
-                    outError = "VFXTranslucentPass: failed to declare material descriptor reads";
-                    return false;
-                }
-            }
-        }
-        if (anyGraphDraw) {
-            if ((fs.AdditiveFogCBV && !graph.DeclareRead(targetPassName, fs.AdditiveFogCBV)) ||
-                !graph.DeclareRead(targetPassName, fs.ShadowsPass->GetCascadedShadows().GetConstantsCBV()) ||
-                !graph.DeclareRead(targetPassName, fs.ShadowsPass->GetLocalShadows().GetConstantsCBV()) ||
-                !graph.DeclareRead(targetPassName, fs.ShadowsPass->GetCascadedShadows().GetSRV()) ||
-                !graph.DeclareRead(targetPassName, fs.ShadowsPass->GetLocalShadows().GetSRV()) ||
-                (fs.ForwardPass->GetAreaLightLTC().IsValid() &&
-                 !graph.DeclareRead(targetPassName, fs.ForwardPass->GetAreaLightLTC().GetSRV()))) {
-                outError = "VFXTranslucentPass: failed to declare graph lighting reads";
+
+            VFXOffscreenCompositeConstants offCB{};
+            offCB.Projection = fs.SceneConstants.Projection;
+            offCB.FullExtentAndInv = {
+                static_cast<float>(width),
+                static_cast<float>(height),
+                1.0f / static_cast<float>(std::max(1u, width)),
+                1.0f / static_cast<float>(std::max(1u, height))
+            };
+            offCB.OffExtentAndInv = {
+                static_cast<float>(tierTargets.Width),
+                static_cast<float>(tierTargets.Height),
+                1.0f / static_cast<float>(std::max(1u, tierTargets.Width)),
+                1.0f / static_cast<float>(std::max(1u, tierTargets.Height))
+            };
+            offCB.BilateralParams = { (res == VFXRenderResolution::Quarter) ? 4.0f : 2.0f, 1.5f, 0.0f, 0.0f };
+
+            const uint32_t cbOffsetBytes = static_cast<uint32_t>(slotIdx * sizeof(VFXOffscreenCompositeConstants));
+            if (!activeSlot.OffscreenCBVBuffer.UpdateData(&offCB, sizeof(offCB), cbOffsetBytes)) {
+                outError = "VFXTranslucentPass: failed to upload offscreen composite constants";
                 return false;
             }
-            if (fs.UseDDGI) {
-                if ((fs.DDGIIrradTex && fs.DDGIIrradTex->GetSRV() &&
-                     !graph.DeclareRead(targetPassName, fs.DDGIIrradTex->GetSRV())) ||
-                    (fs.DDGIDistTex && fs.DDGIDistTex->GetSRV() &&
-                     !graph.DeclareRead(targetPassName, fs.DDGIDistTex->GetSRV()))) {
-                    outError = "VFXTranslucentPass: failed to declare graph DDGI reads";
-                    return false;
-                }
+            // Note: never bind LinearDepthTex into OffscreenDSSets since DepthDownsample writes LinearDepthTex as ColorAttachment
+            if (!activeSlot.OffscreenDescPool.UpdateTextureRange(activeSlot.OffscreenDSSets[slotIdx], 0u, 0u, {
+                    blackTex->GetSRV(), softDepthSRV, blackTex->GetSRV() }) ||
+                !activeSlot.OffscreenDescPool.UpdateTextureRange(activeSlot.OffscreenCompSets[slotIdx], 0u, 0u, {
+                    tierTargets.ColorTex.GetSRV(), softDepthSRV, tierTargets.LinearDepthTex.GetSRV() })) {
+                outError = "VFXTranslucentPass: failed to update offscreen descriptor sets";
+                return false;
             }
-            for (const auto& probeTex : fs.EnvCoordinator->GetActiveProbePrefilters()) {
-                if (probeTex && probeTex->IsValid() && !fs.FeedbackFilter.IsFeedbackTexture(*probeTex) &&
-                    !graph.DeclareRead(targetPassName, probeTex->GetSRV())) {
-                    outError = "VFXTranslucentPass: failed to declare graph probe reads";
-                    return false;
-                }
+
+            const char* dsName = OffscreenDepthDSName(preTransparentStage, res);
+            const char* accumName = OffscreenAccumName(preTransparentStage, res);
+            const char* compName = OffscreenCompositeName(preTransparentStage, res);
+            if (!graph.DeclareRead(dsName, activeSlot.OffscreenCBVBuffer.GetCBV()) ||
+                !graph.DeclareRead(dsName, activeSlot.OffscreenDSSets[slotIdx]) ||
+                !graph.DeclareRead(dsName, blackTex->GetSRV()) ||
+                !graph.DeclareRead(dsName, softDepthSRV)) {
+                outError = "VFXTranslucentPass: failed to declare offscreen depth downsample reads";
+                return false;
             }
-            for (const auto& octTex : fs.EnvCoordinator->GetActiveProbeOctahedrals()) {
-                if (octTex && octTex->IsValid() && !fs.FeedbackFilter.IsFeedbackTexture(*octTex) &&
-                    !graph.DeclareRead(targetPassName, octTex->GetSRV())) {
-                    outError = "VFXTranslucentPass: failed to declare graph octahedral probe reads";
-                    return false;
-                }
+            if (!declareAccumPassReads(accumName, res)) {
+                return false;
+            }
+            if (!graph.DeclareRead(compName, activeSlot.OffscreenCBVBuffer.GetCBV()) ||
+                !graph.DeclareRead(compName, activeSlot.OffscreenCompSets[slotIdx]) ||
+                !graph.DeclareRead(compName, tierTargets.ColorTex.GetSRV()) ||
+                !graph.DeclareRead(compName, softDepthSRV) ||
+                !graph.DeclareRead(compName, tierTargets.LinearDepthTex.GetSRV())) {
+                outError = "VFXTranslucentPass: failed to declare offscreen bilateral composite reads";
+                return false;
             }
         }
 

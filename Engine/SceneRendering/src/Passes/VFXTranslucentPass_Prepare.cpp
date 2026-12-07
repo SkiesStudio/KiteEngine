@@ -343,11 +343,16 @@ namespace Kite::Passes {
                         batch.Material.AO,
                         batch.Material.AlphaCutoff);
                     cb.CustomAxisAndSoft = glm::vec4(batch.CustomAxis, batch.SoftnessDistance);
+                    const uint32_t resDiv = (batch.RenderResolution == VFXRenderResolution::Quarter)
+                        ? 4u
+                        : ((batch.RenderResolution == VFXRenderResolution::Half) ? 2u : 1u);
+                    const uint32_t effW = std::max(1u, width / resDiv);
+                    const uint32_t effH = std::max(1u, height / resDiv);
                     cb.CameraNearFarScreen = glm::vec4(
                         fs.Camera->GetNearClip(),
                         fs.Camera->GetFarClip(),
-                        1.0f / static_cast<float>(std::max(1u, width)),
-                        1.0f / static_cast<float>(std::max(1u, height)));
+                        1.0f / static_cast<float>(effW),
+                        1.0f / static_cast<float>(effH));
                     cb.CameraRight = camRight;
                     cb.CameraUp = camUp;
                     cb.CameraForward = camForward;
@@ -379,6 +384,7 @@ namespace Kite::Passes {
                     item.TextureSRV = texSRV ? texSRV : whiteTex->GetSRV();
                     item.NormalSRV = normSRV ? normSRV : flatNormal->GetSRV();
                     item.IsGpuIndirect = batch.IsGpuIndirect;
+                    item.RenderResolution = batch.RenderResolution;
                     item.GpuPoolKey = batch.GpuPoolKey;
                     item.GpuParticlesBuffer = gpuParticlesBuf;
                     item.GpuAliveIndicesBuffer = gpuAliveIndicesBuf;
@@ -609,6 +615,9 @@ namespace Kite::Passes {
                         } else if (reflected.Name == "VFXDrawConstantsBuffer" && reflected.Space == 0 && reflected.BindPoint == 11) {
                             std::vector<uint8_t> bytes(sizeof(VFXDrawConstants), 0);
                             std::memcpy(bytes.data(), m_ScratchDrawCBBytes.data() + draw.DrawCBOffsetBytes, sizeof(VFXDrawConstants));
+                            auto* graphCB = reinterpret_cast<VFXDrawConstants*>(bytes.data());
+                            graphCB->CameraNearFarScreen.z = 1.0f / static_cast<float>(std::max(1u, width));
+                            graphCB->CameraNearFarScreen.w = 1.0f / static_cast<float>(std::max(1u, height));
                             buffers.push_back({"VFXDrawConstantsBuffer", ShaderAddress{0, 11}, std::move(bytes)});
                         }
                     }
@@ -778,6 +787,7 @@ namespace Kite::Passes {
                     }
 
                     draw.UseMaterialGraph = true;
+                    draw.RenderResolution = VFXRenderResolution::Full;
                     draw.GraphDrawIndex = graphCursor++;
                 }
 

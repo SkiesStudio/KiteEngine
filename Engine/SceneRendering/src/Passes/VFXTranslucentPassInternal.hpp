@@ -65,6 +65,49 @@ namespace Kite::Passes::Detail {
             return CullMode::None;
         }
 
+        inline const char* OffscreenDepthDSName(bool preTransparent, VFXRenderResolution res) {
+            if (res == VFXRenderResolution::Quarter) {
+                return preTransparent ? "VFXOffscreenPreDepthDS_Quarter" : "VFXOffscreenPostDepthDS_Quarter";
+            }
+            return preTransparent ? "VFXOffscreenPreDepthDS_Half" : "VFXOffscreenPostDepthDS_Half";
+        }
+
+        inline const char* OffscreenAccumName(bool preTransparent, VFXRenderResolution res) {
+            if (res == VFXRenderResolution::Quarter) {
+                return preTransparent ? "VFXOffscreenPreAccum_Quarter" : "VFXOffscreenPostAccum_Quarter";
+            }
+            return preTransparent ? "VFXOffscreenPreAccum_Half" : "VFXOffscreenPostAccum_Half";
+        }
+
+        inline const char* OffscreenCompositeName(bool preTransparent, VFXRenderResolution res) {
+            if (res == VFXRenderResolution::Quarter) {
+                return preTransparent ? "VFXOffscreenPreComposite_Quarter" : "VFXOffscreenPostComposite_Quarter";
+            }
+            return preTransparent ? "VFXOffscreenPreComposite_Half" : "VFXOffscreenPostComposite_Half";
+        }
+
+        inline bool HasStageTierDraws(const std::vector<VFXPreparedDrawItem>& draws,
+                                      bool preTransparent,
+                                      VFXRenderResolution res,
+                                      bool allowHalf,
+                                      bool allowQuarter) {
+            for (const auto& draw : draws) {
+                if (draw.IsOpaqueOrCutoutMesh || draw.PreTransparent != preTransparent) continue;
+                const uint32_t count = (draw.GeometryMode == VFXGeometryMode::Ribbon) ? draw.RibbonIndexCount : draw.ParticleCount;
+                if (count == 0u) continue;
+                VFXRenderResolution eff = VFXRenderResolution::Full;
+                if (!draw.UseMaterialGraph) {
+                    if (draw.RenderResolution == VFXRenderResolution::Half && allowHalf) {
+                        eff = VFXRenderResolution::Half;
+                    } else if (draw.RenderResolution == VFXRenderResolution::Quarter && allowQuarter) {
+                        eff = VFXRenderResolution::Quarter;
+                    }
+                }
+                if (eff == res) return true;
+            }
+            return false;
+        }
+
         inline void RecordGeometryDraw(RHICommandBuffer& commands,
                                 const VFXPreparedDrawItem& draw,
                                 const RHIBuffer& quadIndexBuffer,
