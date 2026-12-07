@@ -16,6 +16,7 @@ add_library(KiteScene OBJECT
     src/SceneScriptBridge.cpp
     src/SceneCharacterBridge.cpp
     src/SceneAnimationSystem.cpp
+    src/SceneAnimationMorphs.cpp
     src/SceneUISystem.cpp
     src/CameraDirector.cpp
     src/MeshResourceResolver.cpp

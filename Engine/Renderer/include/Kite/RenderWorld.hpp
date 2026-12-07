@@ -549,6 +549,14 @@ namespace Kite {
         float ObjectSpaceError = 0.0f;
     };
 
+    struct alignas(16) RenderActiveMorphWeight {
+        uint32_t TargetIndex = 0u;
+        float CurrWeight = 0.0f;
+        float PrevWeight = 0.0f;
+        uint32_t Reserved = 0u;
+    };
+    static_assert(sizeof(RenderActiveMorphWeight) == 16u, "RenderActiveMorphWeight must be 16 bytes");
+
     struct RenderSkinInstance {
         static constexpr uint8_t kSurfaceMaskOpaqueCutout = 0x1u;
         static constexpr uint8_t kSurfaceMaskTransparent = 0x2u;
@@ -591,6 +599,9 @@ namespace Kite {
         bool Selected = false;
         bool Visible = true;
         bool EnableNaniteDeformation = false;
+        std::vector<RenderActiveMorphWeight> ActiveMorphWeights;
+        glm::vec3 MorphMaxAbsLocalDelta{ 0.0f };
+        bool HasPrevMorphWeights = false;
         std::vector<float> MorphWeights;
         std::vector<float> PrevMorphWeights;
         std::shared_ptr<const std::vector<glm::vec4>> MorphTargetDeltas;

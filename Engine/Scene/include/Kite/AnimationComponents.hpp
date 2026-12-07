@@ -38,6 +38,22 @@ namespace Kite {
         uint32_t LightChannelMask = 0xFFFFFFFFu;
         int32_t ForcedLOD = -1; // -1 follows AnimatorComponent::CurrentLOD; >= 0 forces explicit LOD index
         bool EnableNaniteDeformation = false; // M29 opt-in: compute-deformed VisBuffer + VSM clustering
+        std::unordered_map<std::string, float> MorphWeightOverrides; // TargetName -> Weight
+        bool EnableCurveDrivenMorphs = true;
+
+        void SetMorphWeight(const std::string& targetName, float weight) {
+            if (!targetName.empty() && std::isfinite(weight)) {
+                MorphWeightOverrides[targetName] = weight;
+            }
+        }
+
+        bool ClearMorphWeight(const std::string& targetName) {
+            return MorphWeightOverrides.erase(targetName) > 0;
+        }
+
+        void ClearAllMorphWeights() {
+            MorphWeightOverrides.clear();
+        }
 
         SkeletalMeshComponent() = default;
         explicit SkeletalMeshComponent(const std::shared_ptr<const SkeletalMesh>& mesh, const std::string& assetPath = "", const std::string& skeletonPath = "")

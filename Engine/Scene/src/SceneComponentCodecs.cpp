@@ -2083,7 +2083,8 @@ namespace Kite {
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::ReceiveDecals>("ReceiveDecals", PropertyType::Bool),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::LightChannelMask>("LightChannelMask", PropertyType::Bitmask),
-                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::EnableNaniteDeformation>("EnableNaniteDeformation", PropertyType::Bool)
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::EnableNaniteDeformation>("EnableNaniteDeformation", PropertyType::Bool),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::EnableCurveDrivenMorphs>("EnableCurveDrivenMorphs", PropertyType::Bool)
             };
             ReflectedCodecOverrides overrides;
             overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) -> bool {
@@ -2098,6 +2099,11 @@ namespace Kite {
                 for (const auto& [slotId, matRef] : smc.MaterialOverrides) {
                     out.Properties["MaterialOverrides." + slotId] = PropertyValue::FromString(matRef);
                 }
+                for (const auto& [targetName, weight] : smc.MorphWeightOverrides) {
+                    if (!targetName.empty() && std::isfinite(weight)) {
+                        out.Properties["MorphWeightOverrides." + targetName] = PropertyValue::FromFloat(weight);
+                    }
+                }
                 return true;
             };
             overrides.CustomReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) -> bool {
@@ -2110,11 +2116,18 @@ namespace Kite {
                     return false;
                 }
                 smc.MaterialOverrides.clear();
+                smc.MorphWeightOverrides.clear();
                 for (const auto& [path, val] : tree.Properties) {
                     if (path.starts_with("MaterialOverrides.")) {
                         const std::string slotId = path.substr(18);
                         if (!slotId.empty() && !val.AsString().empty()) {
                             smc.MaterialOverrides[slotId] = val.AsString();
+                        }
+                    } else if (path.starts_with("MorphWeightOverrides.")) {
+                        const std::string targetName = path.substr(21);
+                        const float weight = val.AsFloat(0.0f);
+                        if (!targetName.empty() && std::isfinite(weight)) {
+                            smc.MorphWeightOverrides[targetName] = weight;
                         }
                     }
                 }
@@ -2136,6 +2149,10 @@ namespace Kite {
                         if (path.starts_with("MaterialOverrides.")) {
                             const std::string slotId = path.substr(18);
                             if (!slotId.empty() && !val.AsString().empty()) temp.MaterialOverrides[slotId] = val.AsString();
+                        } else if (path.starts_with("MorphWeightOverrides.")) {
+                            const std::string targetName = path.substr(21);
+                            const float weight = val.AsFloat(0.0f);
+                            if (!targetName.empty() && std::isfinite(weight)) temp.MorphWeightOverrides[targetName] = weight;
                         }
                     }
                     src = &temp;
@@ -2154,6 +2171,20 @@ namespace Kite {
                 out << "      DecalReceiverMask: " << src->DecalReceiverMask << "\n";
                 out << "      LightChannelMask: " << src->LightChannelMask << "\n";
                 out << "      EnableNaniteDeformation: " << (src->EnableNaniteDeformation ? "true" : "false") << "\n";
+                out << "      EnableCurveDrivenMorphs: " << (src->EnableCurveDrivenMorphs ? "true" : "false") << "\n";
+                if (!src->MorphWeightOverrides.empty()) {
+                    std::vector<std::string> sortedMorphNames;
+                    sortedMorphNames.reserve(src->MorphWeightOverrides.size());
+                    for (const auto& [name, weight] : src->MorphWeightOverrides) {
+                        if (!name.empty() && std::isfinite(weight)) {
+                            sortedMorphNames.push_back(name);
+                        }
+                    }
+                    std::sort(sortedMorphNames.begin(), sortedMorphNames.end());
+                    for (const auto& name : sortedMorphNames) {
+                        out << "      MorphWeightOverride: " << name << " " << src->MorphWeightOverrides.at(name) << "\n";
+                    }
+                }
                 return true;
             };
             overrides.CustomReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) -> bool {
@@ -2171,6 +2202,18 @@ namespace Kite {
                             const std::string matRef = CodecYaml::Trim(rest.substr(sp + 1));
                             if (!slotId.empty() && !matRef.empty()) {
                                 out.Properties["MaterialOverrides." + slotId] = PropertyValue::FromString(matRef);
+                            }
+                        }
+                    } else if (trimmed.rfind("MorphWeightOverride:", 0) == 0) {
+                        const std::string rest = CodecYaml::Trim(trimmed.substr(20));
+                        const auto sp = rest.find_last_of(" \t");
+                        if (sp != std::string::npos) {
+                            const std::string targetName = CodecYaml::Trim(rest.substr(0, sp));
+                            const std::string weightStr = CodecYaml::Trim(rest.substr(sp + 1));
+                            char* endPtr = nullptr;
+                            const float weight = std::strtof(weightStr.c_str(), &endPtr);
+                            if (!targetName.empty() && endPtr && endPtr != weightStr.c_str() && std::isfinite(weight)) {
+                                out.Properties["MorphWeightOverrides." + targetName] = PropertyValue::FromFloat(weight);
                             }
                         }
                     }

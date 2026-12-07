@@ -145,7 +145,8 @@ namespace Kite::Detail::SceneExtract {
                 ? resolvedLOD.JointBounds
                 : mesh.Mesh->GetJointBounds();
 
-                skin.WorldTransform = motionResolver.ResolveWorld(entity);
+            const CachedPresentationPose* cachedPoseForMorph = nullptr;
+            skin.WorldTransform = motionResolver.ResolveWorld(entity);
             if (animator && animator->AnimatorInstance) {
                 skin.InstanceGeneration = animator->AnimatorInstance->GetInstanceGeneration();
                 skin.ContinuityEpoch = animator->ContinuityEpoch;
@@ -153,6 +154,7 @@ namespace Kite::Detail::SceneExtract {
                 const auto skel = animator->AnimatorInstance->GetSkeleton();
                 const CachedPresentationPose* cachedPose =
                     SceneAnimationSystem::GetOrSamplePresentationPose(scene, entity, presentationAlpha, compactPrefix);
+                cachedPoseForMorph = cachedPose;
                 const std::vector<glm::mat4>* globalsForBounds = nullptr;
 
                 if (cachedPose) {
@@ -191,6 +193,16 @@ namespace Kite::Detail::SceneExtract {
                     globalsForBounds = &animator->AnimatorInstance->GetGlobalMatrices();
                 }
 
+                ResolvedSkeletalMorphFrame morphFrame;
+                if (SceneAnimationSystem::ResolveSkeletalMorphWeights(*mesh.Mesh, mesh, animator, cachedPoseForMorph, morphFrame)) {
+                    skin.ActiveMorphWeights.reserve(morphFrame.ActiveWeights.size());
+                    for (const auto& mw : morphFrame.ActiveWeights) {
+                        skin.ActiveMorphWeights.push_back(RenderActiveMorphWeight{ mw.TargetIndex, mw.CurrWeight, mw.PrevWeight, 0u });
+                    }
+                    skin.MorphMaxAbsLocalDelta = morphFrame.ConservativeMaxAbsLocalDelta;
+                    skin.HasPrevMorphWeights = morphFrame.HasPrevWeights;
+                }
+
                 glm::vec3 localMin = resolvedLOD.BoundsMin;
                 glm::vec3 localMax = resolvedLOD.BoundsMax;
                 if (skel && !jointBoundsForLOD.empty() && globalsForBounds && !globalsForBounds->empty()) {
@@ -201,6 +213,8 @@ namespace Kite::Detail::SceneExtract {
                         localMax = defMax;
                     }
                 }
+                localMin -= skin.MorphMaxAbsLocalDelta;
+                localMax += skin.MorphMaxAbsLocalDelta;
                 TransformLocalAABBToWorld(localMin, localMax, skin.WorldTransform,
                                           skin.WorldBoundsMin, skin.WorldBoundsMax);
                 skin.HasValidBounds = true;
@@ -235,6 +249,19 @@ namespace Kite::Detail::SceneExtract {
                     skin.BoneMatrices.assign(emitBoneCount, glm::mat4(1.0f));
                     skin.CurrPalette.assign(emitBoneCount, RenderPackedBoneMatrix3x4{});
                 }
+
+                ResolvedSkeletalMorphFrame morphFrame;
+                if (SceneAnimationSystem::ResolveSkeletalMorphWeights(*mesh.Mesh, mesh, nullptr, nullptr, morphFrame)) {
+                    skin.ActiveMorphWeights.reserve(morphFrame.ActiveWeights.size());
+                    for (const auto& mw : morphFrame.ActiveWeights) {
+                        skin.ActiveMorphWeights.push_back(RenderActiveMorphWeight{ mw.TargetIndex, mw.CurrWeight, mw.PrevWeight, 0u });
+                    }
+                    skin.MorphMaxAbsLocalDelta = morphFrame.ConservativeMaxAbsLocalDelta;
+                    skin.HasPrevMorphWeights = morphFrame.HasPrevWeights;
+                }
+                localMin -= skin.MorphMaxAbsLocalDelta;
+                localMax += skin.MorphMaxAbsLocalDelta;
+
                 skin.PrevPalette = skin.CurrPalette;
                 skin.PrevWorldTransform = skin.WorldTransform;
                 skin.HasMotionHistory = false;

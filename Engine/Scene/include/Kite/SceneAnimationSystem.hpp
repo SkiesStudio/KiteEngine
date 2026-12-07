@@ -10,6 +10,9 @@ namespace Kite {
 
     class SceneData;
     class PhysicsScene;
+    class SkeletalMesh;
+    struct SkeletalMeshComponent;
+    struct AnimatorComponent;
 
     struct WorkerPoseScratchStats {
         uint32_t ThreadSlotCount = 0;
@@ -24,6 +27,9 @@ namespace Kite {
         std::vector<glm::mat4> SkinningMatrices;
         std::vector<PackedBoneMatrix3x4> CurrPackedPalette;
         std::vector<PackedBoneMatrix3x4> PrevPackedPalette;
+        std::vector<float> CurrCurves;
+        std::vector<float> PrevCurves;
+        bool HasCurveHistory = false;
         glm::mat4 WorldTransform{ 1.0f };
         glm::mat4 PrevWorldTransform{ 1.0f };
         bool HasMotionHistory = false;
@@ -35,6 +41,19 @@ namespace Kite {
         uint64_t Misses = 0;
         uint64_t PrevPaletteComputes = 0;
         size_t EntryCount = 0;
+    };
+
+    struct ResolvedSkeletalMorphWeight {
+        uint32_t TargetIndex = 0u;
+        float CurrWeight = 0.0f;
+        float PrevWeight = 0.0f;
+    };
+
+    struct ResolvedSkeletalMorphFrame {
+        std::vector<ResolvedSkeletalMorphWeight> ActiveWeights;
+        glm::vec3 ConservativeMaxAbsLocalDelta{ 0.0f };
+        bool HasPrevWeights = false;
+        uint32_t PrunedTargetCount = 0u;
     };
 
     class SceneAnimationSystem {
@@ -78,6 +97,13 @@ namespace Kite {
         // Deterministic test hook to compare serial vs enkiTS-parallel Foot IK execution.
         KITE_API static void SetForceSerialFootIKForTests(bool forceSerial);
         KITE_API static bool IsForceSerialFootIKForTests();
+
+        // M38-A0.2: Resolve active CSR morph weights from defaults -> float curves -> component overrides (top-32 pruned).
+        KITE_API static bool ResolveSkeletalMorphWeights(const SkeletalMesh& mesh,
+                                                         const SkeletalMeshComponent& meshComp,
+                                                         const AnimatorComponent* animator,
+                                                         const CachedPresentationPose* cachedPose,
+                                                         ResolvedSkeletalMorphFrame& outFrame);
     };
 
 }

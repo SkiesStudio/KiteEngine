@@ -1279,6 +1279,9 @@ namespace {
             }
             PackMat4ToPacked3x4(entry.Data.SkinningMatrices, entry.Data.CurrPackedPalette);
             entry.Data.PrevPackedPalette = entry.Data.CurrPackedPalette;
+            entry.Data.CurrCurves = ac->AnimatorInstance->GetCurveValues();
+            entry.Data.PrevCurves = entry.Data.CurrCurves;
+            entry.Data.HasCurveHistory = false;
             entry.Data.WorldTransform = authWorld;
             entry.Data.PrevWorldTransform = authWorld;
             entry.Data.HasMotionHistory = false;
@@ -1391,6 +1394,28 @@ namespace {
             } else {
                 entry.Data.PrevPackedPalette = entry.Data.CurrPackedPalette;
                 entry.Data.HasMotionHistory = false;
+            }
+
+            if (poseAlpha <= 1e-5f && lodCompatible) {
+                entry.Data.CurrCurves = ac->PrevTickCurves;
+            } else if (poseAlpha >= 1.0f - 1e-5f || !lodCompatible ||
+                       ac->PrevTickCurves.size() != ac->CurrTickCurves.size()) {
+                entry.Data.CurrCurves = ac->CurrTickCurves;
+            } else {
+                entry.Data.CurrCurves.resize(ac->CurrTickCurves.size());
+                for (size_t ci = 0; ci < ac->CurrTickCurves.size(); ++ci) {
+                    const float p = ac->PrevTickCurves[ci];
+                    const float c = ac->CurrTickCurves[ci];
+                    entry.Data.CurrCurves[ci] = p + (c - p) * poseAlpha;
+                }
+            }
+            if (lodCompatible && !ac->PrevTickCurves.empty() &&
+                ac->PrevTickCurves.size() == entry.Data.CurrCurves.size()) {
+                entry.Data.PrevCurves = ac->PrevTickCurves;
+                entry.Data.HasCurveHistory = true;
+            } else {
+                entry.Data.PrevCurves = entry.Data.CurrCurves;
+                entry.Data.HasCurveHistory = false;
             }
         }
 
