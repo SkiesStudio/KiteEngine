@@ -489,6 +489,30 @@ namespace Kite {
         std::string Diagnostic;
     };
 
+    struct LookAtIKComponent {
+        bool Enabled = true;
+        LookAtIKConfig Config;
+        glm::dvec3 TargetWorldPositionD{ 0.0 };
+        UUID TargetEntityUUID = 0; // If non-zero, tracks live entity TransformComponent::GetWorldTranslationD()
+        bool TargetActive = false;
+        LookAtIKRuntimeState RuntimeState;
+        std::string Diagnostic;
+    };
+
+    struct HandIKComponent {
+        bool Enabled = true;
+        std::vector<HandIKChainConfig> Chains;
+        std::vector<glm::dvec3> TargetWorldPositionsD;
+        std::vector<glm::quat> TargetWorldRotations;
+        std::vector<UUID> TargetEntityUUIDs;
+        std::vector<uint8_t> TargetActives;
+        std::vector<uint8_t> HasPoleWorldPositions;
+        std::vector<glm::dvec3> PoleWorldPositionsD;
+        std::vector<UUID> PoleEntityUUIDs;
+        HandIKRuntimeState RuntimeState;
+        std::string Diagnostic;
+    };
+
     struct AnimationEventBufferComponent {
         std::vector<AnimationEventOccurrence> Events;
         uint64_t TickIndex = 0;

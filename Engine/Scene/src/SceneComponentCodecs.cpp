@@ -1,4 +1,5 @@
 #include "SceneCodecUserContext.hpp"
+#include "SceneAnimationInternal.hpp"
 #include "ActorStatePersistence.hpp"
 #include "ScriptStackPersistence.hpp"
 
@@ -3937,6 +3938,8 @@ namespace Kite {
             };
             RegisterReflectedCodec<WindZoneComponent>(codecs, std::move(desc));
         }
+
+        SceneAnimationDetail::RegisterAnimationWave1ComponentCodecs(codecs);
     }
 
 } // namespace Kite

@@ -14,6 +14,7 @@ add_library(KiteAnimation OBJECT
     src/AnimationStateMachine.cpp
     src/Animator.cpp
     src/AnimationIK.cpp
+    src/AnimationIK_Procedural.cpp
     src/SkeletalMesh.cpp
     src/SkeletalMeshLODBuilder.cpp
     src/SkeletalMeshImporter.cpp

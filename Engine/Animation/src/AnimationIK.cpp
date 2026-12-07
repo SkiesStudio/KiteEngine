@@ -1,54 +1,14 @@
 #include <Kite/AnimationIK.hpp>
+#include "AnimationIKInternal.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
 namespace Kite {
 
-    namespace {
-        bool IsFiniteVec3(const glm::vec3& v) {
-            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
-        }
-
-        glm::quat SafeFromToRotation(const glm::vec3& fromDir, const glm::vec3& toDir) {
-            const float lenFrom = glm::length(fromDir);
-            const float lenTo = glm::length(toDir);
-            if (lenFrom < 1e-6f || lenTo < 1e-6f) {
-                return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-            }
-            const glm::vec3 u = fromDir / lenFrom;
-            const glm::vec3 v = toDir / lenTo;
-            const float cosTheta = std::clamp(glm::dot(u, v), -1.0f, 1.0f);
-            if (cosTheta > 1.0f - 1e-6f) {
-                return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-            }
-            if (cosTheta < -1.0f + 1e-6f) {
-                glm::vec3 ortho = glm::cross(glm::vec3(1.0f, 0.0f, 0.0f), u);
-                if (glm::dot(ortho, ortho) < 1e-6f) {
-                    ortho = glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), u);
-                }
-                return glm::angleAxis(3.14159265358979323846f, glm::normalize(ortho));
-            }
-            const glm::vec3 axis = glm::cross(u, v);
-            glm::quat q(1.0f + cosTheta, axis.x, axis.y, axis.z);
-            return glm::normalize(q);
-        }
-
-        glm::quat ExtractMatrixRotationOrFallback(const glm::mat4& m, const glm::quat& fallback) {
-            glm::mat3 basis(m);
-            for (int c = 0; c < 3; ++c) {
-                const float l = glm::length(basis[c]);
-                if (!std::isfinite(l) || l < 1e-6f) return fallback;
-                basis[c] /= l;
-            }
-            // Handle reflection consistently with BoneTransform::TryFromMatrix.
-            if (glm::dot(basis[0], glm::cross(basis[1], basis[2])) < 0.0f) {
-                basis[0] = -basis[0];
-            }
-            const glm::quat q = glm::normalize(glm::quat_cast(basis));
-            return (std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w)) ? q : fallback;
-        }
-    } // namespace
+    using AnimationIKDetail::ExtractMatrixRotationOrFallback;
+    using AnimationIKDetail::IsFiniteVec3;
+    using AnimationIKDetail::SafeFromToRotation;
 
     bool AnimationIKSolver::IsBoneAncestorOf(const Skeleton& skeleton, int potentialAncestor, int boneIndex) {
         if (potentialAncestor < 0 || boneIndex < 0 ||

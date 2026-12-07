@@ -16,6 +16,9 @@ add_library(KiteScene OBJECT
     src/SceneScriptBridge.cpp
     src/SceneCharacterBridge.cpp
     src/SceneAnimationSystem.cpp
+    src/SceneAnimationPresentation.cpp
+    src/SceneAnimationProceduralIK.cpp
+    src/SceneAnimationComponentCodecs.cpp
     src/SceneAnimationMorphs.cpp
     src/SceneUISystem.cpp
     src/CameraDirector.cpp
