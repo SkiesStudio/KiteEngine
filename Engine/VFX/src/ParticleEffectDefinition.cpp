@@ -166,8 +166,14 @@ namespace Kite {
             } else if (!seenParams.insert(param.ParamId).second) {
                 outErrors.push_back("Duplicate exposed parameter ID: '" + param.ParamId + "'.");
             }
-            if (param.Type != param.DefaultValue.Type) {
+            if (param.Type != param.DefaultValue.Type &&
+                param.Type != VFXValueType::Curve && param.Type != VFXValueType::Gradient) {
                 outErrors.push_back("Exposed parameter '" + param.ParamId + "' default value type mismatch.");
+            }
+            if (param.Type == VFXValueType::Curve) {
+                (void)param.CurveValue.Validate(outErrors, "Exposed parameter '" + param.ParamId + "' Curve");
+            } else if (param.Type == VFXValueType::Gradient) {
+                (void)param.GradientValue.Validate(outErrors, "Exposed parameter '" + param.ParamId + "' Gradient");
             }
             if (!std::isfinite(param.DefaultValue.VecVal.x) || !std::isfinite(param.DefaultValue.VecVal.y) ||
                 !std::isfinite(param.DefaultValue.VecVal.z) || !std::isfinite(param.DefaultValue.VecVal.w)) {

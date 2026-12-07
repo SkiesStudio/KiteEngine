@@ -6,7 +6,10 @@
 #include <Kite/RenderWorld.hpp>
 #include <Kite/VFXCompileQueue.hpp>
 #include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <algorithm>
 #include <array>
 #include <cstring>

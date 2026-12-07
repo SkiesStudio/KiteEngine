@@ -286,6 +286,9 @@ namespace Kite::Detail::SceneExtract {
         }
         const auto& vfxSystem = scene.GetVFXSystem();
         uint32_t nextStableOrder = 0;
+        VFXLutAtlas frameCurveLut(128u);
+        world.VFX.ViewOriginD = motionResolver.ViewOriginD;
+        world.VFX.HasViewOriginD = motionResolver.ApplyOrigin;
         auto appendStack = [&](uint32_t entityId,
                                const VFXRuntimeInstance* parentInst,
                                const VFXRuntimeEmitterStack& stack,
@@ -517,11 +520,7 @@ namespace Kite::Detail::SceneExtract {
                     std::max(stack.Config.StartRotation.Min, stack.Config.StartRotation.Max),
                     stack.Config.AngularVelocity.Min,
                     std::max(stack.Config.AngularVelocity.Min, stack.Config.AngularVelocity.Max));
-                params.StartColor = stack.Config.Modules.Color
-                    ? (stack.Config.ColorOverLifetime.ColorKeys.empty()
-                        ? stack.Config.StartColor
-                        : glm::vec4(stack.Config.ColorOverLifetime.Evaluate(0.0f)))
-                    : glm::vec4(1.0f);
+                params.StartColor = stack.Config.StartColor;
                 params.EndColor = stack.Config.Modules.Color
                     ? stack.Config.ColorOverLifetime.Evaluate(1.0f)
                     : glm::vec4(1.0f);
@@ -550,9 +549,58 @@ namespace Kite::Detail::SceneExtract {
 
                 uint32_t simFlags = 0u;
                 if (stack.Config.Modules.Size) simFlags |= 1u;
-                if (stack.Config.Modules.Color || stack.Config.Modules.Alpha) simFlags |= 2u;
+                if (stack.Config.Modules.Color) simFlags |= 2u;
                 if (step.ResetPool) simFlags |= 4u;
                 if (stack.Config.FollowSceneWind && stack.Config.Modules.Forces) simFlags |= 16u;
+                if (stack.Config.VelocityOverLifetimeLocalSpace) simFlags |= 64u;
+                if (stack.Config.ForceOverLifetimeLocalSpace) simFlags |= 128u;
+                if (stack.Config.Modules.Forces) simFlags |= 256u;
+                if (stack.Config.Modules.Speed) simFlags |= 512u;
+                if (stack.Config.Modules.Alpha) simFlags |= 2048u;
+
+                if (stack.Config.Modules.Size) {
+                    const VFXFloatDistribution sizeDist = stack.Config.UseSizeDistribution
+                        ? stack.Config.SizeDistribution
+                        : VFXFloatDistribution::MakeCurve(VFXScalarCurve::FromFloatCurve(stack.Config.SizeOverLifetime, 32u));
+                    params.CurveLutRows0.x = frameCurveLut.AddDualCurveRow(sizeDist);
+                }
+                if (stack.Config.Modules.Color) {
+                    const VFXColorAlphaGradient colorGrad = stack.Config.UseLinearColorGradient
+                        ? stack.Config.LinearColorGradient
+                        : VFXColorAlphaGradient::FromColorGradient(stack.Config.ColorOverLifetime, false);
+                    params.CurveLutRows0.y = frameCurveLut.AddLinearGradientRow(colorGrad);
+                }
+                if (stack.Config.Modules.Alpha) {
+                    const VFXFloatDistribution alphaDist = stack.Config.UseAlphaDistribution
+                        ? stack.Config.AlphaDistribution
+                        : VFXFloatDistribution::MakeCurve(VFXScalarCurve::FromFloatCurve(stack.Config.AlphaOverLifetime, 32u));
+                    params.CurveLutRows0.z = frameCurveLut.AddDualCurveRow(alphaDist);
+                }
+                if (stack.Config.Modules.Speed) {
+                    const VFXFloatDistribution speedDist = stack.Config.UseSpeedDistribution
+                        ? stack.Config.SpeedDistribution
+                        : VFXFloatDistribution::MakeCurve(VFXScalarCurve::FromFloatCurve(stack.Config.SpeedOverLifetime, 32u));
+                    params.CurveLutRows0.w = frameCurveLut.AddDualCurveRow(speedDist);
+                }
+                if (stack.Config.UseVelocityOverLifetime) {
+                    params.CurveLutRows1.x = frameCurveLut.AddScalarCurveRow(
+                        stack.Config.VelocityOverLifetimeX,
+                        &stack.Config.VelocityOverLifetimeY,
+                        &stack.Config.VelocityOverLifetimeZ);
+                }
+                if (stack.Config.UseForceOverLifetime) {
+                    params.CurveLutRows1.y = frameCurveLut.AddScalarCurveRow(
+                        stack.Config.ForceOverLifetimeX,
+                        &stack.Config.ForceOverLifetimeY,
+                        &stack.Config.ForceOverLifetimeZ);
+                }
+                if (parentInst && stack.VisualGraph.Enabled && stack.VisualGraph.HasCustomExpressions()) {
+                    uint32_t graphBaseRow = 0u;
+                    (void)VFXEffectCompiler::AppendGraphLutAtlas(
+                        parentInst->EffectiveDefinition, stack.VisualGraph, frameCurveLut, &graphBaseRow);
+                    params.CurveLutRows1.w = graphBaseRow;
+                }
+                params.CurveLutMeta = glm::uvec4(128u, 1u, 0u, 0u);
                 const uint32_t packedWindInf = static_cast<uint32_t>(
                     std::clamp(stack.Config.WindInfluence, 0.0f, 16.0f) * 4095.0f + 0.5f);
                 simFlags |= (packedWindInf & 0xFFFFu) << 16u;
@@ -690,6 +738,12 @@ namespace Kite::Detail::SceneExtract {
                     if (stack.Enabled) appendSystem(static_cast<uint32_t>(entity), stack.System);
                 }
             }
+        }
+        if (frameCurveLut.GetRowCount() > 0u) {
+            world.VFX.GpuCurveLutWidth = frameCurveLut.GetWidth();
+            world.VFX.GpuCurveLutRowCount = frameCurveLut.GetRowCount();
+            world.VFX.GpuCurveLutHash = frameCurveLut.ComputeHash();
+            world.VFX.GpuCurveLutRGBA16F = frameCurveLut.GetRGBA16FData();
         }
     }
 

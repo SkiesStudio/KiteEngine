@@ -46,8 +46,32 @@ namespace Kite::Passes {
         });
         if (!anyWork) return;
 
-        graph.AddPass(GetName(), RenderGraph::PassQueue::AsyncCompute, {});
         const auto& slot = m_Slots[m_ActiveSlot];
+        const bool doLutUpload = slot.CurveLutNeedsUpload &&
+                                 slot.CurveLutTexture.IsValid() &&
+                                 slot.CurveLutStagingBuffer.IsValid() &&
+                                 slot.CurveLutUsedRows > 0u;
+        RenderGraph::Resource lutRes = UINT32_MAX;
+        if (slot.CurveLutTexture.IsValid()) {
+            lutRes = graph.Import("VFXCurveLutAtlas", slot.CurveLutTexture.GetNative(), !doLutUpload);
+        } else if (auto whiteTex = RHIMaterial::GetDefaultWhiteTexture(); whiteTex && whiteTex->IsValid()) {
+            lutRes = graph.Import("VFXCurveLutDefaultWhite", whiteTex->GetNative(), true);
+        }
+        if (doLutUpload && lutRes != UINT32_MAX) {
+            graph.AddPass("VFXCurveLutUpload", RenderGraph::PassQueue::AsyncCompute, {
+                { lutRes, RHIResourceLayout::CopyDest, RenderGraph::Access::Write, RenderGraph::Load::None, RenderGraph::Store::Preserve }
+            });
+            (void)graph.DeclareBuffer("VFXCurveLutUpload", slot.CurveLutStagingBuffer.AcquireLease(),
+                                      RHIAccess::CopySource, RenderGraph::Access::Read, false);
+        }
+
+        std::vector<RenderGraph::Use> simTexUses;
+        if (lutRes != UINT32_MAX) {
+            simTexUses.push_back({ lutRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read,
+                                   RenderGraph::Load::None, RenderGraph::Store::Preserve });
+        }
+        graph.AddPass(GetName(), RenderGraph::PassQueue::AsyncCompute, std::move(simTexUses),
+                      doLutUpload ? std::vector<std::string>{"VFXCurveLutUpload"} : std::vector<std::string>{});
         (void)graph.DeclareRead(GetName(), slot.ParamsCBVBuffer.GetCBV());
         (void)graph.DeclareRead(GetName(), slot.WindCB.GetCBV());
         if (slot.WriteArgsBridgeSet) {
@@ -88,6 +112,11 @@ namespace Kite::Passes {
         } else if (m_DummyBridgeBuffer.IsValid()) {
             (void)graph.DeclareBuffer(GetName(), m_DummyBridgeBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
         }
+        if (slot.ForceFieldsBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), slot.ForceFieldsBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
+        } else if (m_DummyForceFieldBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_DummyForceFieldBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
+        }
 
         if (hasAsyncReadback) {
             graph.AddPass("VFXSimReadback", RenderGraph::PassQueue::AsyncCompute, {});
@@ -124,6 +153,34 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VFXSimulation: invalid command buffer");
         }
         m_Recorder.Reset(&context);
+        auto& slot = m_Slots[m_ActiveSlot];
+        if (slot.CurveLutNeedsUpload &&
+            slot.CurveLutTexture.IsValid() &&
+            slot.CurveLutStagingBuffer.IsValid() &&
+            slot.CurveLutUsedRows > 0u) {
+            if (!m_Recorder.BeginPass("VFXCurveLutUpload")) {
+                return RenderPassResult::Failed("VFXCurveLutUpload: BeginPass failed");
+            }
+            auto& upCmd = m_Recorder.Commands();
+            nri::TextureRegionDesc region{};
+            region.mipOffset = 0u;
+            region.layerOffset = 0u;
+            region.width = static_cast<nri::Dim_t>(slot.CurveLutWidth);
+            region.height = static_cast<nri::Dim_t>(slot.CurveLutUsedRows);
+            region.depth = 1u;
+            region.planes = nri::PlaneBits::ALL;
+
+            const uint32_t rawPitch = slot.CurveLutWidth * 8u;
+            const uint32_t alignedPitch = (rawPitch + 511u) & ~511u;
+            nri::TextureDataLayoutDesc dataLayout{};
+            dataLayout.offset = 0ull;
+            dataLayout.rowPitch = alignedPitch;
+            dataLayout.slicePitch = alignedPitch * slot.CurveLutUsedRows;
+            upCmd.UploadBufferToTexture(*slot.CurveLutTexture.GetNative(), region,
+                                        *slot.CurveLutStagingBuffer.GetNative(), dataLayout);
+            slot.CurveLutNeedsUpload = false;
+        }
+
         if (!m_Recorder.BeginPass(GetName())) {
             return RenderPassResult::Failed("VFXSimulation: BeginPass failed");
         }
@@ -132,7 +189,6 @@ namespace Kite::Passes {
         m_LastFrameDispatchCount = 0u;
 
         auto& cmd = m_Recorder.Commands();
-        auto& slot = m_Slots[m_ActiveSlot];
         slot.DescriptorPool.Bind(cmd.GetNative());
 
         struct ActiveEntry {

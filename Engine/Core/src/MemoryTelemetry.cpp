@@ -108,6 +108,8 @@ namespace Kite {
                 AddBuiltin(MemoryDomain::TessellationDiceQueue, "TessellationDiceQueue", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::TransientDeformedArena, "TransientDeformedArena", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::MorphDeltaBuffers, "MorphDeltaBuffers", MemoryDomainKind::LogicalBreakdown);
+                AddBuiltin(MemoryDomain::VFXCurveLUTs, "VFXCurveLUTs", MemoryDomainKind::LogicalBreakdown);
+                AddBuiltin(MemoryDomain::VFXVectorFields, "VFXVectorFields", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientUnaliased, "RHITransientUnaliased", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientAliased, "RHITransientAliased", MemoryDomainKind::LogicalBreakdown);
             }

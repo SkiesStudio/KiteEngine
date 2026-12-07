@@ -9,7 +9,9 @@
 #include <Kite/RHI/RHIDescriptorPool.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
 #include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
@@ -122,6 +124,9 @@ namespace Kite::Passes {
             RHI::RHIBuffer ParamsCBVBuffer;
             RHI::RHIBuffer WindCB;
             RHI::RHIBuffer BridgeSpawnBuffer;
+            RHI::RHIBuffer ForceFieldsBuffer;
+            RHI::RHIBuffer CurveLutStagingBuffer;
+            RHI::RHITexture CurveLutTexture;
             RHI::RHIBuffer AsyncCountersReadbackBuffer;
             RHI::RHIDescriptorPool DescriptorPool;
             nri::DescriptorSet* WriteArgsBridgeSet = nullptr;
@@ -133,6 +138,13 @@ namespace Kite::Passes {
             std::vector<uint32_t> AsyncReadbackCapacities;
             uint32_t ParamsCapacityCount = 0u;
             uint32_t BridgeCapacityCount = 0u;
+            uint32_t ForceFieldsCapacityCount = 0u;
+            uint32_t CurveLutWidth = 128u;
+            uint32_t CurveLutAllocRows = 0u;
+            uint32_t CurveLutUsedRows = 0u;
+            uint64_t UploadedCurveLutHash = 0ull;
+            uint64_t TrackedCurveLutBytes = 0ull;
+            bool CurveLutNeedsUpload = false;
             uint32_t AsyncReadbackCapacityCount = 0u;
             bool AsyncReadbackPending = false;
             RHI::RHICompletionToken LastUsedToken{};
@@ -147,6 +159,9 @@ namespace Kite::Passes {
         bool EnsureSlotDescriptorSets(FrameSlot& slot, uint32_t emitterCount);
         bool EnsureSlotParamsCapacity(FrameSlot& slot, uint32_t emitterCount);
         bool EnsureSlotBridgeCapacity(FrameSlot& slot, uint32_t spawnCount);
+        bool EnsureSlotForceFieldsCapacity(FrameSlot& slot, uint32_t fieldCount);
+        bool EnsureSlotCurveLut(FrameSlot& slot, const RenderVFXSnapshot& vfx);
+        bool UpdateSlotSpace2Set(FrameSlot& slot);
         bool EnsureSlotAsyncReadbackCapacity(FrameSlot& slot, uint32_t poolCount);
         void DispatchGlobalComputeBarrier(RHI::RHICommandBuffer& commands) const;
 
@@ -174,6 +189,8 @@ namespace Kite::Passes {
         nri::Pipeline* m_FinalizeIndirectPipeline = nullptr;
 
         RHI::RHIBuffer m_DummyBridgeBuffer;
+        RHI::RHIBuffer m_DummyForceFieldBuffer;
+        RHI::RHISampler m_LutSampler;
         std::vector<FrameSlot> m_Slots;
         std::unordered_map<uint64_t, GpuPool> m_Pools;
         uint64_t m_NextBufferGeneration = 1ull;

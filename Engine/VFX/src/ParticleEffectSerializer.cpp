@@ -418,6 +418,33 @@ namespace Kite {
                 nBlock->SetBool("constBool", node.ConstantValue.BoolVal);
                 nBlock->SetInt("constInt", node.ConstantValue.IntVal);
                 nBlock->SetVec4("constVec", node.ConstantValue.VecVal);
+                if (node.Kind == VFXGraphNodeKind::SampleCurve) {
+                    for (const auto& k : node.CurveValue.Keys) {
+                        auto kBlock = std::make_shared<AssetBlock>();
+                        kBlock->Type = "CurveKey";
+                        kBlock->SetFloat("time", k.Time);
+                        kBlock->SetFloat("value", k.Value);
+                        kBlock->SetFloat("inTangent", k.InTangent);
+                        kBlock->SetFloat("outTangent", k.OutTangent);
+                        kBlock->SetInt("interp", static_cast<int32_t>(k.Mode));
+                        nBlock->Children.push_back(std::move(kBlock));
+                    }
+                } else if (node.Kind == VFXGraphNodeKind::SampleGradient) {
+                    for (const auto& cs : node.GradientValue.ColorStops) {
+                        auto cBlock = std::make_shared<AssetBlock>();
+                        cBlock->Type = "ColorStop";
+                        cBlock->SetFloat("time", cs.Time);
+                        cBlock->SetVec3("linearRGB", cs.LinearRGB);
+                        nBlock->Children.push_back(std::move(cBlock));
+                    }
+                    for (const auto& as : node.GradientValue.AlphaStops) {
+                        auto aBlock = std::make_shared<AssetBlock>();
+                        aBlock->Type = "AlphaStop";
+                        aBlock->SetFloat("time", as.Time);
+                        aBlock->SetFloat("alpha", as.Alpha);
+                        nBlock->Children.push_back(std::move(aBlock));
+                    }
+                }
                 vgBlock->Children.push_back(nBlock);
             }
             for (const auto& link : emitter.VisualGraph.Links) {

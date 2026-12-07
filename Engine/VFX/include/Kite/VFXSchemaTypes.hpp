@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Kite/VFXCommon.hpp>
+#include <Kite/VFXParameterDistribution.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <string>
@@ -87,7 +88,9 @@ namespace Kite {
         Vec2,
         Vec3,
         Vec4,
-        Color
+        Color,
+        Curve,
+        Gradient
     };
 
     struct VFXTypedValue {
@@ -140,6 +143,16 @@ namespace Kite {
             out.VecVal = v;
             return out;
         }
+        static VFXTypedValue FromCurve() {
+            VFXTypedValue out;
+            out.Type = VFXValueType::Curve;
+            return out;
+        }
+        static VFXTypedValue FromGradient() {
+            VFXTypedValue out;
+            out.Type = VFXValueType::Gradient;
+            return out;
+        }
     };
 
     struct VFXExposedParameter {
@@ -147,6 +160,8 @@ namespace Kite {
         std::string DisplayName;
         VFXValueType Type = VFXValueType::Float;
         VFXTypedValue DefaultValue;
+        VFXScalarCurve CurveValue = VFXScalarCurve::FromLinear(1.0f, 0.0f);
+        VFXColorAlphaGradient GradientValue;
         bool HasRange = false;
         float MinRange = 0.0f;
         float MaxRange = 1.0f;

@@ -212,14 +212,16 @@ namespace Kite {
 
     VFXGraphPinType VFXValueTypeToPinType(VFXValueType type) noexcept {
         switch (type) {
-            case VFXValueType::Bool:  return VFXGraphPinType::Bool;
-            case VFXValueType::Int:   return VFXGraphPinType::Int;
-            case VFXValueType::Float: return VFXGraphPinType::Float;
-            case VFXValueType::Vec2:  return VFXGraphPinType::Vec2;
-            case VFXValueType::Vec3:  return VFXGraphPinType::Vec3;
+            case VFXValueType::Bool:     return VFXGraphPinType::Bool;
+            case VFXValueType::Int:      return VFXGraphPinType::Int;
+            case VFXValueType::Float:
+            case VFXValueType::Curve:    return VFXGraphPinType::Float;
+            case VFXValueType::Vec2:     return VFXGraphPinType::Vec2;
+            case VFXValueType::Vec3:     return VFXGraphPinType::Vec3;
             case VFXValueType::Vec4:
             case VFXValueType::Color:
-            default:                  return VFXGraphPinType::Vec4;
+            case VFXValueType::Gradient:
+            default:                     return VFXGraphPinType::Vec4;
         }
     }
 

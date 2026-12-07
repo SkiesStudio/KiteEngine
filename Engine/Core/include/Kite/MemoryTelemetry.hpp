@@ -35,6 +35,8 @@ namespace Kite {
         TessellationDiceQueue,
         TransientDeformedArena,
         MorphDeltaBuffers,
+        VFXCurveLUTs,
+        VFXVectorFields,
         RHITransientUnaliased,
         RHITransientAliased,
 

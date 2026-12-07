@@ -472,10 +472,34 @@ namespace Kite {
                         node.ParamId = vgChild->GetString("paramId", "");
                         node.EditorPosition = vgChild->GetVec2("pos", glm::vec2(0.0f));
                         node.ConstantValue.Type = static_cast<VFXValueType>(
-                            std::clamp(vgChild->GetInt("valueType", 2), 0, static_cast<int32_t>(VFXValueType::Color)));
+                            std::clamp(vgChild->GetInt("valueType", 2), 0, static_cast<int32_t>(VFXValueType::Gradient)));
                         node.ConstantValue.BoolVal = vgChild->GetBool("constBool", false);
                         node.ConstantValue.IntVal = vgChild->GetInt("constInt", 0);
                         node.ConstantValue.VecVal = vgChild->GetVec4("constVec", glm::vec4(0.0f));
+                        if (node.Kind == VFXGraphNodeKind::SampleCurve && !vgChild->Children.empty()) {
+                            node.CurveValue.Keys.clear();
+                            for (const auto& nChild : vgChild->Children) {
+                                if (!nChild || nChild->Type != "CurveKey") continue;
+                                VFXCurveKey k;
+                                k.Time = nChild->GetFloat("time", 0.0f);
+                                k.Value = nChild->GetFloat("value", 1.0f);
+                                k.InTangent = nChild->GetFloat("inTangent", 0.0f);
+                                k.OutTangent = nChild->GetFloat("outTangent", 0.0f);
+                                k.Mode = static_cast<VFXCurveInterpolation>(std::clamp(nChild->GetInt("interp", 1), 0, 2));
+                                node.CurveValue.Keys.push_back(k);
+                            }
+                        } else if (node.Kind == VFXGraphNodeKind::SampleGradient && !vgChild->Children.empty()) {
+                            node.GradientValue.ColorStops.clear();
+                            node.GradientValue.AlphaStops.clear();
+                            for (const auto& nChild : vgChild->Children) {
+                                if (!nChild) continue;
+                                if (nChild->Type == "ColorStop") {
+                                    node.GradientValue.ColorStops.push_back({nChild->GetFloat("time", 0.0f), nChild->GetVec3("linearRGB", glm::vec3(1.0f))});
+                                } else if (nChild->Type == "AlphaStop") {
+                                    node.GradientValue.AlphaStops.push_back({nChild->GetFloat("time", 0.0f), nChild->GetFloat("alpha", 1.0f)});
+                                }
+                            }
+                        }
                         outEmitter.VisualGraph.Nodes.push_back(std::move(node));
                     } else if (vgChild->Type == "GraphLink") {
                         VFXGraphLink link;

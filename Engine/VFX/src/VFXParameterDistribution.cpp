@@ -1,7 +1,9 @@
 #include <Kite/VFXParameterDistribution.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 
 namespace Kite {
 
@@ -482,6 +484,102 @@ namespace Kite {
             h *= 1099511628211ULL;
         }
         return h;
+    }
+
+    bool VFXLutAtlas::SerializeVCRVSection(std::vector<uint8_t>& outBytes, std::string* outDiag) const {
+        outBytes.clear();
+        const size_t expectedTexels = static_cast<size_t>(m_Width) * static_cast<size_t>(m_RowCount) * 4u;
+        if (m_Width < 2u || m_Data.size() != expectedTexels) {
+            if (outDiag) *outDiag = "Invalid VFXLutAtlas buffer size during VCRV serialization";
+            return false;
+        }
+        constexpr uint32_t kVCRVMagic = 0x56524356u; // 'VCRV'
+        const uint64_t contentHash = ComputeHash();
+        const size_t payloadBytes = expectedTexels * sizeof(uint16_t);
+        outBytes.resize(24u + payloadBytes);
+
+        uint8_t* dst = outBytes.data();
+        const uint32_t ver = kVFXCurveLutSchemaVersion;
+        std::memcpy(dst + 0u, &kVCRVMagic, 4u);
+        std::memcpy(dst + 4u, &ver, 4u);
+        std::memcpy(dst + 8u, &m_Width, 4u);
+        std::memcpy(dst + 12u, &m_RowCount, 4u);
+        std::memcpy(dst + 16u, &contentHash, 8u);
+        if (payloadBytes > 0u) {
+            std::memcpy(dst + 24u, m_Data.data(), payloadBytes);
+        }
+        return true;
+    }
+
+    bool VFXLutAtlas::DeserializeVCRVSection(std::span<const uint8_t> bytes, std::string* outDiag) {
+        auto fail = [&](const char* msg) -> bool {
+            if (outDiag) *outDiag = msg;
+            return false;
+        };
+        if (bytes.size() < 24u) {
+            return fail("Truncated VCRV section header");
+        }
+        uint32_t magic = 0u, ver = 0u, width = 0u, rows = 0u;
+        uint64_t expectedHash = 0ull;
+        std::memcpy(&magic, bytes.data() + 0u, 4u);
+        std::memcpy(&ver, bytes.data() + 4u, 4u);
+        std::memcpy(&width, bytes.data() + 8u, 4u);
+        std::memcpy(&rows, bytes.data() + 12u, 4u);
+        std::memcpy(&expectedHash, bytes.data() + 16u, 8u);
+
+        constexpr uint32_t kVCRVMagic = 0x56524356u;
+        if (magic != kVCRVMagic) return fail("Invalid VCRV section magic");
+        if (ver != kVFXCurveLutSchemaVersion) return fail("Unsupported VCRV section schema version");
+        if (width < 2u || width > 4096u || rows > 65536u) return fail("VCRV dimensions out of bounds");
+
+        const uint64_t texelHalfs = static_cast<uint64_t>(width) * static_cast<uint64_t>(rows) * 4ull;
+        const uint64_t payloadBytes = texelHalfs * sizeof(uint16_t);
+        if (bytes.size() != 24u + payloadBytes) {
+            return fail("VCRV section byte size mismatch");
+        }
+
+        VFXLutAtlas parsed(width);
+        parsed.m_RowCount = rows;
+        parsed.m_Data.resize(static_cast<size_t>(texelHalfs));
+        if (payloadBytes > 0u) {
+            std::memcpy(parsed.m_Data.data(), bytes.data() + 24u, static_cast<size_t>(payloadBytes));
+        }
+        if (parsed.ComputeHash() != expectedHash) {
+            return fail("VCRV content hash mismatch");
+        }
+        *this = std::move(parsed);
+        return true;
+    }
+
+    bool VFXLutAtlas::SerializeToKTDC(std::vector<uint8_t>& outBytes, std::string* outDiag) const {
+        SectionedBinaryWriter::SectionInput sec;
+        std::memcpy(sec.FourCC, kVFXCurveLutSectionFourCC, 4u);
+        sec.SchemaVersion = kVFXCurveLutSchemaVersion;
+        sec.Flags = KTDC_SECTION_MANDATORY;
+        if (!SerializeVCRVSection(sec.Data, outDiag)) {
+            return false;
+        }
+        SHA256Digest productKey{};
+        const uint64_t h = ComputeHash();
+        std::memcpy(productKey.Bytes.data(), &h, sizeof(h));
+        return SectionedBinaryWriter::Serialize(
+            kVFXCurveLutKTDCDomain, productKey, { std::move(sec) }, outBytes, 0u, outDiag);
+    }
+
+    bool VFXLutAtlas::DeserializeFromKTDC(std::span<const uint8_t> bytes, std::string* outDiag) {
+        SectionedBinaryReader reader;
+        if (!reader.Parse(bytes, kVFXCurveLutKTDCDomain, outDiag) ||
+            !reader.ValidateMandatorySections(outDiag)) {
+            return false;
+        }
+        std::span<const uint8_t> vcrvSpan;
+        std::string secDiag;
+        if (reader.ReadSection(kVFXCurveLutSectionFourCC, kVFXCurveLutSchemaVersion, vcrvSpan, &secDiag) !=
+            SectionedBinaryReader::SectionReadStatus::Ok) {
+            if (outDiag) *outDiag = secDiag.empty() ? "Missing VCRV section" : secDiag;
+            return false;
+        }
+        return DeserializeVCRVSection(vcrvSpan, outDiag);
     }
 
 } // namespace Kite

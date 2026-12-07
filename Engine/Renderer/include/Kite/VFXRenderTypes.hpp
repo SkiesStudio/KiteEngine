@@ -348,6 +348,17 @@ namespace Kite {
     };
     static_assert(sizeof(VFXGpuBridgeSpawn) == 48, "VFXGpuBridgeSpawn ABI must be 48 bytes");
 
+    struct alignas(16) VFXGpuForceField {
+        glm::vec4 PositionAndRadius{0.0f};                    // xyz = pos, w = radius (<= 0 = infinite)
+        glm::vec4 DirectionAndStrength{0.0f, 1.0f, 0.0f, 0.0f}; // xyz = normDir, w = strength
+        glm::vec4 Params0{0.0f};                              // x = windInfluence, y = gustFreq, z = gustAmp, w = radialSuction
+        uint32_t  Type = 0u;                                  // 0=DirectionalWind, 1=Buoyancy, 2=PointAttractor, 3=Vortex
+        uint32_t  Falloff = 0u;                               // 0=None, 1=Linear, 2=InverseSquare
+        float     AxialLift = 0.0f;
+        float     Pad = 0.0f;
+    };
+    static_assert(sizeof(VFXGpuForceField) == 64, "VFXGpuForceField ABI must be 64 bytes");
+
     struct alignas(16) VFXGpuUberParams {
         glm::mat4 LocalToWorld{1.0f};
 
@@ -362,11 +373,24 @@ namespace Kite {
         glm::vec4 ShapeDirAndSurface{0.0f, 1.0f, 0.0f, 0.0f};  // xyz=NormDir, w=SurfaceOnly
 
         glm::uvec4 CountsAndSeed{0u};          // x=Capacity, y=PendingRateSpawns, z=InstanceSeed, w=EmitterSalt
-        glm::uvec4 FlagsAndBridge{0u};         // x=SimSpace(0=World,1=Local), y=ShapeType, z=BridgeSpawnCount, w=Flags(bit0=SizeOverLife,bit1=ColorOverLife,bit2=ResetPool,bit3=PingPongParity)
+        glm::uvec4 FlagsAndBridge{0u};         // x=SimSpace(0=World,1=Local), y=ShapeType, z=BridgeSpawnCount, w=SimFlags|(WindInf<<16)
         glm::uvec4 IndirectAndFlipbook{6u, 1u, 1000u, 0u}; // x=DrawIndexCount, y=TotalFrames, z=AnimCyclesScaled1000, w=Cols|(Rows<<8)|(LoopClamp<<16)|(SubBlend<<17)
         glm::uvec4 BridgeSliceAndReserved{0u, 0u, 0u, 0u}; // x=BridgeSpawnOffset, y=ExposedParamCount
         glm::vec4  ExposedParams[16]{};
-        glm::vec4  ReservedPad[15]{};
+
+        // M39 Wave 0 parity fields (11 slots + 4 reserved = 15 vec4s -> exact 768 B struct)
+        glm::uvec4 CurveLutRows0{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}; // x=Size, y=ColorGrad, z=Alpha, w=Speed
+        glm::uvec4 CurveLutRows1{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u};          // x=VelOverLife, y=ForceOverLife, z=Reserved, w=GraphLutBaseRow
+        glm::uvec4 CurveLutMeta{128u, 1u, 0u, 0u};                                    // x=Width, y=RowCount, z=ForceFieldOffset, w=ForceFieldCount
+        glm::vec4  CurlNoiseParams0{0.0f};                                            // x=Frequency, y=Strength, z=Lacunarity, w=Persistence
+        glm::vec4  CurlNoiseScrollAndOctaves{0.0f};                                   // xyz=ScrollSpeed, w=float(Octaves) (0=disabled)
+        glm::vec4  PrevEmitterPosAndDistance{0.0f};                                   // xyz=PrevWorldPos, w=float(DistanceSpawns)
+        glm::vec4  LwcOriginShiftAndBuoyancy{0.0f};                                   // xyz=-(ViewOriginD-PrevViewOriginD), w=Buoyancy
+        glm::vec4  OrbitalVelAndRadial{0.0f};                                         // xyz=OrbitalVelocity, w=OrbitalRadialVelocity
+        glm::vec4  OrbitalCenterAndFlags{0.0f};                                       // xyz=OrbitalCenterOffset, w=OrbitalEnabled(>0.5)
+        glm::vec4  EmitterWorldVelocityAndFlags{0.0f};                                // xyz=EmitterWorldVelocity, w=VelocityInheritance
+        glm::vec4  EmitterWindAndInfluence{0.0f};                                     // xyz=LocalWind, w=WindInfluence
+        glm::vec4  ReservedPad[4]{};
     };
     static_assert(sizeof(VFXGpuUberParams) == 768, "VFXGpuUberParams ABI must be 768 bytes");
 
@@ -403,6 +427,8 @@ namespace Kite {
         uint32_t BatchIndex = 0u;
         uint32_t BridgeSpawnOffset = 0u;
         uint32_t BridgeSpawnCount = 0u;
+        uint32_t PrewarmTickCount = 0u;
+        float PrewarmStepDt = 1.0f / 60.0f;
         bool ResetPool = false;
         bool SimulateStep = true;
         bool RequiresViewSort = false;
@@ -413,6 +439,13 @@ namespace Kite {
         std::vector<VFXRenderParticle> Particles;
         std::vector<RenderVFXGpuEmitterStep> GpuEmitters;
         std::vector<VFXGpuBridgeSpawn> GpuBridgeSpawns;
+        std::vector<VFXGpuForceField> GpuForceFields;
+        std::vector<uint16_t> GpuCurveLutRGBA16F;
+        uint32_t GpuCurveLutWidth = 128u;
+        uint32_t GpuCurveLutRowCount = 0u;
+        uint64_t GpuCurveLutHash = 0ull;
+        glm::dvec3 ViewOriginD{0.0};
+        bool HasViewOriginD = false;
         std::vector<VFXRibbonNode> RibbonNodes;
         std::vector<uint32_t> RibbonIndices;
         std::vector<VFXEmitterHeader> EmitterHeaders;
@@ -423,6 +456,13 @@ namespace Kite {
             Particles.clear();
             GpuEmitters.clear();
             GpuBridgeSpawns.clear();
+            GpuForceFields.clear();
+            GpuCurveLutRGBA16F.clear();
+            GpuCurveLutWidth = 128u;
+            GpuCurveLutRowCount = 0u;
+            GpuCurveLutHash = 0ull;
+            ViewOriginD = glm::dvec3(0.0);
+            HasViewOriginD = false;
             RibbonNodes.clear();
             RibbonIndices.clear();
             EmitterHeaders.clear();

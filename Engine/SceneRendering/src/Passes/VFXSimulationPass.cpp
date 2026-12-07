@@ -28,10 +28,17 @@ namespace Kite::Passes {
         m_CustomGenerations.clear();
 
         for (auto& slot : m_Slots) {
+            if (slot.TrackedCurveLutBytes > 0ull) {
+                MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXCurveLUTs, slot.TrackedCurveLutBytes);
+                slot.TrackedCurveLutBytes = 0ull;
+            }
             slot.DescriptorPool.Shutdown();
             slot.ParamsCBVBuffer.Shutdown();
             slot.WindCB.Shutdown();
             slot.BridgeSpawnBuffer.Shutdown();
+            slot.ForceFieldsBuffer.Shutdown();
+            slot.CurveLutStagingBuffer.Shutdown();
+            slot.CurveLutTexture.Shutdown();
             slot.AsyncCountersReadbackBuffer.Shutdown();
             slot.WriteArgsBridgeSet = nullptr;
             slot.IndirectBridgeSet = nullptr;
@@ -42,12 +49,20 @@ namespace Kite::Passes {
             slot.AsyncReadbackCapacities.clear();
             slot.ParamsCapacityCount = 0u;
             slot.BridgeCapacityCount = 0u;
+            slot.ForceFieldsCapacityCount = 0u;
+            slot.CurveLutWidth = 128u;
+            slot.CurveLutAllocRows = 0u;
+            slot.CurveLutUsedRows = 0u;
+            slot.UploadedCurveLutHash = 0ull;
+            slot.CurveLutNeedsUpload = false;
             slot.AsyncReadbackCapacityCount = 0u;
             slot.AsyncReadbackPending = false;
         }
         m_Slots.clear();
         m_ScratchCBBytes.clear();
         m_DummyBridgeBuffer.Shutdown();
+        m_DummyForceFieldBuffer.Shutdown();
+        m_LutSampler.Shutdown();
 
         m_InitPoolPipeline = nullptr;
         m_PrepareTickPipeline = nullptr;
@@ -103,19 +118,27 @@ namespace Kite::Passes {
             uavRange.descriptorType = nri::DescriptorType::STORAGE_STRUCTURED_BUFFER;
             uavRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-            nri::DescriptorRangeDesc srvRange{};
-            srvRange.baseRegisterIndex = 0u;
-            srvRange.descriptorNum = 1u;
-            srvRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
-            srvRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
+            nri::DescriptorRangeDesc space2Ranges[3]{};
+            space2Ranges[0].baseRegisterIndex = 0u;
+            space2Ranges[0].descriptorNum = 2u; // t0 = BridgeSpawns, t1 = ForceFields
+            space2Ranges[0].descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+            space2Ranges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+            space2Ranges[1].baseRegisterIndex = 2u;
+            space2Ranges[1].descriptorNum = 1u; // t2 = CurveLutAtlas (RGBA16F Texture2D)
+            space2Ranges[1].descriptorType = nri::DescriptorType::TEXTURE;
+            space2Ranges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
+            space2Ranges[2].baseRegisterIndex = 0u;
+            space2Ranges[2].descriptorNum = 1u; // s0 = Linear Clamp Sampler
+            space2Ranges[2].descriptorType = nri::DescriptorType::SAMPLER;
+            space2Ranges[2].shaderStages = nri::StageBits::COMPUTE_SHADER;
 
             nri::DescriptorSetDesc sets[2]{};
             sets[0].registerSpace = 1u;
             sets[0].ranges = &uavRange;
             sets[0].rangeNum = 1u;
             sets[1].registerSpace = 2u;
-            sets[1].ranges = &srvRange;
-            sets[1].rangeNum = 1u;
+            sets[1].ranges = space2Ranges;
+            sets[1].rangeNum = 3u;
 
             nri::PipelineLayoutDesc layoutDesc{};
             layoutDesc.rootRegisterSpace = 0u;
@@ -165,11 +188,23 @@ namespace Kite::Passes {
         VFXGpuBridgeSpawn zeroBridge{};
         m_DummyBridgeBuffer.UpdateData(&zeroBridge, sizeof(zeroBridge));
 
+        if (!m_DummyForceFieldBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(VFXGpuForceField), false, RHIMemoryLocation::HostUpload, "VFXSim_DummyForceField"))) {
+            return false;
+        }
+        VFXGpuForceField zeroFF{};
+        m_DummyForceFieldBuffer.UpdateData(&zeroFF, sizeof(zeroFF));
+
+        if (!m_LutSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
+            return false;
+        }
+
         m_Slots.resize(kFrameSlotCount);
         for (uint32_t i = 0u; i < kFrameSlotCount; ++i) {
             auto& slot = m_Slots[i];
             if (!EnsureSlotParamsCapacity(slot, 16u) ||
                 !EnsureSlotBridgeCapacity(slot, 64u) ||
+                !EnsureSlotForceFieldsCapacity(slot, 16u) ||
                 !EnsureSlotAsyncReadbackCapacity(slot, 16u)) {
                 return false;
             }
@@ -188,18 +223,16 @@ namespace Kite::Passes {
             RHIDescriptorPoolDesc poolDesc{};
             poolDesc.MaxDescriptorSets = kMaxInitialSlotUavSets * 2u + 8u;
             poolDesc.MaxStorageStructuredBuffers = kMaxInitialSlotUavSets * 17u;
-            poolDesc.MaxStructuredBuffers = 16u;
+            poolDesc.MaxStructuredBuffers = 32u;
+            poolDesc.MaxTextures = 16u;
+            poolDesc.MaxSamplers = 16u;
             poolDesc.DebugName = "VFXSimDescriptorPool_" + std::to_string(i);
             if (!slot.DescriptorPool.Init(poolDesc)) {
                 return false;
             }
             slot.WriteArgsBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutWriteArgs, 1u);
             slot.IndirectBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 1u);
-            if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet ||
-                !slot.DescriptorPool.UpdateStructuredBuffer(
-                    slot.WriteArgsBridgeSet, 0u, 0u, slot.BridgeSpawnBuffer.GetSRV()) ||
-                !slot.DescriptorPool.UpdateStructuredBuffer(
-                    slot.IndirectBridgeSet, 0u, 0u, slot.BridgeSpawnBuffer.GetSRV())) {
+            if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet || !UpdateSlotSpace2Set(slot)) {
                 return false;
             }
         }
@@ -224,19 +257,16 @@ namespace Kite::Passes {
             RHIDescriptorPoolDesc poolDesc{};
             poolDesc.MaxDescriptorSets = setCap * 2u + 8u;
             poolDesc.MaxStorageStructuredBuffers = setCap * 17u;
-            poolDesc.MaxStructuredBuffers = 16u;
+            poolDesc.MaxStructuredBuffers = 32u;
+            poolDesc.MaxTextures = 16u;
+            poolDesc.MaxSamplers = 16u;
             poolDesc.DebugName = "VFXSimDescriptorPool_Expanded";
             if (!slot.DescriptorPool.Init(poolDesc)) {
                 return false;
             }
             slot.WriteArgsBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutWriteArgs, 1u);
             slot.IndirectBridgeSet = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 1u);
-            if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet) return false;
-            nri::Descriptor* bridgeSrv = slot.BridgeSpawnBuffer.IsValid()
-                ? slot.BridgeSpawnBuffer.GetSRV()
-                : m_DummyBridgeBuffer.GetSRV();
-            if (!slot.DescriptorPool.UpdateStructuredBuffer(slot.WriteArgsBridgeSet, 0u, 0u, bridgeSrv) ||
-                !slot.DescriptorPool.UpdateStructuredBuffer(slot.IndirectBridgeSet, 0u, 0u, bridgeSrv)) {
+            if (!slot.WriteArgsBridgeSet || !slot.IndirectBridgeSet || !UpdateSlotSpace2Set(slot)) {
                 return false;
             }
         }
@@ -279,14 +309,134 @@ namespace Kite::Passes {
             return false;
         }
         slot.BridgeCapacityCount = newCap;
-        nri::Descriptor* srv = slot.BridgeSpawnBuffer.GetSRV();
+        (void)UpdateSlotSpace2Set(slot);
+        return true;
+    }
+
+    bool VFXSimulationPass::UpdateSlotSpace2Set(FrameSlot& slot) {
+        nri::Descriptor* bridgeSrv = slot.BridgeSpawnBuffer.IsValid()
+            ? slot.BridgeSpawnBuffer.GetSRV()
+            : m_DummyBridgeBuffer.GetSRV();
+        nri::Descriptor* ffSrv = slot.ForceFieldsBuffer.IsValid()
+            ? slot.ForceFieldsBuffer.GetSRV()
+            : m_DummyForceFieldBuffer.GetSRV();
+        nri::Descriptor* lutSrv = slot.CurveLutTexture.IsValid()
+            ? slot.CurveLutTexture.GetSRV()
+            : (RHIMaterial::GetDefaultWhiteTexture() ? RHIMaterial::GetDefaultWhiteTexture()->GetSRV() : nullptr);
+        nri::Descriptor* samplerDesc = m_LutSampler.GetNative();
+        if (!bridgeSrv || !ffSrv || !lutSrv || !samplerDesc) {
+            return false;
+        }
+        bool ok = true;
         if (slot.WriteArgsBridgeSet) {
-            slot.DescriptorPool.UpdateStructuredBuffer(slot.WriteArgsBridgeSet, 0u, 0u, srv);
+            ok &= slot.DescriptorPool.UpdateBufferRange(slot.WriteArgsBridgeSet, 0u, 0u, { bridgeSrv, ffSrv });
+            ok &= slot.DescriptorPool.UpdateTexture(slot.WriteArgsBridgeSet, 1u, 0u, lutSrv);
+            ok &= slot.DescriptorPool.UpdateSampler(slot.WriteArgsBridgeSet, 2u, 0u, samplerDesc);
         }
         if (slot.IndirectBridgeSet) {
-            slot.DescriptorPool.UpdateStructuredBuffer(slot.IndirectBridgeSet, 0u, 0u, srv);
+            ok &= slot.DescriptorPool.UpdateBufferRange(slot.IndirectBridgeSet, 0u, 0u, { bridgeSrv, ffSrv });
+            ok &= slot.DescriptorPool.UpdateTexture(slot.IndirectBridgeSet, 1u, 0u, lutSrv);
+            ok &= slot.DescriptorPool.UpdateSampler(slot.IndirectBridgeSet, 2u, 0u, samplerDesc);
         }
+        return ok;
+    }
+
+    bool VFXSimulationPass::EnsureSlotForceFieldsCapacity(FrameSlot& slot, uint32_t fieldCount) {
+        if (fieldCount <= slot.ForceFieldsCapacityCount && slot.ForceFieldsBuffer.IsValid()) {
+            return true;
+        }
+        const uint32_t newCap = NextPow2(fieldCount, 16u);
+        slot.ForceFieldsBuffer.Shutdown();
+        if (!slot.ForceFieldsBuffer.Init(RHIBufferDesc::Structured(
+                newCap, sizeof(VFXGpuForceField), false, RHIMemoryLocation::HostUpload, "VFXSim_ForceFields"))) {
+            slot.ForceFieldsCapacityCount = 0u;
+            return false;
+        }
+        slot.ForceFieldsCapacityCount = newCap;
+        (void)UpdateSlotSpace2Set(slot);
         return true;
+    }
+
+    bool VFXSimulationPass::EnsureSlotCurveLut(FrameSlot& slot, const RenderVFXSnapshot& vfx) {
+        if (vfx.GpuCurveLutRowCount == 0u || vfx.GpuCurveLutWidth < 2u || vfx.GpuCurveLutRGBA16F.empty()) {
+            slot.CurveLutNeedsUpload = false;
+            return true;
+        }
+        if (slot.CurveLutTexture.IsValid() &&
+            slot.UploadedCurveLutHash == vfx.GpuCurveLutHash &&
+            slot.CurveLutWidth == vfx.GpuCurveLutWidth &&
+            slot.CurveLutAllocRows >= vfx.GpuCurveLutRowCount) {
+            slot.CurveLutNeedsUpload = false;
+            return true;
+        }
+
+        const uint32_t width = vfx.GpuCurveLutWidth;
+        const uint32_t rows = vfx.GpuCurveLutRowCount;
+        const bool needNewTexture = !slot.CurveLutTexture.IsValid() ||
+                                    slot.CurveLutWidth != width ||
+                                    slot.CurveLutAllocRows < rows;
+        if (needNewTexture) {
+            const uint32_t allocRows = NextPow2(rows, 8u);
+            if (slot.TrackedCurveLutBytes > 0ull) {
+                MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXCurveLUTs, slot.TrackedCurveLutBytes);
+                slot.TrackedCurveLutBytes = 0ull;
+            }
+            slot.CurveLutTexture.Shutdown();
+            RHITextureDesc desc{};
+            desc.Width = width;
+            desc.Height = allocRows;
+            desc.Format = RHITextureFormat::RGBA16_FLOAT;
+            desc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
+            desc.DebugName = "VFXSim_CurveLutRGBA16F";
+            if (!slot.CurveLutTexture.Init(desc)) {
+                slot.CurveLutWidth = 128u;
+                slot.CurveLutAllocRows = 0u;
+                slot.CurveLutUsedRows = 0u;
+                slot.UploadedCurveLutHash = 0ull;
+                slot.CurveLutNeedsUpload = false;
+                return false;
+            }
+            slot.CurveLutWidth = width;
+            slot.CurveLutAllocRows = allocRows;
+            slot.TrackedCurveLutBytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(allocRows) * 8ull;
+            MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::VFXCurveLUTs, slot.TrackedCurveLutBytes);
+        }
+
+        const uint32_t rawRowPitch = width * 8u;
+        const uint32_t alignedRowPitch = (rawRowPitch + 511u) & ~511u;
+        const uint64_t totalStagingBytes = static_cast<uint64_t>(alignedRowPitch) * static_cast<uint64_t>(rows);
+        if (!slot.CurveLutStagingBuffer.IsValid() || slot.CurveLutStagingBuffer.GetSize() < totalStagingBytes) {
+            slot.CurveLutStagingBuffer.Shutdown();
+            RHIBufferDesc stDesc{};
+            stDesc.Size = totalStagingBytes;
+            stDesc.Usage = RHIBufferUsage::None;
+            stDesc.MemoryLocation = RHIMemoryLocation::HostUpload;
+            stDesc.DebugName = "VFXSim_CurveLutStaging";
+            if (!slot.CurveLutStagingBuffer.Init(stDesc)) {
+                return false;
+            }
+        }
+
+        if (void* mapped = slot.CurveLutStagingBuffer.Map()) {
+            auto* dstBase = static_cast<uint8_t*>(mapped);
+            const auto* srcBase = reinterpret_cast<const uint8_t*>(vfx.GpuCurveLutRGBA16F.data());
+            const size_t expectedSrcBytes = static_cast<size_t>(rawRowPitch) * static_cast<size_t>(rows);
+            if (vfx.GpuCurveLutRGBA16F.size() * sizeof(uint16_t) >= expectedSrcBytes) {
+                for (uint32_t y = 0u; y < rows; ++y) {
+                    std::memcpy(dstBase + static_cast<size_t>(y) * alignedRowPitch,
+                                srcBase + static_cast<size_t>(y) * rawRowPitch,
+                                rawRowPitch);
+                }
+            }
+            slot.CurveLutStagingBuffer.Unmap();
+        } else {
+            return false;
+        }
+
+        slot.CurveLutUsedRows = rows;
+        slot.UploadedCurveLutHash = vfx.GpuCurveLutHash;
+        slot.CurveLutNeedsUpload = true;
+        return UpdateSlotSpace2Set(slot);
     }
 
     bool VFXSimulationPass::EnsureSlotAsyncReadbackCapacity(FrameSlot& slot, uint32_t poolCount) {
@@ -484,6 +634,19 @@ namespace Kite::Passes {
                 return false;
             }
         }
+        if (!world.VFX.GpuForceFields.empty()) {
+            if (!EnsureSlotForceFieldsCapacity(slot, static_cast<uint32_t>(world.VFX.GpuForceFields.size()))) {
+                return false;
+            }
+            if (!slot.ForceFieldsBuffer.UpdateData(
+                    world.VFX.GpuForceFields.data(),
+                    world.VFX.GpuForceFields.size() * sizeof(VFXGpuForceField))) {
+                return false;
+            }
+        }
+        if (!EnsureSlotCurveLut(slot, world.VFX)) {
+            return false;
+        }
 
         const uint32_t paramsStride = static_cast<uint32_t>(sizeof(VFXGpuUberParams));
         m_ScratchCBBytes.resize(static_cast<size_t>(stepCount) * paramsStride);
@@ -540,6 +703,13 @@ namespace Kite::Passes {
             step.Params = src.Params;
             step.Params.CountsAndSeed.x = pool->Capacity;
             step.Params.BridgeSliceAndReserved.x = step.BridgeSpawnOffset;
+            if (slot.CurveLutTexture.IsValid()) {
+                step.Params.CurveLutMeta.x = slot.CurveLutWidth;
+                step.Params.CurveLutMeta.y = slot.CurveLutAllocRows;
+            } else {
+                step.Params.CurveLutMeta.x = 128u;
+                step.Params.CurveLutMeta.y = 1u;
+            }
 
             if (src.BatchIndex < world.VFX.Batches.size()) {
                 const auto& batch = world.VFX.Batches[src.BatchIndex];

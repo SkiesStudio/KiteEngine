@@ -4,6 +4,7 @@
 #include <Kite/VFXCommon.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -95,28 +96,39 @@ namespace Kite {
     };
 
     // IEEE-754 binary16 conversion & 1D RGBA16F LUT packer
-    uint16_t FloatToHalf(float value) noexcept;
-    float HalfToFloat(uint16_t bits) noexcept;
+    KITE_API uint16_t FloatToHalf(float value) noexcept;
+    KITE_API float HalfToFloat(uint16_t bits) noexcept;
+
+    inline constexpr char kVFXCurveLutKTDCDomain[4] = { 'V', 'F', 'X', 'C' };
+    inline constexpr char kVFXCurveLutSectionFourCC[4] = { 'V', 'C', 'R', 'V' };
+    inline constexpr uint32_t kVFXCurveLutSchemaVersion = 1u;
 
     class VFXLutAtlas {
     public:
-        explicit VFXLutAtlas(uint32_t width = 128);
+        KITE_API explicit VFXLutAtlas(uint32_t width = 128);
 
-        void Clear();
-        uint32_t AddScalarCurveRow(const VFXScalarCurve& r,
-                                   const VFXScalarCurve* g = nullptr,
-                                   const VFXScalarCurve* b = nullptr,
-                                   const VFXScalarCurve* a = nullptr);
-        uint32_t AddDualCurveRow(const VFXFloatDistribution& distA,
-                                 const VFXFloatDistribution* distB = nullptr);
-        uint32_t AddLinearGradientRow(const VFXColorAlphaGradient& gradient);
+        KITE_API void Clear();
+        KITE_API uint32_t AddScalarCurveRow(const VFXScalarCurve& r,
+                                            const VFXScalarCurve* g = nullptr,
+                                            const VFXScalarCurve* b = nullptr,
+                                            const VFXScalarCurve* a = nullptr);
+        KITE_API uint32_t AddDualCurveRow(const VFXFloatDistribution& distA,
+                                          const VFXFloatDistribution* distB = nullptr);
+        KITE_API uint32_t AddLinearGradientRow(const VFXColorAlphaGradient& gradient);
 
-        glm::vec4 SampleRow(uint32_t rowIndex, float t) const;
+        KITE_API glm::vec4 SampleRow(uint32_t rowIndex, float t) const;
 
         uint32_t GetWidth() const { return m_Width; }
         uint32_t GetRowCount() const { return m_RowCount; }
         const std::vector<uint16_t>& GetRGBA16FData() const { return m_Data; }
-        uint64_t ComputeHash() const;
+        KITE_API uint64_t ComputeHash() const;
+
+        KITE_API bool SerializeVCRVSection(std::vector<uint8_t>& outBytes, std::string* outDiag = nullptr) const;
+        KITE_API bool DeserializeVCRVSection(std::span<const uint8_t> bytes, std::string* outDiag = nullptr);
+        KITE_API bool SerializeToKTDC(std::vector<uint8_t>& outBytes, std::string* outDiag = nullptr) const;
+        KITE_API bool DeserializeFromKTDC(std::span<const uint8_t> bytes, std::string* outDiag = nullptr);
+
+        bool operator==(const VFXLutAtlas&) const = default;
 
     private:
         uint32_t AppendRow(const std::vector<glm::vec4>& texels);

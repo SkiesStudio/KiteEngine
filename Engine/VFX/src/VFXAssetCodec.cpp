@@ -53,19 +53,23 @@ namespace Kite {
                 case VFXValueType::Float: return "Float";
                 case VFXValueType::Vec2:  return "Vec2";
                 case VFXValueType::Vec3:  return "Vec3";
-                case VFXValueType::Vec4:  return "Vec4";
-                case VFXValueType::Color: return "Color";
-                default:                  return "Float";
+                case VFXValueType::Vec4:     return "Vec4";
+                case VFXValueType::Color:    return "Color";
+                case VFXValueType::Curve:    return "Curve";
+                case VFXValueType::Gradient: return "Gradient";
+                default:                     return "Float";
             }
         }
         VFXValueType StringToValueType(std::string_view s) {
-            if (s == "Bool")  return VFXValueType::Bool;
-            if (s == "Int")   return VFXValueType::Int;
-            if (s == "Float") return VFXValueType::Float;
-            if (s == "Vec2")  return VFXValueType::Vec2;
-            if (s == "Vec3")  return VFXValueType::Vec3;
-            if (s == "Vec4")  return VFXValueType::Vec4;
-            if (s == "Color") return VFXValueType::Color;
+            if (s == "Bool")     return VFXValueType::Bool;
+            if (s == "Int")      return VFXValueType::Int;
+            if (s == "Float")    return VFXValueType::Float;
+            if (s == "Vec2")     return VFXValueType::Vec2;
+            if (s == "Vec3")     return VFXValueType::Vec3;
+            if (s == "Vec4")     return VFXValueType::Vec4;
+            if (s == "Color")    return VFXValueType::Color;
+            if (s == "Curve")    return VFXValueType::Curve;
+            if (s == "Gradient") return VFXValueType::Gradient;
             return VFXValueType::Float;
         }
 
@@ -222,6 +226,36 @@ namespace Kite {
                 case VFXValueType::Vec3:  pBlock->SetVec3("defaultVec3", glm::vec3(param.DefaultValue.VecVal)); break;
                 case VFXValueType::Vec4:  pBlock->SetVec4("defaultVec4", param.DefaultValue.VecVal); break;
                 case VFXValueType::Color: pBlock->SetVec4("defaultColor", param.DefaultValue.VecVal); break;
+                case VFXValueType::Curve: {
+                    for (const auto& k : param.CurveValue.Keys) {
+                        auto kBlock = std::make_shared<AssetBlock>();
+                        kBlock->Type = "CurveKey";
+                        kBlock->SetFloat("time", k.Time);
+                        kBlock->SetFloat("value", k.Value);
+                        kBlock->SetFloat("inTangent", k.InTangent);
+                        kBlock->SetFloat("outTangent", k.OutTangent);
+                        kBlock->SetInt("interp", static_cast<int32_t>(k.Mode));
+                        pBlock->Children.push_back(std::move(kBlock));
+                    }
+                    break;
+                }
+                case VFXValueType::Gradient: {
+                    for (const auto& cs : param.GradientValue.ColorStops) {
+                        auto cBlock = std::make_shared<AssetBlock>();
+                        cBlock->Type = "ColorStop";
+                        cBlock->SetFloat("time", cs.Time);
+                        cBlock->SetVec3("linearRGB", cs.LinearRGB);
+                        pBlock->Children.push_back(std::move(cBlock));
+                    }
+                    for (const auto& as : param.GradientValue.AlphaStops) {
+                        auto aBlock = std::make_shared<AssetBlock>();
+                        aBlock->Type = "AlphaStop";
+                        aBlock->SetFloat("time", as.Time);
+                        aBlock->SetFloat("alpha", as.Alpha);
+                        pBlock->Children.push_back(std::move(aBlock));
+                    }
+                    break;
+                }
             }
             pBlock->SetBool("hasRange", param.HasRange);
             if (param.HasRange) {
@@ -354,6 +388,38 @@ namespace Kite {
                     case VFXValueType::Vec3:  param.DefaultValue = VFXTypedValue::FromVec3(child->GetVec3("defaultVec3")); break;
                     case VFXValueType::Vec4:  param.DefaultValue = VFXTypedValue::FromVec4(child->GetVec4("defaultVec4")); break;
                     case VFXValueType::Color: param.DefaultValue = VFXTypedValue::FromColor(child->GetVec4("defaultColor", glm::vec4(1.0f))); break;
+                    case VFXValueType::Curve: {
+                        param.DefaultValue = VFXTypedValue::FromCurve();
+                        param.CurveValue.Keys.clear();
+                        for (const auto& cChild : child->Children) {
+                            if (!cChild || cChild->Type != "CurveKey") continue;
+                            VFXCurveKey k;
+                            k.Time = cChild->GetFloat("time", 0.0f);
+                            k.Value = cChild->GetFloat("value", 1.0f);
+                            k.InTangent = cChild->GetFloat("inTangent", 0.0f);
+                            k.OutTangent = cChild->GetFloat("outTangent", 0.0f);
+                            k.Mode = static_cast<VFXCurveInterpolation>(std::clamp(cChild->GetInt("interp", 1), 0, 2));
+                            param.CurveValue.Keys.push_back(k);
+                        }
+                        if (param.CurveValue.Keys.empty()) {
+                            param.CurveValue = VFXScalarCurve::FromLinear(1.0f, 0.0f);
+                        }
+                        break;
+                    }
+                    case VFXValueType::Gradient: {
+                        param.DefaultValue = VFXTypedValue::FromGradient();
+                        param.GradientValue.ColorStops.clear();
+                        param.GradientValue.AlphaStops.clear();
+                        for (const auto& gChild : child->Children) {
+                            if (!gChild) continue;
+                            if (gChild->Type == "ColorStop") {
+                                param.GradientValue.ColorStops.push_back({gChild->GetFloat("time", 0.0f), gChild->GetVec3("linearRGB", glm::vec3(1.0f))});
+                            } else if (gChild->Type == "AlphaStop") {
+                                param.GradientValue.AlphaStops.push_back({gChild->GetFloat("time", 0.0f), gChild->GetFloat("alpha", 1.0f)});
+                            }
+                        }
+                        break;
+                    }
                 }
                 param.HasRange = child->GetBool("hasRange", false);
                 param.MinRange = child->GetFloat("minRange", 0.0f);

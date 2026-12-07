@@ -33,6 +33,15 @@ struct VFXGpuBridgeSpawn {
     float4 Color;
 };
 
+struct VFXGpuForceField {
+    float3 PositionOrDirection;
+    float  Strength;
+    float3 Axis;
+    uint   Type;
+    float4 Params0; // x = Radius, y = Falloff, z = Attenuation, w = SpaceAndEnabled
+    float4 Reserved;
+};
+
 struct VFXRenderParticle {
     float3 Position;         float ScaleX;
     float3 Velocity;         float ScaleY;
@@ -66,7 +75,18 @@ cbuffer VFXGpuUberParams : register(b0, space0) {
     uint4    u_IndirectAndFlipbook;     // x = drawIndexCount, y = totalFrames, z = animCycles1000, w = flipbookPacked
     uint4    u_BridgeSliceAndReserved;  // x = bridgeSpawnOffset, y = exposedParamCount
     float4   u_VFXExposedParams[16];
-    float4   u_ReservedPad[15];
+    uint4    u_CurveLutRows0;
+    uint4    u_CurveLutRows1;
+    uint4    u_CurveLutMeta;
+    float4   u_CurlNoiseParams0;
+    float4   u_CurlNoiseScrollAndOctaves;
+    float4   u_PrevEmitterPosAndDistance;
+    float4   u_LwcOriginShiftAndBuoyancy;
+    float4   u_OrbitalVelAndRadial;
+    float4   u_OrbitalCenterAndFlags;
+    float4   u_EmitterWorldVelocityAndFlags;
+    float4   u_EmitterWindAndInfluence;
+    float4   u_ReservedPad[4];
 };
 
 RWStructuredBuffer<VFXGpuParticleState> g_StateBuffer     : register(u0, space1);
@@ -79,7 +99,29 @@ RWStructuredBuffer<VFXRenderParticle>   g_RenderParticles : register(u6, space1)
 RWStructuredBuffer<DrawIndexedCommand>  g_IndirectArgs    : register(u7, space1);
 RWStructuredBuffer<uint>                g_SimDispatchArgs : register(u8, space1); // Used ONLY by InitPoolCS/PrepareTickCS/ReserveSpawnCS
 
-StructuredBuffer<VFXGpuBridgeSpawn>   g_BridgeSpawns    : register(t0, space2);
+StructuredBuffer<VFXGpuBridgeSpawn>   g_BridgeSpawns     : register(t0, space2);
+StructuredBuffer<VFXGpuForceField>    g_ForceFields      : register(t1, space2);
+Texture2D<float4>                       g_VFXCurveLutAtlas : register(t2, space2);
+SamplerState                            g_VFXLutSampler    : register(s0, space2);
+
+float4 VFXSampleLutRow(uint rowIdx, float t) {
+    float w = max(2.0, float(u_CurveLutMeta.x));
+    float h = max(1.0, float(u_CurveLutMeta.y));
+    float u = (0.5 + saturate(t) * (w - 1.0)) / w;
+    float v = (float(rowIdx) + 0.5) / h;
+    return g_VFXCurveLutAtlas.SampleLevel(g_VFXLutSampler, float2(u, v), 0.0);
+}
+
+float3 VFXTransformVecSpace(float3 vec, bool vecIsLocal, bool simIsLocal) {
+    if (vecIsLocal == simIsLocal) return vec;
+    float3 c0 = normalize(float3(u_LocalToWorld[0][0], u_LocalToWorld[1][0], u_LocalToWorld[2][0]) + float3(1e-8, 0.0, 0.0));
+    float3 c1 = normalize(float3(u_LocalToWorld[0][1], u_LocalToWorld[1][1], u_LocalToWorld[2][1]) + float3(0.0, 1e-8, 0.0));
+    float3 c2 = normalize(float3(u_LocalToWorld[0][2], u_LocalToWorld[1][2], u_LocalToWorld[2][2]) + float3(0.0, 0.0, 1e-8));
+    if (vecIsLocal) {
+        return c0 * vec.x + c1 * vec.y + c2 * vec.z;
+    }
+    return float3(dot(vec, c0), dot(vec, c1), dot(vec, c2));
+}
 
 uint PackHalf2(float2 v) {
     uint lo = f32tof16(v.x) & 0xFFFFu;
@@ -96,14 +138,28 @@ uint PackSnorm16Pair(float a, float b) {
 VFXRenderParticle PackRenderParticle(VFXGpuParticleState s) {
     float normAge = clamp(s.Age / max(s.Lifetime, 1e-4), 0.0, 1.0);
     float size = (((u_FlagsAndBridge.w & 1u) != 0u) ? lerp(s.StartSize, s.EndSize, normAge) : s.StartSize);
+    if ((u_FlagsAndBridge.w & 1u) != 0u && u_CurveLutRows0.x != 0xFFFFFFFFu) {
+        float fracSize = VFXRandFloat01(u_CountsAndSeed.z, u_CountsAndSeed.w, s.SeedUID, VFX_SALT_SIZE_CURVE_FRAC, 0u);
+        float2 szPair = VFXSampleLutRow(u_CurveLutRows0.x, normAge).xy;
+        size *= lerp(szPair.x, szPair.y, fracSize);
+    }
     size = max(size, 0.0);
 
     float4 col = s.StartColor;
     if ((u_FlagsAndBridge.w & 2u) != 0u) {
-        col = lerp(s.StartColor, float4(u_EndColor.rgb * (s.StartColor.rgb / max(u_StartColor.rgb, float3(1e-4, 1e-4, 1e-4))), u_EndColor.a), normAge);
-        if (max(u_StartColor.r, max(u_StartColor.g, u_StartColor.b)) <= 1e-4) {
-            col = lerp(s.StartColor, u_EndColor, normAge);
+        if (u_CurveLutRows0.y != 0xFFFFFFFFu) {
+            col = s.StartColor * VFXSampleLutRow(u_CurveLutRows0.y, normAge);
+        } else {
+            col = lerp(s.StartColor, float4(u_EndColor.rgb * (s.StartColor.rgb / max(u_StartColor.rgb, float3(1e-4, 1e-4, 1e-4))), u_EndColor.a), normAge);
+            if (max(u_StartColor.r, max(u_StartColor.g, u_StartColor.b)) <= 1e-4) {
+                col = lerp(s.StartColor, u_EndColor, normAge);
+            }
         }
+    }
+    if ((u_FlagsAndBridge.w & 2048u) != 0u && u_CurveLutRows0.z != 0xFFFFFFFFu) {
+        float fracAlpha = VFXRandFloat01(u_CountsAndSeed.z, u_CountsAndSeed.w, s.SeedUID, VFX_SALT_ALPHA_CURVE_FRAC, 0u);
+        float2 alPair = VFXSampleLutRow(u_CurveLutRows0.z, normAge).xy;
+        col.a *= lerp(alPair.x, alPair.y, fracAlpha);
     }
 
     float halfRot = s.Rotation * 0.5;
@@ -276,13 +332,19 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
             if (s.Age >= s.Lifetime) {
                 died = true;
             } else {
+                float normAge = clamp(s.Age / max(s.Lifetime, 1e-4), 0.0, 1.0);
+                bool isLocalSim = (u_FlagsAndBridge.x != 0u);
                 float3 accel = float3(
                     u_ConstantAccelAndGravity.x,
                     u_ConstantAccelAndGravity.y + u_ConstantAccelAndGravity.w,
                     u_ConstantAccelAndGravity.z);
+                if (u_CurveLutRows1.y != 0xFFFFFFFFu) {
+                    float3 forceVec = VFXSampleLutRow(u_CurveLutRows1.y, normAge).xyz;
+                    bool forceLocal = (u_FlagsAndBridge.w & 128u) != 0u;
+                    accel += VFXTransformVecSpace(forceVec, forceLocal, isLocalSim);
+                }
                 if ((u_FlagsAndBridge.w & 16u) != 0u) {
                     float windInf = float(u_FlagsAndBridge.w >> 16u) / 4095.0;
-                    bool isLocalSim = (u_FlagsAndBridge.x != 0u);
                     float3 pWorld = isLocalSim ? mul(u_LocalToWorld, float4(s.Position, 1.0)).xyz : s.Position;
                     float3 windWS = KiteSampleEngineWind(pWorld, g_WindSimTime);
                     float3 windSim = windWS;
@@ -300,7 +362,18 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupInd
                 s.Velocity += accel * dt;
                 float dragFactor = max(0.0, 1.0 - u_TimeAndDrag.z * dt);
                 s.Velocity *= dragFactor;
-                s.Position += s.Velocity * dt;
+                float3 currentVel = s.Velocity;
+                if ((u_FlagsAndBridge.w & 512u) != 0u && u_CurveLutRows0.w != 0xFFFFFFFFu) {
+                    float fracSpeed = VFXRandFloat01(u_CountsAndSeed.z, u_CountsAndSeed.w, s.SeedUID, VFX_SALT_SPEED_CURVE_FRAC, 0u);
+                    float2 spPair = VFXSampleLutRow(u_CurveLutRows0.w, normAge).xy;
+                    currentVel *= lerp(spPair.x, spPair.y, fracSpeed);
+                }
+                if (u_CurveLutRows1.x != 0xFFFFFFFFu) {
+                    float3 velVec = VFXSampleLutRow(u_CurveLutRows1.x, normAge).xyz;
+                    bool velLocal = (u_FlagsAndBridge.w & 64u) != 0u;
+                    currentVel += VFXTransformVecSpace(velVec, velLocal, isLocalSim);
+                }
+                s.Position += currentVel * dt;
                 s.Rotation += s.AngularVelocity * dt;
                 survived = true;
             }

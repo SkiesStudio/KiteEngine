@@ -6,6 +6,7 @@
 #include <Kite/VFXGraph.hpp>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Kite {
@@ -80,6 +81,7 @@ namespace Kite {
         VFXIrStageProgram InitStage;
         VFXIrStageProgram UpdateStage;
         std::vector<VFXExposedParamBinding> ExposedParamBindings;
+        VFXLutAtlas BakedGraphLut{128u};
     };
 
     struct VFXIrEvalContext {
@@ -124,6 +126,17 @@ namespace Kite {
     public:
         KITE_API static glm::vec4 PackExposedParamValue(const VFXTypedValue& val);
         KITE_API static std::vector<VFXExposedParamBinding> BuildExposedParamBindings(const ParticleEffectDefinition& effect);
+
+        KITE_API static bool CollectGraphLutAtlas(const ParticleEffectDefinition& effect,
+                                                  const EmitterDefinition& emitter,
+                                                  VFXLutAtlas& outAtlas,
+                                                  std::unordered_map<std::string, uint32_t>* outNodeRowMap = nullptr);
+
+        KITE_API static bool AppendGraphLutAtlas(const ParticleEffectDefinition& effect,
+                                                 const VFXEmitterGraph& graph,
+                                                 VFXLutAtlas& inOutAtlas,
+                                                 uint32_t* outBaseRow = nullptr,
+                                                 std::unordered_map<std::string, uint32_t>* outNodeRowMap = nullptr);
 
         KITE_API static bool CompileEmitter(const ParticleEffectDefinition& effect,
                                    const EmitterDefinition& emitter,

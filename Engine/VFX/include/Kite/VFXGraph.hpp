@@ -78,6 +78,8 @@ namespace Kite {
         VFXGraphStage Stage = VFXGraphStage::Update;
         std::string Label;
         VFXTypedValue ConstantValue;
+        VFXScalarCurve CurveValue = VFXScalarCurve::FromLinear(1.0f, 0.0f);
+        VFXColorAlphaGradient GradientValue;
         std::string ParamId;
         // Layout-only coordinate for NodeCanvasWidget; excluded from semantic/structural hashes.
         glm::vec2 EditorPosition{0.0f};

@@ -81,6 +81,7 @@ namespace Kite {
 
         void ExecuteStageCpu(const VFXIrStageProgram& stage,
                              const VFXIrEvalContext& ctx,
+                             const VFXLutAtlas* graphLut,
                              std::vector<ResolvedValue>& regs) {
             regs.assign(stage.Instructions.size(), ResolvedValue{});
             auto getReg = [&](int32_t r, const ResolvedValue& def = {}) -> ResolvedValue {
@@ -221,6 +222,16 @@ namespace Kite {
                         out.Vec = glm::vec4(CurlNoise::Evaluate(pos, freq), 0.0f);
                         break;
                     }
+                    case VFXGraphNodeKind::SampleCurve: {
+                        const float t = getReg(ins.SrcA).Vec.x;
+                        out.Vec.x = graphLut ? graphLut->SampleRow(ins.SubIndex, t).x : 0.0f;
+                        break;
+                    }
+                    case VFXGraphNodeKind::SampleGradient: {
+                        const float t = getReg(ins.SrcA).Vec.x;
+                        out.Vec = graphLut ? graphLut->SampleRow(ins.SubIndex, t) : glm::vec4(1.0f);
+                        break;
+                    }
                     case VFXGraphNodeKind::JoltRaycast:
                         out.BoolVal = false;
                         break;
@@ -274,6 +285,64 @@ namespace Kite {
             bindings.push_back(std::move(b));
         }
         return bindings;
+    }
+
+    bool VFXEffectCompiler::AppendGraphLutAtlas(const ParticleEffectDefinition& effect,
+                                                const VFXEmitterGraph& graph,
+                                                VFXLutAtlas& inOutAtlas,
+                                                uint32_t* outBaseRow,
+                                                std::unordered_map<std::string, uint32_t>* outNodeRowMap) {
+        if (outNodeRowMap) outNodeRowMap->clear();
+        const uint32_t baseRow = inOutAtlas.GetRowCount();
+        if (outBaseRow) *outBaseRow = baseRow;
+        if (!graph.Enabled) {
+            return true;
+        }
+        std::vector<const VFXGraphNode*> lutNodes;
+        lutNodes.reserve(graph.Nodes.size());
+        for (const auto& node : graph.Nodes) {
+            if (node.Kind == VFXGraphNodeKind::SampleCurve || node.Kind == VFXGraphNodeKind::SampleGradient) {
+                lutNodes.push_back(&node);
+            }
+        }
+        std::sort(lutNodes.begin(), lutNodes.end(), [](const VFXGraphNode* a, const VFXGraphNode* b) {
+            return a->NodeId < b->NodeId;
+        });
+
+        for (const VFXGraphNode* node : lutNodes) {
+            uint32_t rowIdx = 0u;
+            if (node->Kind == VFXGraphNodeKind::SampleCurve) {
+                const VFXScalarCurve* curve = &node->CurveValue;
+                if (!node->ParamId.empty()) {
+                    if (const auto* ep = FindExposedParam(effect, node->ParamId);
+                        ep && ep->Type == VFXValueType::Curve) {
+                        curve = &ep->CurveValue;
+                    }
+                }
+                rowIdx = inOutAtlas.AddScalarCurveRow(*curve);
+            } else {
+                const VFXColorAlphaGradient* grad = &node->GradientValue;
+                if (!node->ParamId.empty()) {
+                    if (const auto* ep = FindExposedParam(effect, node->ParamId);
+                        ep && ep->Type == VFXValueType::Gradient) {
+                        grad = &ep->GradientValue;
+                    }
+                }
+                rowIdx = inOutAtlas.AddLinearGradientRow(*grad);
+            }
+            if (outNodeRowMap) {
+                outNodeRowMap->emplace(node->NodeId, rowIdx - baseRow);
+            }
+        }
+        return true;
+    }
+
+    bool VFXEffectCompiler::CollectGraphLutAtlas(const ParticleEffectDefinition& effect,
+                                                 const EmitterDefinition& emitter,
+                                                 VFXLutAtlas& outAtlas,
+                                                 std::unordered_map<std::string, uint32_t>* outNodeRowMap) {
+        outAtlas.Clear();
+        return AppendGraphLutAtlas(effect, emitter.VisualGraph, outAtlas, nullptr, outNodeRowMap);
     }
 
     uint64_t VFXEffectCompiler::ComputeStructuralHash(const ParticleEffectDefinition& effect,
@@ -395,6 +464,26 @@ namespace Kite {
                 !FindExposedParam(effect, node.ParamId)) {
                 pushErr(node.NodeId, "value", "VFX_GRAPH_UNKNOWN_PARAM",
                         "ExposedParam node references missing Blackboard parameter '" + node.ParamId + "'.");
+            }
+            if (node.Kind == VFXGraphNodeKind::SampleCurve && !node.ParamId.empty()) {
+                const auto* ep = FindExposedParam(effect, node.ParamId);
+                if (!ep) {
+                    pushErr(node.NodeId, "t", "VFX_GRAPH_UNKNOWN_PARAM",
+                            "SampleCurve node references missing Blackboard Curve '" + node.ParamId + "'.");
+                } else if (ep->Type != VFXValueType::Curve) {
+                    pushErr(node.NodeId, "t", "VFX_GRAPH_TYPE_MISMATCH",
+                            "SampleCurve Blackboard parameter '" + node.ParamId + "' must have type Curve.");
+                }
+            }
+            if (node.Kind == VFXGraphNodeKind::SampleGradient && !node.ParamId.empty()) {
+                const auto* ep = FindExposedParam(effect, node.ParamId);
+                if (!ep) {
+                    pushErr(node.NodeId, "t", "VFX_GRAPH_UNKNOWN_PARAM",
+                            "SampleGradient node references missing Blackboard Gradient '" + node.ParamId + "'.");
+                } else if (ep->Type != VFXValueType::Gradient) {
+                    pushErr(node.NodeId, "t", "VFX_GRAPH_TYPE_MISMATCH",
+                            "SampleGradient Blackboard parameter '" + node.ParamId + "' must have type Gradient.");
+                }
             }
         }
 
@@ -600,6 +689,9 @@ namespace Kite {
             return outPin ? outPin->Type : VFXGraphPinType::Float;
         };
 
+        std::unordered_map<std::string, uint32_t> graphLutRowByNode;
+        (void)CollectGraphLutAtlas(effect, emitter, outIR.BakedGraphLut, &graphLutRowByNode);
+
         // 5. Lower InitializeContext & UpdateContext cones into flat register IR + cross-stage check
         auto lowerContextStage = [&](VFXGraphNodeKind ctxKind, VFXIrStageProgram& outStage, bool forbidUpdateOnlyInputs) {
             const VFXGraphNode* ctxNode = nullptr;
@@ -657,6 +749,11 @@ namespace Kite {
                     else if (outPinId == "z") ins.SubIndex = 2u;
                     else if (outPinId == "w") ins.SubIndex = 3u;
                     else ins.SubIndex = 0u;
+                } else if (node->Kind == VFXGraphNodeKind::SampleCurve ||
+                           node->Kind == VFXGraphNodeKind::SampleGradient) {
+                    if (const auto rit = graphLutRowByNode.find(node->NodeId); rit != graphLutRowByNode.end()) {
+                        ins.SubIndex = rit->second;
+                    }
                 }
 
                 auto emitInput = [&](const char* pinName, VFXGraphPinType* outInType = nullptr) -> int32_t {
@@ -704,6 +801,10 @@ namespace Kite {
                     case VFXGraphNodeKind::CurlNoise3D:
                         ins.SrcA = emitInput("position");
                         ins.SrcB = emitInput("frequency");
+                        break;
+                    case VFXGraphNodeKind::SampleCurve:
+                    case VFXGraphNodeKind::SampleGradient:
+                        ins.SrcA = emitInput("t");
                         break;
                     case VFXGraphNodeKind::JoltRaycast:
                         ins.SrcA = emitInput("origin");
@@ -766,7 +867,7 @@ namespace Kite {
         if (!ir.Valid) return out;
         thread_local std::vector<ResolvedValue> regs;
         regs.clear();
-        ExecuteStageCpu(ir.InitStage, ctx, regs);
+        ExecuteStageCpu(ir.InitStage, ctx, &ir.BakedGraphLut, regs);
 
         if (ir.InitStage.RegPositionOffset >= 0) {
             out.HasPositionOffset = true;
@@ -793,7 +894,7 @@ namespace Kite {
         if (!ir.Valid) return out;
         thread_local std::vector<ResolvedValue> regs;
         regs.clear();
-        ExecuteStageCpu(ir.UpdateStage, ctx, regs);
+        ExecuteStageCpu(ir.UpdateStage, ctx, &ir.BakedGraphLut, regs);
 
         if (ir.UpdateStage.RegAccelOffset >= 0) {
             out.HasAccelOffset = true;
