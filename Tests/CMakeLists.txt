@@ -733,6 +733,35 @@ add_test(
 )
 set_tests_properties(KiteM39GpuParityAndCurvesTests_GPU PROPERTIES LABELS "gpu;vfx;m39;validation" TIMEOUT 300)
 
+add_executable(KiteM39DepthCollisionSubEmittersRibbonsTests
+    src/Test_M39DepthCollisionSubEmittersRibbons.cpp
+)
+target_link_libraries(KiteM39DepthCollisionSubEmittersRibbonsTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM39DepthCollisionSubEmittersRibbonsTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM39DepthCollisionSubEmittersRibbonsTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM39DepthCollisionSubEmittersRibbonsTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM39DepthCollisionSubEmittersRibbonsTests
+    COMMAND KiteM39DepthCollisionSubEmittersRibbonsTests --cpu-only
+)
+set_tests_properties(KiteM39DepthCollisionSubEmittersRibbonsTests PROPERTIES LABELS "cpu;vfx;m39" TIMEOUT 120)
+
+add_test(
+    NAME KiteM39DepthCollisionSubEmittersRibbonsTests_GPU
+    COMMAND KiteM39DepthCollisionSubEmittersRibbonsTests --gpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM39DepthCollisionSubEmittersRibbonsTests_GPU PROPERTIES LABELS "gpu;vfx;m39;validation" TIMEOUT 300)
+
 add_executable(KiteM28ContractAndPolicyTests
     src/Test_M28ContractAndPolicy.cpp
 )
