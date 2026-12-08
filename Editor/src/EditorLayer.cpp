@@ -439,15 +439,21 @@ void EditorLayer::OnAttach() {
             return true;
         }
     });
-    m_PluginSession->Open(
-        Kite::Project::GetActive(),
-        m_CurrentProjectPath,
-        m_PluginsPanel.IsSafeMode(),
-        m_ExpectedPluginSnapshot,
-        [&reportStartup](const std::string& stage) {
-            reportStartup(0.95f, "Building project plugins...", stage);
-        },
-        true);
+    if (!Kite::Application::IsExternalShutdownRequested()) {
+        m_PluginSession->Open(
+            Kite::Project::GetActive(),
+            m_CurrentProjectPath,
+            m_PluginsPanel.IsSafeMode(),
+            m_ExpectedPluginSnapshot,
+            [&reportStartup](const std::string& stage) {
+                reportStartup(0.95f, "Building project plugins...", stage);
+            },
+            true);
+    }
+    if (Kite::Application::IsExternalShutdownRequested()) {
+        m_Closing = true;
+        Kite::Application::Get().Close();
+    }
     m_PluginsPanel.SetCatalog(m_PluginSession->Catalog());
     m_PluginsPanel.SetActiveIds(m_PluginSession->ActiveIds());
     m_PluginsPanel.SetExternalError(m_PluginSession->Error());
@@ -784,6 +790,15 @@ void EditorLayer::PollAsyncViewportPick() {
 }
 
 void EditorLayer::OnUpdate(Kite::Timestep ts) {
+    if (Kite::Application::IsExternalShutdownRequested()) {
+        m_Closing = true;
+        m_PluginRestart.Cancel();
+        if (m_PluginSession && m_PluginSession->IsBuilding()) {
+            m_PluginSession->CancelBuild();
+        }
+        Kite::Application::Get().Close();
+        return;
+    }
     if (m_ImGuiLayer) {
         const float dpiScale = Kite::Application::Get().GetWindow().GetContentScale();
         if (dpiScale > 0.5f && std::abs(dpiScale - m_ImGuiLayer->GetCurrentDpiScale()) >= 0.01f) {

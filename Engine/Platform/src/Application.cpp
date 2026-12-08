@@ -5,13 +5,30 @@
 #include <Kite/JobSystem.hpp>
 #include <Kite/Profiler.hpp>
 #include <GLFW/glfw3.h>
+#include <atomic>
 #include <stdexcept>
 
 namespace Kite {
 
+    namespace {
+        std::atomic<bool> s_ExternalShutdownRequested{false};
+    }
+
     Application* Application::s_Instance = nullptr;
 
     Application& Application::Get() { return *s_Instance; }
+
+    void Application::RequestExternalShutdown() noexcept {
+        s_ExternalShutdownRequested.store(true, std::memory_order_release);
+    }
+
+    void Application::ResetExternalShutdown() noexcept {
+        s_ExternalShutdownRequested.store(false, std::memory_order_release);
+    }
+
+    bool Application::IsExternalShutdownRequested() noexcept {
+        return s_ExternalShutdownRequested.load(std::memory_order_acquire);
+    }
 
     Application::Application(const ApplicationSpecification& spec)
         : m_Specification(spec) {
@@ -148,7 +165,7 @@ namespace Kite {
     }
 
     void Application::Close() {
-        m_Running = false;
+        m_Running.store(false, std::memory_order_release);
     }
 
     void Application::PushLayer(std::shared_ptr<Layer> layer) {
@@ -161,7 +178,10 @@ namespace Kite {
 
     bool Application::Run(uint32_t frameLimit) {
         uint32_t frames = 0;
-        while (m_Running && !m_Window->ShouldClose() && (!frameLimit || frames < frameLimit)) {
+        while (m_Running.load(std::memory_order_acquire) &&
+               !IsExternalShutdownRequested() &&
+               !m_Window->ShouldClose() &&
+               (!frameLimit || frames < frameLimit)) {
             ++m_ProfilerFrameIndex;
             KITE_PROFILE_FRAME(m_ProfilerFrameIndex);
             Input::SetMouseScrollY(0.0f);
@@ -204,7 +224,7 @@ namespace Kite {
 #if KITE_ENABLE_PROFILER
                     ProfilerSession::Get().EndFrame();
 #endif
-                    m_Running = false;
+                    m_Running.store(false, std::memory_order_release);
                     return false;
                 }
             }
@@ -215,7 +235,7 @@ namespace Kite {
 #if KITE_ENABLE_PROFILER
                     ProfilerSession::Get().EndFrame();
 #endif
-                    m_Running = false;
+                    m_Running.store(false, std::memory_order_release);
                     return false;
                 }
             }

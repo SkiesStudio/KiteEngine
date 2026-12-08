@@ -1,4 +1,5 @@
 #include "OwnedProcess.hpp"
+#include <Kite/Application.hpp>
 #include <Kite/BuildEnvironment.hpp>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -32,7 +33,7 @@ OwnedProcessResult RunOwnedProcess(const std::filesystem::path& executable,
     const std::filesystem::path& log, const std::atomic_bool& cancel,
     bool ensureMSVCEnvironment, const std::filesystem::path& msvcToolchainHint) {
     OwnedProcessResult result;
-    if (cancel.load()) { result.Cancelled = true; result.Error = "Process cancelled"; return result; }
+    if (cancel.load() || Application::IsExternalShutdownRequested()) { result.Cancelled = true; result.Error = "Process cancelled"; return result; }
 #ifdef _WIN32
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     Handle output(CreateFileW(log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -74,7 +75,7 @@ OwnedProcessResult RunOwnedProcess(const std::filesystem::path& executable,
     if (ResumeThread(thread.Value) == static_cast<DWORD>(-1)) { result.Error = "Cannot resume process"; return result; }
     for (;;) {
         const auto wait = WaitForSingleObject(processHandle.Value, 100);
-        if (cancel.load()) {
+        if (cancel.load() || Application::IsExternalShutdownRequested()) {
             TerminateJobObject(job.Value, 1); WaitForSingleObject(processHandle.Value, 5000);
             result.Cancelled = true; result.Error = "Process cancelled"; return result;
         }

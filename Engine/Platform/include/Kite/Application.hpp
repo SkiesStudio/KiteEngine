@@ -7,6 +7,7 @@
 #include <Kite/Window.hpp>
 #include <Kite/ApplicationUI.hpp>
 
+#include <atomic>
 #include <string>
 #include <string_view>
 #include <memory>
@@ -54,6 +55,9 @@ namespace Kite {
 
         // Request graceful shutdown
         KITE_API void Close();
+        KITE_API static void RequestExternalShutdown() noexcept;
+        KITE_API static void ResetExternalShutdown() noexcept;
+        KITE_API static bool IsExternalShutdownRequested() noexcept;
 
         KITE_API void PushLayer(std::shared_ptr<Layer> layer);
         KITE_API void PopLayer(std::shared_ptr<Layer> layer);
@@ -93,7 +97,7 @@ namespace Kite {
         LayerStack m_LayerStack;
         std::vector<std::shared_ptr<IApplicationService>> m_Services;
 
-        bool m_Running = true;
+        std::atomic<bool> m_Running{true};
         uint64_t m_CompletedFrames = 0;
         uint64_t m_ProfilerFrameIndex = 0;
         f32 m_LastFrameTime = 0.0f;

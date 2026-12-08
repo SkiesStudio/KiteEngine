@@ -22,10 +22,15 @@
 #include "EditorLayer.hpp"
 #include "EditorRenderContext.hpp"
 #include "VisualCapture.hpp"
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <exception>
 #include <csignal>
 #include <cstdio>
+#include <mutex>
+#include <thread>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -125,6 +130,67 @@ static void TerminateHandler() {
 static void AbortHandler(int sig) {
     WriteCrashInfo("CRT SIGABRT CALLED", static_cast<DWORD>(sig), nullptr, nullptr);
 }
+
+static std::atomic<DWORD> g_MainThreadId{0};
+static std::atomic<int> g_ActiveCtrlCallbacks{0};
+static std::mutex g_ShutdownSyncMutex;
+static std::condition_variable g_ShutdownSyncCv;
+static bool g_EditorShutdownComplete = false;
+
+static BOOL WINAPI ConsoleCtrlHandler(DWORD ctrlType) {
+    switch (ctrlType) {
+        case CTRL_C_EVENT:
+        case CTRL_BREAK_EVENT:
+        case CTRL_CLOSE_EVENT:
+        case CTRL_LOGOFF_EVENT:
+        case CTRL_SHUTDOWN_EVENT: {
+            struct CallbackCountGuard {
+                CallbackCountGuard() noexcept { g_ActiveCtrlCallbacks.fetch_add(1, std::memory_order_acq_rel); }
+                ~CallbackCountGuard() noexcept { g_ActiveCtrlCallbacks.fetch_sub(1, std::memory_order_acq_rel); }
+            } countGuard;
+
+            Kite::Application::RequestExternalShutdown();
+            const DWORD mainTid = g_MainThreadId.load(std::memory_order_acquire);
+            if (mainTid != 0) {
+                PostThreadMessageW(mainTid, WM_NULL, 0, 0);
+            }
+
+            // Hold Windows console teardown until EditorMain finishes Application/PluginSession/RHI cleanup.
+            const auto waitBudget = (ctrlType == CTRL_CLOSE_EVENT || ctrlType == CTRL_LOGOFF_EVENT || ctrlType == CTRL_SHUTDOWN_EVENT)
+                ? std::chrono::milliseconds(4500)
+                : std::chrono::milliseconds(15000);
+            std::unique_lock<std::mutex> lock(g_ShutdownSyncMutex);
+            g_ShutdownSyncCv.wait_for(lock, waitBudget, [] { return g_EditorShutdownComplete; });
+            return TRUE;
+        }
+        default:
+            return FALSE;
+    }
+}
+
+struct ConsoleShutdownGuard {
+    ConsoleShutdownGuard() noexcept {
+        Kite::Application::ResetExternalShutdown();
+        g_MainThreadId.store(GetCurrentThreadId(), std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(g_ShutdownSyncMutex);
+            g_EditorShutdownComplete = false;
+        }
+        SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
+    }
+    ~ConsoleShutdownGuard() noexcept {
+        {
+            std::lock_guard<std::mutex> lock(g_ShutdownSyncMutex);
+            g_EditorShutdownComplete = true;
+        }
+        g_ShutdownSyncCv.notify_all();
+        for (int i = 0; i < 200 && g_ActiveCtrlCallbacks.load(std::memory_order_acquire) > 0; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        SetConsoleCtrlHandler(ConsoleCtrlHandler, FALSE);
+        g_MainThreadId.store(0, std::memory_order_release);
+    }
+};
 #endif
 
 int EditorMain(int argc, char** argv) {
@@ -134,6 +200,7 @@ int EditorMain(int argc, char** argv) {
     std::set_terminate(TerminateHandler);
     std::signal(SIGABRT, AbortHandler);
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    ConsoleShutdownGuard consoleShutdownGuard;
 #endif
 
     std::string renderPolicyError;
@@ -614,7 +681,7 @@ int EditorMain(int argc, char** argv) {
             else {
                 if (!capturePlanPath.empty()) app->PushLayer(Kite::CreateEditorVisualCaptureLayer(editorLayer, capturePlanPath, captureCompleted));
                 if (!app->Run()) throw std::runtime_error("Editor rendering or presentation failed");
-                if (!capturePlanPath.empty() && !captureCompleted)
+                if (!capturePlanPath.empty() && !captureCompleted && !Kite::Application::IsExternalShutdownRequested())
                     throw std::runtime_error("Editor closed before the capture plan completed");
             }
             KITE_INFO("Main: Application run loop completed, now destroying app object...");
