@@ -11,13 +11,24 @@
 
 namespace Kite {
 
+    enum class SunDirectionMode : int32_t {
+        AzimuthElevation = 0,
+        TransformRotation = 1
+    };
+
     struct DirectionalLightComponent {
         glm::vec3 Color{ 1.0f, 0.98f, 0.92f }; // Sunlight warm tint
         // Dimensionless multiplier: 1.0 maps to the 100,000 lx sun reference.
         float Intensity = 1.0f;
         float AmbientIntensity = 0.28f;
+        bool UseTemperature = false;
+        float TemperatureK = 6500.0f;         // Correlated color temperature [1500..15000 K]
+        float SourceAngleDeg = 0.53f;         // Full solar angular diameter (degrees; 0.53 deg = Earth sun)
+        bool AtmosphereSunLight = true;       // Couple illuminance & tint with PhysicalAtmosphere TransmittanceLUT
+        int AtmosphereSunIndex = 0;           // 0: Primary Sun, 1: Secondary / Moon
+        SunDirectionMode DirectionMode = SunDirectionMode::AzimuthElevation;
         float Azimuth = 45.0f;    // Compass angle (0..360 deg)
-        float Elevation = 50.0f;  // Sun altitude angle (5..90 deg)
+        float Elevation = 50.0f;  // Sun altitude angle (-90..90 deg)
         bool CastShadows = true;
 
         // Cascaded Soft Shadows & Shadow Map Precision (4 Cascades, PCF 5x5, Slope Bias)
@@ -43,6 +54,10 @@ namespace Kite {
                                   float exposure = 1.0f, int toneMapping = 0, float gamma = 2.2f)
             : Color(color), Intensity(intensity), AmbientIntensity(ambient), Azimuth(azimuth), Elevation(elevation), CastShadows(castShadows),
               Exposure(exposure), ToneMappingMode(toneMapping), Gamma(gamma) {}
+
+        float GetSolarAngularRadiusRad() const {
+            return glm::radians(std::clamp(SourceAngleDeg, 0.0f, 15.0f) * 0.5f);
+        }
 
         // Calculate unit vector pointing toward the sun light source
         glm::vec3 GetDirection() const {

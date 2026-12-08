@@ -98,5 +98,5 @@ namespace Kite {
         std::string Diagnostic;
         explicit operator bool() const { return Status != LightingFrameStatus::Failed; }
     };
-    class LightingService { public: KITE_API LightingFrame BuildFrame(const RenderWorld&, const SceneRenderSettings&, const ShadowPublication& = {}, const LightProfileResolver* = nullptr) const; };
+    class LightingService { public: KITE_API LightingFrame BuildFrame(const RenderWorld&, const SceneRenderSettings&, const ShadowPublication& = {}, const LightProfileResolver* = nullptr, float cameraAltitudeMeters = 50.0f) const; };
 }

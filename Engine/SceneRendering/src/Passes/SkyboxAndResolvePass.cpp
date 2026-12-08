@@ -334,8 +334,14 @@ namespace Kite::Passes {
         if (!(activeSkybox.Enabled && (activeSkybox.Type == SkyboxType::ProceduralAtmospheric || hdrEnvironment || physicalAtmosphere || proceduralFallback))) {
             return false;
         }
-        glm::vec3 sunDir = world.DirectionalLight && activeSkybox.SyncWithSun
-            ? lighting.SunDirection
+        const glm::vec3 lightingSkySunDir = lighting.HasAtmosphereSkySun ? lighting.AtmosphereSkySunDirection : lighting.SunDirection;
+        const glm::vec3 lightingSkySunColor = lighting.HasAtmosphereSkySun ? lighting.AtmosphereSkySunColor : lighting.SunColor;
+        const float lightingSkySunInt = lighting.HasAtmosphereSkySun
+            ? lighting.AtmosphereSkySunIntensity
+            : (world.DirectionalLight.has_value() ? std::max(0.0f, world.DirectionalLight->Intensity) : 0.0f);
+
+        glm::vec3 sunDir = (lighting.HasAtmosphereSkySun || world.DirectionalLight) && activeSkybox.SyncWithSun
+            ? lightingSkySunDir
             : glm::vec3(world.Skybox.SunDirection);
         if (glm::length(sunDir) > 1e-4f) sunDir = glm::normalize(sunDir);
         else sunDir = glm::vec3(0.0f, 1.0f, 0.0f);
@@ -351,16 +357,21 @@ namespace Kite::Passes {
         outConstants.InvViewProjection = glm::inverse(skyboxProjZO * skyCam.GetViewMatrix());
         outConstants.CameraPosition = glm::vec4(skyCam.GetPosition(), 1.0f);
         outConstants.SunDirection = glm::vec4(sunDir, sunElev);
-        const float sunIntensity = world.DirectionalLight.has_value()
-            ? std::max(0.0f, world.DirectionalLight->Intensity) : 0.0f;
-        outConstants.SunColor = glm::vec4(glm::vec3(lighting.SunColor) * sunIntensity * activeSkybox.Intensity, dayFactor);
+        const float sunIntensity = lightingSkySunInt;
+        outConstants.SunColor = glm::vec4(lightingSkySunColor * sunIntensity * activeSkybox.Intensity, dayFactor);
         outConstants.ZenithColor = glm::vec4(activeSkybox.ZenithColor, sunsetFactor);
         outConstants.HorizonColor = glm::vec4(activeSkybox.HorizonColor, activeSkybox.Turbidity);
         outConstants.GroundColor = glm::vec4(activeSkybox.GroundColor, activeSkybox.Exposure);
         const float skyboxToneMode = linearHdrOutput ? -1.0f : static_cast<float>(settings.ToneMappingMode);
+        constexpr float kDefaultPhysSunRadius = 0.00462512f;
+        float physSunRadius = world.Skybox.Authored ? world.Skybox.PhysicalSunAngularRadius : activeSkybox.PhysicalSunAngularRadius;
+        if (world.DirectionalLight && activeSkybox.SyncWithSun &&
+            (std::abs(world.DirectionalLight->SolarAngularRadius - kDefaultPhysSunRadius) > 1e-6f ||
+             std::abs(physSunRadius - kDefaultPhysSunRadius) <= 1e-6f)) {
+            physSunRadius = world.DirectionalLight->SolarAngularRadius;
+        }
         const float effectiveSunSize = physicalAtmosphere
-            ? std::clamp(world.Skybox.Authored ? world.Skybox.PhysicalSunAngularRadius : activeSkybox.PhysicalSunAngularRadius,
-                         0.001f, 0.25f)
+            ? std::clamp(physSunRadius, 0.001f, 0.25f)
             : activeSkybox.SunSize;
         outConstants.Params = glm::vec4(effectiveSunSize, activeSkybox.SunGlow, skyboxToneMode, linearHdrOutput ? 1.0f : settings.Gamma);
         if (hdrEnvironment) {

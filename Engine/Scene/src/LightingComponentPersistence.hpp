@@ -23,6 +23,12 @@ namespace Kite {
         out << "      Color: [ " << dlc.Color.r << " , " << dlc.Color.g << " , " << dlc.Color.b << " ]\n";
         out << "      Intensity: " << dlc.Intensity << "\n";
         out << "      AmbientIntensity: " << dlc.AmbientIntensity << "\n";
+        out << "      UseTemperature: " << (dlc.UseTemperature ? "true" : "false") << "\n";
+        out << "      TemperatureK: " << dlc.TemperatureK << "\n";
+        out << "      SourceAngleDeg: " << dlc.SourceAngleDeg << "\n";
+        out << "      AtmosphereSunLight: " << (dlc.AtmosphereSunLight ? "true" : "false") << "\n";
+        out << "      AtmosphereSunIndex: " << dlc.AtmosphereSunIndex << "\n";
+        out << "      DirectionMode: " << static_cast<int>(dlc.DirectionMode) << "\n";
         out << "      Azimuth: " << dlc.Azimuth << "\n";
         out << "      Elevation: " << dlc.Elevation << "\n";
         out << "      CastShadows: " << (dlc.CastShadows ? "true" : "false") << "\n";
@@ -51,6 +57,18 @@ namespace Kite {
             try { dlc.Intensity = std::stof(TrimLightingPersistenceText(trimmed.substr(10))); } catch (...) {}
         } else if (trimmed.rfind("AmbientIntensity:", 0) == 0) {
             try { dlc.AmbientIntensity = std::stof(TrimLightingPersistenceText(trimmed.substr(17))); } catch (...) {}
+        } else if (trimmed.rfind("UseTemperature:", 0) == 0) {
+            dlc.UseTemperature = (TrimLightingPersistenceText(trimmed.substr(15)) == "true");
+        } else if (trimmed.rfind("TemperatureK:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(13))); if (std::isfinite(v)) dlc.TemperatureK = std::clamp(v, 1500.0f, 15000.0f); } catch (...) {}
+        } else if (trimmed.rfind("SourceAngleDeg:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(15))); if (std::isfinite(v)) dlc.SourceAngleDeg = std::clamp(v, 0.0f, 15.0f); } catch (...) {}
+        } else if (trimmed.rfind("AtmosphereSunLight:", 0) == 0) {
+            dlc.AtmosphereSunLight = (TrimLightingPersistenceText(trimmed.substr(19)) == "true");
+        } else if (trimmed.rfind("AtmosphereSunIndex:", 0) == 0) {
+            try { dlc.AtmosphereSunIndex = std::clamp(std::stoi(TrimLightingPersistenceText(trimmed.substr(19))), 0, 1); } catch (...) {}
+        } else if (trimmed.rfind("DirectionMode:", 0) == 0) {
+            try { dlc.DirectionMode = static_cast<SunDirectionMode>(std::clamp(std::stoi(TrimLightingPersistenceText(trimmed.substr(14))), 0, 1)); } catch (...) {}
         } else if (trimmed.rfind("Azimuth:", 0) == 0) {
             try { dlc.Azimuth = std::stof(TrimLightingPersistenceText(trimmed.substr(8))); } catch (...) {}
         } else if (trimmed.rfind("Elevation:", 0) == 0) {

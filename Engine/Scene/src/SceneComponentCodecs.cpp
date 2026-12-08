@@ -769,6 +769,16 @@ namespace Kite {
                     .WithRange(0.0f, 100.0f, 0.05f),
                 MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::AmbientIntensity>("AmbientIntensity", PropertyType::Float)
                     .WithRange(0.0f, 10.0f, 0.01f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::UseTemperature>("UseTemperature", PropertyType::Bool),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::TemperatureK>("TemperatureK", PropertyType::Float)
+                    .WithRange(1500.0f, 15000.0f, 50.0f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::SourceAngleDeg>("SourceAngleDeg", PropertyType::Float)
+                    .WithRange(0.0f, 15.0f, 0.02f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::AtmosphereSunLight>("AtmosphereSunLight", PropertyType::Bool),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::AtmosphereSunIndex>("AtmosphereSunIndex", PropertyType::Int32)
+                    .WithRange(0.0f, 1.0f, 1.0f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::DirectionMode>("DirectionMode", PropertyType::Int32)
+                    .WithRange(0.0f, 1.0f, 1.0f),
                 MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::Azimuth>("Azimuth", PropertyType::Float,
                     kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.0f, 360.0f, 0.5f),
                 MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::Elevation>("Elevation", PropertyType::Float,

@@ -285,6 +285,10 @@ namespace Kite {
         float AmbientIntensity = 0.28f;
         // Physical angular radius of the solar disk in radians (0.53 degrees diameter).
         float SolarAngularRadius = 0.00462512f;
+        bool UseTemperature = false;
+        float TemperatureK = 6500.0f;
+        bool AtmosphereSunLight = true;
+        int AtmosphereSunIndex = 0;
         bool CastsShadows = true;
         int ShadowQuality = 1;
         float ShadowBias = 0.0012f, ShadowSlopeBias = 0.0020f, ShadowNormalBias = 0.0150f, ShadowFilterRadius = 2;

@@ -85,14 +85,18 @@ namespace Kite::Passes {
         auto mixF = [&](float v) {
             h = (h ^ std::bit_cast<uint32_t>(v)) * 1099511628211ull;
         };
-        mixF(lighting.SunDirection.x);
-        mixF(lighting.SunDirection.y);
-        mixF(lighting.SunDirection.z);
-        mixF(lighting.SunColor.x);
-        mixF(lighting.SunColor.y);
-        mixF(lighting.SunColor.z);
-        const float sunInt = world.DirectionalLight ? world.DirectionalLight->Intensity : 1.0f;
-        mixF(sunInt);
+        const glm::vec3 skySunDir = lighting.HasAtmosphereSkySun ? lighting.AtmosphereSkySunDirection : lighting.SunDirection;
+        const glm::vec3 skySunColor = lighting.HasAtmosphereSkySun ? lighting.AtmosphereSkySunColor : lighting.SunColor;
+        const float rawSunInt = lighting.HasAtmosphereSkySun
+            ? lighting.AtmosphereSkySunIntensity
+            : (world.DirectionalLight ? world.DirectionalLight->Intensity : 1.0f);
+        mixF(skySunDir.x);
+        mixF(skySunDir.y);
+        mixF(skySunDir.z);
+        mixF(skySunColor.x);
+        mixF(skySunColor.y);
+        mixF(skySunColor.z);
+        mixF(rawSunInt);
         mixF(world.Skybox.Intensity);
         mixF(world.Skybox.Exposure);
         mixF(world.Skybox.SunSize);
@@ -554,27 +558,39 @@ namespace Kite::Passes {
         if (!b.World || !b.Camera) return c;
 
         const auto& sky = b.World->Skybox;
-        glm::vec3 sunDir = (b.World->DirectionalLight && sky.SyncWithSun)
-            ? b.Lighting.SunDirection
-            : glm::vec3(sky.SunDirection);
+        glm::vec3 sunDir = (b.Lighting.HasAtmosphereSkySun && sky.SyncWithSun)
+            ? b.Lighting.AtmosphereSkySunDirection
+            : ((b.World->DirectionalLight && sky.SyncWithSun) ? b.Lighting.SunDirection : glm::vec3(sky.SunDirection));
         const float sunLenSq = glm::dot(sunDir, sunDir);
         sunDir = (sunLenSq > 1e-6f) ? (sunDir / std::sqrt(sunLenSq)) : glm::vec3(0.0f, 1.0f, 0.0f);
 
-        const float rawSunInt = b.World->DirectionalLight
-            ? std::max(0.0f, b.World->DirectionalLight->Intensity)
-            : 1.0f;
+        const float rawSunInt = b.Lighting.HasAtmosphereSkySun
+            ? std::max(0.0f, b.Lighting.AtmosphereSkySunIntensity)
+            : (b.World->DirectionalLight ? std::max(0.0f, b.World->DirectionalLight->Intensity) : 1.0f);
+        const glm::vec3 skySunColor = b.Lighting.HasAtmosphereSkySun
+            ? b.Lighting.AtmosphereSkySunColor
+            : b.Lighting.SunColor;
         const float skyIntensity = (std::isfinite(sky.Intensity) && sky.Intensity >= 0.0f) ? sky.Intensity : 1.0f;
         const float skyExposure = (std::isfinite(sky.Exposure) && sky.Exposure >= 0.0f) ? sky.Exposure : 1.0f;
 
         const glm::vec3 camPos = b.Camera->GetPosition();
         const float camAltKm = std::clamp(std::max(0.0f, camPos.y) * 0.001f + 0.05f, 0.01f, std::max(1.0f, sky.AtmosphereHeightKm - 1.0f));
 
+        constexpr float kDefaultPhysSunRadius = 0.00462512f;
+        float sunAngularRadius = sky.PhysicalSunAngularRadius;
+        if (b.World->DirectionalLight && sky.SyncWithSun &&
+            (std::abs(b.World->DirectionalLight->SolarAngularRadius - kDefaultPhysSunRadius) > 1e-6f ||
+             std::abs(sky.PhysicalSunAngularRadius - kDefaultPhysSunRadius) <= 1e-6f)) {
+            sunAngularRadius = b.World->DirectionalLight->SolarAngularRadius;
+        }
+        sunAngularRadius = std::clamp(sunAngularRadius, 0.001f, 0.25f);
+
         c.InvViewProjection = glm::inverse(b.UnjitteredViewProjZO);
         c.CameraPosAndAltKm = glm::vec4(camPos, camAltKm);
         c.SunDirAndIntensity = glm::vec4(sunDir, rawSunInt * skyExposure);
         c.SunColorAndRadius = glm::vec4(
-            glm::max(b.Lighting.SunColor, glm::vec3(0.0f)),
-            std::clamp(sky.SunSize, 0.001f, 0.25f));
+            glm::max(skySunColor, glm::vec3(0.0f)),
+            sunAngularRadius);
         c.RayleighAndScaleH = glm::vec4(
             glm::max(sky.RayleighScattering, glm::vec3(0.0f)),
             std::max(sky.RayleighScaleHeightKm, 0.1f));

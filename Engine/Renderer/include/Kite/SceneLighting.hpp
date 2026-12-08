@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/AtmosphereMath.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <algorithm>
 #include <cmath>
@@ -10,14 +11,38 @@ namespace Kite {
         float SunIntensity=0, AmbientIntensity=0;
         glm::vec3 AmbientColor{0.22f,0.25f,0.32f};
         bool Environment=false, EnvironmentLighting=false;
+        bool HasAtmosphereSkySun=false;
+        glm::vec3 AtmosphereSkySunDirection{0.45f,1.0f,0.65f}, AtmosphereSkySunColor{1.0f};
+        float AtmosphereSkySunIntensity=0.0f;
     };
     inline SceneLighting ResolveSceneLighting(const RenderWorld& world) {
         SceneLighting result;
         if(world.DirectionalLight) {
             result.SunDirection=world.DirectionalLight->Direction;
-            result.SunColor=world.DirectionalLight->Color;
+            result.SunColor=ResolveEffectiveDirectionalColor(*world.DirectionalLight);
             result.SunIntensity=std::max(0.0f,world.DirectionalLight->Intensity);
             result.AmbientIntensity=std::max(0.0f,world.DirectionalLight->AmbientIntensity);
+        }
+        const RenderDirectionalLight* skySun = nullptr;
+        if (world.DirectionalLight && world.DirectionalLight->AtmosphereSunLight &&
+            world.DirectionalLight->AtmosphereSunIndex == 0) {
+            skySun = &*world.DirectionalLight;
+        } else {
+            for (const auto& extra : world.AdditionalDirectionalLights) {
+                if (extra.AtmosphereSunLight && extra.AtmosphereSunIndex == 0) {
+                    skySun = &extra;
+                    break;
+                }
+            }
+        }
+        if (!skySun && world.DirectionalLight) {
+            skySun = &*world.DirectionalLight;
+        }
+        if (skySun) {
+            result.HasAtmosphereSkySun = true;
+            result.AtmosphereSkySunDirection = skySun->Direction;
+            result.AtmosphereSkySunColor = ResolveEffectiveDirectionalColor(*skySun);
+            result.AtmosphereSkySunIntensity = std::max(0.0f, skySun->Intensity);
         }
         result.Environment=world.Skybox.Authored&&world.Skybox.Enabled;
         result.EnvironmentLighting=result.Environment&&world.Skybox.EnvironmentLighting;
@@ -30,9 +55,14 @@ namespace Kite {
                     result.AmbientIntensity=intensity<=1e12?static_cast<float>(intensity):0;
                 }
                 if(world.Skybox.Type==2) {
-                    const glm::vec3 sd = glm::dot(result.SunDirection, result.SunDirection) > 1e-6f
-                        ? glm::normalize(result.SunDirection)
-                        : glm::normalize(glm::vec3(world.Skybox.SunDirection));
+                    const glm::vec3 rawDir = result.HasAtmosphereSkySun
+                        ? result.AtmosphereSkySunDirection
+                        : (glm::dot(result.SunDirection, result.SunDirection) > 1e-6f
+                            ? result.SunDirection
+                            : glm::vec3(world.Skybox.SunDirection));
+                    const glm::vec3 sd = glm::dot(rawDir, rawDir) > 1e-6f
+                        ? glm::normalize(rawDir)
+                        : glm::vec3(0.0f, 1.0f, 0.0f);
                     const float elev = sd.y;
                     const float dayT = std::clamp(elev * 3.0f + 0.5f, 0.0f, 1.0f);
                     const float horizonT = std::clamp(1.0f - std::abs(elev) * 4.0f, 0.0f, 1.0f);

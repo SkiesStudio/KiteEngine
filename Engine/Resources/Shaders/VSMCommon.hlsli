@@ -274,8 +274,9 @@ bool KiteVSMSampleView(uint viewIndex,
             return true;
         }
         float avgBlocker = blockerSum / float(blockerCount);
-        float penumbraNorm = saturate((receiverDepth - avgBlocker) * max(u_VSMSoftShadowParams.x * 16.0, 2.0));
-        float pcfRadiusUV = lerp(1.0, 5.0, penumbraNorm) * max(u_VSMBiasParams.w, 1.0) * invVirtualDim;
+        float angScale = clamp(max(u_VSMSoftShadowParams.x, 0.001) / 0.00462512, 0.25, 16.0);
+        float penumbraNorm = saturate((receiverDepth - avgBlocker) * max(2.0 * angScale, 1.0));
+        float pcfRadiusUV = lerp(0.5, 5.0 * clamp(angScale, 0.5, 4.0), penumbraNorm) * max(u_VSMBiasParams.w, 1.0) * invVirtualDim;
         float visSum = 0.0;
         uint mappedTaps = 0u;
         [loop]
@@ -300,7 +301,8 @@ bool KiteVSMSampleView(uint viewIndex,
         // SMRT: Multi-ray screen/light-space short raymarch
         uint rayCount = clamp(uint(max(u_VSMSoftShadowParams.y, 4.0)), 4u, 12u);
         uint stepCount = 4u;
-        float coneRadiusUV = max(u_VSMBiasParams.w, 1.5) * 2.0 * invVirtualDim;
+        float angScale = clamp(max(u_VSMSoftShadowParams.x, 0.001) / 0.00462512, 0.25, 16.0);
+        float coneRadiusUV = max(u_VSMBiasParams.w, 1.5) * clamp(angScale, 0.5, 4.0) * 2.0 * invVirtualDim;
         float rayVis = 0.0;
         uint validRays = 0u;
         [loop]

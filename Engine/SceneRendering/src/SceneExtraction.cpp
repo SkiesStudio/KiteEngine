@@ -379,7 +379,7 @@ namespace Kite {
 
         // 2. Directional Light extraction
         auto dirLightView = registry.view<DirectionalLightComponent>();
-        bool primaryDirFound = false;
+        std::vector<RenderDirectionalLight> extractedDirs;
         for (auto entity : dirLightView) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& dl = dirLightView.get<DirectionalLightComponent>(entity);
@@ -387,6 +387,11 @@ namespace Kite {
             rdl.Color = dl.Color;
             rdl.Intensity = dl.Intensity;
             rdl.AmbientIntensity = dl.AmbientIntensity;
+            rdl.SolarAngularRadius = dl.GetSolarAngularRadiusRad();
+            rdl.UseTemperature = dl.UseTemperature;
+            rdl.TemperatureK = std::clamp(dl.TemperatureK, 1500.0f, 15000.0f);
+            rdl.AtmosphereSunLight = dl.AtmosphereSunLight;
+            rdl.AtmosphereSunIndex = std::clamp(dl.AtmosphereSunIndex, 0, 1);
             rdl.CastsShadows = dl.CastShadows;
             rdl.ShadowQuality = dl.ShadowQuality; rdl.ShadowBias = dl.ShadowBias;
             rdl.ShadowSlopeBias = dl.ShadowSlopeBias; rdl.ShadowNormalBias = dl.ShadowNormalBias;
@@ -397,18 +402,40 @@ namespace Kite {
             rdl.CookieTexturePath = dl.CookieTexturePath;
             rdl.CookieScale = dl.CookieScale;
 
-            if (registry.all_of<TransformComponent>(entity)) {
+            if (dl.DirectionMode == SunDirectionMode::TransformRotation && registry.all_of<TransformComponent>(entity)) {
                 glm::mat4 worldMat = motionResolver.ResolveWorld(entity);
-                rdl.Direction = glm::normalize(glm::mat3(worldMat) * dl.GetDirection());
+                glm::vec3 rotDir = glm::mat3(worldMat) * glm::vec3(0.0f, 0.0f, 1.0f);
+                const float lenSq = glm::dot(rotDir, rotDir);
+                rdl.Direction = (lenSq > 1e-8f) ? (rotDir / std::sqrt(lenSq)) : glm::vec3(0.0f, 1.0f, 0.0f);
             } else {
                 rdl.Direction = dl.GetDirection();
             }
-
-            if (!primaryDirFound) {
-                world.DirectionalLight = rdl;
-                primaryDirFound = true;
-            } else {
-                world.AdditionalDirectionalLights.push_back(rdl);
+            extractedDirs.push_back(std::move(rdl));
+        }
+        if (!extractedDirs.empty()) {
+            // Prefer AtmosphereSunIndex == 0 unless it is well below horizon while Moon (Index 1) is active above horizon.
+            std::stable_sort(extractedDirs.begin(), extractedDirs.end(),
+                [](const RenderDirectionalLight& a, const RenderDirectionalLight& b) {
+                    const int keyA = a.AtmosphereSunLight ? a.AtmosphereSunIndex : 100;
+                    const int keyB = b.AtmosphereSunLight ? b.AtmosphereSunIndex : 100;
+                    return keyA < keyB;
+                });
+            size_t primaryIdx = 0u;
+            const auto& first = extractedDirs[0];
+            if (first.AtmosphereSunLight && first.AtmosphereSunIndex == 0 && first.Direction.y < -0.04f) {
+                for (size_t i = 1u; i < extractedDirs.size(); ++i) {
+                    if (extractedDirs[i].AtmosphereSunLight && extractedDirs[i].AtmosphereSunIndex == 1 &&
+                        extractedDirs[i].Intensity > 0.0f && extractedDirs[i].Direction.y > first.Direction.y) {
+                        primaryIdx = i;
+                        break;
+                    }
+                }
+            }
+            world.DirectionalLight = extractedDirs[primaryIdx];
+            for (size_t i = 0u; i < extractedDirs.size(); ++i) {
+                if (i != primaryIdx) {
+                    world.AdditionalDirectionalLights.push_back(extractedDirs[i]);
+                }
             }
         }
 
@@ -692,10 +719,25 @@ namespace Kite {
             world.Skybox.AerialPerspectiveDistanceKm = sc.AerialPerspectiveDistanceKm;
             world.Skybox.AerialPerspectiveIntensity = sc.AerialPerspectiveIntensity;
             world.Skybox.AtmosphericWeatherTurbidity = sc.AtmosphericWeatherTurbidity;
-            if (world.DirectionalLight.has_value()) {
-                world.Skybox.SunDirection = glm::vec4(world.DirectionalLight->Direction, 0.0f);
-                world.Skybox.SunColor=glm::vec4(world.DirectionalLight->Color*world.DirectionalLight->Intensity,1);
-            } else world.Skybox.SunColor=glm::vec4(0);
+            const RenderDirectionalLight* skySun = nullptr;
+            if (world.DirectionalLight && world.DirectionalLight->AtmosphereSunLight &&
+                world.DirectionalLight->AtmosphereSunIndex == 0) {
+                skySun = &*world.DirectionalLight;
+            } else {
+                for (const auto& extra : world.AdditionalDirectionalLights) {
+                    if (extra.AtmosphereSunLight && extra.AtmosphereSunIndex == 0) {
+                        skySun = &extra;
+                        break;
+                    }
+                }
+            }
+            if (!skySun && world.DirectionalLight.has_value()) {
+                skySun = &*world.DirectionalLight;
+            }
+            if (skySun != nullptr) {
+                world.Skybox.SunDirection = glm::vec4(skySun->Direction, 0.0f);
+                world.Skybox.SunColor = glm::vec4(skySun->Color * skySun->Intensity, 1.0f);
+            } else world.Skybox.SunColor = glm::vec4(0);
             if(!sc.SyncWithSun) {
                 const float azimuth=glm::radians(sc.CustomAzimuth), elevation=glm::radians(sc.CustomElevation);
                 world.Skybox.SunDirection=glm::vec4(std::cos(elevation)*std::sin(azimuth),std::sin(elevation),std::cos(elevation)*std::cos(azimuth),0);

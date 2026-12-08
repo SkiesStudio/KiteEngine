@@ -1,6 +1,8 @@
 #include <Kite/LightingService.hpp>
+#include <Kite/AtmosphereMath.hpp>
 #include <algorithm>
 #include <cmath>
+#include <vector>
 namespace Kite {
     namespace {
         // Authored intensities are dimensionless multipliers. The directional
@@ -30,35 +32,86 @@ namespace Kite {
         }
     }
 
-    LightingFrame LightingService::BuildFrame(const RenderWorld& world, const SceneRenderSettings& settings, const ShadowPublication& shadows, const LightProfileResolver* profileResolver) const {
+    LightingFrame LightingService::BuildFrame(const RenderWorld& world,
+                                            const SceneRenderSettings& settings,
+                                            const ShadowPublication& shadows,
+                                            const LightProfileResolver* profileResolver,
+                                            float cameraAltitudeMeters) const {
         LightingFrame frame;
         frame.Scene=ResolveSceneLighting(world);
         frame.Shadows=shadows;
         frame.DirectionalCount=world.DirectionalLight?1u:0u;
         frame.DirectionalCount+=std::min<uint32_t>(static_cast<uint32_t>(world.AdditionalDirectionalLights.size()), MaxLightingPointLights);
 
-        frame.Sun.Direction=world.DirectionalLight ? world.DirectionalLight->Direction : NormalizedFallbackDirection(frame.Scene.SunDirection);
-        frame.Sun.Illuminance=world.DirectionalLight ? DirectionalIlluminance(world.DirectionalLight->Intensity) : 0.0f;
-        frame.Sun.Color=world.DirectionalLight ? world.DirectionalLight->Color : frame.Scene.SunColor;
+        const bool atmoCouplingActive = settings.EnableSkybox && settings.EnablePhysicalAtmosphere &&
+            world.Skybox.Authored && world.Skybox.Enabled && (world.Skybox.Type == 2);
+
+        struct ResolvedDir {
+            const RenderDirectionalLight* Light = nullptr;
+            glm::vec3 Direction{0.0f, 1.0f, 0.0f};
+            glm::vec3 EffectiveColor{1.0f};
+            float HorizonWeight = 1.0f;
+        };
+        auto evalDir = [&](const RenderDirectionalLight& src) -> ResolvedDir {
+            ResolvedDir out{};
+            out.Light = &src;
+            out.Direction = NormalizedFallbackDirection(src.Direction);
+            out.EffectiveColor = ResolveEffectiveDirectionalColor(src);
+            if (atmoCouplingActive && src.AtmosphereSunLight) {
+                out.HorizonWeight = ComputeAtmosphereHorizonFade(world.Skybox, out.Direction, cameraAltitudeMeters);
+                out.EffectiveColor *= ComputeAtmosphericSunTransmittance(world.Skybox, out.Direction, cameraAltitudeMeters);
+            }
+            return out;
+        };
+
+        std::vector<ResolvedDir> extras;
+        extras.reserve(world.AdditionalDirectionalLights.size());
+        for (const auto& extra : world.AdditionalDirectionalLights) {
+            extras.push_back(evalDir(extra));
+        }
+
+        ResolvedDir primary{};
+        bool hasPrimary = false;
+        if (world.DirectionalLight) {
+            primary = evalDir(*world.DirectionalLight);
+            hasPrimary = true;
+
+            // Crossfade Moon (AtmosphereSunIndex == 1) into active primary sun when primary Sun dips below horizon.
+            if (atmoCouplingActive && primary.Light->AtmosphereSunLight &&
+                primary.Light->AtmosphereSunIndex == 0 && primary.HorizonWeight < 0.05f) {
+                for (auto& extra : extras) {
+                    if (extra.Light->AtmosphereSunLight && extra.Light->AtmosphereSunIndex == 1 &&
+                        extra.HorizonWeight > primary.HorizonWeight && extra.Light->Intensity > 0.0f) {
+                        std::swap(primary, extra);
+                        break;
+                    }
+                }
+            }
+        }
+
+        frame.Sun.Direction=hasPrimary ? primary.Direction : NormalizedFallbackDirection(frame.Scene.SunDirection);
+        frame.Sun.Illuminance=hasPrimary ? DirectionalIlluminance(primary.Light->Intensity) : 0.0f;
+        frame.Sun.Color=hasPrimary ? primary.EffectiveColor : frame.Scene.SunColor;
         frame.Sun.AmbientIntensity=frame.Scene.AmbientIntensity;
         frame.Sun.AmbientColor=frame.Scene.AmbientColor;
-        if (world.DirectionalLight) {
-            frame.Sun.ShadowBias=world.DirectionalLight->ShadowBias;
-            frame.Sun.ShadowFilterRadius=world.DirectionalLight->ShadowFilterRadius;
-            frame.Sun.SolarAngularRadius=std::clamp(world.DirectionalLight->SolarAngularRadius, 0.0f, 0.25f);
-            frame.Sun.LightChannelMask=world.DirectionalLight->LightChannelMask;
-            frame.Sun.CookieBindlessIndex=world.DirectionalLight->CookieBindlessIndex != 0u
-                ? world.DirectionalLight->CookieBindlessIndex
-                : (profileResolver ? profileResolver->GetCookie(world.DirectionalLight->CookieTexturePath) : 0u);
-            frame.Sun.CookieScale=std::max(0.05f, world.DirectionalLight->CookieScale);
+        if (hasPrimary) {
+            frame.Sun.ShadowBias=primary.Light->ShadowBias;
+            frame.Sun.ShadowFilterRadius=primary.Light->ShadowFilterRadius;
+            frame.Sun.SolarAngularRadius=std::clamp(primary.Light->SolarAngularRadius, 0.0f, 0.25f);
+            frame.Sun.LightChannelMask=primary.Light->LightChannelMask;
+            frame.Sun.CookieBindlessIndex=primary.Light->CookieBindlessIndex != 0u
+                ? primary.Light->CookieBindlessIndex
+                : (profileResolver ? profileResolver->GetCookie(primary.Light->CookieTexturePath) : 0u);
+            frame.Sun.CookieScale=std::max(0.05f, primary.Light->CookieScale);
         }
 
         uint32_t pointIndex=0;
-        for (const auto& light : world.AdditionalDirectionalLights) {
+        for (const auto& resolved : extras) {
             if (pointIndex >= MaxLightingPointLights) break;
+            const auto& light = *resolved.Light;
             auto& packed=frame.PointLights[pointIndex++];
-            packed.Position=light.Direction;
-            packed.Color=light.Color;
+            packed.Position=resolved.Direction;
+            packed.Color=resolved.EffectiveColor;
             packed.Intensity=DirectionalIlluminance(light.Intensity)*0.000035f;
             packed.Directional=true;
             packed.LightChannelMask=light.LightChannelMask;

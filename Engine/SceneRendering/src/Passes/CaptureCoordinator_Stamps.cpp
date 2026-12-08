@@ -276,6 +276,7 @@ namespace Kite::Passes {
             const auto hashDirectional = [&](const RenderDirectionalLight& light) {
                 MixVal(stamps.LightingStamp,
                     light.Direction, light.Color, light.Intensity, light.AmbientIntensity, light.SolarAngularRadius,
+                    light.UseTemperature, light.TemperatureK, light.AtmosphereSunLight, light.AtmosphereSunIndex,
                     light.CastsShadows, light.ShadowQuality, light.ShadowBias, light.ShadowSlopeBias,
                     light.ShadowNormalBias, light.ShadowFilterRadius, light.MaxShadowDistance, light.CascadeSplitLambda);
             };

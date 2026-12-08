@@ -460,7 +460,8 @@ namespace Kite {
             [](void* u, const std::string& p) { return static_cast<LightTextureCache*>(u)->ResolveCookieFile(p); },
             &m_LightTextures
         };
-        s.lightingFrame = m_LightingService.BuildFrame(world, settings, {}, &lightProfileResolver);
+        s.lightingFrame = m_LightingService.BuildFrame(
+            world, settings, {}, &lightProfileResolver, camera.GetPosition().y);
         if (m_PhysicalAtmospherePass) {
             m_PhysicalAtmospherePass->PrepareFramePlan(
                 world, s.lightingFrame.Scene, settings,
