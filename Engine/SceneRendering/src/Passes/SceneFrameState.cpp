@@ -67,6 +67,7 @@ namespace Kite::Passes {
         ctx.UseFog = UseFog;
         ctx.UseGTAO = UseGTAO;
         ctx.UseDDGI = UseDDGI;
+        ctx.UseRTShadows = UseRTShadows && !UseVisibilityBuffer;
         ctx.ReverseWinding = ReverseWinding;
         ctx.OpaqueSceneColor = OpaqueSceneColor;
         ctx.OpaqueSceneDepth = OpaqueSceneDepth;
@@ -94,6 +95,7 @@ namespace Kite::Passes {
             ? Atmosphere->AerialTransmittanceLUT->GetSRV() : nullptr;
         ctx.GTAOResolvedSRV = (UseGTAO && ViewTargets && ViewTargets->GetGTAOResolved())
             ? ViewTargets->GetGTAOResolved()->GetSRV() : nullptr;
+        ctx.RTShadowMaskSRV = (!UseVisibilityBuffer && UseRTShadows && RTShadowMaskSRV) ? RTShadowMaskSRV : nullptr;
         ctx.AreaLightLTC = ForwardPass->GetAreaLightLTC().IsValid() ? &ForwardPass->GetAreaLightLTC() : nullptr;
         ctx.DDGIIrradianceSRV = (UseDDGI && DDGIIrradTex) ? DDGIIrradTex->GetSRV() : nullptr;
         ctx.DDGIDistanceSRV = (UseDDGI && DDGIDistTex) ? DDGIDistTex->GetSRV() : nullptr;
@@ -258,6 +260,7 @@ namespace Kite::Passes {
                 }
             }
         }
+        if (!isPreOpaque && !UseVisibilityBuffer && UseRTShadows && RTShadowMaskSRV && !graph.DeclareRead(passName, RTShadowMaskSRV)) return false;
         return true;
     }
 

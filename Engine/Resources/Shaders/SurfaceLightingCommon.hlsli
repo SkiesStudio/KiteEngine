@@ -360,11 +360,25 @@ struct KiteLocalLightEvalContext {
     float  SSSGain;
     float2 ScreenPx;
     uint   LightChannelMask;
+    float4 RTShadowMask;
+    uint4  RTShadowMeta;
 #ifdef KITE_VSM_ENABLED
     float3 VSMdPdx;
     float3 VSMdPdy;
 #endif
 };
+
+float KiteBlendRTLocalShadow(KiteLocalLightEvalContext ctx, uint lightType, uint shadowSlot, float rasterVis) {
+    if (shadowSlot >= 255u || ctx.RTShadowMask.a <= 1e-4) return rasterVis;
+    uint targetKey = ((lightType & 0xFFu) << 8u) | (shadowSlot & 0xFFu);
+    if ((ctx.RTShadowMeta.x & 2u) != 0u && ctx.RTShadowMeta.y == targetKey) {
+        return lerp(rasterVis, saturate(ctx.RTShadowMask.g), saturate(ctx.RTShadowMask.a));
+    }
+    if ((ctx.RTShadowMeta.x & 4u) != 0u && ctx.RTShadowMeta.z == targetKey) {
+        return lerp(rasterVis, saturate(ctx.RTShadowMask.b), saturate(ctx.RTShadowMask.a));
+    }
+    return rasterVis;
+}
 
 bool KiteLightChannelMatches(uint surfaceMask, uint lightMask) {
     return (surfaceMask & lightMask) != 0u;
@@ -483,6 +497,7 @@ void KiteAccumulatePointOrDir(
             ? PointShadowVisibility(shadowSlot, posAndRadius.xyz, ctx.WorldPos, ctx.N, L)
             : 1.0;
 #endif
+        shadowVis = KiteBlendRTLocalShadow(ctx, 1u, shadowSlot, shadowVis);
         float iesFactor = (iesIdx > 0u)
             ? KiteSampleIESProfile(iesIdx, -L, float3(0.0, -1.0, 0.0), float3(1.0, 0.0, 0.0), float3(0.0, 0.0, 1.0))
             : 1.0;
@@ -575,6 +590,7 @@ void KiteAccumulateSpotLight(
         ? LocalShadowVisibility(u_LocalShadowViews[4u + shadowSlot / 4u][shadowSlot % 4u], ctx.WorldPos, ctx.N, L)
         : 1.0;
 #endif
+    shadowVis = KiteBlendRTLocalShadow(ctx, 2u, shadowSlot, shadowVis);
     float3 cookieColor = float3(1.0, 1.0, 1.0);
     float iesFactor = 1.0;
     if (iesIdx > 0u || cookieIdx > 0u) {
@@ -657,6 +673,7 @@ void KiteAccumulateRectLight(
             shadowSlot, ctx.WorldPos, ctx.N, Larea, emitterSize, ctx.ScreenPx, ctx.VSMdPdx, ctx.VSMdPdy);
     }
 #endif
+    areaShadowVis = KiteBlendRTLocalShadow(ctx, 3u, shadowSlot, areaShadowVis);
     float3 cookieColor = (cookieIdx > 0u) ? KiteSampleRectCookie(cookieIdx, ctx.WorldPos, rLight) : float3(1.0, 1.0, 1.0);
     float3 shadowedRadiance = ltc.Radiance * cookieColor * areaShadowVis;
 
@@ -791,6 +808,10 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     float2 screenVisibility = input.IsOpaqueSurface
         ? KiteForwardVisibility(input.PositionCS.xyz, u_Projection, u_LightReserved[1].yz)
         : float2(1.0, 1.0);
+    uint4 rtShadowMeta = u_ExtendedLightPadding[0];
+    float4 rtShadowMask = input.IsOpaqueSurface
+        ? KiteSampleRTShadowMask(input.PositionCS.xyz, u_Projection, rtShadowMeta.x)
+        : float4(1.0, 1.0, 1.0, 0.0);
     float ao = saturate(surface.AO) * screenVisibility.x;
     float3 diffLo = float3(0.0, 0.0, 0.0);
     float3 specLo = float3(0.0, 0.0, 0.0);
@@ -829,9 +850,12 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         float rawSunVis = SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth);
 #endif
         float cloudVis = KiteSampleCloudShadow(u_CloudShadowMap, KITE_FOG_SAMPLER, input.WorldPos, u_FogCloudShadowParams);
+        float effectiveSunVis = ((rtShadowMeta.x & 1u) != 0u && rtShadowMask.a > 1e-4)
+            ? lerp(rawSunVis, saturate(rtShadowMask.r), saturate(rtShadowMask.a))
+            : rawSunVis;
         float3 cookieColor = (sunCookieIdx > 0u) ? KiteSampleDirectionalCookie(sunCookieIdx, input.WorldPos, sunDir, sunCookieScale) : float3(1.0, 1.0, 1.0);
         sunRadiance = max(sunColor, float3(0.0, 0.0, 0.0)) * cookieColor * sunIntensity *
-            KiteDirectionalVisibility(rawSunVis, screenVisibility.y) * cloudVis;
+            KiteDirectionalVisibility(effectiveSunVis, screenVisibility.y) * cloudVis;
     }
 
     float NdotL_Sun = max(dot(N, sunDir), 0.0);
@@ -897,6 +921,8 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     localCtx.SSSGain = sssGain;
     localCtx.ScreenPx = input.PositionCS.xy;
     localCtx.LightChannelMask = input.LightChannelMask;
+    localCtx.RTShadowMask = rtShadowMask;
+    localCtx.RTShadowMeta = rtShadowMeta;
 #ifdef KITE_VSM_ENABLED
     localCtx.VSMdPdx = vsmDPdx;
     localCtx.VSMdPdy = vsmDPdy;

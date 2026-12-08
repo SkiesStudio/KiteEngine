@@ -481,6 +481,8 @@ namespace Kite::Passes {
                 {neutral->GetSRV(), neutral->GetSRV()}) ||
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 0, 9, probeOctSRVs) ||
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 0, 13, dBufferSRVs) ||
+            !activeSlot.DescriptorPool.UpdateTexture(activeSlot.ForwardOcclusionDescriptorSet, 0, 16,
+                (!fs.UseVisibilityBuffer && fs.UseRTShadows && fs.RTShadowMaskSRV) ? fs.RTShadowMaskSRV : fallbackTransparentBlack->GetSRV()) ||
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 0, 2, probeSRVs) ||
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 0, 7,
                 {neutral->GetSRV(), neutral->GetSRV()}) ||
@@ -575,6 +577,16 @@ namespace Kite::Passes {
         lightData.ReservedHeader[0].w = lighting.EnvironmentLighting && useIBL && world.Skybox.Type == 1 && std::isfinite(world.Skybox.EnvironmentRotation)
             ? glm::radians(world.Skybox.EnvironmentRotation) : 0.0f;
         lightData.LightCounts.w = useIBL ? 1u : 0u;
+        if (fs.UseRTShadows && fs.RTShadowMaskFlags != 0u) {
+            uint32_t rtFlags = fs.RTShadowMaskFlags & 7u;
+            if (fs.UseGTAO) {
+                rtFlags |= 8u;
+            }
+            lightData.ExtendedLightPadding[0] = glm::uvec4(
+                rtFlags, fs.RTShadowLocalKey0, fs.RTShadowLocalKey1, 0u);
+        } else {
+            lightData.ExtendedLightPadding[0] = glm::uvec4(0u);
+        }
 
         if (!m_Owner->GetLightBuffer().Update(lightData)) {
             return RenderPassResult::Failed("light uniform update failed");

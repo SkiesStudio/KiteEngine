@@ -220,6 +220,7 @@ namespace Kite::Passes {
         bool UseFog = false;
         bool UseGTAO = false;
         bool UseDDGI = false;
+        bool UseRTShadows = false;
         bool ReverseWinding = false;
         RHI::RHITexture* OpaqueSceneColor = nullptr;
         RHI::RHITexture* OpaqueSceneDepth = nullptr;
@@ -238,6 +239,7 @@ namespace Kite::Passes {
         nri::Descriptor* AerialPerspectiveSRV = nullptr;
         nri::Descriptor* AerialTransmittanceSRV = nullptr;
         nri::Descriptor* GTAOResolvedSRV = nullptr;
+        nri::Descriptor* RTShadowMaskSRV = nullptr;
         RHI::RHITexture* AreaLightLTC = nullptr;
         nri::Descriptor* DDGIIrradianceSRV = nullptr;
         nri::Descriptor* DDGIDistanceSRV = nullptr;

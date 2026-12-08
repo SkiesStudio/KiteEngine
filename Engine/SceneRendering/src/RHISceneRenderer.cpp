@@ -19,6 +19,7 @@
 #include "Passes/PassShaderUtils.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
 #include "Passes/PostProcessPass.hpp"
+#include "Passes/RayTracedShadowPass.hpp"
 #include "Passes/ReflectionCapturePass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
 #include "Passes/ScreenSpaceReflectionPass.hpp"
@@ -166,6 +167,7 @@ namespace Kite {
           m_VSMShadowRaster(std::make_unique<Passes::VSMShadowRaster>()),
           m_ComputeSkinningArena(std::make_unique<ComputeSkinningArena>()),
           m_RayTracingASManager(std::make_unique<RayTracingASManager>()),
+          m_RayTracedShadowPass(std::make_unique<Passes::RayTracedShadowPass>()),
           m_VisibilityBufferScenePass(std::make_unique<Passes::VisibilityBufferScenePass>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
@@ -391,6 +393,8 @@ namespace Kite {
             if (!m_RayTracingASManager->Init(device)) {
                 KITE_CORE_WARN("RHISceneRenderer: RayTracingASManager init failed ({0})",
                                m_RayTracingASManager->GetDiagnostic());
+            } else if (m_RayTracedShadowPass && !m_RayTracedShadowPass->Init(device)) {
+                KITE_CORE_WARN("RHISceneRenderer: RayTracedShadowPass init failed");
             }
         }
 
@@ -538,6 +542,7 @@ namespace Kite {
         if (m_VisibilityBufferScenePass) m_VisibilityBufferScenePass->Shutdown();
         m_LastEffectiveViewRoute = {};
         m_LastReceiverSurfaceStats = {};
+        if (m_RayTracedShadowPass) m_RayTracedShadowPass->Shutdown();
         if (m_RayTracingASManager) m_RayTracingASManager->Shutdown();
         if (m_ComputeSkinningArena) m_ComputeSkinningArena->Shutdown();
         if (m_ForwardOpaquePass) m_ForwardOpaquePass->Shutdown();

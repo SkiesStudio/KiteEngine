@@ -549,8 +549,8 @@ namespace Kite {
     void RegisterBuiltInRenderFeatures(RenderFeatureRegistry& registry) {
         registry.Clear();
         registry.Register(Detail::CreateVirtualShadowFeature());
-        registry.Register(Detail::CreateVisibilityGeometryFeature());
         registry.Register(Detail::CreateRayTracingFeature());
+        registry.Register(Detail::CreateVisibilityGeometryFeature());
         registry.Register(Detail::CreateForwardOpaqueFeature());
         registry.Register(Detail::CreateLightingReflectionsFeature());
         registry.Register(Detail::CreateAtmospherePostFeature());

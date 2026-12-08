@@ -457,6 +457,9 @@ namespace Kite::Passes {
         if (fs.Atmosphere && fs.Atmosphere->UseCloudShadows && fs.Atmosphere->CloudShadowMapRes != UINT32_MAX) {
             opaqueUses.push_back({fs.Atmosphere->CloudShadowMapRes, Layout::ShaderResource});
         }
+        if (!fs.UseVisibilityBuffer && fs.UseRTShadows && fs.RTShadowMaskRes != UINT32_MAX) {
+            opaqueUses.push_back({ fs.RTShadowMaskRes, Layout::ShaderResource });
+        }
         std::vector<std::string> afterPasses;
         if (fs.UseVSM) {
             afterPasses.emplace_back("VSMMarkPages");

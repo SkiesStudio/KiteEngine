@@ -77,6 +77,7 @@ namespace Kite {
         class PostProcessPass;
         class ReflectionCapturePass;
         class DDGIPass;
+        class RayTracedShadowPass;
         class SubsurfaceScatteringPass;
         class ShadowPass;
         class SceneDrawListBuilder;
@@ -452,6 +453,7 @@ namespace Kite {
         KITE_API uint64_t GetLastProductViewKeyForTest() const { return m_LastViewKey; }
         KITE_API uint32_t GetForwardPoolAllocatedSetsTotalForTest() const;
         KITE_API const RHI::RHITexture* GetLastOpaqueSceneNormalTexture() const;
+        KITE_API Passes::RayTracedShadowPass* GetRayTracedShadowPass() const { return m_RayTracedShadowPass.get(); }
         SkyboxComponent& GetSkyboxParameters();
         nri::Pipeline* GetSkyboxPipeline() const;
         nri::Pipeline* GetHDRSkyboxPipeline() const;
@@ -769,6 +771,7 @@ namespace Kite {
         std::unordered_map<uint64_t, std::unique_ptr<VirtualShadowMapManager>> m_VSMManagersByView;
         std::unique_ptr<class ComputeSkinningArena> m_ComputeSkinningArena;
         std::unique_ptr<class RayTracingASManager> m_RayTracingASManager;
+        std::unique_ptr<Passes::RayTracedShadowPass> m_RayTracedShadowPass;
         std::unique_ptr<Passes::VisibilityBufferScenePass> m_VisibilityBufferScenePass;
         EffectiveViewRouteDecision m_LastEffectiveViewRoute{};
         ReceiverSurfaceStats m_LastReceiverSurfaceStats{};

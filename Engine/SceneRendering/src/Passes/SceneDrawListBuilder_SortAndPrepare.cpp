@@ -650,6 +650,7 @@ namespace Kite::Passes {
                                         else if (address.RegisterIndex == 13) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferBaseColorSRV) ? ctx.DecalDBufferBaseColorSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
                                         else if (address.RegisterIndex == 14) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferNormalSRV) ? ctx.DecalDBufferNormalSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
                                         else if (address.RegisterIndex == 15) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferRoughMetalSRV) ? ctx.DecalDBufferRoughMetalSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 16) descriptor = (!safePrepassSpace4 && ctx.UseRTShadows && ctx.RTShadowMaskSRV) ? ctx.RTShadowMaskSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
                                         else if (address.RegisterIndex >= 2 && address.RegisterIndex < 2u + MaxActiveReflectionProbes) {
                                             const uint32_t probeIdx = address.RegisterIndex - 2u;
                                             const auto& probeTex = probeIdx < ctx.ActiveReflectionProbePrefilters.size()

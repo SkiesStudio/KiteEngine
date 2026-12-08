@@ -111,6 +111,7 @@ namespace Kite {
         nri::Descriptor* DecalDBufferBaseColorSRV = nullptr;
         nri::Descriptor* DecalDBufferNormalSRV = nullptr;
         nri::Descriptor* DecalDBufferRoughMetalSRV = nullptr;
+        nri::Descriptor* RTShadowMaskSRV = nullptr;
 
         // Optional M23-I1 wave/binning overrides
         uint32_t BinModeFlagsOverride = 0u;

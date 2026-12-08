@@ -31,7 +31,7 @@ namespace Kite {
             (inputs.OutCorrespondenceID && inputs.OutCorrespondenceID->IsValid()) ? inputs.OutCorrespondenceID->GetUAV() : m_FallbackUIntUAV.GetUAV()
         };
         const std::array<nri::Descriptor*, 1> space2UAVBufs = { slot.WaveTelemetryBuffer.GetUAV() };
-        const std::array<nri::Descriptor*, 16> space4SRVs = {
+        const std::array<nri::Descriptor*, 17> space4SRVs = {
             white->GetSRV(), white->GetSRV(),
             pref, pref, pref, pref,
             white->GetSRV(),
@@ -39,7 +39,8 @@ namespace Kite {
             black->GetSRV(), black->GetSRV(), black->GetSRV(), black->GetSRV(),
             inputs.DecalDBufferBaseColorSRV ? inputs.DecalDBufferBaseColorSRV : transparentBlack->GetSRV(),
             inputs.DecalDBufferNormalSRV ? inputs.DecalDBufferNormalSRV : transparentBlack->GetSRV(),
-            inputs.DecalDBufferRoughMetalSRV ? inputs.DecalDBufferRoughMetalSRV : transparentBlack->GetSRV()
+            inputs.DecalDBufferRoughMetalSRV ? inputs.DecalDBufferRoughMetalSRV : transparentBlack->GetSRV(),
+            transparentBlack->GetSRV()
         };
         const std::array<nri::Descriptor*, 3> space8TexSRVs = {
             inputs.VisBuffer->GetSRV(),
@@ -219,6 +220,7 @@ namespace Kite {
         auto oct3 = inputs.ReflectionProbeOctSRVs[3] ? inputs.ReflectionProbeOctSRVs[3] : black->GetSRV();
         auto ddgiIrrad = inputs.DDGIIrradianceSRV ? inputs.DDGIIrradianceSRV : white->GetSRV();
         auto ddgiDist = inputs.DDGIDistanceSRV ? inputs.DDGIDistanceSRV : white->GetSRV();
+        auto rtShadowMask = inputs.RTShadowMaskSRV ? inputs.RTShadowMaskSRV : transparentBlack->GetSRV();
         auto cloudShadow = inputs.CloudShadowSRV ? inputs.CloudShadowSRV : white->GetSRV();
 
         const nri::Descriptor* readDescs[] = {
@@ -239,6 +241,7 @@ namespace Kite {
             ltc, ddgiIrrad, ddgiDist,
             oct0, oct1, oct2, oct3,
             transparentBlack->GetSRV(),
+            rtShadowMask,
             froxel,
             cloudShadow
         };
@@ -351,7 +354,7 @@ namespace Kite {
             inputs.ClusterIndicesSRV ? inputs.ClusterIndicesSRV : m_FallbackZeroUIntBuf.GetSRV(),
             inputs.ClusteredLightsSRV ? inputs.ClusteredLightsSRV : m_FallbackZeroUIntBuf.GetSRV()
         };
-        const std::array<nri::Descriptor*, 16> space4SRVs = {
+        const std::array<nri::Descriptor*, 17> space4SRVs = {
             gtaoSRV, gtaoDepthSRV,
             probe0, probe1, probe2, probe3,
             ltc,
@@ -359,7 +362,8 @@ namespace Kite {
             oct0, oct1, oct2, oct3,
             transparentBlack->GetSRV(),
             transparentBlack->GetSRV(),
-            transparentBlack->GetSRV()
+            transparentBlack->GetSRV(),
+            inputs.RTShadowMaskSRV ? inputs.RTShadowMaskSRV : transparentBlack->GetSRV()
         };
         nri::Descriptor* cloudShadowSRV = inputs.CloudShadowSRV ? inputs.CloudShadowSRV : white->GetSRV();
         const std::array<nri::Descriptor*, 3> space5SRVs = { froxel, froxel, cloudShadowSRV };

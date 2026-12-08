@@ -247,6 +247,10 @@ namespace Kite {
         float RayTracingMaxDistance = 250.0f;
         float RayTracingFoliageCullDistance = 90.0f;
         bool RayTracingPreferProxy = true;
+        bool EnableRTShadows = true;
+        bool EnableRTReflections = true;
+        float RTShadowMaxLocalDistance = 60.0f;
+        uint32_t RTShadowSamplesPerPixel = 1u;
 
         // M23-C1 / C2 / C2.2 Discrete LOD, Temporal Dither & Shadow LOD Controls
         bool EnableMeshLOD = true;

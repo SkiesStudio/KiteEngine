@@ -720,6 +720,9 @@ namespace Kite::Passes {
             in.ForwardOcclusionSRV = fs.ViewTargets->GetGTAOResolved()->GetSRV();
             in.ForwardOcclusionDepthSRV = fs.OpaqueSceneDepth->GetSRV();
         }
+        if (fs.UseRTShadows && fs.RTShadowMaskSRV) {
+            in.RTShadowMaskSRV = fs.RTShadowMaskSRV;
+        }
         const auto& activeProbes = fs.EnvCoordinator->GetActiveProbePrefilters();
         const auto& activeOctProbes = fs.EnvCoordinator->GetActiveProbeOctahedrals();
         for (uint32_t slot = 0u; slot < 4u; ++slot) {

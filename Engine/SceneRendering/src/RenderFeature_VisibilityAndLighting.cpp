@@ -11,6 +11,7 @@
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
+#include "Passes/RayTracedShadowPass.hpp"
 #include "Passes/ReflectionCapturePass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
 #include "Passes/SceneFrameState.hpp"
@@ -199,6 +200,7 @@ namespace Kite {
                                      RenderPassScheduler& scheduler) override {
                 auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
                 const auto* vis = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
+                const auto* lt = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardLighting>() : nullptr;
                 if (!bs || !vis) return;
 
                 if (phase == RenderFrameSchedulePhase::VisibilityAndSkinning) {
@@ -241,6 +243,9 @@ namespace Kite {
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->BinClassifyStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->MaterialEvaluateStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->DeferredTileClassifyStage());
+                        if (lt && lt->UseRTShadows && bs->RayTracedShadowPass) {
+                            AddPass(scheduler, *bs, *bs->RayTracedShadowPass);
+                        }
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->DeferredLightingStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->CompositeStage());
                     }
@@ -594,7 +599,7 @@ namespace Kite {
                 switch (phase) {
                     case RenderFrameSchedulePhase::PrePassAOAndGI:
                         if (!vis->UseDecals) {
-                            if (lt->UseGTAO && bs->GeometrySurfacePass) {
+                            if (vis->UseSurfaceNormalPrepass && bs->GeometrySurfacePass) {
                                 AddPass(scheduler, *bs, bs->GeometrySurfacePass->SurfaceNormalStage());
                             }
                             if (bs->GTAOPass) {

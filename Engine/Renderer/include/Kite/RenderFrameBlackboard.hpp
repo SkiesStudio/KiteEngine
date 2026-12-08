@@ -358,6 +358,7 @@ namespace Kite {
         bool NeedHiZ = false;
         bool UsePlanarResolve = false;
         bool UseDDGI = false;
+        bool UseRTShadows = false;
         bool UseReflectionMRTAtSetup = false;
 
         uint32_t HiZLevelCount = 0u;
@@ -422,6 +423,7 @@ namespace Kite {
         bool PlanarNeedsDepthCopy = false;
         RHI::RHITexture* PlanarDepthTex = nullptr;
         RenderGraph::Resource PlanarDepthRes = UINT32_MAX;
+        RenderGraph::Resource RTShadowMaskRes = UINT32_MAX;
     };
     static_assert(std::is_trivially_destructible_v<BlackboardLighting>,
                   "BlackboardLighting must remain trivially destructible");

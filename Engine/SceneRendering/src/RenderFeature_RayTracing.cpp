@@ -2,13 +2,17 @@
 #include "RenderFeatureBuiltIns.hpp"
 #include "RHISceneRendererFrameState.hpp"
 #include "Passes/SceneFrameState.hpp"
+#include "Passes/RayTracedShadowPass.hpp"
 
+#include <Kite/ComputeSkinningArena.hpp>
 #include <Kite/RayTracingASManager.hpp>
+#include <Kite/RenderFrameBlackboard.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/RenderCapabilities.hpp>
 #include <Kite/RenderDiagnostics.hpp>
 #include <Kite/ViewContext.hpp>
 
+#include <glm/gtc/matrix_inverse.hpp>
 #include <string>
 
 namespace Kite {
@@ -61,18 +65,88 @@ namespace Kite {
                     ctx.View->Diagnostics().AddFallback(
                         "rt_tlas_prepare_failed:" + bs->RayTracingASManagerPtr->GetDiagnostic());
                 }
+
+                const auto* base = ctx.Blackboard->Find<BlackboardBaseTargets>();
+                auto* vis = ctx.Blackboard->Find<BlackboardVisibility>();
+                auto* lt = ctx.Blackboard->Find<BlackboardLighting>();
+                if (bs->RayTracedShadowPass && base && lt && lt->UseRTShadows && vis) {
+                    const bool asReady = bs->RayTracingASManagerPtr->HasActiveWork();
+                    const bool resetHistory = ctx.View->GetInput().CameraCut ||
+                        Any(ctx.View->GetResetReasons() &
+                            (ViewResetReason::Initial | ViewResetReason::Resize |
+                             ViewResetReason::ViewSwitch | ViewResetReason::CameraCut |
+                             ViewResetReason::SceneRevision | ViewResetReason::TargetGeneration |
+                             ViewResetReason::DeviceEpoch));
+                    Passes::RayTracedShadowBinding rtBind{};
+                    rtBind.Enabled = asReady && (base->SceneDepthWrapper != nullptr) && base->SceneDepthWrapper->IsValid();
+                    rtBind.ViewKey = base->ViewKey;
+                    rtBind.Width = base->Width;
+                    rtBind.Height = base->Height;
+                    rtBind.FrameIndex = ctx.View->GetFrameIndex();
+                    rtBind.World = ctx.World;
+                    rtBind.Camera = &ctx.View->GetInput().Camera;
+                    rtBind.Settings = ctx.Settings;
+                    rtBind.ASManager = bs->RayTracingASManagerPtr;
+                    rtBind.SceneDepth = base->SceneDepth;
+                    rtBind.SceneDepthTex = base->SceneDepthWrapper;
+                    if (vis->UseVisibilityBuffer && vis->VisReceiverNormalRes != UINT32_MAX && vis->VisReceiverNormalTex) {
+                        rtBind.SceneNormal = vis->VisReceiverNormalRes;
+                        rtBind.SceneNormalTex = vis->VisReceiverNormalTex;
+                        rtBind.AfterPasses = { "VisMaterialEvaluate" };
+                    } else if (vis->UseDecals && vis->Stage1GeomNormalRes != UINT32_MAX && vis->Stage1GeomNormalTex) {
+                        rtBind.SceneNormal = vis->Stage1GeomNormalRes;
+                        rtBind.SceneNormalTex = vis->Stage1GeomNormalTex;
+                        rtBind.AfterPasses = { "PreOpaqueReceiverPrep" };
+                    } else if (vis->UseSurfaceNormalPrepass && bs->OpaqueSceneNormal && bs->OpaqueSceneNormal->IsValid()) {
+                        rtBind.SceneNormal = base->SceneNormal;
+                        rtBind.SceneNormalTex = bs->OpaqueSceneNormal;
+                        rtBind.AfterPasses = { "ForwardDepthPrepass", "SurfaceNormalPrepass" };
+                    } else {
+                        rtBind.SceneNormal = UINT32_MAX;
+                        rtBind.SceneNormalTex = nullptr;
+                        if (!vis->UseVisibilityBuffer && !vis->UseDecals && vis->UseForwardDepthPrepass) {
+                            rtBind.AfterPasses = { "ForwardDepthPrepass" };
+                        }
+                    }
+                    rtBind.OutResolvedMaskRes = &fs->RTShadowMaskRes;
+                    rtBind.InvViewProj = glm::inverse(bs->ViewProjZO);
+                    rtBind.ProjectionZO = bs->ProjZO;
+                    rtBind.CurrentUnjitteredViewProj = bs->UnjitteredViewProjZO;
+                    rtBind.ResetHistory = resetHistory;
+                    rtBind.DispatchCount = &fs->DispatchCount;
+                    bs->RayTracedShadowPass->SetFrameInputs(std::move(rtBind));
+
+                    const auto& plan = bs->RayTracedShadowPass->GetActivePlan();
+                    auto* maskTex = bs->RayTracedShadowPass->GetResolvedMaskTexture(base->ViewKey);
+                    const bool active = plan.Enabled && maskTex && maskTex->IsValid() && maskTex->GetSRV();
+                    lt->UseRTShadows = active;
+                    fs->UseRTShadows = active;
+                    fs->RTShadowMaskFlags = active ? plan.MaskFlags : 0u;
+                    fs->RTShadowLocalKey0 = active ? plan.LocalSlotKey0 : 0xFFFFFFFFu;
+                    fs->RTShadowLocalKey1 = active ? plan.LocalSlotKey1 : 0xFFFFFFFFu;
+                    fs->RTShadowMaskSRV = active ? maskTex->GetSRV() : nullptr;
+                }
             }
 
             void RegisterPhasePasses(RenderFrameSchedulePhase phase,
                                      RenderFeatureContext& ctx,
                                      RenderPassScheduler& scheduler) override {
-                if (phase != RenderFrameSchedulePhase::CameraIndirectAndPreOpaque) return;
                 auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
-                if (!bs || !bs->RayTracingASManagerPtr || !bs->RayTracingASManagerPtr->HasActiveWork()) {
+                const auto* vis = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
+                const auto* lt = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardLighting>() : nullptr;
+                if (!bs) return;
+                if (phase == RenderFrameSchedulePhase::CameraIndirectAndPreOpaque) {
+                    if (bs->RayTracingASManagerPtr && bs->RayTracingASManagerPtr->HasActiveWork()) {
+                        scheduler.AddBorrowed(bs->RayTracingASManagerPtr->StagePass());
+                        ++bs->RegisteredPassCount;
+                    }
                     return;
                 }
-                scheduler.AddBorrowed(bs->RayTracingASManagerPtr->StagePass());
-                ++bs->RegisteredPassCount;
+                if (phase == RenderFrameSchedulePhase::VirtualShadow &&
+                    lt && lt->UseRTShadows && vis && !vis->UseVisibilityBuffer && bs->RayTracedShadowPass) {
+                    scheduler.AddBorrowed(*bs->RayTracedShadowPass);
+                    ++bs->RegisteredPassCount;
+                }
             }
 
             void PublishDiagnostics(RenderFeatureContext& ctx) override {

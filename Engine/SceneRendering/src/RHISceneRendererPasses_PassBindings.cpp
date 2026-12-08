@@ -146,6 +146,13 @@ namespace Kite {
         if (vis.UseVisibilityBuffer) {
             m_LastEffectiveViewRoute.SharedDepthForwardArbitrationRequired = !world.Skins.empty() || !world.Meshes.empty();
         }
+        if (m_LastEffectiveViewRoute.RayTracingMode != RayTracingIntegrationMode::ActiveM16RT) {
+            lt.UseRTShadows = false;
+        }
+        vis.UseForwardDepthPrepass = (sh.UseVSM || (lt.UseRTShadows && !vis.UseVisibilityBuffer)) && !vis.UseDecals;
+        fs.UseForwardDepthPrepass = vis.UseForwardDepthPrepass;
+        fs.UseVisibilityBuffer = vis.UseVisibilityBuffer;
+        fs.UseRTShadows = lt.UseRTShadows;
         fs.DeferOpaqueBatchPrep = vis.UseVisibilityBuffer;
         fs.OpaqueBatchesPrepared = false;
         fs.OpaqueBatchPrepCount = 0u;

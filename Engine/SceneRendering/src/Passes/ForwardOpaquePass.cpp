@@ -167,7 +167,7 @@ namespace Kite::Passes {
         }
         constexpr uint32_t materialSets = 4096 + 24;
         auto materialPoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(
-            materialSets * kForwardTextureCount + 16u + m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube,
+            materialSets * kForwardTextureCount + 32u + m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube,
             materialSets);
         materialPoolDesc.MaxSamplers = std::max(16u, m_Space9Budget.MaxSamplers) + 32u;
         materialPoolDesc.MaxStructuredBuffers = std::max(materialPoolDesc.MaxStructuredBuffers, 64u);
@@ -254,6 +254,7 @@ namespace Kite::Passes {
                 {blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV()}) ||
             !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 0, 13,
                 {transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTexture(slot.ForwardOcclusionDescriptorSet, 0, 16, transparentBlackTex->GetSRV()) ||
             !slot.DescriptorPool.UpdateTexture(slot.DDGICaptureOcclusionSet, 0, 6, m_AreaLightLTC.GetSRV()) ||
             !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 0, 0,
                 {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
@@ -265,7 +266,8 @@ namespace Kite::Passes {
             !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 0, 9,
                 {blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV()}) ||
             !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 0, 13,
-                {transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV()})) {
+                {transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTexture(slot.DDGICaptureOcclusionSet, 0, 16, transparentBlackTex->GetSRV())) {
             return false;
         }
 
@@ -846,7 +848,7 @@ namespace Kite::Passes {
         static_assert(MaxActiveReflectionProbes == 4u, "space4 occlusion/probe single range assumes 4 reflection probes");
         nri::DescriptorRangeDesc occlusionAndProbeRange{};
         occlusionAndProbeRange.baseRegisterIndex = 0;
-        occlusionAndProbeRange.descriptorNum = 16;
+        occlusionAndProbeRange.descriptorNum = 17;
         occlusionAndProbeRange.descriptorType = nri::DescriptorType::TEXTURE;
         occlusionAndProbeRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
         occlusionAndProbeRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;

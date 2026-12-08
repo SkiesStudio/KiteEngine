@@ -97,7 +97,7 @@ namespace Kite {
             ? graph.Import("OpaqueColor", m_OpaqueSceneColor->GetNative()) : output;
         base.OpaqueDepth = (m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid())
             ? graph.Import("OpaqueDepth", m_OpaqueSceneDepth->GetNative()) : base.SceneDepth;
-        lt.GTAODepth = lt.UseGTAO ? base.OpaqueDepth : base.SceneDepth;
+        lt.GTAODepth = (lt.UseGTAO || vis.UseSurfaceNormalPrepass) ? base.OpaqueDepth : base.SceneDepth;
         lt.GTAOStorage = lt.UseGTAO ? graph.Import("GTAOStorage", viewTargets->GetGTAO()->GetNative()) : output;
         lt.GTAOResolvedStorage = lt.UseGTAO ? graph.Import("GTAOResolvedStorage", viewTargets->GetGTAOResolved()->GetNative()) : output;
         lt.SSRStorage = lt.UseSSR ? graph.Import("SSRStorage", m_ScreenStorageTarget->GetNative()) : output;
@@ -675,6 +675,12 @@ namespace Kite {
         fs.UseFog = pp.UseFog;
         fs.UseGTAO = lt.UseGTAO;
         fs.UseDDGI = lt.UseDDGI;
+        fs.UseRTShadows = lt.UseRTShadows;
+        fs.RTShadowMaskRes = UINT32_MAX;
+        fs.RTShadowMaskFlags = 0u;
+        fs.RTShadowLocalKey0 = 0xFFFFFFFFu;
+        fs.RTShadowLocalKey1 = 0xFFFFFFFFu;
+        fs.RTShadowMaskSRV = nullptr;
         fs.UseTAA = pp.UseTAA;
         fs.UseDecals = vis.UseDecals;
         fs.Atmosphere = &s.atmosphere;

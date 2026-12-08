@@ -57,7 +57,8 @@ namespace Kite::Passes {
                                         RHI::RHIShaderBytecode& outBytecode,
                                         std::string_view diagnosticLabel,
                                         std::vector<RHI::RHIShaderMacro> macros = {},
-                                        RHI::RHIShaderReflection* outReflection = nullptr) {
+                                        RHI::RHIShaderReflection* outReflection = nullptr,
+                                        std::string_view shaderModel = "6_0") {
         RHI::RHIShaderCompileDesc desc;
         desc.Source = source;
         desc.SourcePath = PathToUtf8(sourcePath);
@@ -70,11 +71,13 @@ namespace Kite::Passes {
         desc.EntryPoint = std::string(entryPoint);
         desc.Stage = stage;
         desc.HLSLVersion = "2021";
-        desc.ShaderModel = "6_0";
+        desc.ShaderModel = shaderModel.empty() ? "6_0" : std::string(shaderModel);
         desc.Macros = std::move(macros);
         desc.Format = (device.GetCapabilities().ActiveBackend == RHI::RHIType::Vulkan)
             ? RHI::RHIShaderFormat::SPIRV
             : RHI::RHIShaderFormat::DXIL;
+        desc.EnableVulkanDXLayout = true;
+        desc.VulkanTargetEnv = "vulkan1.3";
         desc.Optimization = true;
 
         const auto result = RHI::RHIShaderCompiler::Get().Compile(desc);
@@ -131,6 +134,8 @@ namespace Kite::Passes {
             d.ShaderModel = items[i].ShaderModel.empty() ? "6_0" : items[i].ShaderModel;
             d.Macros = items[i].Macros;
             d.Format = format;
+            d.EnableVulkanDXLayout = true;
+            d.VulkanTargetEnv = "vulkan1.3";
             d.Optimization = true;
         }
 

@@ -170,7 +170,7 @@ namespace Kite {
                 AddRange(s3, nri::DescriptorType::CONSTANT_BUFFER, 0, 1, nri::StageBits::FRAGMENT_SHADER);
                 AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 1, 4, nri::StageBits::FRAGMENT_SHADER);
                 auto& s4 = AddSet(layout, ShaderRegisterSpace::SecondaryGIAndProbes);
-                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 16, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 17, nri::StageBits::FRAGMENT_SHADER);
                 auto& s5 = AddSet(layout, ShaderRegisterSpace::VolumetricFroxelFog);
                 AddRange(s5, nri::DescriptorType::TEXTURE, 0, 2, nri::StageBits::FRAGMENT_SHADER);
                 auto& s6 = AddSet(layout, ShaderRegisterSpace::HardwareSkinning);
@@ -211,7 +211,7 @@ namespace Kite {
                 auto& s3 = AddSet(layout, ShaderRegisterSpace::ClusteredLights);
                 AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 1, 4, nri::StageBits::COMPUTE_SHADER);
                 auto& s4 = AddSet(layout, ShaderRegisterSpace::SecondaryGIAndProbes);
-                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 16, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 17, nri::StageBits::COMPUTE_SHADER);
                 auto& s5 = AddSet(layout, ShaderRegisterSpace::VolumetricFroxelFog);
                 AddRange(s5, nri::DescriptorType::TEXTURE, 0, 2, nri::StageBits::COMPUTE_SHADER);
                 auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);

@@ -126,6 +126,13 @@ namespace Kite::Passes {
         bool UseFog = false;
         bool UseGTAO = false;
         bool UseDDGI = false;
+        bool UseVisibilityBuffer = false;
+        bool UseRTShadows = false;
+        RenderGraph::Resource RTShadowMaskRes = UINT32_MAX;
+        uint32_t RTShadowMaskFlags = 0u;
+        uint32_t RTShadowLocalKey0 = 0xFFFFFFFFu;
+        uint32_t RTShadowLocalKey1 = 0xFFFFFFFFu;
+        nri::Descriptor* RTShadowMaskSRV = nullptr;
         bool UseTAA = false;
         bool UseDecals = false;
         bool UseVSM = false;

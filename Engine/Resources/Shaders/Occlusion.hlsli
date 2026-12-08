@@ -51,6 +51,31 @@ float2 KiteReconstructOcclusion(Texture2D<float> sceneDepth, Texture2D<float2> v
 // material bindings, avoiding a read-before-write cycle in the render graph.
 Texture2D<float2> u_ForwardOcclusion : register(t0, space4);
 Texture2D<float> u_ForwardOcclusionDepth : register(t1, space4);
+Texture2D<float4> u_RTShadowMask : register(t16, space4);
+
+float4 KiteSampleRTShadowMask(float3 position, float4x4 projection, uint rtShadowFlags) {
+    if ((rtShadowFlags & 7u) == 0u) return float4(1.0, 1.0, 1.0, 0.0);
+    uint2 maskSize;
+    u_RTShadowMask.GetDimensions(maskSize.x, maskSize.y);
+    if (maskSize.x <= 1u || maskSize.y <= 1u) {
+        return float4(1.0, 1.0, 1.0, 0.0);
+    }
+    uint2 pixel = uint2(position.xy);
+    if ((rtShadowFlags & 8u) != 0u) {
+        float4 unproject = float4(-projection[3][3], projection[2][3], projection[3][2], -projection[2][2]);
+        uint2 sceneSize;
+        u_ForwardOcclusionDepth.GetDimensions(sceneSize.x, sceneSize.y);
+        if (sceneSize.x == 0u || sceneSize.y == 0u) return float4(1.0, 1.0, 1.0, 0.0);
+        uint2 guidePx = min(pixel, sceneSize - 1u);
+        float guideDepth = u_ForwardOcclusionDepth.Load(int3(guidePx, 0));
+        if (!KiteIsValidSceneDepth(guideDepth)) return float4(1.0, 1.0, 1.0, 0.0);
+        float fragmentZ = KiteOcclusionViewDepth(position.z, unproject);
+        float guideZ = KiteOcclusionViewDepth(guideDepth, unproject);
+        if (abs(fragmentZ - guideZ) > 0.002 * max(abs(fragmentZ), 0.1)) return float4(1.0, 1.0, 1.0, 0.0);
+    }
+    uint2 maskPx = min(pixel, maskSize - 1u);
+    return saturate(u_RTShadowMask.Load(int3(maskPx, 0)));
+}
 
 float2 KiteForwardVisibility(float3 position, float4x4 projection, float2 enabled) {
     if (all(enabled <= 0.0)) return float2(1.0, 1.0);

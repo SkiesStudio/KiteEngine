@@ -11,6 +11,7 @@
 #include "Passes/HiZGenerationPass.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
 #include "Passes/PostProcessPass.hpp"
+#include "Passes/RayTracedShadowPass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
 #include "Passes/ScreenSpaceReflectionPass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
@@ -19,6 +20,7 @@
 
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/RayTracingASManager.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
@@ -403,8 +405,20 @@ namespace Kite {
 
         vis.GeometrySurfaceReady = m_GeometrySurfacePass && m_GeometrySurfacePass->IsInitialized();
         const bool hasValidNormalTarget = m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && vis.GeometrySurfaceReady;
-        vis.UseSurfaceNormalPrepass = !vis.UseDecals && lt.UseGTAO && hasValidNormalTarget;
-        vis.UsePostOpaqueSurfaceNormal = (lt.UseSSR || lt.UsePlanarResolve || lt.UseSSS) && hasValidNormalTarget && (vis.UseDecals || !lt.UseGTAO);
+        const bool wantRTShadows = settings.EnableRayTracing && settings.EnableRTShadows && inputs.requestRayTracing;
+        lt.UseRTShadows = wantRTShadows &&
+            !base.CaptureActive && !base.PlanarActive && base.SampleCount == 1 &&
+            s.earlyRoute.RayTracingMode == RayTracingIntegrationMode::ActiveM16RT &&
+            inputs.sceneDepthTexture != nullptr && inputs.sceneDepthDSV != nullptr && base.SceneDepthHasSRV &&
+            base.SceneDepthWrapper != nullptr && base.SceneDepthWrapper->IsValid() && base.SceneDepthWrapper->GetSRV() != nullptr &&
+            m_RayTracingASManager && m_RayTracingASManager->IsInitialized() &&
+            m_RayTracedShadowPass && m_RayTracedShadowPass->IsInitialized() &&
+            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth));
+        vis.UseSurfaceNormalPrepass = !vis.UseDecals &&
+            (lt.UseGTAO || (lt.UseRTShadows && !s.earlyRoute.VisibilityBufferActive)) &&
+            hasValidNormalTarget;
+        vis.UsePostOpaqueSurfaceNormal = (lt.UseSSR || lt.UsePlanarResolve || lt.UseSSS) &&
+            hasValidNormalTarget && (vis.UseDecals || !vis.UseSurfaceNormalPrepass);
         vis.UseSurfaceNormal = vis.UseSurfaceNormalPrepass || vis.UsePostOpaqueSurfaceNormal;
         m_DrawListBuilder->FilterCustomCapabilities(
             world, m_CustomProgramCache, *m_Device,

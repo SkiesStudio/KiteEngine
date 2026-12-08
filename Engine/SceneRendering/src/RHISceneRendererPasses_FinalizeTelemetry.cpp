@@ -11,6 +11,7 @@
 #include "Passes/HiZGenerationPass.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
 #include "Passes/PostProcessPass.hpp"
+#include "Passes/RayTracedShadowPass.hpp"
 #include "Passes/ReflectionCapturePass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
 #include "Passes/ScreenSpaceReflectionPass.hpp"
@@ -141,6 +142,9 @@ namespace Kite {
         }
         if (m_RayTracingASManager && m_RayTracingASManager->HasActiveWork()) {
             m_RayTracingASManager->StampCompletion(frameCompletion);
+        }
+        if (m_RayTracedShadowPass && lt.UseRTShadows) {
+            m_RayTracedShadowPass->StampCompletion(frameCompletion);
         }
         if (sh.UseVSM && fs.ActiveVSMManager && m_VSMRenderPass) {
             fs.ActiveVSMManager->MarkSlotSubmitted(frameCompletion);
