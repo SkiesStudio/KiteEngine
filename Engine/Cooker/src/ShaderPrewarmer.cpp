@@ -91,17 +91,6 @@ namespace Kite {
             std::vector<EngineShaderEntrySpec> Entries;
         };
 
-        const std::vector<EngineShaderEntrySpec>& FindCanonicalShaderEntries(
-            const std::vector<EngineShaderFileSpec>& specs,
-            std::string_view filename) {
-            for (const auto& s : specs) {
-                if (filename == s.Filename) {
-                    return s.Entries;
-                }
-            }
-            return specs.front().Entries;
-        }
-
         std::vector<EngineShaderFileSpec> BuildCanonicalEngineShaderSpecs() {
             using S = RHI::RHIShaderStage;
             const std::vector<RHI::RHIShaderMacro> fogNoShadow = { { "KITE_FOG_SHADOWS_DISABLED", "1" } };
@@ -749,41 +738,6 @@ namespace Kite {
                                 continue;
                             }
                             return result;
-                        }
-                    }
-                }
-            }
-
-            // Prewarm ForwardPBR.hlsl with KITE_BINDLESS_CUBE_CAPACITY variants used by ForwardOpaquePass
-            {
-                RHI::LoadedShaderSource fwdLoaded;
-                std::string fwdErr;
-                if (shaderLibrary.LoadShader("ForwardPBR.hlsl", fwdLoaded, &fwdErr)) {
-                    const auto& fwdEntries = FindCanonicalShaderEntries(specs, "ForwardPBR.hlsl");
-                    for (const auto fmt : targetFormats) {
-                        const std::vector<const char*> caps = (fmt == RHI::RHIShaderFormat::SPIRV)
-                            ? std::vector<const char*>{ "32", "8" }
-                            : std::vector<const char*>{ "64", "32", "8" };
-                        for (const char* cap : caps) {
-                            for (const auto& entrySpec : fwdEntries) {
-                                RHI::RHIShaderCompileDesc desc;
-                                desc.Source = fwdLoaded.Source;
-                                desc.SourcePath = "ForwardPBR.hlsl";
-                                desc.EntryPoint = entrySpec.EntryPoint;
-                                desc.Stage = entrySpec.Stage;
-                                desc.Format = fmt;
-                                desc.ShaderModel = entrySpec.ShaderModel;
-                                desc.HLSLVersion = "2021";
-                                desc.Optimization = true;
-                                desc.EnableVulkanDXLayout = true;
-                                desc.Macros = entrySpec.Macros;
-                                desc.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", cap });
-                                desc.IncludeDirs = fwdLoaded.IncludeDirs;
-                                const std::string label = std::string("ForwardPBR.hlsl:") + entrySpec.EntryPoint;
-                                if (!compileAndCollect(desc, label, &result.EngineShadersCompiled)) {
-                                    return result;
-                                }
-                            }
                         }
                     }
                 }

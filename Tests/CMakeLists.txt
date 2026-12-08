@@ -3260,3 +3260,32 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM46SkyAtmosphereQualityTests_GPU PROPERTIES LABELS "atmosphere;skybox;clouds;gpu;m46;validation" TIMEOUT 300)
+
+add_executable(KiteM46AtmosphereScorecardTests
+    src/Test_M46AtmosphereScorecard.cpp
+)
+target_link_libraries(KiteM46AtmosphereScorecardTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM46AtmosphereScorecardTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM46AtmosphereScorecardTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM46AtmosphereScorecardTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM46AtmosphereScorecardTests
+    COMMAND KiteM46AtmosphereScorecardTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM46AtmosphereScorecardTests PROPERTIES LABELS "atmosphere;cooker;lint;cpu;m46" TIMEOUT 180)
+add_test(
+    NAME KiteM46AtmosphereScorecardTests_GPU
+    COMMAND KiteM46AtmosphereScorecardTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM46AtmosphereScorecardTests_GPU PROPERTIES LABELS "atmosphere;cooker;gpu;m46;validation" TIMEOUT 300)
