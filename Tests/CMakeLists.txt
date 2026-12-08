@@ -3382,3 +3382,31 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM47RayTracedEffectsTests_GPU PROPERTIES LABELS "raytracing;gpu;m47;validation" TIMEOUT 300)
+
+add_executable(KiteM47RayTracingScorecardTests
+    src/Test_M47RayTracingScorecard.cpp
+)
+target_link_libraries(KiteM47RayTracingScorecardTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM47RayTracingScorecardTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM47RayTracingScorecardTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM47RayTracingScorecardTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM47RayTracingScorecardTests
+    COMMAND KiteM47RayTracingScorecardTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM47RayTracingScorecardTests PROPERTIES LABELS "raytracing;cpu;m47" TIMEOUT 120)
+add_test(
+    NAME KiteM47RayTracingScorecardTests_GPU
+    COMMAND KiteM47RayTracingScorecardTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM47RayTracingScorecardTests_GPU PROPERTIES LABELS "raytracing;gpu;m47;validation" TIMEOUT 600)
