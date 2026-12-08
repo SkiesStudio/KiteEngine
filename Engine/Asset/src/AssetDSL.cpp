@@ -96,7 +96,21 @@ namespace Kite {
         std::string clean = StripComments(source);
         std::string_view src = clean;
         std::string_view rootWord = ReadWord(src);
-        return StringToAssetKind(rootWord);
+        const AssetKind kind = StringToAssetKind(rootWord);
+        if (kind != AssetKind::Unknown) {
+            return kind;
+        }
+        if (rootWord == "AssetType") {
+            while (!src.empty() && (std::isspace(static_cast<unsigned char>(src.front())) || src.front() == ':')) {
+                src.remove_prefix(1);
+            }
+            const std::string_view typeWord = ReadWord(src);
+            if (typeWord == "Mesh" || typeWord == "ModelPackage") {
+                return AssetKind::Mesh;
+            }
+            return StringToAssetKind(typeWord);
+        }
+        return AssetKind::Unknown;
     }
 
     AssetKind AssetDSL::PeekAssetKindFromFile(const std::string& filepath) {

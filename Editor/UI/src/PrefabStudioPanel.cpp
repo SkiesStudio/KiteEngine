@@ -1026,7 +1026,8 @@ namespace Kite {
                         std::string droppedPath = (const char*)payload->Data;
                         std::string ext = std::filesystem::path(droppedPath).extension().string();
                         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                        if (ext == ".kite" || ext == ".kitemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb") {
+                        if (ext == ".kite" || ext == ".kitemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" ||
+                            (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(droppedPath) == AssetKind::Mesh)) {
                             mesh.AssetPath = droppedPath;
                             mesh.RHIMeshAsset = nullptr;
                             ResolveMeshResources(mesh);

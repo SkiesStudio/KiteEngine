@@ -747,7 +747,10 @@ namespace Kite {
                         }
                         if (meshFile) {
                             const std::string mExt = ToLowerAscii(PathToUtf8(meshFile->AbsolutePath.extension()));
-                            if (mExt == ".kite" || mExt == ".kitemesh" || mExt == ".kitebin") {
+                            const bool isLintableMesh =
+                                (mExt == ".kite" || mExt == ".kitemesh" || mExt == ".kitebin" ||
+                                 (mExt == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(meshFile->AbsolutePath)) == AssetKind::Mesh));
+                            if (isLintableMesh) {
                                 KiteMeshSource meshSrc;
                                 if (!LoadMeshSourceForLint(meshFile->AbsolutePath, meshSrc)) {
                                     outDiagnostics.push_back(CookGraphDiagnostic{
@@ -1455,7 +1458,10 @@ namespace Kite {
                     continue;
                 }
 
-                if (extLower == ".kite" || extLower == ".kitemesh") {
+                const bool isStaticMeshFile =
+                    (extLower == ".kite" || extLower == ".kitemesh" ||
+                     (extLower == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(file.AbsolutePath)) == AssetKind::Mesh));
+                if (isStaticMeshFile) {
                     ++reachableStaticMeshCount;
                     KiteMeshSource singleMesh;
                     uint64_t totalValidTris = 0ull;
@@ -2883,7 +2889,10 @@ namespace Kite {
             // Validate .kitefoliage / .kitefoliagespecies descriptors (F001-F006)
             for (const auto& spFile : snapshot.Files) {
                 const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(spFile.RelativePath).extension()));
-                if (extLower != ".kitefoliage" && extLower != ".kitefoliagespecies") continue;
+                const bool isSpeciesFile =
+                    (extLower == ".kitefoliage" || extLower == ".kitefoliagespecies" ||
+                     (extLower == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(spFile.AbsolutePath)) == AssetKind::FoliageSpecies));
+                if (!isSpeciesFile) continue;
 
                 const std::vector<std::string> spFallbackProv = { spFile.RelativePath };
                 const std::vector<std::string>& spProv = FindProvenance(graph, spFile.NormalizedPath, spFallbackProv);

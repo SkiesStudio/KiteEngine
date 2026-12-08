@@ -1037,7 +1037,8 @@ namespace Kite {
                 std::filesystem::path droppedPath(pathStr);
                 std::string ext = PathToUtf8(droppedPath.extension());
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".glb" || ext == ".gltf") {
+                if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".glb" || ext == ".gltf" ||
+                    (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(droppedPath)) == AssetKind::Mesh)) {
                     LoadCustomPreviewMesh(droppedPath);
                 }
             }

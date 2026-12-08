@@ -629,7 +629,8 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
         } else if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
             // Queue 3D asset for conversion confirmation modal
             m_PendingImportQueue.push_back(srcPath);
-        } else if (ext == ".kitemesh" || ext == ".kite") {
+        } else if (ext == ".kitemesh" || ext == ".kite" ||
+                   (ext == ".kiteasset" && Kite::AssetDSL::PeekAssetKindFromFile(filepathStr) == Kite::AssetKind::Mesh)) {
             std::filesystem::path destKitePath = destFolder / srcPath.filename();
             if (srcPath != destKitePath) {
                 std::filesystem::copy_file(srcPath, destKitePath, std::filesystem::copy_options::overwrite_existing, ec);

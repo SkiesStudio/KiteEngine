@@ -370,7 +370,7 @@ namespace Kite {
         const auto path = PathFromUtf8(vfsPath);
         const std::string ext = LowerExt(path);
         if (ext == ".obj") {
-            m_LastError = "Raw .obj meshes are unsupported in VFS/Data.kitepak; use native .kitemesh/.kitebin or .skelgeom v3";
+            m_LastError = "Raw .obj meshes are unsupported in VFS/Data.kitepak; use native .kiteasset/.kitemesh/.kitebin or .skelgeom v3";
             return false;
         }
 
@@ -391,6 +391,21 @@ namespace Kite {
             }
             return LoadFromKiteBinaryBytes(bytes.data(), bytes.size());
         }
+
+        auto tryLoadCachedOrResolvedMesh = [&](const std::string& formatLabel) -> bool {
+            const auto cachePath = path.parent_path() / ".cache" / (path.stem().wstring() + L".kitebin");
+            const auto cacheBytes = FileSystem::ReadBinaryFile(cachePath);
+            if (!cacheBytes.empty() && LoadFromKiteBinaryBytes(cacheBytes.data(), cacheBytes.size())) {
+                return true;
+            }
+            const auto resolved = FileSystem::ResolveAssetPath(path);
+            const auto loaded = AssetSerializer::LoadMesh(resolved.empty() ? path : resolved);
+            if (loaded.Success) {
+                return Build(loaded.SourceData.Vertices, loaded.SourceData.Indices, loaded.SourceData.Normals);
+            }
+            m_LastError = "Failed to load " + formatLabel + " from VFS: " + vfsPath;
+            return false;
+        };
 
         if (ext == ".kiteasset") {
             const std::string text = FileSystem::ReadTextFile(path);
@@ -415,25 +430,42 @@ namespace Kite {
             const std::string meshRef = doc.Root->HasProperty("geometryRef")
                 ? doc.Root->GetString("geometryRef")
                 : doc.Root->GetString("meshRef", doc.Root->GetString("sourcePath"));
-            if (meshRef.empty()) {
-                m_LastError = "Mesh .kiteasset missing geometryRef/meshRef";
-                return false;
+            if (!meshRef.empty()) {
+                return LoadFromVFS(meshRef);
             }
-            return LoadFromVFS(meshRef);
+            if (doc.Kind == AssetKind::Mesh || doc.Root->Type == "Mesh") {
+                if (doc.Root->HasProperty("vertices") && doc.Root->HasProperty("indices")) {
+                    const auto cachePath = path.parent_path() / ".cache" / (path.stem().wstring() + L".kitebin");
+                    const auto cacheBytes = FileSystem::ReadBinaryFile(cachePath);
+                    if (!cacheBytes.empty() && LoadFromKiteBinaryBytes(cacheBytes.data(), cacheBytes.size())) {
+                        return true;
+                    }
+                    const auto positions = doc.Root->GetProperty("vertices")->AsVec3Array();
+                    const auto normals = doc.Root->HasProperty("normals")
+                        ? doc.Root->GetProperty("normals")->AsVec3Array()
+                        : std::vector<glm::vec3>{};
+                    const auto tris = doc.Root->GetProperty("indices")->AsIVec3Array();
+                    std::vector<uint32_t> indices;
+                    indices.reserve(tris.size() * 3u);
+                    for (const auto& t : tris) {
+                        if (t.x >= 0 && t.y >= 0 && t.z >= 0) {
+                            indices.push_back(static_cast<uint32_t>(t.x));
+                            indices.push_back(static_cast<uint32_t>(t.y));
+                            indices.push_back(static_cast<uint32_t>(t.z));
+                        }
+                    }
+                    if (!positions.empty() && !indices.empty()) {
+                        return Build(positions, indices, normals);
+                    }
+                }
+                return tryLoadCachedOrResolvedMesh("native mesh .kiteasset");
+            }
+            m_LastError = "Mesh .kiteasset missing geometryRef/meshRef";
+            return false;
         }
 
         if (ext == ".kitemesh" || ext == ".kite") {
-            const auto cachePath = path.parent_path() / ".cache" / (path.stem().wstring() + L".kitebin");
-            const auto cacheBytes = FileSystem::ReadBinaryFile(cachePath);
-            if (!cacheBytes.empty() && LoadFromKiteBinaryBytes(cacheBytes.data(), cacheBytes.size())) {
-                return true;
-            }
-            const auto loaded = AssetSerializer::LoadMesh(path);
-            if (loaded.Success) {
-                return Build(loaded.SourceData.Vertices, loaded.SourceData.Indices, loaded.SourceData.Normals);
-            }
-            m_LastError = "Failed to load native .kitemesh/.kite from VFS: " + vfsPath;
-            return false;
+            return tryLoadCachedOrResolvedMesh("native .kitemesh/.kite");
         }
 
         m_LastError = "Unsupported VFS mesh extension for ParticleMeshSampler: " + ext;

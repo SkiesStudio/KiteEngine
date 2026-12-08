@@ -1,5 +1,6 @@
 #include <Kite/EditorAssetSpawnHelper.hpp>
 
+#include <Kite/AssetDSL.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/Log.hpp>
@@ -31,7 +32,8 @@ namespace Kite {
         if (path.empty()) return false;
         const std::string ext = NormalizedLowerExtension(path);
         if (ext == ".kiteasset") {
-            return PrefabSerializer::IsPrefabFile(path);
+            const AssetKind kind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(path));
+            return kind == AssetKind::Prefab || kind == AssetKind::Mesh || PrefabSerializer::IsPrefabFile(path);
         }
         return IsModelAssetExtension(ext);
     }
@@ -49,8 +51,9 @@ namespace Kite {
 
         const char* ctxLabel = (logContext && logContext[0] != '\0') ? logContext : "Editor";
         const std::string ext = NormalizedLowerExtension(assetPath);
+        const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(assetPath)) : AssetKind::Unknown;
 
-        if (ext == ".kiteasset" && PrefabSerializer::IsPrefabFile(assetPath)) {
+        if (ext == ".kiteasset" && (dslKind == AssetKind::Prefab || PrefabSerializer::IsPrefabFile(assetPath))) {
             result.Handled = true;
             Entity spawned = scene.InstantiatePrefab(assetPath, physicsScene, spawnPos, serializerContext);
             if (spawned) {
@@ -62,14 +65,15 @@ namespace Kite {
             return result;
         }
 
-        if (!IsModelAssetExtension(ext)) {
+        const bool isNativeAssetMesh = (ext == ".kiteasset" && dslKind == AssetKind::Mesh);
+        if (!isNativeAssetMesh && !IsModelAssetExtension(ext)) {
             return result;
         }
 
         result.Handled = true;
         std::filesystem::path resolvedMeshPath = assetPath;
-        if (ext != ".kitemesh" && ext != ".kite") {
-            std::filesystem::path kitePath = assetPath.parent_path() / (PathToUtf8(assetPath.stem()) + ".kitemesh");
+        if (!isNativeAssetMesh && ext != ".kitemesh" && ext != ".kite") {
+            std::filesystem::path kitePath = assetPath.parent_path() / (PathToUtf8(assetPath.stem()) + ".kiteasset");
             std::error_code ec;
             if (!std::filesystem::exists(kitePath, ec)) {
                 AssetSerializer::AutoConvertModel(assetPath, kitePath, true);

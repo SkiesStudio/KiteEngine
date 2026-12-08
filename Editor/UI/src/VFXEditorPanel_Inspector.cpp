@@ -289,7 +289,7 @@ namespace Kite {
                     ImGui::DragFloat("Line Length", &m_Config.Shape.LineLength, 0.05f, 0.01f, 50.0f, "%.2f m");
                     break;
                 case ParticleEmitterShapeType::MeshSurface: {
-                    if (DrawResourcePicker("Emitter Mesh (.kitemesh/.skelgeom)", m_Config.Shape.MeshPath, true)) {
+                    if (DrawResourcePicker("Emitter Mesh (.kiteasset/.skelgeom)", m_Config.Shape.MeshPath, true)) {
                         m_Config.Shape.MeshSampler.reset();
                         if (!m_Config.Shape.MeshPath.empty()) {
                             m_Config.Shape.MeshSampler = std::make_shared<ParticleMeshSampler>();

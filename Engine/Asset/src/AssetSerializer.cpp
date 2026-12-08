@@ -48,7 +48,9 @@ namespace Kite {
     }
 
     bool AssetSerializer::SaveToKiteText(const std::filesystem::path& path, const KiteMeshSource& mesh) {
-        if (path.extension() == ".kiteasset") {
+        std::string ext = PathToUtf8(path.extension());
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".kiteasset") {
             std::ostringstream file;
             file << "Mesh {\n";
             file << "    name: \"" << (mesh.Name.empty() ? path.stem().string() : mesh.Name) << "\"\n";
@@ -179,7 +181,7 @@ namespace Kite {
                 outMesh.Name = doc.Root->GetString("name", actualPath.stem().string());
                 if (doc.Root->HasProperty("bounds")) {
                     outMesh.BoundingSize = doc.Root->GetVec3("bounds");
-                    outMesh.HalfExtent = outMesh.BoundingSize * 0.5f;
+                    outMesh.HalfExtent = glm::max(outMesh.BoundingSize * 0.5f, glm::vec3(0.05f));
                 }
                 if (doc.Root->HasProperty("patternMode")) {
                     outMesh.PatternMode = doc.Root->GetInt("patternMode", 1);
@@ -217,10 +219,10 @@ namespace Kite {
                         maxV = glm::max(maxV, v);
                     }
                     outMesh.BoundingSize = glm::max(maxV - minV, glm::vec3(0.01f));
-                    outMesh.HalfExtent = outMesh.BoundingSize * 0.5f;
+                    outMesh.HalfExtent = glm::max(outMesh.BoundingSize * 0.5f, glm::vec3(0.05f));
                 }
 
-                return true;
+                return !outMesh.Vertices.empty() || doc.Root->HasProperty("vertices");
             }
         }
 
@@ -1339,12 +1341,12 @@ namespace Kite {
                 packageParts.reserve(submeshes.size());
 
                 for (const auto& sub : submeshes) {
-                    auto partKitePath = partsFolder / (sub.Name + ".kite");
+                    auto partKitePath = partsFolder / (sub.Name + ".kiteasset");
                     ExportMeshToKite(partKitePath, sub.Name, sub.Vertices, sub.Indices, sub.PatternMode, sub.TileScale, sub.ColorPrimary, sub.ColorSecondary,sub.Normals,sub.UVs);
 
                     KitePackagePart p;
                     p.Name = sub.Name;
-                    p.RelativePath = (outKitePath.stem() / (sub.Name + ".kite")).generic_string();
+                    p.RelativePath = (outKitePath.stem() / (sub.Name + ".kiteasset")).generic_string();
                     p.LocalTranslation = sub.LocalTranslation;
                     packageParts.push_back(p);
                 }
@@ -1595,12 +1597,12 @@ namespace Kite {
                 packageParts.reserve(submeshes.size());
 
                 for (const auto& sub : submeshes) {
-                    auto partKitePath = partsFolder / (sub.Name + ".kite");
+                    auto partKitePath = partsFolder / (sub.Name + ".kiteasset");
                     ExportMeshToKite(partKitePath, sub.Name, sub.Vertices, sub.Indices, sub.PatternMode, sub.TileScale, sub.ColorPrimary, sub.ColorSecondary,sub.Normals,sub.UVs);
 
                     KitePackagePart p;
                     p.Name = sub.Name;
-                    p.RelativePath = (outKitePath.stem() / (sub.Name + ".kite")).generic_string();
+                    p.RelativePath = (outKitePath.stem() / (sub.Name + ".kiteasset")).generic_string();
                     p.LocalTranslation = sub.LocalTranslation;
                     packageParts.push_back(p);
                 }
@@ -1838,12 +1840,12 @@ namespace Kite {
                 packageParts.reserve(submeshes.size());
 
                 for (const auto& sub : submeshes) {
-                    auto partKitePath = partsFolder / (sub.Name + ".kite");
+                    auto partKitePath = partsFolder / (sub.Name + ".kiteasset");
                     ExportMeshToKite(partKitePath, sub.Name, sub.Vertices, sub.Indices, sub.PatternMode, sub.TileScale, sub.ColorPrimary, sub.ColorSecondary,sub.Normals,sub.UVs);
 
                     KitePackagePart p;
                     p.Name = sub.Name;
-                    p.RelativePath = (outKitePath.stem() / (sub.Name + ".kite")).generic_string();
+                    p.RelativePath = (outKitePath.stem() / (sub.Name + ".kiteasset")).generic_string();
                     p.LocalTranslation = sub.LocalTranslation;
                     packageParts.push_back(p);
                 }
@@ -1915,11 +1917,14 @@ namespace Kite {
             auto ext = path.extension().string();
             std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
-            if (ext == ".kite") {
+            if (ext == ".kite" || ext == ".kitemesh" ||
+                (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::Mesh)) {
                 // Check if package manifest
                 std::ifstream testFile(path);
                 const std::string header((std::istreambuf_iterator<char>(testFile)), {});
-                bool isPackage = header.starts_with("Package:") || header.find("\nPackage:") != std::string::npos;
+                const bool isPackage = header.starts_with("Package:") ||
+                                       header.find("\nPackage:") != std::string::npos ||
+                                       header.find("AssetType: ModelPackage") != std::string::npos;
 
                 if (isPackage) {
                     auto pkg = LoadPackage(path);

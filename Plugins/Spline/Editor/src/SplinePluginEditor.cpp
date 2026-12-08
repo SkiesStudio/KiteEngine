@@ -339,13 +339,13 @@ void DrawSplineLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
         if (PanelSvc->AssetDropPicker) {
             char matBuf[256]{};
             kite_spline_get_material(value, matBuf, sizeof(matBuf));
-            if (PanelSvc->AssetDropPicker(PanelSvc->User, EditorOwner, "Road Material", matBuf, sizeof(matBuf), ".kitemat,.kiteasset")) {
+            if (PanelSvc->AssetDropPicker(PanelSvc->User, EditorOwner, "Road Material", matBuf, sizeof(matBuf), ".kiteasset,.kitemat")) {
                 kite_spline_set_material(value, matBuf);
                 modified = true;
             }
             char meshBuf[256]{};
             kite_spline_get_deformer_mesh(value, meshBuf, sizeof(meshBuf));
-            if (PanelSvc->AssetDropPicker(PanelSvc->User, EditorOwner, "Deformer Mesh", meshBuf, sizeof(meshBuf), ".kite,.kitebin")) {
+            if (PanelSvc->AssetDropPicker(PanelSvc->User, EditorOwner, "Deformer Mesh", meshBuf, sizeof(meshBuf), ".kiteasset,.kite,.kitebin")) {
                 kite_spline_set_deformer_mesh(value, meshBuf);
                 modified = true;
             }

@@ -511,8 +511,9 @@ namespace Kite {
         const std::string ext = LowerExt(path);
         auto* previewPanel = ContentBrowserAccess::PreviewPanel(panel);
         if (previewPanel && !isDir) {
+            const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) : AssetKind::Unknown;
             if (ext == ".kite" || ext == ".kitemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
-                (ext == ".kiteasset" && PrefabSerializer::IsPrefabFile(path))) {
+                (ext == ".kiteasset" && (dslKind == AssetKind::Prefab || dslKind == AssetKind::Mesh || dslKind == AssetKind::Material || PrefabSerializer::IsPrefabFile(path)))) {
                 previewPanel->SetAsset(path);
             }
         }
@@ -625,7 +626,10 @@ namespace Kite {
             }
         }
 
-        if (ext == ".kitemesh" || ext == ".kitebin") {
+        const bool isExportableMesh =
+            (ext == ".kitemesh" || ext == ".kite" || ext == ".kitebin" ||
+             (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::Mesh));
+        if (isExportableMesh) {
             if (ImGui::MenuItem("Convert to Wavefront OBJ (.obj)")) {
                 auto outObj = path.parent_path() / (PathToUtf8(path.stem()) + ".obj");
                 if (AssetSerializer::ConvertKiteToOBJ(path, outObj)) {
@@ -639,8 +643,8 @@ namespace Kite {
                     ContentBrowserAccess::OnImportModel(panel)(path);
                 }
             }
-            if (ImGui::MenuItem("Convert to Kite Mesh (.kite)")) {
-                auto outKite = path.parent_path() / (PathToUtf8(path.stem()) + ".kite");
+            if (ImGui::MenuItem("Convert to Kite Mesh (.kiteasset)")) {
+                auto outKite = path.parent_path() / (PathToUtf8(path.stem()) + ".kiteasset");
                 if (AssetSerializer::AutoConvertModel(path, outKite)) {
                     panel.SetStatusNotification("Converted to " + PathToUtf8(outKite.filename()));
                 }

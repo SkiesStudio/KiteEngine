@@ -119,9 +119,11 @@ namespace Kite {
                         std::filesystem::path p(pathStr);
                         std::string ext = p.extension().string();
                         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                        if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                        const bool isNativeAssetMesh =
+                            (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(p)) == AssetKind::Mesh);
+                        if (isNativeAssetMesh || ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
                             mc.AssetPath = p.string();
-                            if (ext == ".kitemesh" || ext == ".kite") {
+                            if (isNativeAssetMesh || ext == ".kitemesh" || ext == ".kite") {
                                 auto loaded = AssetSerializer::LoadMesh(p);
                                 if (loaded.Success) {
                                     mc.Source = std::make_shared<KiteMeshSource>(loaded.SourceData);
@@ -131,7 +133,7 @@ namespace Kite {
                                     mc.Color2 = loaded.SourceData.ColorSecondary;
                                 }
                             } else if (ext == ".obj") {
-                                std::filesystem::path kitePath = p.parent_path() / (p.stem().string() + ".kitemesh");
+                                std::filesystem::path kitePath = p.parent_path() / (p.stem().string() + ".kiteasset");
                                 if (!std::filesystem::exists(kitePath)) {
                                     AssetSerializer::ConvertOBJToKite(p, kitePath);
                                 }

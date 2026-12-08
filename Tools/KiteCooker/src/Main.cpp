@@ -54,7 +54,7 @@ namespace {
             << "  --package <filename>        Package archive filename (default: Data.kitepak)\n"
             << "  --profile <Dev|Shipping>    Development or Shipping cook profile\n"
             << "  --backends <list>           Target shader backends (default: dx12,vulkan)\n"
-            << "  --no-bake-meshes            Skip baking text .kite/.kitemesh into .kitebin\n"
+            << "  --no-bake-meshes            Skip baking text .kiteasset/.kite/.kitemesh into .kitebin\n"
             << "  --no-shaders                Skip bundling engine shader sources\n"
             << "  --no-prewarm-shaders        Skip offline DXIL/SPIR-V .kiteshader prewarming\n"
             << "  --shaders-dir <dir>         Explicit shader directory\n"

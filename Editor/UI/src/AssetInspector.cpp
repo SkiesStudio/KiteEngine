@@ -121,7 +121,7 @@ namespace Kite {
                                  dslKind == AssetKind::AnimationRetargetProfile || dslKind == AssetKind::PoseSearchDatabase);
         bool isVFXAsset = (dslKind == AssetKind::ParticleEmitter);
         bool isVectorFieldAsset = (dslKind == AssetKind::VectorField || ext == ".fga" || ext == ".kitevfield");
-        bool isMesh = (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
+        bool isMesh = (dslKind == AssetKind::Mesh || ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         bool isTexture = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr");
 
         // Top Asset Header Card (UE5 Category Icon + Bold Name + Category Badge + File Info)

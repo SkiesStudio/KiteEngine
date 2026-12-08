@@ -82,7 +82,7 @@ void DrawSplineInspector(void*, Kite::SDK::EntityRef entity, void* value) {
             modified = true;
         }
 
-        modified |= PickerField("Material", &kite_spline_get_material, &kite_spline_set_material, value, ".kitemat,.kiteasset");
+        modified |= PickerField("Material", &kite_spline_get_material, &kite_spline_set_material, value, ".kiteasset,.kitemat");
 
         if (ViewportToolsSvc->SliderFloat) {
             if (float* tension = kite_spline_tension_ptr(value)) {
@@ -115,7 +115,7 @@ void DrawSplineInspector(void*, Kite::SDK::EntityRef entity, void* value) {
         char defBuf[256]{};
         kite_spline_get_deformer_mesh(value, defBuf, sizeof(defBuf));
         if (ViewportToolsSvc->AssetPicker &&
-            ViewportToolsSvc->AssetPicker(ViewportToolsSvc->User, EditorOwner, "Deformer Mesh", defBuf, sizeof(defBuf), ".kite,.kitebin")) {
+            ViewportToolsSvc->AssetPicker(ViewportToolsSvc->User, EditorOwner, "Deformer Mesh", defBuf, sizeof(defBuf), ".kiteasset,.kite,.kitebin")) {
             kite_spline_set_deformer_mesh(value, defBuf);
             modified = true;
         }
@@ -138,7 +138,7 @@ void DrawSplineInspector(void*, Kite::SDK::EntityRef entity, void* value) {
             (void)kite_spline_get_material_slot(value, s, slotBuf, sizeof(slotBuf));
             std::snprintf(lbl, sizeof(lbl), "Slot %u", s);
             if (ViewportToolsSvc->AssetPicker &&
-                ViewportToolsSvc->AssetPicker(ViewportToolsSvc->User, EditorOwner, lbl, slotBuf, sizeof(slotBuf), ".kitemat,.kiteasset")) {
+                ViewportToolsSvc->AssetPicker(ViewportToolsSvc->User, EditorOwner, lbl, slotBuf, sizeof(slotBuf), ".kiteasset,.kitemat")) {
                 (void)kite_spline_set_material_slot(value, s, slotBuf);
                 modified = true;
             }
@@ -333,7 +333,7 @@ void DrawJunctionInspector(void*, Kite::SDK::EntityRef, void* value) {
     changed |= DragOptionalFloat("Default Width", kite_junction_default_width_ptr(value), 0.1f);
 
     if (ViewportToolsSvc) {
-        changed |= PickerField("Material", &kite_junction_get_material, &kite_junction_set_material, value, ".kitemat,.kiteasset");
+        changed |= PickerField("Material", &kite_junction_get_material, &kite_junction_set_material, value, ".kiteasset,.kitemat");
         changed |= PickerField("Surface Tag", &kite_junction_get_surface_tag, &kite_junction_set_surface_tag, value, "");
 
         std::uint32_t jFlags = kite_junction_get_flags(value);
@@ -402,7 +402,7 @@ void DrawWaterRibbonInspector(void*, Kite::SDK::EntityRef, void* value) {
     changed |= DragOptionalFloat("Surface Offset Y", kite_water_surface_offset_ptr(value), 0.05f);
 
     if (ViewportToolsSvc) {
-        changed |= PickerField("Material", &kite_water_get_material, &kite_water_set_material, value, ".kitemat,.kiteasset");
+        changed |= PickerField("Material", &kite_water_get_material, &kite_water_set_material, value, ".kiteasset,.kitemat");
         changed |= PickerField("Surface Tag", &kite_water_get_surface_tag, &kite_water_set_surface_tag, value, "");
 
         std::uint32_t wFlags = kite_water_get_flags(value);
@@ -454,8 +454,8 @@ void DrawScatterInspector(void*, Kite::SDK::EntityRef, void* value) {
     changed |= DragOptionalFloat("Cull Distance (m)", kite_scatter_cull_dist_ptr(value), 2.0f);
 
     if (ViewportToolsSvc) {
-        changed |= PickerField("Instance Mesh (.kite)", &kite_scatter_get_mesh, &kite_scatter_set_mesh, value, ".kite,.kiteasset");
-        changed |= PickerField("Material (.kitemat)", &kite_scatter_get_material, &kite_scatter_set_material, value, ".kitemat,.kiteasset");
+        changed |= PickerField("Instance Mesh (.kiteasset)", &kite_scatter_get_mesh, &kite_scatter_set_mesh, value, ".kiteasset,.kite");
+        changed |= PickerField("Material (.kiteasset)", &kite_scatter_get_material, &kite_scatter_set_material, value, ".kiteasset,.kitemat");
 
         std::uint32_t sFlags = kite_scatter_get_flags(value);
         auto sBit = [&](const char* lbl, std::uint32_t bit) {

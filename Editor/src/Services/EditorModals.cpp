@@ -34,7 +34,7 @@ void EditorLayer::SetupNextImportModal() {
         std::strncpy(m_ImportModalData.OutputFileName, stem.c_str(), sizeof(m_ImportModalData.OutputFileName) - 1);
     } else {
         m_ImportModalData.ImportKind = 0; // Static 3D Mesh
-        std::string outName = stem + ".kite";
+        std::string outName = stem + ".kiteasset";
         strncpy_s(m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName), outName.c_str(), _TRUNCATE);
     }
 
@@ -164,7 +164,7 @@ void EditorLayer::RenderImportModal() {
 
         if (ext == ".fbx" || ext == ".gltf" || ext == ".glb") {
             ImGui::TextUnformatted("Import Pipeline:");
-            if (ImGui::RadioButton("Static 3D Mesh (.kite)", m_ImportModalData.ImportKind == 0)) {
+            if (ImGui::RadioButton("Static 3D Mesh (.kiteasset)", m_ImportModalData.ImportKind == 0)) {
                 m_ImportModalData.ImportKind = 0;
             }
             ImGui::SameLine();
@@ -180,14 +180,14 @@ void EditorLayer::RenderImportModal() {
         }
 
         if (m_ImportModalData.ImportKind == 0) {
-            ImGui::TextUnformatted("Output Asset Name (.kite):");
+            ImGui::TextUnformatted("Output Asset Name (.kiteasset):");
             ImGui::SetNextItemWidth(-1.0f);
             ImGui::InputText("##OutputFileName", m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName));
 
             ImGui::Spacing();
             ImGui::Checkbox("Split into Separate Parts / Hierarchy", &m_ImportModalData.SplitSubmeshes);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("When enabled, decomposes distinct submesh parts (doors, wheels, body) into separate .kite files organized in a dedicated folder.");
+                ImGui::SetTooltip("When enabled, decomposes distinct submesh parts (doors, wheels, body) into separate .kiteasset files organized in a dedicated folder.");
             }
 
             ImGui::Spacing();
@@ -305,10 +305,14 @@ void EditorLayer::RenderImportModal() {
             if (m_ImportModalData.ImportKind == 0) {
                 std::string outNameStr = m_ImportModalData.OutputFileName;
                 if (outNameStr.empty()) {
-                    outNameStr = Kite::PathToUtf8(m_ImportModalData.SourcePath.stem()) + ".kite";
-                }
-                if (outNameStr.length() < 5 || outNameStr.substr(outNameStr.length() - 5) != ".kite") {
-                    outNameStr += ".kite";
+                    outNameStr = Kite::PathToUtf8(m_ImportModalData.SourcePath.stem()) + ".kiteasset";
+                } else {
+                    std::string lowerOut = outNameStr;
+                    std::transform(lowerOut.begin(), lowerOut.end(), lowerOut.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    const std::string extDot = ".kiteasset";
+                    if (lowerOut.size() < extDot.size() || lowerOut.compare(lowerOut.size() - extDot.size(), extDot.size(), extDot) != 0) {
+                        outNameStr += extDot;
+                    }
                 }
                 std::filesystem::path destKitePath = m_ImportModalData.TargetFolder / outNameStr;
                 success = Kite::AssetSerializer::AutoConvertModel(

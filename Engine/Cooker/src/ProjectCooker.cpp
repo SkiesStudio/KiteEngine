@@ -841,7 +841,10 @@ namespace Kite {
                         continue;
                     }
 
-                    if ((ext == ".kite" || ext == ".kitemesh") && settings.BakeMeshesToBinary) {
+                    const bool isStaticMeshFile =
+                        (ext == ".kite" || ext == ".kitemesh" ||
+                         (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::Mesh));
+                    if (isStaticMeshFile && settings.BakeMeshesToBinary) {
                         const auto cacheRel = relPath.parent_path() / ".cache" / (relPath.stem().wstring() + L".kitebin");
                         bool hashOk = false;
                         const SHA256Digest srcHash = SHA256Hasher::ComputeFile(path, &hashOk);
@@ -1751,7 +1754,10 @@ namespace Kite {
                         std::transform(fExt.begin(), fExt.end(), fExt.begin(), [](unsigned char c) {
                             return static_cast<char>(std::tolower(c));
                         });
-                        if (fExt != ".kitefoliage" && fExt != ".kitefoliagespecies") continue;
+                        const bool isSpeciesFile =
+                            (fExt == ".kitefoliage" || fExt == ".kitefoliagespecies" ||
+                             (fExt == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(fileDisk) == AssetKind::FoliageSpecies));
+                        if (!isSpeciesFile) continue;
 
                         FoliageSpeciesAsset sp{};
                         if (!FoliageSpeciesAsset::Load(fileDisk, sp)) continue;
