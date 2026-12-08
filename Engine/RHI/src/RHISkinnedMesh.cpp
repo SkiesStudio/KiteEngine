@@ -214,6 +214,7 @@ namespace Kite::RHI {
 
         RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::DeviceUpload, candidate.m_DebugName + "_VB");
         vbDesc.Usage = RHIBufferUsage::Vertex | RHIBufferUsage::ShaderResource;
+        if (RHIDevice::Get().HasRayTracingInterface()) vbDesc.Usage |= RHIBufferUsage::AccelerationStructureBuildInput;
         vbDesc.StructureStride = sizeof(RHISkinnedVertex3D);
         if (!candidate.m_VertexBuffer.Init(vbDesc, vertices.data())) {
             KITE_CORE_ERROR("RHISkinnedMesh::Init failed: VertexBuffer creation failed ('{0}').", candidate.m_DebugName);
@@ -222,6 +223,7 @@ namespace Kite::RHI {
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::DeviceUpload, candidate.m_DebugName + "_IB");
         ibDesc.Usage = RHIBufferUsage::Index | RHIBufferUsage::ShaderResource;
+        if (RHIDevice::Get().HasRayTracingInterface()) ibDesc.Usage |= RHIBufferUsage::AccelerationStructureBuildInput;
         ibDesc.StructureStride = sizeof(uint32_t);
         if (!candidate.m_IndexBuffer.Init(ibDesc, indices.data())) {
             KITE_CORE_ERROR("RHISkinnedMesh::Init failed: IndexBuffer creation failed ('{0}').", candidate.m_DebugName);
@@ -264,6 +266,7 @@ namespace Kite::RHI {
 
         RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::Device, candidate.m_DebugName + "_VB");
         vbDesc.Usage = RHIBufferUsage::Vertex | RHIBufferUsage::ShaderResource;
+        if (RHIDevice::Get().HasRayTracingInterface()) vbDesc.Usage |= RHIBufferUsage::AccelerationStructureBuildInput;
         vbDesc.StructureStride = sizeof(RHISkinnedVertex3D);
         if (!candidate.m_VertexBuffer.Init(vbDesc)) {
             return false;
@@ -271,6 +274,7 @@ namespace Kite::RHI {
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::Device, candidate.m_DebugName + "_IB");
         ibDesc.Usage = RHIBufferUsage::Index | RHIBufferUsage::ShaderResource;
+        if (RHIDevice::Get().HasRayTracingInterface()) ibDesc.Usage |= RHIBufferUsage::AccelerationStructureBuildInput;
         ibDesc.StructureStride = sizeof(uint32_t);
         if (!candidate.m_IndexBuffer.Init(ibDesc)) {
             return false;

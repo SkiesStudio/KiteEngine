@@ -160,12 +160,14 @@ namespace Kite::RHI {
 
         // Direct upload to DeviceUpload VRAM
         RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::DeviceUpload, debugName + "_VB");
+        if (RHIDevice::Get().HasRayTracingInterface()) vbDesc.Usage |= RHIBufferUsage::AccelerationStructureBuildInput;
         if (!candidate.m_VertexBuffer.Init(vbDesc, vertices.data())) {
             KITE_CORE_ERROR("RHIMesh::Init failed: Could not allocate Vertex Buffer for '{0}'!", debugName);
             return false;
         }
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::DeviceUpload, debugName + "_IB");
+        if (RHIDevice::Get().HasRayTracingInterface()) ibDesc.Usage |= RHIBufferUsage::AccelerationStructureBuildInput;
         if (!candidate.m_IndexBuffer.Init(ibDesc, indices.data())) {
             KITE_CORE_ERROR("RHIMesh::Init failed: Could not allocate Index Buffer for '{0}'!", debugName);
             return false;
@@ -270,12 +272,14 @@ namespace Kite::RHI {
         const uint64_t ibSize = static_cast<uint64_t>(combinedIndices.size() * sizeof(uint32_t));
 
         RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::DeviceUpload, debugName + "_VB");
+        if (RHIDevice::Get().HasRayTracingInterface()) vbDesc.Usage |= RHIBufferUsage::AccelerationStructureBuildInput;
         if (!candidate.m_VertexBuffer.Init(vbDesc, combinedVertices.data())) {
             KITE_CORE_ERROR("RHIMesh::InitWithLODs failed: Could not allocate Vertex Buffer for '{0}'!", debugName);
             return false;
         }
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::DeviceUpload, debugName + "_IB");
+        if (RHIDevice::Get().HasRayTracingInterface()) ibDesc.Usage |= RHIBufferUsage::AccelerationStructureBuildInput;
         if (!candidate.m_IndexBuffer.Init(ibDesc, combinedIndices.data())) {
             KITE_CORE_ERROR("RHIMesh::InitWithLODs failed: Could not allocate Index Buffer for '{0}'!", debugName);
             return false;
@@ -323,12 +327,14 @@ namespace Kite::RHI {
 
         // Allocate Device-local high performance VRAM buffers
         RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::Device, debugName + "_VB");
+        if (RHIDevice::Get().HasRayTracingInterface()) vbDesc.Usage |= RHIBufferUsage::AccelerationStructureBuildInput;
         if (!candidate.m_VertexBuffer.Init(vbDesc)) {
             KITE_CORE_ERROR("RHIMesh::StreamUpload: Device-local VB allocation failed for '{0}'!", debugName);
             return false;
         }
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::Device, debugName + "_IB");
+        if (RHIDevice::Get().HasRayTracingInterface()) ibDesc.Usage |= RHIBufferUsage::AccelerationStructureBuildInput;
         if (!candidate.m_IndexBuffer.Init(ibDesc)) {
             KITE_CORE_ERROR("RHIMesh::StreamUpload: Device-local IB allocation failed for '{0}'!", debugName);
             return false;

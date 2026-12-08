@@ -422,6 +422,9 @@ namespace Kite {
                        RHI::RHIBufferUsage::Index |
                        RHI::RHIBufferUsage::ShaderResource |
                        RHI::RHIBufferUsage::ShaderResourceStorage;
+            if (m_Device && m_Device->HasRayTracingInterface()) {
+                bd.Usage |= RHI::RHIBufferUsage::AccelerationStructureBuildInput;
+            }
             bd.MemoryLocation = RHI::RHIMemoryLocation::Device;
             bd.ByteAddress = true;
             bd.DebugName = "TransientDeformedArena_Slot" + std::to_string(slotIdx);
