@@ -20,6 +20,7 @@ add_library(KiteEditorUI STATIC
     src/EntityInspector.cpp
     src/ReflectedPropertyDrawer.cpp
     src/CustomComponentInspectors_Rendering.cpp
+    src/CustomComponentInspectors_Atmosphere.cpp
     src/CustomComponentInspectors_PhysicsAudio.cpp
     src/CustomComponentInspectors_Gameplay.cpp
     src/AssetInspector.cpp

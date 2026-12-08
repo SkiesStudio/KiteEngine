@@ -371,69 +371,6 @@ namespace Kite {
             });
         }
 
-        void DrawSkyboxInspector(const InspectorDrawContext& ctx) {
-            DrawCustomComponentCard<SkyboxComponent>("Skybox & Environment", ctx.SelectedEntity, [&](SkyboxComponent& sbc) {
-                ImGui::Checkbox("Enable Skybox", &sbc.Enabled);
-                ImGui::Checkbox("Environment Lighting", &sbc.EnvironmentLighting);
-                const char* skyboxTypes[] = { "Procedural Atmospheric", "HDR Cubemap (IBL)", "Physical Atmosphere (Hillaire 2020)" };
-                int currentType = static_cast<int>(sbc.Type);
-                if (currentType < 0 || currentType > 2) currentType = static_cast<int>(SkyboxType::PhysicalAtmosphere);
-                if (ImGui::Combo("Skybox Type", &currentType, skyboxTypes, IM_ARRAYSIZE(skyboxTypes))) {
-                    sbc.Type = static_cast<SkyboxType>(currentType);
-                }
-                if (sbc.Type == SkyboxType::HDRCubemap) {
-                    char hdrBuf[260]{};
-                    std::strncpy(hdrBuf, sbc.HDRPath.c_str(), sizeof(hdrBuf) - 1);
-                    if (ImGui::InputText("##HDRPath", hdrBuf, sizeof(hdrBuf))) sbc.HDRPath = hdrBuf;
-                    ImGui::SameLine();
-                    if (ImGui::Button("Browse...")) {
-                        std::string selected = FileDialogs::OpenFile("Radiance HDR (*.hdr)\0*.hdr\0All Files (*.*)\0*.*\0");
-                        if (!selected.empty()) sbc.HDRPath = selected;
-                    }
-                    ImGui::SliderFloat("Radiance / Intensity", &sbc.Intensity, 0.0f, 5.0f, "%.2f");
-                    ImGui::SliderFloat("Exposure", &sbc.Exposure, 0.1f, 5.0f, "%.2f");
-                    ImGui::SliderFloat("Environment Rotation", &sbc.EnvironmentRotation, -360.0f, 360.0f, "%.1f deg");
-                } else if (sbc.Type == SkyboxType::PhysicalAtmosphere) {
-                    ImGui::SliderFloat("Radiance / Intensity", &sbc.Intensity, 0.0f, 5.0f, "%.2f");
-                    ImGui::SliderFloat("Exposure", &sbc.Exposure, 0.1f, 5.0f, "%.2f");
-                    ImGui::SliderFloat("Sun Disk Size (rad)", &sbc.PhysicalSunAngularRadius, 0.001f, 0.15f, "%.5f rad");
-                    ImGui::Checkbox("Sync with Directional Sun Light", &sbc.SyncWithSun);
-                    if (!sbc.SyncWithSun) {
-                        ImGui::SliderFloat("Custom Sun Azimuth", &sbc.CustomAzimuth, 0.0f, 360.0f, "%.1f deg");
-                        ImGui::SliderFloat("Custom Sun Elevation", &sbc.CustomElevation, -10.0f, 89.0f, "%.1f deg");
-                    }
-                    if (ImGui::CollapsingHeader("Atmosphere Scattering (Hillaire 2020)", ImGuiTreeNodeFlags_DefaultOpen)) {
-                        ImGui::DragFloat("Planet Radius (km)", &sbc.PlanetRadiusKm, 10.0f, 100.0f, 20000.0f, "%.1f");
-                        ImGui::DragFloat("Atmosphere Height (km)", &sbc.AtmosphereHeightKm, 1.0f, 10.0f, 300.0f, "%.1f");
-                        ImGui::DragFloat("Rayleigh Scale Height (km)", &sbc.RayleighScaleHeightKm, 0.1f, 0.5f, 30.0f, "%.2f");
-                        ImGui::DragFloat("Mie Scattering (1/km)", &sbc.MieScattering, 0.0002f, 0.0f, 0.05f, "%.5f");
-                        ImGui::SliderFloat("Mie Anisotropy (g)", &sbc.MieAnisotropy, 0.0f, 0.95f, "%.2f");
-                        ImGui::SliderFloat("Weather Turbidity", &sbc.AtmosphericWeatherTurbidity, 0.1f, 5.0f, "%.2f");
-                        ImGui::DragFloat("Aerial Perspective Distance (km)", &sbc.AerialPerspectiveDistanceKm, 0.5f, 1.0f, 128.0f, "%.1f");
-                        ImGui::SliderFloat("Aerial Perspective Intensity", &sbc.AerialPerspectiveIntensity, 0.0f, 2.0f, "%.2f");
-                    }
-                } else {
-                    ImGui::Checkbox("Hemisphere Ambient Lighting", &sbc.HemisphereAmbient);
-                    ImGui::ColorEdit3("Zenith Color", glm::value_ptr(sbc.ZenithColor));
-                    ImGui::ColorEdit3("Horizon Color", glm::value_ptr(sbc.HorizonColor));
-                    ImGui::ColorEdit3("Ground Color", glm::value_ptr(sbc.GroundColor));
-                    ImGui::SliderFloat("Turbidity (Haze)", &sbc.Turbidity, 0.2f, 4.0f, "%.2f");
-                    ImGui::SliderFloat("Sun Disk Size", &sbc.SunSize, 0.01f, 0.15f, "%.3f");
-                    ImGui::SliderFloat("Sun Glow (Corona)", &sbc.SunGlow, 0.02f, 0.80f, "%.2f");
-                    ImGui::Checkbox("Sync with Directional Sun Light", &sbc.SyncWithSun);
-                    if (!sbc.SyncWithSun) {
-                        ImGui::SliderFloat("Custom Sun Azimuth", &sbc.CustomAzimuth, 0.0f, 360.0f, "%.1f deg");
-                        ImGui::SliderFloat("Custom Sun Elevation", &sbc.CustomElevation, 1.0f, 89.0f, "%.1f deg");
-                    }
-                    if (ImGui::SmallButton("Clear Noon")) sbc.SetPresetNoon();
-                    ImGui::SameLine(); if (ImGui::SmallButton("Golden Sunset")) sbc.SetPresetSunset();
-                    ImGui::SameLine(); if (ImGui::SmallButton("Starry Night")) sbc.SetPresetNight();
-                    ImGui::SameLine(); if (ImGui::SmallButton("Overcast")) sbc.SetPresetOvercast();
-                    ImGui::SameLine(); if (ImGui::SmallButton("Mars Sky")) sbc.SetPresetAlienMars();
-                }
-            }, true, nullptr, true);
-        }
-
         void DrawReflectionProbeInspector(const InspectorDrawContext& ctx) {
             Entity entity = ctx.SelectedEntity;
             DrawCustomComponentCard<ReflectionProbeComponent>("Reflection Probe", entity, [&](ReflectionProbeComponent& rpc) {

@@ -48,6 +48,11 @@ namespace Kite::Passes {
         bool DOFNeedsDepthCopy = false, MotionBlurNeedsDepthCopy = false;
         RenderGraph::Resource DOFInput{}, DOFDepth{}, DOFOutput{};
         RenderGraph::Resource MotionBlurInput{}, MotionBlurDepth{}, MotionBlurOutput{};
+        AtmoDebugViewMode AtmoDebugView = AtmoDebugViewMode::None;
+        RenderGraph::Resource AtmoTransLUT = UINT32_MAX;
+        RenderGraph::Resource AtmoSkyViewLUT = UINT32_MAX;
+        RenderGraph::Resource AtmoAerialLUT = UINT32_MAX;
+        RenderGraph::Resource AtmoIBLCube = UINT32_MAX;
     };
 
     struct PostProcessRecordInputs {
@@ -100,6 +105,10 @@ namespace Kite::Passes {
         RHI::RHITexture* MotionBlurInputTarget = nullptr;
         RHI::RHITexture* MotionBlurDepthTarget = nullptr;
         RHI::RHITexture* MotionBlurOutputTarget = nullptr;
+        RHI::RHITexture* AtmoTransLUTTarget = nullptr;
+        RHI::RHITexture* AtmoSkyViewLUTTarget = nullptr;
+        RHI::RHITexture* AtmoAerialLUTTarget = nullptr;
+        RHI::RHITexture* AtmoIBLCubeTarget = nullptr;
     };
 
     struct PostProcessFrameBinding {
@@ -154,6 +163,10 @@ namespace Kite::Passes {
         RHI::RHITexture* MotionBlurInputTarget = nullptr;
         RHI::RHITexture* MotionBlurDepthTarget = nullptr;
         RHI::RHITexture* MotionBlurOutputTarget = nullptr;
+        RHI::RHITexture* AtmoTransLUTTarget = nullptr;
+        RHI::RHITexture* AtmoSkyViewLUTTarget = nullptr;
+        RHI::RHITexture* AtmoAerialLUTTarget = nullptr;
+        RHI::RHITexture* AtmoIBLCubeTarget = nullptr;
     };
 
     class PostProcessPass final : public IRenderPass {
@@ -268,7 +281,11 @@ namespace Kite::Passes {
                                const RHIToneMappingConstants& constants,
                                RHI::RHIBuffer* frameConstants = nullptr,
                                nri::Descriptor* exposureSRV = nullptr,
-                               nri::Descriptor* colorLUTSRV = nullptr);
+                               nri::Descriptor* colorLUTSRV = nullptr,
+                               nri::Descriptor* atmoTransSRV = nullptr,
+                               nri::Descriptor* atmoSkyViewSRV = nullptr,
+                               nri::Descriptor* atmoAerialSRV = nullptr,
+                               nri::Descriptor* atmoIBLCubeSRV = nullptr);
         bool RenderFXAA(RHI::RHICommandBuffer& cmd,
                         nri::Descriptor* inputSRV,
                         nri::Texture* outputTarget,
@@ -312,6 +329,9 @@ namespace Kite::Passes {
         RHI::RHIDescriptorRing m_ToneMappingDescriptorRing;
         RHI::RHITexture m_IdentityColorLUT;
         RHI::RHITexture m_CustomColorLUT;
+        std::shared_ptr<RHI::RHITexture> m_AtmoFallback2D;
+        std::shared_ptr<RHI::RHITexture> m_AtmoFallback3D;
+        std::shared_ptr<RHI::RHITexture> m_AtmoFallbackCube;
         std::string m_LoadedColorLUTPath;
         std::string m_LastColorLUTDiagnostic;
         bool m_HasProgrammaticColorLUT = false;

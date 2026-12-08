@@ -577,6 +577,7 @@ private:
                     else if (k == "hdr") fx.HDRViewport = asBool();
                     else if (k == "popup") fx.PinRenderFXPopup = asBool();
                     else if (k == "hiz") fx.HiZLevel = std::stoi(v);
+                    else if (k == "atmo_debug") fx.AtmoDebugView = std::stoi(v);
                     else if (k == "fog_quality") fx.FogQuality = std::stoi(v);
         else if (k == "quality_preset") {
             RenderQualityPreset p = RenderQualityPreset::Custom;
@@ -654,6 +655,10 @@ private:
                 if (ss >> srcDeg) optSrc = srcDeg;
                 if (!m_Editor->ApplyMoonAnglesForCapture(az, el, intensity, optSrc))
                     throw std::runtime_error("VisualCapture: set_moon failed");
+            } else if (cmd.Op == "set_atmo_debug") {
+                EditorLayer::RenderFXOverride fx;
+                fx.AtmoDebugView = std::stoi(cmd.Args);
+                m_Editor->ApplyRenderFXOverride(fx);
             } else if (cmd.Op == "preview_env") {
                 if (cmd.Args == "match_scene" || cmd.Args == "scene") {
                     m_Editor->SetPreviewEnvironmentMode(PreviewEnvironmentMode::MatchScene);

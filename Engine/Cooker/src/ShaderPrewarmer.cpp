@@ -1328,9 +1328,20 @@ namespace Kite {
             { "PhysicalAtmosphere.hlsl", "CSMultiScatteringLUT", { { "CSMultiScatteringLUT", S::Compute, {} } } },
             { "PhysicalAtmosphere.hlsl", "CSSkyViewLUT", { { "CSSkyViewLUT", S::Compute, {} } } },
             { "PhysicalAtmosphere.hlsl", "CSAerialPerspectiveLUT", { { "CSAerialPerspectiveLUT", S::Compute, { { "KITE_ATMO_VOLUME_OUT", "1" } } } } },
+            { "AtmosphericSkybox.hlsl", "AtmosphericSkybox (VS+PS)", {
+                { "VSMain", S::Vertex, {} },
+                { "PSMain", S::Fragment, {} }
+            } },
             { "DynamicSkyIBL.hlsl", "CSCaptureSkyFace", { { "CSCaptureSkyFace", S::Compute, {} } } },
             { "DynamicSkyIBL.hlsl", "CSConvolveIrradianceFace", { { "CSConvolveIrradianceFace", S::Compute, {} } } },
             { "DynamicSkyIBL.hlsl", "CSPrefilterSpecularFaceMip", { { "CSPrefilterSpecularFaceMip", S::Compute, {} } } },
+            { "VolumetricFog.hlsl", "CSInjectMedia", { { "CSInjectMedia", S::Compute, {} } } },
+            { "VolumetricFog.hlsl", "CSIntegrate", { { "CSIntegrate", S::Compute, {} } } },
+            { "VolumetricFog.hlsl", "CSReproject", { { "CSReproject", S::Compute, {} } } },
+            { "VolumetricFog.hlsl", "ApplyFogAndAerial (VS+PS)", {
+                { "VSMain", S::Vertex, {} },
+                { "PSMain", S::Fragment, {} }
+            } },
             { "VolumetricClouds.hlsl", "CloudShadowMap (VS+PS)", {
                 { "VSCloudShadowMap", S::Vertex, {} },
                 { "PSCloudShadowMap", S::Fragment, {} }

@@ -878,6 +878,88 @@ namespace {
         return ok;
     }
 
+    bool TestL005AndL006AtmosphereLint() {
+        bool ok = true;
+        ScopedTempDir tmp("L005_L006_Atmosphere");
+        const std::filesystem::path projPath = tmp.Root / "atmo.kiteproj";
+        const std::filesystem::path scenePath = tmp.Root / "assets/AtmoTest.kitescene";
+
+        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/floor.kite", MakeClosedOctahedronMesh("Floor")),
+                    "Save floor.kite for L005/L006 test");
+
+        auto writeProject = [&]() -> bool {
+            auto project = std::make_shared<Project>();
+            auto& cfg = project->GetConfig();
+            cfg.SchemaVersion = ProjectConfig::CurrentSchemaVersion;
+            cfg.Name = "AtmoLintTest";
+            cfg.StartScene = "AtmoTest.kitescene";
+            cfg.AssetDirectory = "assets";
+            cfg.DefaultCookProfile = "Development";
+            cfg.CookProfiles = ProjectConfig::MakeDefaultCookProfiles();
+            ProjectSerializer serializer(project);
+            return serializer.Serialize(projPath);
+        };
+        auto writeScene = [&](const std::string& content) -> bool {
+            std::string err;
+            return FileSystem::WriteTextFileAtomically(scenePath, content, &err);
+        };
+        auto hasDiag = [](const AssetLintReport& r, CookGraphDiagnosticSeverity sev, const char* code) {
+            for (const auto& d : r.Diagnostics) {
+                if (d.Severity == sev && d.Code == code) return true;
+            }
+            return false;
+        };
+
+        ok &= Check(writeProject(), "Write M46 lint test project");
+
+        // 1. Clean PhysicalAtmosphere + AtmosphereSunLight=true scene passes L005/L006
+        ok &= Check(writeScene(
+            "Scene: AtmoClean\nEntities:\n"
+            "  - Entity: 1\n    TagComponent:\n      Tag: Floor\n    MeshInstance3D:\n      AssetPath: \"floor.kite\"\n"
+            "  - Entity: 2\n    TagComponent:\n      Tag: Sky\n    SkyboxComponent:\n"
+            "      Enabled: true\n      SkyboxType: 2\n      SyncWithSun: true\n"
+            "      PlanetRadiusKm: 6360.0\n      AtmosphereHeightKm: 60.0\n"
+            "      AerialPerspectiveDistanceKm: 32.0\n      AerialPerspectiveStartDistanceKm: 0.5\n"
+            "  - Entity: 3\n    TagComponent:\n      Tag: Sun\n    DirectionalLightComponent:\n"
+            "      AtmosphereSunLight: true\n      UseTemperature: true\n      TemperatureK: 5800.0\n"
+            "      SourceAngleDeg: 0.53\n      Intensity: 1.0\n"), "Write clean atmosphere scene");
+        {
+            AssetLintOptions shipOpts;
+            shipOpts.ProfileName = "Shipping";
+            const AssetLintReport rep = AssetLinter::LintProject(projPath, shipOpts);
+            ok &= Check(!hasDiag(rep, CookGraphDiagnosticSeverity::Error, "L005") &&
+                        !hasDiag(rep, CookGraphDiagnosticSeverity::Warning, "L006"),
+                        "Valid PhysicalAtmosphere + Sun scene must emit 0 L005/L006 diagnostics");
+        }
+
+        // 2. Invalid PlanetRadiusKm and StartDistance >= Distance emit L005 Error
+        ok &= Check(writeScene(
+            "Scene: AtmoBad\nEntities:\n"
+            "  - Entity: 1\n    TagComponent:\n      Tag: BadSky\n    SkyboxComponent:\n"
+            "      Enabled: true\n      SkyboxType: 2\n"
+            "      PlanetRadiusKm: 12.0\n      AerialPerspectiveDistanceKm: 10.0\n      AerialPerspectiveStartDistanceKm: 15.0\n"
+            "      MieAbsorptionCoeff: [ -0.01 , 0.001 , 0.001 ]\n"), "Write invalid atmosphere bounds scene");
+        {
+            const AssetLintReport rep = AssetLinter::LintProject(projPath);
+            ok &= Check(!rep.Passed() && hasDiag(rep, CookGraphDiagnosticSeverity::Error, "L005"),
+                        "Out-of-range atmosphere parameters must emit Error L005");
+        }
+
+        // 3. Shipping PhysicalAtmosphere (SyncWithSun=true) lacking AtmosphereSunLight emits L006 Warning
+        ok &= Check(writeScene(
+            "Scene: AtmoNoSunShip\nEntities:\n"
+            "  - Entity: 1\n    TagComponent:\n      Tag: SkyNoSun\n    SkyboxComponent:\n"
+            "      Enabled: true\n      SkyboxType: 2\n      SyncWithSun: true\n"), "Write Shipping Sky without Sun");
+        {
+            AssetLintOptions shipOpts;
+            shipOpts.ProfileName = "Shipping";
+            const AssetLintReport rep = AssetLinter::LintProject(projPath, shipOpts);
+            ok &= Check(hasDiag(rep, CookGraphDiagnosticSeverity::Warning, "L006"),
+                        "Shipping PhysicalAtmosphere missing AtmosphereSunLight must emit Warning L006");
+        }
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -888,6 +970,7 @@ int main() {
     ok &= TestG003PagePoolBudgetDiagnostics();
     ok &= TestG004MaterialGraphVisBufferFallback();
     ok &= TestG005AndG006VSMAndSkeletalNaniteLint();
+    ok &= TestL005AndL006AtmosphereLint();
 
     Kite::Log::Shutdown();
 

@@ -21,10 +21,14 @@ cbuffer ToneMappingConstants : register(b0, space0) {
 // Descriptor Set (Space 1)
 // Texture t0: HDR scene; t1: one-pixel adapted exposure; t2: 32x32x32 3D Color LUT; Sampler s0
 // -----------------------------------------------------------------------------
-Texture2D         u_HDRTexture      : register(t0, space1);
-Texture2D<float4> u_ExposureTexture : register(t1, space1);
-Texture3D<float4> u_ColorLUT        : register(t2, space1);
-SamplerState      u_LinearSampler   : register(s0, space1);
+Texture2D         u_HDRTexture           : register(t0, space1);
+Texture2D<float4> u_ExposureTexture      : register(t1, space1);
+Texture3D<float4> u_ColorLUT             : register(t2, space1);
+Texture2D<float4> u_AtmoTransmittanceLUT : register(t3, space1);
+Texture2D<float4> u_AtmoSkyViewLUT       : register(t4, space1);
+Texture3D<float4> u_AtmoAerialLUT        : register(t5, space1);
+TextureCube<float4> u_AtmoDynamicSkyCube : register(t6, space1);
+SamplerState      u_LinearSampler        : register(s0, space1);
 
 // -----------------------------------------------------------------------------
 // Vertex & Pixel Shader I/O
@@ -291,6 +295,37 @@ float3 LinearToSRGBExact(float3 c) {
 // PIXEL SHADER - Photometric Exposure, Cinema Grading & sRGB Display Transfer
 // =============================================================================
 float4 PSMain(VSOutput input) : SV_Target {
+    int atmoDebugMode = (int)(u_Reserved[0].x + 0.5);
+    if (atmoDebugMode > 0 && atmoDebugMode <= 4) {
+        float2 debugUV = clamp(input.TexCoord, float2(0.0, 0.0), float2(1.0, 1.0));
+        float3 debugLinear = float3(0.0, 0.0, 0.0);
+        if (atmoDebugMode == 1) {
+            debugLinear = saturate(u_AtmoTransmittanceLUT.SampleLevel(u_LinearSampler, debugUV, 0.0).rgb);
+            return float4(LinearToSRGBExact(debugLinear), 1.0);
+        } else if (atmoDebugMode == 2) {
+            debugLinear = max(u_AtmoSkyViewLUT.SampleLevel(u_LinearSampler, debugUV, 0.0).rgb, 0.0.xxx);
+            float debugExp = (u_Params.x > 0.0) ? u_Params.x : 1.0;
+            return float4(LinearToSRGBExact(ToneMapACES(debugLinear * debugExp)), 1.0);
+        } else if (atmoDebugMode == 3) {
+            float4 apSample = u_AtmoAerialLUT.SampleLevel(u_LinearSampler, float3(debugUV.x, debugUV.y, 0.5), 0.0);
+            if (debugUV.y > 0.88) {
+                float4 apSliceTrans = u_AtmoAerialLUT.SampleLevel(u_LinearSampler, float3(0.5, 0.5, debugUV.x), 0.0);
+                float tVal = saturate(apSliceTrans.a);
+                return float4(LinearToSRGBExact(tVal.xxx), 1.0);
+            }
+            float debugExp = (u_Params.x > 0.0) ? u_Params.x : 1.0;
+            return float4(LinearToSRGBExact(ToneMapACES(max(apSample.rgb, 0.0.xxx) * debugExp * 2.0)), 1.0);
+        } else {
+            float phi = debugUV.x * 6.283185307 - 3.141592654;
+            float theta = (1.0 - debugUV.y) * 3.141592654;
+            float sinT = sin(theta);
+            float3 dir = float3(sinT * cos(phi), cos(theta), sinT * sin(phi));
+            debugLinear = max(u_AtmoDynamicSkyCube.SampleLevel(u_LinearSampler, dir, 0.0).rgb, 0.0.xxx);
+            float debugExp = (u_Params.x > 0.0) ? u_Params.x : 1.0;
+            return float4(LinearToSRGBExact(ToneMapACES(debugLinear * debugExp)), 1.0);
+        }
+    }
+
     float4 hdrSample = u_HDRTexture.Sample(u_LinearSampler, input.TexCoord);
     float3 hdrColor = hdrSample.rgb;
 

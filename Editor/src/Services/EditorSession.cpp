@@ -891,6 +891,7 @@ void EditorLayer::ResetRenderFXDefaults() {
     m_EnableDecals = defaults.EnableDecals;
     m_HiZVisualizationLevel = -1;
     m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
+    m_AtmoDebugView = Kite::AtmoDebugViewMode::None;
     SyncEditorRenderSettingsToProject();
 }
 

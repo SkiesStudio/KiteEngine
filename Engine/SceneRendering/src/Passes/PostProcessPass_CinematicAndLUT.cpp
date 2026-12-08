@@ -3,6 +3,7 @@
 #include <Kite/CookedTexture.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Path.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 
 namespace Kite::Passes {
     using namespace RHI;
@@ -328,6 +329,7 @@ namespace Kite::Passes {
         constants.ColorGain = glm::vec4(
             glm::clamp(settings.ColorGain, glm::vec3(0.0f), glm::vec3(4.0f)),
             settings.UseExactSRGBOETF ? 1.0f : 0.0f);
+        constants.Reserved[0].x = static_cast<float>(static_cast<uint8_t>(settings.AtmoDebugView));
         return constants;
     }
 
@@ -511,7 +513,11 @@ namespace Kite::Passes {
                                             const RHIToneMappingConstants& constants,
                                             RHIBuffer* frameConstants,
                                             nri::Descriptor* exposureSRV,
-                                            nri::Descriptor* colorLUTSRV) {
+                                            nri::Descriptor* colorLUTSRV,
+                                            nri::Descriptor* atmoTransSRV,
+                                            nri::Descriptor* atmoSkyViewSRV,
+                                            nri::Descriptor* atmoAerialSRV,
+                                            nri::Descriptor* atmoIBLCubeSRV) {
         if (!IsInitialized() || !inputHDR_SRV || !outputTarget || !outputRTV || width == 0 || height == 0) return false;
 
         auto* constantBuffer = frameConstants ? frameConstants : m_ToneMappingConstantRing.AcquireIdle();
@@ -522,12 +528,29 @@ namespace Kite::Passes {
         auto* tonePool = m_ToneMappingDescriptorRing.GetActivePool();
         auto* toneSet = m_ToneMappingDescriptorRing.GetActiveSet(0);
         nri::Descriptor* activeLUT = colorLUTSRV ? colorLUTSRV : GetActiveColorLUTSRV();
-        if (!tonePool || !tonePool->IsValid() || !toneSet || !activeLUT) {
+        auto fallback2D = m_AtmoFallback2D ? m_AtmoFallback2D : RHIMaterial::GetDefaultWhiteTexture();
+        auto fallback3D = m_AtmoFallback3D ? m_AtmoFallback3D : RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
+        auto fallbackCube = m_AtmoFallbackCube ? m_AtmoFallbackCube : RHIMaterial::GetDefaultIrradianceCubemap();
+        nri::Descriptor* safeTrans = atmoTransSRV ? atmoTransSRV : (fallback2D ? fallback2D->GetSRV() : inputHDR_SRV);
+        nri::Descriptor* safeSkyView = atmoSkyViewSRV ? atmoSkyViewSRV : (fallback2D ? fallback2D->GetSRV() : inputHDR_SRV);
+        nri::Descriptor* safeAerial = atmoAerialSRV ? atmoAerialSRV : (fallback3D ? fallback3D->GetSRV() : activeLUT);
+        nri::Descriptor* safeIBLCube = atmoIBLCubeSRV ? atmoIBLCubeSRV : (fallbackCube ? fallbackCube->GetSRV() : nullptr);
+        if (!tonePool || !tonePool->IsValid() || !toneSet || !activeLUT ||
+            !safeTrans || !safeSkyView || !safeAerial || !safeIBLCube) {
+            KITE_CORE_ERROR("PostProcessPass::RenderToneMapping: missing descriptor resources "
+                            "(pool={}, set={}, lut={}, t3={}, t4={}, t5={}, t6={})",
+                            tonePool != nullptr, toneSet != nullptr, activeLUT != nullptr,
+                            safeTrans != nullptr, safeSkyView != nullptr, safeAerial != nullptr, safeIBLCube != nullptr);
             return false;
         }
         if (!tonePool->UpdateTexture(toneSet, 0, 0, inputHDR_SRV) ||
             !tonePool->UpdateTexture(toneSet, 0, 1, exposureSRV ? exposureSRV : inputHDR_SRV) ||
             !tonePool->UpdateTexture(toneSet, 0, 2, activeLUT)) {
+            KITE_CORE_ERROR("PostProcessPass::RenderToneMapping: failed updating base t0..t2 descriptors");
+            return false;
+        }
+        if (!tonePool->UpdateTextureRange(toneSet, 0, 3, { safeTrans, safeSkyView, safeAerial, safeIBLCube })) {
+            KITE_CORE_ERROR("PostProcessPass::RenderToneMapping: failed updating t3..t6 atmo LUT descriptors");
             return false;
         }
         if (m_ToneMappingSampler.IsValid() &&

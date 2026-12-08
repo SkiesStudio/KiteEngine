@@ -125,6 +125,7 @@ public:
         std::optional<float> FogTemporalWeight, Exposure, PlanarScale, RenderScale;
         std::optional<int> HiZLevel;
         std::optional<int> NaniteVisualizeMode;
+        std::optional<int> AtmoDebugView;
     };
     void ApplyRenderFXOverride(const RenderFXOverride& state);
     void SetNaniteVisualizeMode(Kite::NaniteVisualizeMode mode) { m_NaniteVisualizeMode = mode; }
@@ -306,6 +307,7 @@ private:
     int m_MSAASamples = 1;
     int m_HiZVisualizationLevel = -1;
     Kite::NaniteVisualizeMode m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
+    Kite::AtmoDebugViewMode m_AtmoDebugView = Kite::AtmoDebugViewMode::None;
     bool m_PinRenderFXPopup = false;
     Kite::SceneRenderSettings m_LastRenderSettings;
     std::vector<std::string> m_LastMainViewFallbacks;

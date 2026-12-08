@@ -41,6 +41,26 @@ namespace Kite {
         Ultra    = 1  // 256x144 SkyView LUT + per-pixel Mie corona halo
     };
 
+    enum class AtmoDebugViewMode : uint8_t {
+        None                   = 0,
+        TransmittanceLUT       = 1,
+        SkyViewLUT             = 2,
+        AerialPerspectiveSlice = 3,
+        DynamicSkyIBL          = 4
+    };
+    inline constexpr uint32_t kAtmoDebugViewModeCount = 5u;
+
+    inline const char* AtmoDebugViewModeName(AtmoDebugViewMode mode) {
+        switch (mode) {
+            case AtmoDebugViewMode::None:                   return "None";
+            case AtmoDebugViewMode::TransmittanceLUT:       return "Transmittance LUT";
+            case AtmoDebugViewMode::SkyViewLUT:             return "Sky-View LUT";
+            case AtmoDebugViewMode::AerialPerspectiveSlice: return "Aerial Perspective Slice";
+            case AtmoDebugViewMode::DynamicSkyIBL:          return "Dynamic Sky IBL";
+            default:                                        return "None";
+        }
+    }
+
     enum class RenderQualityPreset : uint8_t {
         Low    = 0,
         Medium = 1,
@@ -268,6 +288,7 @@ namespace Kite {
         // M37 Wave 0 / M46 Wave 2: Physical Atmosphere, Quality Tier, Dynamic Sky IBL & Volumetric Clouds
         bool EnablePhysicalAtmosphere = true;
         SkyAtmosphereQuality AtmosphereQuality = SkyAtmosphereQuality::Standard;
+        AtmoDebugViewMode AtmoDebugView = AtmoDebugViewMode::None;
         bool EnableVolumetricClouds = true;
         bool EnableDynamicSkyIBL = true;
         uint32_t DynamicSkyIBLAmortizationFrames = 6u;

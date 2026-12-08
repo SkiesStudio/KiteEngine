@@ -37,6 +37,9 @@ namespace Kite::Passes {
         m_ToneMappingSampler.Shutdown();
         m_CustomColorLUT.Shutdown();
         m_IdentityColorLUT.Shutdown();
+        m_AtmoFallback2D.reset();
+        m_AtmoFallback3D.reset();
+        m_AtmoFallbackCube.reset();
         m_LoadedColorLUTPath.clear();
         m_LastColorLUTDiagnostic.clear();
         m_HasProgrammaticColorLUT = false;
@@ -127,7 +130,7 @@ namespace Kite::Passes {
 
         nri::DescriptorRangeDesc ranges[2]{};
         ranges[0].baseRegisterIndex = 0;
-        ranges[0].descriptorNum = 3; // t0: HDR scene, t1: AutoExposure, t2: 32x32x32 3D Color LUT
+        ranges[0].descriptorNum = 7; // t0: HDR, t1: Exposure, t2: 3D LUT, t3: AtmoTrans, t4: AtmoSkyView, t5: AtmoAerial, t6: AtmoIBLCube
         ranges[0].descriptorType = nri::DescriptorType::TEXTURE;
         ranges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
         ranges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
@@ -198,6 +201,9 @@ namespace Kite::Passes {
             KITE_CORE_WARN("PostProcessPass: Failed to upload identity 3D Color LUT.");
             return false;
         }
+        m_AtmoFallback2D = RHIMaterial::GetDefaultWhiteTexture();
+        m_AtmoFallback3D = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
+        m_AtmoFallbackCube = RHIMaterial::GetDefaultIrradianceCubemap();
         return true;
     }
 

@@ -272,6 +272,32 @@ namespace Kite {
                     const auto outputExtent = view.OutputDisplayExtent();
                     const bool useFXAAStage = base->UseFXAA && !pp->UseTAA;
 
+                    const auto atmoDebug = ctx.Settings ? ctx.Settings->AtmoDebugView : AtmoDebugViewMode::None;
+                    const bool atmoValid = atmo && atmo->UsePhysicalAtmosphere;
+                    const RenderGraph::Resource dbgTransRes =
+                        (atmoValid && atmo->TransmittanceLUT && atmo->TransmittanceLUT->IsValid() && atmo->TransmittanceRes != UINT32_MAX)
+                        ? atmo->TransmittanceRes : UINT32_MAX;
+                    const RenderGraph::Resource dbgSkyRes =
+                        (atmoValid && atmo->SkyViewLUT && atmo->SkyViewLUT->IsValid() && atmo->SkyViewRes != UINT32_MAX)
+                        ? atmo->SkyViewRes : UINT32_MAX;
+                    const RenderGraph::Resource dbgAerialRes =
+                        (atmoValid && atmo->AerialPerspectiveLUT && atmo->AerialPerspectiveLUT->IsValid() && atmo->AerialPerspectiveRes != UINT32_MAX)
+                        ? atmo->AerialPerspectiveRes : UINT32_MAX;
+                    RHI::RHITexture* dbgIBLCubeTex = nullptr;
+                    RenderGraph::Resource dbgIBLCubeRes = UINT32_MAX;
+                    if (atmoValid && atmo->UseDynamicSkyIBL && bs->PhysicalAtmospherePass &&
+                        (bs->PhysicalAtmospherePass->HasDynamicIBLCaptureThisFrame() ||
+                         bs->PhysicalAtmospherePass->HasPublishedDynamicSkyIBL()) &&
+                        bs->PhysicalAtmospherePass->GetDynamicSkyCube() &&
+                        bs->PhysicalAtmospherePass->GetDynamicSkyCube()->IsValid()) {
+                        dbgIBLCubeTex = bs->PhysicalAtmospherePass->GetDynamicSkyCube();
+                        if (atmoDebug == AtmoDebugViewMode::DynamicSkyIBL) {
+                            dbgIBLCubeRes = (atmo->DynamicSkyCubeRes != UINT32_MAX)
+                                ? atmo->DynamicSkyCubeRes
+                                : ctx.Graph->Import("AtmoDynamicSkyCubeDebug", dbgIBLCubeTex->GetNative(), true);
+                        }
+                    }
+
                     bs->PostProcessPass->SetFrameInputs({
                         { base->BaseSceneColorRes, base->SceneDepth, base->Output, base->HDR, base->FXAA,
                           pp->BloomInputRes, pp->AEInputRes, exposureHistogram, exposureOutput,
@@ -284,7 +310,8 @@ namespace Kite {
                           pp->BloomOutputRes, pp->TAAInputRes, pp->TAADepthRes, pp->ToneMapInputRes,
                           pp->UseDOF, pp->UseMotionBlur, pp->DOFNeedsDepthCopy, pp->MotionBlurNeedsDepthCopy,
                           pp->DOFInputRes, pp->DOFDepthRes, pp->DOFOutputRes,
-                          pp->MotionBlurInputRes, pp->MotionBlurDepthRes, pp->MotionBlurOutputRes },
+                          pp->MotionBlurInputRes, pp->MotionBlurDepthRes, pp->MotionBlurOutputRes,
+                          atmoDebug, dbgTransRes, dbgSkyRes, dbgAerialRes, dbgIBLCubeRes },
                         ctx.Settings, targets,
                         bs->TemporalSelection ? *bs->TemporalSelection : TemporalHistorySelection{},
                         bs->ViewProjZO, bs->UnjitteredViewProjZO,
@@ -306,7 +333,11 @@ namespace Kite {
                         pp->UseDOF, pp->UseMotionBlur, pp->DOFNeedsDepthCopy, pp->MotionBlurNeedsDepthCopy,
                         bs->ProjZO, static_cast<uint32_t>(ctx.View->GetFrameIndex()),
                         pp->DOFInputTex, pp->DOFDepthTex, pp->DOFOutputTex,
-                        pp->MotionBlurInputTex, pp->MotionBlurDepthTex, pp->MotionBlurOutputTex
+                        pp->MotionBlurInputTex, pp->MotionBlurDepthTex, pp->MotionBlurOutputTex,
+                        (atmoDebug == AtmoDebugViewMode::TransmittanceLUT && dbgTransRes != UINT32_MAX) ? atmo->TransmittanceLUT : nullptr,
+                        (atmoDebug == AtmoDebugViewMode::SkyViewLUT && dbgSkyRes != UINT32_MAX) ? atmo->SkyViewLUT : nullptr,
+                        (atmoDebug == AtmoDebugViewMode::AerialPerspectiveSlice && dbgAerialRes != UINT32_MAX) ? atmo->AerialPerspectiveLUT : nullptr,
+                        (atmoDebug == AtmoDebugViewMode::DynamicSkyIBL && dbgIBLCubeRes != UINT32_MAX) ? dbgIBLCubeTex : nullptr
                     });
                 }
             }

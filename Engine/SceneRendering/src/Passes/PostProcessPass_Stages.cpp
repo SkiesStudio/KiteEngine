@@ -89,8 +89,20 @@ namespace Kite::Passes {
             }
             if (context.Graph) {
                 nri::Descriptor* lutSRV = GetActiveColorLUTSRV();
-                if (!lutSRV || !context.Graph->DeclareRead("ToneMapping", lutSRV)) {
-                    return RenderPassResult::Failed("PostProcessPass: failed to declare ToneMapping 3D LUT read");
+                auto srvOrFallback = [](RHI::RHITexture* tex, const std::shared_ptr<RHI::RHITexture>& fb) -> nri::Descriptor* {
+                    if (tex && tex->IsValid() && tex->GetSRV()) return tex->GetSRV();
+                    return (fb && fb->IsValid()) ? fb->GetSRV() : nullptr;
+                };
+                nri::Descriptor* t3 = srvOrFallback(f.AtmoTransLUTTarget, m_AtmoFallback2D);
+                nri::Descriptor* t4 = srvOrFallback(f.AtmoSkyViewLUTTarget, m_AtmoFallback2D);
+                nri::Descriptor* t5 = srvOrFallback(f.AtmoAerialLUTTarget, m_AtmoFallback3D);
+                nri::Descriptor* t6 = srvOrFallback(f.AtmoIBLCubeTarget, m_AtmoFallbackCube);
+                if (!lutSRV || !context.Graph->DeclareRead("ToneMapping", lutSRV) ||
+                    !t3 || !context.Graph->DeclareRead("ToneMapping", t3) ||
+                    !t4 || !context.Graph->DeclareRead("ToneMapping", t4) ||
+                    !t5 || !context.Graph->DeclareRead("ToneMapping", t5) ||
+                    !t6 || !context.Graph->DeclareRead("ToneMapping", t6)) {
+                    return RenderPassResult::Failed("PostProcessPass: failed to declare ToneMapping LUT reads");
                 }
             }
         }
@@ -171,7 +183,8 @@ namespace Kite::Passes {
             f.UseDOF, f.UseMotionBlur, f.DOFNeedsDepthCopy, f.MotionBlurNeedsDepthCopy,
             f.ProjectionZO, f.FrameIndex,
             f.DOFInputTarget, f.DOFDepthTarget, f.DOFOutputTarget,
-            f.MotionBlurInputTarget, f.MotionBlurDepthTarget, f.MotionBlurOutputTarget};
+            f.MotionBlurInputTarget, f.MotionBlurDepthTarget, f.MotionBlurOutputTarget,
+            f.AtmoTransLUTTarget, f.AtmoSkyViewLUTTarget, f.AtmoAerialLUTTarget, f.AtmoIBLCubeTarget};
         return Record(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("PostProcessPass: recording failed");
@@ -291,12 +304,23 @@ namespace Kite::Passes {
             graph.AddPass("MotionBlur", std::move(mbUses));
         }
         if (r.UseToneMap) {
-            if (r.UseAutoExposure) graph.AddPass("ToneMapping", {
-                {toneMapSourceRes, Layout::ShaderResource}, {r.ExposureOutput, Layout::ShaderResource},
-                {r.UseFXAA ? r.FXAA : r.Output, Layout::ColorAttachment, Access::Write, Load::Clear}});
-            else graph.AddPass("ToneMapping", {
+            std::vector<RenderGraph::Use> toneUses = {
                 {toneMapSourceRes, Layout::ShaderResource},
-                {r.UseFXAA ? r.FXAA : r.Output, Layout::ColorAttachment, Access::Write, Load::Clear}});
+            };
+            if (r.UseAutoExposure) {
+                toneUses.push_back({r.ExposureOutput, Layout::ShaderResource});
+            }
+            if (r.AtmoDebugView == AtmoDebugViewMode::TransmittanceLUT && r.AtmoTransLUT != UINT32_MAX) {
+                toneUses.push_back({r.AtmoTransLUT, Layout::ShaderResource});
+            } else if (r.AtmoDebugView == AtmoDebugViewMode::SkyViewLUT && r.AtmoSkyViewLUT != UINT32_MAX) {
+                toneUses.push_back({r.AtmoSkyViewLUT, Layout::ShaderResource});
+            } else if (r.AtmoDebugView == AtmoDebugViewMode::AerialPerspectiveSlice && r.AtmoAerialLUT != UINT32_MAX) {
+                toneUses.push_back({r.AtmoAerialLUT, Layout::ShaderResource});
+            } else if (r.AtmoDebugView == AtmoDebugViewMode::DynamicSkyIBL && r.AtmoIBLCube != UINT32_MAX) {
+                toneUses.push_back({r.AtmoIBLCube, Layout::ShaderResource});
+            }
+            toneUses.push_back({r.UseFXAA ? r.FXAA : r.Output, Layout::ColorAttachment, Access::Write, Load::Clear});
+            graph.AddPass("ToneMapping", std::move(toneUses));
         }
         if (r.UseFXAA && !r.UseTAA) graph.AddPass("FXAA", {
             {r.FXAA, Layout::ShaderResource}, {r.Output, Layout::ColorAttachment, Access::Write, Load::Clear}});
@@ -845,6 +869,9 @@ namespace Kite::Passes {
                 toneOutRTV = i.IntermediateFXAATarget->GetRTV();
             }
 
+            auto srvOrNull = [](RHI::RHITexture* tex) -> nri::Descriptor* {
+                return (tex && tex->IsValid()) ? tex->GetSRV() : nullptr;
+            };
             if (!RenderToneMapping(commands,
                                    toneMapInputTex->GetSRV(),
                                    toneOutTexture,
@@ -853,7 +880,11 @@ namespace Kite::Passes {
                                    i.ColorOutputFormat,
                                    toneConstants, &passUniform(),
                                    useAutoExposure && viewTargets ? viewTargets->GetExposure()->GetSRV() : nullptr,
-                                   activeLUTSRV)) {
+                                   activeLUTSRV,
+                                   srvOrNull(i.AtmoTransLUTTarget),
+                                   srvOrNull(i.AtmoSkyViewLUTTarget),
+                                   srvOrNull(i.AtmoAerialLUTTarget),
+                                   srvOrNull(i.AtmoIBLCubeTarget))) {
                 return false;
             }
             ++i.DrawCallCount;

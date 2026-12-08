@@ -128,6 +128,7 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
         std::nullopt);
     renderSettings.HiZVisualizationLevel = m_HiZVisualizationLevel;
     renderSettings.NaniteVisualize = m_NaniteVisualizeMode;
+    renderSettings.AtmoDebugView = m_AtmoDebugView;
     renderSettings.EnableVirtualShadowMaps = m_EnableVirtualShadowMaps && renderSettings.EnableShadows;
     renderSettings.VSMFilter = static_cast<Kite::VSMFilterMode>(std::clamp(m_VSMFilterMode, 0, 3));
     renderSettings.EnableAsyncCompute = m_EnableAsyncCompute;
@@ -1185,6 +1186,24 @@ void EditorLayer::RenderFXPopup() {
         }
         fxTooltip("Visualize Nanite triangles, clusters, DAG levels, SW vs HW rasterizers, overdraw, page streaming, VSM pages/cache, or skeletal clusters.");
     }
+    {
+        static constexpr const char* kAtmoDebugLabels[] = {
+            "None",
+            "Transmittance LUT",
+            "Sky-View LUT",
+            "Aerial Perspective Slice",
+            "Dynamic Sky IBL"
+        };
+        static_assert(std::size(kAtmoDebugLabels) == Kite::kAtmoDebugViewModeCount,
+                      "kAtmoDebugLabels must stay synchronized with kAtmoDebugViewModeCount");
+        int atmoIdx = static_cast<int>(m_AtmoDebugView);
+        if (ImGui::Combo("Atmosphere LUT Debug View", &atmoIdx, kAtmoDebugLabels,
+                         static_cast<int>(Kite::kAtmoDebugViewModeCount))) {
+            m_AtmoDebugView = static_cast<Kite::AtmoDebugViewMode>(
+                std::clamp(atmoIdx, 0, static_cast<int>(Kite::kAtmoDebugViewModeCount) - 1));
+        }
+        fxTooltip("Inspect Hillaire 2020 Transmittance LUT, Sky-View LUT, Aerial Perspective volume slice, or Dynamic Sky IBL cubemap in the viewport.");
+    }
     if (ImGui::Button("Reset Render FX Defaults")) {
         ResetRenderFXDefaults();
         fxChanged = true;
@@ -1336,6 +1355,10 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
     if (state.NaniteVisualizeMode.has_value()) {
         const int clamped = std::clamp(*state.NaniteVisualizeMode, 0, static_cast<int>(Kite::kNaniteVisualizeModeCount) - 1);
         m_NaniteVisualizeMode = static_cast<Kite::NaniteVisualizeMode>(clamped);
+    }
+    if (state.AtmoDebugView.has_value()) {
+        const int clamped = std::clamp(*state.AtmoDebugView, 0, static_cast<int>(Kite::kAtmoDebugViewModeCount) - 1);
+        m_AtmoDebugView = static_cast<Kite::AtmoDebugViewMode>(clamped);
     }
     if (state.PinRenderFXPopup.has_value()) m_PinRenderFXPopup = *state.PinRenderFXPopup;
     if (state.FogQuality.has_value()) m_FogQuality = std::clamp(*state.FogQuality, 0, 3);

@@ -1,3 +1,4 @@
+#include "EntityInspectorInternal.hpp"
 #include <Kite/SceneHierarchyPanel.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/MeshResourceResolver.hpp>
@@ -489,6 +490,11 @@ namespace Kite {
                 auto& skybox = skyEntity.AddComponent<SkyboxComponent>();
                 skybox.EnvironmentLighting = true;
                 m_SelectedEntity = skyEntity;
+                if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
+            }
+            if (ImGui::MenuItem("Physical Sky & Sun Rig")) {
+                if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Create Physical Sky & Sun Rig", "", {});
+                CreatePhysicalSkyAndSunRig(*m_Scene, m_SelectedEntity);
                 if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
             }
             ImGui::EndMenu();

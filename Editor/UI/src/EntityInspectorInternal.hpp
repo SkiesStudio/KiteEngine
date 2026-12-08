@@ -107,6 +107,9 @@ namespace Kite {
         }
     }
 
+    void DrawSkyboxInspector(const InspectorDrawContext& ctx);
+    void CreatePhysicalSkyAndSunRig(Scene& scene, Entity& outSelectedSky);
+
     void RegisterBuiltinCustomInspectors_Rendering();
     void RegisterBuiltinCustomInspectors_PhysicsAudio();
     void RegisterBuiltinCustomInspectors_Gameplay();
