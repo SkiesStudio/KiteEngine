@@ -141,9 +141,12 @@ namespace Kite {
 
         lt.DDGIIrradTex = viewTargets ? viewTargets->GetDDGI() : nullptr;
         lt.DDGIDistTex = viewTargets ? viewTargets->GetDDGIDistance() : nullptr;
-        nri::Pipeline* ddgiCapturePipeline = inputs.giFrame.UpdateScheduled ? GetOrCreateDDGICapturePipeline() : nullptr;
+        const bool isRTDDGI = (inputs.giFrame.EffectiveBackend == DDGIBackendMode::RTDDGI) &&
+            m_DDGIPass && m_DDGIPass->SupportsRayTracing();
+        nri::Pipeline* ddgiCapturePipeline = (inputs.giFrame.UpdateScheduled && !isRTDDGI)
+            ? GetOrCreateDDGICapturePipeline() : nullptr;
         lt.UseDDGI = inputs.giFrame.UpdateScheduled && base.SampleCount == 1 && !base.CaptureActive && !base.PlanarActive &&
-            m_DDGIPass && m_DDGIPass->IsInitialized() && ddgiCapturePipeline &&
+            m_DDGIPass && m_DDGIPass->IsInitialized() && (isRTDDGI || ddgiCapturePipeline) &&
             inputs.sceneDepthTexture && inputs.sceneDepthDSV && world.DDGIProbeGrid &&
             lt.DDGIIrradTex && lt.DDGIIrradTex->IsValid() && lt.DDGIIrradTex->GetUAV() && lt.DDGIIrradTex->GetSRV() &&
             lt.DDGIDistTex && lt.DDGIDistTex->IsValid() && lt.DDGIDistTex->GetUAV() && lt.DDGIDistTex->GetSRV() &&
@@ -647,6 +650,7 @@ namespace Kite {
         fs.DDGIPlanData.Active = lt.UseDDGI;
         fs.DDGIPlanData.ResetSeed = lt.DDGIResetSeed;
         fs.DDGIPlanData.NeedsClearPass = lt.DDGINeedsClearPass;
+        fs.DDGIPlanData.EffectiveBackend = inputs.giFrame.EffectiveBackend;
         fs.OpaqueSceneColor = m_OpaqueSceneColor;
         fs.OpaqueSceneDepth = m_OpaqueSceneDepth;
         fs.FroxelIntegratedTex = pp.FroxelIntegratedTex;

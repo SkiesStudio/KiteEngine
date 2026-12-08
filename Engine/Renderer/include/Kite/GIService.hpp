@@ -18,6 +18,7 @@ namespace Kite {
         uint32_t ProbeCount = 0;
         uint32_t ProbesPerCascade = 0;
         uint32_t CascadeCount = 1u;
+        uint32_t RaysPerProbe = 128u;
         float CascadeSpacingScale = 3.0f;
         bool FollowCamera = true;
         float CascadeBlendFraction = 0.15f;
@@ -42,5 +43,8 @@ namespace Kite {
         float NormalBias = 0.08f;
         std::string Diagnostic;
     };
-    class GIService { public: KITE_API GIFrame Prepare(const RenderWorld&, const SceneRenderSettings&, bool computeSupported, uint64_t sceneRevision) const; };
+    class GIService {
+    public:
+        KITE_API GIFrame Prepare(const RenderWorld&, const SceneRenderSettings&, bool computeSupported, uint64_t sceneRevision, bool rtRayQuerySupported = false) const;
+    };
 }

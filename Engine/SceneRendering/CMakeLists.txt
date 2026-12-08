@@ -69,6 +69,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/ReflectionCapturePass.cpp
     src/Passes/DDGIPass.cpp
     src/Passes/DDGIPass_Plan.cpp
+    src/Passes/DDGIPass_RayTracing.cpp
     src/Passes/RayTracingASManager.cpp
     src/Passes/RayTracingASManager_TLASAndRefit.cpp
     src/Passes/RTSVGFDenoiser.cpp

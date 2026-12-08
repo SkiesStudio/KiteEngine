@@ -4,7 +4,7 @@
 #include <cmath>
 
 namespace Kite {
-    GIFrame GIService::Prepare(const RenderWorld& world, const SceneRenderSettings& settings, bool computeSupported, uint64_t sceneRevision) const {
+    GIFrame GIService::Prepare(const RenderWorld& world, const SceneRenderSettings& settings, bool computeSupported, uint64_t sceneRevision, bool rtRayQuerySupported) const {
         GIFrame frame;
         frame.SceneRevision = sceneRevision;
         if (!settings.EnableDDGI || !world.DDGIProbeGrid || !world.DDGIProbeGrid->Enabled) {
@@ -45,6 +45,7 @@ namespace Kite {
         frame.ProbeCount = extent.ProbeCount;
         frame.ProbesPerCascade = extent.ProbesPerCascade;
         frame.CascadeCount = extent.CascadeCount;
+        frame.RaysPerProbe = static_cast<uint32_t>(std::clamp(grid.RaysPerProbe, 32, 256));
         frame.CascadeSpacingScale = std::clamp(grid.CascadeSpacingScale, 1.5f, 8.0f);
         frame.FollowCamera = grid.FollowCamera;
         frame.CascadeBlendFraction = std::clamp(grid.CascadeBlendFraction, 0.05f, 0.45f);
@@ -54,7 +55,9 @@ namespace Kite {
         frame.RelocationMaxOffsetFraction = std::clamp(grid.RelocationMaxOffsetFraction, 0.0f, 0.45f);
         frame.UseCoarseLODCapture = grid.UseCoarseLODCapture;
         frame.RequestedBackend = grid.BackendMode;
-        frame.EffectiveBackend = DDGIBackendMode::RasterCapture; // M16 RT-DDGI falls back cleanly until RT is enabled
+        const bool useRTDDGI = (grid.BackendMode == DDGIBackendMode::RTDDGI) &&
+            settings.EnableRayTracing && !settings.ForceRayTracingRasterFallback && rtRayQuerySupported;
+        frame.EffectiveBackend = useRTDDGI ? DDGIBackendMode::RTDDGI : DDGIBackendMode::RasterCapture;
         const uint32_t tierMaxProbes = std::max(1u, settings.DDGIMaxProbesPerFrame);
         frame.MaxProbesPerFrame = std::clamp(
             std::min(static_cast<uint32_t>(grid.MaxProbesPerFrame), tierMaxProbes),
@@ -68,8 +71,8 @@ namespace Kite {
         frame.AtlasBytes = budget.IrradianceBytes + budget.DistanceBytes;
         frame.Status = GIFrameStatus::Experimental;
         frame.UpdateScheduled = true;
-        frame.Diagnostic = "ddgi_experimental_update_scheduled";
-        if (grid.BackendMode == DDGIBackendMode::RTDDGI) {
+        frame.Diagnostic = useRTDDGI ? "ddgi_rt_rayquery_update_scheduled" : "ddgi_experimental_update_scheduled";
+        if (grid.BackendMode == DDGIBackendMode::RTDDGI && !useRTDDGI) {
             frame.Diagnostic += "; rt_ddgi_deferred_fallback: RasterCapture";
         }
         if (!clampReason.empty()) {

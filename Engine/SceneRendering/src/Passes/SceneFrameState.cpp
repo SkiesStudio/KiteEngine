@@ -268,28 +268,33 @@ namespace Kite::Passes {
                                       DDGIPass& ddgiPass,
                                       DDGICaptureRecordInputs& outCaptureInputs,
                                       DDGIGraphBindingInputs& outGraphBindings) {
+        const bool useRTDDGI = (CurrentGIFrame.EffectiveBackend == DDGIBackendMode::RTDDGI) &&
+                               ddgiPass.SupportsRayTracing();
         std::vector<DDGICaptureDraw> ddgiDraws;
-        std::string ddgiDrawError;
-        if (!DrawListBuilder->BuildDDGICaptureDraws(DrawList.OpaqueQueue, DrawList.DDGIOpaqueCulledQueue,
-                                                    BuildBuiltinBindContext(), ForwardPass->GetPipelineLayout(),
-                                                    ForwardPass->GetDescriptorPool(), ddgiDraws, &ddgiDrawError,
-                                                    CurrentGIFrame.UseCoarseLODCapture)) {
-            return false;
-        }
         RHISkyboxConstants skyboxBase{};
         nri::Pipeline* ddgiSkyboxPipeline = nullptr;
-        const bool hasSkyDraw = SkyboxPass->ComputeSkyboxState(
-            *World, *Settings, Lighting.Scene, *EnvCoordinator, *Camera,
-            false, 0.0f, 0.0f, true, false, false,
-            nri::Format::RGBA16_SFLOAT, nri::Format::D32_SFLOAT, 1,
-            skyboxBase, ddgiSkyboxPipeline);
-
+        bool hasSkyDraw = false;
         std::array<nri::Descriptor*, MaxActiveReflectionProbes> activeProbeSRVs{};
-        const auto& activeProbes = EnvCoordinator->GetActiveProbePrefilters();
-        for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
-            const auto& probeTex = activeProbes[slot];
-            if (probeTex && probeTex->IsValid() && !EnvCoordinator->IsCaptureFeedbackTexture(*probeTex)) {
-                activeProbeSRVs[slot] = probeTex->GetSRV();
+        if (!useRTDDGI) {
+            std::string ddgiDrawError;
+            if (!DrawListBuilder->BuildDDGICaptureDraws(DrawList.OpaqueQueue, DrawList.DDGIOpaqueCulledQueue,
+                                                        BuildBuiltinBindContext(), ForwardPass->GetPipelineLayout(),
+                                                        ForwardPass->GetDescriptorPool(), ddgiDraws, &ddgiDrawError,
+                                                        CurrentGIFrame.UseCoarseLODCapture)) {
+                return false;
+            }
+            hasSkyDraw = SkyboxPass->ComputeSkyboxState(
+                *World, *Settings, Lighting.Scene, *EnvCoordinator, *Camera,
+                false, 0.0f, 0.0f, true, false, false,
+                nri::Format::RGBA16_SFLOAT, nri::Format::D32_SFLOAT, 1,
+                skyboxBase, ddgiSkyboxPipeline);
+
+            const auto& activeProbes = EnvCoordinator->GetActiveProbePrefilters();
+            for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
+                const auto& probeTex = activeProbes[slot];
+                if (probeTex && probeTex->IsValid() && !EnvCoordinator->IsCaptureFeedbackTexture(*probeTex)) {
+                    activeProbeSRVs[slot] = probeTex->GetSRV();
+                }
             }
         }
 
@@ -356,30 +361,32 @@ namespace Kite::Passes {
             ForwardPass->GetVSMFallbackDescriptorSet(),
             ForwardPass->GetBindlessSpace9DescriptorSet()};
 
-        if (!ForwardPass->UpdateActiveBindlessDescriptors()) {
-            return false;
-        }
-        {
-            auto& bindless = RHI::RHIBindlessRegistry::Get();
-            if (bindless.IsInitialized()) {
-                if (bindless.GetMaterialHeapBuffer().IsValid() &&
-                    !graph.DeclareBuffer("DDGICapture", bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
-                    return false;
-                }
-                if (bindless.GetMaterialGraphParamHeapBuffer().IsValid() &&
-                    !graph.DeclareBuffer("DDGICapture", bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
-                    return false;
-                }
-                for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
-                    if (srv && !graph.DeclareRead("DDGICapture", srv)) {
+        if (!useRTDDGI) {
+            if (!ForwardPass->UpdateActiveBindlessDescriptors()) {
+                return false;
+            }
+            {
+                auto& bindless = RHI::RHIBindlessRegistry::Get();
+                if (bindless.IsInitialized()) {
+                    if (bindless.GetMaterialHeapBuffer().IsValid() &&
+                        !graph.DeclareBuffer("DDGICapture", bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
                         return false;
+                    }
+                    if (bindless.GetMaterialGraphParamHeapBuffer().IsValid() &&
+                        !graph.DeclareBuffer("DDGICapture", bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                        return false;
+                    }
+                    for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
+                        if (srv && !graph.DeclareRead("DDGICapture", srv)) {
+                            return false;
+                        }
                     }
                 }
             }
-        }
 
-        if (ClusterCuller && !ClusterCuller->DeclareConsumerReads(graph, "DDGICapture", false)) {
-            return false;
+            if (ClusterCuller && !ClusterCuller->DeclareConsumerReads(graph, "DDGICapture", false)) {
+                return false;
+            }
         }
 
         if (LastGIFrame) {
@@ -396,9 +403,13 @@ namespace Kite::Passes {
             LastGIFrame->InactiveProbeCount = DDGIPlanData.InactiveProbeCount;
             LastGIFrame->AtlasBytes = DDGIPlanData.AtlasBytes;
             LastGIFrame->EffectiveBackend = DDGIPlanData.EffectiveBackend;
-            LastGIFrame->Diagnostic = DDGIPlanData.ResetSeed
-                ? "ddgi_experimental_seeded_and_sampling: multi-cascade toroidal capture + diffuse GI active"
-                : "ddgi_experimental_active: multi-cascade toroidal capture + diffuse GI sampling";
+            LastGIFrame->Diagnostic = (DDGIPlanData.EffectiveBackend == DDGIBackendMode::RTDDGI)
+                ? (DDGIPlanData.ResetSeed
+                    ? "ddgi_rt_rayquery_seeded_and_sampling: multi-cascade hardware RayQuery GI active"
+                    : "ddgi_rt_rayquery_active: multi-cascade hardware RayQuery GI sampling")
+                : (DDGIPlanData.ResetSeed
+                    ? "ddgi_experimental_seeded_and_sampling: multi-cascade toroidal capture + diffuse GI active"
+                    : "ddgi_experimental_active: multi-cascade toroidal capture + diffuse GI sampling");
         }
         return true;
     }

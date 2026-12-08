@@ -350,6 +350,7 @@ namespace Kite::Passes {
         outPlan.InactiveProbeCount = dirtyState.InactiveProbeCount;
         outPlan.RequestedBackend = giFrame.RequestedBackend;
         outPlan.EffectiveBackend = giFrame.EffectiveBackend;
+        outPlan.RaysPerProbe = giFrame.RaysPerProbe;
         outPlan.ScrollStep = scrollStep;
         outPlan.NextCascadeCursors = cascadeCursors;
         outPlan.CaptureCols = capCols;
@@ -389,7 +390,9 @@ namespace Kite::Passes {
             static_cast<float>(outPlan.StartProbeCursor),
             static_cast<float>(selectedCount),
             static_cast<float>(capCols),
-            static_cast<float>(DDGIContract::CaptureFaceResolution));
+            (outPlan.EffectiveBackend == DDGIBackendMode::RTDDGI)
+                ? static_cast<float>(outPlan.RaysPerProbe)
+                : static_cast<float>(DDGIContract::CaptureFaceResolution));
         cb.Flags = glm::vec4(
             1.0f, // Forward diffuse GI sampling enabled after DDGIUpdate completes
             hasHistory ? 1.0f : 0.0f,
@@ -479,6 +482,10 @@ namespace Kite::Passes {
             return false;
         }
         outPlan.CaptureConstantsCB = captureConstsCB;
+
+        if (outPlan.EffectiveBackend == DDGIBackendMode::RTDDGI) {
+            return true;
+        }
 
         const uint32_t totalFaces = selectedCount * DDGIContract::FacesPerProbe;
         outPlan.Faces.reserve(totalFaces);

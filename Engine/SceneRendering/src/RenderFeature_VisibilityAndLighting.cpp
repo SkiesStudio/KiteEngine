@@ -467,10 +467,43 @@ namespace Kite {
                     });
                 }
                 if (bs->DDGIPass && fs) {
+                    if (fs->CurrentGIFrame.EffectiveBackend == DDGIBackendMode::RTDDGI) {
+                        const bool rtReady = bs->DDGIPass->SupportsRayTracing() &&
+                            bs->RayTracingASManagerPtr && bs->RayTracingASManagerPtr->IsInitialized() &&
+                            bs->RayTracingASManagerPtr->GetTLAS().IsValid() &&
+                            bs->RayTracingASManagerPtr->GetTelemetry().TLASInstanceCount > 0u;
+                        if (!rtReady) {
+                            fs->CurrentGIFrame.EffectiveBackend = DDGIBackendMode::RasterCapture;
+                            fs->DDGIPlanData.EffectiveBackend = DDGIBackendMode::RasterCapture;
+                            if (fs->LastGIFrame) {
+                                fs->LastGIFrame->EffectiveBackend = DDGIBackendMode::RasterCapture;
+                                fs->LastGIFrame->Diagnostic =
+                                    "ddgi_experimental_update_scheduled; rt_ddgi_tlas_empty_fallback: RasterCapture";
+                            }
+                        }
+                    }
+                    Passes::DDGIRTInputs ddgiRT{};
+                    if (lt->UseDDGI && fs->CurrentGIFrame.EffectiveBackend == DDGIBackendMode::RTDDGI) {
+                        ddgiRT.ASManager = bs->RayTracingASManagerPtr;
+                        ddgiRT.EnvCoordinator = bs->EnvCoordinator;
+                        ddgiRT.Atmosphere = atmo;
+                        ddgiRT.Camera = &camera;
+                        ddgiRT.Settings = ctx.Settings;
+                        ddgiRT.World = ctx.World;
+                        ddgiRT.Lighting = &fs->Lighting.Scene;
+                        ddgiRT.SkyViewLUT = (atmo && atmo->UsePhysicalAtmosphere && atmo->SkyViewLUT &&
+                                             atmo->SkyViewLUT->IsValid() && atmo->SkyViewRes != UINT32_MAX)
+                            ? atmo->SkyViewRes : UINT32_MAX;
+                        ddgiRT.TransmittanceLUT = (atmo && atmo->UsePhysicalAtmosphere && atmo->TransmittanceLUT &&
+                                                   atmo->TransmittanceLUT->IsValid() && atmo->TransmittanceRes != UINT32_MAX)
+                            ? atmo->TransmittanceRes : UINT32_MAX;
+                        ddgiRT.FrameIndex = ctx.View->GetFrameIndex();
+                    }
                     bs->DDGIPass->SetFrameInputs({
                         lt->UseDDGI, &fs->DDGIPlanData,
                         lt->DDGICaptureColorRes, lt->DDGICaptureDepthRes, lt->DDGIOutput, lt->DDGIDistanceOutput,
                         base->Output, base->Output, false, false, {}, {},
+                        ddgiRT,
                         bs->LastDrawCallCount, dispatchPtr, fs
                     });
                 }
@@ -669,7 +702,12 @@ namespace Kite {
                                 AddPass(scheduler, *bs, *bs->GTAOPass);
                             }
                         }
-                        if (bs->DDGIPass) {
+                        if (bs->DDGIPass && (!bs->SceneFrame || bs->SceneFrame->CurrentGIFrame.EffectiveBackend != DDGIBackendMode::RTDDGI)) {
+                            AddPass(scheduler, *bs, *bs->DDGIPass);
+                        }
+                        break;
+                    case RenderFrameSchedulePhase::VirtualShadow:
+                        if (bs->DDGIPass && bs->SceneFrame && bs->SceneFrame->CurrentGIFrame.EffectiveBackend == DDGIBackendMode::RTDDGI) {
                             AddPass(scheduler, *bs, *bs->DDGIPass);
                         }
                         break;

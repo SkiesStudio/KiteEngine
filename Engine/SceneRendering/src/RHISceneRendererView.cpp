@@ -791,8 +791,13 @@ namespace Kite {
         const auto reflectionFrame = m_ReflectionService.PrepareView(
             world, activeCamera.GetPosition(), {}, settings.EnableSSR, world.SceneRevision, reflectionSamplePoints);
         m_LastReflectionFrame = reflectionFrame;
+        const bool rtDDGICapable = !isSubCapture &&
+            backendPolicy.Supports(BackendFeature::RayTracing) &&
+            m_Device->GetCapabilities().SupportsRayQuery &&
+            m_RayTracingASManager && m_RayTracingASManager->IsInitialized() &&
+            m_DDGIPass && m_DDGIPass->SupportsRayTracing();
         const auto giFrame = m_GIService.Prepare(
-            world, settings, backendPolicy.Supports(BackendFeature::Compute), world.SceneRevision);
+            world, settings, backendPolicy.Supports(BackendFeature::Compute), world.SceneRevision, rtDDGICapable);
         m_LastGIFrame = giFrame;
         if (giFrame.Status == GIFrameStatus::Fallback && !giFrame.Diagnostic.empty()) {
             viewCtx.Diagnostics().AddFallback(giFrame.Diagnostic);

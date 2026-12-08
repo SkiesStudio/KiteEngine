@@ -20,12 +20,12 @@ namespace Kite::Passes {
 
     bool DDGIPass::Init(const RHIDevice& device) {
         Shutdown();
-        if (!CompileShaders(device) || !CreatePipelineLayout() || !CreatePipelines()) {
+        if (!m_Sampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
+            KITE_CORE_WARN("DDGIPass: Failed to initialize Linear Clamp Sampler.");
             Shutdown();
             return false;
         }
-        if (!m_Sampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
-            KITE_CORE_WARN("DDGIPass: Failed to initialize Linear Clamp Sampler.");
+        if (!CompileShaders(device) || !CreatePipelineLayout() || !CreatePipelines() || !InitRTResources(device)) {
             Shutdown();
             return false;
         }
@@ -84,7 +84,7 @@ namespace Kite::Passes {
     }
 
     bool DDGIPass::BeginFrame() {
-        if (!m_Initialized || m_ConstantRing.AcquireIdle() == nullptr) {
+        if (!m_Initialized || m_ConstantRing.AcquireIdle() == nullptr || !BeginRTFrame()) {
             return false;
         }
         if (m_LastRecordedReadbackSlot < m_RelocationReadbackRing.size()) {
@@ -128,6 +128,7 @@ namespace Kite::Passes {
         m_UpdateIrradianceShader = {};
         m_UpdateDistanceShader = {};
         m_RelocateShader = {};
+        ShutdownRTResources();
         m_Initialized = false;
     }
 
@@ -144,6 +145,7 @@ namespace Kite::Passes {
     void DDGIPass::StampCompletion(RHI::RHICompletionToken token) {
         m_DescriptorRing.StampAllActiveInUse(token);
         m_ConstantRing.StampAllActiveInUse(token);
+        StampRTCompletion(token);
         if (m_LastRecordedReadbackSlot < m_RelocationReadbackRing.size()) {
             m_RelocationReadbackRing[m_LastRecordedReadbackSlot].Token = token;
             m_LastRecordedReadbackSlot = UINT32_MAX;
@@ -288,7 +290,8 @@ namespace Kite::Passes {
         }
         return m_CaptureColor.GetRTV() && m_CaptureColor.GetSRV() &&
                m_CaptureDepth.GetDSV() && m_CaptureDepth.GetSRV() &&
-               m_RelocationFeedbackGPU.IsValid() && m_RelocationFeedbackGPU.GetUAV();
+               m_RelocationFeedbackGPU.IsValid() && m_RelocationFeedbackGPU.GetUAV() &&
+               EnsureRTRayPayloadBuffer();
     }
 
     bool DDGIPass::EnsureDescriptorSets(nri::Descriptor* irradUAV, nri::Descriptor* distUAV, nri::Descriptor* neutralSRV) {
@@ -333,6 +336,12 @@ namespace Kite::Passes {
 
     void DDGIPass::Declare(RenderGraph& graph) {
         if (!m_Frame.has_value() || !m_Frame->Enabled || !m_Frame->Plan) return;
+        if (m_Frame->Plan->EffectiveBackend == DDGIBackendMode::RTDDGI &&
+            SupportsRayTracing() &&
+            m_Frame->RTInputs.ASManager && m_Frame->RTInputs.ASManager->GetTLAS().IsValid()) {
+            DeclareRT(graph, *m_Frame->Plan, m_Frame->IrradAtlas, m_Frame->DistAtlas);
+            return;
+        }
         auto shadowAtlas = m_Frame->ShadowAtlas;
         auto localAtlas = m_Frame->LocalShadowAtlas;
         bool hasCascade = m_Frame->HasCascadeAtlas;
@@ -370,6 +379,11 @@ namespace Kite::Passes {
             !m_Recorder.PrepareUniform("DDGISeed", sizeof(RHIDDGIConstants))) {
             return RenderPassResult::Failed("DDGIPass: failed to prepare seed uniform");
         }
+        if (m_Frame->Plan->EffectiveBackend == DDGIBackendMode::RTDDGI &&
+            SupportsRayTracing() &&
+            !m_Recorder.PrepareUniform("DDGIRayTrace", sizeof(RHIDDGIConstants))) {
+            return RenderPassResult::Failed("DDGIPass: failed to prepare RT raytrace uniform");
+        }
         if (!m_Recorder.PrepareUniform("DDGIUpdate", sizeof(RHIDDGIConstants))) {
             return RenderPassResult::Failed("DDGIPass: failed to prepare update uniform");
         }
@@ -393,6 +407,21 @@ namespace Kite::Passes {
             const std::string gErr = context.Graph ? context.Graph->GetError() : std::string{};
             KITE_CORE_ERROR("DDGIPass::Record failed in RecordSeedIfNeeded (graph='{}')", gErr);
             return RenderPassResult::Failed("DDGIPass: seed recording failed: " + gErr);
+        }
+        if (m_Frame->Plan->EffectiveBackend == DDGIBackendMode::RTDDGI &&
+            SupportsRayTracing() &&
+            m_Frame->RTInputs.ASManager && m_Frame->RTInputs.ASManager->GetTLAS().IsValid()) {
+            if (!RecordRTTrace(*m_Frame->Plan, m_Recorder, dispatchRef)) {
+                const std::string gErr = context.Graph ? context.Graph->GetError() : std::string{};
+                KITE_CORE_ERROR("DDGIPass::Record failed in RecordRTTrace (graph='{}')", gErr);
+                return RenderPassResult::Failed("DDGIPass: RT raytrace recording failed: " + gErr);
+            }
+            if (!RecordRTUpdate(*m_Frame->Plan, m_Recorder, dispatchRef)) {
+                const std::string gErr = context.Graph ? context.Graph->GetError() : std::string{};
+                KITE_CORE_ERROR("DDGIPass::Record failed in RecordRTUpdate (graph='{}')", gErr);
+                return RenderPassResult::Failed("DDGIPass: RT update recording failed: " + gErr);
+            }
+            return {};
         }
         if (!RecordCapture(*context.Commands, *m_Frame->Plan, m_Frame->CaptureInputs, m_Recorder, drawRef)) {
             const std::string gErr = context.Graph ? context.Graph->GetError() : std::string{};
@@ -470,6 +499,9 @@ namespace Kite::Passes {
         const DDGIGraphBindingInputs& b) {
         if (!plan.Active) {
             return true;
+        }
+        if (plan.EffectiveBackend == DDGIBackendMode::RTDDGI && m_Frame.has_value() && SupportsRayTracing()) {
+            return PrepareRTBindings(graph, plan, b, m_Frame->RTInputs);
         }
         auto* neutral = RHIMaterial::GetDefaultWhiteTexture().get();
         auto* irradAtlas = b.IrradianceAtlas;
@@ -815,14 +847,6 @@ namespace Kite::Passes {
                            (plan.AtlasExtent.DistanceHeight + 7u) / 8u, 1u);
         ++outDispatchCount;
         return activeCmd.IsRecording();
-    }
-
-    bool DDGIPass::DispatchRTDDGIUpdate(const DDGIPlan& plan, std::string* outFallbackReason) const {
-        (void)plan;
-        if (outFallbackReason) {
-            *outFallbackReason = "RT-DDGI deferred to M16 Ray Tracing; executing raster compute fallback";
-        }
-        return false;
     }
 
     bool DDGIPass::RecordUpdate(

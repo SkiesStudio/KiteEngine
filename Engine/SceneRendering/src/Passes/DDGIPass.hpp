@@ -2,9 +2,12 @@
 
 #include "PassShaderUtils.hpp"
 #include <Kite/DDGIShaderConstants.hpp>
+#include <Kite/RayTracingASManager.hpp>
 #include <Kite/RenderContracts.hpp>
+#include <Kite/RenderFrameBlackboard.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RenderPass.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHIBufferRing.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
@@ -24,10 +27,13 @@
 #include <vector>
 
 namespace Kite {
+    class PerspectiveCamera;
     class RenderWorld;
     class ViewContext;
     struct DDGIHistoryFrame;
     struct GIFrame;
+    struct SceneLighting;
+    struct SceneRenderSettings;
     namespace RHI {
         class RHIMeshView;
         class RHITexture;
@@ -36,7 +42,32 @@ namespace Kite {
 }
 
 namespace Kite::Passes {
+    class EnvironmentCoordinator;
     struct SceneFrameState;
+
+    struct alignas(256) DDGIRTFrameConstants {
+        glm::vec4 TLASOrigin{ 0.0f };
+        glm::vec4 SunDirAndAngle{ 0.0f, 1.0f, 0.0f, 0.00462512f };
+        glm::vec4 SunColorAndDayFactor{ 1.0f, 1.0f, 1.0f, 1.0f };
+        glm::vec4 AtmoParams{ 0.05f, 6360.0f, 6460.0f, 1.0f };
+        glm::vec4 AmbientAndControl{ 0.2f, 0.22f, 0.25f, 128.0f };
+        glm::uvec4 TraceParams{ 0u, 0u, 0u, 0u };
+        glm::vec4 Reserved[10]{};
+    };
+    static_assert(sizeof(DDGIRTFrameConstants) == 256, "DDGIRTFrameConstants must be 256 bytes aligned");
+
+    struct DDGIRTInputs {
+        RayTracingASManager* ASManager = nullptr;
+        const EnvironmentCoordinator* EnvCoordinator = nullptr;
+        const BlackboardAtmosphere* Atmosphere = nullptr;
+        const PerspectiveCamera* Camera = nullptr;
+        const SceneRenderSettings* Settings = nullptr;
+        const RenderWorld* World = nullptr;
+        const SceneLighting* Lighting = nullptr;
+        RenderGraph::Resource SkyViewLUT = UINT32_MAX;
+        RenderGraph::Resource TransmittanceLUT = UINT32_MAX;
+        uint64_t FrameIndex = 0ull;
+    };
     struct DDGICaptureDraw {
         const RHI::RHIMeshView* Mesh = nullptr;
         const RHI::RHISkinnedMeshView* SkinnedMesh = nullptr;
@@ -72,6 +103,7 @@ namespace Kite::Passes {
         uint32_t ProbeCount = 0;
         uint32_t ProbesPerCascade = 0;
         uint32_t CascadeCount = 1;
+        uint32_t RaysPerProbe = 128;
         uint32_t StartProbeCursor = 0;
         uint32_t UpdateCount = 0;
         uint32_t NextProbeCursor = 0;
@@ -160,6 +192,7 @@ namespace Kite::Passes {
         bool HasLocalAtlas = false;
         DDGIGraphBindingInputs GraphBindings{};
         DDGICaptureRecordInputs CaptureInputs{};
+        DDGIRTInputs RTInputs{};
         uint32_t* DrawCount = nullptr;
         uint32_t* DispatchCount = nullptr;
         SceneFrameState* FrameState = nullptr;
@@ -183,6 +216,8 @@ namespace Kite::Passes {
                    m_DistancePipeline != nullptr && m_RelocatePipeline != nullptr &&
                    m_ConstantRing.IsValid() && m_DisabledConstantBuffer.IsValid();
         }
+        bool SupportsRayTracing() const;
+        uint32_t GetRTRootSignatureDwords() const { return m_RTRootSignatureDwords; }
         bool EnsureScratchTargets();
         void ResetMemoryTelemetry();
 
@@ -291,6 +326,15 @@ namespace Kite::Passes {
         bool CreatePipelineLayout();
         bool CreatePipelines();
         bool EnsureDescriptorSets(nri::Descriptor* irradUAV, nri::Descriptor* distUAV, nri::Descriptor* neutralSRV);
+        bool InitRTResources(const RHI::RHIDevice& device);
+        bool EnsureRTRayPayloadBuffer();
+        void ShutdownRTResources();
+        bool BeginRTFrame();
+        void StampRTCompletion(RHI::RHICompletionToken token);
+        void DeclareRT(RenderGraph& graph, const DDGIPlan& plan, RenderGraph::Resource irradAtlas, RenderGraph::Resource distAtlas);
+        bool PrepareRTBindings(RenderGraph& graph, const DDGIPlan& plan, const DDGIGraphBindingInputs& graphInputs, const DDGIRTInputs& rtInputs);
+        bool RecordRTTrace(const DDGIPlan& plan, PassRecorder& recorder, uint32_t& outDispatchCount);
+        bool RecordRTUpdate(const DDGIPlan& plan, PassRecorder& recorder, uint32_t& outDispatchCount);
 
         RHI::RHIPipelineLayout m_PipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_SeedPipeline;
@@ -318,5 +362,22 @@ namespace Kite::Passes {
         std::array<ViewDirtyState, 4> m_ViewDirtyStates;
         std::optional<DDGIFrameBinding> m_Frame;
         PassRecorder m_Recorder;
+
+        bool m_RTSupported = false;
+        uint32_t m_RTRootSignatureDwords = 0u;
+        RHI::BindlessTierBudget m_RTSpace9Budget{};
+        RHI::RHIShaderBytecode m_RTTraceShader;
+        RHI::RHIShaderBytecode m_RTIrradianceShader;
+        RHI::RHIShaderBytecode m_RTDistanceShader;
+        RHI::RHIShaderBytecode m_RTRelocateShader;
+        RHI::RHIPipelineLayout m_RTTraceLayout;
+        RHI::RHIPipelineLayout m_RTUpdateLayout;
+        nri::Pipeline* m_RTTracePipeline = nullptr;
+        nri::Pipeline* m_RTIrradiancePipeline = nullptr;
+        nri::Pipeline* m_RTDistancePipeline = nullptr;
+        nri::Pipeline* m_RTRelocatePipeline = nullptr;
+        RHI::RHIBuffer m_RTRayPayloadBuffer;
+        RHI::RHIBufferRing m_RTTraceConstRing;
+        RHI::RHIDescriptorRing m_RTDescriptorRing;
     };
 }
