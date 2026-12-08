@@ -107,6 +107,22 @@ namespace Kite {
         out << "      CustomAzimuth: " << sbc.CustomAzimuth << "\n";
         out << "      CustomElevation: " << sbc.CustomElevation << "\n";
         out << "      HemisphereAmbient: " << (sbc.HemisphereAmbient ? "true" : "false") << "\n";
+        out << "      PhysicalSunAngularRadius: " << sbc.PhysicalSunAngularRadius << "\n";
+        out << "      PlanetRadiusKm: " << sbc.PlanetRadiusKm << "\n";
+        out << "      AtmosphereHeightKm: " << sbc.AtmosphereHeightKm << "\n";
+        out << "      RayleighScattering: [ " << sbc.RayleighScattering.r << " , " << sbc.RayleighScattering.g << " , " << sbc.RayleighScattering.b << " ]\n";
+        out << "      RayleighScaleHeightKm: " << sbc.RayleighScaleHeightKm << "\n";
+        out << "      MieScattering: " << sbc.MieScattering << "\n";
+        out << "      MieExtinction: " << sbc.MieExtinction << "\n";
+        out << "      MieScaleHeightKm: " << sbc.MieScaleHeightKm << "\n";
+        out << "      MieAnisotropy: " << sbc.MieAnisotropy << "\n";
+        out << "      OzoneAbsorption: [ " << sbc.OzoneAbsorption.r << " , " << sbc.OzoneAbsorption.g << " , " << sbc.OzoneAbsorption.b << " ]\n";
+        out << "      OzoneCenterKm: " << sbc.OzoneCenterKm << "\n";
+        out << "      OzoneWidthKm: " << sbc.OzoneWidthKm << "\n";
+        out << "      GroundAlbedo: [ " << sbc.GroundAlbedo.r << " , " << sbc.GroundAlbedo.g << " , " << sbc.GroundAlbedo.b << " ]\n";
+        out << "      AerialPerspectiveDistanceKm: " << sbc.AerialPerspectiveDistanceKm << "\n";
+        out << "      AerialPerspectiveIntensity: " << sbc.AerialPerspectiveIntensity << "\n";
+        out << "      AtmosphericWeatherTurbidity: " << sbc.AtmosphericWeatherTurbidity << "\n";
     }
 
     inline void ReadSkyboxComponentLine(const std::string& trimmed, SkyboxComponent& sbc) {
@@ -150,6 +166,44 @@ namespace Kite {
             try { sbc.CustomElevation = std::stof(TrimLightingPersistenceText(trimmed.substr(16))); } catch (...) {}
         } else if (trimmed.rfind("HemisphereAmbient:", 0) == 0) {
             sbc.HemisphereAmbient = (TrimLightingPersistenceText(trimmed.substr(18)) == "true");
+        } else if (trimmed.rfind("PhysicalSunAngularRadius:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(25))); if (std::isfinite(v)) sbc.PhysicalSunAngularRadius = std::clamp(v, 0.001f, 0.25f); } catch (...) {}
+        } else if (trimmed.rfind("PlanetRadiusKm:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(15))); if (std::isfinite(v)) sbc.PlanetRadiusKm = std::clamp(v, 100.0f, 50000.0f); } catch (...) {}
+        } else if (trimmed.rfind("AtmosphereHeightKm:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(19))); if (std::isfinite(v)) sbc.AtmosphereHeightKm = std::clamp(v, 5.0f, 500.0f); } catch (...) {}
+        } else if (trimmed.rfind("RayleighScattering:", 0) == 0) {
+            float r = sbc.RayleighScattering.r, g = sbc.RayleighScattering.g, b = sbc.RayleighScattering.b;
+            std::sscanf(trimmed.c_str(), "RayleighScattering: [ %f , %f , %f ]", &r, &g, &b);
+            if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b)) sbc.RayleighScattering = glm::max(glm::vec3(r, g, b), glm::vec3(0.0f));
+        } else if (trimmed.rfind("RayleighScaleHeightKm:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(22))); if (std::isfinite(v)) sbc.RayleighScaleHeightKm = std::clamp(v, 0.1f, 64.0f); } catch (...) {}
+        } else if (trimmed.rfind("MieScattering:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(14))); if (std::isfinite(v)) sbc.MieScattering = std::clamp(v, 0.0f, 1.0f); } catch (...) {}
+        } else if (trimmed.rfind("MieExtinction:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(14))); if (std::isfinite(v)) sbc.MieExtinction = std::clamp(v, 0.0f, 1.0f); } catch (...) {}
+        } else if (trimmed.rfind("MieScaleHeightKm:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(17))); if (std::isfinite(v)) sbc.MieScaleHeightKm = std::clamp(v, 0.05f, 32.0f); } catch (...) {}
+        } else if (trimmed.rfind("MieAnisotropy:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(14))); if (std::isfinite(v)) sbc.MieAnisotropy = std::clamp(v, -0.95f, 0.95f); } catch (...) {}
+        } else if (trimmed.rfind("OzoneAbsorption:", 0) == 0) {
+            float r = sbc.OzoneAbsorption.r, g = sbc.OzoneAbsorption.g, b = sbc.OzoneAbsorption.b;
+            std::sscanf(trimmed.c_str(), "OzoneAbsorption: [ %f , %f , %f ]", &r, &g, &b);
+            if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b)) sbc.OzoneAbsorption = glm::max(glm::vec3(r, g, b), glm::vec3(0.0f));
+        } else if (trimmed.rfind("OzoneCenterKm:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(14))); if (std::isfinite(v)) sbc.OzoneCenterKm = std::clamp(v, 1.0f, 100.0f); } catch (...) {}
+        } else if (trimmed.rfind("OzoneWidthKm:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(13))); if (std::isfinite(v)) sbc.OzoneWidthKm = std::clamp(v, 0.5f, 80.0f); } catch (...) {}
+        } else if (trimmed.rfind("GroundAlbedo:", 0) == 0) {
+            float r = sbc.GroundAlbedo.r, g = sbc.GroundAlbedo.g, b = sbc.GroundAlbedo.b;
+            std::sscanf(trimmed.c_str(), "GroundAlbedo: [ %f , %f , %f ]", &r, &g, &b);
+            if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b)) sbc.GroundAlbedo = glm::clamp(glm::vec3(r, g, b), glm::vec3(0.0f), glm::vec3(1.0f));
+        } else if (trimmed.rfind("AerialPerspectiveDistanceKm:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(28))); if (std::isfinite(v)) sbc.AerialPerspectiveDistanceKm = std::clamp(v, 0.25f, 512.0f); } catch (...) {}
+        } else if (trimmed.rfind("AerialPerspectiveIntensity:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(27))); if (std::isfinite(v)) sbc.AerialPerspectiveIntensity = std::clamp(v, 0.0f, 4.0f); } catch (...) {}
+        } else if (trimmed.rfind("AtmosphericWeatherTurbidity:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(28))); if (std::isfinite(v)) sbc.AtmosphericWeatherTurbidity = std::clamp(v, 0.05f, 10.0f); } catch (...) {}
         }
     }
 

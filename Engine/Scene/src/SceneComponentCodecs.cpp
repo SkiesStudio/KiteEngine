@@ -1321,6 +1321,8 @@ namespace Kite {
                 MakeProperty<SkyboxComponent, &SkyboxComponent::CustomElevation>("CustomElevation", PropertyType::Float,
                     kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(-90.0f, 90.0f, 0.5f),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::HemisphereAmbient>("HemisphereAmbient", PropertyType::Bool),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::PhysicalSunAngularRadius>("PhysicalSunAngularRadius", PropertyType::Float)
+                    .WithRange(0.001f, 0.25f, 0.0005f),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::PlanetRadiusKm>("PlanetRadiusKm", PropertyType::Float)
                     .WithRange(1000.0f, 20000.0f, 10.0f),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::AtmosphereHeightKm>("AtmosphereHeightKm", PropertyType::Float)

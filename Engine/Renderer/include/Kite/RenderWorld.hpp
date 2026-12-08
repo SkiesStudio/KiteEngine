@@ -484,6 +484,7 @@ namespace Kite {
         float EnvironmentRotation = 0.0f;
 
         // Hillaire 2020 Physical Atmosphere parameters
+        float PhysicalSunAngularRadius = 0.00462512f;
         float PlanetRadiusKm = 6360.0f;
         float AtmosphereHeightKm = 100.0f;
         glm::vec3 RayleighScattering{ 0.005802f, 0.013558f, 0.033100f };

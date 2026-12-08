@@ -350,5 +350,11 @@ float4 PSMain(VSOutput input) : SV_Target {
         displayColor = lerp(displayColor, saturate(lutSample), lutIntensity);
     }
 
+    // 7. Interleaved Gradient Noise (IGN) 1-LSB dithering to suppress 8-bit sky/gradient contours
+    float ign = frac(52.9829189 * frac(dot(floor(input.PositionCS.xy), float2(0.06711056, 0.00583715))));
+    float triDither = (ign - 0.5) / 255.0;
+    float3 ditherMask = step(1e-4.xxx, displayColor) * step(displayColor, (1.0 - 1e-4).xxx);
+    displayColor = saturate(displayColor + triDither * ditherMask);
+
     return float4(displayColor, hdrSample.a);
 }

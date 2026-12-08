@@ -13,6 +13,7 @@
 
 #include "KiteDepthCommon.hlsli"
 #include "WindCommon.hlsli"
+#include "AtmosphereCommon.hlsli"
 
 cbuffer VolumetricCloudConstants : register(b0, space0) {
     float4x4 u_InvViewProjection;
@@ -33,7 +34,7 @@ Texture2D<float>  u_SceneDepth       : register(t0, space1);
 Texture2D<float4> u_PrevCloudColor   : register(t1, space1);
 Texture2D<float4> u_SkyViewLUT       : register(t2, space1);
 Texture2D<float4> u_TransmittanceLUT : register(t3, space1);
-SamplerState      u_LinearClamp      : register(s0, space0);
+SamplerState      u_LinearClamp      : register(s0, space1);
 #if defined(__spirv__)
 [[vk::image_format("rgba16f")]]
 #endif
@@ -41,7 +42,7 @@ RWTexture2D<float4> u_OutCloudColor  : register(u0, space2);
 #elif defined(KITE_CLOUD_PASS_COMPOSITE)
 Texture2D<float4> u_CurrCloudColor   : register(t0, space1);
 Texture2D<float>  u_SceneDepth       : register(t1, space1);
-SamplerState      u_LinearClamp      : register(s0, space0);
+SamplerState      u_LinearClamp      : register(s0, space1);
 #endif
 
 // =============================================================================
@@ -223,14 +224,7 @@ float4 PSCloudShadowMap(CloudVSOut input) : SV_Target {
 // =============================================================================
 #if defined(KITE_CLOUD_PASS_RAYMARCH)
 float2 CloudSkyTransmittanceUV(float r, float mu, float groundR, float topR) {
-    float H = sqrt(max(topR * topR - groundR * groundR, 1e-4));
-    float rho = sqrt(max(r * r - groundR * groundR, 0.0));
-    float disc = r * r * (mu * mu - 1.0) + topR * topR;
-    float d = max(-r * mu + sqrt(max(disc, 0.0)), 0.0);
-    float dMin = topR - r;
-    float dMax = rho + H;
-    float2 uv = saturate(float2((d - dMin) / max(dMax - dMin, 1e-5), rho / max(H, 1e-5)));
-    return (uv * float2(255.0, 63.0) + 0.5) / float2(256.0, 64.0);
+    return AtmoTransmittanceTexelUV(r, mu, groundR, topR);
 }
 
 float ComputeCloudLightEnergy(float3 samplePosM, float3 sunDir, float phaseVal) {

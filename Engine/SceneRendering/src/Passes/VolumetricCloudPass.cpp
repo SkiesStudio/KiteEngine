@@ -156,23 +156,23 @@ namespace Kite::Passes {
             m_RootSignatureDwords = (std::max)(m_RootSignatureDwords, 4u);
         }
 
-        // 2. Raymarch layout: b0 + b12 + s0 + space1 (t0..t3) + space2 (u0) = 6 DWORDs
+        // 2. Raymarch layout: b0 + b12 + space1 (t0..t3, s0) + space2 (u0) = 8 DWORDs
         {
             nri::RootDescriptorDesc roots[2] = {
                 makeRootCBV(0u, nri::StageBits::COMPUTE_SHADER),
                 makeRootCBV(12u, nri::StageBits::COMPUTE_SHADER),
             };
-            nri::RootSamplerDesc sampler{};
-            sampler.registerIndex = 0u;
-            sampler.shaderStages = nri::StageBits::COMPUTE_SHADER;
-            sampler.desc = m_LinearClampSampler.GetDesc().ToNRIDesc();
 
-            nri::DescriptorRangeDesc texRange{};
-            texRange.baseRegisterIndex = 0u;
-            texRange.descriptorNum = 4u; // t0..t3
-            texRange.descriptorType = nri::DescriptorType::TEXTURE;
-            texRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
-            texRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+            nri::DescriptorRangeDesc texAndSampler[2]{};
+            texAndSampler[0].baseRegisterIndex = 0u;
+            texAndSampler[0].descriptorNum = 4u; // t0..t3
+            texAndSampler[0].descriptorType = nri::DescriptorType::TEXTURE;
+            texAndSampler[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+            texAndSampler[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+            texAndSampler[1].baseRegisterIndex = 0u;
+            texAndSampler[1].descriptorNum = 1u; // s0
+            texAndSampler[1].descriptorType = nri::DescriptorType::SAMPLER;
+            texAndSampler[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
 
             nri::DescriptorRangeDesc uavRange{};
             uavRange.baseRegisterIndex = 0u;
@@ -182,8 +182,8 @@ namespace Kite::Passes {
 
             nri::DescriptorSetDesc sets[2]{};
             sets[0].registerSpace = 1u;
-            sets[0].ranges = &texRange;
-            sets[0].rangeNum = 1u;
+            sets[0].ranges = texAndSampler;
+            sets[0].rangeNum = 2u;
             sets[1].registerSpace = 2u;
             sets[1].ranges = &uavRange;
             sets[1].rangeNum = 1u;
@@ -192,48 +192,48 @@ namespace Kite::Passes {
             desc.rootRegisterSpace = 0u;
             desc.rootDescriptors = roots;
             desc.rootDescriptorNum = 2u;
-            desc.rootSamplers = &sampler;
-            desc.rootSamplerNum = 1u;
+            desc.rootSamplers = nullptr;
+            desc.rootSamplerNum = 0u;
             desc.descriptorSets = sets;
             desc.descriptorSetNum = 2u;
             desc.shaderStages = nri::StageBits::COMPUTE_SHADER;
             if (!m_RaymarchLayout.Init(desc)) return false;
-            m_RootSignatureDwords = (std::max)(m_RootSignatureDwords, 6u);
+            m_RootSignatureDwords = (std::max)(m_RootSignatureDwords, 8u);
         }
 
-        // 3. Composite layout: b0 + b12 + s0 + space1 (t0..t1) = 5 DWORDs
+        // 3. Composite layout: b0 + b12 + space1 (t0..t1, s0) = 6 DWORDs
         {
             nri::RootDescriptorDesc roots[2] = {
                 makeRootCBV(0u, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER),
                 makeRootCBV(12u, nri::StageBits::FRAGMENT_SHADER),
             };
-            nri::RootSamplerDesc sampler{};
-            sampler.registerIndex = 0u;
-            sampler.shaderStages = nri::StageBits::FRAGMENT_SHADER;
-            sampler.desc = m_LinearClampSampler.GetDesc().ToNRIDesc();
 
-            nri::DescriptorRangeDesc texRange{};
-            texRange.baseRegisterIndex = 0u;
-            texRange.descriptorNum = 2u; // t0: CurrCloudColor, t1: SceneDepth
-            texRange.descriptorType = nri::DescriptorType::TEXTURE;
-            texRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+            nri::DescriptorRangeDesc texAndSampler[2]{};
+            texAndSampler[0].baseRegisterIndex = 0u;
+            texAndSampler[0].descriptorNum = 2u; // t0: CurrCloudColor, t1: SceneDepth
+            texAndSampler[0].descriptorType = nri::DescriptorType::TEXTURE;
+            texAndSampler[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+            texAndSampler[1].baseRegisterIndex = 0u;
+            texAndSampler[1].descriptorNum = 1u; // s0
+            texAndSampler[1].descriptorType = nri::DescriptorType::SAMPLER;
+            texAndSampler[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
 
             nri::DescriptorSetDesc set{};
             set.registerSpace = 1u;
-            set.ranges = &texRange;
-            set.rangeNum = 1u;
+            set.ranges = texAndSampler;
+            set.rangeNum = 2u;
 
             nri::PipelineLayoutDesc desc{};
             desc.rootRegisterSpace = 0u;
             desc.rootDescriptors = roots;
             desc.rootDescriptorNum = 2u;
-            desc.rootSamplers = &sampler;
-            desc.rootSamplerNum = 1u;
+            desc.rootSamplers = nullptr;
+            desc.rootSamplerNum = 0u;
             desc.descriptorSets = &set;
             desc.descriptorSetNum = 1u;
             desc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
             if (!m_CompositeLayout.Init(desc)) return false;
-            m_RootSignatureDwords = (std::max)(m_RootSignatureDwords, 5u);
+            m_RootSignatureDwords = (std::max)(m_RootSignatureDwords, 6u);
         }
 
         return true;
@@ -339,16 +339,19 @@ namespace Kite::Passes {
             desc.PoolDesc.DebugName = "VolumetricCloudDescPool";
             desc.PoolDesc.MaxDescriptorSets = 8u;
             desc.PoolDesc.MaxTextures = 24u;
+            desc.PoolDesc.MaxSamplers = 16u;
             desc.PoolDesc.MaxStorageTextures = 8u;
             desc.MinSlots = 3u;
             desc.MaxSlots = 8u;
             desc.DebugName = "VolumetricCloudDescRing";
             return m_DescriptorRing.Init(desc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
                 sets.assign(3u, nullptr);
-                sets[0] = pool.AllocateDescriptorSet(m_RaymarchLayout, 0u);  // space1: t0..t3
+                sets[0] = pool.AllocateDescriptorSet(m_RaymarchLayout, 0u);  // space1: t0..t3, s0
                 sets[1] = pool.AllocateDescriptorSet(m_RaymarchLayout, 1u);  // space2: u0
-                sets[2] = pool.AllocateDescriptorSet(m_CompositeLayout, 0u); // space1: t0..t1
-                return sets[0] != nullptr && sets[1] != nullptr && sets[2] != nullptr;
+                sets[2] = pool.AllocateDescriptorSet(m_CompositeLayout, 0u); // space1: t0..t1, s0
+                return sets[0] != nullptr && sets[1] != nullptr && sets[2] != nullptr &&
+                       pool.UpdateSampler(sets[0], 1u, 0u, m_LinearClampSampler.GetNative()) &&
+                       pool.UpdateSampler(sets[2], 1u, 0u, m_LinearClampSampler.GetNative());
             });
         }
         return m_DescriptorRing.EnsureIdleSlot(false);

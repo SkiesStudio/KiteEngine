@@ -233,6 +233,7 @@ namespace Kite {
         bool HemisphereAmbient = true;                    // Enable atmospheric hemisphere ambient irradiance
 
         // Hillaire 2020 Physical Sky Atmosphere parameters (Earth defaults, units in km where noted)
+        float PhysicalSunAngularRadius = 0.00462512f; // Physical solar angular radius (rad, ~0.53 deg diameter)
         float PlanetRadiusKm = 6360.0f;
         float AtmosphereHeightKm = 100.0f;
         glm::vec3 RayleighScattering{ 0.005802f, 0.013558f, 0.033100f };

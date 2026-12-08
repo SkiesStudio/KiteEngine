@@ -241,6 +241,7 @@ namespace Kite::Passes {
         bool CreateSkyboxPipelineLayout();
         bool CreateSkyboxPipeline();
 
+        RHI::RHISampler m_EnvironmentSampler;
         RHI::RHIPipelineLayout m_SkyboxPipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_SkyboxPipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_SkyboxPipelineHDR;

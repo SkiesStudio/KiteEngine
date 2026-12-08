@@ -169,7 +169,7 @@ namespace Kite::Passes {
         auto materialPoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(
             materialSets * kForwardTextureCount + 16u + m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube,
             materialSets);
-        materialPoolDesc.MaxSamplers = std::max(16u, m_Space9Budget.MaxSamplers);
+        materialPoolDesc.MaxSamplers = std::max(16u, m_Space9Budget.MaxSamplers) + 32u;
         materialPoolDesc.MaxStructuredBuffers = std::max(materialPoolDesc.MaxStructuredBuffers, 64u);
         materialPoolDesc.DebugName = "ForwardDescriptorPool_Slot" + std::to_string(slotIndex);
         if (!slot.DescriptorPool.Init(materialPoolDesc)) {

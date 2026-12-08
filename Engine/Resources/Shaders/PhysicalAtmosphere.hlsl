@@ -13,6 +13,7 @@
 #endif
 
 #include "KiteDepthCommon.hlsli"
+#include "AtmosphereCommon.hlsli"
 
 cbuffer PhysicalAtmosphereConstants : register(b0, space0) {
     float4x4 u_InvViewProjection;       // Offset   0
@@ -30,7 +31,7 @@ cbuffer PhysicalAtmosphereConstants : register(b0, space0) {
 
 Texture2D<float4> u_TransmittanceLUT   : register(t0, space1);
 Texture2D<float4> u_MultiScatteringLUT : register(t1, space1);
-SamplerState      u_LinearClampSampler : register(s0, space0);
+SamplerState      u_LinearClampSampler : register(s0, space1);
 
 #ifdef KITE_ATMO_VOLUME_OUT
 #if defined(__spirv__)
@@ -107,19 +108,11 @@ float AtmoMiePhaseHGCS(float cosTheta, float g) {
 }
 
 float2 AtmoTransmittanceUV(float r, float mu, float groundRadius, float topRadius) {
-    float H = sqrt(max(topRadius * topRadius - groundRadius * groundRadius, 1e-4));
-    float rho = sqrt(max(r * r - groundRadius * groundRadius, 0.0));
-    float d = AtmoRayToTopAtmosphere(r, mu, topRadius);
-    float dMin = topRadius - r;
-    float dMax = rho + H;
-    float xMu = (d - dMin) / max(dMax - dMin, 1e-5);
-    float xR = rho / max(H, 1e-5);
-    return saturate(float2(xMu, xR));
+    return AtmoTransmittanceRawUV(r, mu, groundRadius, topRadius);
 }
 
 float3 AtmoLookupTransmittance(float r, float mu, float groundRadius, float topRadius) {
-    float2 uv = AtmoTransmittanceUV(r, mu, groundRadius, topRadius);
-    uv = (uv * float2(255.0, 63.0) + 0.5) / float2(256.0, 64.0);
+    float2 uv = AtmoTransmittanceTexelUV(r, mu, groundRadius, topRadius);
     return max(u_TransmittanceLUT.SampleLevel(u_LinearClampSampler, uv, 0.0).rgb, 0.0);
 }
 
@@ -367,16 +360,7 @@ void CSSkyViewLUT(uint3 dtid : SV_DispatchThreadID) {
 
     // Non-linear latitude concentrating resolution near the horizon
     float v = (float(dtid.y) + 0.5) / 108.0;
-    float cosHorizon = sqrt(max(r * r - groundR * groundR, 0.0)) / r;
-    float horizonLat = -acos(clamp(cosHorizon, -1.0, 1.0));
-    float lat;
-    if (v < 0.5) {
-        float coord = 1.0 - 2.0 * v;
-        lat = horizonLat - coord * coord * (horizonLat + float(M_PI) * 0.5);
-    } else {
-        float coord = 2.0 * v - 1.0;
-        lat = horizonLat + coord * coord * (float(M_PI) * 0.5 - horizonLat);
-    }
+    float lat = AtmoSkyViewLatFromV(v, r, groundR);
 
     float cosLat = cos(lat);
     float3 rayDir = normalize(float3(cosLat * cos(phi), sin(lat), cosLat * sin(phi)));

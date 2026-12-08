@@ -676,6 +676,7 @@ namespace Kite {
             world.Skybox.ZenithColor = glm::vec4(sc.ZenithColor, 1.0f);
             world.Skybox.HorizonColor = glm::vec4(sc.HorizonColor, 1.0f);
             world.Skybox.GroundColor = glm::vec4(sc.GroundColor, 1.0f);
+            world.Skybox.PhysicalSunAngularRadius = sc.PhysicalSunAngularRadius;
             world.Skybox.PlanetRadiusKm = sc.PlanetRadiusKm;
             world.Skybox.AtmosphereHeightKm = sc.AtmosphereHeightKm;
             world.Skybox.RayleighScattering = sc.RayleighScattering;

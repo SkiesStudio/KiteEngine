@@ -240,17 +240,16 @@ namespace Kite::Passes {
         rootCBV.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
         rootCBV.shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-        nri::RootSamplerDesc rootSampler{};
-        rootSampler.registerIndex = 0u;
-        rootSampler.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        rootSampler.desc = m_LinearClampSampler.GetDesc().ToNRIDesc();
-
-        nri::DescriptorRangeDesc texRange{};
-        texRange.baseRegisterIndex = 0u;
-        texRange.descriptorNum = 2u; // t0: TransmittanceLUT, t1: MultiScatteringLUT
-        texRange.descriptorType = nri::DescriptorType::TEXTURE;
-        texRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        texRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        nri::DescriptorRangeDesc texAndSamplerRanges[2]{};
+        texAndSamplerRanges[0].baseRegisterIndex = 0u;
+        texAndSamplerRanges[0].descriptorNum = 2u; // t0: TransmittanceLUT, t1: MultiScatteringLUT
+        texAndSamplerRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        texAndSamplerRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        texAndSamplerRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        texAndSamplerRanges[1].baseRegisterIndex = 0u;
+        texAndSamplerRanges[1].descriptorNum = 1u; // s0: LinearClamp
+        texAndSamplerRanges[1].descriptorType = nri::DescriptorType::SAMPLER;
+        texAndSamplerRanges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
 
         nri::DescriptorRangeDesc uavRange{};
         uavRange.baseRegisterIndex = 0u;
@@ -261,8 +260,8 @@ namespace Kite::Passes {
 
         nri::DescriptorSetDesc sets[2]{};
         sets[0].registerSpace = 1u;
-        sets[0].ranges = &texRange;
-        sets[0].rangeNum = 1u;
+        sets[0].ranges = texAndSamplerRanges;
+        sets[0].rangeNum = 2u;
         sets[1].registerSpace = 2u;
         sets[1].ranges = &uavRange;
         sets[1].rangeNum = 1u;
@@ -271,14 +270,14 @@ namespace Kite::Passes {
         layoutDesc.rootRegisterSpace = 0u;
         layoutDesc.rootDescriptors = &rootCBV;
         layoutDesc.rootDescriptorNum = 1u;
-        layoutDesc.rootSamplers = &rootSampler;
-        layoutDesc.rootSamplerNum = 1u;
+        layoutDesc.rootSamplers = nullptr;
+        layoutDesc.rootSamplerNum = 0u;
         layoutDesc.descriptorSets = sets;
         layoutDesc.descriptorSetNum = 2u;
         layoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-        // 1 Root CBV (2 DWORDs) + 2 Descriptor Tables (2 DWORDs) + 1 Static Root Sampler (0 DWORDs) = 4 DWORDs <= 64
-        m_RootSignatureDwords = 4u;
+        // 1 Root CBV (2 DWORDs) + 3 Descriptor Tables (space1 SRV + space1 Sampler + space2 UAV) = 5 DWORDs <= 64
+        m_RootSignatureDwords = 5u;
         if (!m_PipelineLayout.Init(layoutDesc)) {
             return false;
         }
@@ -288,12 +287,16 @@ namespace Kite::Passes {
         iblRootConst.size = sizeof(DynamicSkyIBLPushConstants);
         iblRootConst.shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-        nri::DescriptorRangeDesc iblTexRange{};
-        iblTexRange.baseRegisterIndex = 0u;
-        iblTexRange.descriptorNum = 3u; // t0: SkyViewLUT, t1: TransmittanceLUT, t2: SrcSkyCube
-        iblTexRange.descriptorType = nri::DescriptorType::TEXTURE;
-        iblTexRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        iblTexRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        nri::DescriptorRangeDesc iblRanges[2]{};
+        iblRanges[0].baseRegisterIndex = 0u;
+        iblRanges[0].descriptorNum = 3u; // t0: SkyViewLUT, t1: TransmittanceLUT, t2: SrcSkyCube
+        iblRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        iblRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        iblRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        iblRanges[1].baseRegisterIndex = 0u;
+        iblRanges[1].descriptorNum = 1u; // s0: LinearClamp
+        iblRanges[1].descriptorType = nri::DescriptorType::SAMPLER;
+        iblRanges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
 
         nri::DescriptorRangeDesc iblUavRange{};
         iblUavRange.baseRegisterIndex = 0u;
@@ -304,8 +307,8 @@ namespace Kite::Passes {
 
         nri::DescriptorSetDesc iblSets[2]{};
         iblSets[0].registerSpace = 1u;
-        iblSets[0].ranges = &iblTexRange;
-        iblSets[0].rangeNum = 1u;
+        iblSets[0].ranges = iblRanges;
+        iblSets[0].rangeNum = 2u;
         iblSets[1].registerSpace = 2u;
         iblSets[1].ranges = &iblUavRange;
         iblSets[1].rangeNum = 1u;
@@ -316,14 +319,14 @@ namespace Kite::Passes {
         iblLayoutDesc.rootDescriptorNum = 1u;
         iblLayoutDesc.rootConstants = &iblRootConst;
         iblLayoutDesc.rootConstantNum = 1u;
-        iblLayoutDesc.rootSamplers = &rootSampler;
-        iblLayoutDesc.rootSamplerNum = 1u;
+        iblLayoutDesc.rootSamplers = nullptr;
+        iblLayoutDesc.rootSamplerNum = 0u;
         iblLayoutDesc.descriptorSets = iblSets;
         iblLayoutDesc.descriptorSetNum = 2u;
         iblLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-        // 1 Root CBV (2) + 16B Root Constants (4) + 2 Descriptor Tables (2) + Static Sampler (0) = 8 DWORDs <= 64
-        m_RootSignatureDwords = (std::max)(m_RootSignatureDwords, 8u);
+        // 1 Root CBV (2) + 16B Root Constants (4) + 3 Descriptor Tables (3) = 9 DWORDs <= 64
+        m_RootSignatureDwords = (std::max)(m_RootSignatureDwords, 9u);
         return m_IBLPipelineLayout.Init(iblLayoutDesc);
     }
 
@@ -443,6 +446,7 @@ namespace Kite::Passes {
             ringDesc.PoolDesc.DebugName = "PhysicalAtmoDescPool";
             ringDesc.PoolDesc.MaxDescriptorSets = 32u;
             ringDesc.PoolDesc.MaxTextures = 64u;
+            ringDesc.PoolDesc.MaxSamplers = 16u;
             ringDesc.PoolDesc.MaxStorageTextures = 32u;
             ringDesc.MinSlots = 3u;
             ringDesc.MaxSlots = 8u;
@@ -455,7 +459,8 @@ namespace Kite::Passes {
                     sets[p * 2u + 1u] = pool.AllocateDescriptorSet(m_PipelineLayout, 1u);
                     if (!sets[p * 2u + 0u] || !sets[p * 2u + 1u]) return false;
                     if (!pool.UpdateTextureRange(sets[p * 2u + 0u], 0u, 0u,
-                                                 { m_FallbackWhite2D.GetSRV(), m_FallbackWhite2D.GetSRV() })) {
+                                                 { m_FallbackWhite2D.GetSRV(), m_FallbackWhite2D.GetSRV() }) ||
+                        !pool.UpdateSampler(sets[p * 2u + 0u], 1u, 0u, m_LinearClampSampler.GetNative())) {
                         return false;
                     }
                 }
@@ -475,7 +480,9 @@ namespace Kite::Passes {
                 }
                 if (!sets[8] || !sets[9] || !sets[10] || !sets[11]) return false;
                 if (!pool.UpdateTextureRange(sets[8], 0u, 0u, { m_FallbackWhite2D.GetSRV(), m_FallbackWhite2D.GetSRV(), defaultCubeSRV }) ||
-                    !pool.UpdateTextureRange(sets[10], 0u, 0u, { m_FallbackWhite2D.GetSRV(), m_FallbackWhite2D.GetSRV(), m_DynamicSkyCube.GetSRV() })) {
+                    !pool.UpdateSampler(sets[8], 1u, 0u, m_LinearClampSampler.GetNative()) ||
+                    !pool.UpdateTextureRange(sets[10], 0u, 0u, { m_FallbackWhite2D.GetSRV(), m_FallbackWhite2D.GetSRV(), m_DynamicSkyCube.GetSRV() }) ||
+                    !pool.UpdateSampler(sets[10], 1u, 0u, m_LinearClampSampler.GetNative())) {
                     return false;
                 }
                 return true;

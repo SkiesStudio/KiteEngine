@@ -11,6 +11,8 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+#include "AtmosphereCommon.hlsli"
+
 cbuffer PhysicalAtmosphereConstants : register(b0, space0) {
     float4x4 u_InvViewProjection;
     float4   u_CameraPosAndAltKm;       // xyz = camPos (m), w = cam altitude above ground (km)
@@ -39,7 +41,7 @@ ConstantBuffer<DynamicSkyIBLPush> u_Push : register(b1, space0);
 Texture2D<float4>   u_SkyViewLUT       : register(t0, space1);
 Texture2D<float4>   u_TransmittanceLUT : register(t1, space1);
 TextureCube<float4> u_SrcSkyCube       : register(t2, space1);
-SamplerState        u_LinearClamp      : register(s0, space0);
+SamplerState        u_LinearClamp      : register(s0, space1);
 
 #if defined(__spirv__)
 [[vk::image_format("rgba16f")]]
@@ -66,14 +68,7 @@ float3 SanitizeIBLRadiance(float3 c) {
 }
 
 float2 IBLTransmittanceUV(float r, float mu, float groundR, float topR) {
-    float H = sqrt(max(topR * topR - groundR * groundR, 1e-4));
-    float rho = sqrt(max(r * r - groundR * groundR, 0.0));
-    float disc = r * r * (mu * mu - 1.0) + topR * topR;
-    float d = max(-r * mu + sqrt(max(disc, 0.0)), 0.0);
-    float dMin = topR - r;
-    float dMax = rho + H;
-    float2 uv = saturate(float2((d - dMin) / max(dMax - dMin, 1e-5), rho / max(H, 1e-5)));
-    return (uv * float2(255.0, 63.0) + 0.5) / float2(256.0, 64.0);
+    return AtmoTransmittanceTexelUV(r, mu, groundR, topR);
 }
 
 // =============================================================================
@@ -96,24 +91,11 @@ void CSCaptureSkyFace(uint3 dtid : SV_DispatchThreadID) {
     float camAltKm = clamp(u_CameraPosAndAltKm.w, 0.002, max(u_PlanetAndAerial.y - 0.5, 1.0));
     float r = groundR + camAltKm;
 
-    float phi = atan2(dir.z, dir.x);
-    float uNorm = saturate((phi + float(M_PI)) / (2.0 * float(M_PI)));
-    float lutU = (uNorm * 191.0 + 0.5) / 192.0;
+    float lat = 0.0;
+    float horizonLat = 0.0;
+    float2 skyUV = AtmoSkyViewDirToUV(dir, r, groundR, lat, horizonLat);
 
-    float lat = asin(clamp(dir.y, -1.0, 1.0));
-    float cosHorizon = sqrt(max(r * r - groundR * groundR, 0.0)) / r;
-    float horizonLat = -acos(clamp(cosHorizon, -1.0, 1.0));
-    float lutV;
-    if (lat >= horizonLat) {
-        float coord = sqrt(saturate((lat - horizonLat) / max(float(M_PI) * 0.5 - horizonLat, 1e-4)));
-        lutV = 0.5 + 0.5 * coord;
-    } else {
-        float coord = sqrt(saturate((horizonLat - lat) / max(horizonLat + float(M_PI) * 0.5, 1e-4)));
-        lutV = 0.5 - 0.5 * coord;
-    }
-    lutV = clamp(lutV, 0.5 / 108.0, 107.5 / 108.0);
-
-    float3 skyColor = max(u_SkyViewLUT.SampleLevel(u_LinearClamp, float2(lutU, lutV), 0.0).rgb, 0.0);
+    float3 skyColor = max(u_SkyViewLUT.SampleLevel(u_LinearClamp, skyUV, 0.0).rgb, 0.0);
 
     // Subtle solar contribution in captured sky cubemap (broadened so low-res 64x64 captures sun lobes stably)
     float cosTheta = dot(dir, sunDir);

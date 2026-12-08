@@ -67,6 +67,11 @@ namespace Kite::Passes {
 
     bool SkyboxAndResolvePass::Init(RHIDevice& device, RHIDescriptorPool& sharedDescriptorPool) {
         Shutdown();
+        if (!m_EnvironmentSampler.Init(RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge))) {
+            KITE_CORE_WARN("SkyboxAndResolvePass: Failed to initialize skybox environment sampler.");
+            Shutdown();
+            return false;
+        }
         if (!CompileSkyboxShaders(device) || !CreateSkyboxPipelineLayout() || !CreateSkyboxPipeline()) {
             Shutdown();
             return false;
@@ -101,6 +106,7 @@ namespace Kite::Passes {
         m_SkyboxPipeline = nullptr;
         m_SkyboxPipelineHDR = nullptr;
         m_SkyboxPipelineLayout.Shutdown();
+        m_EnvironmentSampler.Shutdown();
         m_SkyboxConstantRing.Shutdown();
         m_SkyboxDescriptorSet = nullptr;
         m_SkyboxPoolSets.clear();
@@ -130,21 +136,22 @@ namespace Kite::Passes {
         rootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
         rootDesc.shaderStages = nri::StageBits::ALL;
 
-        nri::DescriptorRangeDesc range{};
-        range.baseRegisterIndex = 0;
-        range.descriptorNum = 3;
-        range.descriptorType = nri::DescriptorType::TEXTURE;
-        range.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        // Bind environment & LUT textures plus sampler explicitly inside space1
+        // to avoid D3D12 (s0, space0) static-sampler aliasing against ImGui_ImplDX12.
+        nri::DescriptorRangeDesc ranges[2]{};
+        ranges[0].baseRegisterIndex = 0;
+        ranges[0].descriptorNum = 3;
+        ranges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        ranges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        ranges[1].baseRegisterIndex = 0;
+        ranges[1].descriptorNum = 1;
+        ranges[1].descriptorType = nri::DescriptorType::SAMPLER;
+        ranges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
 
         nri::DescriptorSetDesc set{};
         set.registerSpace = 1;
-        set.ranges = &range;
-        set.rangeNum = 1;
-
-        nri::RootSamplerDesc sampler{};
-        sampler.registerIndex = 0;
-        sampler.shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        sampler.desc = RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge).ToNRIDesc();
+        set.ranges = ranges;
+        set.rangeNum = 2;
 
         nri::PipelineLayoutDesc layoutDesc{};
         layoutDesc.rootRegisterSpace = 0;
@@ -152,8 +159,8 @@ namespace Kite::Passes {
         layoutDesc.rootDescriptorNum = 1;
         layoutDesc.descriptorSets = &set;
         layoutDesc.descriptorSetNum = 1;
-        layoutDesc.rootSamplers = &sampler;
-        layoutDesc.rootSamplerNum = 1;
+        layoutDesc.rootSamplers = nullptr;
+        layoutDesc.rootSamplerNum = 0;
         layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         return m_SkyboxPipelineLayout.Init(layoutDesc);
     }
@@ -214,8 +221,9 @@ namespace Kite::Passes {
             ? RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV() : nullptr;
         nri::Descriptor* defaultWhiteSRV = RHIMaterial::GetDefaultWhiteTexture()
             ? RHIMaterial::GetDefaultWhiteTexture()->GetSRV() : nullptr;
-        if (!defaultEnvSRV || !defaultWhiteSRV ||
-            !pool.UpdateTextureRange(allocated, 0, 0, { defaultEnvSRV, defaultWhiteSRV, defaultWhiteSRV })) {
+        if (!defaultEnvSRV || !defaultWhiteSRV || !m_EnvironmentSampler.IsValid() ||
+            !pool.UpdateTextureRange(allocated, 0, 0, { defaultEnvSRV, defaultWhiteSRV, defaultWhiteSRV }) ||
+            !pool.UpdateSampler(allocated, 1, 0, m_EnvironmentSampler.GetNative())) {
             return nullptr;
         }
         SkyboxPoolEntry entry{};
@@ -349,7 +357,11 @@ namespace Kite::Passes {
         outConstants.HorizonColor = glm::vec4(activeSkybox.HorizonColor, activeSkybox.Turbidity);
         outConstants.GroundColor = glm::vec4(activeSkybox.GroundColor, activeSkybox.Exposure);
         const float skyboxToneMode = linearHdrOutput ? -1.0f : static_cast<float>(settings.ToneMappingMode);
-        outConstants.Params = glm::vec4(activeSkybox.SunSize, activeSkybox.SunGlow, skyboxToneMode, linearHdrOutput ? 1.0f : settings.Gamma);
+        const float effectiveSunSize = physicalAtmosphere
+            ? std::clamp(world.Skybox.Authored ? world.Skybox.PhysicalSunAngularRadius : activeSkybox.PhysicalSunAngularRadius,
+                         0.001f, 0.25f)
+            : activeSkybox.SunSize;
+        outConstants.Params = glm::vec4(effectiveSunSize, activeSkybox.SunGlow, skyboxToneMode, linearHdrOutput ? 1.0f : settings.Gamma);
         if (hdrEnvironment) {
             const double authoredScale = std::isfinite(activeSkybox.Intensity) && std::isfinite(activeSkybox.Exposure)
                 ? std::clamp(double(activeSkybox.Intensity) * std::max(0.0, double(activeSkybox.Exposure)), 0.0, 1e12) : 0.0;
@@ -365,7 +377,7 @@ namespace Kite::Passes {
             const float atmoHeightKm = world.Skybox.Authored ? (std::max)(world.Skybox.AtmosphereHeightKm, 5.0f) : 100.0f;
             const float camAltKm = std::clamp(std::max(0.0f, skyCam.GetPosition().y) * 0.001f + 0.05f, 0.002f, std::max(1.0f, atmoHeightKm - 0.5f));
             outConstants.Reserved[0] = glm::vec4(2.0f, skyExposure, skyIntensity, 0.0f);
-            outConstants.Reserved[1] = glm::vec4(camAltKm, planetRadiusKm, planetRadiusKm + atmoHeightKm, activeSkybox.SunSize);
+            outConstants.Reserved[1] = glm::vec4(camAltKm, planetRadiusKm, planetRadiusKm + atmoHeightKm, effectiveSunSize);
             outConstants.Reserved[2] = glm::vec4(std::max(0.0f, sunIntensity * skyIntensity), dayFactor, 0.0f, 0.0f);
         }
 

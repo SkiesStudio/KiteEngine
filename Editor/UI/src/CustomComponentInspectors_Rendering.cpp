@@ -395,7 +395,7 @@ namespace Kite {
                 } else if (sbc.Type == SkyboxType::PhysicalAtmosphere) {
                     ImGui::SliderFloat("Radiance / Intensity", &sbc.Intensity, 0.0f, 5.0f, "%.2f");
                     ImGui::SliderFloat("Exposure", &sbc.Exposure, 0.1f, 5.0f, "%.2f");
-                    ImGui::SliderFloat("Sun Disk Size", &sbc.SunSize, 0.002f, 0.15f, "%.4f rad");
+                    ImGui::SliderFloat("Sun Disk Size (rad)", &sbc.PhysicalSunAngularRadius, 0.001f, 0.15f, "%.5f rad");
                     ImGui::Checkbox("Sync with Directional Sun Light", &sbc.SyncWithSun);
                     if (!sbc.SyncWithSun) {
                         ImGui::SliderFloat("Custom Sun Azimuth", &sbc.CustomAzimuth, 0.0f, 360.0f, "%.1f deg");
