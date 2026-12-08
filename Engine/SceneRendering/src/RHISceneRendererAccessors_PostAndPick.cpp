@@ -514,6 +514,14 @@ namespace Kite {
         return m_VolumetricCloudPass ? m_VolumetricCloudPass->GetMaxRootSignatureDwords() : 0u;
     }
 
+    const RHI::RHITexture* RHISceneRenderer::GetAtmosphereSkyViewLUT() const {
+        return m_PhysicalAtmospherePass ? m_PhysicalAtmospherePass->GetSkyViewLUT() : nullptr;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetAtmosphereTransmittanceLUT() const {
+        return m_PhysicalAtmospherePass ? m_PhysicalAtmospherePass->GetTransmittanceLUT() : nullptr;
+    }
+
     bool RHISceneRenderer::HasPublishedDynamicSkyIBL() const {
         return m_PhysicalAtmospherePass && m_PhysicalAtmospherePass->HasPublishedDynamicSkyIBL();
     }

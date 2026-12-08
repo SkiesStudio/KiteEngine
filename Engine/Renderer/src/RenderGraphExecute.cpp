@@ -238,7 +238,10 @@ namespace Kite {
             const auto initialAccess = ((use.Access & writeMask) != RHI::RHIAccess::None)
                 ? (use.Access & writeMask)
                 : use.Access;
-            const auto afterStage = RHI::GetDefaultStageForBufferAccess(initialAccess);
+            const auto afterStage = (use.StageOverride != RHI::RHIPipelineStage::None &&
+                                     initialAccess == use.Access)
+                ? use.StageOverride
+                : RHI::GetDefaultStageForBufferAccess(initialAccess);
             for (nri::Buffer* buf : resources.GetCachedBuffers(use.Lease)) {
                 if (!buf) continue;
                 if (std::find(scratch.SeenBuffers.begin(), scratch.SeenBuffers.end(), buf) != scratch.SeenBuffers.end()) continue;

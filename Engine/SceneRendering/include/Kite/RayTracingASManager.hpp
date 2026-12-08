@@ -193,6 +193,7 @@ namespace Kite {
 
         void PrepareCompactions(const RayTracingBuildConfig& config);
         void ProcessPendingCompactions(RHI::RHICommandBuffer& cmd, const RayTracingBuildConfig& config);
+        uint64_t GetEffectiveStaticBLASAddress(uint64_t staticKey, const CachedStaticBLAS& entry) const;
         void FlushRetiredResources();
         bool EnsureSharedBuildScratch(uint64_t requiredBytes);
         bool EnsureSlotBuffers(uint32_t requiredInstanceCount, uint64_t requiredTLASScratch);
@@ -216,6 +217,7 @@ namespace Kite {
         std::unordered_map<uint64_t, CachedStaticBLAS> m_StaticBLASCache;
         std::unordered_map<uint64_t, DynamicSkinBLAS> m_DynamicSkinBLASCache;
         std::unordered_map<uint64_t, std::vector<CachedMaterialEntry>> m_MaterialCache;
+        std::vector<RHI::RHIAccelerationStructure> m_PendingRetireOnStamp;
         RHI::RHIAccelerationStructureRetireQueue m_ASRetireQueue;
 
         nri::QueryPool* m_CompactionQueryPool = nullptr;

@@ -120,6 +120,10 @@ namespace Kite {
 
         m_PendingCompactions.clear();
         m_CompactionsToCopyThisFrame.clear();
+        for (auto& oldAS : m_PendingRetireOnStamp) {
+            oldAS.Shutdown();
+        }
+        m_PendingRetireOnStamp.clear();
         m_ASRetireQueue.Flush();
         m_StaticBLASCache.clear();
         m_DynamicSkinBLASCache.clear();
@@ -545,18 +549,20 @@ namespace Kite {
             m_NextCompactionQuerySlot = (baseSlot + count) % m_CompactionQueryCapacity;
 
             core.CmdResetQueries(*cmd.GetNative(), *m_CompactionQueryPool, baseSlot, count);
-            if (cmd.WriteAccelerationStructureSizes(queryTargets, *m_CompactionQueryPool, baseSlot)) {
-                cmd.KeepAlive(m_CompactionReadbackBuffer.AcquireLease());
-                core.CmdCopyQueries(*cmd.GetNative(), *m_CompactionQueryPool, baseSlot, count,
-                                    *m_CompactionReadbackBuffer.GetNative(),
-                                    static_cast<uint64_t>(baseSlot) * sizeof(uint64_t));
-                for (uint32_t i = 0u; i < count; ++i) {
-                    auto it = m_StaticBLASCache.find(queryKeys[i]);
-                    if (it != m_StaticBLASCache.end()) {
-                        it->second.CompactionRequested = true;
-                        it->second.QuerySlot = baseSlot + i;
-                        m_PendingCompactions.push_back({ queryKeys[i], baseSlot + i, {}, {}, false });
-                    }
+            if (!cmd.WriteAccelerationStructureSizes(queryTargets, *m_CompactionQueryPool, baseSlot)) {
+                m_Diagnostic = "WriteAccelerationStructureSizes failed during static BLAS compaction query";
+                return false;
+            }
+            cmd.KeepAlive(m_CompactionReadbackBuffer.AcquireLease());
+            core.CmdCopyQueries(*cmd.GetNative(), *m_CompactionQueryPool, baseSlot, count,
+                                *m_CompactionReadbackBuffer.GetNative(),
+                                static_cast<uint64_t>(baseSlot) * sizeof(uint64_t));
+            for (uint32_t i = 0u; i < count; ++i) {
+                auto it = m_StaticBLASCache.find(queryKeys[i]);
+                if (it != m_StaticBLASCache.end()) {
+                    it->second.CompactionRequested = true;
+                    it->second.QuerySlot = baseSlot + i;
+                    m_PendingCompactions.push_back({ queryKeys[i], baseSlot + i, {}, {}, false });
                 }
             }
         }
@@ -612,7 +618,19 @@ namespace Kite {
         m_PendingCompactions = std::move(nextQueue);
     }
 
+    uint64_t RayTracingASManager::GetEffectiveStaticBLASAddress(uint64_t staticKey,
+                                                                const CachedStaticBLAS& entry) const {
+        for (const auto& item : m_CompactionsToCopyThisFrame) {
+            if (item.StaticBLASKey == staticKey && item.CopyPending && item.CompactedCandidate.IsValid()) {
+                return item.CompactedCandidate.GetDeviceAddress();
+            }
+        }
+        return entry.BLAS.GetDeviceAddress();
+    }
+
     void RayTracingASManager::ProcessPendingCompactions(RHI::RHICommandBuffer& cmd, const RayTracingBuildConfig&) {
+        std::vector<nri::Buffer*> compactedBackingBuffers;
+        compactedBackingBuffers.reserve(m_CompactionsToCopyThisFrame.size());
         for (auto& item : m_CompactionsToCopyThisFrame) {
             if (!item.CopyPending || !item.CompactedCandidate.IsValid()) continue;
             auto it = m_StaticBLASCache.find(item.StaticBLASKey);
@@ -622,11 +640,25 @@ namespace Kite {
             if (!cmd.CopyAccelerationStructure(item.CompactedCandidate, it->second.BLAS, nri::CopyMode::COMPACT)) {
                 continue;
             }
+            if (auto* backing = item.CompactedCandidate.GetBackingBuffer()) {
+                compactedBackingBuffers.push_back(backing);
+            }
             RHI::RHIAccelerationStructure retiredOld = std::move(it->second.BLAS);
             it->second.BLAS = std::move(item.CompactedCandidate);
             it->second.Compacted = true;
-            m_ASRetireQueue.Retire(std::move(retiredOld), m_Device->GetLastSubmittedToken(RHI::RHIQueueType::Graphics));
+            m_PendingRetireOnStamp.push_back(std::move(retiredOld));
             ++m_Telemetry.CompletedCompactionCount;
+        }
+        if (!compactedBackingBuffers.empty()) {
+            RHI::RHIBarrierGroup barrier;
+            for (nri::Buffer* buf : compactedBackingBuffers) {
+                barrier.AddBuffer(buf,
+                                  RHI::RHIAccess::AccelerationStructureWrite,
+                                  RHI::RHIAccess::AccelerationStructureRead,
+                                  RHI::RHIPipelineStage::AccelerationStructure,
+                                  RHI::RHIPipelineStage::AccelerationStructure);
+            }
+            cmd.PipelineBarrier(barrier);
         }
         m_CompactionsToCopyThisFrame.clear();
     }

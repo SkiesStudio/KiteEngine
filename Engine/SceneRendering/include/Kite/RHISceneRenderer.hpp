@@ -601,6 +601,8 @@ namespace Kite {
         const LightTextureCache& GetLightTextureCache() const { return m_LightTextures; }
         KITE_API uint32_t GetPhysicalAtmosphereRootSignatureDwords() const;
         KITE_API uint32_t GetVolumetricCloudsRootSignatureDwords() const;
+        KITE_API const RHI::RHITexture* GetAtmosphereSkyViewLUT() const;
+        KITE_API const RHI::RHITexture* GetAtmosphereTransmittanceLUT() const;
         KITE_API bool HasPublishedDynamicSkyIBL() const;
         KITE_API uint32_t GetDynamicSkyIBLGeneration() const;
         KITE_API uint32_t GetDynamicSkyIBLRefreshCount() const;

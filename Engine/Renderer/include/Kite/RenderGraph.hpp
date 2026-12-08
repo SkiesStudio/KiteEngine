@@ -126,7 +126,8 @@ namespace Kite {
         KITE_API bool DeclareRead(std::string_view pass, const void* alias);
         KITE_API bool DeclareBuffer(std::string_view pass, RHI::RHIResourceLease buffer,
             RHI::RHIAccess access, Access mode = Access::Read, bool contentsDefined = true,
-            std::string resourceName = {});
+            std::string resourceName = {},
+            RHI::RHIPipelineStage stageOverride = RHI::RHIPipelineStage::None);
         KITE_API bool DeclareTransientBuffer(std::string_view pass, BufferResource buffer,
             RHI::RHIAccess access, Access mode = Access::Read);
         KITE_API bool DeclareAccelerationStructure(std::string_view pass, RHI::RHIResourceLease accelerationStructure,
@@ -195,6 +196,7 @@ namespace Kite {
                 std::string Name;
                 BufferResource TransientBuffer = UINT32_MAX;
                 bool IsAccelerationStructure = false;
+                RHI::RHIPipelineStage StageOverride = RHI::RHIPipelineStage::None;
             };
             std::vector<BufferUse> Buffers;
             std::vector<BackendFeature> RequiredFeatures;

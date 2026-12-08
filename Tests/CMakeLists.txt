@@ -3318,3 +3318,32 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM47RayTracingFoundationTests_GPU PROPERTIES LABELS "raytracing;gpu;m47;validation" TIMEOUT 300)
+
+add_executable(KiteM47SceneTLASAndMaterialTests
+    src/Test_M47SceneTLASAndMaterial.cpp
+)
+target_link_libraries(KiteM47SceneTLASAndMaterialTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM47SceneTLASAndMaterialTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM47SceneTLASAndMaterialTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM47SceneTLASAndMaterialTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM47SceneTLASAndMaterialTests
+    COMMAND KiteM47SceneTLASAndMaterialTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM47SceneTLASAndMaterialTests PROPERTIES LABELS "raytracing;cpu;m47" TIMEOUT 120)
+add_test(
+    NAME KiteM47SceneTLASAndMaterialTests_GPU
+    COMMAND KiteM47SceneTLASAndMaterialTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM47SceneTLASAndMaterialTests_GPU PROPERTIES LABELS "raytracing;gpu;m47;validation" TIMEOUT 300)

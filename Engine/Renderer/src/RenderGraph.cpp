@@ -169,7 +169,7 @@ namespace Kite {
         return true;
     }
 
-    bool RenderGraph::DeclareBuffer(std::string_view name, RHI::RHIResourceLease lease, RHI::RHIAccess access, Access mode, bool defined, std::string resourceName) {
+    bool RenderGraph::DeclareBuffer(std::string_view name, RHI::RHIResourceLease lease, RHI::RHIAccess access, Access mode, bool defined, std::string resourceName, RHI::RHIPipelineStage stageOverride) {
         if (m_Sealed) return Fail("Buffer declaration after graph compile");
         const uint64_t h = HashPassName(name);
         auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.NameHash == h && p.Name == name; });
@@ -181,10 +181,15 @@ namespace Kite {
         for (auto& use : pass->Buffers) if (use.Lease.GetHandle() == lease.GetHandle()) {
             if (use.Mode != mode) return Fail(std::string(name) + ": conflicting buffer access" + makeTag());
             use.Access |= access;
+            if (stageOverride != RHI::RHIPipelineStage::None) {
+                use.StageOverride = (use.StageOverride == RHI::RHIPipelineStage::None)
+                    ? stageOverride
+                    : (use.StageOverride | stageOverride);
+            }
             if (use.Name.empty() && !resourceName.empty()) use.Name = std::move(resourceName);
             return true;
         }
-        pass->Buffers.push_back({std::move(lease), access, mode, defined, std::move(resourceName), UINT32_MAX, false});
+        pass->Buffers.push_back({std::move(lease), access, mode, defined, std::move(resourceName), UINT32_MAX, false, stageOverride});
         return true;
     }
 

@@ -380,6 +380,11 @@ bool RHIResourceService::BuildBufferBarrier(const void* commands, const nri::Buf
     if (after.access & (nri::AccessBits::HOST_WRITE | nri::AccessBits::HOST_READ)) return false;
     const bool reads = !hostBefore && !Writes(state.Buffer.access) && !Writes(after.access) &&
         (after.access != nri::AccessBits::NONE || state.Buffer.access == nri::AccessBits::NONE);
+    const nri::StageBits prevStages = state.Buffer.stages;
+    const bool stageWidened = reads && state.Buffer.access != nri::AccessBits::NONE &&
+        after.access != nri::AccessBits::NONE && prevStages != nri::StageBits::ALL &&
+        (request.after.stages == nri::StageBits::ALL ||
+         (static_cast<uint32_t>(request.after.stages) & ~static_cast<uint32_t>(prevStages)) != 0u);
     if (reads && state.Buffer.access != nri::AccessBits::NONE && after.access != nri::AccessBits::NONE) {
         after.access |= state.Buffer.access; after.stages = MergeReadStages(after.stages, state.Buffer.stages);
     }
@@ -389,10 +394,21 @@ bool RHIResourceService::BuildBufferBarrier(const void* commands, const nri::Buf
     if (fixedHost && ((state.HostAccess == nri::AccessBits::HOST_READ && after.access != nri::AccessBits::COPY_DESTINATION && after.access != nri::AccessBits::NONE) ||
         (state.HostAccess == nri::AccessBits::HOST_WRITE && Writes(after.access)))) return false;
     if (fixedHost && Writes(after.access) && command.m_Generation->InRendering) return false;
-    const bool barrierNeeded = !fixedHost && !reads && !hostBefore && (!SameState(state.Buffer, after) || Writes(after.access));
+    const bool needReadStageSync = stageWidened && !command.m_Generation->InRendering &&
+        (request.after.stages == nri::StageBits::ALL);
+    const bool barrierNeeded = !fixedHost && !hostBefore &&
+        (needReadStageSync || (!reads && (!SameState(state.Buffer, after) || Writes(after.access))));
     if (barrierNeeded) {
         if (command.m_Generation->InRendering) return false;
-        auto barrier = request; barrier.before = state.Buffer; barrier.after = after; barriers.push_back(barrier);
+        auto barrier = request;
+        if (needReadStageSync) {
+            barrier.before = { nri::AccessBits::NONE, prevStages };
+            barrier.after = { request.after.access, request.after.stages };
+        } else {
+            barrier.before = state.Buffer;
+            barrier.after = after;
+        }
+        barriers.push_back(barrier);
     }
     if (!SameState(state.Buffer, after) || barrierNeeded) {
         ++state.Version;

@@ -772,22 +772,22 @@ namespace Kite::RHI {
                 if (geom.Triangles.VertexBuffer) {
                     if (!RetainNative(geom.Triangles.VertexBuffer)) return false;
                     m_ScratchBarrierGroup.AddBuffer(const_cast<nri::Buffer*>(geom.Triangles.VertexBuffer),
-                        RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+                        RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AllCommands);
                 }
                 if (geom.Triangles.IndexBuffer) {
                     if (!RetainNative(geom.Triangles.IndexBuffer)) return false;
                     m_ScratchBarrierGroup.AddBuffer(const_cast<nri::Buffer*>(geom.Triangles.IndexBuffer),
-                        RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+                        RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AllCommands);
                 }
                 if (geom.Triangles.TransformBuffer) {
                     if (!RetainNative(geom.Triangles.TransformBuffer)) return false;
                     m_ScratchBarrierGroup.AddBuffer(const_cast<nri::Buffer*>(geom.Triangles.TransformBuffer),
-                        RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+                        RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AllCommands);
                 }
             } else if (geom.Aabbs.buffer) {
                 if (!RetainNative(geom.Aabbs.buffer)) return false;
                 m_ScratchBarrierGroup.AddBuffer(const_cast<nri::Buffer*>(geom.Aabbs.buffer),
-                    RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+                    RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AllCommands);
             }
             nriGeoms.push_back(ToNRIBottomLevelGeometryDesc(geom));
         }
@@ -836,7 +836,7 @@ namespace Kite::RHI {
         m_ScratchBarrierGroup.AddBuffer(dst.GetBackingBuffer(), RHIAccess::None, RHIAccess::AccelerationStructureWrite,
                                         RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
         m_ScratchBarrierGroup.AddBuffer(instanceBuffer.GetNative(), RHIAccess::None, RHIAccess::ShaderResourceRead,
-                                        RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+                                        RHIPipelineStage::None, RHIPipelineStage::AllCommands);
         m_ScratchBarrierGroup.AddBuffer(scratchBuffer.GetNative(), RHIAccess::None, RHIAccess::Scratch,
                                         RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
         if (srcForUpdate && srcForUpdate->GetBackingBuffer() != dst.GetBackingBuffer()) {

@@ -248,18 +248,19 @@ namespace Kite {
             pi.TLASDesc.Flags = resMat.IsCutout
                 ? nri::TopLevelInstanceBits::NONE
                 : nri::TopLevelInstanceBits::FORCE_OPAQUE;
-            pi.TLASDesc.BLASDeviceAddress = blasEntry->BLAS.GetDeviceAddress();
+            pi.TLASDesc.BLASDeviceAddress = GetEffectiveStaticBLASAddress(blasEntry->Key, *blasEntry);
 
+            const bool hasGeoAttrs = !blasEntry->AttrVertices.empty() && !blasEntry->AttrIndices.empty();
             pi.Meta.MaterialIndex = resMat.BindlessMaterialIndex;
             pi.Meta.InstanceFlags = (resMat.IsCutout ? kRTInstanceFlagCutout : 0u) |
                                     (resMat.IsTwoSided ? kRTInstanceFlagTwoSided : 0u) |
                                     (blasEntry->UsedRTPRProxy ? kRTInstanceFlagUsedRTPRProxy : 0u);
             pi.Meta.AlphaCutoff = resMat.AlphaCutoff;
             pi.Meta.EntityID = inst.EntityID;
-            pi.Meta.TriVertexOffset = blasEntry->TriVertexOffset;
-            pi.Meta.TriIndexOffset = blasEntry->TriIndexOffset;
-            pi.Meta.VertexCount = blasEntry->VertexCount;
-            pi.Meta.TriangleCount = blasEntry->IndexCount / 3u;
+            pi.Meta.TriVertexOffset = hasGeoAttrs ? blasEntry->TriVertexOffset : 0u;
+            pi.Meta.TriIndexOffset = hasGeoAttrs ? blasEntry->TriIndexOffset : 0u;
+            pi.Meta.VertexCount = hasGeoAttrs ? static_cast<uint32_t>(blasEntry->AttrVertices.size()) : 0u;
+            pi.Meta.TriangleCount = hasGeoAttrs ? static_cast<uint32_t>(blasEntry->AttrIndices.size() / 3u) : 0u;
             m_PlannedInstances.push_back(pi);
         }
 
@@ -317,18 +318,19 @@ namespace Kite {
                     pi.TLASDesc.Flags = resMat.IsCutout
                         ? nri::TopLevelInstanceBits::NONE
                         : nri::TopLevelInstanceBits::FORCE_OPAQUE;
-                    pi.TLASDesc.BLASDeviceAddress = blasEntry->BLAS.GetDeviceAddress();
+                    pi.TLASDesc.BLASDeviceAddress = GetEffectiveStaticBLASAddress(blasEntry->Key, *blasEntry);
 
+                    const bool hasGeoAttrs = !blasEntry->AttrVertices.empty() && !blasEntry->AttrIndices.empty();
                     pi.Meta.MaterialIndex = resMat.BindlessMaterialIndex;
                     pi.Meta.InstanceFlags = kRTInstanceFlagFoliage |
                                             (resMat.IsCutout ? kRTInstanceFlagCutout : 0u) |
                                             (resMat.IsTwoSided ? kRTInstanceFlagTwoSided : 0u);
                     pi.Meta.AlphaCutoff = resMat.AlphaCutoff;
                     pi.Meta.EntityID = static_cast<uint32_t>(batch.BatchId & 0xFFFFFFFFu);
-                    pi.Meta.TriVertexOffset = blasEntry->TriVertexOffset;
-                    pi.Meta.TriIndexOffset = blasEntry->TriIndexOffset;
-                    pi.Meta.VertexCount = blasEntry->VertexCount;
-                    pi.Meta.TriangleCount = blasEntry->IndexCount / 3u;
+                    pi.Meta.TriVertexOffset = hasGeoAttrs ? blasEntry->TriVertexOffset : 0u;
+                    pi.Meta.TriIndexOffset = hasGeoAttrs ? blasEntry->TriIndexOffset : 0u;
+                    pi.Meta.VertexCount = hasGeoAttrs ? static_cast<uint32_t>(blasEntry->AttrVertices.size()) : 0u;
+                    pi.Meta.TriangleCount = hasGeoAttrs ? static_cast<uint32_t>(blasEntry->AttrIndices.size() / 3u) : 0u;
                     m_PlannedInstances.push_back(pi);
                     ++m_Telemetry.FoliageInstanceCount;
                 }
@@ -429,8 +431,10 @@ namespace Kite {
                                         (resMat.IsTwoSided ? kRTInstanceFlagTwoSided : 0u);
                 pi.Meta.AlphaCutoff = resMat.AlphaCutoff;
                 pi.Meta.EntityID = skin.EntityID;
-                pi.Meta.VertexCount = dyn.VertexCount;
-                pi.Meta.TriangleCount = dyn.IndexCount / 3u;
+                pi.Meta.TriVertexOffset = 0u;
+                pi.Meta.TriIndexOffset = 0u;
+                pi.Meta.VertexCount = 0u;
+                pi.Meta.TriangleCount = 0u;
                 m_PlannedInstances.push_back(pi);
                 ++m_Telemetry.ActiveDynamicBLASRefits;
             }
@@ -551,7 +555,7 @@ namespace Kite {
             auto it = m_StaticBLASCache.find(key);
             if (it == m_StaticBLASCache.end() || it->second.BuildRecorded) continue;
             if (!graph.DeclareAccelerationStructure(passName, it->second.BLAS.AcquireLease(),
-                                                    RHI::RHIAccess::AccelerationStructureWrite,
+                                                    RHI::RHIAccess::AccelerationStructure,
                                                     RenderGraph::Access::Write, false, "RT_StaticBLAS")) {
                 return false;
             }
@@ -579,7 +583,7 @@ namespace Kite {
                                                     RHI::RHIAccess::AccelerationStructureRead,
                                                     RenderGraph::Access::Read, true, "RT_CompactSrcBLAS") ||
                 !graph.DeclareAccelerationStructure(passName, comp.CompactedCandidate.AcquireLease(),
-                                                    RHI::RHIAccess::AccelerationStructureWrite,
+                                                    RHI::RHIAccess::AccelerationStructure,
                                                     RenderGraph::Access::Write, false, "RT_CompactDstBLAS")) {
                 return false;
             }
@@ -596,28 +600,33 @@ namespace Kite {
             const RHI::RHIResourceLease arenaLease = m_CurrSkinSlice.DeformedArenaLease.IsLive()
                 ? m_CurrSkinSlice.DeformedArenaLease
                 : m_CurrSkinSlice.DeformedArenaBuffer->AcquireLease();
+            const RHI::RHIPipelineStage asBuildInputStage = RHI::RHIPipelineStage::AllCommands;
             if (!graph.DeclareBuffer(passName, arenaLease, RHI::RHIAccess::ShaderResourceRead,
-                                     RenderGraph::Access::Read, !m_DeformedWrittenInGraph, "TransientDeformedArena")) {
+                                     RenderGraph::Access::Read, !m_DeformedWrittenInGraph, "TransientDeformedArena",
+                                     asBuildInputStage)) {
                 return false;
             }
             for (const uint64_t skinKey : m_DynamicSkinBuildsThisFrame) {
                 auto it = m_DynamicSkinBLASCache.find(skinKey);
                 if (it == m_DynamicSkinBLASCache.end() || !it->second.BLAS.IsValid()) continue;
                 if (!graph.DeclareAccelerationStructure(passName, it->second.BLAS.AcquireLease(),
-                                                        RHI::RHIAccess::AccelerationStructureWrite,
+                                                        RHI::RHIAccess::AccelerationStructure,
                                                         RenderGraph::Access::Write, it->second.UpdateOnly, "RT_DynamicSkinBLAS")) {
                     return false;
                 }
                 if (it->second.RetainedSkinnedView && it->second.RetainedSkinnedView->AcquireIndexLease().IsLive()) {
                     if (!graph.DeclareBuffer(passName, it->second.RetainedSkinnedView->AcquireIndexLease(),
-                                             RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "RT_DynamicSkinIB")) {
+                                             RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "RT_DynamicSkinIB",
+                                             asBuildInputStage)) {
                         return false;
                     }
                 }
             }
         }
 
-        graph.MarkAccelerationStructureHandleOutput(slot.TLAS.GetHandle());
+        // Do not call graph.MarkAccelerationStructureHandleOutput() here:
+        // RHISceneRenderer never enables dead-pass culling via MarkOutput(),
+        // and adding a single output handle would cull unrelated scene passes.
         return true;
     }
 
@@ -646,6 +655,28 @@ namespace Kite {
             dyn.Built = true;
         }
 
+        // Transition freshly built/refitted BLASes to AccelerationStructureRead before TLAS build reads them.
+        RHI::RHIBarrierGroup blasToTlasBarriers;
+        for (const uint64_t staticKey : m_StaticBLASBuildsThisFrame) {
+            auto it = m_StaticBLASCache.find(staticKey);
+            if (it != m_StaticBLASCache.end() && it->second.BLAS.IsValid() && !it->second.Compacted) {
+                blasToTlasBarriers.AddBuffer(it->second.BLAS.GetBackingBuffer(), RHI::RHIAccess::None,
+                                             RHI::RHIAccess::AccelerationStructureRead,
+                                             RHI::RHIPipelineStage::None, RHI::RHIPipelineStage::AccelerationStructure);
+            }
+        }
+        for (const uint64_t skinKey : m_DynamicSkinBuildsThisFrame) {
+            auto it = m_DynamicSkinBLASCache.find(skinKey);
+            if (it != m_DynamicSkinBLASCache.end() && it->second.BLAS.IsValid()) {
+                blasToTlasBarriers.AddBuffer(it->second.BLAS.GetBackingBuffer(), RHI::RHIAccess::None,
+                                             RHI::RHIAccess::AccelerationStructureRead,
+                                             RHI::RHIPipelineStage::None, RHI::RHIPipelineStage::AccelerationStructure);
+            }
+        }
+        if (!blasToTlasBarriers.IsEmpty()) {
+            cmd.PipelineBarrier(blasToTlasBarriers);
+        }
+
         // 3. Build scene TLAS (updating instance addresses after any dynamic/compacted changes)
         FrameSlot& slot = m_Slots[m_CurrSlotIndex];
         const uint32_t instCount = static_cast<uint32_t>(m_PlannedInstances.size());
@@ -665,6 +696,16 @@ namespace Kite {
 
     void RayTracingASManager::StampCompletion(const RHI::RHICompletionToken& token) {
         if (!m_Initialized) return;
+        for (auto& oldAS : m_PendingRetireOnStamp) {
+            if (oldAS.IsValid()) {
+                if (static_cast<bool>(token)) {
+                    m_ASRetireQueue.Retire(std::move(oldAS), token);
+                } else {
+                    oldAS.Shutdown();
+                }
+            }
+        }
+        m_PendingRetireOnStamp.clear();
         m_Slots[m_CurrSlotIndex].CompletionToken = token;
         RetireStaleAndFlush(token);
     }
