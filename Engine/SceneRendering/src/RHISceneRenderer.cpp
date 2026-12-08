@@ -28,6 +28,7 @@
 #include "Passes/TransparentAndRefractionPass.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
 #include <Kite/ComputeSkinningArena.hpp>
+#include <Kite/RayTracingASManager.hpp>
 #include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXParticleLightPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
@@ -164,6 +165,7 @@ namespace Kite {
           m_VSMClusterCull(std::make_unique<Passes::VSMClusterCull>()),
           m_VSMShadowRaster(std::make_unique<Passes::VSMShadowRaster>()),
           m_ComputeSkinningArena(std::make_unique<ComputeSkinningArena>()),
+          m_RayTracingASManager(std::make_unique<RayTracingASManager>()),
           m_VisibilityBufferScenePass(std::make_unique<Passes::VisibilityBufferScenePass>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
@@ -385,6 +387,12 @@ namespace Kite {
             KITE_CORE_WARN("RHISceneRenderer: ComputeSkinningArena init failed ({0})",
                            m_ComputeSkinningArena->GetDiagnostic());
         }
+        if (m_RayTracingASManager && device.HasRayTracingInterface() && device.GetCapabilities().SupportsRayQuery) {
+            if (!m_RayTracingASManager->Init(device)) {
+                KITE_CORE_WARN("RHISceneRenderer: RayTracingASManager init failed ({0})",
+                               m_RayTracingASManager->GetDiagnostic());
+            }
+        }
 
         reportProgress(0.92f, "Initializing GPU VFX simulation & translucent passes...");
         m_VFXSimulationPass = std::make_unique<Passes::VFXSimulationPass>();
@@ -530,6 +538,7 @@ namespace Kite {
         if (m_VisibilityBufferScenePass) m_VisibilityBufferScenePass->Shutdown();
         m_LastEffectiveViewRoute = {};
         m_LastReceiverSurfaceStats = {};
+        if (m_RayTracingASManager) m_RayTracingASManager->Shutdown();
         if (m_ComputeSkinningArena) m_ComputeSkinningArena->Shutdown();
         if (m_ForwardOpaquePass) m_ForwardOpaquePass->Shutdown();
         if (m_ShadowPass) m_ShadowPass->Shutdown();

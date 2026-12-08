@@ -243,6 +243,10 @@ namespace Kite {
         bool EnableBindlessMaterials = true;
         bool EnableRayTracing = false;
         bool ForceRayTracingRasterFallback = false;
+        uint32_t RayTracingMaxInstances = 8192u;
+        float RayTracingMaxDistance = 250.0f;
+        float RayTracingFoliageCullDistance = 90.0f;
+        bool RayTracingPreferProxy = true;
 
         // M23-C1 / C2 / C2.2 Discrete LOD, Temporal Dither & Shadow LOD Controls
         bool EnableMeshLOD = true;

@@ -119,10 +119,14 @@ namespace Kite {
         m_CompactionReadbackBuffer.Shutdown();
 
         m_PendingCompactions.clear();
+        m_CompactionsToCopyThisFrame.clear();
         m_ASRetireQueue.Flush();
         m_StaticBLASCache.clear();
         m_DynamicSkinBLASCache.clear();
         m_MaterialCache.clear();
+        m_CurrSkinSlice = {};
+        m_DeformedWrittenInGraph = false;
+        m_NeedCompactionReadbackInPass = false;
 
         for (auto& slot : m_Slots) {
             slot.TLAS.Shutdown();
@@ -559,7 +563,8 @@ namespace Kite {
         return true;
     }
 
-    void RayTracingASManager::ProcessPendingCompactions(RHI::RHICommandBuffer& cmd, const RayTracingBuildConfig& config) {
+    void RayTracingASManager::PrepareCompactions(const RayTracingBuildConfig& config) {
+        m_CompactionsToCopyThisFrame.clear();
         if (!config.EnableCompaction || !m_CompactionQueryPool || !m_CompactionReadbackBuffer.IsValid() ||
             m_PendingCompactions.empty()) {
             return;
@@ -569,7 +574,7 @@ namespace Kite {
             return;
         }
 
-        uint32_t copiesIssued = 0u;
+        uint32_t copiesPlanned = 0u;
         std::deque<PendingCompaction> nextQueue;
         while (!m_PendingCompactions.empty()) {
             auto item = std::move(m_PendingCompactions.front());
@@ -583,7 +588,7 @@ namespace Kite {
                 nextQueue.push_back(std::move(item));
                 continue;
             }
-            if (copiesIssued >= config.MaxCompactionsPerFrame) {
+            if (copiesPlanned >= config.MaxCompactionsPerFrame) {
                 nextQueue.push_back(std::move(item));
                 continue;
             }
@@ -598,18 +603,32 @@ namespace Kite {
             if (!compacted.InitCompactedFrom(it->second.BLAS, compactBytes, "RT_StaticBLAS_Compacted")) {
                 continue;
             }
-            if (!cmd.CopyAccelerationStructure(compacted, it->second.BLAS, nri::CopyMode::COMPACT)) {
-                continue;
-            }
-            RHI::RHIAccelerationStructure retiredOld = std::move(it->second.BLAS);
-            it->second.BLAS = std::move(compacted);
-            it->second.Compacted = true;
-            m_ASRetireQueue.Retire(std::move(retiredOld), m_Device->GetLastSubmittedToken(RHI::RHIQueueType::Graphics));
-            ++copiesIssued;
-            ++m_Telemetry.CompletedCompactionCount;
+            item.CompactedCandidate = std::move(compacted);
+            item.CopyPending = true;
+            m_CompactionsToCopyThisFrame.push_back(std::move(item));
+            ++copiesPlanned;
         }
         m_CompactionReadbackBuffer.Unmap();
         m_PendingCompactions = std::move(nextQueue);
+    }
+
+    void RayTracingASManager::ProcessPendingCompactions(RHI::RHICommandBuffer& cmd, const RayTracingBuildConfig&) {
+        for (auto& item : m_CompactionsToCopyThisFrame) {
+            if (!item.CopyPending || !item.CompactedCandidate.IsValid()) continue;
+            auto it = m_StaticBLASCache.find(item.StaticBLASKey);
+            if (it == m_StaticBLASCache.end() || it->second.Compacted || !it->second.BLAS.IsBuilt()) {
+                continue;
+            }
+            if (!cmd.CopyAccelerationStructure(item.CompactedCandidate, it->second.BLAS, nri::CopyMode::COMPACT)) {
+                continue;
+            }
+            RHI::RHIAccelerationStructure retiredOld = std::move(it->second.BLAS);
+            it->second.BLAS = std::move(item.CompactedCandidate);
+            it->second.Compacted = true;
+            m_ASRetireQueue.Retire(std::move(retiredOld), m_Device->GetLastSubmittedToken(RHI::RHIQueueType::Graphics));
+            ++m_Telemetry.CompletedCompactionCount;
+        }
+        m_CompactionsToCopyThisFrame.clear();
     }
 
     void RayTracingASManager::FlushRetiredResources() {

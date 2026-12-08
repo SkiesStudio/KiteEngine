@@ -9,6 +9,7 @@ add_library(KiteSceneRendering OBJECT
     src/SceneExtraction_Debug.cpp
     src/RenderService.cpp
     src/RenderFeature.cpp
+    src/RenderFeature_RayTracing.cpp
     src/RenderFeature_VisibilityAndLighting.cpp
     src/RenderFeature_AtmosphereAndPost.cpp
     src/RenderRollout.cpp
@@ -69,6 +70,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/DDGIPass.cpp
     src/Passes/DDGIPass_Plan.cpp
     src/Passes/RayTracingASManager.cpp
+    src/Passes/RayTracingASManager_TLASAndRefit.cpp
     src/Passes/ShadowPass.cpp
     src/Passes/SceneDrawListBuilder.cpp
     src/Passes/SceneDrawListBuilder_SortAndPrepare.cpp

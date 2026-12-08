@@ -16,6 +16,7 @@ namespace Kite {
 
     class ClusterLightCuller;
     class ComputeSkinningArena;
+    class RayTracingASManager;
     class GPUInstanceStream;
     class LightingService;
     class LightTextureCache;
@@ -85,6 +86,7 @@ namespace Kite {
         Passes::GTAOPass* GTAOPass = nullptr;
         Passes::DDGIPass* DDGIPass = nullptr;
         ComputeSkinningArena* ComputeSkinningArenaPtr = nullptr;
+        RayTracingASManager* RayTracingASManagerPtr = nullptr;
         Passes::VisibilityBufferScenePass* VisibilityBufferScenePass = nullptr;
         Passes::DecalBufferPass* DecalBufferPass = nullptr;
         Passes::VSMRenderPass* VSMRenderPass = nullptr;

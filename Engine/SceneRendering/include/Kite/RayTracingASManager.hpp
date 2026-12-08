@@ -4,6 +4,7 @@
 #include <Kite/RayTracingData.hpp>
 #include <Kite/ComputeSkinningArena.hpp>
 #include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/RHI/RHIAccelerationStructure.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
@@ -86,6 +87,20 @@ namespace Kite {
             RHI::RHIResourceLease RetainedDeformedArena;
         };
 
+        class KITE_API ASBuildStagePass final : public IRenderPass {
+        public:
+            explicit ASBuildStagePass(RayTracingASManager& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "RayTracingASBuild"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        private:
+            RayTracingASManager* m_Owner = nullptr;
+        };
+
         RayTracingASManager();
         ~RayTracingASManager();
 
@@ -95,6 +110,20 @@ namespace Kite {
         bool Init(RHI::RHIDevice& device);
         void Shutdown();
         bool IsInitialized() const { return m_Initialized && m_Device != nullptr; }
+
+        bool PrepareFrame(const RenderWorld& world,
+                          const PerspectiveCamera& camera,
+                          const ComputeSkinningFrameSlice& skinSlice,
+                          MaterialTextureCache* materialTextures,
+                          const RayTracingBuildConfig& config,
+                          const RHI::RHICompletionToken& previousFrameToken,
+                          bool deformedWrittenInGraph = false);
+
+        bool DeclareASPass(RenderGraph& graph);
+        bool RecordASPass(RHI::RHICommandBuffer& cmd);
+        void StampCompletion(const RHI::RHICompletionToken& token);
+        ASBuildStagePass& StagePass() { return m_StagePass; }
+        bool HasActiveWork() const { return m_Initialized && m_FrameActive && !m_PlannedInstances.empty(); }
 
         RayTracingResolvedMaterial ResolveMaterial(const RenderMaterialData& mat, MaterialTextureCache* materialTextures);
         CachedStaticBLAS* AcquireOrCreateStaticBLAS(const RenderMeshRecord& rec,
@@ -111,8 +140,13 @@ namespace Kite {
             return (tlas.IsValid() && tlas.IsBuilt()) ? tlas.GetSRV() : nullptr;
         }
         const RHI::RHIBuffer& GetInstanceMetaBuffer() const { return m_Slots[m_CurrSlotIndex].MetaBuffer; }
+        const RHI::RHIBuffer* GetInstanceMetaBufferPtr() const {
+            const auto& buf = m_Slots[m_CurrSlotIndex].MetaBuffer;
+            return buf.IsValid() ? &buf : nullptr;
+        }
         const RHI::RHIBuffer& GetGeoVertexBuffer() const { return m_GeoAttrVertexBuffer; }
         const RHI::RHIBuffer& GetGeoIndexBuffer() const { return m_GeoAttrIndexBuffer; }
+        uint32_t GetTLASInstanceCount() const { return m_Telemetry.TLASInstanceCount; }
         bool HasValidTLAS() const {
             const auto& tlas = m_Slots[m_CurrSlotIndex].TLAS;
             return m_FrameActive && tlas.IsValid() && tlas.IsBuilt() && m_Telemetry.TLASInstanceCount > 0u;
@@ -121,6 +155,7 @@ namespace Kite {
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
 
         static uint64_t ComputeStaticBLASKey(const RenderMeshRecord& rec, bool isCutout, bool preferRTPR);
+        static glm::mat4 ComputeLWCRelativeTransform(const glm::mat4& worldTransform, const glm::dvec3& viewOriginD);
 
     private:
         struct CachedMaterialEntry {
@@ -156,9 +191,17 @@ namespace Kite {
             GPURayTracingInstanceMeta Meta{};
         };
 
+        void PrepareCompactions(const RayTracingBuildConfig& config);
         void ProcessPendingCompactions(RHI::RHICommandBuffer& cmd, const RayTracingBuildConfig& config);
         void FlushRetiredResources();
         bool EnsureSharedBuildScratch(uint64_t requiredBytes);
+        bool EnsureSlotBuffers(uint32_t requiredInstanceCount, uint64_t requiredTLASScratch);
+
+        ASBuildStagePass m_StagePass{ *this };
+        ComputeSkinningFrameSlice m_CurrSkinSlice{};
+        bool m_DeformedWrittenInGraph = false;
+        bool m_NeedCompactionReadbackInPass = false;
+        std::vector<PendingCompaction> m_CompactionsToCopyThisFrame;
 
         RHI::RHIDevice* m_Device = nullptr;
         uint64_t m_DeviceEpoch = 0ull;

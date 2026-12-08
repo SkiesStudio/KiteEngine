@@ -248,6 +248,7 @@ namespace Kite {
         // Performance & Telemetry metrics
         uint32_t GetDrawCallCount() const { return m_LastDrawCallCount; }
         uint32_t GetRenderedEntityCount() const { return m_LastRenderedEntityCount; }
+        const class RayTracingASManager* GetRayTracingASManager() const { return m_RayTracingASManager.get(); }
         struct DrawBatchStats {
             uint32_t TotalOpaqueCandidates = 0;
             uint32_t CulledOpaqueCount = 0;
@@ -765,6 +766,7 @@ namespace Kite {
         std::unique_ptr<Passes::VSMShadowRaster> m_VSMShadowRaster;
         std::unordered_map<uint64_t, std::unique_ptr<VirtualShadowMapManager>> m_VSMManagersByView;
         std::unique_ptr<class ComputeSkinningArena> m_ComputeSkinningArena;
+        std::unique_ptr<class RayTracingASManager> m_RayTracingASManager;
         std::unique_ptr<Passes::VisibilityBufferScenePass> m_VisibilityBufferScenePass;
         EffectiveViewRouteDecision m_LastEffectiveViewRoute{};
         ReceiverSurfaceStats m_LastReceiverSurfaceStats{};

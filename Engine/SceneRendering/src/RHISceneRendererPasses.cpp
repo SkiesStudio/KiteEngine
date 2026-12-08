@@ -127,6 +127,7 @@ namespace Kite {
         bs.GTAOPass = m_GTAOPass.get();
         bs.DDGIPass = m_DDGIPass.get();
         bs.ComputeSkinningArenaPtr = m_ComputeSkinningArena.get();
+        bs.RayTracingASManagerPtr = m_RayTracingASManager.get();
         bs.VisibilityBufferScenePass = m_VisibilityBufferScenePass.get();
         bs.DecalBufferPass = m_DecalBufferPass.get();
         bs.VSMRenderPass = m_VSMRenderPass.get();

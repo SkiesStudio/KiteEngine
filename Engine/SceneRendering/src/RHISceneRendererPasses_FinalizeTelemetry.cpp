@@ -27,6 +27,7 @@
 #include "Passes/VSMShadowRaster.hpp"
 
 #include <Kite/ComputeSkinningArena.hpp>
+#include <Kite/RayTracingASManager.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/RHIPhysicsDebugRenderer.hpp>
@@ -137,6 +138,9 @@ namespace Kite {
         if (m_ComputeSkinningArena && m_ComputeSkinningArena->HasActiveDispatches()) {
             m_ComputeSkinningArena->MarkSlotSubmitted(frameCompletion);
             s.computeSkinGuard.Submitted = true;
+        }
+        if (m_RayTracingASManager && m_RayTracingASManager->HasActiveWork()) {
+            m_RayTracingASManager->StampCompletion(frameCompletion);
         }
         if (sh.UseVSM && fs.ActiveVSMManager && m_VSMRenderPass) {
             fs.ActiveVSMManager->MarkSlotSubmitted(frameCompletion);
@@ -352,6 +356,22 @@ namespace Kite {
         m_LastCompletion = viewCtx.GetCompletion();
         m_LastProductViewCompletion = m_LastCompletion;
         m_LastRenderSucceeded = static_cast<bool>(m_LastCompletion);
+        // Baseline inactive RT diagnostic (overwritten by RayTracingFeature::PublishDiagnostics when enabled)
+        {
+            RenderRayTracingDiagnostic rtDiag{};
+            const auto& rhiCaps = m_Device ? m_Device->GetCapabilities() : RHI::RHIDeviceCapabilities{};
+            rtDiag.RayQuerySupported = rhiCaps.SupportsRayQuery;
+            rtDiag.PipelineSupported = rhiCaps.SupportsRayTracingPipeline;
+            rtDiag.OpacityMicromapSupported = rhiCaps.SupportsOpacityMicromap;
+            rtDiag.HardwareTier = rhiCaps.RayTracingTier;
+            rtDiag.FallbackActive = settings.EnableRayTracing;
+            rtDiag.EffectiveMode = RayTracingModeName(m_LastEffectiveViewRoute.RayTracingMode);
+            if (m_RayTracingASManager) {
+                rtDiag.CachedStaticBLASCount = static_cast<uint32_t>(m_RayTracingASManager->GetTelemetry().CachedStaticBLASCount);
+            }
+            viewCtx.Diagnostics().SetRayTracingDiagnostic(std::move(rtDiag));
+        }
+
         m_FeatureRegistry.PublishAllDiagnostics(s.featureCtx);
         if (m_LastRenderSucceeded && !base.CaptureActive && !base.PlanarActive && view.Kind == RenderViewKind::Main) {
             RenderWorld pickSnapshot;
