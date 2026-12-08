@@ -1,15 +1,15 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M47`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the milestone plans and technical architecture specifications from **M24 through M47** (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M47`). Earlier completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history. All milestones `M01`–`M47` are now completed; see [`ROADMAP.md`](../../ROADMAP.md) and [`docs/reviews/`](../reviews/M47_CLOSURE_REPORT.md) for status and closure ledgers.
 
-Each active milestone owns two canonical planning documents:
+Each milestone directory owns two canonical planning documents:
 
 - **`ARCHITECTURE.md`**: Subsystem architectures, Mermaid data-flow diagrams, data contracts, and technology limits.
 - **`PLAN.md`**: Granular work breakdown, status checkboxes, child Phases, and verification gates.
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Active Milestones (`M24`–`M47`)
+## Tracked Milestone Specifications (`M24`–`M47`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |

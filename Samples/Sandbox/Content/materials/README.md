@@ -18,13 +18,12 @@ Skybox Environment Lighting to show reflections; a visible sky alone adds no
 lighting. None of these materials emits light.
 
 The Sandbox scene uses `Content/lighting/Studio_Softbox.hdr` as a small neutral
-studio environment so these materials have readable reflections in both native
-and OpenGL views.
+studio environment so these materials have readable reflections across both
+Direct3D 12 and Vulkan 1.3 views.
 
 Glass uses a transparent surface, depth writes off, queue 3000 and IOR 1.5.
-The native D3D12/Vulkan renderer can use its existing screen-space refraction
-path with a single-sample view and scene depth. Transparency sorting and
-screen-space visibility limitations still apply; these are starter surface
-presets rather than volumetric or ray-traced glass. Transparent surfaces do not
-cast the conventional depth-map shadows. OpenGL keeps its existing
-transparent compatibility appearance and does not reproduce native refraction.
+The D3D12/Vulkan renderer renders refractive glass through `TransparentAndRefractionPass`
+with a single-sample opaque scene color and Reversed-Z scene depth snapshot.
+Transparency sorting and screen-space visibility limitations still apply; these
+are starter surface presets rather than full multi-bounce refractive path tracing.
+Transparent surfaces do not cast conventional depth-map shadows.

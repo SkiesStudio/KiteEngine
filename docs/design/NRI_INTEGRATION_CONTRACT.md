@@ -47,6 +47,12 @@ User decision (**2026-12-02**): while an unrequested upstream vendor upgrade rem
 
 Any NRI modification under this clause must be recorded in the implementing commit/review ledger and verified with D3D12 & Vulkan validation layers active (`0` validation errors).
 
+### 1.2 Post-M24 & M47 Runtime Amendments
+
+- **100% RHI-Native Cutover (`M24` Wave 0):** The legacy OpenGL compatibility backend (`KITE_ENABLE_OPEN_GL` / `glad` / `Renderer` GL shaders) was completely retired and purged in **Milestone 24**. KiteEngine runs exclusively on NVIDIA NRI (`Direct3D 12` and `Vulkan 1.3`) across `Graphics`, `AsyncCompute`, and `AsyncCopy` queues.
+- **Hardware Ray Tracing Activation (`M47` Wave 0, `87f34d03`..`c122daa8`):** [`RHIDevice`](../../Engine/RHI/include/Kite/RHI/RHIDevice.hpp) queries optional `nri::RayTracingInterface` cleanly without breaking non-RT adapters (`Tier < 2` fallback), adds [`RHIAccelerationStructure`](../../Engine/RHI/include/Kite/RHI/RHIAccelerationStructure.hpp) (BLAS/TLAS build, refit, compaction, `RHICompletionToken` deferred retirement), teaches DXC `SPV_KHR_ray_query` / `SPV_KHR_ray_tracing` & `lib_6_6`, and adds `RenderGraph` AS hazard tracking while upholding `NR-02`..`NR-11`.
+- **Historical Context (`NR-01`–`NR-12` below):** Sections 2–15 retain the original `2026-11-04` normalization baseline rules for architectural traceability (for example, `Engine/UI` relocated to [`Editor/UI`](../../Editor/UI) in M40, and M16/M47 Ray Tracing & 3-queue execution have since shipped atop these contracts).
+
 ## 2. Present integration: facts versus target
 
 | Source observation | Consequence for the refactor |
@@ -57,7 +63,7 @@ Any NRI modification under this clause must be recorded in the implementing comm
 | OpenGL fallback has no native NRI device, while generic initialized state can be true | Separate selected backend, context and native readiness |
 | [RHITexture.cpp](../../Engine/RHI/src/RHITexture.cpp) destroys prior state at Init and directly narrows sizes to native types | Transactional replacement and validated dimension/usage conversion |
 | [RHICommandBuffer.cpp](../../Engine/RHI/src/RHICommandBuffer.cpp) reports submission success/failure | Callers must consume the result and publish completion/state only on success |
-| [ImGuiLayer](../../Engine/UI/src/ImGuiLayer.cpp) and [RHISwapChain](../../Engine/RHI/src/RHISwapChain.cpp) have presentation responsibilities | Choose one owner; UI records into that frame rather than managing a second presentation loop |
+| [ImGuiLayer](../../Editor/UI/src/ImGuiLayer.cpp) and [RHISwapChain](../../Engine/RHI/src/RHISwapChain.cpp) have presentation responsibilities *(note: `Engine/UI` relocated to `Editor/UI` in M40)* | Choose one owner; UI records into that frame rather than managing a second presentation loop |
 | [RHI CMake](../../Engine/RHI/CMakeLists.txt) includes EnTT streaming in low-level RHI | Move ECS extraction/streaming adapter above native RHI |
 | [Canvas2D::EndCanvas](../../Engine/UI2D/src/Canvas2D.cpp) updates batch statistics without native submission | Require actual Runtime UI adapter output, not reported DrawCalls |
 

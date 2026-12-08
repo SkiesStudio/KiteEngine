@@ -17,6 +17,7 @@ separately; they are not currently connected to the SDK DLL's Start/Update path.
   - Preserved development prototype: `VehiclePhysics` manages Jolt constraints and powertrain in its isolated tests. The native DLL does not create another/private Jolt backend.
 - **Editor Module (`VehicleEditor`):**
   - Component Inspectors for Chassis and Wheels.
+  - Exclusive Utility Panel (`"kite.vehicle/TelemetryPanel"`) registered into the M41 Plugin Activity Rail via `SDK::EditorPanelServiceId = 12`.
   - Real-time diagnostic validation for out-of-range configurations.
   - Real-time telemetry readouts (speed, RPM, gear, ground contact, suspension travel, slip).
   - Runtime reset trigger.
