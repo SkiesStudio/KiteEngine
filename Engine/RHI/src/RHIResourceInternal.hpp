@@ -523,6 +523,7 @@ namespace Kite::RHI {
             if (command.m_Generation->AccessValidator && resource) {
                 auto& generation = *resource.m_Generation;
                 bool typed = generation.Kind == RHIResourceKind::Texture || generation.Kind == RHIResourceKind::Buffer ||
+                    generation.Kind == RHIResourceKind::AccelerationStructure ||
                     generation.Kind == RHIResourceKind::Sampler || generation.Kind == RHIResourceKind::Layout ||
                     generation.Kind == RHIResourceKind::Pool || generation.Kind == RHIResourceKind::Pipeline ||
                     generation.Kind == RHIResourceKind::Streamer ||
@@ -554,7 +555,9 @@ namespace Kite::RHI {
         static bool CheckDescriptorAlias(const RHIResourceLease& command, const RHIResourceLease& resource, const void* alias) {
             return !HasValidatorLease(command) || (resource.IsLive() &&
                 (resource.m_Generation->ViewAccess ||
-                 ((resource.m_Generation->Kind == RHIResourceKind::Texture || resource.m_Generation->Kind == RHIResourceKind::Buffer) &&
+                 ((resource.m_Generation->Kind == RHIResourceKind::Texture ||
+                   resource.m_Generation->Kind == RHIResourceKind::Buffer ||
+                   resource.m_Generation->Kind == RHIResourceKind::AccelerationStructure) &&
                   resource.m_Generation->Views.contains(alias))));
         }
         static bool CheckDescriptorSetAlias(const RHIResourceLease& command, const RHIResourceLease& resource) {

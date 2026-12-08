@@ -218,7 +218,7 @@ namespace Kite {
 
     // Resolves whether an intersection may consume camera-visible DBuffer decals vs
     // evaluating the hit geometry's own material directly (M24-C2.1 / M16 RT boundary).
-    DecalRayTracingHitPolicy ResolveDecalRayTracingHitPolicy(const EffectiveViewRouteDecision& route,
+    KITE_API DecalRayTracingHitPolicy ResolveDecalRayTracingHitPolicy(const EffectiveViewRouteDecision& route,
                                                              DecalRayTracingRayKind rayKind);
 
     KITE_API EffectiveRouteReport BuildEffectiveRouteReport(const EffectiveViewRouteDecision& route,
