@@ -372,8 +372,11 @@ namespace Kite {
             rtDiag.PipelineSupported = rhiCaps.SupportsRayTracingPipeline;
             rtDiag.OpacityMicromapSupported = rhiCaps.SupportsOpacityMicromap;
             rtDiag.HardwareTier = rhiCaps.RayTracingTier;
-            rtDiag.FallbackActive = settings.EnableRayTracing;
+            rtDiag.FallbackActive = settings.ForceRayTracingRasterFallback ||
+                (m_LastEffectiveViewRoute.RayTracingReason == "rt_forced_raster_fallback") ||
+                settings.EnableRayTracing;
             rtDiag.EffectiveMode = RayTracingModeName(m_LastEffectiveViewRoute.RayTracingMode);
+            rtDiag.Diagnostic = m_LastEffectiveViewRoute.RayTracingReason;
             if (m_RayTracingASManager) {
                 rtDiag.CachedStaticBLASCount = static_cast<uint32_t>(m_RayTracingASManager->GetTelemetry().CachedStaticBLASCount);
             }

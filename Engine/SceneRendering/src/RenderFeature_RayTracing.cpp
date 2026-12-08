@@ -152,6 +152,7 @@ namespace Kite {
             void PublishDiagnostics(RenderFeatureContext& ctx) override {
                 if (!ctx.View || !ctx.Blackboard) return;
                 const auto* bs = ctx.Blackboard->Find<BlackboardSceneBindings>();
+                const auto* lt = ctx.Blackboard->Find<BlackboardLighting>();
                 if (!bs || !bs->RayTracingASManagerPtr) return;
 
                 const auto& rhiCaps = RHI::RHIDevice::Get().GetCapabilities();
@@ -163,7 +164,7 @@ namespace Kite {
                 diag.OpacityMicromapSupported = rhiCaps.SupportsOpacityMicromap;
                 diag.HardwareTier = rhiCaps.RayTracingTier;
                 diag.FallbackActive = !diag.Active;
-                diag.EffectiveMode = diag.Active ? "ActiveM47RayQuery" : "OffRasterFallback";
+                diag.EffectiveMode = diag.Active ? "ActiveM16RT" : "OffRasterFallback";
                 diag.CachedStaticBLASCount = t.CachedStaticBLASCount;
                 diag.ActiveDynamicBLASRefits = t.ActiveDynamicBLASRefits;
                 diag.TLASInstanceCount = t.TLASInstanceCount;
@@ -173,6 +174,10 @@ namespace Kite {
                 diag.BLASMemoryBytes = t.BLASMemoryBytes;
                 diag.TLASMemoryBytes = t.TLASMemoryBytes;
                 diag.ScratchMemoryBytes = t.ScratchMemoryBytes;
+                diag.ShadowPassActive = lt && lt->UseRTShadows;
+                diag.ReflectionPassActive = lt && lt->UseRTReflections;
+                diag.DDGIActive = lt && lt->UseDDGI && bs->SceneFrame &&
+                    bs->SceneFrame->CurrentGIFrame.EffectiveBackend == DDGIBackendMode::RTDDGI;
                 diag.Diagnostic = bs->RayTracingASManagerPtr->GetDiagnostic();
                 ctx.View->Diagnostics().SetRayTracingDiagnostic(std::move(diag));
             }

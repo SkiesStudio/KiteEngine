@@ -39,7 +39,8 @@ namespace Kite {
         }
 
         const char* ClassifyRenderPassGroupUncached(std::string_view passName) {
-            if (ContainsInsensitive(passName, "Shadow") || ContainsInsensitive(passName, "VSM")) return "Shadow";
+            if (ContainsInsensitive(passName, "Shadow") || ContainsInsensitive(passName, "VSM") ||
+                ContainsInsensitive(passName, "RTShadow")) return "Shadow";
             if (ContainsInsensitive(passName, "NaniteVisualize") ||
                 ContainsInsensitive(passName, "Debug") || ContainsInsensitive(passName, "Physics")) {
                 return "Debug";
@@ -59,6 +60,7 @@ namespace Kite {
                 return "GI";
             }
             if (ContainsInsensitive(passName, "SSR") || ContainsInsensitive(passName, "Reflection") ||
+                ContainsInsensitive(passName, "RTRefl") ||
                 ContainsInsensitive(passName, "Planar") || ContainsInsensitive(passName, "IBL")) {
                 return "Reflection";
             }

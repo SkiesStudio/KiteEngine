@@ -650,6 +650,7 @@ namespace Kite {
         fs.DDGIPlanData.Active = lt.UseDDGI;
         fs.DDGIPlanData.ResetSeed = lt.DDGIResetSeed;
         fs.DDGIPlanData.NeedsClearPass = lt.DDGINeedsClearPass;
+        fs.DDGIPlanData.HasHistory = !lt.DDGIResetSeed;
         fs.DDGIPlanData.EffectiveBackend = inputs.giFrame.EffectiveBackend;
         fs.OpaqueSceneColor = m_OpaqueSceneColor;
         fs.OpaqueSceneDepth = m_OpaqueSceneDepth;
