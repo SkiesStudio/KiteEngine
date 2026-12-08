@@ -52,7 +52,7 @@ Entities:
       Tag: Directional Light
     TransformComponent:
       Translation: [ 0.000000 , 25.000000 , 0.000000 ]
-      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Rotation: [ 0.837319 , -0.390448 , 0.346829 , 0.161729 ]
       Scale: [ 1.000000 , 1.000000 , 1.000000 ]
     HierarchyComponent:
       Parent: 0
@@ -62,6 +62,7 @@ Entities:
       Color: [ 1.000000 , 0.980000 , 0.920000 ]
       Intensity: 1.000000
       AmbientIntensity: 0.220000
+      DirectionMode: 1
       Azimuth: 45.000000
       Elevation: 50.000000
       CastShadows: true

@@ -44,6 +44,7 @@ namespace Kite {
                 bool scaleLocked = storage->GetBool(lockId, false);
 
                 bool changed = false;
+                bool rotChanged = false;
                 bool scaleChanged = false;
                 if (EditorWidgets::BeginPropertyGrid("TransformGrid", 0.28f)) {
                     EditorWidgets::PropertyRow("Location", "Local position (meters)");
@@ -58,6 +59,7 @@ namespace Kite {
                     if (EditorWidgets::DrawVec3Control("Rot", &rotationDegrees.x, 0.0f, 0.5f, false, nullptr, &resetRot)) {
                         tc.Rotation = glm::quat(glm::radians(rotationDegrees));
                         changed = true;
+                        rotChanged = true;
                     }
 
                     EditorWidgets::PropertyRow("Scale", "Local non-uniform or proportional scale");
@@ -73,6 +75,10 @@ namespace Kite {
 
                 if (changed) {
                     entity.RecomputeWorldTransform();
+                    if (rotChanged && entity.HasComponent<DirectionalLightComponent>()) {
+                        entity.GetComponent<DirectionalLightComponent>().DirectionMode = SunDirectionMode::TransformRotation;
+                        SceneHierarchyPanel::SyncDirectionalLightAnglesFromTransform(entity);
+                    }
                 }
                 if (changed && ctx.PhysicsPtr && ctx.ScenePtr) {
                     auto syncPhysicsBody = [&](Entity e) {
@@ -601,13 +607,36 @@ namespace Kite {
                     dlc.DirectionMode = (dirModeIdx == 1)
                         ? SunDirectionMode::TransformRotation
                         : SunDirectionMode::AzimuthElevation;
+                    if (dlc.DirectionMode == SunDirectionMode::TransformRotation) {
+                        SceneHierarchyPanel::SyncDirectionalLightTransformFromAngles(entity);
+                    } else {
+                        SceneHierarchyPanel::SyncDirectionalLightAnglesFromTransform(entity);
+                    }
                 }
-                if (dlc.DirectionMode == SunDirectionMode::AzimuthElevation) {
-                    ImGui::SliderFloat("Azimuth (deg)", &dlc.Azimuth, 0.0f, 360.0f, "%.1f");
-                    ImGui::SliderFloat("Elevation (deg)", &dlc.Elevation, -90.0f, 90.0f, "%.1f");
-                    ImGui::TextDisabled("Tip: Hold Ctrl + L + drag mouse in Viewport to orbit light.");
+
+                float displayAz = dlc.Azimuth;
+                float displayEl = dlc.Elevation;
+                if (dlc.DirectionMode == SunDirectionMode::TransformRotation && entity.HasComponent<TransformComponent>()) {
+                    const glm::vec3 worldPlusZ = glm::vec3(entity.GetWorldTransform()[2]);
+                    if (glm::length(worldPlusZ) > 1e-6f) {
+                        DirectionalLightComponent::DirectionToAzimuthElevation(
+                            worldPlusZ, displayAz, displayEl);
+                    }
+                }
+                const bool azChanged = ImGui::SliderFloat("Azimuth (deg)", &displayAz, 0.0f, 360.0f, "%.1f");
+                const bool elChanged = ImGui::SliderFloat("Elevation (deg)", &displayEl, -90.0f, 90.0f, "%.1f");
+                if (azChanged || elChanged) {
+                    dlc.Azimuth = displayAz;
+                    dlc.Elevation = displayEl;
+                    if (dlc.DirectionMode == SunDirectionMode::TransformRotation) {
+                        SceneHierarchyPanel::SyncDirectionalLightTransformFromAngles(entity);
+                    }
+                }
+
+                if (dlc.DirectionMode == SunDirectionMode::TransformRotation) {
+                    ImGui::TextDisabled("UE Mode: Rotate Transform (E), edit angles, or hold Ctrl + L (Sun) / Ctrl + Shift + L (Moon) + drag.");
                 } else {
-                    ImGui::TextDisabled("Driven by entity Transform Rotation (+Z axis -> toward light).");
+                    ImGui::TextDisabled("Legacy Azimuth/Elevation mode. Rotating Transform or Ctrl + L switches to UE Transform mode.");
                 }
 
                 if (ImGui::CollapsingHeader("Shadows & Cascaded Maps", ImGuiTreeNodeFlags_DefaultOpen)) {

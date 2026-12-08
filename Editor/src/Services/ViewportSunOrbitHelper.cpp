@@ -13,44 +13,54 @@ namespace {
         return w;
     }
 
-    Kite::Entity FindSunOrbitTargetEntity(Kite::Scene& scene, Kite::Entity selectedEntity) {
-        if (selectedEntity && selectedEntity.HasComponent<Kite::DirectionalLightComponent>()) {
-            return selectedEntity;
-        }
+    Kite::Entity FindSunOrbitTargetEntity(Kite::Scene& scene,
+                                            Kite::Entity selectedEntity,
+                                            bool preferMoonIndex1 = false) {
         auto& reg = scene.GetRegistry();
         auto view = reg.view<Kite::DirectionalLightComponent>();
+
+        if (preferMoonIndex1) {
+            if (selectedEntity && selectedEntity.HasComponent<Kite::DirectionalLightComponent>()) {
+                const auto& selDlc = selectedEntity.GetComponent<Kite::DirectionalLightComponent>();
+                if (selDlc.AtmosphereSunLight && selDlc.AtmosphereSunIndex == 1) {
+                    return selectedEntity;
+                }
+            }
+            for (auto ent : view) {
+                const auto& dlc = view.get<Kite::DirectionalLightComponent>(ent);
+                if (dlc.AtmosphereSunLight && dlc.AtmosphereSunIndex == 1) {
+                    return Kite::Entity(ent, &scene);
+                }
+            }
+            return Kite::Entity{};
+        }
+
+        if (selectedEntity && selectedEntity.HasComponent<Kite::DirectionalLightComponent>()) {
+            const auto& selDlc = selectedEntity.GetComponent<Kite::DirectionalLightComponent>();
+            if (!selDlc.AtmosphereSunLight || selDlc.AtmosphereSunIndex != 1) {
+                return selectedEntity;
+            }
+        }
         entt::entity bestFallback = entt::null;
-        entt::entity bestSun = entt::null;
         for (auto ent : view) {
             const auto& dlc = view.get<Kite::DirectionalLightComponent>(ent);
             if (dlc.AtmosphereSunLight && dlc.AtmosphereSunIndex == 0) {
-                bestSun = ent;
-                break;
+                return Kite::Entity(ent, &scene);
             }
-            if (bestFallback == entt::null) {
+            if (bestFallback == entt::null && (!dlc.AtmosphereSunLight || dlc.AtmosphereSunIndex != 1)) {
                 bestFallback = ent;
             }
         }
-        const entt::entity chosen = (bestSun != entt::null) ? bestSun : bestFallback;
-        return (chosen != entt::null) ? Kite::Entity(chosen, &scene) : Kite::Entity{};
-    }
-
-    glm::quat RotationFromDirectionTowardSun(const glm::vec3& dirTowardSun) {
-        const float lenSq = glm::dot(dirTowardSun, dirTowardSun);
-        const glm::vec3 d = (lenSq > 1e-8f) ? (dirTowardSun / std::sqrt(lenSq)) : glm::vec3(0.0f, 1.0f, 0.0f);
-        const glm::vec3 localForward(0.0f, 0.0f, 1.0f);
-        const float cosTheta = glm::clamp(glm::dot(localForward, d), -1.0f, 1.0f);
-        if (cosTheta > 0.9999f) return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-        if (cosTheta < -0.9999f) return glm::angleAxis(glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-        const glm::vec3 axis = glm::normalize(glm::cross(localForward, d));
-        return glm::angleAxis(std::acos(cosTheta), axis);
-    }
-
-    void DirectionToAzimuthElevation(const glm::vec3& dir, float& outAzDeg, float& outElDeg) {
-        const float lenSq = glm::dot(dir, dir);
-        const glm::vec3 d = (lenSq > 1e-8f) ? (dir / std::sqrt(lenSq)) : glm::vec3(0.0f, 1.0f, 0.0f);
-        outElDeg = glm::degrees(std::asin(glm::clamp(d.y, -1.0f, 1.0f)));
-        outAzDeg = WrapDegrees360(glm::degrees(std::atan2(d.x, d.z)));
+        if (bestFallback != entt::null) {
+            return Kite::Entity(bestFallback, &scene);
+        }
+        if (selectedEntity && selectedEntity.HasComponent<Kite::DirectionalLightComponent>()) {
+            return selectedEntity;
+        }
+        for (auto ent : view) {
+            return Kite::Entity(ent, &scene);
+        }
+        return Kite::Entity{};
     }
 
 } // namespace
@@ -77,6 +87,8 @@ void EditorLayer::HandleViewportSunOrbit(const ImVec2& viewportMin, const ImVec2
 
     const bool ctrlDown = Kite::Input::IsKeyPressed(Kite::KeyCode::LeftControl) ||
                           Kite::Input::IsKeyPressed(Kite::KeyCode::RightControl);
+    const bool shiftDown = Kite::Input::IsKeyPressed(Kite::KeyCode::LeftShift) ||
+                           Kite::Input::IsKeyPressed(Kite::KeyCode::RightShift);
     const bool lDown = Kite::Input::IsKeyPressed(Kite::KeyCode::L);
     const bool wantOrbit = ctrlDown && lDown &&
                            !ImGui::GetIO().WantTextInput &&
@@ -88,7 +100,7 @@ void EditorLayer::HandleViewportSunOrbit(const ImVec2& viewportMin, const ImVec2
         return;
     }
 
-    Kite::Entity target = FindSunOrbitTargetEntity(*m_Scene, m_SceneHierarchyPanel.GetSelectedEntity());
+    Kite::Entity target = FindSunOrbitTargetEntity(*m_Scene, m_SceneHierarchyPanel.GetSelectedEntity(), shiftDown);
     if (!target || !target.HasComponent<Kite::DirectionalLightComponent>()) {
         finishTransaction();
         return;
@@ -102,7 +114,7 @@ void EditorLayer::HandleViewportSunOrbit(const ImVec2& viewportMin, const ImVec2
         m_SceneHistory.BeginEntityTransaction(
             *m_Scene,
             target,
-            "Sun Orbit (Ctrl+L)",
+            shiftDown ? "Moon Orbit (Ctrl+Shift+L)" : "Sun Orbit (Ctrl+L)",
             std::to_string(static_cast<Kite::u64>(target.GetUUID())) + "|DirectionalLightComponent|SunOrbit",
             m_PhysicsScene.get(),
             &m_SerializerContext);
@@ -117,7 +129,7 @@ void EditorLayer::HandleViewportSunOrbit(const ImVec2& viewportMin, const ImVec2
     float elDeg = dlc.Elevation;
     if (dlc.DirectionMode == Kite::SunDirectionMode::TransformRotation && target.HasComponent<Kite::TransformComponent>()) {
         const glm::mat4 wm = m_Scene->GetWorldTransform(target);
-        DirectionToAzimuthElevation(glm::mat3(wm) * glm::vec3(0.0f, 0.0f, 1.0f), azDeg, elDeg);
+        Kite::DirectionalLightComponent::DirectionToAzimuthElevation(glm::vec3(wm[2]), azDeg, elDeg);
     }
 
     const float dx = mouseNow.x - m_SunOrbitLastMouse.x;
@@ -127,14 +139,10 @@ void EditorLayer::HandleViewportSunOrbit(const ImVec2& viewportMin, const ImVec2
     if (std::abs(dx) > 0.0f || std::abs(dy) > 0.0f) {
         azDeg = WrapDegrees360(azDeg + dx * 0.28f);
         elDeg = std::clamp(elDeg - dy * 0.22f, -89.0f, 89.0f);
+        dlc.DirectionMode = Kite::SunDirectionMode::TransformRotation;
         dlc.Azimuth = azDeg;
         dlc.Elevation = elDeg;
-
-        if (dlc.DirectionMode == Kite::SunDirectionMode::TransformRotation && target.HasComponent<Kite::TransformComponent>()) {
-            auto& tc = target.GetComponent<Kite::TransformComponent>();
-            tc.Rotation = RotationFromDirectionTowardSun(dlc.GetDirection());
-            target.RecomputeWorldTransform();
-        }
+        Kite::SceneHierarchyPanel::SyncDirectionalLightTransformFromAngles(target);
     }
 
     if (vpW >= 240.0f && vpH >= 140.0f) {
@@ -171,10 +179,11 @@ void EditorLayer::HandleViewportSunOrbit(const ImVec2& viewportMin, const ImVec2
         }
 
         const char* bodyName = (dlc.AtmosphereSunIndex == 1) ? "Moon Orbit" : "Sun Orbit";
+        const char* shortcutLabel = (dlc.AtmosphereSunIndex == 1) ? "Ctrl+Shift+L" : "Ctrl+L";
         char hudBuf[160]{};
         std::snprintf(hudBuf, sizeof(hudBuf),
-                      "%s (Ctrl+L): Az %.1f deg | El %.1f deg | Disk %.2f deg%s",
-                      bodyName, azDeg, elDeg, dlc.SourceAngleDeg,
+                      "%s (%s): Az %.1f deg | El %.1f deg | Disk %.2f deg%s",
+                      bodyName, shortcutLabel, azDeg, elDeg, dlc.SourceAngleDeg,
                       dlc.UseTemperature ? "" : "");
         const ImVec2 textSize = ImGui::CalcTextSize(hudBuf);
         const ImVec2 savedPos = ImGui::GetCursorScreenPos();
@@ -213,9 +222,8 @@ bool EditorLayer::ApplySunAngles(
     if (intensity.has_value()) {
         dlc.Intensity = std::max(0.0f, *intensity);
     }
-    if (dlc.DirectionMode == Kite::SunDirectionMode::TransformRotation && target.HasComponent<Kite::TransformComponent>()) {
-        target.GetComponent<Kite::TransformComponent>().Rotation = RotationFromDirectionTowardSun(dlc.GetDirection());
-        target.RecomputeWorldTransform();
+    if (dlc.DirectionMode == Kite::SunDirectionMode::TransformRotation) {
+        Kite::SceneHierarchyPanel::SyncDirectionalLightTransformFromAngles(target);
     }
     return true;
 }
@@ -295,5 +303,11 @@ bool EditorLayer::ApplyMoonAnglesForCapture(
     dlc.Elevation = std::clamp(elevationDeg, -89.9f, 89.9f);
     dlc.SourceAngleDeg = sourceAngleDeg.has_value() ? std::clamp(*sourceAngleDeg, 0.1f, 15.0f) : 2.2f;
     dlc.CastShadows = false;
+    if (moonEnt == entt::null) {
+        dlc.DirectionMode = Kite::SunDirectionMode::TransformRotation;
+    }
+    if (dlc.DirectionMode == Kite::SunDirectionMode::TransformRotation) {
+        Kite::SceneHierarchyPanel::SyncDirectionalLightTransformFromAngles(moon);
+    }
     return true;
 }

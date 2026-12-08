@@ -3,6 +3,7 @@
 #include <Kite/LocalShadowSettings.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -59,16 +60,49 @@ namespace Kite {
             return glm::radians(std::clamp(SourceAngleDeg, 0.0f, 15.0f) * 0.5f);
         }
 
-        // Calculate unit vector pointing toward the sun light source
-        glm::vec3 GetDirection() const {
-            float radAz = glm::radians(Azimuth);
-            // Directional fill lights can illuminate from below the object.
-            float radEl = glm::radians(std::clamp(Elevation, -90.0f, 90.0f));
+        static glm::vec3 DirectionFromAzimuthElevation(float azDeg, float elDeg) {
+            const float radAz = glm::radians(azDeg);
+            const float radEl = glm::radians(std::clamp(elDeg, -90.0f, 90.0f));
             return glm::normalize(glm::vec3(
                 std::cos(radEl) * std::sin(radAz),
                 std::sin(radEl),
                 std::cos(radEl) * std::cos(radAz)
             ));
+        }
+
+        // Zero-roll world/local rotation whose +Z axis points toward the light source.
+        static glm::quat RotationFromAzimuthElevation(float azDeg, float elDeg) {
+            const float radAz = glm::radians(azDeg);
+            const float radEl = glm::radians(std::clamp(elDeg, -90.0f, 90.0f));
+            return glm::normalize(
+                glm::angleAxis(radAz, glm::vec3(0.0f, 1.0f, 0.0f)) *
+                glm::angleAxis(-radEl, glm::vec3(1.0f, 0.0f, 0.0f))
+            );
+        }
+
+        static void DirectionToAzimuthElevation(const glm::vec3& dirTowardLight,
+                                                float& inOutAzDeg,
+                                                float& outElDeg) {
+            const float len = glm::length(dirTowardLight);
+            const glm::vec3 d = (len > 1e-6f) ? (dirTowardLight / len) : glm::vec3(0.0f, 1.0f, 0.0f);
+            outElDeg = glm::degrees(std::asin(std::clamp(d.y, -1.0f, 1.0f)));
+            const float horiz = std::hypot(d.x, d.z);
+            if (horiz > 1e-4f) {
+                float az = glm::degrees(std::atan2(d.x, d.z));
+                if (az < 0.0f) {
+                    az += 360.0f;
+                }
+                inOutAzDeg = az;
+            }
+        }
+
+        glm::quat GetRotationFromAngles() const {
+            return RotationFromAzimuthElevation(Azimuth, Elevation);
+        }
+
+        // Calculate unit vector pointing toward the sun light source
+        glm::vec3 GetDirection() const {
+            return DirectionFromAzimuthElevation(Azimuth, Elevation);
         }
     };
 

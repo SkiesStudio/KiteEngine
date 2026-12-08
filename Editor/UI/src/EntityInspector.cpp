@@ -443,6 +443,21 @@ namespace Kite {
             if (alreadyAdded) ImGui::BeginDisabled();
             if (ImGui::MenuItem(label.c_str())) {
                 desc->EmplaceDefaultFn(registry, handle);
+                if (desc->TypeName == "DirectionalLightComponent" &&
+                    registry.all_of<DirectionalLightComponent>(handle)) {
+                    auto& dlc = registry.get<DirectionalLightComponent>(handle);
+                    dlc.DirectionMode = SunDirectionMode::TransformRotation;
+                    if (m_Scene && registry.all_of<TransformComponent>(handle)) {
+                        const Entity targetEnt(handle, m_Scene);
+                        const auto& tc = registry.get<TransformComponent>(handle);
+                        const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+                        if (std::abs(glm::dot(glm::normalize(tc.Rotation), identity)) > 0.99999f) {
+                            SceneHierarchyPanel::SyncDirectionalLightTransformFromAngles(targetEnt);
+                        } else {
+                            SceneHierarchyPanel::SyncDirectionalLightAnglesFromTransform(targetEnt);
+                        }
+                    }
+                }
                 m_ComponentSearchFilter[0] = '\0';
                 ImGui::CloseCurrentPopup();
             }

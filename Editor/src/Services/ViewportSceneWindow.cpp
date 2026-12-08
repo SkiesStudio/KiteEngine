@@ -624,6 +624,12 @@ void EditorLayer::RenderSceneViewportWindow() {
                 }
 
                 selectedEntity.RecomputeWorldTransform();
+                if ((m_GizmoType == ImGuizmo::OPERATION::ROTATE || m_GizmoType == ImGuizmo::OPERATION::UNIVERSAL) &&
+                    selectedEntity.HasComponent<Kite::DirectionalLightComponent>()) {
+                    selectedEntity.GetComponent<Kite::DirectionalLightComponent>().DirectionMode =
+                        Kite::SunDirectionMode::TransformRotation;
+                    Kite::SceneHierarchyPanel::SyncDirectionalLightAnglesFromTransform(selectedEntity);
+                }
 
                 // Real-time synchronization with Jolt Physics bodies
                 if (selectedEntity.HasComponent<Kite::RigidBody3D>() && m_PhysicsScene) {

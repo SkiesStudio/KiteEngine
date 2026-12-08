@@ -47,10 +47,16 @@ namespace Kite {
                     dlc.TemperatureK = sunTempK;
                     dlc.Intensity = sunIntensity;
                     dlc.SourceAngleDeg = sunAngleDeg;
+                    if (dlc.DirectionMode == SunDirectionMode::TransformRotation) {
+                        SceneHierarchyPanel::SyncDirectionalLightTransformFromAngles(Entity(handle, scene));
+                    }
                 } else if (dlc.AtmosphereSunIndex == 1) {
                     dlc.Azimuth = moonAzimuthDeg;
                     dlc.Elevation = moonElevationDeg;
                     dlc.Intensity = moonIntensity;
+                    if (dlc.DirectionMode == SunDirectionMode::TransformRotation) {
+                        SceneHierarchyPanel::SyncDirectionalLightTransformFromAngles(Entity(handle, scene));
+                    }
                 }
             }
         }
@@ -358,6 +364,7 @@ namespace Kite {
         auto& sun = sunEnt.AddComponent<DirectionalLightComponent>();
         sun.AtmosphereSunLight = true;
         sun.AtmosphereSunIndex = 0;
+        sun.DirectionMode = SunDirectionMode::TransformRotation;
         sun.Azimuth = 45.0f;
         sun.Elevation = 48.0f;
         sun.UseTemperature = true;
@@ -365,12 +372,15 @@ namespace Kite {
         sun.Intensity = 1.0f;
         sun.SourceAngleDeg = 0.53f;
         sun.CastShadows = true;
+        sunEnt.GetComponent<TransformComponent>().Rotation = sun.GetRotationFromAngles();
+        sunEnt.RecomputeWorldTransform();
 
         Entity moonEnt = scene.CreateEntity("Directional Moon");
         moonEnt.SetParent(rigRoot);
         auto& moon = moonEnt.AddComponent<DirectionalLightComponent>();
         moon.AtmosphereSunLight = true;
         moon.AtmosphereSunIndex = 1;
+        moon.DirectionMode = SunDirectionMode::TransformRotation;
         moon.Azimuth = 225.0f;
         moon.Elevation = -28.0f;
         moon.UseTemperature = false;
@@ -378,6 +388,8 @@ namespace Kite {
         moon.Intensity = 0.25f;
         moon.SourceAngleDeg = 1.6f;
         moon.CastShadows = false;
+        moonEnt.GetComponent<TransformComponent>().Rotation = moon.GetRotationFromAngles();
+        moonEnt.RecomputeWorldTransform();
 
         outSelectedSky = skyEnt;
     }

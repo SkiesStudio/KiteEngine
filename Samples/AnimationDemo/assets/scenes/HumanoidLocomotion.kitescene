@@ -722,7 +722,7 @@ Entities:
       Layer: 0
     TransformComponent:
       Translation: [ 0.000000 , 25.000000 , 0.000000 ]
-      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Rotation: [ 0.839097 , -0.409255 , 0.322099 , 0.157098 ]
       Scale: [ 1.000000 , 1.000000 , 1.000000 ]
     HierarchyComponent:
       Parent: 0
@@ -732,6 +732,7 @@ Entities:
       Color: [ 1.000000 , 0.970000 , 0.920000 ]
       Intensity: 1.050000
       AmbientIntensity: 0.220000
+      DirectionMode: 1
       Azimuth: 42.000000
       Elevation: 52.000000
       CastShadows: true

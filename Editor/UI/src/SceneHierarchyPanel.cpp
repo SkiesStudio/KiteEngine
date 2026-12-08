@@ -400,8 +400,12 @@ namespace Kite {
             if (ImGui::MenuItem("Directional Light")) {
                 spawnSimple([&]() {
                     auto lightEntity = m_Scene->CreateEntity("Directional Light");
-                    lightEntity.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 25.0f, 0.0f);
-                    lightEntity.AddComponent<DirectionalLightComponent>();
+                    auto& tc = lightEntity.GetComponent<TransformComponent>();
+                    tc.Translation = glm::vec3(0.0f, 25.0f, 0.0f);
+                    auto& dlc = lightEntity.AddComponent<DirectionalLightComponent>();
+                    dlc.DirectionMode = SunDirectionMode::TransformRotation;
+                    tc.Rotation = dlc.GetRotationFromAngles();
+                    lightEntity.RecomputeWorldTransform();
                     m_SelectedEntity = lightEntity;
                 }, "Create Directional Light");
             }
@@ -1042,6 +1046,46 @@ namespace Kite {
 
         if (entityDeleted) {
             m_EntitiesToDestroy.push_back(entity);
+        }
+    }
+
+    void SceneHierarchyPanel::SyncDirectionalLightTransformFromAngles(Entity entity) {
+        if (!entity || !entity.HasComponent<DirectionalLightComponent>() || !entity.HasComponent<TransformComponent>()) {
+            return;
+        }
+        const auto& dlc = entity.GetComponent<DirectionalLightComponent>();
+        const glm::quat worldRot = dlc.GetRotationFromAngles();
+        glm::quat localRot = worldRot;
+        if (entity.HasComponent<HierarchyComponent>()) {
+            const auto& hc = entity.GetComponent<HierarchyComponent>();
+            if (hc.InheritTransform) {
+                if (Entity parent = entity.GetParent(); parent) {
+                    const glm::mat4 parentWorld = parent.GetWorldTransform();
+                    auto safeNorm = [](const glm::vec3& v, const glm::vec3& fb) {
+                        const float l = glm::length(v);
+                        return (std::isfinite(l) && l > 1e-6f) ? (v / l) : fb;
+                    };
+                    const glm::vec3 ax = safeNorm(glm::vec3(parentWorld[0]), glm::vec3(1.0f, 0.0f, 0.0f));
+                    const glm::vec3 ay = safeNorm(glm::vec3(parentWorld[1]), glm::vec3(0.0f, 1.0f, 0.0f));
+                    const glm::vec3 az = safeNorm(glm::cross(ax, ay), glm::vec3(0.0f, 0.0f, 1.0f));
+                    const glm::quat parentRot = glm::normalize(
+                        glm::quat_cast(glm::mat3(ax, glm::cross(az, ax), az)));
+                    localRot = glm::normalize(glm::inverse(parentRot) * worldRot);
+                }
+            }
+        }
+        entity.GetComponent<TransformComponent>().Rotation = localRot;
+        entity.RecomputeWorldTransform();
+    }
+
+    void SceneHierarchyPanel::SyncDirectionalLightAnglesFromTransform(Entity entity) {
+        if (!entity || !entity.HasComponent<DirectionalLightComponent>() || !entity.HasComponent<TransformComponent>()) {
+            return;
+        }
+        auto& dlc = entity.GetComponent<DirectionalLightComponent>();
+        const glm::vec3 worldPlusZ = glm::vec3(entity.GetWorldTransform()[2]);
+        if (glm::length(worldPlusZ) > 1e-6f) {
+            DirectionalLightComponent::DirectionToAzimuthElevation(worldPlusZ, dlc.Azimuth, dlc.Elevation);
         }
     }
 

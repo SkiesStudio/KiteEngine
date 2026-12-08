@@ -203,6 +203,7 @@ private:
     bool IsPilotingEntity(Kite::Entity entity) const;
     void SyncPilotedCameraFromController();
     void AppendCameraAndRigGizmos(std::vector<Kite::RenderDebugLine>& outLines, float viewportAspect) const;
+    void AppendDirectionalLightGizmos(std::vector<Kite::RenderDebugLine>& outLines) const;
     void AppendDecalGizmos(std::vector<Kite::RenderDebugLine>& outLines) const;
     void RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseSettings,
                                  const Kite::RenderVolumetricFog* authoredFog,

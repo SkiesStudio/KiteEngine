@@ -210,6 +210,7 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
         }
         AppendCameraAndRigGizmos(extraDebugLines, viewportAspect);
         AppendPhysicsColliderGizmos(extraDebugLines);
+        AppendDirectionalLightGizmos(extraDebugLines);
         AppendDecalGizmos(extraDebugLines);
         if (auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
             selected && m_Scene->GetRegistry().valid((entt::entity)selected) &&

@@ -3120,7 +3120,7 @@ Entities:
       Tag: SunLight
     TransformComponent:
       Translation: [ 0.000000 , 0.000000 , 0.000000 ]
-      Rotation: [ 0.873628 , -0.388964 , 0.267095 , 0.118918 ]
+      Rotation: [ 0.837319 , -0.390448 , 0.346829 , 0.161729 ]
       Scale: [ 1.000000 , 1.000000 , 1.000000 ]
     HierarchyComponent:
       Parent: 0
@@ -3130,6 +3130,7 @@ Entities:
       Color: [ 1.000000 , 0.970000 , 0.920000 ]
       Intensity: 1.000000
       AmbientIntensity: 0.250000
+      DirectionMode: 1
       Azimuth: 45.000000
       Elevation: 50.000000
       CastShadows: true

@@ -102,6 +102,9 @@ namespace Kite {
                                                    std::string* outCode = nullptr,
                                                    DecalMaterialEligibility* outEligibility = nullptr);
 
+        static void SyncDirectionalLightTransformFromAngles(Entity entity);
+        static void SyncDirectionalLightAnglesFromTransform(Entity entity);
+
         static void DrawVec3Control(const std::string& label, glm::vec3& values, float resetValue = 0.0f, float columnWidth = 100.0f, float speed = 0.1f);
         static bool SaveMaterialAsset(const std::filesystem::path& path, const MaterialComponent& mat);
         static bool LoadMaterialAsset(const std::filesystem::path& path, MaterialComponent& mat);

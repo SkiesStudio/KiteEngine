@@ -154,6 +154,90 @@ void EditorLayer::AppendDecalGizmos(std::vector<Kite::RenderDebugLine>& outLines
     }
 }
 
+void EditorLayer::AppendDirectionalLightGizmos(std::vector<Kite::RenderDebugLine>& outLines) const {
+    if (!m_Scene) return;
+
+    const Kite::Entity selected = m_SceneHierarchyPanel.GetSelectedEntity();
+    const entt::entity selectedHandle = selected
+        ? static_cast<entt::entity>(selected)
+        : entt::null;
+
+    auto& reg = m_Scene->GetRegistry();
+    auto view = reg.view<Kite::DirectionalLightComponent, Kite::TransformComponent>();
+    for (auto ent : view) {
+        if (reg.all_of<Kite::EntityStateComponent>(ent)) {
+            const auto& state = reg.get<Kite::EntityStateComponent>(ent);
+            if (!state.EnabledSelf || !state.VisibleSelf) continue;
+        }
+
+        const auto& dlc = view.get<Kite::DirectionalLightComponent>(ent);
+        const glm::mat4 worldMat = m_Scene->GetWorldTransform(ent);
+        const glm::vec3 center = glm::vec3(worldMat[3]);
+        const glm::vec3 worldPlusZ = glm::vec3(worldMat[2]);
+        const float zLen = glm::length(worldPlusZ);
+        const glm::vec3 towardSun = (dlc.DirectionMode == Kite::SunDirectionMode::TransformRotation &&
+                                     std::isfinite(zLen) && zLen > 1e-6f)
+            ? (worldPlusZ / zLen)
+            : dlc.GetDirection();
+        const glm::vec3 emitDir = -towardSun;
+
+        const glm::vec3 refUp = (std::abs(emitDir.y) < 0.92f)
+            ? glm::vec3(0.0f, 1.0f, 0.0f)
+            : glm::vec3(1.0f, 0.0f, 0.0f);
+        const glm::vec3 uAxis = glm::normalize(glm::cross(refUp, emitDir));
+        const glm::vec3 vAxis = glm::cross(emitDir, uAxis);
+
+        const bool isSelected = (ent == selectedHandle);
+        const bool isMoon = (dlc.AtmosphereSunLight && dlc.AtmosphereSunIndex == 1);
+        const float alpha = isSelected ? 0.98f : 0.62f;
+        const glm::vec4 baseCol = isMoon
+            ? glm::vec4(0.62f, 0.82f, 1.0f, alpha)
+            : (dlc.AtmosphereSunLight
+                ? glm::vec4(1.0f, 0.86f, 0.24f, alpha)
+                : glm::vec4(glm::clamp(dlc.Color, glm::vec3(0.35f), glm::vec3(1.0f)), alpha));
+
+        auto emitLine = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec4& c) {
+            outLines.push_back(Kite::RenderDebugLine{ nullptr, a, b, c, true });
+        };
+
+        constexpr float kTwoPi = 6.28318530718f;
+        constexpr int kCircleSegs = 20;
+        const float ringRadius = isSelected ? 0.55f : 0.42f;
+        for (int i = 0; i < kCircleSegs; ++i) {
+            const float a0 = (static_cast<float>(i) / static_cast<float>(kCircleSegs)) * kTwoPi;
+            const float a1 = (static_cast<float>(i + 1) / static_cast<float>(kCircleSegs)) * kTwoPi;
+            emitLine(
+                center + (uAxis * std::cos(a0) + vAxis * std::sin(a0)) * ringRadius,
+                center + (uAxis * std::cos(a1) + vAxis * std::sin(a1)) * ringRadius,
+                baseCol);
+        }
+
+        const float shaftLen = isSelected ? 3.2f : 2.1f;
+        const auto emitArrow = [&](const glm::vec3& start, float len, const glm::vec4& col) {
+            const glm::vec3 tip = start + emitDir * len;
+            emitLine(start, tip, col);
+            const float headLen = len * 0.14f;
+            const float headWidth = len * 0.06f;
+            emitLine(tip, tip - emitDir * headLen + uAxis * headWidth, col);
+            emitLine(tip, tip - emitDir * headLen - uAxis * headWidth, col);
+            emitLine(tip, tip - emitDir * headLen + vAxis * headWidth, col);
+            emitLine(tip, tip - emitDir * headLen - vAxis * headWidth, col);
+        };
+
+        emitArrow(center, shaftLen, baseCol);
+
+        constexpr int kOuterRays = 6;
+        const float outerRadius = ringRadius * 0.82f;
+        const float outerLen = shaftLen * 0.72f;
+        const glm::vec4 outerCol(baseCol.r, baseCol.g, baseCol.b, baseCol.a * 0.78f);
+        for (int i = 0; i < kOuterRays; ++i) {
+            const float ang = (static_cast<float>(i) / static_cast<float>(kOuterRays)) * kTwoPi;
+            const glm::vec3 offset = (uAxis * std::cos(ang) + vAxis * std::sin(ang)) * outerRadius;
+            emitLine(center + offset, center + offset + emitDir * outerLen, outerCol);
+        }
+    }
+}
+
 void EditorLayer::AppendPhysicsColliderGizmos(std::vector<Kite::RenderDebugLine>& outLines) const {
     if (!m_Scene) return;
     auto& reg = m_Scene->GetRegistry();

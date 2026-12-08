@@ -313,6 +313,34 @@ namespace {
         if (ok) {
             std::cout << "[PASS] KiteM46SunlightCouplingTests CPU verification passed.\n";
         }
+        {
+            const std::pair<float, float> kRoundtripAngles[] = {
+                { 0.0f, 0.0f },
+                { 45.0f, 50.0f },
+                { 137.5f, 18.25f },
+                { 225.0f, -28.0f },
+                { 315.0f, 72.5f }
+            };
+            for (const auto& [az, el] : kRoundtripAngles) {
+                const glm::quat q = DirectionalLightComponent::RotationFromAzimuthElevation(az, el);
+                const glm::vec3 rotPlusZ = glm::normalize(glm::mat3_cast(q) * glm::vec3(0.0f, 0.0f, 1.0f));
+                const glm::vec3 expectedDir = DirectionalLightComponent::DirectionFromAzimuthElevation(az, el);
+                ok &= Check(glm::length(rotPlusZ - expectedDir) < 1e-4f,
+                            "RotationFromAzimuthElevation +Z axis must match DirectionFromAzimuthElevation");
+
+                float recoveredAz = 0.0f;
+                float recoveredEl = 0.0f;
+                DirectionalLightComponent::DirectionToAzimuthElevation(rotPlusZ, recoveredAz, recoveredEl);
+                ok &= Check(std::abs(recoveredAz - az) < 1e-2f && std::abs(recoveredEl - el) < 1e-2f,
+                            "DirectionToAzimuthElevation must roundtrip azimuth and elevation cleanly");
+            }
+            float zenithAz = 123.0f;
+            float zenithEl = 0.0f;
+            DirectionalLightComponent::DirectionToAzimuthElevation(glm::vec3(0.0f, 1.0f, 0.0f), zenithAz, zenithEl);
+            ok &= Check(std::abs(zenithAz - 123.0f) < 1e-3f && zenithEl > 89.9f,
+                        "DirectionToAzimuthElevation must preserve azimuth at exact zenith");
+        }
+
         return ok;
     }
 
