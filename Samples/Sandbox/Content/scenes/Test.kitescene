@@ -159,3 +159,83 @@ Entities:
       CullMode: Back
       AlphaCutoff: 0.5
       DepthWrite: true
+  - Entity: 100005
+    TagComponent:
+      Tag: Granite_Rock
+    TransformComponent:
+      Translation: [ 2.500000 , 0.740000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 2.000000 , 2.000000 , 2.000000 ]
+    MeshInstance3D:
+      AssetPath: models/Granite_Rock_pjEr1_High.kite
+      PatternMode: 0
+      TileScale: 1.000000
+      Color1: [ 1.000000 , 1.000000 , 1.000000 , 1.000000 ]
+      Color2: [ 0.800000 , 0.800000 , 0.800000 , 0.800000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    MaterialComponent:
+      AlbedoPath: textures/Granite_Rock/Granite_Rock_BaseColor.jpg
+      UseAlbedoMap: true
+      AlbedoColor: [ 1 , 1 , 1 , 1 ]
+      AOPath: textures/Granite_Rock/Granite_Rock_AO.jpg
+      EmissivePath: 
+      ORMPath: 
+      CustomShaderPath: 
+      TextureMode: SeparateMaps
+      UseAOMap: true
+      UseEmissiveMap: false
+      UseORMMap: false
+      EnableSpecularHighlights: true
+      EnableEnvironmentReflections: true
+      UseCustomShader: false
+      AOStrength: 1
+      DetailNormalStrength: 1
+      DetailUVScale: [ 1 , 1 ]
+      DetailUVOffset: [ 0 , 0 ]
+      RefractionEnabled: false
+      RefractionStrength: 1
+      RefractionIOR: 1.5
+      RefractionThickness: 0.1
+      RefractionTint: [ 1 , 1 , 1 ]
+      ClearcoatStrength: 0
+      ClearcoatRoughness: 0.04
+      AnisotropyStrength: 0
+      AnisotropyRotation: 0
+      SheenEnabled: false
+      SheenColor: [ 1 , 1 , 1 ]
+      SheenRoughness: 0.5
+      SubsurfaceEnabled: false
+      SubsurfaceColor: [ 1 , 0.8 , 0.7 ]
+      SubsurfaceRadius: 1
+      AbsorptionEnabled: false
+      AbsorptionColor: [ 0 , 0 , 0 ]
+      Dispersion: 0
+      RenderQueue: 2000
+      ClearcoatPath: 
+      UseClearcoatMap: false
+      AnisotropyFlowPath: 
+      UseAnisotropyFlowMap: false
+      DetailNormalPath: 
+      UseDetailNormalMap: false
+      DetailMaskPath: 
+      UseDetailMaskMap: false
+      NormalPath: textures/Granite_Rock/Granite_Rock_Normal.jpg
+      UseNormalMap: true
+      NormalStrength: 1
+      RoughnessPath: textures/Granite_Rock/Granite_Rock_Roughness.jpg
+      UseRoughnessMap: true
+      Roughness: 1
+      MetallicPath: 
+      UseMetallicMap: false
+      Metallic: 0
+      EmissionColor: [ 0 , 0 , 0 ]
+      EmissionIntensity: 0
+      UVScale: [ 1 , 1 ]
+      UVOffset: [ 0 , 0 ]
+      SurfaceType: Opaque
+      CullMode: Back
+      AlphaCutoff: 0.5
+      DepthWrite: true
