@@ -3179,3 +3179,32 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteGeometrySurfaceSteadyStateTests PROPERTIES LABELS "render;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM46AtmosphereBugfixParityTests
+    src/Test_M46AtmosphereBugfixParity.cpp
+)
+target_link_libraries(KiteM46AtmosphereBugfixParityTests PRIVATE Kite::Engine)
+if(WIN32)
+    target_link_libraries(KiteM46AtmosphereBugfixParityTests PRIVATE d3d12)
+endif()
+target_compile_definitions(KiteM46AtmosphereBugfixParityTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM46AtmosphereBugfixParityTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM46AtmosphereBugfixParityTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM46AtmosphereBugfixParityTests
+    COMMAND KiteM46AtmosphereBugfixParityTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM46AtmosphereBugfixParityTests PROPERTIES LABELS "atmosphere;skybox;cpu;m46" TIMEOUT 120)
+add_test(
+    NAME KiteM46AtmosphereBugfixParityTests_GPU
+    COMMAND KiteM46AtmosphereBugfixParityTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM46AtmosphereBugfixParityTests_GPU PROPERTIES LABELS "atmosphere;skybox;gpu;m46;validation" TIMEOUT 300)

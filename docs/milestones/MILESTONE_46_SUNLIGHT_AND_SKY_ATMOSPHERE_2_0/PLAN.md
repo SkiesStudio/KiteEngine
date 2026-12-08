@@ -1,6 +1,6 @@
 # Milestone 46 — Sunlight & SkyAtmosphere 2.0 Plan
 
-- **Status:** **Proposed** (`4` Release Waves / `8` Batches `M46-A0`..`M46-D2` / `16` Atomic Checkpoints `M46-A0.1` → `M46-D2.2`) across Phases `75.0`–`75.3`, covering **12 canonical requirements (`C46-01`..`C46-12`)**.
+- **Status:** **In Progress — Wave 0 Verified** (`4` Release Waves / `8` Batches `M46-A0`..`M46-D2` / `16` Atomic Checkpoints `M46-A0.1` → `M46-D2.2`; `M46-A0.1`..`M46-A1.2` completed & verified) across Phases `75.0`–`75.3`, covering **12 canonical requirements (`C46-01`..`C46-12`)**.
 - **Baseline:** Post-[**M37**](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) (`PhysicalAtmosphere`, `DynamicSkyIBL`, `VolumetricCloudPass`, `ToneMapping`), [**M36B**](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/PLAN.md) (`RenderFrameBlackboard`, Reversed-Z), [**M37B**](../MILESTONE_37B_RENDER_POLISH_AND_CONCURRENCY/PLAN.md) (`VisDeferredTileClassify`, live `RenderWorker`), [**M40**](../MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/PLAN.md) (`Editor/UI`), and [**M43–M45**](../MILESTONE_45_FOLIAGE_2_0/PLAN.md) (Open-World Terrain, Nanite 2.0 & Foliage 2.0).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
 - **Watchdog & Build Governance:** Wrap every multi-second build, CTest, capture, and export command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...`, use `-j 8` for builds & pure-CPU (`-L cpu -j 8`) tests, and keep `-L gpu` tests sequential (`-j 1`) per [`GEMINI.md`](../../../GEMINI.md). Keep all modified C++ translation units `<= 1,000` lines and `0` architecture violations under [`scripts/check_architecture.py`](../../../scripts/check_architecture.py).
@@ -65,9 +65,9 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C46-01` | Fix inverted `cosHorizon` (`sqrt(r² - groundR²)/r` → `groundR/r`) in `PhysicalAtmosphere.hlsl`, `AtmosphericSkybox.hlsl`, & `DynamicSkyIBL.hlsl` | `M46-A0.1`, `M46-A1.2` | §1.1, §4.1 | `KiteM46AtmosphereBugfixParityTests` | Proposed |
-| `C46-02` | Resolve D3D12 static root-sampler `(s0, space0)` collision w/ `ImGui_ImplDX12` (`POINT` banding elimination across D3D12/Vulkan) | `M46-A0.2`, `M46-A1.2` | §1.2, §4.1 | `KiteM46AtmosphereBugfixParityTests` | Proposed |
-| `C46-03` | Separate `0.00462512 rad` Physical sun size vs Procedural default, add `ToneMapping`/`Skybox` dithering & sync `LightingComponentPersistence.hpp` | `M46-A1.1`, `M46-A1.2` | §1.3, §4.1 | `KiteM46AtmosphereBugfixParityTests` | Proposed |
+| `C46-01` | Fix inverted `cosHorizon` (`sqrt(r² - groundR²)/r` → `groundR/r`) in `PhysicalAtmosphere.hlsl`, `AtmosphericSkybox.hlsl`, & `DynamicSkyIBL.hlsl` | `M46-A0.1`, `M46-A1.2` | §1.1, §4.1 | `KiteM46AtmosphereBugfixParityTests` | Verified (Wave 0) |
+| `C46-02` | Resolve D3D12 static root-sampler `(s0, space0)` collision w/ `ImGui_ImplDX12` (`POINT` banding elimination across D3D12/Vulkan) | `M46-A0.2`, `M46-A1.2` | §1.2, §4.1 | `KiteM46AtmosphereBugfixParityTests` | Verified (Wave 0) |
+| `C46-03` | Separate `0.00462512 rad` Physical sun size vs Procedural default, add `ToneMapping`/`Skybox` dithering & sync `LightingComponentPersistence.hpp` | `M46-A1.1`, `M46-A1.2` | §1.3, §4.1 | `KiteM46AtmosphereBugfixParityTests` | Verified (Wave 0) |
 | `C46-04` | Atmospheric `TransmittanceLUT` coupling on `DirectionalLight` & `FroxelFog` (`AtmosphereSunLight`, Sun 0 / Moon 1 horizon crossfade) | `M46-B1.1`, `M46-B2.2` | §1.4, §4.2 | `KiteM46SunlightCouplingTests` | Proposed |
 | `C46-05` | Kelvin `Temperature` (`1500–15000 K`), Lux/EV presets, unified `SourceAngleDeg` (sky/specular/VSM PCSS), & `SunDirectionMode` | `M46-B1.2`, `M46-B2.2` | §1.4–§1.5, §4.2 | `KiteM46SunlightCouplingTests` | Proposed |
 | `C46-06` | Interactive Viewport `Ctrl + L` Sun Orbit w/ Undo coalescing, HUD compass & updated `DirectionalLight` Inspector | `M46-B2.1`, `M46-B2.2` | §1.5, §4.4 | `KiteM46SunlightCouplingTests` | Proposed |
