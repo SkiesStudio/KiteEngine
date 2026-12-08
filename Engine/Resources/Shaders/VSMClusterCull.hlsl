@@ -17,7 +17,7 @@
 #define VSM_PAGE_FLAG_DIRTY                0x00004000u
 #define VSM_CULL_FLAG_HAS_VPAG_REQUESTS    0x00000100u
 #define VSM_CULL_SW_THRESH_MASK            0x000000FFu
-#define VSM_MAX_BVH_DEPTH                  8u
+#define VSM_MAX_BVH_DEPTH                  10u
 #define VSM_MAX_PAGE_SPAN_CLAMP            32u
 
 struct VSMViewDesc {
@@ -752,17 +752,29 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
         }
 
         bool isLeaf = (slot.Flags & KITE_CBVH_SLOT_FLAG_LEAF) != 0u;
-        float parentErrWorld = max(slot.BoundsMinAndMaxParentError.w * instScale, 0.0);
+        float maxParentErr = slot.BoundsMinAndMaxParentError.w;
+        float minSelfErr = slot.BoundsMaxAndMinSelfError.w;
+        float parentErrWorld = max(maxParentErr * instScale, 0.0);
         float targetErrWorld = max(view.ProjectionParams.x * 3.5, 1e-4);
-        bool canDescend = !isLeaf && (qn.LevelPass + 1u < VSM_MAX_BVH_DEPTH) && (parentErrWorld > targetErrWorld);
+        if (maxParentErr < 1e29 && parentErrWorld <= targetErrWorld) {
+            continue;
+        }
+        if (!hasVPAG && !isDeformed && minSelfErr > 0.0) {
+            float minSelfErrWorld = max(minSelfErr * instScale, 0.0);
+            if (minSelfErrWorld > targetErrWorld) {
+                continue;
+            }
+        }
 
-        if (canDescend) {
-            VSMCullQueueNode childNode;
-            childNode.InstanceIndex = qn.InstanceIndex;
-            childNode.ViewIndex = qn.ViewIndex;
-            childNode.BVHNodeOrTag = slot.ChildOffset;
-            childNode.LevelPass = qn.LevelPass + 1u;
-            PushTraverseNode(dst, childNode);
+        if (!isLeaf) {
+            if (qn.LevelPass + 1u < VSM_MAX_BVH_DEPTH) {
+                VSMCullQueueNode childNode;
+                childNode.InstanceIndex = qn.InstanceIndex;
+                childNode.ViewIndex = qn.ViewIndex;
+                childNode.BVHNodeOrTag = slot.ChildOffset;
+                childNode.LevelPass = qn.LevelPass + 1u;
+                PushTraverseNode(dst, childNode);
+            }
             continue;
         }
 
@@ -770,6 +782,9 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
         for (uint ci = 0u; ci < leafCount; ++ci) {
             uint idxAddr = dagRoot + cbvh.ClusterIndicesByteOffset + (slot.ChildOffset + ci) * 4u;
             uint clusterNodeIdx = isDeformed ? g_DeformedArena.Load(idxAddr) : g_GeometryArena.Load(idxAddr);
+            if (clusterNodeIdx >= cbvh.TotalDAGNodeCount) {
+                continue;
+            }
             GPUClusterDAGNode cnode;
             if (isDeformed) {
                 cnode = KiteLoadDAGNode(g_DeformedArena, dagRoot, cbvh.DAGNodesByteOffset, clusterNodeIdx);
@@ -832,6 +847,13 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
                 if (vpagCoarserFallback) {
                     AddCullCounterWave(7u);
                 }
+            } else if (!isDeformed) {
+                float parErr = KiteLoadClusterParentError(g_GeometryArena, dagRoot, cbvh.ParentErrorsByteOffset, clusterNodeIdx);
+                float selfErrWorld = max(cnode.ConeAxisAndError.w * instScale, 0.0);
+                float nodeParentErrWorld = (parErr >= 1e29) ? 1e30f : max(parErr * instScale, 0.0);
+                if (selfErrWorld > targetErrWorld || nodeParentErrWorld <= targetErrWorld) {
+                    continue;
+                }
             }
 
             if (IsVSMClusterConeCulled(view, inst, cnode.SelfSphere, cnode.ConeApexAndCutoff, cnode.ConeAxisAndError.xyz)) {
@@ -865,8 +887,10 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
                 sc.Flags = KITE_SELECTED_CLUSTER_DEFORMED_ARENA;
             } else {
                 sc.ClusterIndex = clusterNodeIdx;
-                sc.FirstIndex = cnode.IndexRangeAndMeta.x;
-                sc.BaseVertex = int(inst.PrimaryGeometryAndMatGen.z);
+                sc.FirstIndex = (cbvh.IndicesByteOffset > 0u)
+                    ? (((dagRoot + cbvh.IndicesByteOffset) >> 2u) + cnode.IndexRangeAndMeta.x)
+                    : cnode.IndexRangeAndMeta.x;
+                sc.BaseVertex = asint(inst.ArenaOffsets.x >> 6u);
                 sc.Flags = ((cnode.LinksAndFlags.w & KITE_VIS_MATERIAL_FLAG_QUANTIZED_CDAG) != 0u)
                     ? KITE_SELECTED_CLUSTER_QUANTIZED_CDAG
                     : 0u;

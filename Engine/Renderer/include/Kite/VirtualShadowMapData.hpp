@@ -264,7 +264,7 @@ namespace Kite {
     inline constexpr uint32_t kVSMMaxSelectedClusters = 65536u;
     inline constexpr uint32_t kVSMMaxTileBins         = 131072u;
     inline constexpr uint32_t kVSMMaxCullQueueNodes   = 65536u;
-    inline constexpr uint32_t kVSMMaxBVHDepth         = 8u;
+    inline constexpr uint32_t kVSMMaxBVHDepth         = 10u;
 
     constexpr uint32_t VSMPackCoord16(uint32_t x, uint32_t y) noexcept {
         return (x & 0xFFFFu) | ((y & 0xFFFFu) << 16u);

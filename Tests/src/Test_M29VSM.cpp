@@ -1,3 +1,4 @@
+#include <Kite/AssetSerializer.hpp>
 #include <Kite/DecalComponents.hpp>
 #include <Kite/DecalData.hpp>
 #include <Kite/EngineSubsystem.hpp>
@@ -8,6 +9,7 @@
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/StaticClusterDAG.hpp>
 #include "Test_MinimalRenderSettings.hpp"
 #include <Kite/ViewRequest.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
@@ -618,6 +620,111 @@ namespace {
                     ok &= Check(shadowedMeanLuma >= 0.0f && litMeanLuma > 0.05f &&
                                 litMeanLuma > shadowedMeanLuma * 1.15f,
                                 std::string(tag) + ": VSM receiver sampling must visibly darken shadowed floor pixels vs lit floor");
+                }
+
+                // 1g. Verify non-VPAG static ClusterDAG (CBVH with IndicesByteOffset > 0) casts VSM directional shadow
+                {
+                    KiteMeshSource dagSrc{};
+                    dagSrc.Name = "M29StaticClusterDAGSphere";
+                    const uint32_t stacks = 24u;
+                    const uint32_t slices = 40u;
+                    const float radius = 0.65f;
+                    const float kPi = 3.14159265359f;
+                    dagSrc.Vertices.push_back({ 0.0f, radius, 0.0f });
+                    dagSrc.Normals.push_back({ 0.0f, 1.0f, 0.0f });
+                    dagSrc.UVs.push_back({ 0.5f, 0.0f });
+                    for (uint32_t st = 1u; st < stacks; ++st) {
+                        const float phi = kPi * static_cast<float>(st) / static_cast<float>(stacks);
+                        const float y = std::cos(phi);
+                        const float r = std::sin(phi);
+                        for (uint32_t sl = 0u; sl < slices; ++sl) {
+                            const float theta = 2.0f * kPi * static_cast<float>(sl) / static_cast<float>(slices);
+                            const float x = r * std::cos(theta);
+                            const float z = r * std::sin(theta);
+                            dagSrc.Vertices.push_back(glm::vec3(x, y, z) * radius);
+                            dagSrc.Normals.push_back(glm::normalize(glm::vec3(x, y, z)));
+                            dagSrc.UVs.push_back({ static_cast<float>(sl) / static_cast<float>(slices),
+                                                  static_cast<float>(st) / static_cast<float>(stacks) });
+                        }
+                    }
+                    const uint32_t southIdx = static_cast<uint32_t>(dagSrc.Vertices.size());
+                    dagSrc.Vertices.push_back({ 0.0f, -radius, 0.0f });
+                    dagSrc.Normals.push_back({ 0.0f, -1.0f, 0.0f });
+                    dagSrc.UVs.push_back({ 0.5f, 1.0f });
+                    for (uint32_t sl = 0u; sl < slices; ++sl) {
+                        const uint32_t next = (sl + 1u) % slices;
+                        dagSrc.Indices.insert(dagSrc.Indices.end(), { 0u, 1u + next, 1u + sl });
+                    }
+                    for (uint32_t st = 0u; st + 2u < stacks; ++st) {
+                        const uint32_t row0 = 1u + st * slices;
+                        const uint32_t row1 = row0 + slices;
+                        for (uint32_t sl = 0u; sl < slices; ++sl) {
+                            const uint32_t next = (sl + 1u) % slices;
+                            const uint32_t a = row0 + sl, b = row0 + next, c = row1 + sl, d = row1 + next;
+                            dagSrc.Indices.insert(dagSrc.Indices.end(), { a, b, c, b, d, c });
+                        }
+                    }
+                    const uint32_t lastRow = 1u + (stacks - 2u) * slices;
+                    for (uint32_t sl = 0u; sl < slices; ++sl) {
+                        const uint32_t next = (sl + 1u) % slices;
+                        dagSrc.Indices.insert(dagSrc.Indices.end(), { lastRow + sl, lastRow + next, southIdx });
+                    }
+
+                    const auto dagBuild = StaticClusterDAGBuilder::Build(dagSrc);
+                    auto cbvh = std::make_shared<std::vector<uint8_t>>();
+                    std::string packErr;
+                    const bool packed = dagBuild.Success &&
+                        dagBuild.Data.LevelCount > 1u &&
+                        StaticClusterDAGBuilder::PackGPUBVHBlob(dagBuild.Data, *cbvh, &packErr, true);
+                    auto dagMesh = RHI::RHIMesh::CreateFromRaw(
+                        dagSrc.Vertices, dagSrc.Indices, dagSrc.Normals, dagSrc.UVs,
+                        glm::vec4(1.0f), "M29StaticClusterDAGSphere");
+                    auto dagView = dagMesh ? dagMesh->CaptureView() : nullptr;
+                    ok &= Check(packed && dagMesh && dagView && dagView->IsValid(),
+                                std::string(tag) + ": Static ClusterDAG CBVH build/pack failed: " +
+                                dagBuild.ErrorMessage + " " + packErr);
+
+                    if (packed && dagView && dagView->IsValid()) {
+                        RenderWorld dagShadowWorld = shadowProbeWorld;
+                        RenderMeshRecord dagRec{};
+                        dagRec.NativeMesh = dagMesh;
+                        dagRec.NativeView = dagView;
+                        dagRec.CBVHBlob = cbvh;
+                        dagRec.ProceduralAssetKey = 0xD465BAD0ull;
+                        RenderMeshInstance dagInst = dagShadowWorld.Meshes[1];
+                        const RenderMaterialRecord dagMatRec = dagShadowWorld.GetMaterialRecord(dagInst);
+                        dagInst.EntityID = 109u;
+                        dagInst.StableUUID = 109ull;
+                        dagShadowWorld.Meshes.pop_back();
+                        dagShadowWorld.EmplaceMeshInstance(dagInst, dagRec, dagMatRec);
+
+                        VSMCullTelemetry dagCull{};
+                        bool dagCullOk = false;
+                        for (int pf = 0; pf < 2; ++pf) {
+                            renderer.RenderWorldView(dagShadowWorld, cam, &col, &dep, settings, nullptr, viewTargets, pf == 0);
+                            ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                        std::string(tag) + ": Static ClusterDAG VSM shadow probe frame must succeed");
+                            if (pf == 0) {
+                                dagCullOk = renderer.ReadbackLastVSMCullTelemetryForTest(dagCull);
+                            }
+                        }
+                        std::vector<uint32_t> colorPixels;
+                        readbackColorPixels(colorPixels);
+                        int shPx = 0, shPy = 0, litPx = 0, litPy = 0;
+                        const float shadowedMeanLuma = samplePatchLuma(colorPixels, cam, { -0.65f, -0.75f, -3.11f }, shPx, shPy);
+                        const float litMeanLuma = samplePatchLuma(colorPixels, cam, { 1.25f, -0.75f, -3.00f }, litPx, litPy);
+                        std::cout << "[DIAG-1G] " << tag
+                                  << " Clusters=" << dagCull.SurvivedClusters
+                                  << " Bins=" << (dagCull.SWBinnedTiles + dagCull.HWBinnedTiles)
+                                  << " Shadowed(" << shPx << "," << shPy << ")=" << shadowedMeanLuma
+                                  << " Lit(" << litPx << "," << litPy << ")=" << litMeanLuma << "\n";
+                        ok &= Check(dagCullOk && dagCull.SurvivedClusters > 0u &&
+                                    (dagCull.SWBinnedTiles + dagCull.HWBinnedTiles) > 0u,
+                                    std::string(tag) + ": Static ClusterDAG must emit VSM shadow clusters and dirty bins");
+                        ok &= Check(shadowedMeanLuma >= 0.0f && litMeanLuma > 0.05f &&
+                                    litMeanLuma > shadowedMeanLuma * 1.15f,
+                                    std::string(tag) + ": Static ClusterDAG caster must visibly darken shadowed floor pixels in VSM");
+                    }
                 }
             } else {
                 ok &= Check(false, std::string(tag) + ": Main view VSMManager must exist");
