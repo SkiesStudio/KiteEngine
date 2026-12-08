@@ -73,6 +73,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/RayTracingASManager_TLASAndRefit.cpp
     src/Passes/RTSVGFDenoiser.cpp
     src/Passes/RayTracedShadowPass.cpp
+    src/Passes/RayTracedReflectionPass.cpp
     src/Passes/ShadowPass.cpp
     src/Passes/SceneDrawListBuilder.cpp
     src/Passes/SceneDrawListBuilder_SortAndPrepare.cpp

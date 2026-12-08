@@ -11,6 +11,7 @@
 #include "Passes/HiZGenerationPass.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
 #include "Passes/PostProcessPass.hpp"
+#include "Passes/RayTracedReflectionPass.hpp"
 #include "Passes/RayTracedShadowPass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
 #include "Passes/ScreenSpaceReflectionPass.hpp"
@@ -405,6 +406,26 @@ namespace Kite {
 
         vis.GeometrySurfaceReady = m_GeometrySurfacePass && m_GeometrySurfacePass->IsInitialized();
         const bool hasValidNormalTarget = m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && vis.GeometrySurfaceReady;
+        const bool wantRTReflections = settings.EnableSSR &&
+            settings.SSRBackend == SSRBackendMode::RTReflection &&
+            settings.EnableRayTracing && settings.EnableRTReflections &&
+            inputs.requestRayTracing;
+        lt.UseRTReflections = wantRTReflections &&
+            !base.CaptureActive && !base.PlanarActive && base.SampleCount == 1 &&
+            inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
+            s.earlyRoute.RayTracingMode == RayTracingIntegrationMode::ActiveM16RT &&
+            m_RayTracingASManager && m_RayTracingASManager->IsInitialized() &&
+            m_RayTracedReflectionPass && m_RayTracedReflectionPass->IsInitialized() &&
+            hasValidNormalTarget && (m_OpaqueSceneNormal->GetSRV() != nullptr) &&
+            (base.UseTransientIntermediates
+                ? viewTargets->GetDesc().EnableReflectionTerms
+                : (hasCommittedColor && hasCommittedDepth)) &&
+            viewTargets->Get(RHIViewTarget::ReflectionEnvironment) &&
+            viewTargets->Get(RHIViewTarget::ReflectionResponse);
+        if (lt.UseRTReflections) {
+            lt.UseSSR = false;
+            lt.NeedHiZ = lt.UseHiZVisual;
+        }
         const bool wantRTShadows = settings.EnableRayTracing && settings.EnableRTShadows && inputs.requestRayTracing;
         lt.UseRTShadows = wantRTShadows &&
             !base.CaptureActive && !base.PlanarActive && base.SampleCount == 1 &&
@@ -417,17 +438,23 @@ namespace Kite {
         vis.UseSurfaceNormalPrepass = !vis.UseDecals &&
             (lt.UseGTAO || (lt.UseRTShadows && !s.earlyRoute.VisibilityBufferActive)) &&
             hasValidNormalTarget;
-        vis.UsePostOpaqueSurfaceNormal = (lt.UseSSR || lt.UsePlanarResolve || lt.UseSSS) &&
+        vis.UsePostOpaqueSurfaceNormal = (lt.UseSSR || lt.UseRTReflections || lt.UsePlanarResolve || lt.UseSSS) &&
             hasValidNormalTarget && (vis.UseDecals || !vis.UseSurfaceNormalPrepass);
         vis.UseSurfaceNormal = vis.UseSurfaceNormalPrepass || vis.UsePostOpaqueSurfaceNormal;
+        bool useScreenReflectionMRT = lt.UseSSR || lt.UseRTReflections;
         m_DrawListBuilder->FilterCustomCapabilities(
             world, m_CustomProgramCache, *m_Device,
-            lt.UseSSR, lt.UsePlanarResolve, lt.UseSSS, vis.UseSurfaceNormal,
+            useScreenReflectionMRT, lt.UsePlanarResolve, lt.UseSSS, vis.UseSurfaceNormal,
             hasValidNormalTarget, viewCtx, m_ActiveViewOverrides);
+        if (!useScreenReflectionMRT) {
+            lt.UseSSR = false;
+            lt.UseRTReflections = false;
+            lt.NeedHiZ = lt.UseHiZVisual;
+        }
         if (vis.UseSurfaceNormalPrepass) {
             vis.UseSurfaceNormal = true;
         }
-        lt.UseReflectionMRTAtSetup = lt.UseSSR || lt.UsePlanarResolve;
+        lt.UseReflectionMRTAtSetup = lt.UseSSR || lt.UseRTReflections || lt.UsePlanarResolve;
         vis.NormalPassName = vis.UseSurfaceNormalPrepass ? "SurfaceNormalPrepass" : "SurfaceNormal";
 
         pp.UseBloom = settings.EnableBloom && base.SampleCount == 1 &&
@@ -531,14 +558,14 @@ namespace Kite {
             m_PostProcessPass && m_PostProcessPass->IsMotionBlurReady() &&
             m_IntermediateHDRTarget && m_IntermediateHDRTarget->IsValid();
 
-        const bool anyPostOpaqueDepthConsumer = lt.UseSSS || lt.NeedHiZ || lt.UsePlanarResolve ||
+        const bool anyPostOpaqueDepthConsumer = lt.UseSSS || lt.NeedHiZ || lt.UseRTReflections || lt.UsePlanarResolve ||
             atmo.UseVolumetricClouds || pp.UseFog || base.CopyRefraction || base.CopyVFXDepth ||
             pp.UseTAA || pp.UseDOF || pp.UseMotionBlur;
         base.PostOpaqueNeedsOwnDepth = anyPostOpaqueDepthConsumer &&
             (!base.SceneDepthHasSRV || base.CopyRefraction || base.CopyVFXDepth);
         base.NeedsTransientOpaqueDepth = base.UseTransientIntermediates &&
             (vis.UseSurfaceNormalPrepass || (vis.UseDecals && lt.UseGTAO) || base.PostOpaqueNeedsOwnDepth);
-        base.PreTransparentSwaps = (lt.UseSSS ? 1u : 0u) + (lt.UseSSR ? 1u : 0u) + (pp.UseFog ? 1u : 0u);
+        base.PreTransparentSwaps = (lt.UseSSS ? 1u : 0u) + ((lt.UseSSR || lt.UseRTReflections) ? 1u : 0u) + (pp.UseFog ? 1u : 0u);
         base.NeedsTransientOpaqueColor = base.UseTransientIntermediates &&
             (base.PreTransparentSwaps > 0u || lt.UsePlanarResolve || base.CopyRefraction || pp.UseBloom ||
              (!base.UseToneMap && (pp.UseAutoExposure || pp.UseTAA)));

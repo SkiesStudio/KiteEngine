@@ -138,7 +138,7 @@ namespace Kite {
             passOrder.push_back(M23Pass::ForwardFallbackAndSkeletalCoverage);
             passOrder.push_back(M23Pass::ReceiverSurfacePrep);
             passOrder.push_back(M23Pass::VisibilityResolve);
-            if (lt.UseSSR || lt.UsePlanarResolve) passOrder.push_back(M23Pass::SharedIndirectSpecularResolve);
+            if (lt.UseSSR || lt.UseRTReflections || lt.UsePlanarResolve) passOrder.push_back(M23Pass::SharedIndirectSpecularResolve);
             if (base.AllowCaptureTransparent) passOrder.push_back(M23Pass::TransparentForward);
             if (base.UseToneMap || pp.UseBloom || base.UseFXAA || pp.UseTAA) passOrder.push_back(M23Pass::PostProcess);
             std::string orderErr;

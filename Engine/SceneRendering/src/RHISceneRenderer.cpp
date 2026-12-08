@@ -20,6 +20,7 @@
 #include "Passes/PlanarReflectionPass.hpp"
 #include "Passes/PostProcessPass.hpp"
 #include "Passes/RayTracedShadowPass.hpp"
+#include "Passes/RayTracedReflectionPass.hpp"
 #include "Passes/ReflectionCapturePass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
 #include "Passes/ScreenSpaceReflectionPass.hpp"
@@ -168,6 +169,7 @@ namespace Kite {
           m_ComputeSkinningArena(std::make_unique<ComputeSkinningArena>()),
           m_RayTracingASManager(std::make_unique<RayTracingASManager>()),
           m_RayTracedShadowPass(std::make_unique<Passes::RayTracedShadowPass>()),
+          m_RayTracedReflectionPass(std::make_unique<Passes::RayTracedReflectionPass>()),
           m_VisibilityBufferScenePass(std::make_unique<Passes::VisibilityBufferScenePass>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
@@ -393,8 +395,13 @@ namespace Kite {
             if (!m_RayTracingASManager->Init(device)) {
                 KITE_CORE_WARN("RHISceneRenderer: RayTracingASManager init failed ({0})",
                                m_RayTracingASManager->GetDiagnostic());
-            } else if (m_RayTracedShadowPass && !m_RayTracedShadowPass->Init(device)) {
-                KITE_CORE_WARN("RHISceneRenderer: RayTracedShadowPass init failed");
+            } else {
+                if (m_RayTracedShadowPass && !m_RayTracedShadowPass->Init(device)) {
+                    KITE_CORE_WARN("RHISceneRenderer: RayTracedShadowPass init failed");
+                }
+                if (m_RayTracedReflectionPass && !m_RayTracedReflectionPass->Init(device)) {
+                    KITE_CORE_WARN("RHISceneRenderer: RayTracedReflectionPass init failed");
+                }
             }
         }
 
@@ -542,6 +549,7 @@ namespace Kite {
         if (m_VisibilityBufferScenePass) m_VisibilityBufferScenePass->Shutdown();
         m_LastEffectiveViewRoute = {};
         m_LastReceiverSurfaceStats = {};
+        if (m_RayTracedReflectionPass) m_RayTracedReflectionPass->Shutdown();
         if (m_RayTracedShadowPass) m_RayTracedShadowPass->Shutdown();
         if (m_RayTracingASManager) m_RayTracingASManager->Shutdown();
         if (m_ComputeSkinningArena) m_ComputeSkinningArena->Shutdown();
@@ -845,9 +853,15 @@ namespace Kite {
             m_GTAOPass->Shutdown();
             if (!m_GTAOPass->Init(*m_Device)) return false;
         }
-        if (flags.SSR && m_SSRPass) {
-            m_SSRPass->Shutdown();
-            if (!m_SSRPass->Init(*m_Device)) return false;
+        if (flags.SSR) {
+            if (m_SSRPass) {
+                m_SSRPass->Shutdown();
+                if (!m_SSRPass->Init(*m_Device)) return false;
+            }
+            if (m_RayTracedReflectionPass) {
+                m_RayTracedReflectionPass->Shutdown();
+                if (!m_RayTracedReflectionPass->Init(*m_Device)) return false;
+            }
         }
         if (flags.Planar && m_PlanarReflectionPass) {
             m_PlanarReflectionPass->Shutdown();

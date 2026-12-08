@@ -190,9 +190,9 @@ namespace Kite {
             addSeqPass("SSSBlurV", std::move(blurVUses));
         }
 
-        if (lt.UseSSR || lt.UseHiZVisual) {
-            ensurePostOpaqueDepthReady("SSR");
-            if (lt.UseSSR) {
+        if (lt.UseSSR || lt.UseRTReflections || lt.UseHiZVisual) {
+            ensurePostOpaqueDepthReady(lt.UseRTReflections ? "RTRefl" : "SSR");
+            if (lt.UseSSR || lt.UseRTReflections) {
                 bool readsOpaque = false;
                 bool writesOpaque = false;
                 if (tp.ResOpaqueColor != kInvalidTRes) {
@@ -203,28 +203,38 @@ namespace Kite {
                         writesOpaque = true;
                         simSSROpaqueInputWasB = false;
                     } else {
-                        addSeqPass("SSR_ColorCopy", { { tp.ResOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+                        addSeqPass(lt.UseRTReflections ? "RTRefl_ColorCopy" : "SSR_ColorCopy",
+                                   { { tp.ResOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
                         readsOpaque = true;
                         simSSROpaqueInputWasB = true;
                     }
                 }
                 if (canPingPongPreTransp) simInSlotB = !simInSlotB;
 
-                std::vector<TGraph::Use> ssrGenUses;
-                for (uint32_t level = 0; level < 4u; ++level) {
-                    ssrGenUses.push_back({ tp.ResSSRColors[level], TUsage::Storage, TAccess::Write, TLoad::None });
+                if (lt.UseSSR) {
+                    std::vector<TGraph::Use> ssrGenUses;
+                    for (uint32_t level = 0; level < 4u; ++level) {
+                        ssrGenUses.push_back({ tp.ResSSRColors[level], TUsage::Storage, TAccess::Write, TLoad::None });
+                    }
+                    if (readsOpaque) ssrGenUses.push_back({ tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                    addSeqPass("SSRColorPyramid", std::move(ssrGenUses));
+
+                    std::vector<TGraph::Use> ssrCompUses{ { tp.ResScreenStorage, TUsage::Storage, TAccess::Write, TLoad::None } };
+                    if (readsOpaque) ssrCompUses.push_back({ tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                    pushPostOpaqueDepthRead(ssrCompUses);
+                    addSeqPass("SSRCompute", std::move(ssrCompUses));
+                } else {
+                    std::vector<TGraph::Use> rtReflTraceUses;
+                    pushPostOpaqueDepthRead(rtReflTraceUses);
+                    addSeqPass("RTReflTrace", std::move(rtReflTraceUses));
                 }
-                if (readsOpaque) ssrGenUses.push_back({ tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read });
-                addSeqPass("SSRColorPyramid", std::move(ssrGenUses));
 
-                std::vector<TGraph::Use> ssrCompUses{ { tp.ResScreenStorage, TUsage::Storage, TAccess::Write, TLoad::None } };
-                if (readsOpaque) ssrCompUses.push_back({ tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read });
-                pushPostOpaqueDepthRead(ssrCompUses);
-                addSeqPass("SSRCompute", std::move(ssrCompUses));
-
-                std::vector<TGraph::Use> ssrApplyUses{ { tp.ResScreenStorage, TUsage::ShaderResource, TAccess::Read } };
-                for (uint32_t level = 0; level < 4u; ++level) {
-                    ssrApplyUses.push_back({ tp.ResSSRColors[level], TUsage::ShaderResource, TAccess::Read });
+                std::vector<TGraph::Use> ssrApplyUses;
+                if (lt.UseSSR) {
+                    ssrApplyUses.push_back({ tp.ResScreenStorage, TUsage::ShaderResource, TAccess::Read });
+                    for (uint32_t level = 0; level < 4u; ++level) {
+                        ssrApplyUses.push_back({ tp.ResSSRColors[level], TUsage::ShaderResource, TAccess::Read });
+                    }
                 }
                 if (writesOpaque) ssrApplyUses.push_back({ tp.ResOpaqueColor, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
                 else if (readsOpaque) ssrApplyUses.push_back({ tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read });
@@ -233,7 +243,7 @@ namespace Kite {
                     simFXAAWritten = true;
                 }
                 pushPostOpaqueDepthRead(ssrApplyUses);
-                addSeqPass("SSRApply", std::move(ssrApplyUses));
+                addSeqPass(lt.UseSSR ? "SSRApply" : "RTReflApply", std::move(ssrApplyUses));
             } else {
                 std::vector<TGraph::Use> hizUses;
                 pushPostOpaqueDepthRead(hizUses);
@@ -245,7 +255,7 @@ namespace Kite {
             ensurePostOpaqueDepthReady("Planar");
             std::vector<TGraph::Use> planarUses;
             if (tp.ResOpaqueColor != kInvalidTRes) {
-                if (lt.UseSSR) {
+                if (lt.UseSSR || lt.UseRTReflections) {
                     if (simSSROpaqueInputWasB) planarUses.push_back({ tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read });
                 } else {
                     addSeqPass("Planar_ColorCopy", { { tp.ResOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
@@ -407,7 +417,7 @@ namespace Kite {
             mixFlag(base.UseToneMap, 9); mixFlag(base.UseFXAA, 10); mixFlag(lt.UseHiZVisual, 11);
             mixFlag(base.PostOpaqueNeedsOwnDepth, 12); mixFlag(vis.UseDecals, 13); mixFlag(vis.UseSurfaceNormalPrepass, 14);
             mixFlag(vis.WantVisBufferGBuffer, 15); mixFlag(vis.WantVisBufferSW, 16); mixFlag(vis.SWUsesBufferFallback, 17);
-            mixFlag(pp.UseDOF, 18); mixFlag(pp.UseMotionBlur, 19);
+            mixFlag(pp.UseDOF, 18); mixFlag(pp.UseMotionBlur, 19); mixFlag(lt.UseRTReflections, 20);
             sig ^= static_cast<uint64_t>(s.inputs.sceneTargetFormat) << 24;
             sig ^= static_cast<uint64_t>(m_CurrentColorFormat) << 32;
             sig ^= static_cast<uint64_t>(m_CurrentDepthFormat) << 40;

@@ -11,6 +11,7 @@
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
+#include "Passes/RayTracedReflectionPass.hpp"
 #include "Passes/RayTracedShadowPass.hpp"
 #include "Passes/ReflectionCapturePass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
@@ -24,6 +25,7 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/Profiler.hpp>
+#include <Kite/RayTracingASManager.hpp>
 #include <Kite/VisBufferBinningData.hpp>
 #include <Kite/VisBufferSWRasterizer.hpp>
 #include <Kite/VirtualGeometryStreamer.hpp>
@@ -32,6 +34,7 @@
 #include <Kite/ViewContext.hpp>
 
 #include <array>
+#include <glm/gtc/matrix_inverse.hpp>
 #include <string>
 
 namespace Kite {
@@ -440,6 +443,7 @@ namespace Kite {
                 const auto* vis = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
                 const auto* lt = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardLighting>() : nullptr;
                 const auto* pp = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardPostProcess>() : nullptr;
+                const auto* atmo = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardAtmosphere>() : nullptr;
                 if (!bs || !base || !vis || !lt || !pp || !ctx.View || !ctx.Settings) return;
 
                 const auto& camera = ctx.View->GetInput().Camera;
@@ -537,7 +541,9 @@ namespace Kite {
                     });
                 }
                 if (bs->SSRPass) {
-                    if (ctx.Settings->SSRBackend == SSRBackendMode::RTReflection) {
+                    if (ctx.Settings->EnableSSR &&
+                        ctx.Settings->SSRBackend == SSRBackendMode::RTReflection &&
+                        !lt->UseRTReflections) {
                         ctx.View->Diagnostics().AddFallback("ssr_rt_unavailable:fallback_stochastic_hiz");
                     }
                     std::vector<RenderGraph::Resource> hizVec(
@@ -546,22 +552,79 @@ namespace Kite {
                         lt->SSRColorResources.begin(), lt->SSRColorResources.begin() + lt->SSRColorResourceCount);
                     const RenderGraph::Resource hiZVisTex =
                         (lt->UseHiZVisual && lt->VisLevel < hizVec.size()) ? hizVec[lt->VisLevel] : base->Output;
+                    const bool enableDepthCopyForHiZ = !lt->UseSSR && !lt->UseRTReflections && lt->SSRNeedsDepthCopy;
                     bs->SSRPass->SetFrameInputs({
                         lt->UseSSR, lt->UseHiZVisual, lt->VisLevel,
                         { lt->SSROutSlot.Res, lt->SSRInSlot.Res, base->SceneDepth, lt->SSRDepthRes, base->SceneNormal, lt->SSRStorage,
                           std::move(hizVec), std::move(ssrColVec), lt->ReflectionEnvironment, lt->ReflectionResponse,
-                          lt->SSRNeedsColorCopy, lt->SSRNeedsDepthCopy, !lt->UseSSR && lt->SSRNeedsDepthCopy },
+                          lt->SSRNeedsColorCopy, lt->SSRNeedsDepthCopy, enableDepthCopyForHiZ },
                         { hiZVisTex, lt->SSROutSlot.Res },
                         &camera, ctx.Settings, targets, bs->ProjZO,
                         lt->SSROutSlot.Native, bs->SceneDepthTexture, lt->SSROutSlot.RTV, base->SceneTargetFormat,
                         base->Width, base->Height, dispatchPtr, bs->HiZPass,
                         lt->SSRInSlot.Tex, lt->SSRDepthTex, bs->OpaqueSceneNormal, lt->ScreenStorageTex,
                         bs->EnvCoordinator, std::nullopt,
-                        lt->SSRNeedsColorCopy, lt->SSRNeedsDepthCopy, !lt->UseSSR && lt->SSRNeedsDepthCopy, lt->SSRColorTargets,
+                        lt->SSRNeedsColorCopy, lt->SSRNeedsDepthCopy, enableDepthCopyForHiZ, lt->SSRColorTargets,
                         base->ViewKey,
                         (bs->TemporalSelection && !bs->TemporalSelection->HistoryValid),
                         bs->UnjitteredViewProjZO
                     });
+                }
+                if (bs->RayTracedReflectionPass) {
+                    const bool resetHistory = ctx.View->GetInput().CameraCut ||
+                        Any(ctx.View->GetResetReasons() &
+                            (ViewResetReason::Initial | ViewResetReason::Resize |
+                             ViewResetReason::ViewSwitch | ViewResetReason::CameraCut |
+                             ViewResetReason::SceneRevision | ViewResetReason::TargetGeneration |
+                             ViewResetReason::DeviceEpoch));
+                    Passes::RayTracedReflectionBinding reflBind{};
+                    reflBind.Enabled = lt->UseRTReflections;
+                    reflBind.ViewKey = base->ViewKey;
+                    reflBind.Width = base->Width;
+                    reflBind.Height = base->Height;
+                    reflBind.FrameIndex = ctx.View->GetFrameIndex();
+                    reflBind.World = ctx.World;
+                    reflBind.Camera = &camera;
+                    reflBind.Settings = ctx.Settings;
+                    reflBind.ASManager = bs->RayTracingASManagerPtr;
+                    reflBind.EnvCoordinator = bs->EnvCoordinator;
+                    reflBind.Atmosphere = atmo;
+                    reflBind.Lighting = fs ? &fs->Lighting.Scene : nullptr;
+                    reflBind.TargetOut = lt->SSROutSlot.Res;
+                    reflBind.InputColor = lt->SSRInSlot.Res;
+                    reflBind.SceneColor = base->BaseSceneColorRes;
+                    reflBind.TargetDepth = lt->SSRDepthRes;
+                    reflBind.SceneDepth = base->SceneDepth;
+                    reflBind.SceneNormal = base->SceneNormal;
+                    reflBind.Velocity = pp->UseVelocity ? pp->VelocityTarget : UINT32_MAX;
+                    reflBind.ReflectionEnvironment = lt->ReflectionEnvironment;
+                    reflBind.ReflectionResponse = lt->ReflectionResponse;
+                    reflBind.SkyViewLUT = (atmo && atmo->UsePhysicalAtmosphere && atmo->SkyViewLUT &&
+                                           atmo->SkyViewLUT->IsValid() && atmo->SkyViewRes != UINT32_MAX)
+                        ? atmo->SkyViewRes : UINT32_MAX;
+                    reflBind.TransmittanceLUT = (atmo && atmo->UsePhysicalAtmosphere && atmo->TransmittanceLUT &&
+                                                 atmo->TransmittanceLUT->IsValid() && atmo->TransmittanceRes != UINT32_MAX)
+                        ? atmo->TransmittanceRes : UINT32_MAX;
+                    reflBind.NeedsColorCopy = lt->SSRNeedsColorCopy;
+                    reflBind.NeedsDepthCopy = lt->SSRNeedsDepthCopy;
+                    reflBind.HasVelocity = pp->UseVelocity && (pp->VelocityTex != nullptr) && pp->VelocityTex->IsValid();
+                    reflBind.ResetHistory = resetHistory;
+                    reflBind.TargetOutNative = lt->SSROutSlot.Native;
+                    reflBind.TargetOutRTV = lt->SSROutSlot.RTV;
+                    reflBind.InputColorNative = lt->SSRInSlot.Native;
+                    reflBind.SceneDepthNative = bs->SceneDepthTexture;
+                    reflBind.TargetFormat = base->SceneTargetFormat;
+                    reflBind.InputColorTex = lt->SSRInSlot.Tex;
+                    reflBind.TargetDepthTex = lt->SSRDepthTex;
+                    reflBind.SceneNormalTex = bs->OpaqueSceneNormal;
+                    reflBind.VelocityTex = pp->UseVelocity ? pp->VelocityTex : nullptr;
+                    reflBind.ReflectionEnvironmentTex = targets ? targets->Get(RHI::RHIViewTarget::ReflectionEnvironment) : nullptr;
+                    reflBind.ReflectionResponseTex = targets ? targets->Get(RHI::RHIViewTarget::ReflectionResponse) : nullptr;
+                    reflBind.InvViewProj = glm::inverse(bs->ViewProjZO);
+                    reflBind.ProjectionZO = bs->ProjZO;
+                    reflBind.CurrentUnjitteredViewProj = bs->UnjitteredViewProjZO;
+                    reflBind.DispatchCount = dispatchPtr;
+                    bs->RayTracedReflectionPass->SetFrameInputs(std::move(reflBind));
                 }
                 if (bs->PlanarReflectionPass && bs->CaptureCoordinator) {
                     const auto& planarResolve = bs->CaptureCoordinator->GetPlanarResolveState();
@@ -625,7 +688,9 @@ namespace Kite {
                         if (bs->SubsurfaceScatteringPass) {
                             AddPass(scheduler, *bs, *bs->SubsurfaceScatteringPass);
                         }
-                        if (bs->SSRPass) {
+                        if (lt->UseRTReflections && bs->RayTracedReflectionPass) {
+                            AddPass(scheduler, *bs, *bs->RayTracedReflectionPass);
+                        } else if (bs->SSRPass) {
                             AddPass(scheduler, *bs, *bs->SSRPass);
                         }
                         if (bs->PlanarReflectionPass) {

@@ -354,6 +354,7 @@ namespace Kite {
         bool UseGTAO = false;
         bool UseSSS = false;
         bool UseSSR = false;
+        bool UseRTReflections = false;
         bool UseHiZVisual = false;
         bool NeedHiZ = false;
         bool UsePlanarResolve = false;

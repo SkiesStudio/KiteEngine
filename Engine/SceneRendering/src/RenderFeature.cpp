@@ -267,7 +267,7 @@ namespace Kite {
                         base->SceneTargetFormat, base->DepthFormat, base->SampleCount, base->Width, base->Height,
                         bs->ViewportPixelRect, base->PreserveColor, base->PreserveDepth || vis->UseVisibilityBuffer,
                         base->ClearDepthSubRect && !vis->UseVisibilityBuffer,
-                        lt->UseSSR, lt->UsePlanarResolve, lt->UseSSS, lt->UseDDGI, vis->UseSurfaceNormal,
+                        (lt->UseSSR || lt->UseRTReflections), lt->UsePlanarResolve, lt->UseSSS, lt->UseDDGI, vis->UseSurfaceNormal,
                         bs->OpaqueSceneNormal && bs->OpaqueSceneNormal->IsValid() && vis->GeometrySurfaceReady,
                         enableCamIndirect,
                         vis->UseDecals,

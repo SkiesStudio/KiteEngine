@@ -186,7 +186,8 @@ namespace Kite {
 
         pp.VelocityTex = viewTargets ? viewTargets->GetVelocity() : nullptr;
         pp.MotionPreviousDepth = viewTargets ? viewTargets->Get(RHIViewTarget::MotionPreviousDepth) : nullptr;
-        pp.UseVelocity = (settings.EnableTAA || settings.EnableMotionBlur || (viewTargets && viewTargets->GetDesc().EnableVelocity)) &&
+        pp.UseVelocity = (settings.EnableTAA || settings.EnableMotionBlur || lt.UseRTReflections ||
+                          (viewTargets && viewTargets->GetDesc().EnableVelocity)) &&
             base.SampleCount == 1 && !base.CaptureActive && !base.PlanarActive &&
             inputs.sceneDepthTexture && inputs.sceneDepthDSV && vis.GeometrySurfaceReady &&
             pp.VelocityTex && pp.VelocityTex->IsValid() && pp.VelocityTex->GetRTV() && pp.VelocityTex->GetSRV() &&
@@ -440,7 +441,7 @@ namespace Kite {
 
         lt.SSRDepthTex = m_OpaqueSceneDepth;
         lt.SSRDepthRes = base.OpaqueDepth;
-        if (lt.UseSSR) {
+        if (lt.UseSSR || lt.UseRTReflections) {
             nextColorPass(lt.SSRInSlot, lt.SSROutSlot, lt.SSRNeedsColorCopy);
             nextDepthPass(lt.SSRDepthTex, lt.SSRDepthRes, lt.SSRNeedsDepthCopy);
         } else if (lt.UseHiZVisual) {
@@ -453,7 +454,7 @@ namespace Kite {
         lt.PlanarDepthRes = base.OpaqueDepth;
         if (lt.UsePlanarResolve) {
             lt.PlanarOutSlot = curColor;
-            if (lt.UseSSR) {
+            if (lt.UseSSR || lt.UseRTReflections) {
                 lt.PlanarInSlot = lt.SSRInSlot;
                 lt.PlanarNeedsColorCopy = false;
             } else {
@@ -594,7 +595,7 @@ namespace Kite {
 
         uint32_t fullResCopyCount = 0;
         if (lt.UseSSS) fullResCopyCount += (lt.SSSNeedsColorCopy ? 1u : 0u) + (lt.SSSNeedsDepthCopy ? 1u : 0u);
-        if (lt.UseSSR) fullResCopyCount += (lt.SSRNeedsColorCopy ? 1u : 0u) + (lt.SSRNeedsDepthCopy ? 1u : 0u);
+        if (lt.UseSSR || lt.UseRTReflections) fullResCopyCount += (lt.SSRNeedsColorCopy ? 1u : 0u) + (lt.SSRNeedsDepthCopy ? 1u : 0u);
         else if (lt.UseHiZVisual) fullResCopyCount += (lt.SSRNeedsDepthCopy ? 1u : 0u);
         if (lt.UsePlanarResolve) fullResCopyCount += (lt.PlanarNeedsColorCopy ? 1u : 0u) + (lt.PlanarNeedsDepthCopy ? 1u : 0u);
         if (pp.UseFog) fullResCopyCount += (pp.FogNeedsColorCopy ? 1u : 0u) + (pp.FogNeedsDepthCopy ? 1u : 0u);
@@ -669,7 +670,7 @@ namespace Kite {
         fs.CaptureLinearHdr = base.CaptureLinearHdr;
         fs.AllowCaptureTransparent = base.AllowCaptureTransparent;
         fs.CopyRefraction = base.CopyRefraction;
-        fs.UseSSR = lt.UseSSR;
+        fs.UseSSR = lt.UseSSR || lt.UseRTReflections;
         fs.UsePlanarResolve = lt.UsePlanarResolve;
         fs.UseSSS = lt.UseSSS;
         fs.UseFog = pp.UseFog;
