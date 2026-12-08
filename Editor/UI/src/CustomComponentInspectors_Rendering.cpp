@@ -3,6 +3,7 @@
 #include <Kite/AssetDSL.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/AssetSerializer.hpp>
+#include <Kite/AtmosphereMath.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/DecalComponents.hpp>
 #include <Kite/DecalProjectionHelper.hpp>
@@ -593,6 +594,104 @@ namespace Kite {
             }, true, nullptr, true);
         }
 
+        void DrawVsmTelemetrySummary() {
+            const auto& vt = RenderService::Get().GetLastFrameDiagnostics().VSMTelemetry;
+            ImGui::Separator();
+            ImGui::TextDisabled("Shadow Route: %s | VSM: %s",
+                                vt.EffectiveShadowRoute.c_str(),
+                                vt.Active ? "Active" : "Inactive");
+            if (vt.Active) {
+                ImGui::TextDisabled("Clipmaps: %u | Local Views: %u | Cache Hit: %.1f%% (%u/%u pages, %.2f MB)",
+                                    vt.ActiveDirectionalClipmaps,
+                                    vt.ActiveLocalVSMViews,
+                                    vt.CacheHitRate * 100.0f,
+                                    vt.PhysicalPagesAllocated,
+                                    vt.PhysicalPoolCapacityPages,
+                                    static_cast<double>(vt.PhysicalPoolBytes) / (1024.0 * 1024.0));
+            }
+        }
+
+        void DrawDirectionalLightInspector(const InspectorDrawContext& ctx) {
+            Entity entity = ctx.SelectedEntity;
+            DrawCustomComponentCard<DirectionalLightComponent>("Directional Light", entity, [&](DirectionalLightComponent& dlc) {
+                ImGui::ColorEdit3("Color", glm::value_ptr(dlc.Color));
+                ImGui::Checkbox("Use Temperature (Kelvin)", &dlc.UseTemperature);
+                if (dlc.UseTemperature) {
+                    ImGui::SliderFloat("Temperature (K)", &dlc.TemperatureK, 1500.0f, 15000.0f, "%.0f K");
+                    dlc.TemperatureK = std::clamp(dlc.TemperatureK, 1500.0f, 15000.0f);
+                    const glm::vec3 kRgb = KelvinToLinearRGB(dlc.TemperatureK);
+                    ImGui::SameLine();
+                    ImGui::ColorButton("##KelvinSwatch", ImVec4(kRgb.r, kRgb.g, kRgb.b, 1.0f),
+                                       ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(22.0f, 18.0f));
+                    if (ImGui::SmallButton("2700K Warm##Temp2700")) dlc.TemperatureK = 2700.0f;
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("5500K Daylight##Temp5500")) dlc.TemperatureK = 5500.0f;
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("6500K Noon##Temp6500")) dlc.TemperatureK = 6500.0f;
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("9000K Blue##Temp9000")) dlc.TemperatureK = 9000.0f;
+                }
+
+                ImGui::DragFloat("Intensity", &dlc.Intensity, 0.02f, 0.0f, 100.0f, "%.2f");
+                ImGui::TextDisabled("  ~%.0f lx nominal", static_cast<double>(std::max(dlc.Intensity, 0.0f)) * 100000.0);
+                if (ImGui::SmallButton("Sun 1.0##Int1")) dlc.Intensity = 1.0f;
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Direct 1.3##Int13")) dlc.Intensity = 1.3f;
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Overcast 0.25##Int025")) dlc.Intensity = 0.25f;
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Moon 0.04##Int004")) dlc.Intensity = 0.04f;
+
+                ImGui::SliderFloat("Ambient Intensity", &dlc.AmbientIntensity, 0.0f, 2.0f, "%.2f");
+                if (ImGui::DragFloat("Source Angle (deg)", &dlc.SourceAngleDeg, 0.02f, 0.0f, 15.0f, "%.2f deg")) {
+                    dlc.SourceAngleDeg = std::clamp(dlc.SourceAngleDeg, 0.0f, 15.0f);
+                }
+                ImGui::TextDisabled("  Solar angular half-radius: %.5f rad (0.53 deg = Earth sun)",
+                                    dlc.GetSolarAngularRadiusRad());
+
+                ImGui::Separator();
+                ImGui::Checkbox("Atmosphere Sun Light", &dlc.AtmosphereSunLight);
+                if (dlc.AtmosphereSunLight) {
+                    const char* sunIdxLabels[] = { "Sun 0 (Primary Daytime)", "Moon / Secondary 1 (Night Takeover)" };
+                    int idx = std::clamp(dlc.AtmosphereSunIndex, 0, 1);
+                    if (ImGui::Combo("Atmosphere Sun Index", &idx, sunIdxLabels, 2)) {
+                        dlc.AtmosphereSunIndex = idx;
+                    }
+                }
+                const char* dirModeLabels[] = { "Azimuth & Elevation", "Transform Rotation (+Z)" };
+                int dirModeIdx = (dlc.DirectionMode == SunDirectionMode::TransformRotation) ? 1 : 0;
+                if (ImGui::Combo("Direction Mode", &dirModeIdx, dirModeLabels, 2)) {
+                    dlc.DirectionMode = (dirModeIdx == 1)
+                        ? SunDirectionMode::TransformRotation
+                        : SunDirectionMode::AzimuthElevation;
+                }
+                if (dlc.DirectionMode == SunDirectionMode::AzimuthElevation) {
+                    ImGui::SliderFloat("Azimuth (deg)", &dlc.Azimuth, 0.0f, 360.0f, "%.1f");
+                    ImGui::SliderFloat("Elevation (deg)", &dlc.Elevation, -90.0f, 90.0f, "%.1f");
+                    ImGui::TextDisabled("Tip: Hold Ctrl + L + drag mouse in Viewport to orbit light.");
+                } else {
+                    ImGui::TextDisabled("Driven by entity Transform Rotation (+Z axis -> toward light).");
+                }
+
+                if (ImGui::CollapsingHeader("Shadows & Cascaded Maps", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    ImGui::Checkbox("Cast Shadows", &dlc.CastShadows);
+                    const char* sqLabels[] = { "Medium (1024)", "High (2048)", "Ultra (4096)" };
+                    int sq = std::clamp(dlc.ShadowQuality, 0, 2);
+                    if (ImGui::Combo("Shadow Quality", &sq, sqLabels, 3)) {
+                        dlc.ShadowQuality = sq;
+                    }
+                    ImGui::DragFloat("Max Shadow Distance (m)", &dlc.MaxShadowDistance, 1.0f, 10.0f, 2000.0f, "%.1f");
+                    ImGui::SliderFloat("Cascade Split Lambda", &dlc.CascadeSplitLambda, 0.0f, 1.0f, "%.2f");
+                    ImGui::DragFloat("Shadow Bias", &dlc.ShadowBias, 0.0001f, 0.0f, 0.05f, "%.5f");
+                    ImGui::DragFloat("Shadow Slope Bias", &dlc.ShadowSlopeBias, 0.0001f, 0.0f, 0.05f, "%.5f");
+                    ImGui::DragFloat("Shadow Normal Bias", &dlc.ShadowNormalBias, 0.001f, 0.0f, 0.25f, "%.4f");
+                    ImGui::DragFloat("Shadow Filter Radius", &dlc.ShadowFilterRadius, 0.05f, 0.0f, 8.0f, "%.2f");
+                    ImGui::DragFloat("Cookie Scale", &dlc.CookieScale, 0.5f, 0.1f, 500.0f, "%.1f");
+                }
+                DrawVsmTelemetrySummary();
+            }, true, nullptr, true);
+        }
+
     } // namespace
 
     void RegisterBuiltinCustomInspectors_Rendering() {
@@ -702,22 +801,13 @@ namespace Kite {
         reg.Register("DDGIProbeGridComponent", std::move(ddgi));
 
         auto drawVsmLightTelemetry = [](const InspectorDrawContext&, void*) {
-            const auto& vt = RenderService::Get().GetLastFrameDiagnostics().VSMTelemetry;
-            ImGui::Separator();
-            ImGui::TextDisabled("Shadow Route: %s | VSM: %s",
-                                vt.EffectiveShadowRoute.c_str(),
-                                vt.Active ? "Active" : "Inactive");
-            if (vt.Active) {
-                ImGui::TextDisabled("Clipmaps: %u | Local Views: %u | Cache Hit: %.1f%% (%u/%u pages, %.2f MB)",
-                                    vt.ActiveDirectionalClipmaps,
-                                    vt.ActiveLocalVSMViews,
-                                    vt.CacheHitRate * 100.0f,
-                                    vt.PhysicalPagesAllocated,
-                                    vt.PhysicalPoolCapacityPages,
-                                    static_cast<double>(vt.PhysicalPoolBytes) / (1024.0 * 1024.0));
-            }
+            DrawVsmTelemetrySummary();
         };
-        for (const char* lightCompName : { "DirectionalLightComponent", "PointLightComponent", "SpotLightComponent" }) {
+        CustomInspectorEntry dirEntry;
+        dirEntry.DrawCardFn = DrawDirectionalLightInspector;
+        reg.Register("DirectionalLightComponent", std::move(dirEntry));
+
+        for (const char* lightCompName : { "PointLightComponent", "SpotLightComponent" }) {
             CustomInspectorEntry lightEntry;
             lightEntry.PostReflectedDrawFn = drawVsmLightTelemetry;
             reg.Register(lightCompName, std::move(lightEntry));

@@ -775,9 +775,11 @@ void EditorLayer::RenderSceneViewportWindow() {
         }
     }
 
-    // 5. Viewport Mouse Picking (Click on 3D meshes to select entity; suppressed during Alt+LMB Orbit or active plugin tool capture)
+    HandleViewportSunOrbit(viewportMin, viewportMax);
+
+    // 5. Viewport Mouse Picking (Click on 3D meshes to select entity; suppressed during Alt+LMB Orbit, Ctrl+L sun orbit, or active plugin tool capture)
     const bool altOrbitHeld = Kite::Input::IsKeyPressed(Kite::KeyCode::LeftAlt) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightAlt);
-    if (m_ViewportHovered && !m_PlayUIConsumedMouse && !altOrbitHeld && !m_ActivePluginToolCapturedViewport && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (m_ViewportHovered && !m_PlayUIConsumedMouse && !altOrbitHeld && !m_SunOrbitActive && !m_ActivePluginToolCapturedViewport && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         bool over2DGizmo = m_Viewport2DGizmo.IsOver() || m_Viewport2DGizmo.IsUsing();
         KITE_INFO("[PICK] Left click detected in Viewport. Hovered=true, IsOverGizmo={}, IsUsingGizmo={}, Over2DGizmo={}, RMBPressed={}",
             ImGuizmo::IsOver(), ImGuizmo::IsUsing(), over2DGizmo, Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonRight));

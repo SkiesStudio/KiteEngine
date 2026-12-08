@@ -135,6 +135,10 @@ public:
     bool SelectAssetByPath(const std::filesystem::path& path);
     void SetPreviewMesh(Kite::PreviewMeshType type);
     void SetPreviewSun(float azimuthDeg, float elevationDeg);
+    bool ApplySunAngles(float azimuthDeg,
+                        float elevationDeg,
+                        std::optional<float> tempK = std::nullopt,
+                        std::optional<float> sourceAngleDeg = std::nullopt);
     void SetPreviewEnvironmentMode(Kite::PreviewEnvironmentMode mode);
     void SetPreviewMatchScenePolicy(bool enabled);
     void RequestFocusWindow(const std::string& title) { m_PendingFocusWindow = title; }
@@ -192,6 +196,7 @@ private:
         float deltaTime);
     void PollAsyncViewportPick();
     void RenderCameraPiPOverlay(const ImVec2& viewportMin, const ImVec2& viewportMax);
+    void HandleViewportSunOrbit(const ImVec2& viewportMin, const ImVec2& viewportMax);
     bool ComputeEntitySelectionBounds(Kite::Entity entity, glm::vec3& outCenter, float& outRadius) const;
 
 private:
@@ -520,6 +525,10 @@ private:
     Kite::DocumentGuard m_DocumentGuard;
     Kite::SceneTransactionHistory m_SceneHistory;
     bool m_GizmoTransactionActive = false;
+    bool m_SunOrbitActive = false;
+    bool m_SunOrbitTransactionActive = false;
+    std::uint64_t m_SunOrbitEntityUUID = 0ull;
+    glm::vec2 m_SunOrbitLastMouse{ 0.0f, 0.0f };
     bool m_ActivePluginToolCapturedViewport = false;
     std::uint64_t m_LastContextualSelectionUUID = 0ull;
     std::uint64_t m_SuppressedContextualModeEntityUUID = 0ull;

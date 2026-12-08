@@ -10,6 +10,7 @@ add_executable(KiteEditor
     src/Services/ViewportController.cpp
     src/Services/ViewportSceneWindow.cpp
     src/Services/ViewportGizmos.cpp
+    src/Services/ViewportSunOrbitHelper.cpp
     src/Services/EditorWorkspaceTabs.cpp
     src/EditorPreferences.cpp
     src/EditorRenderContext.cpp

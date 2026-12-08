@@ -618,6 +618,17 @@ private:
                 std::istringstream ss(cmd.Args);
                 float az = 45.0f, el = 35.264f;
                 if (ss >> az >> el) m_Editor->SetPreviewSun(az, el);
+            } else if (cmd.Op == "set_sun") {
+                std::istringstream ss(cmd.Args);
+                float az = 45.0f, el = 50.0f;
+                if (!(ss >> az >> el))
+                    throw std::runtime_error("VisualCapture: set_sun expects <azimuth> <elevation> [tempK] [sourceAngleDeg]");
+                float tempK = 0.0f, srcDeg = 0.0f;
+                std::optional<float> optTemp, optSrc;
+                if (ss >> tempK) optTemp = tempK;
+                if (ss >> srcDeg) optSrc = srcDeg;
+                if (!m_Editor->ApplySunAngles(az, el, optTemp, optSrc))
+                    throw std::runtime_error("VisualCapture: set_sun found no DirectionalLightComponent in active scene");
             } else if (cmd.Op == "preview_env") {
                 if (cmd.Args == "match_scene" || cmd.Args == "scene") {
                     m_Editor->SetPreviewEnvironmentMode(PreviewEnvironmentMode::MatchScene);

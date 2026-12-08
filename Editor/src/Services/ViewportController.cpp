@@ -81,7 +81,7 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
     if (!materialWorkspaceActive && (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay)) {
         if ((m_ViewportHovered || m_ViewportFocused || m_CursorCaptured || IsCursorLocked()) && !ImGui::GetIO().WantTextInput) {
             const bool isManipulatingGizmo = (m_SceneState == SceneState::Edit) && ImGuizmo::IsUsing();
-            if (!isManipulatingGizmo && !m_ActivePluginToolCapturedViewport) {
+            if (!isManipulatingGizmo && !m_ActivePluginToolCapturedViewport && !m_SunOrbitActive) {
                 m_CameraController->OnUpdate(ts);
                 if (m_SceneState == SceneState::Edit && IsPilotingCamera()) {
                     SyncPilotedCameraFromController();
