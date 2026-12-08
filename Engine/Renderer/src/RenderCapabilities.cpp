@@ -21,7 +21,11 @@ namespace Kite {
         RendererCapabilities BuildCapabilitiesFromPolicy(const RenderBackendPolicy& policy,
                                                          bool supportsParallelCommandRecording,
                                                          bool supportsCompute,
-                                                         bool supportsAsyncCompute) {
+                                                         bool supportsAsyncCompute,
+                                                         uint32_t rayTracingTier,
+                                                         bool supportsRayQuery,
+                                                         bool supportsRayTracingPipeline,
+                                                         bool supportsOpacityMicromap) {
             RendererCapabilities caps;
             caps.Backend = MapBackendType(policy.GetBackend());
             caps.BackendName = policy.GetBackendName();
@@ -45,6 +49,10 @@ namespace Kite {
             caps.SupportsComputeShaders = supportsCompute;
             caps.SupportsAsyncCompute = supportsAsyncCompute;
             caps.SupportsRayTracing = policy.Supports(BackendFeature::RayTracing);
+            caps.RayTracingTier = rayTracingTier;
+            caps.SupportsRayQuery = supportsRayQuery;
+            caps.SupportsRayTracingPipeline = supportsRayTracingPipeline;
+            caps.SupportsOpacityMicromap = supportsOpacityMicromap;
             caps.SupportsIndexedIndirect = policy.Supports(BackendFeature::IndexedIndirect);
             caps.SupportsDrawIndirectCount = policy.Supports(BackendFeature::DrawIndirectCount);
             caps.SupportsVisibilityBuffer = policy.Supports(BackendFeature::VisibilityBuffer);
@@ -65,7 +73,8 @@ namespace Kite {
 
     RendererCapabilities QueryRendererCapabilities(RendererBackendType backend) {
         const auto policy = RenderBackendPolicy::FromBackend(backend);
-        return BuildCapabilitiesFromPolicy(policy, false, policy.Supports(BackendFeature::Compute), false);
+        return BuildCapabilitiesFromPolicy(policy, false, policy.Supports(BackendFeature::Compute), false,
+                                           0u, false, false, false);
     }
 
     RendererCapabilities QueryRendererCapabilities(const RHI::RHIDeviceCapabilities& deviceCaps,
@@ -74,7 +83,11 @@ namespace Kite {
             policy,
             deviceCaps.SupportsParallelCommandRecording,
             policy.Supports(BackendFeature::Compute) || deviceCaps.SupportsComputeShaders,
-            deviceCaps.SupportsAsyncCompute);
+            deviceCaps.SupportsAsyncCompute,
+            deviceCaps.RayTracingTier,
+            deviceCaps.SupportsRayQuery,
+            deviceCaps.SupportsRayTracingPipeline,
+            deviceCaps.SupportsOpacityMicromap);
     }
 
     RendererCapabilities QueryRendererCapabilities(const RHI::RHIDeviceCapabilities& deviceCaps) {

@@ -242,6 +242,7 @@ namespace Kite {
         bool EnableClusteredLighting = true;
         bool EnableBindlessMaterials = true;
         bool EnableRayTracing = false;
+        bool ForceRayTracingRasterFallback = false;
 
         // M23-C1 / C2 / C2.2 Discrete LOD, Temporal Dither & Shadow LOD Controls
         bool EnableMeshLOD = true;

@@ -331,6 +331,7 @@ namespace {
                     fbReq.Settings.EnableVirtualShadowMaps = true;
                     fbReq.Settings.ForceNaniteSWBufferFallback = true;
                     fbReq.Settings.EnableRayTracing = true;
+                    fbReq.Settings.ForceRayTracingRasterFallback = true;
                     fbReq.Settings.EnableAsyncCompute = false;
 
                     const auto fbRes = svc.RenderView(world, fbReq);
@@ -349,7 +350,8 @@ namespace {
                                 prefix + ": Expected VSMTelemetry.Active == false under ForceM23Shadows");
                     ok &= Check(!diag.MultiQueueTelemetry.AsyncComputeUsed,
                                 prefix + ": Expected AsyncComputeUsed == false under SingleQueue fallback");
-                    ok &= Check(ContainsString(diag.Fallbacks, "ray_tracing_deferred:m16_rt_gated_using_raster_fallback"),
+                    ok &= Check(ContainsString(diag.Fallbacks, "ray_tracing_forced_raster_fallback") ||
+                                ContainsString(diag.Fallbacks, "ray_tracing_deferred:m16_rt_gated_using_raster_fallback"),
                                 prefix + ": Missing live RayTracing fallback reason in diagnostics");
                 }
             }

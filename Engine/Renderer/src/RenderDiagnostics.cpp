@@ -62,6 +62,11 @@ namespace Kite {
                 ContainsInsensitive(passName, "Planar") || ContainsInsensitive(passName, "IBL")) {
                 return "Reflection";
             }
+            if (ContainsInsensitive(passName, "RayTrace") || ContainsInsensitive(passName, "RayTracing") ||
+                ContainsInsensitive(passName, "TLAS") || ContainsInsensitive(passName, "BLAS") ||
+                ContainsInsensitive(passName, "SVGF")) {
+                return "RayTracing";
+            }
             if (ContainsInsensitive(passName, "Light") || ContainsInsensitive(passName, "GTAO") ||
                 ContainsInsensitive(passName, "SSAO")) {
                 return "Lighting";

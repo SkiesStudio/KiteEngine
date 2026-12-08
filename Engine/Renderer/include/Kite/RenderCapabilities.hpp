@@ -32,6 +32,10 @@ namespace Kite {
         bool SupportsComputeShaders = false;
         bool SupportsAsyncCompute = false;
         bool SupportsRayTracing = false;
+        uint32_t RayTracingTier = 0u;
+        bool SupportsRayQuery = false;
+        bool SupportsRayTracingPipeline = false;
+        bool SupportsOpacityMicromap = false;
         bool SupportsIndexedIndirect = false;
         bool SupportsDrawIndirectCount = false;
         bool SupportsVisibilityBuffer = false;

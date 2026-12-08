@@ -148,18 +148,16 @@ namespace Kite {
                    capabilities.SupportsHDRFormats ? "device exposes floating-point HDR formats" : "device exposes SDR formats only");
         policy.Set(BackendFeature::MSAA, capabilities.SupportsMSAATargets ? BackendFeatureState::Native : BackendFeatureState::Fallback,
                    capabilities.SupportsMSAATargets ? "device exposes multisample targets" : "device exposes single-sample targets only");
-        // Hardware RT is deliberately not advertised as a renderer pass until
-        // the M15 ray-tracing integration owns acceleration structures and
-        // frame scheduling. Hardware presence therefore remains a fallback
-        // fact, never a false M14 feature claim.
-        policy.Set(BackendFeature::RayTracing, BackendFeatureState::Fallback,
-                   capabilities.IsRayTracingSupported ? "hardware RT present but M16 RT pass is deferred; using raster fallback" :
-                                                         "hardware RT unavailable; using raster fallback");
         const bool indexedIndirect = modern && compute && capabilities.MaxDrawIndirectCount > 0;
         const bool drawIndirectCount = indexedIndirect && capabilities.SupportsDrawIndirectCount;
         const bool visibilityBuffer = modern && compute && storage && descriptors && capabilities.SupportsVisibilityBufferFormats;
         const bool bindlessMaterials = modern && descriptors && capabilities.IsBindlessSupported && capabilities.BindlessTier >= 1;
         const bool meshShaders = modern && capabilities.IsMeshShaderSupported && capabilities.SupportsMeshShaderInterface;
+        const bool rayQueryReady = modern && compute && descriptors && bindlessMaterials &&
+                                   capabilities.IsRayTracingSupported &&
+                                   capabilities.SupportsRayQuery &&
+                                   capabilities.SupportsShaderModel66 &&
+                                   (capabilities.RayTracingTier >= 2u);
         const bool clusteredForwardPlus = modern && compute && descriptors;
         const bool projectedDecals = modern && compute && storage && descriptors;
         const bool octahedralProbes = modern && compute && storage && descriptors;
@@ -198,6 +196,13 @@ namespace Kite {
                                : ((modern && capabilities.IsMeshShaderSupported)
                                       ? "hardware mesh shaders present; indexed indirect visibility active until M23-H2 interface probe"
                                       : "hardware mesh shaders unavailable; using indexed indirect visibility"));
+        policy.Set(BackendFeature::RayTracing,
+                   rayQueryReady ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   rayQueryReady
+                       ? "hardware SM 6.6 RayQuery Tier >= 2 active (D3D12/Vulkan NRI)"
+                       : (capabilities.IsRayTracingSupported
+                              ? "hardware RT present but RayQuery Tier >= 2 / SM 6.6 / bindless unmet; using raster fallback"
+                              : "hardware RT unavailable; using raster fallback"));
         policy.Set(BackendFeature::ClusteredForwardPlus,
                    clusteredForwardPlus ? BackendFeatureState::Native : BackendFeatureState::Fallback,
                    clusteredForwardPlus ? "device supports compute clustered light culling (space3)"
@@ -233,7 +238,7 @@ namespace Kite {
         policy.m_PassCapabilities.Compute = compute;
         policy.m_PassCapabilities.StorageTextures = storage;
         policy.m_PassCapabilities.Timestamps = timestamps;
-        policy.m_PassCapabilities.RayTracing = false;
+        policy.m_PassCapabilities.RayTracing = rayQueryReady;
         policy.m_PassCapabilities.IndexedIndirect = indexedIndirect;
         policy.m_PassCapabilities.DrawIndirectCount = drawIndirectCount;
         policy.m_PassCapabilities.VisibilityBuffer = visibilityBuffer;
@@ -301,7 +306,7 @@ namespace Kite {
         }
         if (!Supports(BackendFeature::ClusteredForwardPlus)) resolved.EnableClusteredLighting = false;
         if (!Supports(BackendFeature::BindlessMaterials)) resolved.EnableBindlessMaterials = false;
-        if (!Supports(BackendFeature::RayTracing)) resolved.EnableRayTracing = false;
+        if (!Supports(BackendFeature::RayTracing) || resolved.ForceRayTracingRasterFallback) resolved.EnableRayTracing = false;
         resolved.MaxDecalsPerView = std::min(resolved.MaxDecalsPerView, 256u);
         if (!Supports(BackendFeature::ProjectedDecals)) resolved.EnableDecals = false;
         if (!Supports(BackendFeature::OctahedralProbes) &&
@@ -392,7 +397,9 @@ namespace Kite {
             reasons.push_back("bindless_materials_disabled:bindless_unavailable");
         }
         if (authored.EnableRayTracing && !resolved.EnableRayTracing) {
-            reasons.push_back("ray_tracing_deferred:m16_rt_gated_using_raster_fallback");
+            reasons.push_back((Supports(BackendFeature::RayTracing) && authored.ForceRayTracingRasterFallback)
+                ? "ray_tracing_forced_raster_fallback"
+                : "ray_tracing_deferred:m16_rt_gated_using_raster_fallback");
         }
         if (authored.EnableDecals && !resolved.EnableDecals) {
             reasons.push_back("projected_decals_disabled:compute_or_storage_unavailable");

@@ -204,6 +204,29 @@ namespace Kite {
         bool FallbackToFullExtended = false;
     };
 
+    struct RenderRayTracingDiagnostic {
+        bool Active = false;
+        bool RayQuerySupported = false;
+        bool PipelineSupported = false;
+        bool OpacityMicromapSupported = false;
+        uint32_t HardwareTier = 0u;
+        bool FallbackActive = false;
+        std::string EffectiveMode = "OffRasterFallback";
+        uint32_t CachedStaticBLASCount = 0u;
+        uint32_t ActiveDynamicBLASRefits = 0u;
+        uint32_t TLASInstanceCount = 0u;
+        uint32_t CulledInstanceCount = 0u;
+        uint32_t MaterialLUTEntryCount = 0u;
+        uint32_t PendingCompactionCount = 0u;
+        uint64_t BLASMemoryBytes = 0u;
+        uint64_t TLASMemoryBytes = 0u;
+        uint64_t ScratchMemoryBytes = 0u;
+        bool ShadowPassActive = false;
+        bool ReflectionPassActive = false;
+        bool DDGIActive = false;
+        std::string Diagnostic;
+    };
+
     struct RenderFrameDiagnostics {
         uint64_t FrameIndex = 0;
         uint64_t ResolvedGPUFrameIndex = 0;
@@ -239,6 +262,7 @@ namespace Kite {
         RenderMultiQueueDiagnostic MultiQueueTelemetry{};
         RenderDDGIDiagnostic DDGITelemetry{};
         RenderDeferredTileBinningDiagnostic DeferredTileBinningTelemetry{};
+        RenderRayTracingDiagnostic RayTracingTelemetry{};
         double SchedulerConfigureMs = 0.0;
         double SchedulerDeclareMs = 0.0;
         double SchedulerPrepareMs = 0.0;
@@ -298,6 +322,7 @@ namespace Kite {
         void SetMultiQueueDiagnostic(RenderMultiQueueDiagnostic diag) { m_Frame.MultiQueueTelemetry = std::move(diag); }
         void SetDDGIDiagnostic(RenderDDGIDiagnostic diag) { m_Frame.DDGITelemetry = std::move(diag); }
         void SetDeferredTileBinningDiagnostic(RenderDeferredTileBinningDiagnostic diag) { m_Frame.DeferredTileBinningTelemetry = std::move(diag); }
+        void SetRayTracingDiagnostic(RenderRayTracingDiagnostic diag) { m_Frame.RayTracingTelemetry = std::move(diag); }
         void SetSchedulerTimings(double cfgMs,
                                  double declMs,
                                  double prepMs,

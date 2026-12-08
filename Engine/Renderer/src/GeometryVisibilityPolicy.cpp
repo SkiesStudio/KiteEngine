@@ -531,9 +531,15 @@ namespace Kite {
 
         // 6. Ray tracing integration gate
         const bool wantsRT = authoredSettings.EnableRayTracing || input.RequestRayTracing;
-        if (wantsRT && supportsRT) {
+        if (authoredSettings.ForceRayTracingRasterFallback) {
+            out.RayTracingMode = RayTracingIntegrationMode::OffRasterFallback;
+            out.RayTracingReason = "rt_forced_raster_fallback";
+            if (wantsRT) {
+                out.Diagnostics.push_back("RayTracing forced to raster fallback via ForceRayTracingRasterFallback");
+            }
+        } else if (wantsRT && supportsRT) {
             out.RayTracingMode = RayTracingIntegrationMode::ActiveM16RT;
-            out.RayTracingReason = "m16_rt_active";
+            out.RayTracingReason = "m47_rayquery_active";
         } else if (wantsRT) {
             out.RayTracingMode = RayTracingIntegrationMode::DeferredPendingM16RT;
             out.RayTracingReason = "rt_deferred_pending_m16_using_raster_fallback";
