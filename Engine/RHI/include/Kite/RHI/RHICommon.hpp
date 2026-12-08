@@ -72,7 +72,17 @@ namespace Kite::RHI {
 
         // Modern hardware features
         bool IsRayTracingSupported = false;
-        uint32_t RayTracingTier = 0; // DXR 1.0 (Tier 1), DXR 1.1 (Tier 2), etc.
+        uint32_t RayTracingTier = 0; // DXR 1.0 (Tier 1), DXR 1.1 (Tier 2), DXR 1.2 (Tier 3)
+        bool SupportsRayQuery = false;             // DXR 1.1 / VK_KHR_ray_query (Tier >= 2 + RayTracingInterface + SM 6.6)
+        bool SupportsRayTracingPipeline = false;   // RayTracingInterface + CreateRayTracingPipeline (Tier >= 1)
+        bool SupportsOpacityMicromap = false;      // DXR 1.2 / VK_EXT_opacity_micromap (Tier >= 3)
+        bool SupportsRayTracingPositionFetch = false;
+        uint32_t RayTracingShaderGroupIdentifierSize = 0;
+        uint32_t RayTracingSBTMaxStride = 0;
+        uint32_t RayTracingMaxRecursionDepth = 0;
+        uint64_t ASMaxPrimitives = 0;
+        uint64_t ASMaxGeometries = 0;
+        uint64_t ASMaxInstances = 0;
 
         bool IsMeshShaderSupported = false;
 

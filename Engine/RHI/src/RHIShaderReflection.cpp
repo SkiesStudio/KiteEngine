@@ -140,6 +140,8 @@ namespace Kite::RHI {
                 uintConsts[words[idx + 2]] = words[idx + 3];
             } else if (op == 59 && wc >= 4) { // OpVariable
                 vars[words[idx + 2]] = { words[idx + 1], words[idx + 3] };
+            } else if (op == 5341u && wc >= 2) { // OpTypeAccelerationStructureKHR
+                types[words[idx + 1]] = { op };
             }
             idx += wc;
         }
@@ -191,6 +193,8 @@ namespace Kite::RHI {
                     texDim = (bt.Dim == 1) ? (bt.Arrayed ? kRHITextureDimension2DArray : kRHITextureDimension2D) : 0xffffffffu;
                 } else if (bt.Opcode == 27) {
                     resType = RHIResourceType::Texture;
+                } else if (bt.Opcode == 5341u) {
+                    resType = RHIResourceType::AccelerationStructure;
                 }
             } else if (var.StorageClass == 2u && !bufferBlocks.contains(baseTypeId)) {
                 resType = RHIResourceType::ConstantBuffer;
@@ -470,11 +474,153 @@ namespace Kite::RHI {
         static const GUID IID_ID3D12ShaderReflection_Val = {
             0x5A58797D, 0xA72C, 0x478D, { 0x8B, 0xA2, 0xEF, 0xC6, 0xB0, 0xEF, 0xE8, 0x8E }
         };
+        static const GUID IID_ID3D12LibraryReflection_Val = {
+            0x8E349D19, 0x54DB, 0x4A56, { 0x9D, 0xC9, 0x11, 0x9D, 0x87, 0xBD, 0xB8, 0x04 }
+        };
+
+        auto appendBoundResource = [&](const D3D12_SHADER_INPUT_BIND_DESC& bindDesc) {
+            RHIShaderResourceBinding binding;
+            binding.Name = bindDesc.Name ? bindDesc.Name : "";
+            binding.BindPoint = bindDesc.BindPoint;
+            binding.BindCount = bindDesc.BindCount;
+            binding.Space = bindDesc.Space;
+            binding.Stage = stage;
+            if (bindDesc.Type == D3D_SIT_TEXTURE) {
+                if (bindDesc.Dimension == D3D_SRV_DIMENSION_TEXTURE2D) {
+                    binding.TextureDimension = kRHITextureDimension2D;
+                } else if (bindDesc.Dimension == D3D_SRV_DIMENSION_TEXTURE2DARRAY) {
+                    binding.TextureDimension = kRHITextureDimension2DArray;
+                } else {
+                    binding.TextureDimension = 0xffffffffu;
+                }
+            }
+
+            switch (bindDesc.Type) {
+                case D3D_SIT_CBUFFER:
+                case D3D_SIT_TBUFFER:
+                    binding.Type = RHIResourceType::ConstantBuffer;
+                    break;
+                case D3D_SIT_TEXTURE:
+                    binding.Type = RHIResourceType::Texture;
+                    break;
+                case D3D_SIT_SAMPLER:
+                    binding.Type = RHIResourceType::Sampler;
+                    break;
+                case D3D_SIT_UAV_RWTYPED:
+                    binding.Type = RHIResourceType::StorageTexture;
+                    break;
+                case D3D_SIT_STRUCTURED:
+                case D3D_SIT_BYTEADDRESS:
+                    binding.Type = RHIResourceType::StructuredBuffer;
+                    break;
+                case D3D_SIT_UAV_RWSTRUCTURED:
+                case D3D_SIT_UAV_RWBYTEADDRESS:
+                case D3D_SIT_UAV_APPEND_STRUCTURED:
+                case D3D_SIT_UAV_CONSUME_STRUCTURED:
+                case D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER:
+                    binding.Type = RHIResourceType::StorageBuffer;
+                    break;
+                case D3D_SIT_RTACCELERATIONSTRUCTURE:
+                    binding.Type = RHIResourceType::AccelerationStructure;
+                    break;
+                default:
+                    binding.Type = RHIResourceType::Unknown;
+                    break;
+            }
+
+            const bool duplicate = std::any_of(reflection.Resources.begin(), reflection.Resources.end(), [&](const auto& existing) {
+                return existing.Space == binding.Space &&
+                       existing.BindPoint == binding.BindPoint &&
+                       existing.Type == binding.Type &&
+                       existing.Name == binding.Name;
+            });
+            if (!duplicate) {
+                reflection.Resources.push_back(std::move(binding));
+            }
+        };
+
+        auto appendConstantBuffer = [&](ID3D12ShaderReflectionConstantBuffer* pCb) {
+            if (!pCb) return;
+            D3D12_SHADER_BUFFER_DESC cbDesc = {};
+            if (FAILED(pCb->GetDesc(&cbDesc))) return;
+            if (cbDesc.Type != D3D_CT_CBUFFER && cbDesc.Type != D3D_CT_TBUFFER) return;
+
+            const std::string cbName = cbDesc.Name ? cbDesc.Name : "";
+            if (reflection.FindConstantBuffer(cbName)) return;
+
+            RHIShaderConstantBuffer cb;
+            cb.Name = cbName;
+            cb.Size = cbDesc.Size;
+
+            // Match with bound resources to extract bind point & space
+            for (const auto& res : reflection.Resources) {
+                if (res.Type == RHIResourceType::ConstantBuffer && res.Name == cb.Name) {
+                    cb.BindPoint = res.BindPoint;
+                    cb.Space = res.Space;
+                    break;
+                }
+            }
+
+            for (UINT v = 0; v < cbDesc.Variables; ++v) {
+                ID3D12ShaderReflectionVariable* pVar = pCb->GetVariableByIndex(v);
+                if (!pVar) continue;
+
+                D3D12_SHADER_VARIABLE_DESC varDesc = {};
+                if (FAILED(pVar->GetDesc(&varDesc))) continue;
+
+                RHIShaderVariable var;
+                var.Name = varDesc.Name ? varDesc.Name : "";
+                var.Offset = varDesc.StartOffset;
+                var.Size = varDesc.Size;
+                D3D12_SHADER_TYPE_DESC type{};
+                if (auto* reflectedType = pVar->GetType(); reflectedType && SUCCEEDED(reflectedType->GetDesc(&type))) {
+                    switch (type.Type) {
+                        case D3D_SVT_FLOAT: var.ScalarType = RHIShaderScalarType::Float; break;
+                        case D3D_SVT_INT:   var.ScalarType = RHIShaderScalarType::Int; break;
+                        case D3D_SVT_UINT:  var.ScalarType = RHIShaderScalarType::UInt; break;
+                        case D3D_SVT_BOOL:  var.ScalarType = RHIShaderScalarType::Bool; break;
+                        default: break;
+                    }
+                    var.Rows = type.Rows;
+                    var.Columns = type.Columns;
+                    var.Elements = type.Elements;
+                    var.RowMajor = type.Class == D3D_SVC_MATRIX_ROWS;
+                    if (type.Class == D3D_SVC_STRUCT) var.ScalarType = RHIShaderScalarType::Unknown;
+                }
+                cb.Variables.push_back(std::move(var));
+            }
+
+            reflection.ConstantBuffers.push_back(std::move(cb));
+        };
 
         ID3D12ShaderReflection* pShaderReflection = nullptr;
         HRESULT hr = pUtils->CreateReflection(&buffer, IID_ID3D12ShaderReflection_Val, reinterpret_cast<void**>(&pShaderReflection));
         if (FAILED(hr) || !pShaderReflection) {
-            KITE_CORE_WARN("RHIShaderCompiler::Reflect: CreateReflection failed with HRESULT 0x{0:x}", static_cast<uint32_t>(hr));
+            ID3D12LibraryReflection* pLibReflection = nullptr;
+            const HRESULT libHr = pUtils->CreateReflection(&buffer, IID_ID3D12LibraryReflection_Val, reinterpret_cast<void**>(&pLibReflection));
+            if (FAILED(libHr) || !pLibReflection) {
+                KITE_CORE_WARN("RHIShaderCompiler::Reflect: CreateReflection failed with HRESULT 0x{0:x}", static_cast<uint32_t>(hr));
+                return reflection;
+            }
+            D3D12_LIBRARY_DESC libDesc = {};
+            if (SUCCEEDED(pLibReflection->GetDesc(&libDesc))) {
+                for (UINT f = 0; f < libDesc.FunctionCount; ++f) {
+                    ID3D12FunctionReflection* pFn = pLibReflection->GetFunctionByIndex(static_cast<INT>(f));
+                    if (!pFn) continue;
+                    D3D12_FUNCTION_DESC fnDesc = {};
+                    if (FAILED(pFn->GetDesc(&fnDesc))) continue;
+                    for (UINT i = 0; i < fnDesc.BoundResources; ++i) {
+                        D3D12_SHADER_INPUT_BIND_DESC bindDesc = {};
+                        if (SUCCEEDED(pFn->GetResourceBindingDesc(i, &bindDesc))) {
+                            appendBoundResource(bindDesc);
+                        }
+                    }
+                    for (UINT i = 0; i < fnDesc.ConstantBuffers; ++i) {
+                        appendConstantBuffer(pFn->GetConstantBufferByIndex(i));
+                    }
+                }
+            }
+            pLibReflection->Release();
             return reflection;
         }
 
@@ -487,115 +633,17 @@ namespace Kite::RHI {
                 &reflection.ThreadGroupSizeZ
             );
 
-            // 2. Bound resources (SRV, UAV, CBV, Sampler)
+            // 2. Bound resources (SRV, UAV, CBV, Sampler, AccelerationStructure)
             for (UINT i = 0; i < shaderDesc.BoundResources; ++i) {
                 D3D12_SHADER_INPUT_BIND_DESC bindDesc = {};
-                if (FAILED(pShaderReflection->GetResourceBindingDesc(i, &bindDesc))) continue;
-
-                RHIShaderResourceBinding binding;
-                binding.Name = bindDesc.Name ? bindDesc.Name : "";
-                binding.BindPoint = bindDesc.BindPoint;
-                binding.BindCount = bindDesc.BindCount;
-                binding.Space = bindDesc.Space;
-                binding.Stage = stage;
-                if (bindDesc.Type == D3D_SIT_TEXTURE) {
-                    if (bindDesc.Dimension == D3D_SRV_DIMENSION_TEXTURE2D) {
-                        binding.TextureDimension = kRHITextureDimension2D;
-                    } else if (bindDesc.Dimension == D3D_SRV_DIMENSION_TEXTURE2DARRAY) {
-                        binding.TextureDimension = kRHITextureDimension2DArray;
-                    } else {
-                        binding.TextureDimension = 0xffffffffu;
-                    }
+                if (SUCCEEDED(pShaderReflection->GetResourceBindingDesc(i, &bindDesc))) {
+                    appendBoundResource(bindDesc);
                 }
-
-                switch (bindDesc.Type) {
-                    case D3D_SIT_CBUFFER:
-                    case D3D_SIT_TBUFFER:
-                        binding.Type = RHIResourceType::ConstantBuffer;
-                        break;
-                    case D3D_SIT_TEXTURE:
-                        binding.Type = RHIResourceType::Texture;
-                        break;
-                    case D3D_SIT_SAMPLER:
-                        binding.Type = RHIResourceType::Sampler;
-                        break;
-                    case D3D_SIT_UAV_RWTYPED:
-                        binding.Type = RHIResourceType::StorageTexture;
-                        break;
-                    case D3D_SIT_STRUCTURED:
-                    case D3D_SIT_BYTEADDRESS:
-                        binding.Type = RHIResourceType::StructuredBuffer;
-                        break;
-                    case D3D_SIT_UAV_RWSTRUCTURED:
-                    case D3D_SIT_UAV_RWBYTEADDRESS:
-                    case D3D_SIT_UAV_APPEND_STRUCTURED:
-                    case D3D_SIT_UAV_CONSUME_STRUCTURED:
-                    case D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER:
-                        binding.Type = RHIResourceType::StorageBuffer;
-                        break;
-                    case D3D_SIT_RTACCELERATIONSTRUCTURE:
-                        binding.Type = RHIResourceType::AccelerationStructure;
-                        break;
-                    default:
-                        binding.Type = RHIResourceType::Unknown;
-                        break;
-                }
-
-                reflection.Resources.push_back(std::move(binding));
             }
 
             // 3. Constant buffers and their variables
             for (UINT i = 0; i < shaderDesc.ConstantBuffers; ++i) {
-                ID3D12ShaderReflectionConstantBuffer* pCb = pShaderReflection->GetConstantBufferByIndex(i);
-                if (!pCb) continue;
-
-                D3D12_SHADER_BUFFER_DESC cbDesc = {};
-                if (FAILED(pCb->GetDesc(&cbDesc))) continue;
-                if (cbDesc.Type != D3D_CT_CBUFFER && cbDesc.Type != D3D_CT_TBUFFER) continue;
-
-                RHIShaderConstantBuffer cb;
-                cb.Name = cbDesc.Name ? cbDesc.Name : "";
-                cb.Size = cbDesc.Size;
-
-                // Match with bound resources to extract bind point & space
-                for (const auto& res : reflection.Resources) {
-                    if (res.Type == RHIResourceType::ConstantBuffer && res.Name == cb.Name) {
-                        cb.BindPoint = res.BindPoint;
-                        cb.Space = res.Space;
-                        break;
-                    }
-                }
-
-                for (UINT v = 0; v < cbDesc.Variables; ++v) {
-                    ID3D12ShaderReflectionVariable* pVar = pCb->GetVariableByIndex(v);
-                    if (!pVar) continue;
-
-                    D3D12_SHADER_VARIABLE_DESC varDesc = {};
-                    if (FAILED(pVar->GetDesc(&varDesc))) continue;
-
-                    RHIShaderVariable var;
-                    var.Name = varDesc.Name ? varDesc.Name : "";
-                    var.Offset = varDesc.StartOffset;
-                    var.Size = varDesc.Size;
-                    D3D12_SHADER_TYPE_DESC type{};
-                    if (auto* reflectedType = pVar->GetType(); reflectedType && SUCCEEDED(reflectedType->GetDesc(&type))) {
-                        switch (type.Type) {
-                            case D3D_SVT_FLOAT: var.ScalarType = RHIShaderScalarType::Float; break;
-                            case D3D_SVT_INT: var.ScalarType = RHIShaderScalarType::Int; break;
-                            case D3D_SVT_UINT: var.ScalarType = RHIShaderScalarType::UInt; break;
-                            case D3D_SVT_BOOL: var.ScalarType = RHIShaderScalarType::Bool; break;
-                            default: break;
-                        }
-                        var.Rows = type.Rows;
-                        var.Columns = type.Columns;
-                        var.Elements = type.Elements;
-                        var.RowMajor = type.Class == D3D_SVC_MATRIX_ROWS;
-                        if (type.Class == D3D_SVC_STRUCT) var.ScalarType = RHIShaderScalarType::Unknown;
-                    }
-                    cb.Variables.push_back(std::move(var));
-                }
-
-                reflection.ConstantBuffers.push_back(std::move(cb));
+                appendConstantBuffer(pShaderReflection->GetConstantBufferByIndex(i));
             }
 
             // 4. Vertex inputs (Input Parameters)
@@ -685,8 +733,17 @@ namespace Kite::RHI {
         sourceBuffer.Encoding = DXC_CP_UTF8;
 
         std::vector<std::wstring> wargs;
-        wargs.push_back(L"-E");
-        wargs.push_back(ToWide(desc.EntryPoint));
+        const bool isRayTracingLibrary =
+            desc.Stage == RHIShaderStage::RayGen ||
+            desc.Stage == RHIShaderStage::Miss ||
+            desc.Stage == RHIShaderStage::ClosestHit ||
+            desc.Stage == RHIShaderStage::AnyHit ||
+            desc.Stage == RHIShaderStage::Intersection ||
+            desc.Stage == RHIShaderStage::Callable;
+        if (!isRayTracingLibrary && !desc.EntryPoint.empty()) {
+            wargs.push_back(L"-E");
+            wargs.push_back(ToWide(desc.EntryPoint));
+        }
         wargs.push_back(L"-T");
         wargs.push_back(ToWide(GetProfileTarget(desc.Stage, desc.ShaderModel)));
         if (!desc.HLSLVersion.empty()) {

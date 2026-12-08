@@ -123,9 +123,19 @@ namespace Kite::RHI {
 
         std::vector<std::wstring> wargs;
 
-        // Entry point: -E <entryPoint>
-        wargs.push_back(L"-E");
-        wargs.push_back(ToWide(desc.EntryPoint));
+        const bool isRayTracingLibrary =
+            desc.Stage == RHIShaderStage::RayGen ||
+            desc.Stage == RHIShaderStage::Miss ||
+            desc.Stage == RHIShaderStage::ClosestHit ||
+            desc.Stage == RHIShaderStage::AnyHit ||
+            desc.Stage == RHIShaderStage::Intersection ||
+            desc.Stage == RHIShaderStage::Callable;
+
+        // Entry point: -E <entryPoint> (omitted for lib_6_x shader libraries)
+        if (!isRayTracingLibrary && !desc.EntryPoint.empty()) {
+            wargs.push_back(L"-E");
+            wargs.push_back(ToWide(desc.EntryPoint));
+        }
 
         // Target profile: -T <profile>
         std::string profile = GetProfileTarget(desc.Stage, desc.ShaderModel);
@@ -171,12 +181,19 @@ namespace Kite::RHI {
             if (desc.Stage == RHIShaderStage::Task || desc.Stage == RHIShaderStage::Mesh) {
                 wargs.push_back(L"-fspv-extension=SPV_EXT_mesh_shader");
             }
+            if (isRayTracingLibrary) {
+                wargs.push_back(L"-fspv-extension=SPV_KHR_ray_tracing");
+            }
             wargs.push_back(L"-fspv-extension=SPV_EXT_descriptor_indexing");
             {
                 unsigned smMajor = 6, smMinor = 0;
-                if (sscanf_s(desc.ShaderModel.c_str(), "%u_%u", &smMajor, &smMinor) == 2 &&
-                    (smMajor > 6 || (smMajor == 6 && smMinor >= 6))) {
-                    wargs.push_back(L"-fspv-extension=SPV_EXT_shader_image_int64");
+                if (sscanf_s(desc.ShaderModel.c_str(), "%u_%u", &smMajor, &smMinor) == 2) {
+                    if (smMajor > 6 || (smMajor == 6 && smMinor >= 5)) {
+                        wargs.push_back(L"-fspv-extension=SPV_KHR_ray_query");
+                    }
+                    if (smMajor > 6 || (smMajor == 6 && smMinor >= 6)) {
+                        wargs.push_back(L"-fspv-extension=SPV_EXT_shader_image_int64");
+                    }
                 }
             }
 
@@ -431,7 +448,10 @@ namespace Kite::RHI {
             case RHIShaderStage::ClosestHit:
             case RHIShaderStage::AnyHit:
             case RHIShaderStage::Intersection:
-            case RHIShaderStage::Callable:     return "lib_" + (sm == "6_0" ? "6_3" : sm);
+            case RHIShaderStage::Callable: {
+                const bool needsUpgradeTo63 = (sm == "6_0" || sm == "6_1" || sm == "6_2");
+                return "lib_" + (needsUpgradeTo63 ? std::string("6_3") : sm);
+            }
             default:                           return "vs_" + sm;
         }
     }

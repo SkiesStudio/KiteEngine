@@ -401,6 +401,14 @@ namespace Kite::RHI {
                 interfaces.MeshShader = {};
             }
         }
+        if (interfaces.Core.GetDeviceDesc(*device).tiers.rayTracing > 0u) {
+            res = probeOptionalInterface("RayTracingInterface", [&] {
+                return nri::nriGetInterface(*device, NRI_INTERFACE(nri::RayTracingInterface), &interfaces.RayTracing);
+            });
+            if (res != nri::Result::SUCCESS) {
+                interfaces.RayTracing = {};
+            }
+        }
         res = ScopedRHIFault::Invoke("GetGraphicsQueue", [&] { return interfaces.Core.GetQueue(*device, nri::QueueType::GRAPHICS, 0, queue); });
         if (res != nri::Result::SUCCESS || !queue) return reject("GraphicsQueue");
         nri::Queue* computeQueue = nullptr;
@@ -443,8 +451,32 @@ namespace Kite::RHI {
         m_Capabilities.IsHeadless = m_Desc.Headless;
 
         // Hardware feature query
+        const bool modernBackend = m_Capabilities.ActiveBackend == RHIType::Direct3D12 || m_Capabilities.ActiveBackend == RHIType::Vulkan;
         m_Capabilities.IsRayTracingSupported = (desc.tiers.rayTracing > 0);
         m_Capabilities.RayTracingTier = desc.tiers.rayTracing;
+        const bool hasRtIface = HasRayTracingInterface();
+        m_Capabilities.SupportsShaderModel66 = modernBackend && desc.shaderModel >= 66u;
+        m_Capabilities.SupportsRayQuery =
+            modernBackend && desc.tiers.rayTracing >= 2u && hasRtIface && m_Capabilities.SupportsShaderModel66;
+        m_Capabilities.SupportsRayTracingPipeline =
+            modernBackend && desc.tiers.rayTracing >= 1u && hasRtIface &&
+            (m_NRI.RayTracing.CreateRayTracingPipeline != nullptr) &&
+            (m_NRI.RayTracing.WriteShaderGroupIdentifiers != nullptr) &&
+            (m_NRI.RayTracing.CmdDispatchRays != nullptr);
+        m_Capabilities.SupportsOpacityMicromap =
+            modernBackend && desc.tiers.rayTracing >= 3u && hasRtIface &&
+            (m_NRI.RayTracing.CreateMicromap != nullptr);
+        m_Capabilities.SupportsRayTracingPositionFetch =
+            modernBackend && hasRtIface && desc.shaderFeatures.rayTracingPositionFetch;
+        m_Capabilities.RayTracingShaderGroupIdentifierSize =
+            m_Capabilities.SupportsRayTracingPipeline ? desc.shaderStage.rayTracing.shaderGroupIdentifierSize : 0u;
+        m_Capabilities.RayTracingSBTMaxStride =
+            m_Capabilities.SupportsRayTracingPipeline ? desc.shaderStage.rayTracing.shaderBindingTableMaxStride : 0u;
+        m_Capabilities.RayTracingMaxRecursionDepth =
+            m_Capabilities.SupportsRayTracingPipeline ? desc.shaderStage.rayTracing.recursionMaxDepth : 0u;
+        m_Capabilities.ASMaxPrimitives = hasRtIface ? desc.accelerationStructure.primitiveMaxNum : 0u;
+        m_Capabilities.ASMaxGeometries = hasRtIface ? desc.accelerationStructure.geometryMaxNum : 0u;
+        m_Capabilities.ASMaxInstances = hasRtIface ? desc.accelerationStructure.instanceMaxNum : 0u;
 
         m_Capabilities.IsMeshShaderSupported = desc.features.meshShader;
 
@@ -475,7 +507,6 @@ namespace Kite::RHI {
         m_Capabilities.MaxTextureDimension2D = desc.dimensions.texture2DMaxDim;
         m_Capabilities.MaxComputeWorkGroupInvocations = desc.shaderStage.compute.workGroupInvocationMaxNum;
         m_Capabilities.MaxComputeSharedMemorySize = desc.shaderStage.compute.sharedMemoryMaxSize;
-        const bool modernBackend = m_Capabilities.ActiveBackend == RHIType::Direct3D12 || m_Capabilities.ActiveBackend == RHIType::Vulkan;
         m_Capabilities.SupportsComputeShaders = modernBackend && m_Capabilities.MaxComputeWorkGroupInvocations > 0;
         m_Capabilities.SupportsStorageTextures = m_Capabilities.SupportsComputeShaders;
         m_Capabilities.SupportsTimestampQueries = modernBackend && desc.features.timestamp && m_Capabilities.TimestampFrequencyHz > 0;
@@ -528,7 +559,6 @@ namespace Kite::RHI {
         m_Capabilities.SupportsPipelineCacheControl = modernBackend && desc.features.pipelineCacheControl;
         m_Capabilities.SupportsAsyncCompute = modernBackend && HasHardwareComputeQueue();
         m_Capabilities.SupportsAsyncCopy = modernBackend && HasHardwareCopyQueue();
-        m_Capabilities.SupportsShaderModel66 = modernBackend && desc.shaderModel >= 66u;
         m_Capabilities.SupportsInt64BufferAtomics = modernBackend && desc.shaderFeatures.atomicsBufferI64;
         m_Capabilities.SupportsInt64SharedAtomics = modernBackend && desc.shaderFeatures.atomicsSharedI64;
         const auto r64Support = modernBackend ? m_NRI.Core.GetFormatSupport(*m_Device, nri::Format::R64_UINT)
@@ -555,8 +585,12 @@ namespace Kite::RHI {
         KITE_CORE_INFO(" RHI Active Backend: {0}", RHITypeToString(m_Capabilities.ActiveBackend));
         KITE_CORE_INFO("  Active GPU: {0}", m_Capabilities.AdapterName);
         KITE_CORE_INFO("  Dedicated VRAM: {0} MB", m_Capabilities.DedicatedVideoMemory / (1024 * 1024));
-        KITE_CORE_INFO("  Hardware Ray Tracing: {0} (Tier {1})",
-            m_Capabilities.IsRayTracingSupported ? "YES" : "NO", m_Capabilities.RayTracingTier);
+        KITE_CORE_INFO("  Hardware Ray Tracing: {0} (Tier {1}; RayQuery={2}, Pipeline={3}, OMM={4})",
+            m_Capabilities.IsRayTracingSupported ? "YES" : "NO",
+            m_Capabilities.RayTracingTier,
+            m_Capabilities.SupportsRayQuery ? "YES" : "NO",
+            m_Capabilities.SupportsRayTracingPipeline ? "YES" : "NO",
+            m_Capabilities.SupportsOpacityMicromap ? "YES" : "NO");
         KITE_CORE_INFO("  Hardware Mesh Shaders: {0}",
             m_Capabilities.IsMeshShaderSupported ? "YES" : "NO");
         KITE_CORE_INFO("  Bindless Resources: {0} (Tier {1})",

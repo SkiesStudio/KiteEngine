@@ -10,6 +10,7 @@
 #include <Extensions/NRIDeviceCreation.h>
 #include <Extensions/NRIHelper.h>
 #include <Extensions/NRIMeshShader.h>
+#include <Extensions/NRIRayTracing.h>
 #include <Extensions/NRIStreamer.h>
 #include <Extensions/NRISwapChain.h>
 #include <Extensions/NRIWrapperVK.h>
@@ -28,6 +29,7 @@ namespace Kite::RHI {
         nri::CoreInterface Core = {};
         nri::HelperInterface Helper = {};
         nri::MeshShaderInterface MeshShader = {};
+        nri::RayTracingInterface RayTracing = {};
         nri::StreamerInterface Streamer = {};
         nri::SwapChainInterface SwapChain = {};
         nri::WrapperVKInterface WrapperVK = {};
@@ -132,6 +134,14 @@ namespace Kite::RHI {
         const nri::CoreInterface& GetNRICore() const { return m_NRI.Core; }
         const nri::HelperInterface& GetNRIHelper() const { return m_NRI.Helper; }
         const nri::MeshShaderInterface& GetNRIMeshShader() const { return m_NRI.MeshShader; }
+        const nri::RayTracingInterface& GetNRIRayTracing() const { return m_NRI.RayTracing; }
+        bool HasRayTracingInterface() const {
+            return m_NRI.RayTracing.CreateAccelerationStructure != nullptr &&
+                   m_NRI.RayTracing.CreateAccelerationStructureDescriptor != nullptr &&
+                   m_NRI.RayTracing.GetAccelerationStructureHandle != nullptr &&
+                   m_NRI.RayTracing.CmdBuildBottomLevelAccelerationStructures != nullptr &&
+                   m_NRI.RayTracing.CmdBuildTopLevelAccelerationStructures != nullptr;
+        }
         const nri::StreamerInterface& GetNRIStreamer() const { return m_NRI.Streamer; }
         const nri::SwapChainInterface& GetNRISwapChain() const { return m_NRI.SwapChain; }
         const nri::WrapperVKInterface& GetNRIWrapperVK() const { return m_NRI.WrapperVK; }
