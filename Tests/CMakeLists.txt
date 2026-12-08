@@ -3208,3 +3208,29 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM46AtmosphereBugfixParityTests_GPU PROPERTIES LABELS "atmosphere;skybox;gpu;m46;validation" TIMEOUT 300)
+
+add_executable(KiteM46SunlightCouplingTests
+    src/Test_M46SunlightCoupling.cpp
+)
+target_link_libraries(KiteM46SunlightCouplingTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteM46SunlightCouplingTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM46SunlightCouplingTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM46SunlightCouplingTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM46SunlightCouplingTests
+    COMMAND KiteM46SunlightCouplingTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM46SunlightCouplingTests PROPERTIES LABELS "atmosphere;lighting;vsm;cpu;m46" TIMEOUT 120)
+add_test(
+    NAME KiteM46SunlightCouplingTests_GPU
+    COMMAND KiteM46SunlightCouplingTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM46SunlightCouplingTests_GPU PROPERTIES LABELS "atmosphere;lighting;vsm;gpu;m46;validation" TIMEOUT 300)
