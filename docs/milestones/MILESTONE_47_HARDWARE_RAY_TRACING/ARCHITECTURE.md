@@ -1,6 +1,7 @@
 # Milestone 47 — Hardware Ray Tracing 2.0 Architecture
 
-- **Status:** **Proposed** (`Phase 76.0`–`76.3` — `4` Release Waves / `8` Batches `M47-A0`..`M47-D2` / `16` Atomic Checkpoints `M47-A0.1`..`M47-D2.2`, covering `12` Canonical Requirements `C47-01`..`C47-12`).
+- **Status:** **Completed & Verified (`e6d48109`)** (`Phase 76.0`–`76.3` — `4` Release Waves / `8` Batches `M47-A0`..`M47-D2` / `16` Atomic Checkpoints `M47-A0.1`..`M47-D2.2`, covering `12` Canonical Requirements `C47-01`..`C47-12`).
+- **Scorecard & Closure:** [`M47_RAY_TRACING_SCORECARD.md`](../../reviews/M47_RAY_TRACING_SCORECARD.md) · [`M47_CLOSURE_REPORT.md`](../../reviews/M47_CLOSURE_REPORT.md).
 - **Baseline:** Reopens and modernizes the deferred **`RT-01`..`RT-09`** objectives from frozen [**M16**](../../ROADMAP.md#1-master-milestones-directory) (`6b189a10`) directly onto KiteEngine's post-M46 modern renderer stack: [**M29B RenderGraph v2 & AsyncCompute**](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/ARCHITECTURE.md), [**M36 Material System 2.0**](../MILESTONE_36_MATERIAL_SYSTEM_2_0/ARCHITECTURE.md) (`space9` bindless), [**M36B Reversed-Z & Blackboard**](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/ARCHITECTURE.md), [**M37 DDGI & Stochastic Hi-Z SSR**](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/ARCHITECTURE.md), [**M38 Skeletal/Morph Arena**](../MILESTONE_38_ANIMATION_SYSTEM_2_0/ARCHITECTURE.md), [**M43–M45 LWC Terrain, Nanite `RTPR` Proxy & Foliage**](../MILESTONE_44_NANITE_2_0_STREAMING_FOLIAGE_TESSELLATION/ARCHITECTURE.md), and [**M46 Sunlight & SkyAtmosphere 2.0**](../MILESTONE_46_SUNLIGHT_AND_SKY_ATMOSPHERE_2_0/ARCHITECTURE.md).
 - **Execution Plan:** [`PLAN.md`](PLAN.md).
 

@@ -1,6 +1,7 @@
 # Milestone 47 — Hardware Ray Tracing 2.0 Plan
 
-- **Status:** **Proposed** (`4` Release Waves / `8` Batches `M47-A0`..`M47-D2` / `16` Atomic Checkpoints `M47-A0.1` → `M47-D2.2`) across Phases `76.0`–`76.3`, covering **12 canonical requirements (`C47-01`..`C47-12`)**.
+- **Status:** **Completed & Verified (`e6d48109`)** (`4` Release Waves / `8` Batches `M47-A0`..`M47-D2` / `16` Atomic Checkpoints `M47-A0.1` → `M47-D2.2` + `fix(m47)`) across Phases `76.0`–`76.3`, covering **12 canonical requirements (`C47-01`..`C47-12`)**.
+- **Scorecard & Closure:** [`M47_RAY_TRACING_SCORECARD.md`](../../reviews/M47_RAY_TRACING_SCORECARD.md) · [`M47_CLOSURE_REPORT.md`](../../reviews/M47_CLOSURE_REPORT.md).
 - **Baseline:** Reopens and modernizes deferred **`RT-01`..`RT-09`** from frozen [**M16**](../../ROADMAP.md#1-master-milestones-directory) (`6b189a10`) directly atop [**M46 Sunlight & SkyAtmosphere 2.0**](../MILESTONE_46_SUNLIGHT_AND_SKY_ATMOSPHERE_2_0/PLAN.md), [**M44/M45 Nanite `"RTPR"` Proxy & Foliage 2.0**](../MILESTONE_45_FOLIAGE_2_0/PLAN.md), [**M37 DDGI & SSR**](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md), and [**M29B RenderGraph v2**](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
 - **Watchdog & Build Governance:** Wrap every multi-second build, CTest, capture, benchmark, and export command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...`, use `-j 8` for builds & pure-CPU (`-L cpu -j 8`) tests, and keep `-L gpu` tests sequential (`-j 1`) per [`GEMINI.md`](../../../GEMINI.md). Keep all modified C++ translation units `<= 1,000` lines, `<= 64`-DWORD D3D12 Root Signatures, and `0` architecture violations under [`scripts/check_architecture.py`](../../../scripts/check_architecture.py).
@@ -65,18 +66,18 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C47-01` | NRI `RayTracingInterface` loading, tier detection (`Tier 1..3`) & DXC `SPV_KHR_ray_query` / `lib_6_6` dual-backend compile | `M47-A0.1`, `M47-A1.2` | §1, §2 | `KiteM47RayTracingFoundationTests` | Proposed |
-| `C47-02` | `RHIAccelerationStructure` (BLAS/TLAS build, refit, compaction, `RHICompletionToken` retirement) & `RenderGraph` AS barriers | `M47-A0.2`, `M47-A1.2` | §1, §3 | `KiteM47RayTracingFoundationTests` | Proposed |
-| `C47-03` | `RayTracingIntegrationMode::ActiveM16RT` arbitration, triangle `RayQuery` parity & clean non-RT fallback (`Tier < 2`) | `M47-A1.1`, `M47-A1.2` | §2, §5 | `KiteM47RayTracingFoundationTests` | Proposed |
-| `C47-04` | Cached Static BLAS builder preferring M44 `"RTPR"` proxies (`StaticRTFallbackProxyData`) + `space9` `MaterialIndex` LUT | `M47-B1.1`, `M47-B2.2` | §1, §4 | `KiteM47SceneTLASAndMaterialTests` | Proposed |
-| `C47-05` | LWC (`ViewOriginD`) TLAS streaming, M38 skeletal/morph refit, M43/M45 radius culling & capped VRAM/instance guardrails | `M47-B1.2`, `M47-B2.2` | §4, §5 | `KiteM47SceneTLASAndMaterialTests` | Proposed |
-| `C47-06` | Inline `Cutout` opacity testing (`space9`), `DecalRayTracingHitPolicy`, hit material eval & M46 `SkyViewLUT` miss radiance | `M47-B2.1`, `M47-B2.2` | §3, §4 | `KiteM47SceneTLASAndMaterialTests` | Proposed |
-| `C47-07` | `RayTracedShadowPass` (M46 `SolarAngularRadius` soft sun cone + local bounded shadows) & SVGF temporal-spatial denoiser | `M47-C1.1`, `M47-C2.2` | §2, §4 | `KiteM47RayTracedEffectsTests` | Proposed |
-| `C47-08` | `RayTracedReflectionPass` (`SSRBackendMode::RTReflection` GGX, M46 sky miss, SVGF denoise & `Hi-Z SSR` roughness fallback) | `M47-C1.2`, `M47-C2.2` | §2, §4 | `KiteM47RayTracedEffectsTests` | Proposed |
-| `C47-09` | `RT-DDGI` (`DDGIBackendMode::RTDDGI`) 3-cascade toroidal probe tracing w/ M46 sky miss & existing relocation/classification | `M47-C2.1`, `M47-C2.2` | §4 | `KiteM47RayTracedEffectsTests` | Proposed |
-| `C47-10` | Render Quality tiers, Render FX/Inspector RT controls (`<= 1,000`L/TU), Viewport RT debug views & `ProfilerPanel` AS telemetry | `M47-D1.1`, `M47-D2.1` | §3 | `KiteM47RayTracingScorecardTests` | Proposed |
-| `C47-11` | `ShaderPrewarmer` `RayQuery` dual-backend coverage (`<= 64` DWORDs) & `AssetLinter` `R001`–`R002` checks | `M47-D1.2`, `M47-D2.1` | §3 | `KiteCookerLintTests`, `KiteM47RayTracingScorecardTests` | Proposed |
-| `C47-12` | D3D12/Vulkan `1080p`/`1440p` RT Scorecard, `1,000`-frame zero-leak soak, `check_architecture.py`, `5/5` exports & closure docs | `M47-D2.1`, `M47-D2.2` | §4, §5 | `ArchitectureBoundaryChecks`, `KiteM47RayTracingScorecardTests`, `verify_runtime_export.py` | Proposed |
+| `C47-01` | NRI `RayTracingInterface` loading, tier detection (`Tier 1..3`) & DXC `SPV_KHR_ray_query` / `lib_6_6` dual-backend compile | `M47-A0.1`, `M47-A1.2` | §1, §2 | `KiteM47RayTracingFoundationTests` | Verified |
+| `C47-02` | `RHIAccelerationStructure` (BLAS/TLAS build, refit, compaction, `RHICompletionToken` retirement) & `RenderGraph` AS barriers | `M47-A0.2`, `M47-A1.2` | §1, §3 | `KiteM47RayTracingFoundationTests` | Verified |
+| `C47-03` | `RayTracingIntegrationMode::ActiveM16RT` arbitration, triangle `RayQuery` parity & clean non-RT fallback (`Tier < 2`) | `M47-A1.1`, `M47-A1.2` | §2, §5 | `KiteM47RayTracingFoundationTests` | Verified |
+| `C47-04` | Cached Static BLAS builder preferring M44 `"RTPR"` proxies (`StaticRTFallbackProxyData`) + `space9` `MaterialIndex` LUT | `M47-B1.1`, `M47-B2.2` | §1, §4 | `KiteM47SceneTLASAndMaterialTests` | Verified |
+| `C47-05` | LWC (`ViewOriginD`) TLAS streaming, M38 skeletal/morph refit, M43/M45 radius culling & capped VRAM/instance guardrails | `M47-B1.2`, `M47-B2.2` | §4, §5 | `KiteM47SceneTLASAndMaterialTests` | Verified |
+| `C47-06` | Inline `Cutout` opacity testing (`space9`), `DecalRayTracingHitPolicy`, hit material eval & M46 `SkyViewLUT` miss radiance | `M47-B2.1`, `M47-B2.2` | §3, §4 | `KiteM47SceneTLASAndMaterialTests` | Verified |
+| `C47-07` | `RayTracedShadowPass` (M46 `SolarAngularRadius` soft sun cone + local bounded shadows) & SVGF temporal-spatial denoiser | `M47-C1.1`, `M47-C2.2` | §2, §4 | `KiteM47RayTracedEffectsTests` | Verified |
+| `C47-08` | `RayTracedReflectionPass` (`SSRBackendMode::RTReflection` GGX, M46 sky miss, SVGF denoise & `Hi-Z SSR` roughness fallback) | `M47-C1.2`, `M47-C2.2` | §2, §4 | `KiteM47RayTracedEffectsTests` | Verified |
+| `C47-09` | `RT-DDGI` (`DDGIBackendMode::RTDDGI`) 3-cascade toroidal probe tracing w/ M46 sky miss & existing relocation/classification | `M47-C2.1`, `M47-C2.2` | §4 | `KiteM47RayTracedEffectsTests` | Verified |
+| `C47-10` | Render Quality tiers, Render FX/Inspector RT controls (`<= 1,000`L/TU), Viewport RT debug views & `ProfilerPanel` AS telemetry | `M47-D1.1`, `M47-D2.1` | §3 | `KiteM47RayTracingScorecardTests` | Verified |
+| `C47-11` | `ShaderPrewarmer` `RayQuery` dual-backend coverage (`<= 64` DWORDs) & `AssetLinter` `R001`–`R002` checks | `M47-D1.2`, `M47-D2.1` | §3 | `KiteCookerLintTests`, `KiteM47RayTracingScorecardTests` | Verified |
+| `C47-12` | D3D12/Vulkan `1080p`/`1440p` RT Scorecard, `1,000`-frame zero-leak soak, `check_architecture.py`, `5/5` exports & closure docs | `M47-D2.1`, `M47-D2.2` | §4, §5 | `ArchitectureBoundaryChecks`, `KiteM47RayTracingScorecardTests`, `verify_runtime_export.py` *(partial)* | Verified |
 
 ---
 
