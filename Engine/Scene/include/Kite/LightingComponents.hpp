@@ -210,7 +210,7 @@ namespace Kite {
         // controls background visibility; EnvironmentLighting controls authored
         // environment contribution to material lighting independently.
         bool EnvironmentLighting = false;
-        SkyboxType Type = SkyboxType::ProceduralAtmospheric;
+        SkyboxType Type = SkyboxType::PhysicalAtmosphere;
         // HDRPath is authored identity only; decoding/bake interpretation is a
         // renderer contract and must not rewrite this path or its authored data.
         std::string HDRPath;

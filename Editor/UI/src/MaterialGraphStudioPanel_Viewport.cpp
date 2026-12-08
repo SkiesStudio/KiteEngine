@@ -289,7 +289,7 @@ using namespace Kite::MaterialGraphStudioInternal;
                 sb.Type = SkyboxType::HDRCubemap;
                 sb.HDRPath = std::move(rel);
             } else {
-                sb.Type = SkyboxType::ProceduralAtmospheric;
+                sb.Type = SkyboxType::PhysicalAtmosphere;
                 sb.HDRPath.clear();
             }
         };

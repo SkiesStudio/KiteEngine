@@ -16,7 +16,7 @@ Entities:
     SkyboxComponent:
       Enabled: true
       EnvironmentLighting: true
-      SkyboxType: 0
+      SkyboxType: 2
       HDRPath: 
       Intensity: 1.000000
       Exposure: 1.000000

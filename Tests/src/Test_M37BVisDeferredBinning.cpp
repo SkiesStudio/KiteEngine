@@ -306,6 +306,7 @@ TILT=NONE
         world.Skybox.Authored = true;
         world.Skybox.Enabled = true;
         world.Skybox.EnvironmentLighting = true;
+        world.Skybox.Type = 0; // Explicit ProceduralAtmospheric baseline (EnablePhysicalAtmosphere=false)
 
         RenderDirectionalLight sun{};
         sun.Direction = glm::normalize(glm::vec3(0.45f, 0.80f, 0.35f));
@@ -361,6 +362,7 @@ TILT=NONE
         world.Skybox.Authored = true;
         world.Skybox.Enabled = true;
         world.Skybox.EnvironmentLighting = true;
+        world.Skybox.Type = 0; // Explicit ProceduralAtmospheric baseline (EnablePhysicalAtmosphere=false)
 
         RenderDirectionalLight sun{};
         sun.Direction = glm::normalize(glm::vec3(0.45f, 0.80f, 0.35f));

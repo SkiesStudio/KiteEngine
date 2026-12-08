@@ -376,7 +376,7 @@ namespace Kite {
                 ImGui::Checkbox("Environment Lighting", &sbc.EnvironmentLighting);
                 const char* skyboxTypes[] = { "Procedural Atmospheric", "HDR Cubemap (IBL)", "Physical Atmosphere (Hillaire 2020)" };
                 int currentType = static_cast<int>(sbc.Type);
-                if (currentType < 0 || currentType > 2) currentType = 0;
+                if (currentType < 0 || currentType > 2) currentType = static_cast<int>(SkyboxType::PhysicalAtmosphere);
                 if (ImGui::Combo("Skybox Type", &currentType, skyboxTypes, IM_ARRAYSIZE(skyboxTypes))) {
                     sbc.Type = static_cast<SkyboxType>(currentType);
                 }

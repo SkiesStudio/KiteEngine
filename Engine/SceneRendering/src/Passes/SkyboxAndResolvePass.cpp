@@ -330,7 +330,8 @@ namespace Kite::Passes {
         }
         const bool hdrEnvironment = activeSkybox.Type == SkyboxType::HDRCubemap && bool(env.GetEnvironment().Ready());
         const bool physicalAtmosphere = activeSkybox.Type == SkyboxType::PhysicalAtmosphere && settings.EnablePhysicalAtmosphere;
-        if (!(activeSkybox.Enabled && (activeSkybox.Type == SkyboxType::ProceduralAtmospheric || hdrEnvironment || physicalAtmosphere))) {
+        const bool proceduralFallback = activeSkybox.Type == SkyboxType::PhysicalAtmosphere && !settings.EnablePhysicalAtmosphere;
+        if (!(activeSkybox.Enabled && (activeSkybox.Type == SkyboxType::ProceduralAtmospheric || hdrEnvironment || physicalAtmosphere || proceduralFallback))) {
             return false;
         }
         glm::vec3 sunDir = world.DirectionalLight && activeSkybox.SyncWithSun

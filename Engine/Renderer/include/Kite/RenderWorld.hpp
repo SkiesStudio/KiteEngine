@@ -470,7 +470,7 @@ namespace Kite {
         float CustomAzimuth = 45, CustomElevation = 50;
         bool HemisphereAmbient = true;
         float SunSize = 0.02f, SunGlow = 1, Turbidity = 2;
-        int Type = 0; // 0: Atmospheric Procedural, 1: Cubemap / HDRI, 2: PhysicalAtmosphere (Hillaire 2020)
+        int Type = 2; // 0: Atmospheric Procedural, 1: Cubemap / HDRI, 2: PhysicalAtmosphere (Hillaire 2020)
         glm::vec4 SunDirection{ 0.45f, 1.0f, 0.65f, 0.0f };
         glm::vec4 SunColor{ 1.0f, 0.98f, 0.92f, 1.0f };
         glm::vec4 ZenithColor{ 0.2f, 0.35f, 0.6f, 1.0f };

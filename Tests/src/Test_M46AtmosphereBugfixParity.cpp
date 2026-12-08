@@ -281,9 +281,14 @@ namespace {
     bool RunCPUChecks() {
         bool ok = true;
 
-        // 1. Default solar radius contract separation
+        // 1. Default SkyboxType & solar radius contract separation
         {
             SkyboxComponent sb{};
+            ok &= Check(sb.Type == SkyboxType::PhysicalAtmosphere,
+                        "CPU [C46-03]: SkyboxComponent::Type default must be PhysicalAtmosphere");
+            RenderSkyboxData rsd{};
+            ok &= Check(rsd.Type == static_cast<int>(SkyboxType::PhysicalAtmosphere),
+                        "CPU [C46-03]: RenderSkyboxData::Type default must be PhysicalAtmosphere (2)");
             ok &= Check(std::abs(sb.SunSize - 0.045f) < 1e-6f,
                         "CPU [C46-03]: Procedural SunSize default must remain 0.045 rad");
             ok &= Check(std::abs(sb.PhysicalSunAngularRadius - 0.00462512f) < 1e-6f,
