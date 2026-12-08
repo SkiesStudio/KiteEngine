@@ -3,6 +3,7 @@
 #include <Kite/BuiltinMesh.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/AssetSerializer.hpp>
+#include <Kite/StaticClusterDAG.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
 
@@ -11,6 +12,39 @@
 namespace Kite {
 
     using namespace Kite::RHI;
+
+    namespace {
+        uint64_t HashMeshAssetKey(const std::string& assetPath) {
+            if (assetPath.empty()) return 0ull;
+            uint64_t h = 14695981039346656037ull;
+            for (unsigned char c : assetPath) {
+                h ^= static_cast<uint64_t>(c);
+                h *= 1099511628211ull;
+            }
+            return (h == 0ull) ? 1ull : h;
+        }
+
+        bool BuildNanitePayload(const KiteMeshSource& source,
+                                const std::string& assetPath,
+                                RHIMeshNanitePayload& outPayload) {
+            if (source.DerivedClusterDAG.Empty()) {
+                return false;
+            }
+            auto cbvh = std::make_shared<std::vector<uint8_t>>();
+            if (!StaticClusterDAGBuilder::PackGPUBVHBlob(source.DerivedClusterDAG, *cbvh, nullptr, true) ||
+                cbvh->empty()) {
+                return false;
+            }
+            outPayload.CBVHBlob = std::move(cbvh);
+            if (!source.DerivedMeshlets.Empty()) {
+                outPayload.Meshlets = std::make_shared<StaticMeshletData>(source.DerivedMeshlets);
+            } else {
+                outPayload.Meshlets.reset();
+            }
+            outPayload.AssetKey = HashMeshAssetKey(!assetPath.empty() ? assetPath : source.Name);
+            return true;
+        }
+    } // namespace
 
     RHIMeshRegistry& RHIMeshRegistry::Get() {
         static RHIMeshRegistry s_Instance;
@@ -172,6 +206,14 @@ namespace Kite {
                 if (mesh && mesh->IsValid()) {
                     m_MeshCache[assetPath] = mesh;
                     m_FileRevisions[assetPath] = revision;
+                    RHIMeshNanitePayload nanitePayload;
+                    if (BuildNanitePayload(source, assetPath, nanitePayload)) {
+                        std::lock_guard<std::mutex> lock(m_NaniteMutex);
+                        m_NanitePayloads[assetPath] = std::move(nanitePayload);
+                    } else {
+                        std::lock_guard<std::mutex> lock(m_NaniteMutex);
+                        m_NanitePayloads.erase(assetPath);
+                    }
                     KITE_CORE_INFO("RHIMeshRegistry: Cached GPU mesh '{0}' ({1} verts, {2} idx, {3} LODs)",
                         assetPath, mesh->GetVertexCount(), mesh->GetIndexCount(), mesh->GetLODCount());
                     return mesh;
@@ -210,9 +252,42 @@ namespace Kite {
         }
     }
 
+    bool RHIMeshRegistry::ResolveNanitePayload(const std::string& assetPath,
+                                                 const KiteMeshSource* optionalSource,
+                                                 std::shared_ptr<const StaticMeshletData>& outMeshlets,
+                                                 std::shared_ptr<const std::vector<uint8_t>>& outCBVHBlob,
+                                                 uint64_t& outAssetKey) {
+        if (!assetPath.empty()) {
+            std::lock_guard<std::mutex> lock(m_NaniteMutex);
+            if (const auto it = m_NanitePayloads.find(assetPath); it != m_NanitePayloads.end() &&
+                it->second.CBVHBlob && !it->second.CBVHBlob->empty()) {
+                outMeshlets = it->second.Meshlets;
+                outCBVHBlob = it->second.CBVHBlob;
+                outAssetKey = it->second.AssetKey;
+                return true;
+            }
+        }
+        if (optionalSource && !optionalSource->DerivedClusterDAG.Empty()) {
+            RHIMeshNanitePayload built;
+            if (BuildNanitePayload(*optionalSource, assetPath, built)) {
+                outMeshlets = built.Meshlets;
+                outCBVHBlob = built.CBVHBlob;
+                outAssetKey = built.AssetKey;
+                if (!assetPath.empty()) {
+                    std::lock_guard<std::mutex> lock(m_NaniteMutex);
+                    m_NanitePayloads[assetPath] = std::move(built);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
     void RHIMeshRegistry::Clear() {
         m_MeshCache.clear();
         m_FileRevisions.clear();
+        std::lock_guard<std::mutex> lock(m_NaniteMutex);
+        m_NanitePayloads.clear();
     }
 
 }

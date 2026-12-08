@@ -239,7 +239,9 @@ namespace Kite {
         if (m_GeometryArena && m_GeometryArena->IsValid()) {
             for (const auto& meshInst : world.Meshes) {
                 const auto* meshRec = world.FindMeshRecord(meshInst);
-                if (meshRec && m_GeometryArena->HasMeshletsForMeshView(meshRec->NativeView)) {
+                if (meshRec &&
+                    (m_GeometryArena->HasMeshletsForMeshView(meshRec->NativeView) ||
+                     (meshRec->CBVHBlob && !meshRec->CBVHBlob->empty()))) {
                     earlyHasAdmittedMeshlets = true;
                     break;
                 }

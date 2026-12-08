@@ -430,6 +430,10 @@ namespace Kite {
         for (auto& mesh : world.MeshTable) {
             if (RHI::RHIDevice::Get().IsNativeReady() && mesh.NativeView) {
                 if (!mesh.NativeView->IsValid()) { world.ErrorMessage = "Stale captured mesh generation"; return false; }
+                if (!mesh.CBVHBlob || mesh.CBVHBlob->empty()) {
+                    RHIMeshRegistry::Get().ResolveNanitePayload(
+                        mesh.MeshURI, mesh.Source.get(), mesh.OptionalMeshlets, mesh.CBVHBlob, mesh.ProceduralAssetKey);
+                }
                 continue;
             }
             MeshInstance3D candidate;
@@ -438,6 +442,10 @@ namespace Kite {
             if (!ResolveMeshResources(candidate)) { world.ErrorMessage = "Cannot resolve mesh: " + mesh.MeshURI; return false; }
             mesh.NativeMesh = candidate.RHIMeshAsset;
             if (mesh.NativeMesh) mesh.NativeView = mesh.NativeMesh->CaptureView();
+            if (!mesh.CBVHBlob || mesh.CBVHBlob->empty()) {
+                RHIMeshRegistry::Get().ResolveNanitePayload(
+                    mesh.MeshURI, mesh.Source.get(), mesh.OptionalMeshlets, mesh.CBVHBlob, mesh.ProceduralAssetKey);
+            }
         }
         for (auto& skin : world.Skins) {
             const auto sourceMesh = std::static_pointer_cast<const SkeletalMesh>(skin.SourceSkinnedMesh);

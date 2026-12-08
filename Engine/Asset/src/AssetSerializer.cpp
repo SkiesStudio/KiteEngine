@@ -1670,6 +1670,38 @@ namespace Kite {
                 part.Name = partName;
                 ufbx_matrix normalMatrix{};
                 normalMatrix=ufbx_matrix_for_normals(&node->geometry_to_world);
+                const bool hasNormals = mesh->vertex_normal.exists;
+                const bool hasUVs = mesh->vertex_uv.exists;
+                const bool flipWinding = ufbx_matrix_determinant(&node->geometry_to_world) < 0;
+
+                struct WeldedCornerKey {
+                    uint32_t Px, Py, Pz;
+                    uint32_t Nx, Ny, Nz;
+                    uint32_t Ux, Uy;
+                    bool operator==(const WeldedCornerKey& o) const = default;
+                };
+                struct WeldedCornerHash {
+                    size_t operator()(const WeldedCornerKey& k) const noexcept {
+                        uint64_t h = 14695981039346656037ull;
+                        auto mix = [&](uint32_t v) {
+                            h ^= static_cast<uint64_t>(v);
+                            h *= 1099511628211ull;
+                        };
+                        mix(k.Px); mix(k.Py); mix(k.Pz);
+                        mix(k.Nx); mix(k.Ny); mix(k.Nz);
+                        mix(k.Ux); mix(k.Uy);
+                        return static_cast<size_t>(h);
+                    }
+                };
+                auto fbits = [](float v) -> uint32_t {
+                    if (v == 0.0f) v = 0.0f; // normalize -0.0f
+                    uint32_t u = 0u;
+                    std::memcpy(&u, &v, sizeof(u));
+                    return u;
+                };
+                std::unordered_map<WeldedCornerKey, u32, WeldedCornerHash> cornerRemap;
+                cornerRemap.reserve(mesh->num_triangles * 2u);
+
                 std::vector<uint32_t> triangleCorners(mesh->max_face_triangles*3);
                 for (size_t f=0;f<mesh->faces.count;++f) {
                     size_t triangles=ufbx_triangulate_face(triangleCorners.data(),triangleCorners.size(),mesh,mesh->faces.data[f]);
@@ -1677,19 +1709,32 @@ namespace Kite {
                         auto corner=triangleCorners[i];
                         auto position=ufbx_get_vertex_vec3(&mesh->vertex_position,corner);
                         position=ufbx_transform_position(&node->geometry_to_world,position);
-                        part.Vertices.emplace_back(float(position.x),float(position.y),float(position.z));
-                        if (mesh->vertex_normal.exists) {
+                        const glm::vec3 pos(float(position.x),float(position.y),float(position.z));
+                        glm::vec3 nrm(0.0f, 1.0f, 0.0f);
+                        if (hasNormals) {
                             auto normal=ufbx_get_vertex_vec3(&mesh->vertex_normal,corner);
                             normal=ufbx_transform_direction(&normalMatrix,normal);
-                            if (ufbx_matrix_determinant(&node->geometry_to_world)<0) { normal.x=-normal.x; normal.y=-normal.y; normal.z=-normal.z; }
+                            if (flipWinding) { normal.x=-normal.x; normal.y=-normal.y; normal.z=-normal.z; }
                             auto n=glm::vec3(float(normal.x),float(normal.y),float(normal.z));
-                            part.Normals.push_back(glm::length(n)>1e-6f?glm::normalize(n):glm::vec3(0,1,0));
+                            nrm = glm::length(n)>1e-6f?glm::normalize(n):glm::vec3(0,1,0);
                         }
-                        if (mesh->vertex_uv.exists) {
-                            auto uv=ufbx_get_vertex_vec2(&mesh->vertex_uv,corner);
-                            part.UVs.emplace_back(float(uv.x),float(uv.y));
+                        glm::vec2 uv(0.0f, 0.0f);
+                        if (hasUVs) {
+                            auto u=ufbx_get_vertex_vec2(&mesh->vertex_uv,corner);
+                            uv = glm::vec2(float(u.x),float(u.y));
                         }
-                        part.Indices.push_back(static_cast<u32>(part.Indices.size()));
+                        const WeldedCornerKey key{
+                            fbits(pos.x), fbits(pos.y), fbits(pos.z),
+                            hasNormals ? fbits(nrm.x) : 0u, hasNormals ? fbits(nrm.y) : 0u, hasNormals ? fbits(nrm.z) : 0u,
+                            hasUVs ? fbits(uv.x) : 0u, hasUVs ? fbits(uv.y) : 0u
+                        };
+                        auto [it, inserted] = cornerRemap.emplace(key, static_cast<u32>(part.Vertices.size()));
+                        if (inserted) {
+                            part.Vertices.push_back(pos);
+                            if (hasNormals) part.Normals.push_back(nrm);
+                            if (hasUVs) part.UVs.push_back(uv);
+                        }
+                        part.Indices.push_back(it->second);
                     }
                 }
 

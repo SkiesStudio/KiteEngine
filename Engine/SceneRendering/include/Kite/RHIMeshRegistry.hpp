@@ -4,11 +4,20 @@
 #include <Kite/RHI/RHIMesh.hpp>
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace Kite {
+    struct KiteMeshSource;
+    struct StaticMeshletData;
+
+    struct RHIMeshNanitePayload {
+        std::shared_ptr<const StaticMeshletData> Meshlets;
+        std::shared_ptr<const std::vector<uint8_t>> CBVHBlob;
+        uint64_t AssetKey = 0ull;
+    };
 
     class RHIMeshRegistry {
     public:
@@ -42,6 +51,13 @@ namespace Kite {
         // Retrieve or load mesh from file path (.kitemesh)
         KITE_API std::shared_ptr<RHI::RHIMesh> GetOrCreateMesh(const std::string& assetPath);
 
+        // Resolve or build packed Nanite ClusterDAG / Meshlet payloads for a static mesh.
+        KITE_API bool ResolveNanitePayload(const std::string& assetPath,
+                                           const KiteMeshSource* optionalSource,
+                                           std::shared_ptr<const StaticMeshletData>& outMeshlets,
+                                           std::shared_ptr<const std::vector<uint8_t>>& outCBVHBlob,
+                                           uint64_t& outAssetKey);
+
         // Retrieve or generate procedural terrain heightfield mesh
         KITE_API std::shared_ptr<RHI::RHIMesh> GetOrCreateTerrainMesh(const std::string& terrainKey,
                                                              const std::vector<float>& heightmap,
@@ -66,6 +82,8 @@ namespace Kite {
 
         std::unordered_map<std::string, std::shared_ptr<RHI::RHIMesh>> m_MeshCache;
         std::unordered_map<std::string, uint64_t> m_FileRevisions;
+        std::unordered_map<std::string, RHIMeshNanitePayload> m_NanitePayloads;
+        std::mutex m_NaniteMutex;
         bool m_Initialized = false;
     };
 
