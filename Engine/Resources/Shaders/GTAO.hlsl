@@ -237,8 +237,9 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
             float startBias = max(depthBias * 2.0, texelWorldSize + 0.0015 * viewDepth);
             float3 rayStart = viewPos + viewNormal * startBias;
 
-            float targetWorldLength = maxDistPx * texelWorldSize * 1.5;
-            float rayLength = clamp(targetWorldLength, 0.20, 0.04 * maxDistPx);
+            float targetWorldLength = maxDistPx * texelWorldSize * 1.25;
+            float maxContactWorldLen = min(0.025 * maxDistPx, 0.45 + 0.03 * viewDepth);
+            float rayLength = clamp(targetWorldLength, 0.12, max(maxContactWorldLen, 0.12));
 
             bool validRay = !isPerspective;
             if (isPerspective) {
@@ -254,7 +255,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
 
             if (validRay) {
                 float3 rayEnd = rayStart + lightDirView * rayLength;
-                float thickness = max(max(u_ContactParams.w, 0.06), 0.12 + 0.025 * viewDepth);
+                float thickness = max(max(u_ContactParams.w, 0.08), 0.18 + 0.035 * viewDepth + 0.35 * rayLength);
                 float zBias = max(0.002, texelWorldSize * 0.5 + 0.001 * viewDepth);
                 float stepDither = SpatialStepHash(pixelPos);
                 float blockerAccum = 0.0;
@@ -280,8 +281,8 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
 
                     float zDiff = samplePos.z - rayPos.z;
                     if (zDiff > zBias && zDiff < thickness) {
-                        float depthFade = 1.0 - (zDiff / thickness);
-                        float rayFade = 1.0 - smoothstep(0.70, 1.0, t);
+                        float depthFade = 1.0 - smoothstep(thickness * 0.35, thickness, zDiff);
+                        float rayFade = 1.0 - smoothstep(0.60, 1.0, t);
                         blockerAccum = max(blockerAccum, depthFade * rayFade);
                     }
                 }

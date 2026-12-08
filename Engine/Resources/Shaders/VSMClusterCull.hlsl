@@ -422,41 +422,88 @@ bool IsSWClusterCandidate(GPUInstanceData inst, float maxExtentPages) {
     return extentTexels <= maxSwTexels;
 }
 
+void EmitOneDiscreteChunk(uint instIdx,
+                          GPUInstanceData inst,
+                          uint viewIdx,
+                          VSMViewDesc view,
+                          uint baseIndex,
+                          uint indexCount,
+                          int baseVertex,
+                          uint chunkIndex) {
+    uint startOff = chunkIndex * 63u;
+    if (startOff >= indexCount) {
+        return;
+    }
+    uint chunkIdxCount = min(63u, indexCount - startOff);
+    if (chunkIdxCount < 3u) {
+        return;
+    }
+
+    float3 lMin = float3(1e30, 1e30, 1e30);
+    float3 lMax = float3(-1e30, -1e30, -1e30);
+    for (uint k = 0u; k < chunkIdxCount; ++k) {
+        uint vtxIdx = g_GeometryArena.Load((baseIndex + startOff + k) * 4u);
+        uint globalVert = uint(max(0, baseVertex + int(vtxIdx)));
+        float3 localPos = asfloat(g_GeometryArena.Load3(globalVert * 64u));
+        lMin = min(lMin, localPos);
+        lMax = max(lMax, localPos);
+    }
+
+    float3 cwMin, cwMax;
+    TransformLocalAABBToWorld(inst, lMin, lMax, cwMin, cwMax);
+    int cMinPX, cMinPY, cMaxPX, cMaxPY;
+    float cExt = 0.0;
+    if (!IsWorldAABBDirtyInView(viewIdx, view, cwMin, cwMax, cMinPX, cMinPY, cMaxPX, cMaxPY, cExt)) {
+        AddCullCounterWave(6u);
+        return;
+    }
+
+    GPUSelectedCluster sc;
+    sc.InstanceIndex = instIdx;
+    sc.ClusterIndex = chunkIndex;
+    sc.FirstIndex = baseIndex + startOff;
+    sc.IndexCount = chunkIdxCount;
+    sc.BaseVertex = baseVertex;
+    sc.MaterialIndex = inst.MaterialAndFlags.x;
+    sc.Flags = KITE_SELECTED_CLUSTER_DISCRETE_FB;
+    sc.GeometryGeneration = inst.IdentityAndGeneration.w;
+    uint selIdx = AllocateSelectedCluster(sc);
+    bool useSW = IsSWClusterCandidate(inst, cExt);
+    BinClusterToDirtyTiles(selIdx, viewIdx, view, cMinPX, cMinPY, cMaxPX, cMaxPY, useSW);
+}
+
+void PushTraverseNode(uint dstQueue, VSMCullQueueNode node);
+
 void EmitDiscreteChunks(uint instIdx,
                         GPUInstanceData inst,
                         uint viewIdx,
-                        VSMViewDesc view,
-                        int minPX,
-                        int minPY,
-                        int maxPX,
-                        int maxPY,
-                        float extPages) {
+                        VSMViewDesc view) {
     uint baseIndex = inst.PrimaryGeometryAndMatGen.x;
     uint indexCount = inst.PrimaryGeometryAndMatGen.y;
     int baseVertex = asint(inst.PrimaryGeometryAndMatGen.z);
     if (indexCount < 3u) {
         return;
     }
-    bool useSW = IsSWClusterCandidate(inst, extPages);
-    // 21 triangles = 63 indices <= 64 unique vertices per emitted chunk
-    uint chunkCount = min((indexCount + 62u) / 63u, 64u);
-    for (uint ci = 0u; ci < chunkCount; ++ci) {
-        uint startOff = ci * 63u;
-        uint chunkIdxCount = min(63u, indexCount - startOff);
-        if (chunkIdxCount < 3u) {
-            break;
+
+    // 21 triangles = 63 indices <= 64 unique vertices per emitted chunk.
+    // Emit small meshes inline in CSSeedRoots; fan larger discrete meshes
+    // across CSTraverseBVHLevel workgroups so no geometry is truncated.
+    uint totalChunks = (indexCount + 62u) / 63u;
+    if (totalChunks <= 32u) {
+        for (uint ci = 0u; ci < totalChunks; ++ci) {
+            EmitOneDiscreteChunk(instIdx, inst, viewIdx, view, baseIndex, indexCount, baseVertex, ci);
         }
-        GPUSelectedCluster sc;
-        sc.InstanceIndex = instIdx;
-        sc.ClusterIndex = ci;
-        sc.FirstIndex = baseIndex + startOff;
-        sc.IndexCount = chunkIdxCount;
-        sc.BaseVertex = baseVertex;
-        sc.MaterialIndex = inst.MaterialAndFlags.x;
-        sc.Flags = KITE_SELECTED_CLUSTER_DISCRETE_FB;
-        sc.GeometryGeneration = inst.IdentityAndGeneration.w;
-        uint selIdx = AllocateSelectedCluster(sc);
-        BinClusterToDirtyTiles(selIdx, viewIdx, view, minPX, minPY, maxPX, maxPY, useSW);
+        return;
+    }
+
+    uint chunksPerNode = max(16u, (totalChunks + 1023u) / 1024u);
+    for (uint startChunk = 0u; startChunk < totalChunks; startChunk += chunksPerNode) {
+        VSMCullQueueNode node;
+        node.InstanceIndex = instIdx;
+        node.ViewIndex = viewIdx;
+        node.BVHNodeOrTag = startChunk;
+        node.LevelPass = 0x80000000u | min(chunksPerNode, totalChunks - startChunk);
+        PushTraverseNode(0u, node);
     }
 }
 
@@ -611,7 +658,7 @@ void CSSeedRoots(uint3 dtid : SV_DispatchThreadID) {
         return;
     }
 
-    EmitDiscreteChunks(instIdx, inst, viewIdx, view, minPX, minPY, maxPX, maxPY, extPages);
+    EmitDiscreteChunks(instIdx, inst, viewIdx, view);
 }
 
 [numthreads(1, 1, 1)]
@@ -657,6 +704,18 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
     }
     GPUInstanceData inst = g_Instances[qn.InstanceIndex];
     VSMViewDesc view = g_VSMViews[qn.ViewIndex];
+    if ((qn.LevelPass & 0x80000000u) != 0u) {
+        uint startChunk = qn.BVHNodeOrTag;
+        uint chunkCount = qn.LevelPass & 0x7FFFFFFFu;
+        uint baseIndex = inst.PrimaryGeometryAndMatGen.x;
+        uint indexCount = inst.PrimaryGeometryAndMatGen.y;
+        int baseVertex = asint(inst.PrimaryGeometryAndMatGen.z);
+        for (uint di = 0u; di < chunkCount; ++di) {
+            EmitOneDiscreteChunk(qn.InstanceIndex, inst, qn.ViewIndex, view,
+                                 baseIndex, indexCount, baseVertex, startChunk + di);
+        }
+        return;
+    }
     bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
     bool hasVPAG = ((u_Cull.FlagsAndSWThresh & VSM_CULL_FLAG_HAS_VPAG_REQUESTS) != 0u) &&
                    ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_VPAG_STREAMING) != 0u) &&

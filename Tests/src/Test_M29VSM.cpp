@@ -995,6 +995,107 @@ namespace {
                             std::string(tag) + ": Restoring 64 MB VSM pool budget must succeed cleanly");
             }
 
+            // 8. High-poly discrete sphere VSM (>64 chunks) & smooth GTAO Contact Shadow coverage
+            {
+                auto hiResSphere = RHI::RHIMesh::CreateSphere(1.0f, 64u, 128u);
+                auto hiResSphereView = hiResSphere ? hiResSphere->CaptureView() : nullptr;
+                ok &= Check(hiResSphere != nullptr && hiResSphereView != nullptr,
+                            std::string(tag) + ": Check 8 high-poly discrete sphere creation must succeed");
+                if (hiResSphere && hiResSphereView) {
+                    RenderWorld sphereWorld{};
+                    RenderDirectionalLight sphereSun{};
+                    sphereSun.Direction = glm::normalize(glm::vec3(0.85f, 1.0f, 0.15f));
+                    sphereSun.Color = { 1.0f, 1.0f, 1.0f };
+                    sphereSun.Intensity = 2.0f;
+                    sphereSun.AmbientIntensity = 0.05f;
+                    sphereSun.CastsShadows = true;
+                    sphereSun.MaxShadowDistance = 150.0f;
+                    sphereWorld.DirectionalLight = sphereSun;
+
+                    RenderMeshRecord cubeRec{};
+                    cubeRec.NativeMesh = cube;
+                    cubeRec.NativeView = cubeView;
+                    RenderMeshRecord sphereRec{};
+                    sphereRec.NativeMesh = hiResSphere;
+                    sphereRec.NativeView = hiResSphereView;
+                    RenderMaterialRecord matRec{};
+                    matRec.RHIMaterialAsset = floorMat;
+                    matRec.AlbedoColor = floorMat->GetDesc().BaseColor;
+                    matRec.Roughness = 0.4f;
+
+                    RenderMeshInstance sphereFloor{};
+                    sphereFloor.EntityID = 801u;
+                    sphereFloor.StableUUID = 801ull;
+                    sphereFloor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -1.0f, -3.0f }), { 8.0f, 0.5f, 8.0f });
+                    sphereFloor.PrevWorldTransform = sphereFloor.WorldTransform;
+                    sphereWorld.EmplaceMeshInstance(sphereFloor, cubeRec, matRec);
+
+                    RenderMeshInstance sphereCaster{};
+                    sphereCaster.EntityID = 802u;
+                    sphereCaster.StableUUID = 802ull;
+                    sphereCaster.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.25f, -3.0f });
+                    sphereCaster.PrevWorldTransform = sphereCaster.WorldTransform;
+                    sphereWorld.EmplaceMeshInstance(sphereCaster, sphereRec, matRec);
+
+                    // 8a. Discrete VSM must emit all >64 chunks (781 chunks for 64x128 sphere) and shadow full umbra
+                    SceneRenderSettings sphereVsmSettings = settings;
+                    sphereVsmSettings.EnableGTAO = false;
+                    sphereVsmSettings.EnableContactShadows = false;
+                    VSMCullTelemetry sphereCull{};
+                    bool sphereCullOk = false;
+                    for (int sf = 0; sf < 2; ++sf) {
+                        renderer.RenderWorldView(sphereWorld, cam, &col, &dep, sphereVsmSettings, nullptr, viewTargets, sf == 0);
+                        ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                    std::string(tag) + ": Check 8a high-poly discrete sphere VSM frame must succeed");
+                        if (sf == 0) {
+                            sphereCullOk = renderer.ReadbackLastVSMCullTelemetryForTest(sphereCull);
+                        }
+                    }
+                    std::vector<uint32_t> sphereVsmPixels;
+                    readbackColorPixels(sphereVsmPixels);
+                    int pxB = 0, pyB = 0, pxU = 0, pyU = 0, pxL = 0, pyL = 0;
+                    const float bodyUmbraLuma = samplePatchLuma(sphereVsmPixels, cam, { -0.85f, -0.75f, -3.15f }, pxB, pyB);
+                    const float upperUmbraLuma = samplePatchLuma(sphereVsmPixels, cam, { -1.15f, -0.75f, -3.20f }, pxU, pyU);
+                    const float litFloorLuma = samplePatchLuma(sphereVsmPixels, cam, { 1.25f, -0.75f, -3.00f }, pxL, pyL);
+                    std::cout << "[DIAG-8A] " << tag
+                              << " SurvivedClusters=" << sphereCull.SurvivedClusters
+                              << " BodyUmbra=" << bodyUmbraLuma
+                              << " UpperUmbra=" << upperUmbraLuma
+                              << " Lit=" << litFloorLuma << "\n";
+                    ok &= Check(sphereCullOk && sphereCull.SurvivedClusters >= 700u,
+                                std::string(tag) + ": Discrete 64x128 sphere VSM cull must emit full cluster set (>64 cap)");
+                    ok &= Check(bodyUmbraLuma >= 0.0f && upperUmbraLuma >= 0.0f && litFloorLuma > 0.05f &&
+                                litFloorLuma > bodyUmbraLuma * 1.15f &&
+                                litFloorLuma > upperUmbraLuma * 1.15f,
+                                std::string(tag) + ": Discrete 64x128 sphere VSM must cast complete body+cap shadow without truncation");
+
+                    // 8b. Screen-space Contact Shadows + GTAO around curved sphere base (VSM disabled)
+                    SceneRenderSettings contactSettings = settings;
+                    contactSettings.EnableShadows = false;
+                    contactSettings.EnableGTAO = true;
+                    contactSettings.EnableContactShadows = true;
+                    contactSettings.ContactShadowLengthPixels = 32.0f;
+                    contactSettings.ContactShadowSteps = 16u;
+                    contactSettings.ContactShadowStrength = 1.0f;
+                    for (int cf = 0; cf < 2; ++cf) {
+                        renderer.RenderWorldView(sphereWorld, cam, &col, &dep, contactSettings, nullptr, nullptr, cf == 0);
+                        ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                    std::string(tag) + ": Check 8b GTAO + ContactShadow frame must succeed");
+                    }
+                    std::vector<uint32_t> contactPixels;
+                    readbackColorPixels(contactPixels);
+                    int pxC = 0, pyC = 0, pxCLit = 0, pyCLit = 0;
+                    const float contactBaseLuma = samplePatchLuma(contactPixels, cam, { -0.52f, -0.75f, -3.08f }, pxC, pyC);
+                    const float contactLitLuma = samplePatchLuma(contactPixels, cam, { 1.25f, -0.75f, -3.00f }, pxCLit, pyCLit);
+                    std::cout << "[DIAG-8B] " << tag
+                              << " ContactBase=" << contactBaseLuma
+                              << " ContactLit=" << contactLitLuma << "\n";
+                    ok &= Check(contactBaseLuma >= 0.0f && contactLitLuma > 0.05f &&
+                                contactLitLuma > contactBaseLuma * 1.05f,
+                                std::string(tag) + ": Contact Shadow + GTAO must anchor sphere base without crescent drop-out");
+                }
+            }
+
             ok &= Check(!device.GetFirstError().has_value(),
                         std::string(tag) + ": Zero RHI validation errors allowed");
         }
