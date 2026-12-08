@@ -52,10 +52,22 @@ float AtmoSkyViewLatFromV(float vCentered, float r, float groundR) {
     return horizonLat + coord * coord * (halfPi - horizonLat);
 }
 
-float2 AtmoSkyViewDirToUV(float3 dir, float r, float groundR, out float outLat, out float outHorizonLat) {
+// Dual-linear Bruneton 2017 / Hillaire 2020 ozone tent profile.
+float AtmoSampleOzoneDensity(float altitudeKm, float ozoneCenterKm, float ozoneWidthKm) {
+    float h = max(altitudeKm, 0.0);
+    float center = max(ozoneCenterKm, 1.0);
+    float width = max(ozoneWidthKm, 0.5);
+    float ramp = (h < center)
+        ? (h - (center - width)) / width
+        : ((center + width) - h) / width;
+    return saturate(ramp);
+}
+
+float2 AtmoSkyViewDirToUVDims(float3 dir, float r, float groundR, float2 lutDims, out float outLat, out float outHorizonLat) {
+    float2 dims = max(lutDims, float2(2.0, 2.0));
     float phi = atan2(dir.z, dir.x);
     float uNorm = saturate((phi + KITE_ATMO_PI) / (2.0 * KITE_ATMO_PI));
-    float lutU = (uNorm * 191.0 + 0.5) / 192.0;
+    float lutU = (uNorm * (dims.x - 1.0) + 0.5) / dims.x;
 
     outLat = asin(clamp(dir.y, -1.0, 1.0));
     outHorizonLat = AtmoHorizonLatitude(r, groundR);
@@ -68,8 +80,12 @@ float2 AtmoSkyViewDirToUV(float3 dir, float r, float groundR, out float outLat, 
         float coord = sqrt(saturate((outHorizonLat - outLat) / max(outHorizonLat + halfPi, 1e-4)));
         lutV = 0.5 - 0.5 * coord;
     }
-    lutV = clamp(lutV, 0.5 / 108.0, 107.5 / 108.0);
+    lutV = clamp(lutV, 0.5 / dims.y, (dims.y - 0.5) / dims.y);
     return float2(lutU, lutV);
+}
+
+float2 AtmoSkyViewDirToUV(float3 dir, float r, float groundR, out float outLat, out float outHorizonLat) {
+    return AtmoSkyViewDirToUVDims(dir, r, groundR, float2(192.0, 108.0), outLat, outHorizonLat);
 }
 
 #endif

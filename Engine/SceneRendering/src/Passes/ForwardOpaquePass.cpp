@@ -273,7 +273,7 @@ namespace Kite::Passes {
         auto emptyFroxel = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
         if (!slot.ForwardFogFallbackDescriptorSet || !emptyFroxel || !emptyFroxel->GetSRV() ||
             !slot.DescriptorPool.UpdateTextureRange(slot.ForwardFogFallbackDescriptorSet, 0, 0,
-                { emptyFroxel->GetSRV(), emptyFroxel->GetSRV(), whiteTex->GetSRV() })) {
+                { emptyFroxel->GetSRV(), emptyFroxel->GetSRV(), whiteTex->GetSRV(), emptyFroxel->GetSRV(), emptyFroxel->GetSRV() })) {
             return false;
         }
         slot.ForwardFogSets.clear();
@@ -281,7 +281,7 @@ namespace Kite::Passes {
             auto* set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 2);
             if (!set ||
                 !slot.DescriptorPool.UpdateTextureRange(set, 0, 0,
-                    { emptyFroxel->GetSRV(), emptyFroxel->GetSRV(), whiteTex->GetSRV() })) {
+                    { emptyFroxel->GetSRV(), emptyFroxel->GetSRV(), whiteTex->GetSRV(), emptyFroxel->GetSRV(), emptyFroxel->GetSRV() })) {
                 return false;
             }
             slot.ForwardFogSets.push_back(set);
@@ -853,7 +853,7 @@ namespace Kite::Passes {
 
         nri::DescriptorRangeDesc forwardFogRange{};
         forwardFogRange.baseRegisterIndex = 0;
-        forwardFogRange.descriptorNum = 3;
+        forwardFogRange.descriptorNum = 5;
         forwardFogRange.descriptorType = nri::DescriptorType::TEXTURE;
         forwardFogRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
         forwardFogRange.flags = nri::DescriptorRangeBits::NONE;

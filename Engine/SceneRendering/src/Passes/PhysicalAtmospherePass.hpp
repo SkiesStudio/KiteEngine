@@ -35,21 +35,46 @@ namespace Kite::Passes {
         glm::vec4 OzoneAndBounds{ 0.000650f, 0.001881f, 0.000085f, 25.0f };
         glm::vec4 PlanetAndAerial{ 6360.0f, 100.0f, 15.0f, 32.0f };
         glm::vec4 GroundAlbedoAndWeather{ 0.3f, 0.3f, 0.3f, 1.0f };
-        glm::vec4 SkyViewParams{ 1.0f, 1.0f, 256.0f, 64.0f };
-        glm::vec4 Reserved[3]{};
+        glm::vec4 SkyViewParams{ 1.0f, 1.0f, 192.0f, 108.0f }; // x=skyInt, y=exposure, zw=activeSkyViewDims
+        glm::vec4 MieScatteringAndStartDist{ 0.003996f, 0.003996f, 0.003996f, 0.0f }; // rgb=Mie scatter, w=aerialStartKm
+        glm::vec4 MieExtinctionAndFlags{ 0.004440f, 0.004440f, 0.004440f, 0.0f };     // rgb=Mie ext, w=ultraFlag
+        glm::vec4 LowerHemisphereAndSolid{ 0.025f, 0.028f, 0.035f, 0.0f };           // rgb=lowerHemiColor, w=isSolid
     };
     static_assert(sizeof(RHIPhysicalAtmosphereConstants) == 256,
                   "RHIPhysicalAtmosphereConstants must be 256 bytes aligned");
+
+    struct DynamicSkyIBLPushConstants {
+        uint32_t DstSize = 64u;
+        uint32_t FaceIndex = 0u;
+        uint32_t MipIndex = 0u;
+        float Roughness = 0.0f;
+    };
+    static_assert(sizeof(DynamicSkyIBLPushConstants) == 16u);
+
+    inline constexpr uint32_t kAtmoTransmittanceWidth = 256u;
+    inline constexpr uint32_t kAtmoTransmittanceHeight = 64u;
+    inline constexpr uint32_t kAtmoMultiScatterSize = 32u;
+    inline constexpr uint32_t kAtmoSkyViewStandardWidth = 192u;
+    inline constexpr uint32_t kAtmoSkyViewStandardHeight = 108u;
+    inline constexpr uint32_t kAtmoSkyViewUltraWidth = 256u;
+    inline constexpr uint32_t kAtmoSkyViewUltraHeight = 144u;
+    inline constexpr uint32_t kAtmoAerialSize = 32u;
+    inline constexpr uint32_t kAtmoDynamicSkyCubeSize = 64u;
+    inline constexpr uint32_t kAtmoDynamicIrradSize = 32u;
+    inline constexpr uint32_t kAtmoDynamicPrefilterSize = 64u;
+    inline constexpr uint32_t kAtmoDynamicPrefilterMips = 5u;
 
     struct PhysicalAtmosphereFrameBinding {
         bool Enabled = false;
         bool RunAerialPerspective = true;
         bool RunDynamicIBLCapture = false;
         bool RunDynamicIBLConvolve = false;
+        bool UseUltraSkyView = false;
         RenderGraph::Resource TransmittanceRes = UINT32_MAX;
         RenderGraph::Resource MultiScatteringRes = UINT32_MAX;
         RenderGraph::Resource SkyViewRes = UINT32_MAX;
         RenderGraph::Resource AerialPerspectiveRes = UINT32_MAX;
+        RenderGraph::Resource AerialTransmittanceRes = UINT32_MAX;
         RenderGraph::Resource DynamicSkyCubeRes = UINT32_MAX;
         RenderGraph::Resource DynamicIBLIrradRes = UINT32_MAX;
         RenderGraph::Resource DynamicIBLPrefilterRes = UINT32_MAX;
@@ -82,7 +107,9 @@ namespace Kite::Passes {
                    m_TransmittanceLUT.IsValid() &&
                    m_MultiScatteringLUT.IsValid() &&
                    m_SkyViewLUT.IsValid() &&
-                   m_AerialPerspectiveLUT.IsValid();
+                   m_SkyViewLUTUltra.IsValid() &&
+                   m_AerialPerspectiveLUT.IsValid() &&
+                   m_AerialTransmittanceLUT.IsValid();
         }
 
         void PrepareFramePlan(const RenderWorld& world,
@@ -106,10 +133,12 @@ namespace Kite::Passes {
         const RHI::RHITexture* GetTransmittanceLUT() const { return &m_TransmittanceLUT; }
         RHI::RHITexture* GetMultiScatteringLUT() { return &m_MultiScatteringLUT; }
         const RHI::RHITexture* GetMultiScatteringLUT() const { return &m_MultiScatteringLUT; }
-        RHI::RHITexture* GetSkyViewLUT() { return &m_SkyViewLUT; }
-        const RHI::RHITexture* GetSkyViewLUT() const { return &m_SkyViewLUT; }
+        RHI::RHITexture* GetSkyViewLUT() { return m_UseUltraSkyView ? &m_SkyViewLUTUltra : &m_SkyViewLUT; }
+        const RHI::RHITexture* GetSkyViewLUT() const { return m_UseUltraSkyView ? &m_SkyViewLUTUltra : &m_SkyViewLUT; }
         RHI::RHITexture* GetAerialPerspectiveLUT() { return &m_AerialPerspectiveLUT; }
         const RHI::RHITexture* GetAerialPerspectiveLUT() const { return &m_AerialPerspectiveLUT; }
+        RHI::RHITexture* GetAerialTransmittanceLUT() { return &m_AerialTransmittanceLUT; }
+        const RHI::RHITexture* GetAerialTransmittanceLUT() const { return &m_AerialTransmittanceLUT; }
 
         RHI::RHITexture* GetDynamicSkyCube() { return &m_DynamicSkyCube; }
         RHI::RHITexture* GetDynamicIBLWriteIrradiance() {
@@ -134,6 +163,7 @@ namespace Kite::Passes {
 
         const RHI::RHITexture& GetFallbackWhite2D() const { return m_FallbackWhite2D; }
         const RHI::RHITexture& GetFallbackNeutralAerial3D() const { return m_FallbackNeutralAerial3D; }
+        const RHI::RHITexture& GetFallbackWhite3D() const { return m_FallbackWhite3D; }
 
         bool HasStaticLUTHistory() const { return m_StaticLUTsValid; }
         bool HasSkyViewHistory() const { return m_SkyViewValid; }
@@ -170,6 +200,7 @@ namespace Kite::Passes {
         };
 
         RHI::RHIPipelineLayout m_PipelineLayout;
+        RHI::RHIPipelineLayout m_AerialPipelineLayout;
         RHI::RHIPipelineLayout m_IBLPipelineLayout;
         uint32_t m_RootSignatureDwords = 0u;
         RHI::RHIResourceRef<nri::Pipeline> m_TransmittancePipeline;
@@ -194,16 +225,20 @@ namespace Kite::Passes {
         RHI::RHITexture m_TransmittanceLUT;
         RHI::RHITexture m_MultiScatteringLUT;
         RHI::RHITexture m_SkyViewLUT;
+        RHI::RHITexture m_SkyViewLUTUltra;
         RHI::RHITexture m_AerialPerspectiveLUT;
+        RHI::RHITexture m_AerialTransmittanceLUT;
         RHI::RHITexture m_DynamicSkyCube;
         std::array<std::shared_ptr<RHI::RHITexture>, 2> m_DynamicIrradiance;
         std::array<std::shared_ptr<RHI::RHITexture>, 2> m_DynamicPrefilter;
         RHI::RHITexture m_FallbackWhite2D;
         RHI::RHITexture m_FallbackNeutralAerial3D;
+        RHI::RHITexture m_FallbackWhite3D;
 
         DynamicIBLState m_IBL{};
         bool m_IBLRunCaptureThisFrame = false;
         bool m_IBLRunConvolveThisFrame = false;
+        bool m_UseUltraSkyView = false;
         uint32_t m_IBLStartStage = 0u;
         uint32_t m_IBLEndStage = 0u;
 

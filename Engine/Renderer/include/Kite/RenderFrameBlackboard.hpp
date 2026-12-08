@@ -533,6 +533,7 @@ namespace Kite {
         RHI::RHITexture* MultiScatteringLUT = nullptr;
         RHI::RHITexture* SkyViewLUT = nullptr;
         RHI::RHITexture* AerialPerspectiveLUT = nullptr;
+        RHI::RHITexture* AerialTransmittanceLUT = nullptr;
         RHI::RHITexture* CloudColorTex = nullptr;
         RHI::RHITexture* CloudPrevColorTex = nullptr;
         RHI::RHITexture* CloudDepthTex = nullptr;
@@ -546,6 +547,7 @@ namespace Kite {
         RenderGraph::Resource MultiScatteringRes = UINT32_MAX;
         RenderGraph::Resource SkyViewRes = UINT32_MAX;
         RenderGraph::Resource AerialPerspectiveRes = UINT32_MAX;
+        RenderGraph::Resource AerialTransmittanceRes = UINT32_MAX;
         RenderGraph::Resource DynamicSkyCubeRes = UINT32_MAX;
         RenderGraph::Resource DynamicIBLIrradRes = UINT32_MAX;
         RenderGraph::Resource DynamicIBLPrefilterRes = UINT32_MAX;
@@ -559,7 +561,9 @@ namespace Kite {
 
         glm::vec4 CloudShadowParams{ 0.0f, 0.0f, 0.0f, 0.0f };
         float AerialPerspectiveMaxDistMeters = 0.0f;
+        float AerialPerspectiveStartDistMeters = 0.0f;
         float AerialPerspectiveIntensity = 0.0f;
+        float CrepuscularRayIntensity = 0.0f;
     };
     static_assert(std::is_trivially_destructible_v<BlackboardAtmosphere>,
                   "BlackboardAtmosphere must remain trivially destructible");

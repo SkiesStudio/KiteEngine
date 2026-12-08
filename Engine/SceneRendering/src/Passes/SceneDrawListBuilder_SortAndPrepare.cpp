@@ -612,15 +612,23 @@ namespace Kite::Passes {
                                     for (size_t i = 0; i < item.TextureRequests.size(); ++i) {
                                         if (item.TextureRequests[i].Address == address) descriptor = resource.Textures[i]->GetSRV();
                                     }
-                                    if (!descriptor && supportsFog && address.RegisterSpace == 5 && address.RegisterIndex < 3) {
+                                    if (!descriptor && supportsFog && address.RegisterSpace == 5 && address.RegisterIndex < 5) {
+                                        const auto emptyFog = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
                                         if (address.RegisterIndex == 2) {
                                             descriptor = ctx.CloudShadowSRV
                                                 ? ctx.CloudShadowSRV
                                                 : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
+                                        } else if (address.RegisterIndex == 3) {
+                                            descriptor = (transparent && ctx.AerialPerspectiveSRV)
+                                                ? ctx.AerialPerspectiveSRV
+                                                : (emptyFog ? emptyFog->GetSRV() : nullptr);
+                                        } else if (address.RegisterIndex == 4) {
+                                            descriptor = (transparent && ctx.AerialTransmittanceSRV)
+                                                ? ctx.AerialTransmittanceSRV
+                                                : (emptyFog ? emptyFog->GetSRV() : nullptr);
                                         } else if (transparent && ctx.UseFog) {
                                             descriptor = address.RegisterIndex == 0 ? ctx.FroxelIntegratedSRV : ctx.FroxelResolvedSRV;
                                         } else {
-                                            const auto emptyFog = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
                                             descriptor = emptyFog ? emptyFog->GetSRV() : nullptr;
                                         }
                                     }

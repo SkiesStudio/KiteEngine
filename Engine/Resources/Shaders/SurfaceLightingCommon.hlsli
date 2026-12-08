@@ -1093,15 +1093,29 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     color = clamp(color, 0.0, 65000.0);
 
 #if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
-    if (input.ApplyForwardFog && !input.HasRefractionBackdrop && u_FogParams.x > 0.0) {
+    if (input.ApplyForwardFog && !input.HasRefractionBackdrop) {
         float2 fogUV = input.PositionCS.xy * u_FogScreenSize.zw;
-        float4 fogSample = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, KITE_FOG_SAMPLER,
-            fogUV, input.FogViewDepth, u_FogInvView, u_FogInvProjection,
-            u_FogParams, u_FogGridParams, u_FogDepthParams);
         bool suppressAdd = input.IsAdditive || (u_FogParams.w > 0.5);
-        color = clamp(color * fogSample.a + (suppressAdd ? 0.0 : fogSample.rgb), 0.0, 65000.0);
-        diffuseTotal = clamp(diffuseTotal * fogSample.a, 0.0, 65000.0);
-        crispSpecEmissive = clamp(crispSpecEmissive * fogSample.a + (suppressAdd ? 0.0 : fogSample.rgb), 0.0, 65000.0);
+        if (u_FogParams.x > 0.0) {
+            float4 fogSample = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, KITE_FOG_SAMPLER,
+                fogUV, input.FogViewDepth, u_FogInvView, u_FogInvProjection,
+                u_FogParams, u_FogGridParams, u_FogDepthParams);
+            color = clamp(color * fogSample.a + (suppressAdd ? 0.0 : fogSample.rgb), 0.0, 65000.0);
+            diffuseTotal = clamp(diffuseTotal * fogSample.a, 0.0, 65000.0);
+            crispSpecEmissive = clamp(crispSpecEmissive * fogSample.a + (suppressAdd ? 0.0 : fogSample.rgb), 0.0, 65000.0);
+        }
+#ifdef KITE_HAS_AERIAL_PERSPECTIVE_RESOURCES
+        if (u_FogTemporalParams.z > 0.0 && u_FogTemporalParams.w > 0.0) {
+            KiteAerialPerspectiveSample apSample = KiteEvaluateAerialAndCrepuscular(
+                u_AerialPerspectiveLUT, u_AerialTransmittanceLUT, u_CloudShadowMap, KITE_FOG_SAMPLER,
+                fogUV, input.FogViewDepth, u_FogInvView, u_FogInvProjection, u_FogGridParams,
+                u_FogSunDirectionIntensity, u_FogTemporalParams, u_FogCloudShadowParams, u_FogAerialExtraParams);
+            float3 apAdd = suppressAdd ? float3(0.0, 0.0, 0.0) : apSample.Inscatter;
+            color = clamp(color * apSample.Transmittance + apAdd, 0.0, 65000.0);
+            diffuseTotal = clamp(diffuseTotal * apSample.Transmittance, 0.0, 65000.0);
+            crispSpecEmissive = clamp(crispSpecEmissive * apSample.Transmittance + apAdd, 0.0, 65000.0);
+        }
+#endif
     }
 #endif
 
@@ -1131,11 +1145,23 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
 
 #ifdef KITE_HAS_REFRACTION_RESOURCES
 float3 KiteRefractedBackground(float3 background, float2 uv, float viewDepth, float4 frontFog) {
-    if (u_FogParams.x <= 0.0) return background;
-    float4 sampledFront = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, u_ScreenSampler,
-        uv, viewDepth, u_FogInvView, u_FogInvProjection, u_FogParams, u_FogGridParams, u_FogDepthParams);
-    if (sampledFront.a <= 1e-4) return float3(0.0, 0.0, 0.0);
-    return max(background - sampledFront.rgb, 0.0) * (frontFog.a / sampledFront.a);
+    float3 adjusted = background;
+    if (u_FogParams.x > 0.0) {
+        float4 sampledFront = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, u_ScreenSampler,
+            uv, viewDepth, u_FogInvView, u_FogInvProjection, u_FogParams, u_FogGridParams, u_FogDepthParams);
+        if (sampledFront.a <= 1e-4) return float3(0.0, 0.0, 0.0);
+        adjusted = max(adjusted - sampledFront.rgb, 0.0) * (frontFog.a / sampledFront.a);
+    }
+#ifdef KITE_HAS_AERIAL_PERSPECTIVE_RESOURCES
+    if (u_FogTemporalParams.z > 0.0 && u_FogTemporalParams.w > 0.0) {
+        KiteAerialPerspectiveSample sampledAP = KiteEvaluateAerialAndCrepuscular(
+            u_AerialPerspectiveLUT, u_AerialTransmittanceLUT, u_CloudShadowMap, u_ScreenSampler,
+            uv, viewDepth, u_FogInvView, u_FogInvProjection, u_FogGridParams,
+            u_FogSunDirectionIntensity, u_FogTemporalParams, u_FogCloudShadowParams, u_FogAerialExtraParams);
+        adjusted = max(adjusted - sampledAP.Inscatter, 0.0);
+    }
+#endif
+    return adjusted;
 }
 
 float KiteNearestRefractedDepth(float2 uv) {
@@ -1224,11 +1250,23 @@ ForwardSurfaceEval KiteEvaluateScreenRefraction(
     float dispersion) {
     float3 color = eval.Color.rgb;
     float4 fogSample = float4(0.0, 0.0, 0.0, 1.0);
+    float2 fogScreenUV = positionCS.xy * u_FogScreenSize.zw;
     if (u_FogParams.x > 0.0) {
         fogSample = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, u_ScreenSampler,
-            positionCS.xy * u_FogScreenSize.zw, viewDepth, u_FogInvView, u_FogInvProjection,
+            fogScreenUV, viewDepth, u_FogInvView, u_FogInvProjection,
             u_FogParams, u_FogGridParams, u_FogDepthParams);
     }
+    KiteAerialPerspectiveSample frontAP;
+    frontAP.Inscatter = float3(0.0, 0.0, 0.0);
+    frontAP.Transmittance = float3(1.0, 1.0, 1.0);
+#ifdef KITE_HAS_AERIAL_PERSPECTIVE_RESOURCES
+    if (u_FogTemporalParams.z > 0.0 && u_FogTemporalParams.w > 0.0) {
+        frontAP = KiteEvaluateAerialAndCrepuscular(
+            u_AerialPerspectiveLUT, u_AerialTransmittanceLUT, u_CloudShadowMap, u_ScreenSampler,
+            fogScreenUV, viewDepth, u_FogInvView, u_FogInvProjection, u_FogGridParams,
+            u_FogSunDirectionIntensity, u_FogTemporalParams, u_FogCloudShadowParams, u_FogAerialExtraParams);
+    }
+#endif
     float2 screenUV = positionCS.xy / screenSize;
     float thickness = clamp(thicknessIn, 0.0, 100.0);
     float4 startClip = mul(u_ViewProjection, float4(worldPos, 1.0));
@@ -1268,15 +1306,19 @@ ForwardSurfaceEval KiteEvaluateScreenRefraction(
         }
         float3 transmittance = EvaluateBeerLambertTransmittance(absorption, thickness, NdotV, cauchyIOR.y);
         transmitted *= transmittance;
-        color = clamp(fogSample.rgb + transmitted * refractTint * (1.0 - fresnel) +
-            color * fogSample.a * fresnel, 0.0, 65000.0);
+        color = clamp(fogSample.rgb + frontAP.Inscatter +
+            transmitted * refractTint * (1.0 - fresnel) +
+            color * fogSample.a * frontAP.Transmittance * fresnel, 0.0, 65000.0);
         if (u_CameraPosition.w <= 0.0) color = pow(max(color, 0.0), 1.0 / 2.2);
         return MakeForwardSurfaceEval(float4(color, 1.0), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, color);
     }
     if (u_FogParams.x > 0.0) {
         color = clamp(color * fogSample.a + fogSample.rgb, 0.0, 65000.0);
-        eval.Color.rgb = color;
     }
+    if (u_FogTemporalParams.z > 0.0 && u_FogTemporalParams.w > 0.0) {
+        color = clamp(color * frontAP.Transmittance + frontAP.Inscatter, 0.0, 65000.0);
+    }
+    eval.Color.rgb = color;
     return eval;
 }
 #endif // KITE_HAS_REFRACTION_RESOURCES

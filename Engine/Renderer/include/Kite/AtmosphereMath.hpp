@@ -73,6 +73,50 @@ namespace Kite {
         return t * t * (3.0f - 2.0f * t);
     }
 
+    // Dual-linear Bruneton / Hillaire ozone tent profile peaking at ozoneCenterKm with half-width ozoneWidthKm.
+    inline float SampleOzoneDensity(float altitudeKm, float ozoneCenterKm, float ozoneWidthKm) noexcept {
+        const float h = (std::max)(altitudeKm, 0.0f);
+        const float center = (std::max)(ozoneCenterKm, 1.0f);
+        const float width = (std::max)(ozoneWidthKm, 0.5f);
+        const float ramp = (h < center)
+            ? (h - (center - width)) / width
+            : ((center + width) - h) / width;
+        return std::clamp(ramp, 0.0f, 1.0f);
+    }
+
+    // Resolves effective chromatic Mie scattering + extinction coefficients while preserving legacy scalar overrides.
+    inline void ResolveEffectiveMieCoefficients(const RenderSkyboxData& sky,
+                                                glm::vec3& outMieScatter,
+                                                glm::vec3& outMieExtinction) noexcept {
+        constexpr glm::vec3 kDefaultMieScatter{ 0.003996f, 0.003996f, 0.003996f };
+        constexpr glm::vec3 kDefaultMieAbsorption{ 0.000444f, 0.000444f, 0.000444f };
+        constexpr float kDefaultLegacyScatter = 0.003996f;
+        constexpr float kDefaultLegacyExt = 0.004440f;
+
+        const bool hasChromaticScatter =
+            std::abs(sky.MieScatteringCoeff.x - kDefaultMieScatter.x) > 1e-6f ||
+            std::abs(sky.MieScatteringCoeff.y - kDefaultMieScatter.y) > 1e-6f ||
+            std::abs(sky.MieScatteringCoeff.z - kDefaultMieScatter.z) > 1e-6f;
+        const bool hasChromaticAbs =
+            std::abs(sky.MieAbsorptionCoeff.x - kDefaultMieAbsorption.x) > 1e-6f ||
+            std::abs(sky.MieAbsorptionCoeff.y - kDefaultMieAbsorption.y) > 1e-6f ||
+            std::abs(sky.MieAbsorptionCoeff.z - kDefaultMieAbsorption.z) > 1e-6f;
+        const bool hasLegacyOverride =
+            std::abs(sky.MieScattering - kDefaultLegacyScatter) > 1e-6f ||
+            std::abs(sky.MieExtinction - kDefaultLegacyExt) > 1e-6f;
+
+        if (hasChromaticScatter || hasChromaticAbs || !hasLegacyOverride) {
+            outMieScatter = glm::max(sky.MieScatteringCoeff, glm::vec3(0.0f));
+            const glm::vec3 mieAbs = glm::max(sky.MieAbsorptionCoeff, glm::vec3(0.0f));
+            outMieExtinction = outMieScatter + mieAbs;
+        } else {
+            const float legacyScatter = (std::max)(sky.MieScattering, 0.0f);
+            const float legacyExt = (std::max)(sky.MieExtinction, legacyScatter);
+            outMieScatter = glm::vec3(legacyScatter);
+            outMieExtinction = glm::vec3(legacyExt);
+        }
+    }
+
     // Analytical midpoint quadrature mirroring PhysicalAtmosphere.hlsl CSTransmittanceLUT.
     inline glm::vec3 ComputeAtmosphericSunTransmittance(const RenderSkyboxData& sky,
                                                        const glm::vec3& sunDirToLight,
@@ -113,12 +157,11 @@ namespace Kite {
             10.0f);
         const glm::vec3 rayleighSigma = glm::max(sky.RayleighScattering, glm::vec3(0.0f));
         const float invHR = 1.0f / (std::max)(sky.RayleighScaleHeightKm, 0.05f);
-        const float mieScatter = (std::max)(sky.MieScattering, 0.0f);
-        const float mieExtBase = (std::max)(sky.MieExtinction, mieScatter);
+        glm::vec3 mieScatterBase(0.0f);
+        glm::vec3 mieExtBase(0.0f);
+        ResolveEffectiveMieCoefficients(sky, mieScatterBase, mieExtBase);
         const float invHM = 1.0f / (std::max)(sky.MieScaleHeightKm, 0.05f);
         const glm::vec3 ozoneAbsBase = glm::max(sky.OzoneAbsorption, glm::vec3(0.0f));
-        const float ozoneCenter = (std::max)(sky.OzoneCenterKm, 1.0f);
-        const float invOzoneWidth = 1.0f / (std::max)(sky.OzoneWidthKm, 0.5f);
 
         constexpr uint32_t kSteps = 40u;
         const float dt = pathLen / static_cast<float>(kSteps);
@@ -131,11 +174,11 @@ namespace Kite {
 
             const float densityR = std::exp(-h * invHR);
             const float densityM = std::exp(-h * invHM) * turb;
-            const float densityO = (std::max)(0.0f, 1.0f - std::abs(h - ozoneCenter) * invOzoneWidth);
+            const float densityO = SampleOzoneDensity(h, sky.OzoneCenterKm, sky.OzoneWidthKm);
 
             const glm::vec3 ext =
                 rayleighSigma * densityR +
-                glm::vec3(mieExtBase * densityM) +
+                mieExtBase * densityM +
                 ozoneAbsBase * densityO;
             opticalDepth += ext * dt;
         }

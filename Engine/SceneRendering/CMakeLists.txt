@@ -4,6 +4,7 @@ add_library(KiteSceneRendering OBJECT
     src/SceneExtraction_Materials.cpp
     src/SceneExtraction_Resources.cpp
     src/SceneExtraction_Entities.cpp
+    src/SceneExtraction_LightingAndSky.cpp
     src/SceneExtraction_SkeletalAndVFX.cpp
     src/SceneExtraction_Debug.cpp
     src/RenderService.cpp
@@ -59,6 +60,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/PlanarReflectionPass.cpp
     src/Passes/FroxelFogPass.cpp
     src/Passes/PhysicalAtmospherePass.cpp
+    src/Passes/PhysicalAtmospherePass_RecordAndIBL.cpp
     src/Passes/VolumetricCloudPass.cpp
     src/Passes/PostProcessPass.cpp
     src/Passes/PostProcessPass_CinematicAndLUT.cpp

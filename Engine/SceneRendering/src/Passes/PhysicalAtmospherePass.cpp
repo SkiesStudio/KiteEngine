@@ -1,4 +1,5 @@
 #include "PhysicalAtmospherePass.hpp"
+#include <Kite/AtmosphereMath.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <algorithm>
@@ -11,25 +12,6 @@ namespace Kite::Passes {
     using namespace Kite::RHI;
 
     namespace {
-        constexpr uint32_t kTransmittanceWidth = 256u;
-        constexpr uint32_t kTransmittanceHeight = 64u;
-        constexpr uint32_t kMultiScatterSize = 32u;
-        constexpr uint32_t kSkyViewWidth = 192u;
-        constexpr uint32_t kSkyViewHeight = 108u;
-        constexpr uint32_t kAerialSize = 32u;
-        constexpr uint32_t kDynamicSkyCubeSize = 64u;
-        constexpr uint32_t kDynamicIrradSize = 32u;
-        constexpr uint32_t kDynamicPrefilterSize = 64u;
-        constexpr uint32_t kDynamicPrefilterMips = 5u;
-
-        struct DynamicSkyIBLPushConstants {
-            uint32_t DstSize = 64u;
-            uint32_t FaceIndex = 0u;
-            uint32_t MipIndex = 0u;
-            float Roughness = 0.0f;
-        };
-        static_assert(sizeof(DynamicSkyIBLPushConstants) == 16u);
-
         bool UploadSingleRGBA16F(RHITexture& tex, const uint16_t rgba[4]) {
             if (!tex.IsValid()) return false;
             nri::TextureSubresourceUploadDesc sub{};
@@ -109,14 +91,20 @@ namespace Kite::Passes {
         auto mixF = [&](float v) {
             h = (h ^ std::bit_cast<uint32_t>(v)) * 1099511628211ull;
         };
+        glm::vec3 mieScatter(0.0f), mieExt(0.0f);
+        ResolveEffectiveMieCoefficients(sky, mieScatter, mieExt);
         mixF(sky.PlanetRadiusKm);
         mixF(sky.AtmosphereHeightKm);
         mixF(sky.RayleighScattering.x);
         mixF(sky.RayleighScattering.y);
         mixF(sky.RayleighScattering.z);
         mixF(sky.RayleighScaleHeightKm);
-        mixF(sky.MieScattering);
-        mixF(sky.MieExtinction);
+        mixF(mieScatter.x);
+        mixF(mieScatter.y);
+        mixF(mieScatter.z);
+        mixF(mieExt.x);
+        mixF(mieExt.y);
+        mixF(mieExt.z);
         mixF(sky.MieScaleHeightKm);
         mixF(sky.MieAnisotropy);
         mixF(sky.OzoneAbsorption.x);
@@ -127,6 +115,11 @@ namespace Kite::Passes {
         mixF(sky.GroundAlbedo.x);
         mixF(sky.GroundAlbedo.y);
         mixF(sky.GroundAlbedo.z);
+        mixF(sky.LowerHemisphereColor.x);
+        mixF(sky.LowerHemisphereColor.y);
+        mixF(sky.LowerHemisphereColor.z);
+        mixF(sky.LowerHemisphereIsSolidColor ? 1.0f : 0.0f);
+        mixF(sky.AerialPerspectiveStartDistanceKm);
         mixF(sky.AtmosphericWeatherTurbidity);
         return h;
     }
@@ -173,6 +166,7 @@ namespace Kite::Passes {
         m_ConvolveIrradiancePipeline = nullptr;
         m_PrefilterSpecularPipeline = nullptr;
         m_PipelineLayout.Shutdown();
+        m_AerialPipelineLayout.Shutdown();
         m_IBLPipelineLayout.Shutdown();
         m_DescriptorRing.Shutdown();
         m_TransmittanceCS = {};
@@ -185,12 +179,15 @@ namespace Kite::Passes {
         m_TransmittanceLUT.Shutdown();
         m_MultiScatteringLUT.Shutdown();
         m_SkyViewLUT.Shutdown();
+        m_SkyViewLUTUltra.Shutdown();
         m_AerialPerspectiveLUT.Shutdown();
+        m_AerialTransmittanceLUT.Shutdown();
         m_DynamicSkyCube.Shutdown();
         for (auto& tex : m_DynamicIrradiance) tex.reset();
         for (auto& tex : m_DynamicPrefilter) tex.reset();
         m_FallbackWhite2D.Shutdown();
         m_FallbackNeutralAerial3D.Shutdown();
+        m_FallbackWhite3D.Shutdown();
         m_LinearClampSampler.Shutdown();
         m_LastStaticHash = 0ull;
         m_LastDeviceEpoch = 0ull;
@@ -198,6 +195,7 @@ namespace Kite::Passes {
         m_SkyViewValid = false;
         m_AerialValid = false;
         m_RunStaticThisFrame = false;
+        m_UseUltraSkyView = false;
         m_IBL = {};
         m_IBLRunCaptureThisFrame = false;
         m_IBLRunConvolveThisFrame = false;
@@ -286,6 +284,11 @@ namespace Kite::Passes {
             return false;
         }
 
+        uavRange.descriptorNum = 2u; // u0: DstAerialLUT, u1: DstAerialTransLUT
+        if (!m_AerialPipelineLayout.Init(layoutDesc)) {
+            return false;
+        }
+
         nri::RootConstantDesc iblRootConst{};
         iblRootConst.registerIndex = 1u;
         iblRootConst.size = sizeof(DynamicSkyIBLPushConstants);
@@ -345,7 +348,7 @@ namespace Kite::Passes {
         m_TransmittancePipeline = makeCompute(m_PipelineLayout, m_TransmittanceCS);
         m_MultiScatteringPipeline = makeCompute(m_PipelineLayout, m_MultiScatteringCS);
         m_SkyViewPipeline = makeCompute(m_PipelineLayout, m_SkyViewCS);
-        m_AerialPerspectivePipeline = makeCompute(m_PipelineLayout, m_AerialPerspectiveCS);
+        m_AerialPerspectivePipeline = makeCompute(m_AerialPipelineLayout, m_AerialPerspectiveCS);
         m_CaptureSkyFacePipeline = makeCompute(m_IBLPipelineLayout, m_CaptureSkyFaceCS);
         m_ConvolveIrradiancePipeline = makeCompute(m_IBLPipelineLayout, m_ConvolveIrradianceCS);
         m_PrefilterSpecularPipeline = makeCompute(m_IBLPipelineLayout, m_PrefilterSpecularCS);
@@ -369,7 +372,7 @@ namespace Kite::Passes {
                 !m_DynamicPrefilter[i]->GetSRV()) {
                 return false;
             }
-            for (uint32_t mip = 0u; mip < kDynamicPrefilterMips; ++mip) {
+            for (uint32_t mip = 0u; mip < kAtmoDynamicPrefilterMips; ++mip) {
                 if (!m_DynamicPrefilter[i]->GetMipUAV(mip)) return false;
             }
         }
@@ -378,30 +381,39 @@ namespace Kite::Passes {
 
     bool PhysicalAtmospherePass::CreatePersistentTextures() {
         auto descTrans = RHITextureDesc::StorageTexture2D(
-            kTransmittanceWidth, kTransmittanceHeight, RHITextureFormat::RGBA16_FLOAT, "AtmoTransmittanceLUT");
+            kAtmoTransmittanceWidth, kAtmoTransmittanceHeight, RHITextureFormat::RGBA16_FLOAT, "AtmoTransmittanceLUT");
         auto descMS = RHITextureDesc::StorageTexture2D(
-            kMultiScatterSize, kMultiScatterSize, RHITextureFormat::RGBA16_FLOAT, "AtmoMultiScatteringLUT");
+            kAtmoMultiScatterSize, kAtmoMultiScatterSize, RHITextureFormat::RGBA16_FLOAT, "AtmoMultiScatteringLUT");
         auto descSky = RHITextureDesc::StorageTexture2D(
-            kSkyViewWidth, kSkyViewHeight, RHITextureFormat::RGBA16_FLOAT, "AtmoSkyViewLUT");
+            kAtmoSkyViewStandardWidth, kAtmoSkyViewStandardHeight, RHITextureFormat::RGBA16_FLOAT, "AtmoSkyViewLUT");
+        auto descSkyUltra = RHITextureDesc::StorageTexture2D(
+            kAtmoSkyViewUltraWidth, kAtmoSkyViewUltraHeight, RHITextureFormat::RGBA16_FLOAT, "AtmoSkyViewLUTUltra");
         auto descAerial = RHITextureDesc::StorageTexture3D(
-            kAerialSize, kAerialSize, kAerialSize, RHITextureFormat::RGBA16_FLOAT, "AtmoAerialPerspectiveLUT");
+            kAtmoAerialSize, kAtmoAerialSize, kAtmoAerialSize, RHITextureFormat::RGBA16_FLOAT, "AtmoAerialPerspectiveLUT");
+        auto descAerialTrans = RHITextureDesc::StorageTexture3D(
+            kAtmoAerialSize, kAtmoAerialSize, kAtmoAerialSize, RHITextureFormat::RGBA16_FLOAT, "AtmoAerialTransmittanceLUT");
 
         RHITextureDesc fb2D = RHITextureDesc::StorageTexture2D(1u, 1u, RHITextureFormat::RGBA16_FLOAT, "AtmoFallback2D");
         fb2D.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
         RHITextureDesc fb3D = RHITextureDesc::StorageTexture3D(1u, 1u, 1u, RHITextureFormat::RGBA16_FLOAT, "AtmoFallback3D");
         fb3D.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
+        RHITextureDesc fbWhite3D = RHITextureDesc::StorageTexture3D(1u, 1u, 1u, RHITextureFormat::RGBA16_FLOAT, "AtmoFallbackWhite3D");
+        fbWhite3D.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
 
         RHITextureDesc skyCubeDesc = RHITextureDesc::CubemapStorage(
-            kDynamicSkyCubeSize, 1u, RHITextureFormat::RGBA16_FLOAT, "AtmoDynamicSkyCube");
+            kAtmoDynamicSkyCubeSize, 1u, RHITextureFormat::RGBA16_FLOAT, "AtmoDynamicSkyCube");
         skyCubeDesc.Usage = skyCubeDesc.Usage | RHITextureUsage::CopyDest;
 
         if (!m_TransmittanceLUT.Init(descTrans) ||
             !m_MultiScatteringLUT.Init(descMS) ||
             !m_SkyViewLUT.Init(descSky) ||
+            !m_SkyViewLUTUltra.Init(descSkyUltra) ||
             !m_AerialPerspectiveLUT.Init(descAerial) ||
+            !m_AerialTransmittanceLUT.Init(descAerialTrans) ||
             !m_DynamicSkyCube.Init(skyCubeDesc) ||
             !m_FallbackWhite2D.Init(fb2D) ||
-            !m_FallbackNeutralAerial3D.Init(fb3D)) {
+            !m_FallbackNeutralAerial3D.Init(fb3D) ||
+            !m_FallbackWhite3D.Init(fbWhite3D)) {
             KITE_CORE_ERROR("PhysicalAtmospherePass: Failed allocating LUT/sky cube textures.");
             return false;
         }
@@ -412,12 +424,12 @@ namespace Kite::Passes {
 
         for (uint32_t slot = 0u; slot < 2u; ++slot) {
             RHITextureDesc irradDesc = RHITextureDesc::CubemapStorage(
-                kDynamicIrradSize, 1u, RHITextureFormat::RGBA16_FLOAT,
+                kAtmoDynamicIrradSize, 1u, RHITextureFormat::RGBA16_FLOAT,
                 "AtmoDynamicSkyIrradiance" + std::to_string(slot));
             irradDesc.Usage = irradDesc.Usage | RHITextureUsage::CopyDest;
 
             RHITextureDesc prefDesc = RHITextureDesc::CubemapStorage(
-                kDynamicPrefilterSize, kDynamicPrefilterMips, RHITextureFormat::RGBA16_FLOAT,
+                kAtmoDynamicPrefilterSize, kAtmoDynamicPrefilterMips, RHITextureFormat::RGBA16_FLOAT,
                 "AtmoDynamicSkyPrefilter" + std::to_string(slot));
             prefDesc.Usage = prefDesc.Usage | RHITextureUsage::CopyDest;
 
@@ -436,7 +448,8 @@ namespace Kite::Passes {
         const uint16_t kWhiteHalf[4] = { 0x3C00u, 0x3C00u, 0x3C00u, 0x3C00u };
         const uint16_t kNeutralAerialHalf[4] = { 0x0000u, 0x0000u, 0x0000u, 0x3C00u };
         if (!UploadSingleRGBA16F(m_FallbackWhite2D, kWhiteHalf) ||
-            !UploadSingleRGBA16F(m_FallbackNeutralAerial3D, kNeutralAerialHalf)) {
+            !UploadSingleRGBA16F(m_FallbackNeutralAerial3D, kNeutralAerialHalf) ||
+            !UploadSingleRGBA16F(m_FallbackWhite3D, kWhiteHalf)) {
             KITE_CORE_ERROR("PhysicalAtmospherePass: Failed uploading fallback LUT texels.");
             return false;
         }
@@ -444,23 +457,24 @@ namespace Kite::Passes {
     }
 
     bool PhysicalAtmospherePass::EnsureDescriptorSets() {
-        if (!m_PipelineLayout.IsValid() || !m_IBLPipelineLayout.IsValid()) return false;
+        if (!m_PipelineLayout.IsValid() || !m_AerialPipelineLayout.IsValid() || !m_IBLPipelineLayout.IsValid()) return false;
         if (!m_DescriptorRing.IsValid()) {
             RHIDescriptorRingDesc ringDesc{};
             ringDesc.PoolDesc.DebugName = "PhysicalAtmoDescPool";
             ringDesc.PoolDesc.MaxDescriptorSets = 32u;
             ringDesc.PoolDesc.MaxTextures = 64u;
             ringDesc.PoolDesc.MaxSamplers = 16u;
-            ringDesc.PoolDesc.MaxStorageTextures = 32u;
+            ringDesc.PoolDesc.MaxStorageTextures = 48u;
             ringDesc.MinSlots = 3u;
             ringDesc.MaxSlots = 8u;
             ringDesc.DebugName = "PhysicalAtmoDescRing";
             return m_DescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
                 sets.assign(17u, nullptr);
-                // [0..7] 4 LUT passes (space1 SRV + space2 UAV)
+                // [0..5] 2D LUT passes (m_PipelineLayout), [6..7] Aerial dual-UAV pass (m_AerialPipelineLayout)
                 for (size_t p = 0u; p < 4u; ++p) {
-                    sets[p * 2u + 0u] = pool.AllocateDescriptorSet(m_PipelineLayout, 0u);
-                    sets[p * 2u + 1u] = pool.AllocateDescriptorSet(m_PipelineLayout, 1u);
+                    const RHIPipelineLayout& passLayout = (p == 3u) ? m_AerialPipelineLayout : m_PipelineLayout;
+                    sets[p * 2u + 0u] = pool.AllocateDescriptorSet(passLayout, 0u);
+                    sets[p * 2u + 1u] = pool.AllocateDescriptorSet(passLayout, 1u);
                     if (!sets[p * 2u + 0u] || !sets[p * 2u + 1u]) return false;
                     if (!pool.UpdateTextureRange(sets[p * 2u + 0u], 0u, 0u,
                                                  { m_FallbackWhite2D.GetSRV(), m_FallbackWhite2D.GetSRV() }) ||
@@ -478,7 +492,7 @@ namespace Kite::Passes {
                 sets[9] = pool.AllocateDescriptorSet(m_IBLPipelineLayout, 1u);
                 sets[10] = pool.AllocateDescriptorSet(m_IBLPipelineLayout, 0u);
                 sets[11] = pool.AllocateDescriptorSet(m_IBLPipelineLayout, 1u);
-                for (size_t m = 0u; m < kDynamicPrefilterMips; ++m) {
+                for (size_t m = 0u; m < kAtmoDynamicPrefilterMips; ++m) {
                     sets[12u + m] = pool.AllocateDescriptorSet(m_IBLPipelineLayout, 1u);
                     if (!sets[12u + m]) return false;
                 }
@@ -506,6 +520,7 @@ namespace Kite::Passes {
         m_IBLStartStage = 0u;
         m_IBLEndStage = 0u;
         m_IBL.FacesUpdatedLastFrame = 0u;
+        m_UseUltraSkyView = (settings.AtmosphereQuality == SkyAtmosphereQuality::Ultra);
 
         if (!atmosphereEnabled || !IsInitialized()) {
             return;
@@ -544,6 +559,8 @@ namespace Kite::Passes {
 
     void PhysicalAtmospherePass::SetFrameInputs(const PhysicalAtmosphereFrameBinding& binding) {
         m_Frame = binding;
+        m_UseUltraSkyView = binding.UseUltraSkyView ||
+            (binding.Settings && binding.Settings->AtmosphereQuality == SkyAtmosphereQuality::Ultra);
         m_RunStaticThisFrame = false;
         if (m_Frame->Enabled && m_Frame->World) {
             const uint64_t curHash = ComputeStaticParamsHash(m_Frame->World->Skybox);
@@ -585,6 +602,13 @@ namespace Kite::Passes {
         }
         sunAngularRadius = std::clamp(sunAngularRadius, 0.001f, 0.25f);
 
+        glm::vec3 mieScatter(0.0f), mieExt(0.0f);
+        ResolveEffectiveMieCoefficients(sky, mieScatter, mieExt);
+        const bool ultra = m_UseUltraSkyView ||
+            (b.Settings && b.Settings->AtmosphereQuality == SkyAtmosphereQuality::Ultra);
+        const uint32_t skyViewW = ultra ? kAtmoSkyViewUltraWidth : kAtmoSkyViewStandardWidth;
+        const uint32_t skyViewH = ultra ? kAtmoSkyViewUltraHeight : kAtmoSkyViewStandardHeight;
+
         c.InvViewProjection = glm::inverse(b.UnjitteredViewProjZO);
         c.CameraPosAndAltKm = glm::vec4(camPos, camAltKm);
         c.SunDirAndIntensity = glm::vec4(sunDir, rawSunInt * skyExposure);
@@ -595,8 +619,8 @@ namespace Kite::Passes {
             glm::max(sky.RayleighScattering, glm::vec3(0.0f)),
             std::max(sky.RayleighScaleHeightKm, 0.1f));
         c.MieAndScaleH = glm::vec4(
-            std::max(sky.MieScattering, 0.0f),
-            std::max(sky.MieExtinction, std::max(sky.MieScattering, 0.0f)),
+            mieScatter.x,
+            mieExt.x,
             std::max(sky.MieScaleHeightKm, 0.1f),
             std::clamp(sky.MieAnisotropy, -0.95f, 0.95f));
         c.OzoneAndBounds = glm::vec4(
@@ -613,313 +637,18 @@ namespace Kite::Passes {
         c.SkyViewParams = glm::vec4(
             skyIntensity,
             skyExposure,
-            static_cast<float>(kTransmittanceWidth),
-            static_cast<float>(kTransmittanceHeight));
+            static_cast<float>(skyViewW),
+            static_cast<float>(skyViewH));
+        c.MieScatteringAndStartDist = glm::vec4(
+            mieScatter,
+            std::max(0.0f, sky.AerialPerspectiveStartDistanceKm));
+        c.MieExtinctionAndFlags = glm::vec4(
+            mieExt,
+            ultra ? 1.0f : 0.0f);
+        c.LowerHemisphereAndSolid = glm::vec4(
+            glm::clamp(sky.LowerHemisphereColor, glm::vec3(0.0f), glm::vec3(4.0f)),
+            sky.LowerHemisphereIsSolidColor ? 1.0f : 0.0f);
         return c;
-    }
-
-    RenderPassResult PhysicalAtmospherePass::Configure(const RenderPassContext& context) {
-        if (!m_Frame.has_value() || !m_Frame->Enabled) {
-            return { RenderPassStatus::Disabled, "PhysicalAtmospherePass: disabled" };
-        }
-        if (!IsInitialized()) {
-            return RenderPassResult::Failed("PhysicalAtmospherePass: GPU resources not initialized");
-        }
-        if (!context.Capabilities.Compute || !context.Capabilities.StorageTextures) {
-            return RenderPassResult::Failed("PhysicalAtmospherePass: compute/storage capability unavailable");
-        }
-        return {};
-    }
-
-    void PhysicalAtmospherePass::Declare(RenderGraph& graph) {
-        if (!m_Frame.has_value() || !m_Frame->Enabled) return;
-        const auto& b = *m_Frame;
-        using Layout = RHIResourceLayout;
-        using Access = RenderGraph::Access;
-        using Queue = RenderGraph::PassQueue;
-
-        if (m_RunStaticThisFrame) {
-            graph.AddPass("AtmoTransmittance", Queue::AsyncCompute, {
-                { b.TransmittanceRes, Layout::ShaderResourceStorage, Access::Write }
-            });
-            graph.AddPass("AtmoMultiScattering", Queue::AsyncCompute, {
-                { b.TransmittanceRes, Layout::ShaderResource },
-                { b.MultiScatteringRes, Layout::ShaderResourceStorage, Access::Write }
-            });
-        }
-        graph.AddPass("AtmoSkyView", Queue::AsyncCompute, {
-            { b.TransmittanceRes, Layout::ShaderResource },
-            { b.MultiScatteringRes, Layout::ShaderResource },
-            { b.SkyViewRes, Layout::ShaderResourceStorage, Access::Write }
-        });
-        if (b.RunAerialPerspective && b.AerialPerspectiveRes != UINT32_MAX) {
-            graph.AddPass("AtmoAerialPerspective", Queue::AsyncCompute, {
-                { b.TransmittanceRes, Layout::ShaderResource },
-                { b.MultiScatteringRes, Layout::ShaderResource },
-                { b.AerialPerspectiveRes, Layout::ShaderResourceStorage, Access::Write }
-            });
-        }
-        if (b.RunDynamicIBLCapture && b.DynamicSkyCubeRes != UINT32_MAX) {
-            graph.AddPass("AtmoDynamicSkyCapture", Queue::AsyncCompute, {
-                { b.TransmittanceRes, Layout::ShaderResource },
-                { b.SkyViewRes, Layout::ShaderResource },
-                { b.DynamicSkyCubeRes, Layout::ShaderResourceStorage, Access::Write }
-            });
-        }
-        if (b.RunDynamicIBLConvolve && b.DynamicSkyCubeRes != UINT32_MAX &&
-            b.DynamicIBLIrradRes != UINT32_MAX && b.DynamicIBLPrefilterRes != UINT32_MAX) {
-            graph.AddPass("AtmoDynamicSkyIBL", Queue::AsyncCompute, {
-                { b.DynamicSkyCubeRes, Layout::ShaderResource },
-                { b.DynamicIBLIrradRes, Layout::ShaderResourceStorage, Access::Write },
-                { b.DynamicIBLPrefilterRes, Layout::ShaderResourceStorage, Access::Write }
-            });
-        }
-    }
-
-    RenderPassResult PhysicalAtmospherePass::Prepare(const RenderPassContext& context) {
-        if (!m_Frame.has_value() || !m_Frame->Enabled) {
-            return RenderPassResult::Failed("PhysicalAtmospherePass: missing frame binding");
-        }
-        m_Recorder.Reset(&context);
-        if (!EnsureDescriptorSets()) {
-            return RenderPassResult::Failed("PhysicalAtmospherePass: descriptor ring exhausted");
-        }
-        if (m_RunStaticThisFrame) {
-            if (!m_Recorder.PrepareUniform("AtmoTransmittance", sizeof(RHIPhysicalAtmosphereConstants)) ||
-                !m_Recorder.PrepareUniform("AtmoMultiScattering", sizeof(RHIPhysicalAtmosphereConstants))) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: static pass uniform allocation failed");
-            }
-            if (context.Graph) {
-                if (!context.Graph->DeclareRead("AtmoTransmittance", m_FallbackWhite2D.GetSRV()) ||
-                    !context.Graph->DeclareRead("AtmoMultiScattering", m_FallbackWhite2D.GetSRV())) {
-                    return RenderPassResult::Failed("PhysicalAtmospherePass: static fallback SRV declaration failed");
-                }
-            }
-        }
-        if (!m_Recorder.PrepareUniform("AtmoSkyView", sizeof(RHIPhysicalAtmosphereConstants))) {
-            return RenderPassResult::Failed("PhysicalAtmospherePass: sky-view uniform allocation failed");
-        }
-        if (m_Frame->RunAerialPerspective && m_Frame->AerialPerspectiveRes != UINT32_MAX &&
-            !m_Recorder.PrepareUniform("AtmoAerialPerspective", sizeof(RHIPhysicalAtmosphereConstants))) {
-            return RenderPassResult::Failed("PhysicalAtmospherePass: aerial perspective uniform allocation failed");
-        }
-        if (m_Frame->RunDynamicIBLCapture && m_Frame->DynamicSkyCubeRes != UINT32_MAX) {
-            if (!m_Recorder.PrepareUniform("AtmoDynamicSkyCapture", sizeof(RHIPhysicalAtmosphereConstants))) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: dynamic sky IBL capture uniform failed");
-            }
-            if (context.Graph && RHIMaterial::GetDefaultIrradianceCubemap()) {
-                if (!context.Graph->DeclareRead("AtmoDynamicSkyCapture",
-                                                RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV())) {
-                    return RenderPassResult::Failed("PhysicalAtmospherePass: capture fallback cube declaration failed");
-                }
-            }
-        }
-        if (m_Frame->RunDynamicIBLConvolve && m_Frame->DynamicSkyCubeRes != UINT32_MAX &&
-            m_Frame->DynamicIBLIrradRes != UINT32_MAX && m_Frame->DynamicIBLPrefilterRes != UINT32_MAX) {
-            if (!m_Recorder.PrepareUniform("AtmoDynamicSkyIBL", sizeof(RHIPhysicalAtmosphereConstants))) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: dynamic sky IBL uniform failed");
-            }
-            if (context.Graph && !context.Graph->DeclareRead("AtmoDynamicSkyIBL", m_FallbackWhite2D.GetSRV())) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: dynamic sky IBL fallback declaration failed");
-            }
-        }
-        return {};
-    }
-
-    RenderPassResult PhysicalAtmospherePass::Record(const RenderPassContext& context) {
-        if (!m_Frame.has_value() || !m_Frame->Enabled || !context.Commands) {
-            return RenderPassResult::Failed("PhysicalAtmospherePass: missing record inputs");
-        }
-        m_Recorder.SetContext(&context);
-        if (!EnsureDescriptorSets()) {
-            return RenderPassResult::Failed("PhysicalAtmospherePass: missing descriptor slot");
-        }
-        auto* poolPtr = m_DescriptorRing.GetActivePool();
-        auto& sets = m_DescriptorRing.GetActiveSets();
-        if (!poolPtr || sets.size() < 17u) {
-            return RenderPassResult::Failed("PhysicalAtmospherePass: invalid descriptor slot sets");
-        }
-        auto& pool = *poolPtr;
-        const auto constants = BuildConstants(*m_Frame);
-
-        auto recordDispatch = [&](const char* passName,
-                                  nri::Pipeline* pipeline,
-                                  size_t setPairIndex,
-                                  nri::Descriptor* srv0,
-                                  nri::Descriptor* srv1,
-                                  nri::Descriptor* uavDst,
-                                  uint32_t gx, uint32_t gy, uint32_t gz) -> bool {
-            nri::DescriptorSet* texSet = sets[setPairIndex * 2u + 0u];
-            nri::DescriptorSet* uavSet = sets[setPairIndex * 2u + 1u];
-            if (!texSet || !uavSet || !uavDst || !pipeline) return false;
-            if (!m_Recorder.BeginPass(passName) ||
-                !m_Recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-                !pool.UpdateTextureRange(texSet, 0u, 0u, { srv0, srv1 }) ||
-                !pool.UpdateStorageTexture(uavSet, 0u, 0u, uavDst)) {
-                return false;
-            }
-            auto& cmd = m_Recorder.Commands();
-            cmd.SetPipeline(pipeline);
-            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
-            cmd.SetRootDescriptor(0u, m_Recorder.Uniform().GetCBV(), 0u, nri::BindPoint::COMPUTE);
-            pool.Bind(cmd.GetNative());
-            if (!m_Recorder.BindDescriptor(0u, texSet, nri::BindPoint::COMPUTE) ||
-                !m_Recorder.BindDescriptor(1u, uavSet, nri::BindPoint::COMPUTE)) {
-                return false;
-            }
-            cmd.Dispatch(gx, gy, gz);
-            if (m_Frame->DispatchCount) {
-                ++(*m_Frame->DispatchCount);
-            }
-            return cmd.IsRecording();
-        };
-
-        if (m_RunStaticThisFrame) {
-            if (!recordDispatch("AtmoTransmittance", m_TransmittancePipeline, 0u,
-                                m_FallbackWhite2D.GetSRV(), m_FallbackWhite2D.GetSRV(),
-                                m_TransmittanceLUT.GetUAV(),
-                                (kTransmittanceWidth + 7u) / 8u, (kTransmittanceHeight + 7u) / 8u, 1u)) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoTransmittance failed");
-            }
-            if (!recordDispatch("AtmoMultiScattering", m_MultiScatteringPipeline, 1u,
-                                m_TransmittanceLUT.GetSRV(), m_FallbackWhite2D.GetSRV(),
-                                m_MultiScatteringLUT.GetUAV(),
-                                (kMultiScatterSize + 7u) / 8u, (kMultiScatterSize + 7u) / 8u, 1u)) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoMultiScattering failed");
-            }
-            m_StaticLUTsValid = true;
-            m_LastStaticHash = m_PendingStaticHash;
-            m_LastDeviceEpoch = RHIDevice::Get().IsInitialized() ? RHIDevice::Get().GetEpoch() : 0ull;
-        }
-
-        if (!recordDispatch("AtmoSkyView", m_SkyViewPipeline, 2u,
-                            m_TransmittanceLUT.GetSRV(), m_MultiScatteringLUT.GetSRV(),
-                            m_SkyViewLUT.GetUAV(),
-                            (kSkyViewWidth + 7u) / 8u, (kSkyViewHeight + 7u) / 8u, 1u)) {
-            return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoSkyView failed");
-        }
-        m_SkyViewValid = true;
-
-        if (m_Frame->RunAerialPerspective && m_Frame->AerialPerspectiveRes != UINT32_MAX) {
-            if (!recordDispatch("AtmoAerialPerspective", m_AerialPerspectivePipeline, 3u,
-                                m_TransmittanceLUT.GetSRV(), m_MultiScatteringLUT.GetSRV(),
-                                m_AerialPerspectiveLUT.GetUAV(),
-                                (kAerialSize + 3u) / 4u, (kAerialSize + 3u) / 4u, (kAerialSize + 3u) / 4u)) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoAerialPerspective failed");
-            }
-            m_AerialValid = true;
-        } else {
-            m_AerialValid = false;
-        }
-
-        if (m_Frame->RunDynamicIBLCapture && m_Frame->DynamicSkyCubeRes != UINT32_MAX) {
-            nri::Descriptor* defaultCubeSRV = RHIMaterial::GetDefaultIrradianceCubemap()
-                ? RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV() : nullptr;
-            if (!defaultCubeSRV || !m_CaptureSkyFacePipeline ||
-                !m_Recorder.BeginPass("AtmoDynamicSkyCapture") ||
-                !m_Recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-                !pool.UpdateTextureRange(sets[8], 0u, 0u,
-                                         { m_SkyViewLUT.GetSRV(), m_TransmittanceLUT.GetSRV(), defaultCubeSRV }) ||
-                !pool.UpdateStorageTexture(sets[9], 0u, 0u, m_DynamicSkyCube.GetUAV())) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoDynamicSkyCapture setup failed");
-            }
-            auto& cmd = m_Recorder.Commands();
-            cmd.SetPipeline(m_CaptureSkyFacePipeline);
-            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_IBLPipelineLayout);
-            cmd.SetRootDescriptor(0u, m_Recorder.Uniform().GetCBV(), 0u, nri::BindPoint::COMPUTE);
-            pool.Bind(cmd.GetNative());
-            if (!m_Recorder.BindDescriptor(0u, sets[8], nri::BindPoint::COMPUTE) ||
-                !m_Recorder.BindDescriptor(1u, sets[9], nri::BindPoint::COMPUTE)) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoDynamicSkyCapture bind failed");
-            }
-            const uint32_t capEnd = (std::min)(m_IBLEndStage, 6u);
-            for (uint32_t stage = m_IBLStartStage; stage < capEnd; ++stage) {
-                const DynamicSkyIBLPushConstants push{ kDynamicSkyCubeSize, stage, 0u, 0.0f };
-                cmd.SetRootConstants(0u, &push, sizeof(push), nri::BindPoint::COMPUTE);
-                cmd.Dispatch((kDynamicSkyCubeSize + 7u) / 8u, (kDynamicSkyCubeSize + 7u) / 8u, 1u);
-                if (m_Frame->DispatchCount) ++(*m_Frame->DispatchCount);
-            }
-            if (!cmd.IsRecording()) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoDynamicSkyCapture recording failed");
-            }
-        }
-
-        if (m_Frame->RunDynamicIBLConvolve && m_Frame->DynamicSkyCubeRes != UINT32_MAX &&
-            m_Frame->DynamicIBLIrradRes != UINT32_MAX && m_Frame->DynamicIBLPrefilterRes != UINT32_MAX) {
-            RHITexture* irradTex = m_DynamicIrradiance[m_IBL.WriteSlot].get();
-            RHITexture* prefTex = m_DynamicPrefilter[m_IBL.WriteSlot].get();
-            if (!irradTex || !prefTex || !irradTex->GetUAV() || !m_ConvolveIrradiancePipeline || !m_PrefilterSpecularPipeline ||
-                !m_Recorder.BeginPass("AtmoDynamicSkyIBL") ||
-                !m_Recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-                !pool.UpdateTextureRange(sets[10], 0u, 0u,
-                                         { m_FallbackWhite2D.GetSRV(), m_FallbackWhite2D.GetSRV(), m_DynamicSkyCube.GetSRV() }) ||
-                !pool.UpdateStorageTexture(sets[11], 0u, 0u, irradTex->GetUAV())) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoDynamicSkyIBL setup failed");
-            }
-            for (uint32_t mip = 0u; mip < kDynamicPrefilterMips; ++mip) {
-                if (!prefTex->GetMipUAV(mip) ||
-                    !pool.UpdateStorageTexture(sets[12u + mip], 0u, 0u, prefTex->GetMipUAV(mip))) {
-                    return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoDynamicSkyIBL mip UAV update failed");
-                }
-            }
-            auto& cmd = m_Recorder.Commands();
-            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_IBLPipelineLayout);
-            cmd.SetRootDescriptor(0u, m_Recorder.Uniform().GetCBV(), 0u, nri::BindPoint::COMPUTE);
-            pool.Bind(cmd.GetNative());
-            if (!m_Recorder.BindDescriptor(0u, sets[10], nri::BindPoint::COMPUTE)) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoDynamicSkyIBL texture bind failed");
-            }
-            const uint32_t convStart = (std::max)(m_IBLStartStage, 6u);
-            for (uint32_t stage = convStart; stage < m_IBLEndStage; ++stage) {
-                const uint32_t face = stage - 6u;
-                cmd.SetPipeline(m_ConvolveIrradiancePipeline);
-                if (!m_Recorder.BindDescriptor(1u, sets[11], nri::BindPoint::COMPUTE)) {
-                    return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoDynamicSkyIBL irrad bind failed");
-                }
-                const DynamicSkyIBLPushConstants irradPush{ kDynamicIrradSize, face, 0u, 0.0f };
-                cmd.SetRootConstants(0u, &irradPush, sizeof(irradPush), nri::BindPoint::COMPUTE);
-                cmd.Dispatch((kDynamicIrradSize + 7u) / 8u, (kDynamicIrradSize + 7u) / 8u, 1u);
-                if (m_Frame->DispatchCount) ++(*m_Frame->DispatchCount);
-
-                cmd.SetPipeline(m_PrefilterSpecularPipeline);
-                for (uint32_t mip = 0u; mip < kDynamicPrefilterMips; ++mip) {
-                    if (!m_Recorder.BindDescriptor(1u, sets[12u + mip], nri::BindPoint::COMPUTE)) {
-                        return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoDynamicSkyIBL prefilter bind failed");
-                    }
-                    const uint32_t mipSize = (std::max)(1u, kDynamicPrefilterSize >> mip);
-                    const float roughness = static_cast<float>(mip) / static_cast<float>(kDynamicPrefilterMips - 1u);
-                    const DynamicSkyIBLPushConstants prefPush{ mipSize, face, mip, roughness };
-                    cmd.SetRootConstants(0u, &prefPush, sizeof(prefPush), nri::BindPoint::COMPUTE);
-                    cmd.Dispatch((mipSize + 7u) / 8u, (mipSize + 7u) / 8u, 1u);
-                    if (m_Frame->DispatchCount) ++(*m_Frame->DispatchCount);
-                }
-            }
-            if (!cmd.IsRecording()) {
-                return RenderPassResult::Failed("PhysicalAtmospherePass: AtmoDynamicSkyIBL recording failed");
-            }
-        }
-
-        if (m_Frame->RunDynamicIBLCapture || m_Frame->RunDynamicIBLConvolve) {
-            m_IBL.FacesUpdatedLastFrame = (m_IBLEndStage > m_IBLStartStage) ? (m_IBLEndStage - m_IBLStartStage) : 0u;
-            m_IBL.StageCursor = m_IBLEndStage;
-            if (m_IBL.StageCursor >= 12u) {
-                m_IBL.PublishedSlot = m_IBL.WriteSlot;
-                m_IBL.HasPublished = true;
-                m_IBL.LastPublishedHash = m_IBL.ActiveCycleHash;
-                ++m_IBL.Generation;
-                ++m_IBL.RefreshCount;
-                m_IBL.CycleActive = false;
-                m_IBL.StageCursor = 0u;
-                m_IBL.PendingHashRestart = false;
-            }
-        }
-
-        return {};
-    }
-
-    void PhysicalAtmospherePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
-        m_Recorder.Reset();
-        m_Frame.reset();
     }
 
 } // namespace Kite::Passes

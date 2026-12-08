@@ -121,20 +121,37 @@ float4 PSMain(VSOutput input) : SV_Target {
 
         float lat = 0.0;
         float horizonLat = 0.0;
-        float2 skyUV = AtmoSkyViewDirToUV(dir, r, groundR, lat, horizonLat);
+        uint skyW = 192u;
+        uint skyH = 108u;
+        u_AtmoSkyViewLUT.GetDimensions(skyW, skyH);
+        float2 skyUV = AtmoSkyViewDirToUVDims(dir, r, groundR, float2(skyW, skyH), lat, horizonLat);
 
         float3 skyColor = max(u_AtmoSkyViewLUT.SampleLevel(u_EnvironmentSampler, skyUV, 0.0).rgb, 0.0);
+
+        if (u_GroundColor.w > 0.5 && lat < horizonLat) {
+            float belowBlend = smoothstep(horizonLat, horizonLat - 0.045, lat);
+            skyColor = lerp(skyColor, max(u_GroundColor.rgb, 0.0), belowBlend);
+        }
 
         float cosTheta = dot(dir, sunDir);
         float dayFactor = u_SunColor.w;
         float sunRadius = clamp(u_Reserved[1].w > 0.0 ? u_Reserved[1].w : u_Params.x, 0.001, 0.25);
+        float2 transUV = SkyboxAtmoTransmittanceUV(r, sunDir.y, groundR, topR);
+        float3 sunT = max(u_AtmoTransmittanceLUT.SampleLevel(u_EnvironmentSampler, transUV, 0.0).rgb, 0.0);
+        if (u_Reserved[2].w > 0.5 && cosTheta > 0.0 && lat >= horizonLat - 0.08 && dot(u_SunColor.rgb, u_SunColor.rgb) > 0.0) {
+            // Ultra mode: per-pixel high-frequency forward Mie corona around sun halo
+            float g = clamp(u_Reserved[2].z, 0.1, 0.95);
+            float g2 = g * g;
+            float phaseCorona = (3.0 * (1.0 - g2) * (1.0 + cosTheta * cosTheta)) /
+                                max(8.0 * 3.14159265 * (2.0 + g2) * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4), 1.5), 1e-5);
+            float coronaMask = smoothstep(horizonLat - 0.08, horizonLat + 0.02, lat) * pow(saturate(cosTheta), 32.0);
+            skyColor += u_SunColor.rgb * sunT * (phaseCorona * 0.018 * coronaMask * dayFactor);
+        }
         if (cosTheta > 0.0 && lat >= horizonLat - sunRadius && dot(u_SunColor.rgb, u_SunColor.rgb) > 0.0) {
             float sunAngle = acos(clamp(cosTheta, -1.0, 1.0));
             float aaWidth = max(fwidth(sunAngle) * 1.25, sunRadius * 0.10);
             float disk = 1.0 - smoothstep(max(sunRadius - aaWidth, 0.0), sunRadius + aaWidth, sunAngle);
             float horizonMask = smoothstep(horizonLat - sunRadius, horizonLat + sunRadius * 0.25, lat);
-            float2 transUV = SkyboxAtmoTransmittanceUV(r, sunDir.y, groundR, topR);
-            float3 sunT = max(u_AtmoTransmittanceLUT.SampleLevel(u_EnvironmentSampler, transUV, 0.0).rgb, 0.0);
             skyColor += u_SunColor.rgb * sunT * disk * horizonMask * 18.0 * dayFactor;
         }
 

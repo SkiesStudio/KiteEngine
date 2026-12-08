@@ -34,6 +34,7 @@ namespace Kite::Passes {
         RenderGraph::Resource VSMPhysicalPages{};
         bool UseVSM = false;
         RenderGraph::Resource AerialPerspectiveLUT{};
+        RenderGraph::Resource AerialTransmittanceLUT{};
         bool UseAerialPerspective = false;
         RenderGraph::Resource CloudShadowMap{};
         bool UseCloudShadow = false;
@@ -62,6 +63,7 @@ namespace Kite::Passes {
         bool NeedsColorCopy = true;
         bool NeedsDepthCopy = true;
         const RHI::RHITexture* AerialPerspectiveLUT = nullptr;
+        const RHI::RHITexture* AerialTransmittanceLUT = nullptr;
         const RHI::RHITexture* CloudShadowMap = nullptr;
     };
 
@@ -90,6 +92,7 @@ namespace Kite::Passes {
         bool NeedsColorCopy = true;
         bool NeedsDepthCopy = true;
         const RHI::RHITexture* AerialPerspectiveLUT = nullptr;
+        const RHI::RHITexture* AerialTransmittanceLUT = nullptr;
         const RHI::RHITexture* CloudShadowMap = nullptr;
     };
 
@@ -170,6 +173,7 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_FallbackClusterIndices;
         RHI::RHIBuffer m_FallbackClusterLights;
         RHI::RHITexture m_FallbackNeutralAerial3D;
+        RHI::RHITexture m_FallbackWhite3D;
         bool m_Initialized = false;
 
         std::optional<FroxelFogFrameBinding> m_Frame;

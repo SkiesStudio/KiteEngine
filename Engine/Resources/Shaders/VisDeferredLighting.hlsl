@@ -147,9 +147,11 @@ Texture2D<float4> u_DDGIIrradiance : register(t7, space4);
 Texture2D<float4> u_DDGIDistance   : register(t8, space4);
 #include "DDGICommon.hlsli"
 
-Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
-Texture3D<float4> u_FroxelMedia      : register(t1, space5);
-Texture2D<float>  u_CloudShadowMap   : register(t2, space5);
+Texture3D<float4> u_FroxelIntegrated       : register(t0, space5);
+Texture3D<float4> u_FroxelMedia            : register(t1, space5);
+Texture2D<float>  u_CloudShadowMap         : register(t2, space5);
+Texture3D<float4> u_AerialPerspectiveLUT   : register(t3, space5);
+Texture3D<float4> u_AerialTransmittanceLUT : register(t4, space5);
 
 // =============================================================================
 // space8 & space9: Visibility Buffer / Instances (LightChannelMask) & Bindless Tables

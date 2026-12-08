@@ -59,6 +59,14 @@ namespace Kite::Passes {
             uses.push_back({b.FogIntegrated, Layout::ShaderResource});
             uses.push_back({b.FogResolved, Layout::ShaderResource});
         }
+        if (fs.UseFog && fs.Atmosphere && fs.Atmosphere->UsePhysicalAtmosphere &&
+            fs.Atmosphere->AerialPerspectiveIntensity > 0.0f &&
+            fs.Atmosphere->AerialPerspectiveRes != UINT32_MAX) {
+            uses.push_back({fs.Atmosphere->AerialPerspectiveRes, Layout::ShaderResource});
+            if (fs.Atmosphere->AerialTransmittanceRes != UINT32_MAX) {
+                uses.push_back({fs.Atmosphere->AerialTransmittanceRes, Layout::ShaderResource});
+            }
+        }
         if (fs.Atmosphere && fs.Atmosphere->UseCloudShadows && fs.Atmosphere->CloudShadowMapRes != UINT32_MAX) {
             uses.push_back({fs.Atmosphere->CloudShadowMapRes, Layout::ShaderResource});
         }
@@ -113,10 +121,24 @@ namespace Kite::Passes {
                                                fs.Atmosphere->CloudShadowMapTex->GetSRV())
                 ? fs.Atmosphere->CloudShadowMapTex->GetSRV()
                 : (RHI::RHIMaterial::GetDefaultWhiteTexture() ? RHI::RHIMaterial::GetDefaultWhiteTexture()->GetSRV() : nullptr);
-            if (!chosenSet || !cloudShadowSRV ||
+            auto emptyFroxel = RHI::RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
+            nri::Descriptor* emptyFroxelSRV = emptyFroxel ? emptyFroxel->GetSRV() : nullptr;
+            nri::Descriptor* aerialSRV = (fs.Atmosphere && fs.Atmosphere->UsePhysicalAtmosphere &&
+                                          fs.Atmosphere->AerialPerspectiveIntensity > 0.0f &&
+                                          fs.Atmosphere->AerialPerspectiveLUT && fs.Atmosphere->AerialPerspectiveLUT->IsValid() &&
+                                          fs.Atmosphere->AerialPerspectiveLUT->GetSRV())
+                ? fs.Atmosphere->AerialPerspectiveLUT->GetSRV()
+                : emptyFroxelSRV;
+            nri::Descriptor* aerialTransSRV = (fs.Atmosphere && fs.Atmosphere->UsePhysicalAtmosphere &&
+                                               fs.Atmosphere->AerialPerspectiveIntensity > 0.0f &&
+                                               fs.Atmosphere->AerialTransmittanceLUT && fs.Atmosphere->AerialTransmittanceLUT->IsValid() &&
+                                               fs.Atmosphere->AerialTransmittanceLUT->GetSRV())
+                ? fs.Atmosphere->AerialTransmittanceLUT->GetSRV()
+                : emptyFroxelSRV;
+            if (!chosenSet || !cloudShadowSRV || !aerialSRV || !aerialTransSRV ||
                 !graph.DeclareRead("Transparent", fs.TransparentFogCBV) ||
                 !b.ForwardPass->GetDescriptorPool().UpdateTextureRange(chosenSet, 0, 0,
-                    { fs.FroxelIntegratedTex->GetSRV(), fs.ResolvedFogMediaTex->GetSRV(), cloudShadowSRV }) ||
+                    { fs.FroxelIntegratedTex->GetSRV(), fs.ResolvedFogMediaTex->GetSRV(), cloudShadowSRV, aerialSRV, aerialTransSRV }) ||
                 !graph.DeclareRead("Transparent", chosenSet)) {
                 return RenderPassResult::Failed("Transparent: volumetric fog descriptor allocation/declaration failed");
             }

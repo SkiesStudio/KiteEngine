@@ -166,4 +166,13 @@ namespace Kite::Detail::SceneExtract {
                                   const SceneExtractionOptions& options,
                                   RenderWorld& world);
 
+    void ExtractDirectionalLights(const Scene& scene,
+                                  bool isGameplayView,
+                                  const PresentationMotionResolver& motionResolver,
+                                  RenderWorld& world);
+
+    void ExtractSkybox(const Scene& scene,
+                       bool isGameplayView,
+                       RenderWorld& world);
+
 } // namespace Kite::Detail::SceneExtract

@@ -25,8 +25,10 @@ cbuffer PhysicalAtmosphereConstants : register(b0, space0) {
     float4   u_OzoneAndBounds;          // Offset 144: rgb = Ozone absorption (1/km), w = Ozone center (km)
     float4   u_PlanetAndAerial;         // Offset 160: x = planetRadius (km), y = topRadius (km), z = Ozone width (km), w = aerialMaxDist (km)
     float4   u_GroundAlbedoAndWeather;  // Offset 176: rgb = ground albedo, w = weather turbidity
-    float4   u_SkyViewParams;           // Offset 192: x = skyIntensity, y = exposure, z = LUT width, w = LUT height
-    float4   u_Reserved[3];             // Offset 208..256 -> 256 bytes total
+    float4   u_SkyViewParams;             // Offset 192: x = skyIntensity, y = exposure, zw = SkyView dims
+    float4   u_MieScatteringAndStartDist; // Offset 208: rgb = chromatic Mie sigma_s (1/km), w = aerial start (km)
+    float4   u_MieExtinctionAndFlags;     // Offset 224: rgb = chromatic Mie sigma_t (1/km), w = ultra quality flag
+    float4   u_LowerHemisphereAndSolid;   // Offset 240: rgb = lower hemisphere color, w = isSolidColor (0/1)
 };
 
 Texture2D<float4> u_TransmittanceLUT   : register(t0, space1);
@@ -37,7 +39,11 @@ SamplerState      u_LinearClampSampler : register(s0, space1);
 #if defined(__spirv__)
 [[vk::image_format("rgba16f")]]
 #endif
-RWTexture3D<float4> u_DstAerialLUT : register(u0, space2);
+RWTexture3D<float4> u_DstAerialLUT      : register(u0, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture3D<float4> u_DstAerialTransLUT : register(u1, space2);
 #else
 #if defined(__spirv__)
 [[vk::image_format("rgba16f")]]
@@ -82,16 +88,16 @@ AtmoMediumSample AtmoSampleMedium(float altitudeKm) {
 
     float densityR = exp(-h / max(u_RayleighAndScaleH.w, 0.05));
     float densityM = exp(-h / max(u_MieAndScaleH.z, 0.05)) * turb;
-    float ozoneCenter = max(u_OzoneAndBounds.w, 1.0);
-    float ozoneWidth = max(u_PlanetAndAerial.z, 0.5);
-    float densityO = max(0.0, 1.0 - abs(h - ozoneCenter) / ozoneWidth);
+    float densityO = AtmoSampleOzoneDensity(h, u_OzoneAndBounds.w, u_PlanetAndAerial.z);
 
     AtmoMediumSample s;
     s.RayleighScatter = max(u_RayleighAndScaleH.rgb, 0.0) * densityR;
-    s.MieScatter = max(u_MieAndScaleH.x, 0.0) * densityM;
-    float mieExt = max(u_MieAndScaleH.y, u_MieAndScaleH.x) * densityM;
+    float3 mieScatterCoeff = max(u_MieScatteringAndStartDist.rgb, 0.0);
+    float3 mieExtCoeff = max(u_MieExtinctionAndFlags.rgb, mieScatterCoeff);
+    s.MieScatter = mieScatterCoeff * densityM;
+    float3 mieExt = mieExtCoeff * densityM;
     float3 ozoneAbs = max(u_OzoneAndBounds.rgb, 0.0) * densityO;
-    s.Extinction = s.RayleighScatter + mieExt.xxx + ozoneAbs;
+    s.Extinction = s.RayleighScatter + mieExt + ozoneAbs;
     return s;
 }
 
@@ -216,9 +222,18 @@ void AtmoIntegrateScattering(
         float3 nG = groundPos / max(rG, 1e-4);
         float muSunG = dot(nG, sunDir);
         float3 sunTG = AtmoLookupTransmittance(rG, muSunG, groundR, topR);
-        float3 groundRadiance = max(u_GroundAlbedoAndWeather.rgb, 0.0) * (1.0 / float(M_PI)) *
-                                max(muSunG, 0.0) * sunTG * sunIlluminance;
-        L += T * groundRadiance * 0.25;
+        float3 earthFloor = max(u_LowerHemisphereAndSolid.rgb, 0.0) * (0.15 + 0.85 * max(muSunG, 0.0));
+        float3 groundAlbedoRad = max(u_GroundAlbedoAndWeather.rgb, 0.0) * (1.0 / float(M_PI)) *
+                                 max(muSunG, 0.0) * sunTG * sunIlluminance * 0.25;
+        float horizonGrazing = saturate(abs(rayDir.y - (-sqrt(max(0.0, 1.0 - pow(clamp(groundR / max(length(rayOriginKm), groundR), 0.0, 1.0), 2.0))))) * 14.0);
+        if (u_LowerHemisphereAndSolid.w > 0.5) {
+            // Smoothly blend horizon atmospheric haze into authored LowerHemisphereColor without harsh cutoffs.
+            L = lerp(L, L * 0.35 + u_LowerHemisphereAndSolid.rgb, horizonGrazing);
+        } else {
+            // Smooth down-angled terrain radiance blend keeping horizon misty while attenuating steep downward wall.
+            float3 softGround = lerp(earthFloor, groundAlbedoRad + earthFloor * 0.35, 0.65);
+            L += T * softGround * smoothstep(0.0, 0.12, tEnd / 20.0);
+        }
     }
 
     // Subtle twilight/night airglow floor so deep night remains faint blue-black rather than pure 0
@@ -343,30 +358,34 @@ void CSMultiScatteringLUT(uint3 dtid : SV_DispatchThreadID) {
 }
 
 // =============================================================================
-// Pass 3: Sky-View LUT (192 x 108, World Azimuth + Non-Linear Horizon Latitude)
+// Pass 3: Sky-View LUT (192x108 Standard / 256x144 Ultra)
 // =============================================================================
 [numthreads(8, 8, 1)]
 void CSSkyViewLUT(uint3 dtid : SV_DispatchThreadID) {
-    if (dtid.x >= 192u || dtid.y >= 108u) return;
+    uint lutW = 192u;
+    uint lutH = 108u;
+    u_DstLUT.GetDimensions(lutW, lutH);
+    if (dtid.x >= lutW || dtid.y >= lutH) return;
 
     float groundR = max(u_PlanetAndAerial.x, 100.0);
     float camAltKm = clamp(u_CameraPosAndAltKm.w, 0.002, max(u_PlanetAndAerial.y - 0.5, 1.0));
     float r = groundR + camAltKm;
     float3 eyePosKm = float3(0.0, r, 0.0);
 
-    // Periodic azimuth in [-PI, PI] across texels 0..191 so ends match cleanly
-    float uNorm = float(dtid.x) / 191.0;
+    // Periodic azimuth in [-PI, PI] across texels 0..(lutW-1) so ends match cleanly
+    float uNorm = float(dtid.x) / max(float(lutW) - 1.0, 1.0);
     float phi = (uNorm * 2.0 - 1.0) * float(M_PI);
 
     // Non-linear latitude concentrating resolution near the horizon
-    float v = (float(dtid.y) + 0.5) / 108.0;
+    float v = (float(dtid.y) + 0.5) / max(float(lutH), 1.0);
     float lat = AtmoSkyViewLatFromV(v, r, groundR);
 
     float cosLat = cos(lat);
     float3 rayDir = normalize(float3(cosLat * cos(phi), sin(lat), cosLat * sin(phi)));
 
     float3 L, T;
-    AtmoIntegrateScattering(eyePosKm, rayDir, -1.0, 32u, true, L, T);
+    uint raySteps = (u_MieExtinctionAndFlags.w > 0.5) ? 40u : 32u;
+    AtmoIntegrateScattering(eyePosKm, rayDir, -1.0, raySteps, true, L, T);
     u_DstLUT[dtid.xy] = float4(min(L * max(u_SkyViewParams.x, 0.0), 65000.0), 1.0);
 }
 #endif // !KITE_ATMO_VOLUME_OUT
@@ -389,7 +408,8 @@ void CSAerialPerspectiveLUT(uint3 dtid : SV_DispatchThreadID) {
 
     float sliceT = (float(dtid.z) + 0.5) / 32.0;
     float maxAerialKm = max(u_PlanetAndAerial.w, 0.25);
-    float distKm = (sliceT * sliceT) * maxAerialKm;
+    float startAerialKm = clamp(u_MieScatteringAndStartDist.w, 0.0, maxAerialKm * 0.9);
+    float distKm = startAerialKm + (sliceT * sliceT) * max(maxAerialKm - startAerialKm, 0.1);
 
     float groundR = max(u_PlanetAndAerial.x, 100.0);
     float camAltKm = clamp(u_CameraPosAndAltKm.w, 0.002, max(u_PlanetAndAerial.y - 0.5, 1.0));
@@ -399,5 +419,6 @@ void CSAerialPerspectiveLUT(uint3 dtid : SV_DispatchThreadID) {
     AtmoIntegrateScattering(eyePosKm, rayDir, distKm, 16u, false, L, T);
     float meanT = saturate((T.r + T.g + T.b) * (1.0 / 3.0));
     u_DstAerialLUT[dtid] = float4(min(L * max(u_SkyViewParams.x, 0.0), 65000.0), meanT);
+    u_DstAerialTransLUT[dtid] = float4(saturate(T), 1.0);
 }
 #endif

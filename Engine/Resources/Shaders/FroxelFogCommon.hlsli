@@ -19,6 +19,7 @@ cbuffer VolumetricFogConstants : register(KITE_FROXEL_CONSTANTS_REGISTER, space0
     float4   u_FogPrevViewDepthRow;
     float4   u_FogTemporalParams;
     float4   u_FogCloudShadowParams;
+    float4   u_FogAerialExtraParams;
 };
 #endif
 
@@ -119,6 +120,79 @@ float4 EvaluateFroxelFogSample(Texture3D<float4> integratedVol,
     }
 
     return float4(max(fogSample.rgb, float3(0.0, 0.0, 0.0)), saturate(fogSample.a));
+}
+
+struct KiteAerialPerspectiveSample {
+    float3 Inscatter;
+    float3 Transmittance;
+};
+
+KiteAerialPerspectiveSample KiteEvaluateAerialAndCrepuscular(
+    Texture3D<float4> aerialInscatterLUT,
+    Texture3D<float4> aerialTransLUT,
+    Texture2D<float> cloudShadowMap,
+    SamplerState linearSampler,
+    float2 screenUV,
+    float pixelViewZ,
+    float4x4 invView,
+    float4x4 invProjection,
+    float4 froxelGridParams,
+    float4 sunDirectionIntensity,
+    float4 temporalParams,
+    float4 cloudShadowParams,
+    float4 aerialExtraParams) {
+    KiteAerialPerspectiveSample result;
+    result.Inscatter = float3(0.0, 0.0, 0.0);
+    result.Transmittance = float3(1.0, 1.0, 1.0);
+
+    if (temporalParams.z <= 0.0 || temporalParams.w <= 0.0 || pixelViewZ <= 0.0) {
+        return result;
+    }
+
+    float maxDistM = max(temporalParams.z, 1.0);
+    float startDistM = clamp(aerialExtraParams.x, 0.0, maxDistM * 0.9);
+    if (pixelViewZ <= startDistM) {
+        return result;
+    }
+
+    float2 uv = clamp(screenUV, float2(0.0, 0.0), float2(1.0, 1.0));
+    float rangeDistM = max(maxDistM - startDistM, 1.0);
+    float aerialSlice = sqrt(saturate((pixelViewZ - startDistM) / rangeDistM));
+    float3 uvw = float3(uv, clamp((aerialSlice * 31.0 + 0.5) / 32.0, 0.5 / 32.0, 31.5 / 32.0));
+
+    float3 inscatter = max(aerialInscatterLUT.SampleLevel(linearSampler, uvw, 0.0).rgb, float3(0.0, 0.0, 0.0));
+    float3 transRGB = saturate(aerialTransLUT.SampleLevel(linearSampler, uvw, 0.0).rgb);
+    float apIntensity = clamp(temporalParams.w, 0.0, 4.0);
+    float apWeight = saturate(apIntensity);
+    transRGB = lerp(float3(1.0, 1.0, 1.0), transRGB, apWeight);
+    inscatter *= apIntensity;
+
+    if (aerialExtraParams.y > 0.001 && sunDirectionIntensity.w > 0.5 &&
+        cloudShadowParams.z > 0.0 && cloudShadowParams.w > 0.0) {
+        float3 rayOriginWS, rayPerUnitZ;
+        FroxelReconstructWorldRay(uv, invProjection, invView, froxelGridParams.w, rayOriginWS, rayPerUnitZ);
+        float3 rayDirWS = normalize(rayPerUnitZ);
+        float maxMarchZ = min(pixelViewZ, 8000.0);
+        if (maxMarchZ > startDistM + 1.0) {
+            const float fracs[4] = { 0.20, 0.45, 0.70, 0.92 };
+            float visSum = 0.0;
+            [unroll]
+            for (uint si = 0u; si < 4u; ++si) {
+                float sampleZ = lerp(startDistM, maxMarchZ, fracs[si]);
+                float3 wp = rayOriginWS + rayPerUnitZ * sampleZ;
+                visSum += KiteSampleCloudShadow(cloudShadowMap, linearSampler, wp, cloudShadowParams);
+            }
+            float meanShaftVis = visSum * 0.25;
+            float muSun = dot(rayDirWS, normalize(sunDirectionIntensity.xyz));
+            float forwardShaft = pow(saturate(muSun * 0.5 + 0.5), 4.0) * smoothstep(25.0, 400.0, pixelViewZ);
+            float shaftMod = lerp(1.0, lerp(0.35, 1.45, meanShaftVis), saturate(aerialExtraParams.y) * forwardShaft);
+            inscatter *= shaftMod;
+        }
+    }
+
+    result.Inscatter = inscatter;
+    result.Transmittance = transRGB;
+    return result;
 }
 
 #endif

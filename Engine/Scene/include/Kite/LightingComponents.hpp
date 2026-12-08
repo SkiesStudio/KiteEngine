@@ -255,13 +255,18 @@ namespace Kite {
         float RayleighScaleHeightKm = 8.0f;
         float MieScattering = 0.003996f;
         float MieExtinction = 0.004440f;
+        glm::vec3 MieScatteringCoeff{ 0.003996f, 0.003996f, 0.003996f };
+        glm::vec3 MieAbsorptionCoeff{ 0.000444f, 0.000444f, 0.000444f };
         float MieScaleHeightKm = 1.2f;
         float MieAnisotropy = 0.8f;
         glm::vec3 OzoneAbsorption{ 0.000650f, 0.001881f, 0.000085f };
         float OzoneCenterKm = 25.0f;
         float OzoneWidthKm = 15.0f;
         glm::vec3 GroundAlbedo{ 0.3f, 0.3f, 0.3f };
+        glm::vec3 LowerHemisphereColor{ 0.025f, 0.028f, 0.035f };
+        bool LowerHemisphereIsSolidColor = false;
         float AerialPerspectiveDistanceKm = 32.0f;
+        float AerialPerspectiveStartDistanceKm = 0.0f;
         float AerialPerspectiveIntensity = 1.0f;
         float AtmosphericWeatherTurbidity = 1.0f;
 

@@ -388,9 +388,16 @@ namespace Kite::Passes {
             const float planetRadiusKm = world.Skybox.Authored ? (std::max)(world.Skybox.PlanetRadiusKm, 100.0f) : 6360.0f;
             const float atmoHeightKm = world.Skybox.Authored ? (std::max)(world.Skybox.AtmosphereHeightKm, 5.0f) : 100.0f;
             const float camAltKm = std::clamp(std::max(0.0f, skyCam.GetPosition().y) * 0.001f + 0.05f, 0.002f, std::max(1.0f, atmoHeightKm - 0.5f));
+            const glm::vec3 lowerHemiColor = world.Skybox.Authored
+                ? glm::clamp(world.Skybox.LowerHemisphereColor, glm::vec3(0.0f), glm::vec3(4.0f))
+                : glm::vec3(0.025f, 0.028f, 0.035f);
+            const float lowerHemiSolid = (world.Skybox.Authored && world.Skybox.LowerHemisphereIsSolidColor) ? 1.0f : 0.0f;
+            const float mieAnisotropy = world.Skybox.Authored ? std::clamp(world.Skybox.MieAnisotropy, -0.95f, 0.95f) : 0.8f;
+            const float ultraModeFlag = (settings.AtmosphereQuality == SkyAtmosphereQuality::Ultra) ? 1.0f : 0.0f;
+            outConstants.GroundColor = glm::vec4(lowerHemiColor, lowerHemiSolid);
             outConstants.Reserved[0] = glm::vec4(2.0f, skyExposure, skyIntensity, 0.0f);
             outConstants.Reserved[1] = glm::vec4(camAltKm, planetRadiusKm, planetRadiusKm + atmoHeightKm, effectiveSunSize);
-            outConstants.Reserved[2] = glm::vec4(std::max(0.0f, sunIntensity * skyIntensity), dayFactor, 0.0f, 0.0f);
+            outConstants.Reserved[2] = glm::vec4(std::max(0.0f, sunIntensity * skyIntensity), dayFactor, mieAnisotropy, ultraModeFlag);
         }
 
         auto* self = const_cast<SkyboxAndResolvePass*>(this);

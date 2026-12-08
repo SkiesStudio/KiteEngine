@@ -282,6 +282,7 @@ namespace Kite {
             s.atmosphere.MultiScatteringLUT = m_PhysicalAtmospherePass->GetMultiScatteringLUT();
             s.atmosphere.SkyViewLUT = m_PhysicalAtmospherePass->GetSkyViewLUT();
             s.atmosphere.AerialPerspectiveLUT = m_PhysicalAtmospherePass->GetAerialPerspectiveLUT();
+            s.atmosphere.AerialTransmittanceLUT = m_PhysicalAtmospherePass->GetAerialTransmittanceLUT();
 
             const bool hasStaticLUTs = m_PhysicalAtmospherePass->HasStaticLUTHistory();
             s.atmosphere.TransmittanceRes = (s.atmosphere.TransmittanceLUT && s.atmosphere.TransmittanceLUT->IsValid())
@@ -293,10 +294,15 @@ namespace Kite {
             s.atmosphere.SkyViewRes = (s.atmosphere.SkyViewLUT && s.atmosphere.SkyViewLUT->IsValid())
                 ? graph.Import("AtmoSkyViewLUT", s.atmosphere.SkyViewLUT->GetNative(), false)
                 : output;
-            s.atmosphere.AerialPerspectiveRes = (pp.UseFog && s.atmosphere.AerialPerspectiveIntensity > 0.0f &&
+            const bool importAerial = pp.UseFog && s.atmosphere.AerialPerspectiveIntensity > 0.0f;
+            s.atmosphere.AerialPerspectiveRes = (importAerial &&
                                                  s.atmosphere.AerialPerspectiveLUT && s.atmosphere.AerialPerspectiveLUT->IsValid())
                 ? graph.Import("AtmoAerialPerspectiveLUT", s.atmosphere.AerialPerspectiveLUT->GetNative(), false)
-                : output;
+                : UINT32_MAX;
+            s.atmosphere.AerialTransmittanceRes = (importAerial &&
+                                                   s.atmosphere.AerialTransmittanceLUT && s.atmosphere.AerialTransmittanceLUT->IsValid())
+                ? graph.Import("AtmoAerialTransmittanceLUT", s.atmosphere.AerialTransmittanceLUT->GetNative(), false)
+                : UINT32_MAX;
 
             const bool iblCap = m_PhysicalAtmospherePass->HasDynamicIBLCaptureThisFrame();
             const bool iblConv = m_PhysicalAtmospherePass->HasDynamicIBLConvolveThisFrame();

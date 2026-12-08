@@ -119,10 +119,12 @@ namespace Kite {
                             atmo->DynamicSkyCubeRes != UINT32_MAX &&
                             atmo->DynamicIBLIrradRes != UINT32_MAX &&
                             atmo->DynamicIBLPrefilterRes != UINT32_MAX,
+                        ctx.Settings->AtmosphereQuality == SkyAtmosphereQuality::Ultra,
                         atmo ? atmo->TransmittanceRes : UINT32_MAX,
                         atmo ? atmo->MultiScatteringRes : UINT32_MAX,
                         atmo ? atmo->SkyViewRes : UINT32_MAX,
                         atmo ? atmo->AerialPerspectiveRes : UINT32_MAX,
+                        atmo ? atmo->AerialTransmittanceRes : UINT32_MAX,
                         atmo ? atmo->DynamicSkyCubeRes : UINT32_MAX,
                         atmo ? atmo->DynamicIBLIrradRes : UINT32_MAX,
                         atmo ? atmo->DynamicIBLPrefilterRes : UINT32_MAX,
@@ -178,6 +180,10 @@ namespace Kite {
                     const bool useCloudShadow = atmo && atmo->UseCloudShadows && atmo->CloudShadowMapRes != UINT32_MAX;
                     fogConstants.TemporalParams.z = useAerial ? atmo->AerialPerspectiveMaxDistMeters : 0.0f;
                     fogConstants.TemporalParams.w = useAerial ? atmo->AerialPerspectiveIntensity : 0.0f;
+                    fogConstants.AerialExtraParams = glm::vec4(
+                        useAerial ? atmo->AerialPerspectiveStartDistMeters : 0.0f,
+                        (useAerial && useCloudShadow) ? atmo->CrepuscularRayIntensity : 0.0f,
+                        0.0f, 0.0f);
                     bs->FroxelFogPass->SetFrameInputs({
                         pp->UseFog,
                         { pp->FogOutSlot.Res, pp->FogInSlot.Res, base->SceneDepth, pp->FogDepthRes,
@@ -186,7 +192,9 @@ namespace Kite {
                           pp->FogHistoryWrite != nullptr, pp->FogHistoryRead != nullptr,
                           pp->FogNeedsColorCopy, pp->FogNeedsDepthCopy,
                           UINT32_MAX, false,
-                          useAerial ? atmo->AerialPerspectiveRes : base->Output, useAerial,
+                          useAerial ? atmo->AerialPerspectiveRes : base->Output,
+                          useAerial ? atmo->AerialTransmittanceRes : base->Output,
+                          useAerial,
                           useCloudShadow ? atmo->CloudShadowMapRes : base->Output, useCloudShadow },
                         fogConstants, targets,
                         (pp->FogHistoryRead && ctx.View->GetFroxelHistory().Valid) ? pp->FogHistoryRead : nullptr,
@@ -199,6 +207,7 @@ namespace Kite {
                         bs->ShadowPass ? bs->ShadowPass->GetLocalShadows().GetConstantsCBV() : nullptr,
                         nullptr, nullptr, fs, pp->FogNeedsColorCopy, pp->FogNeedsDepthCopy,
                         useAerial ? atmo->AerialPerspectiveLUT : nullptr,
+                        useAerial ? atmo->AerialTransmittanceLUT : nullptr,
                         useCloudShadow ? atmo->CloudShadowMapTex : nullptr
                     });
                 }

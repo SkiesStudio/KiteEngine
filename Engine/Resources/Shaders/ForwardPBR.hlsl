@@ -204,9 +204,11 @@ Texture2D<float4> u_DDGIDistance : register(t8, space4);
 #define KITE_DECAL_ENABLE_DBUFFER_READ 1
 #include "DecalCommon.hlsli"
 
-Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
-Texture3D<float4> u_FroxelMedia      : register(t1, space5);
-Texture2D<float>  u_CloudShadowMap   : register(t2, space5);
+Texture3D<float4> u_FroxelIntegrated       : register(t0, space5);
+Texture3D<float4> u_FroxelMedia            : register(t1, space5);
+Texture2D<float>  u_CloudShadowMap         : register(t2, space5);
+Texture3D<float4> u_AerialPerspectiveLUT   : register(t3, space5);
+Texture3D<float4> u_AerialTransmittanceLUT : register(t4, space5);
 
 #define KITE_VSM_ENABLED 1
 #define KITE_VSM_FRAGMENT_CALLER 1
@@ -376,6 +378,7 @@ SamplerState g_BindlessSamplers[]   : register(s2600, space9);
 #include "PBRCommon.hlsli"
 #include "ProceduralChecker.hlsli"
 #define KITE_HAS_REFRACTION_RESOURCES 1
+#define KITE_HAS_AERIAL_PERSPECTIVE_RESOURCES 1
 #define KITE_FOG_SAMPLER u_ScreenSampler
 #include "SurfaceLightingCommon.hlsli"
 

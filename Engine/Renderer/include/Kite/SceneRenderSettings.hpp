@@ -36,6 +36,11 @@ namespace Kite {
         RTReflection  = 1 // Deferred M16 Ray Tracing upgrade seam; falls back to StochasticHiZ
     };
 
+    enum class SkyAtmosphereQuality : uint8_t {
+        Standard = 0, // 192x108 SkyView LUT
+        Ultra    = 1  // 256x144 SkyView LUT + per-pixel Mie corona halo
+    };
+
     enum class RenderQualityPreset : uint8_t {
         Low    = 0,
         Medium = 1,
@@ -260,8 +265,9 @@ namespace Kite {
         bool EnableAsyncCompute = true;
         float RenderScale = 1.0f; // Dynamic internal render scale [0.50f, 1.00f] (OutputDisplayExtent stays native)
 
-        // M37 Wave 0: Physical Atmosphere, Dynamic Sky IBL & Volumetric Clouds
+        // M37 Wave 0 / M46 Wave 2: Physical Atmosphere, Quality Tier, Dynamic Sky IBL & Volumetric Clouds
         bool EnablePhysicalAtmosphere = true;
+        SkyAtmosphereQuality AtmosphereQuality = SkyAtmosphereQuality::Standard;
         bool EnableVolumetricClouds = true;
         bool EnableDynamicSkyIBL = true;
         uint32_t DynamicSkyIBLAmortizationFrames = 6u;

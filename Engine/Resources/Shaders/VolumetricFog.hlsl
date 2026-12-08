@@ -32,6 +32,7 @@ cbuffer VolumetricFogConstants : register(b0, space0) {
     float4   u_PrevViewDepthRow;
     float4   u_TemporalParams;         // (x: history weight, z: aerial dist, w: aerial intensity)
     float4   u_CloudShadowParams;      // (originX, originZ, invExtent, shadowIntensity)
+    float4   u_AerialExtraParams;      // (aerialStartDistM, crepuscularIntensity, 0, 0)
 };
 
 // Matches Forward+ RHIMultiLightBufferData (register b2, space0).
@@ -99,12 +100,13 @@ Texture2D<float4>   u_SceneColor          : register(t0, space1);
 Texture2D<float>    u_SceneDepth          : register(t1, space1);
 Texture3D<float4>   u_FroxelVolume        : register(t2, space1);
 Texture3D<float4>   u_FroxelMedia         : register(t3, space1);
-Texture3D<float4>   u_AerialPerspectiveLUT: register(t6, space1);
-SamplerState           u_LinearSampler    : register(s0, space1);
+Texture3D<float4>   u_AerialPerspectiveLUT   : register(t6, space1);
+Texture2D<float>    u_CloudShadowMap         : register(t7, space1);
+Texture3D<float4>   u_AerialTransmittanceLUT : register(t8, space1);
+SamplerState           u_LinearSampler       : register(s0, space1);
 #if !defined(KITE_FOG_SHADOWS_DISABLED)
 Texture2D<float>    u_CascadeDepth     : register(t4, space1);
 Texture2D<float>    u_LocalShadowDepth : register(t5, space1);
-Texture2D<float>    u_CloudShadowMap   : register(t7, space1);
 SamplerComparisonState u_ShadowSampler : register(s1, space1);
 #endif
 
@@ -821,13 +823,21 @@ float4 PSMain(VSOutput input) : SV_Target {
     }
 
     if (aerialActive && !isSky) {
-        float aerialSlice = sqrt(saturate(max(pixelViewZ, 0.0) / max(u_TemporalParams.z, 1.0)));
-        float3 uvw = float3(uv, clamp((aerialSlice * 31.0 + 0.5) / 32.0, 0.5 / 32.0, 31.5 / 32.0));
-        float4 ap = u_AerialPerspectiveLUT.SampleLevel(u_LinearSampler, uvw, 0.0);
-        float apIntensity = clamp(u_TemporalParams.w, 0.0, 4.0);
-        float apWeight = saturate(apIntensity);
-        float apTrans = lerp(1.0, saturate(ap.a), apWeight);
-        finalColor = finalColor * apTrans + ap.rgb * apIntensity;
+        KiteAerialPerspectiveSample ap = KiteEvaluateAerialAndCrepuscular(
+            u_AerialPerspectiveLUT,
+            u_AerialTransmittanceLUT,
+            u_CloudShadowMap,
+            u_LinearSampler,
+            uv,
+            pixelViewZ,
+            u_InvView,
+            u_InvProjection,
+            u_FroxelGridParams,
+            u_SunDirectionIntensity,
+            u_TemporalParams,
+            u_CloudShadowParams,
+            u_AerialExtraParams);
+        finalColor = finalColor * ap.Transmittance + ap.Inscatter;
     }
 
     return float4(min(finalColor, 65504.0), sceneColor.a);

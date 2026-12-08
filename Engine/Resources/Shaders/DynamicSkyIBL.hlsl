@@ -93,7 +93,10 @@ void CSCaptureSkyFace(uint3 dtid : SV_DispatchThreadID) {
 
     float lat = 0.0;
     float horizonLat = 0.0;
-    float2 skyUV = AtmoSkyViewDirToUV(dir, r, groundR, lat, horizonLat);
+    uint skyW = 192u;
+    uint skyH = 108u;
+    u_SkyViewLUT.GetDimensions(skyW, skyH);
+    float2 skyUV = AtmoSkyViewDirToUVDims(dir, r, groundR, float2(skyW, skyH), lat, horizonLat);
 
     float3 skyColor = max(u_SkyViewLUT.SampleLevel(u_LinearClamp, skyUV, 0.0).rgb, 0.0);
 

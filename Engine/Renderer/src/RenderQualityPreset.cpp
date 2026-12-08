@@ -153,6 +153,12 @@ namespace Kite {
             if (s.EnableMotionBlur && s.MotionBlurSampleCount != b.MotionBlurSampleCount) {
                 return false;
             }
+            const SkyAtmosphereQuality expectedAtmo = (b.Preset == RenderQualityPreset::Ultra)
+                ? SkyAtmosphereQuality::Ultra
+                : SkyAtmosphereQuality::Standard;
+            if (s.AtmosphereQuality != expectedAtmo) {
+                return false;
+            }
             return true;
         }
     } // namespace
@@ -240,6 +246,9 @@ namespace Kite {
         } else {
             settings.MotionBlurSampleCount = b.MotionBlurSampleCount;
         }
+        settings.AtmosphereQuality = (b.Preset == RenderQualityPreset::Ultra)
+            ? SkyAtmosphereQuality::Ultra
+            : SkyAtmosphereQuality::Standard;
     }
 
     RenderQualityPreset DetectRenderQualityPreset(const SceneRenderSettings& settings) {

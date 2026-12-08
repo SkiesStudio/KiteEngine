@@ -235,6 +235,8 @@ namespace Kite::Passes {
         nri::Descriptor* FroxelIntegratedSRV = nullptr;
         nri::Descriptor* FroxelResolvedSRV = nullptr;
         nri::Descriptor* CloudShadowSRV = nullptr;
+        nri::Descriptor* AerialPerspectiveSRV = nullptr;
+        nri::Descriptor* AerialTransmittanceSRV = nullptr;
         nri::Descriptor* GTAOResolvedSRV = nullptr;
         RHI::RHITexture* AreaLightLTC = nullptr;
         nri::Descriptor* DDGIIrradianceSRV = nullptr;

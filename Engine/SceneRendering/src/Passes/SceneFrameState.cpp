@@ -84,6 +84,14 @@ namespace Kite::Passes {
         ctx.CloudShadowSRV = (Atmosphere && Atmosphere->UseCloudShadows &&
                               Atmosphere->CloudShadowMapTex && Atmosphere->CloudShadowMapTex->IsValid())
             ? Atmosphere->CloudShadowMapTex->GetSRV() : nullptr;
+        ctx.AerialPerspectiveSRV = (Atmosphere && Atmosphere->UsePhysicalAtmosphere &&
+                                    Atmosphere->AerialPerspectiveIntensity > 0.0f &&
+                                    Atmosphere->AerialPerspectiveLUT && Atmosphere->AerialPerspectiveLUT->IsValid())
+            ? Atmosphere->AerialPerspectiveLUT->GetSRV() : nullptr;
+        ctx.AerialTransmittanceSRV = (Atmosphere && Atmosphere->UsePhysicalAtmosphere &&
+                                      Atmosphere->AerialPerspectiveIntensity > 0.0f &&
+                                      Atmosphere->AerialTransmittanceLUT && Atmosphere->AerialTransmittanceLUT->IsValid())
+            ? Atmosphere->AerialTransmittanceLUT->GetSRV() : nullptr;
         ctx.GTAOResolvedSRV = (UseGTAO && ViewTargets && ViewTargets->GetGTAOResolved())
             ? ViewTargets->GetGTAOResolved()->GetSRV() : nullptr;
         ctx.AreaLightLTC = ForwardPass->GetAreaLightLTC().IsValid() ? &ForwardPass->GetAreaLightLTC() : nullptr;

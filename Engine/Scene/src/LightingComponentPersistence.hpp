@@ -132,13 +132,18 @@ namespace Kite {
         out << "      RayleighScaleHeightKm: " << sbc.RayleighScaleHeightKm << "\n";
         out << "      MieScattering: " << sbc.MieScattering << "\n";
         out << "      MieExtinction: " << sbc.MieExtinction << "\n";
+        out << "      MieScatteringCoeff: [ " << sbc.MieScatteringCoeff.r << " , " << sbc.MieScatteringCoeff.g << " , " << sbc.MieScatteringCoeff.b << " ]\n";
+        out << "      MieAbsorptionCoeff: [ " << sbc.MieAbsorptionCoeff.r << " , " << sbc.MieAbsorptionCoeff.g << " , " << sbc.MieAbsorptionCoeff.b << " ]\n";
         out << "      MieScaleHeightKm: " << sbc.MieScaleHeightKm << "\n";
         out << "      MieAnisotropy: " << sbc.MieAnisotropy << "\n";
         out << "      OzoneAbsorption: [ " << sbc.OzoneAbsorption.r << " , " << sbc.OzoneAbsorption.g << " , " << sbc.OzoneAbsorption.b << " ]\n";
         out << "      OzoneCenterKm: " << sbc.OzoneCenterKm << "\n";
         out << "      OzoneWidthKm: " << sbc.OzoneWidthKm << "\n";
         out << "      GroundAlbedo: [ " << sbc.GroundAlbedo.r << " , " << sbc.GroundAlbedo.g << " , " << sbc.GroundAlbedo.b << " ]\n";
+        out << "      LowerHemisphereColor: [ " << sbc.LowerHemisphereColor.r << " , " << sbc.LowerHemisphereColor.g << " , " << sbc.LowerHemisphereColor.b << " ]\n";
+        out << "      LowerHemisphereIsSolidColor: " << (sbc.LowerHemisphereIsSolidColor ? "true" : "false") << "\n";
         out << "      AerialPerspectiveDistanceKm: " << sbc.AerialPerspectiveDistanceKm << "\n";
+        out << "      AerialPerspectiveStartDistanceKm: " << sbc.AerialPerspectiveStartDistanceKm << "\n";
         out << "      AerialPerspectiveIntensity: " << sbc.AerialPerspectiveIntensity << "\n";
         out << "      AtmosphericWeatherTurbidity: " << sbc.AtmosphericWeatherTurbidity << "\n";
     }
@@ -196,6 +201,14 @@ namespace Kite {
             if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b)) sbc.RayleighScattering = glm::max(glm::vec3(r, g, b), glm::vec3(0.0f));
         } else if (trimmed.rfind("RayleighScaleHeightKm:", 0) == 0) {
             try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(22))); if (std::isfinite(v)) sbc.RayleighScaleHeightKm = std::clamp(v, 0.1f, 64.0f); } catch (...) {}
+        } else if (trimmed.rfind("MieScatteringCoeff:", 0) == 0) {
+            float r = sbc.MieScatteringCoeff.r, g = sbc.MieScatteringCoeff.g, b = sbc.MieScatteringCoeff.b;
+            std::sscanf(trimmed.c_str(), "MieScatteringCoeff: [ %f , %f , %f ]", &r, &g, &b);
+            if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b)) sbc.MieScatteringCoeff = glm::max(glm::vec3(r, g, b), glm::vec3(0.0f));
+        } else if (trimmed.rfind("MieAbsorptionCoeff:", 0) == 0) {
+            float r = sbc.MieAbsorptionCoeff.r, g = sbc.MieAbsorptionCoeff.g, b = sbc.MieAbsorptionCoeff.b;
+            std::sscanf(trimmed.c_str(), "MieAbsorptionCoeff: [ %f , %f , %f ]", &r, &g, &b);
+            if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b)) sbc.MieAbsorptionCoeff = glm::max(glm::vec3(r, g, b), glm::vec3(0.0f));
         } else if (trimmed.rfind("MieScattering:", 0) == 0) {
             try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(14))); if (std::isfinite(v)) sbc.MieScattering = std::clamp(v, 0.0f, 1.0f); } catch (...) {}
         } else if (trimmed.rfind("MieExtinction:", 0) == 0) {
@@ -216,8 +229,16 @@ namespace Kite {
             float r = sbc.GroundAlbedo.r, g = sbc.GroundAlbedo.g, b = sbc.GroundAlbedo.b;
             std::sscanf(trimmed.c_str(), "GroundAlbedo: [ %f , %f , %f ]", &r, &g, &b);
             if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b)) sbc.GroundAlbedo = glm::clamp(glm::vec3(r, g, b), glm::vec3(0.0f), glm::vec3(1.0f));
+        } else if (trimmed.rfind("LowerHemisphereColor:", 0) == 0) {
+            float r = sbc.LowerHemisphereColor.r, g = sbc.LowerHemisphereColor.g, b = sbc.LowerHemisphereColor.b;
+            std::sscanf(trimmed.c_str(), "LowerHemisphereColor: [ %f , %f , %f ]", &r, &g, &b);
+            if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b)) sbc.LowerHemisphereColor = glm::clamp(glm::vec3(r, g, b), glm::vec3(0.0f), glm::vec3(4.0f));
+        } else if (trimmed.rfind("LowerHemisphereIsSolidColor:", 0) == 0) {
+            sbc.LowerHemisphereIsSolidColor = (TrimLightingPersistenceText(trimmed.substr(28)) == "true");
         } else if (trimmed.rfind("AerialPerspectiveDistanceKm:", 0) == 0) {
             try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(28))); if (std::isfinite(v)) sbc.AerialPerspectiveDistanceKm = std::clamp(v, 0.25f, 512.0f); } catch (...) {}
+        } else if (trimmed.rfind("AerialPerspectiveStartDistanceKm:", 0) == 0) {
+            try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(33))); if (std::isfinite(v)) sbc.AerialPerspectiveStartDistanceKm = std::clamp(v, 0.0f, 100.0f); } catch (...) {}
         } else if (trimmed.rfind("AerialPerspectiveIntensity:", 0) == 0) {
             try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(27))); if (std::isfinite(v)) sbc.AerialPerspectiveIntensity = std::clamp(v, 0.0f, 4.0f); } catch (...) {}
         } else if (trimmed.rfind("AtmosphericWeatherTurbidity:", 0) == 0) {

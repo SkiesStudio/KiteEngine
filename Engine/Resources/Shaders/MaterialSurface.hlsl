@@ -17,9 +17,13 @@ cbuffer EngineScene : register(b1, space0) {
 #include "Occlusion.hlsli"
 #define KITE_FROXEL_CONSTANTS_REGISTER b7
 #include "FroxelFogCommon.hlsli"
-Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
-Texture3D<float4> u_FroxelMedia : register(t1, space5);
-Texture2D<float>  u_CloudShadowMap : register(t2, space5);
+Texture3D<float4> u_FroxelIntegrated       : register(t0, space5);
+Texture3D<float4> u_FroxelMedia            : register(t1, space5);
+Texture2D<float>  u_CloudShadowMap         : register(t2, space5);
+#ifndef KITE_PARTICLE_VERTEX
+Texture3D<float4> u_AerialPerspectiveLUT   : register(t3, space5);
+Texture3D<float4> u_AerialTransmittanceLUT : register(t4, space5);
+#endif
 
 // Shared lighting contract with ForwardPBR.  Graph materials use the same
 // uploaded light buffer and shadow receiver data as the built-in path; they do
@@ -111,6 +115,9 @@ cbuffer EngineRefraction : register(b9, space0) {
 #endif
 
 #define KITE_HAS_REFRACTION_RESOURCES 1
+#ifndef KITE_PARTICLE_VERTEX
+#define KITE_HAS_AERIAL_PERSPECTIVE_RESOURCES 1
+#endif
 #define KITE_FOG_SAMPLER u_EnvironmentSampler
 #include "ClusteredLightingCommon.hlsli"
 #define KITE_VSM_ENABLED 1
@@ -454,7 +461,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace = true
     lightInput.IsOpaqueSurface = (effectiveSurfaceType < 2u);
     lightInput.IsTransparent = (effectiveSurfaceType == 2u);
     lightInput.IsAdditive = (effectiveSurfaceType == 3u);
-    lightInput.ApplyForwardFog = true;
+    lightInput.ApplyForwardFog = (effectiveSurfaceType == 2u || effectiveSurfaceType == 3u);
     lightInput.HasRefractionBackdrop = hasRefractionBackground;
     lightInput.LegacyLuxThreshold = true;
     lightInput.LightChannelMask = 0xFFFFFFFFu;

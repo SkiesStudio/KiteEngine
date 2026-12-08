@@ -1344,6 +1344,8 @@ namespace Kite {
                     .WithRange(0.0f, 0.1f, 0.0001f),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::MieExtinction>("MieExtinction", PropertyType::Float)
                     .WithRange(0.0f, 0.1f, 0.0001f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::MieScatteringCoeff>("MieScatteringCoeff", PropertyType::Vec3),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::MieAbsorptionCoeff>("MieAbsorptionCoeff", PropertyType::Vec3),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::MieScaleHeightKm>("MieScaleHeightKm", PropertyType::Float)
                     .WithRange(0.1f, 16.0f, 0.05f),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::MieAnisotropy>("MieAnisotropy", PropertyType::Float)
@@ -1354,8 +1356,12 @@ namespace Kite {
                 MakeProperty<SkyboxComponent, &SkyboxComponent::OzoneWidthKm>("OzoneWidthKm", PropertyType::Float)
                     .WithRange(1.0f, 40.0f, 0.5f),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::GroundAlbedo>("GroundAlbedo", PropertyType::Color3),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::LowerHemisphereColor>("LowerHemisphereColor", PropertyType::Color3),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::LowerHemisphereIsSolidColor>("LowerHemisphereIsSolidColor", PropertyType::Bool),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::AerialPerspectiveDistanceKm>("AerialPerspectiveDistanceKm", PropertyType::Float)
                     .WithRange(0.5f, 256.0f, 0.5f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::AerialPerspectiveStartDistanceKm>("AerialPerspectiveStartDistanceKm", PropertyType::Float)
+                    .WithRange(0.0f, 64.0f, 0.1f),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::AerialPerspectiveIntensity>("AerialPerspectiveIntensity", PropertyType::Float)
                     .WithRange(0.0f, 4.0f, 0.05f),
                 MakeProperty<SkyboxComponent, &SkyboxComponent::AtmosphericWeatherTurbidity>("AtmosphericWeatherTurbidity", PropertyType::Float)

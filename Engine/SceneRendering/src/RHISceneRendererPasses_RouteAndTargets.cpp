@@ -444,7 +444,9 @@ namespace Kite {
             m_PhysicalAtmospherePass && m_PhysicalAtmospherePass->IsInitialized();
         if (atmo.UsePhysicalAtmosphere) {
             atmo.AerialPerspectiveMaxDistMeters = (std::max)(0.5f, world.Skybox.AerialPerspectiveDistanceKm) * 1000.0f;
+            atmo.AerialPerspectiveStartDistMeters = (std::max)(0.0f, world.Skybox.AerialPerspectiveStartDistanceKm) * 1000.0f;
             atmo.AerialPerspectiveIntensity = (std::max)(0.0f, world.Skybox.AerialPerspectiveIntensity);
+            atmo.CrepuscularRayIntensity = (atmo.AerialPerspectiveIntensity > 0.0f) ? 0.65f : 0.0f;
             atmo.UseDynamicSkyIBL = settings.EnableDynamicSkyIBL;
         }
         atmo.UseVolumetricClouds = settings.EnableSkybox && settings.EnableVolumetricClouds &&
