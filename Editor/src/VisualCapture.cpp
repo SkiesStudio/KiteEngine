@@ -622,13 +622,38 @@ private:
                 std::istringstream ss(cmd.Args);
                 float az = 45.0f, el = 50.0f;
                 if (!(ss >> az >> el))
-                    throw std::runtime_error("VisualCapture: set_sun expects <azimuth> <elevation> [tempK] [sourceAngleDeg]");
-                float tempK = 0.0f, srcDeg = 0.0f;
-                std::optional<float> optTemp, optSrc;
+                    throw std::runtime_error("VisualCapture: set_sun expects <azimuth> <elevation> [tempK] [sourceAngleDeg] [intensity]");
+                float tempK = 0.0f, srcDeg = 0.0f, intensity = 1.0f;
+                std::optional<float> optTemp, optSrc, optInt;
                 if (ss >> tempK) optTemp = tempK;
                 if (ss >> srcDeg) optSrc = srcDeg;
-                if (!m_Editor->ApplySunAngles(az, el, optTemp, optSrc))
+                if (ss >> intensity) optInt = intensity;
+                if (!m_Editor->ApplySunAngles(az, el, optTemp, optSrc, optInt))
                     throw std::runtime_error("VisualCapture: set_sun found no DirectionalLightComponent in active scene");
+            } else if (cmd.Op == "set_sky_atmo") {
+                std::istringstream ss(cmd.Args);
+                int skyType = 2;
+                float mieR = 0.003996f, mieG = 0.003996f, mieB = 0.003996f;
+                float aerialDist = 32.0f, aerialStart = 0.0f, aerialInt = 1.0f;
+                if (!(ss >> skyType >> mieR >> mieG >> mieB >> aerialDist >> aerialStart >> aerialInt))
+                    throw std::runtime_error("VisualCapture: set_sky_atmo expects <type> <mieR> <mieG> <mieB> <apDist> <apStart> <apInt> [cloudCov] [solidLower] [lhR lhG lhB]");
+                float cloudCov = 0.0f;
+                std::optional<float> optCloud;
+                int solidLower = 0;
+                glm::vec3 lhCol(0.05f, 0.08f, 0.14f);
+                if (ss >> cloudCov) optCloud = cloudCov;
+                if (ss >> solidLower >> lhCol.r >> lhCol.g >> lhCol.b) {}
+                if (!m_Editor->ApplySkyAtmosphereForCapture(skyType, {mieR, mieG, mieB}, aerialDist, aerialStart, aerialInt, optCloud, solidLower != 0, lhCol))
+                    throw std::runtime_error("VisualCapture: set_sky_atmo found no SkyboxComponent in active scene");
+            } else if (cmd.Op == "set_moon") {
+                std::istringstream ss(cmd.Args);
+                float az = 180.0f, el = 25.0f, intensity = 0.7f, srcDeg = 2.2f;
+                if (!(ss >> az >> el >> intensity))
+                    throw std::runtime_error("VisualCapture: set_moon expects <azimuth> <elevation> <intensity> [sourceAngleDeg]");
+                std::optional<float> optSrc;
+                if (ss >> srcDeg) optSrc = srcDeg;
+                if (!m_Editor->ApplyMoonAnglesForCapture(az, el, intensity, optSrc))
+                    throw std::runtime_error("VisualCapture: set_moon failed");
             } else if (cmd.Op == "preview_env") {
                 if (cmd.Args == "match_scene" || cmd.Args == "scene") {
                     m_Editor->SetPreviewEnvironmentMode(PreviewEnvironmentMode::MatchScene);

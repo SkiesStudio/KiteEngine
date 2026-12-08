@@ -62,7 +62,9 @@ namespace Kite::Passes {
         }
     } // namespace
 
-    uint64_t PhysicalAtmospherePass::ComputeDynamicIBLHash(const RenderWorld& world, const SceneLighting& lighting) {
+    uint64_t PhysicalAtmospherePass::ComputeDynamicIBLHash(const RenderWorld& world,
+                                                           const SceneLighting& lighting,
+                                                           const SceneRenderSettings& settings) {
         uint64_t h = ComputeStaticParamsHash(world.Skybox);
         auto mixF = [&](float v) {
             h = (h ^ std::bit_cast<uint32_t>(v)) * 1099511628211ull;
@@ -83,6 +85,20 @@ namespace Kite::Passes {
         mixF(world.Skybox.Exposure);
         mixF(world.Skybox.SunSize);
         mixF(world.Skybox.Turbidity);
+        const bool cloudsInIBL = settings.EnableVolumetricClouds &&
+                                 world.VolumetricClouds.Authored && world.VolumetricClouds.Enabled;
+        mixF(cloudsInIBL ? 1.0f : 0.0f);
+        if (cloudsInIBL) {
+            mixF(world.VolumetricClouds.Coverage);
+            mixF(world.VolumetricClouds.Density);
+            mixF(world.VolumetricClouds.BottomAltitudeKm);
+            mixF(world.VolumetricClouds.TopAltitudeKm);
+            mixF(world.VolumetricClouds.Albedo.x);
+            mixF(world.VolumetricClouds.Albedo.y);
+            mixF(world.VolumetricClouds.Albedo.z);
+            mixF(world.VolumetricClouds.MultiScatterContribution);
+        }
+        mixF((settings.AtmosphereQuality == SkyAtmosphereQuality::Ultra) ? 1.0f : 0.0f);
         return h;
     }
 
@@ -533,7 +549,7 @@ namespace Kite::Passes {
             return;
         }
 
-        const uint64_t curHash = ComputeDynamicIBLHash(world, lighting);
+        const uint64_t curHash = ComputeDynamicIBLHash(world, lighting, settings);
         if (!m_IBL.CycleActive) {
             if (!m_IBL.HasPublished || m_IBL.LastPublishedHash != curHash) {
                 m_IBL.CycleActive = true;
@@ -648,6 +664,20 @@ namespace Kite::Passes {
         c.LowerHemisphereAndSolid = glm::vec4(
             glm::clamp(sky.LowerHemisphereColor, glm::vec3(0.0f), glm::vec3(4.0f)),
             sky.LowerHemisphereIsSolidColor ? 1.0f : 0.0f);
+        const bool cloudsInIBL = b.Settings && b.Settings->EnableVolumetricClouds &&
+                                 b.World->VolumetricClouds.Authored && b.World->VolumetricClouds.Enabled;
+        const float cloudBottomKm = std::max(b.World->VolumetricClouds.BottomAltitudeKm, 0.2f);
+        const float cloudTopKm = std::max(b.World->VolumetricClouds.TopAltitudeKm, cloudBottomKm + 0.5f);
+        c.CloudDomeParams0 = cloudsInIBL
+            ? glm::vec4(std::clamp(b.World->VolumetricClouds.Coverage, 0.0f, 1.0f),
+                        std::max(b.World->VolumetricClouds.Density, 0.0f),
+                        cloudBottomKm,
+                        cloudTopKm)
+            : glm::vec4(0.0f, 0.0f, 1.5f, 5.0f);
+        c.CloudDomeParams1 = cloudsInIBL
+            ? glm::vec4(glm::clamp(b.World->VolumetricClouds.Albedo, glm::vec3(0.0f), glm::vec3(4.0f)),
+                        std::clamp(b.World->VolumetricClouds.MultiScatterContribution, 0.0f, 2.0f))
+            : glm::vec4(1.0f, 1.0f, 1.0f, 0.5f);
         return c;
     }
 

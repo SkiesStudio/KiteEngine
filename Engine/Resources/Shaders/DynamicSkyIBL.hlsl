@@ -23,8 +23,12 @@ cbuffer PhysicalAtmosphereConstants : register(b0, space0) {
     float4   u_OzoneAndBounds;
     float4   u_PlanetAndAerial;         // x = planetRadius (km), y = topRadius (km), z = Ozone width, w = aerialMaxDist
     float4   u_GroundAlbedoAndWeather;
-    float4   u_SkyViewParams;           // x = skyIntensity, y = exposure, z = transW, w = transH
-    float4   u_Reserved[3];
+    float4   u_SkyViewParams;             // x = skyIntensity, y = exposure, zw = activeSkyViewDims
+    float4   u_MieScatteringAndStartDist;
+    float4   u_MieExtinctionAndFlags;
+    float4   u_LowerHemisphereAndSolid;
+    float4   u_CloudDomeParams0;          // x = coverage, y = density, z = bottomKm, w = topKm
+    float4   u_CloudDomeParams1;          // rgb = cloudAlbedo, w = multiScatter
 };
 
 struct DynamicSkyIBLPush {
@@ -71,8 +75,30 @@ float2 IBLTransmittanceUV(float r, float mu, float groundR, float topR) {
     return AtmoTransmittanceTexelUV(r, mu, groundR, topR);
 }
 
+float IBLHash31(float3 p) {
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+
+float IBLValueNoise3D(float3 x) {
+    float3 i = floor(x);
+    float3 f = frac(x);
+    float3 u = f * f * (3.0 - 2.0 * f);
+    float n000 = IBLHash31(i + float3(0.0, 0.0, 0.0));
+    float n100 = IBLHash31(i + float3(1.0, 0.0, 0.0));
+    float n010 = IBLHash31(i + float3(0.0, 1.0, 0.0));
+    float n110 = IBLHash31(i + float3(1.0, 1.0, 0.0));
+    float n001 = IBLHash31(i + float3(0.0, 0.0, 1.0));
+    float n101 = IBLHash31(i + float3(1.0, 0.0, 1.0));
+    float n011 = IBLHash31(i + float3(0.0, 1.0, 1.0));
+    float n111 = IBLHash31(i + float3(1.0, 1.0, 1.0));
+    return lerp(lerp(lerp(n000, n100, u.x), lerp(n010, n110, u.x), u.y),
+                lerp(lerp(n001, n101, u.x), lerp(n011, n111, u.x), u.y), u.z);
+}
+
 // =============================================================================
-// Pass A: Capture single cubemap face (64x64) from SkyViewLUT + attenuated sun
+// Pass A: Capture single cubemap face (64x64) from SkyViewLUT + attenuated sun + cloud dome
 // =============================================================================
 [numthreads(8, 8, 1)]
 void CSCaptureSkyFace(uint3 dtid : SV_DispatchThreadID) {
@@ -99,16 +125,53 @@ void CSCaptureSkyFace(uint3 dtid : SV_DispatchThreadID) {
     float2 skyUV = AtmoSkyViewDirToUVDims(dir, r, groundR, float2(skyW, skyH), lat, horizonLat);
 
     float3 skyColor = max(u_SkyViewLUT.SampleLevel(u_LinearClamp, skyUV, 0.0).rgb, 0.0);
+    float2 transUV = IBLTransmittanceUV(r, sunDir.y, groundR, topR);
+    float3 sunT = max(u_TransmittanceLUT.SampleLevel(u_LinearClamp, transUV, 0.0).rgb, 0.0);
 
     // Subtle solar contribution in captured sky cubemap (broadened so low-res 64x64 captures sun lobes stably)
     float cosTheta = dot(dir, sunDir);
     float dayFactor = saturate(sunDir.y * 3.0 + 0.5);
     if (cosTheta > 0.0 && lat >= horizonLat - 0.02) {
-        float2 transUV = IBLTransmittanceUV(r, sunDir.y, groundR, topR);
-        float3 sunT = max(u_TransmittanceLUT.SampleLevel(u_LinearClamp, transUV, 0.0).rgb, 0.0);
         float sunGlow = pow(cosTheta, 128.0) * dayFactor;
         float3 sunBase = max(u_SunColorAndRadius.rgb, 0.0) * max(u_SunDirAndIntensity.w, 0.0);
         skyColor += sunBase * sunT * sunGlow * 3.0;
+    }
+
+    // Weather-accurate cloud dome attenuation + radiance integration into IBL capture
+    if (u_CloudDomeParams0.x > 0.001 && u_CloudDomeParams0.y > 0.0001 && dir.y > 0.015) {
+        float bottomM = u_CloudDomeParams0.z * 1000.0;
+        float topM = max(u_CloudDomeParams0.w * 1000.0, bottomM + 200.0);
+        float tEnter = max((bottomM - camAltKm * 1000.0) / dir.y, 0.0);
+        float tExit = min(max((topM - camAltKm * 1000.0) / dir.y, tEnter), tEnter + 32000.0);
+        if (tExit > tEnter + 1.0) {
+            const uint kCloudIBLSteps = 8u;
+            float dt = (tExit - tEnter) / float(kCloudIBLSteps);
+            float covThresh = 1.0 - saturate(u_CloudDomeParams0.x);
+            float cloudTrans = 1.0;
+            float3 cloudScatter = float3(0.0, 0.0, 0.0);
+            float phase = lerp(0.25, 1.35, pow(saturate(cosTheta * 0.5 + 0.5), 3.0));
+            float3 sunIrrad = max(u_SunColorAndRadius.rgb, 0.0) * max(u_SunDirAndIntensity.w, 0.0) * sunT * 4.0;
+            float3 skyAmb = lerp(float3(0.015, 0.025, 0.05), float3(0.24, 0.34, 0.52), dayFactor);
+            [loop]
+            for (uint s = 0u; s < kCloudIBLSteps; ++s) {
+                float t = tEnter + (float(s) + 0.5) * dt;
+                float3 wp = float3(0.0, camAltKm * 1000.0, 0.0) + dir * t;
+                float hFrac = saturate((wp.y - bottomM) / (topM - bottomM));
+                float hWeight = smoothstep(0.0, 0.25, hFrac) * smoothstep(1.0, 0.72, hFrac);
+                float n = IBLValueNoise3D(wp * 0.00035) * 0.68 + IBLValueNoise3D(wp * 0.00095) * 0.32;
+                float d = saturate((n * hWeight - covThresh) / max(1.0 - covThresh, 0.08)) * u_CloudDomeParams0.y;
+                if (d > 0.0002) {
+                    float stepT = exp(-d * dt);
+                    float lightVis = lerp(0.35, 1.0, hFrac * 0.7 + 0.3 * u_CloudDomeParams1.w);
+                    float3 scatter = max(u_CloudDomeParams1.rgb, 0.0) * (sunIrrad * phase * lightVis + skyAmb * 0.65);
+                    cloudScatter += cloudTrans * scatter * (1.0 - stepT);
+                    cloudTrans *= stepT;
+                }
+            }
+            float distFade = exp(-max(tEnter - 12000.0, 0.0) * 0.000045);
+            float effTrans = lerp(1.0, saturate(cloudTrans), distFade);
+            skyColor = skyColor * effTrans + cloudScatter * distFade;
+        }
     }
 
     float expVal = (u_SkyViewParams.y > 0.0) ? u_SkyViewParams.y : 1.0;

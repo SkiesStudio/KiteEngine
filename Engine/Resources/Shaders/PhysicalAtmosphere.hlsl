@@ -29,6 +29,8 @@ cbuffer PhysicalAtmosphereConstants : register(b0, space0) {
     float4   u_MieScatteringAndStartDist; // Offset 208: rgb = chromatic Mie sigma_s (1/km), w = aerial start (km)
     float4   u_MieExtinctionAndFlags;     // Offset 224: rgb = chromatic Mie sigma_t (1/km), w = ultra quality flag
     float4   u_LowerHemisphereAndSolid;   // Offset 240: rgb = lower hemisphere color, w = isSolidColor (0/1)
+    float4   u_CloudDomeParams0;          // Offset 256: x = coverage, y = density, z = bottomKm, w = topKm
+    float4   u_CloudDomeParams1;          // Offset 272: rgb = albedo, w = multiScatter
 };
 
 Texture2D<float4> u_TransmittanceLUT   : register(t0, space1);

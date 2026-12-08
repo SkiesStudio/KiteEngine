@@ -91,11 +91,48 @@ float3 ApplySkyboxDither(float3 sdrColor, float2 pixelPos) {
     return saturate(sdrColor + dither * mask);
 }
 
-// Pseudo-random 2D hash for procedural night stars
-float Hash21(float2 p) {
-    p = frac(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return frac(p.x * p.y);
+// Pseudo-random 3D hash for isotropic cubemap-cell starfield
+float4 StarHash34(float3 p) {
+    float4 p4 = frac(float4(p.xyzx) * float4(0.1031, 0.1030, 0.0973, 0.1099));
+    p4 += dot(p4, p4.wzxy + 33.33);
+    return frac((p4.xxyz + p4.yzzw) * p4.zywx);
+}
+
+float3 EvaluateIsotropicStars(float3 dir, float nightVisibility) {
+    if (nightVisibility <= 0.001 || dir.y <= 0.01) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    float3 ad = abs(dir);
+    float faceId = 0.0;
+    float2 cubeUV = float2(0.0, 0.0);
+    if (ad.x >= ad.y && ad.x >= ad.z) {
+        faceId = (dir.x >= 0.0) ? 0.0 : 1.0;
+        cubeUV = float2(-dir.z / dir.x, dir.y / ad.x);
+    } else if (ad.y >= ad.z) {
+        faceId = (dir.y >= 0.0) ? 2.0 : 3.0;
+        cubeUV = float2(dir.x / ad.y, dir.z / dir.y);
+    } else {
+        faceId = (dir.z >= 0.0) ? 4.0 : 5.0;
+        cubeUV = float2(dir.x / ad.z, dir.y / ad.z);
+    }
+
+    float2 equiUV = atan(cubeUV) * (4.0 / 3.14159265);
+    float2 grid = equiUV * 68.0;
+    float2 cellId = floor(grid);
+    float2 cellLocal = frac(grid) - 0.5;
+
+    float4 rnd = StarHash34(float3(cellId, faceId * 19.0 + 7.0));
+    if (rnd.x <= 0.968) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    float starNorm = (rnd.x - 0.968) / 0.032;
+    float2 jitter = (rnd.yz - 0.5) * 0.44;
+    float radius = lerp(0.18, 0.34, starNorm);
+    float dist = length(cellLocal - jitter);
+    float core = smoothstep(radius, 0.0, dist);
+    core *= core;
+    float3 tint = lerp(float3(1.0, 0.85, 0.70), float3(0.75, 0.88, 1.0), rnd.w);
+    return tint * (core * lerp(0.65, 2.2, starNorm) * nightVisibility);
 }
 
 // =============================================================================
@@ -155,14 +192,38 @@ float4 PSMain(VSOutput input) : SV_Target {
             skyColor += u_SunColor.rgb * sunT * disk * horizonMask * 18.0 * dayFactor;
         }
 
-        if (dir.y > 0.05 && dayFactor < 0.6) {
-            float2 starCoord = float2(atan2(dir.z, dir.x) * 150.0, dir.y * 300.0);
-            float starRand = Hash21(floor(starCoord));
-            if (starRand > 0.993) {
-                float starBrightness = (starRand - 0.993) / 0.007;
-                float nightFade = (1.0 - dayFactor) * smoothstep(0.05, 0.2, dir.y);
-                skyColor += (starBrightness * 1.5).xxx * nightFade;
+        if (u_Reserved[3].w > 0.0) {
+            float3 moonDir = normalize(u_Reserved[3].xyz);
+            float moonIntensity = max(u_Reserved[3].w, 0.0);
+            float3 moonColor = max(u_Reserved[4].rgb, 0.0);
+            float moonRadius = clamp(u_Reserved[4].w > 0.0 ? u_Reserved[4].w : 0.00454, 0.001, 0.25);
+            float cosMoon = dot(dir, moonDir);
+            if (cosMoon > 0.0 && lat >= horizonLat - moonRadius) {
+                float moonAngle = acos(clamp(cosMoon, -1.0, 1.0));
+                float aaWidth = max(fwidth(moonAngle) * 1.25, moonRadius * 0.12);
+                float moonDisk = 1.0 - smoothstep(max(moonRadius - aaWidth, 0.0), moonRadius + aaWidth, moonAngle);
+                float horizonMask = smoothstep(horizonLat - moonRadius, horizonLat + moonRadius * 0.25, lat);
+                float3 refUp = (abs(moonDir.y) < 0.99) ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+                float3 mRight = normalize(cross(refUp, moonDir));
+                float3 mUp = cross(moonDir, mRight);
+                float sinMax = max(sin(moonRadius), 1e-4);
+                float dx = dot(dir, mRight) / sinMax;
+                float dy = dot(dir, mUp) / sinMax;
+                float r2 = saturate(dx * dx + dy * dy);
+                float3 moonSurfN = normalize(mRight * dx + mUp * dy - moonDir * sqrt(max(0.0, 1.0 - r2)));
+                float mare = 0.80 + 0.20 * sin(moonSurfN.x * 7.5 + sin(moonSurfN.y * 5.2 + moonSurfN.z * 6.1));
+                float phaseLit = saturate(dot(moonSurfN, sunDir) * 1.25 + 0.28);
+                float2 mTransUV = SkyboxAtmoTransmittanceUV(r, moonDir.y, groundR, topR);
+                float3 moonT = max(u_AtmoTransmittanceLUT.SampleLevel(u_EnvironmentSampler, mTransUV, 0.0).rgb, 0.0);
+                skyColor += moonColor * moonT * moonDisk * horizonMask * (phaseLit * mare * moonIntensity * 4.5);
             }
+        }
+
+        if (dir.y > 0.02 && dayFactor < 0.6) {
+            float nightFade = (1.0 - dayFactor) * smoothstep(0.02, 0.18, dir.y);
+            float2 starTransUV = SkyboxAtmoTransmittanceUV(r, dir.y, groundR, topR);
+            float3 starExt = max(u_AtmoTransmittanceLUT.SampleLevel(u_EnvironmentSampler, starTransUV, 0.0).rgb, 0.0);
+            skyColor += EvaluateIsotropicStars(dir, nightFade) * lerp(float3(1.0, 1.0, 1.0), starExt, 0.55);
         }
 
         skyColor = clamp(skyColor, 0.0, 65000.0);
@@ -238,16 +299,10 @@ float4 PSMain(VSOutput input) : SV_Target {
         skyColor += u_SunColor.rgb * disk * 12.0 * dayFactor;
     }
 
-    // 3. Subtle Night Sky Stars
-    if (dir.y > 0.05 && dayFactor < 0.6) {
-        float2 starCoord = float2(atan2(dir.z, dir.x) * 150.0, dir.y * 300.0);
-        float2 id = floor(starCoord);
-        float starRand = Hash21(id);
-        if (starRand > 0.993) {
-            float starBrightness = (starRand - 0.993) / 0.007;
-            float nightFade = (1.0 - dayFactor) * smoothstep(0.05, 0.2, dir.y);
-            skyColor += (starBrightness * 1.5).xxx * nightFade;
-        }
+    // 3. Subtle Night Sky Stars (Isotropic 3D cubemap cells)
+    if (dir.y > 0.02 && dayFactor < 0.6) {
+        float nightFade = (1.0 - dayFactor) * smoothstep(0.02, 0.18, dir.y);
+        skyColor += EvaluateIsotropicStars(dir, nightFade);
     }
 
     // 4. Photometric Exposure, Tone Mapping & Display Gamma EOTF

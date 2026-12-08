@@ -193,7 +193,8 @@ bool EditorLayer::ApplySunAngles(
     float azimuthDeg,
     float elevationDeg,
     std::optional<float> tempK,
-    std::optional<float> sourceAngleDeg) {
+    std::optional<float> sourceAngleDeg,
+    std::optional<float> intensity) {
     if (!m_Scene) return false;
     Kite::Entity target = FindSunOrbitTargetEntity(*m_Scene, m_SceneHierarchyPanel.GetSelectedEntity());
     if (!target || !target.HasComponent<Kite::DirectionalLightComponent>()) {
@@ -209,9 +210,90 @@ bool EditorLayer::ApplySunAngles(
     if (sourceAngleDeg.has_value()) {
         dlc.SourceAngleDeg = std::clamp(*sourceAngleDeg, 0.0f, 15.0f);
     }
+    if (intensity.has_value()) {
+        dlc.Intensity = std::max(0.0f, *intensity);
+    }
     if (dlc.DirectionMode == Kite::SunDirectionMode::TransformRotation && target.HasComponent<Kite::TransformComponent>()) {
         target.GetComponent<Kite::TransformComponent>().Rotation = RotationFromDirectionTowardSun(dlc.GetDirection());
         target.RecomputeWorldTransform();
     }
+    return true;
+}
+
+bool EditorLayer::ApplySkyAtmosphereForCapture(
+    int skyType,
+    const glm::vec3& mieScatter,
+    float aerialDistKm,
+    float aerialStartKm,
+    float aerialIntensity,
+    std::optional<float> cloudCoverage,
+    bool lowerHemiSolid,
+    const glm::vec3& lowerHemiColor) {
+    if (!m_Scene) return false;
+    auto skyView = m_Scene->GetRegistry().view<Kite::SkyboxComponent>();
+    bool updated = false;
+    for (auto ent : skyView) {
+        auto& sc = skyView.get<Kite::SkyboxComponent>(ent);
+        sc.Enabled = true;
+        sc.EnvironmentLighting = true;
+        sc.SyncWithSun = true;
+        sc.Type = static_cast<Kite::SkyboxType>(std::clamp(skyType, 0, 2));
+        sc.MieScatteringCoeff = glm::max(mieScatter, glm::vec3(0.0f));
+        sc.AerialPerspectiveDistanceKm = std::max(0.5f, aerialDistKm);
+        sc.AerialPerspectiveStartDistanceKm = std::max(0.0f, aerialStartKm);
+        sc.AerialPerspectiveIntensity = std::max(0.0f, aerialIntensity);
+        sc.LowerHemisphereIsSolidColor = lowerHemiSolid;
+        sc.LowerHemisphereColor = glm::max(lowerHemiColor, glm::vec3(0.0f));
+        updated = true;
+    }
+    if (cloudCoverage.has_value()) {
+        auto cloudView = m_Scene->GetRegistry().view<Kite::VolumetricCloudComponent>();
+        bool hasClouds = false;
+        for (auto ent : cloudView) {
+            auto& cc = cloudView.get<Kite::VolumetricCloudComponent>(ent);
+            cc.Enabled = (*cloudCoverage > 0.001f);
+            cc.Coverage = std::clamp(*cloudCoverage, 0.0f, 1.0f);
+            hasClouds = true;
+        }
+        if (!hasClouds && *cloudCoverage > 0.001f) {
+            auto cloudEnt = m_Scene->CreateEntity("CaptureVolumetricClouds");
+            auto& cc = cloudEnt.AddComponent<Kite::VolumetricCloudComponent>();
+            cc.Enabled = true;
+            cc.Coverage = std::clamp(*cloudCoverage, 0.0f, 1.0f);
+        }
+    }
+    return updated;
+}
+
+bool EditorLayer::ApplyMoonAnglesForCapture(
+    float azimuthDeg,
+    float elevationDeg,
+    float intensity,
+    std::optional<float> sourceAngleDeg) {
+    if (!m_Scene) return false;
+    auto& reg = m_Scene->GetRegistry();
+    auto view = reg.view<Kite::DirectionalLightComponent>();
+    entt::entity moonEnt = entt::null;
+    for (auto ent : view) {
+        const auto& dlc = view.get<Kite::DirectionalLightComponent>(ent);
+        if (dlc.AtmosphereSunLight && dlc.AtmosphereSunIndex == 1) {
+            moonEnt = ent;
+            break;
+        }
+    }
+    Kite::Entity moon = (moonEnt != entt::null)
+        ? Kite::Entity(moonEnt, m_Scene.get())
+        : m_Scene->CreateEntity("CaptureMoon");
+    auto& dlc = moon.HasComponent<Kite::DirectionalLightComponent>()
+        ? moon.GetComponent<Kite::DirectionalLightComponent>()
+        : moon.AddComponent<Kite::DirectionalLightComponent>();
+    dlc.AtmosphereSunLight = true;
+    dlc.AtmosphereSunIndex = 1;
+    dlc.Color = glm::vec3(0.84f, 0.90f, 1.0f);
+    dlc.Intensity = std::max(0.0f, intensity);
+    dlc.Azimuth = WrapDegrees360(azimuthDeg);
+    dlc.Elevation = std::clamp(elevationDeg, -89.9f, 89.9f);
+    dlc.SourceAngleDeg = sourceAngleDeg.has_value() ? std::clamp(*sourceAngleDeg, 0.1f, 15.0f) : 2.2f;
+    dlc.CastShadows = false;
     return true;
 }

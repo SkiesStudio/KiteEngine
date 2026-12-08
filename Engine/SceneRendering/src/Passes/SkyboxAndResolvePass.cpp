@@ -398,6 +398,15 @@ namespace Kite::Passes {
             outConstants.Reserved[0] = glm::vec4(2.0f, skyExposure, skyIntensity, 0.0f);
             outConstants.Reserved[1] = glm::vec4(camAltKm, planetRadiusKm, planetRadiusKm + atmoHeightKm, effectiveSunSize);
             outConstants.Reserved[2] = glm::vec4(std::max(0.0f, sunIntensity * skyIntensity), dayFactor, mieAnisotropy, ultraModeFlag);
+            if (lighting.HasAtmosphereMoon && lighting.AtmosphereMoonIntensity > 0.0f) {
+                outConstants.Reserved[3] = glm::vec4(lighting.AtmosphereMoonDirection,
+                    std::max(0.0f, lighting.AtmosphereMoonIntensity * skyIntensity));
+                outConstants.Reserved[4] = glm::vec4(lighting.AtmosphereMoonColor,
+                    std::clamp(lighting.AtmosphereMoonAngularRadius, 0.001f, 0.25f));
+            } else {
+                outConstants.Reserved[3] = glm::vec4(0.0f);
+                outConstants.Reserved[4] = glm::vec4(0.0f);
+            }
         }
 
         auto* self = const_cast<SkyboxAndResolvePass*>(this);

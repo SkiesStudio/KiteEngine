@@ -24,7 +24,7 @@
 
 namespace Kite::Passes {
 
-    // 256-byte CBV aligned constants matching PhysicalAtmosphere.hlsl
+    // 512-byte CBV aligned constants matching PhysicalAtmosphere.hlsl & DynamicSkyIBL.hlsl
     struct alignas(256) RHIPhysicalAtmosphereConstants {
         glm::mat4 InvViewProjection{ 1.0f };
         glm::vec4 CameraPosAndAltKm{ 0.0f, 0.0f, 0.0f, 0.01f };
@@ -39,9 +39,11 @@ namespace Kite::Passes {
         glm::vec4 MieScatteringAndStartDist{ 0.003996f, 0.003996f, 0.003996f, 0.0f }; // rgb=Mie scatter, w=aerialStartKm
         glm::vec4 MieExtinctionAndFlags{ 0.004440f, 0.004440f, 0.004440f, 0.0f };     // rgb=Mie ext, w=ultraFlag
         glm::vec4 LowerHemisphereAndSolid{ 0.025f, 0.028f, 0.035f, 0.0f };           // rgb=lowerHemiColor, w=isSolid
+        glm::vec4 CloudDomeParams0{ 0.0f, 0.0f, 1.5f, 5.0f };                        // x=coverage, y=density, z=bottomKm, w=topKm
+        glm::vec4 CloudDomeParams1{ 1.0f, 1.0f, 1.0f, 0.0f };                        // rgb=cloudAlbedo, w=multiScatter
     };
-    static_assert(sizeof(RHIPhysicalAtmosphereConstants) == 256,
-                  "RHIPhysicalAtmosphereConstants must be 256 bytes aligned");
+    static_assert(sizeof(RHIPhysicalAtmosphereConstants) == 512,
+                  "RHIPhysicalAtmosphereConstants must be 512 bytes aligned");
 
     struct DynamicSkyIBLPushConstants {
         uint32_t DstSize = 64u;
@@ -180,7 +182,9 @@ namespace Kite::Passes {
         bool IsDynamicIBLReady() const;
 
         static uint64_t ComputeStaticParamsHash(const RenderSkyboxData& sky);
-        static uint64_t ComputeDynamicIBLHash(const RenderWorld& world, const SceneLighting& lighting);
+        static uint64_t ComputeDynamicIBLHash(const RenderWorld& world,
+                                              const SceneLighting& lighting,
+                                              const SceneRenderSettings& settings);
         RHIPhysicalAtmosphereConstants BuildConstants(const PhysicalAtmosphereFrameBinding& b) const;
 
         struct DynamicIBLState {

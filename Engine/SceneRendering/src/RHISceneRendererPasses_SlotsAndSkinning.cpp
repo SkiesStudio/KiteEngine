@@ -478,6 +478,18 @@ namespace Kite {
                 s.activeFogConstants.CloudShadowParams = glm::vec4(0.0f);
             }
         }
+        const bool activeAerialFog =
+            pp.UseFog &&
+            s.atmosphere.UsePhysicalAtmosphere &&
+            s.atmosphere.AerialPerspectiveIntensity > 0.0f &&
+            s.atmosphere.AerialPerspectiveRes != UINT32_MAX;
+        s.activeFogConstants.TemporalParams.z = activeAerialFog ? s.atmosphere.AerialPerspectiveMaxDistMeters : 0.0f;
+        s.activeFogConstants.TemporalParams.w = activeAerialFog ? s.atmosphere.AerialPerspectiveIntensity : 0.0f;
+        s.activeFogConstants.AerialExtraParams = glm::vec4(
+            activeAerialFog ? s.atmosphere.AerialPerspectiveStartDistMeters : 0.0f,
+            (activeAerialFog && s.atmosphere.UseCloudShadows) ? s.atmosphere.CrepuscularRayIntensity : 0.0f,
+            0.0f,
+            0.0f);
 
         pp.FogDepthTex = m_OpaqueSceneDepth;
         pp.FogDepthRes = base.OpaqueDepth;

@@ -138,7 +138,20 @@ public:
     bool ApplySunAngles(float azimuthDeg,
                         float elevationDeg,
                         std::optional<float> tempK = std::nullopt,
-                        std::optional<float> sourceAngleDeg = std::nullopt);
+                        std::optional<float> sourceAngleDeg = std::nullopt,
+                        std::optional<float> intensity = std::nullopt);
+    bool ApplySkyAtmosphereForCapture(int skyType,
+                                      const glm::vec3& mieScatter,
+                                      float aerialDistKm,
+                                      float aerialStartKm,
+                                      float aerialIntensity,
+                                      std::optional<float> cloudCoverage = std::nullopt,
+                                      bool lowerHemiSolid = false,
+                                      const glm::vec3& lowerHemiColor = glm::vec3(0.05f, 0.08f, 0.14f));
+    bool ApplyMoonAnglesForCapture(float azimuthDeg,
+                                   float elevationDeg,
+                                   float intensity,
+                                   std::optional<float> sourceAngleDeg = std::nullopt);
     void SetPreviewEnvironmentMode(Kite::PreviewEnvironmentMode mode);
     void SetPreviewMatchScenePolicy(bool enabled);
     void RequestFocusWindow(const std::string& title) { m_PendingFocusWindow = title; }
