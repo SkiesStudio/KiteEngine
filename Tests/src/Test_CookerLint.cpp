@@ -1,18 +1,25 @@
 #include <Kite/AssetDSL.hpp>
+#include <Kite/AssetImporter.hpp>
 #include <Kite/AssetLinter.hpp>
 #include <Kite/AssetTypes.hpp>
 #include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/AssetSerializer.hpp>
+#include <Kite/Components.hpp>
 #include <Kite/CookGraph.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/GeometryCooker.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/Package.hpp>
+#include <Kite/PrefabSerializer.hpp>
 #include <Kite/Project.hpp>
 #include <Kite/ProjectCooker.hpp>
 #include <Kite/ProjectSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
 #include <Kite/SkeletalClusterData.hpp>
 #include <Kite/StaticClusterDAG.hpp>
@@ -1112,6 +1119,237 @@ namespace {
         return ok;
     }
 
+    bool WriteValid4x4TGA(const std::filesystem::path& path, uint8_t r = 200u, uint8_t g = 180u, uint8_t b = 160u) {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+        if (!ofs.is_open()) return false;
+        uint8_t header[18] = {
+            0, 0, 2, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 4, 0, 4, 0,
+            24, 0
+        };
+        ofs.write(reinterpret_cast<const char*>(header), sizeof(header));
+        for (int i = 0; i < 16; ++i) {
+            const uint8_t bgr[3] = { b, g, r };
+            ofs.write(reinterpret_cast<const char*>(bgr), 3);
+        }
+        return ofs.good();
+    }
+
+    bool WriteClosedOctahedronOBJ(const std::filesystem::path& path) {
+        std::string err;
+        const std::string obj =
+            "# Manifold Octahedron\n"
+            "v  1.0  0.0  0.0\n"
+            "v -1.0  0.0  0.0\n"
+            "v  0.0  1.0  0.0\n"
+            "v  0.0 -1.0  0.0\n"
+            "v  0.0  0.0  1.0\n"
+            "v  0.0  0.0 -1.0\n"
+            "vt 0.0 0.0\n"
+            "vt 1.0 0.0\n"
+            "vt 0.5 1.0\n"
+            "f 1/1 3/2 5/3\n"
+            "f 5/1 3/2 2/3\n"
+            "f 2/1 3/2 6/3\n"
+            "f 6/1 3/2 1/3\n"
+            "f 5/1 4/2 1/3\n"
+            "f 2/1 4/2 5/3\n"
+            "f 6/1 4/2 2/3\n"
+            "f 1/1 4/2 6/3\n";
+        return FileSystem::WriteTextFileAtomically(path, obj, &err);
+    }
+
+    bool TestAssetImporterWorkflow() {
+        bool ok = true;
+        ScopedTempDir tmp("AssetImporterWorkflow");
+        const std::filesystem::path projPath = tmp.Root / "ImporterFixture.kiteproj";
+        ok &= Check(WriteProjectFile(projPath, false, 256u), "ImporterFixture project write");
+
+        const std::filesystem::path scenePath = tmp.Root / "assets/Start.kitescene";
+        {
+            std::string ioErr;
+            const std::string initialScene =
+                "Scene: Start\nEntities:\n"
+                "  - Entity: 1001\n"
+                "    TagComponent:\n"
+                "      Tag: ExistingNode\n"
+                "    TransformComponent:\n"
+                "      Translation: [ 0 , 0 , 0 ]\n"
+                "      Rotation: [ 1 , 0 , 0 , 0 ]\n"
+                "      Scale: [ 1 , 1 , 1 ]\n"
+                "    StubExtensionComponent:\n"
+                "      CustomField: preserved\n";
+            ok &= Check(FileSystem::WriteTextFileAtomically(scenePath, initialScene, &ioErr),
+                        "Write Start.kitescene with passive extension");
+        }
+
+        const std::filesystem::path extPack = tmp.Root / "ExternalPack";
+        const std::filesystem::path modelDir = extPack / "fbx/high/extracted";
+        ok &= Check(WriteClosedOctahedronOBJ(modelDir / "Boulder_High.obj"), "Write test OBJ");
+        ok &= Check(WriteValid4x4TGA(modelDir / "Boulder_2K_BaseColor.tga", 180, 170, 150), "Write BaseColor TGA");
+        ok &= Check(WriteValid4x4TGA(modelDir / "Boulder_2K_Normal.tga", 128, 128, 255), "Write Normal TGA");
+        ok &= Check(WriteValid4x4TGA(modelDir / "Boulder_2K_Roughness.tga", 200, 200, 200), "Write Roughness TGA");
+        ok &= Check(WriteValid4x4TGA(modelDir / "Boulder_2K_AO.tga", 255, 255, 255), "Write AO TGA");
+        ok &= Check(WriteValid4x4TGA(modelDir / "Boulder_2K_Bump.tga", 128, 128, 128), "Write ignored Bump TGA");
+        ok &= Check(WriteValid4x4TGA(extPack / "thumbnail.tga", 10, 20, 30), "Write ignored thumbnail TGA");
+
+        // 1. Dry-run discovers model + 4 PBR slots without writing anything to Content/
+        {
+            AssetImportRequest dryReq{};
+            dryReq.ProjectPath = projPath;
+            dryReq.SourcePath = extPack;
+            dryReq.AssetName = "TestBoulder";
+            dryReq.CreatePrefab = true;
+            dryReq.ScenePath = "Start.kitescene";
+            dryReq.DryRun = true;
+            const AssetImportResult dryRes = AssetImporter::Import(dryReq);
+            ok &= Check(dryRes.Success && dryRes.DryRun &&
+                        dryRes.Textures.size() == 4u &&
+                        dryRes.IgnoredTextures.size() == 2u &&
+                        dryRes.MeshVfsReference == "models/TestBoulder.kiteasset" &&
+                        dryRes.PrefabVfsReference == "prefabs/TestBoulder.kiteasset",
+                        "AssetImporter DryRun must plan 4 PBR slots and ignore Bump/thumbnail: " + dryRes.ErrorMessage);
+            ok &= Check(!std::filesystem::exists(dryRes.MeshDestinationPath) &&
+                        !std::filesystem::exists(dryRes.PrefabDestinationPath),
+                        "AssetImporter DryRun must not write files to disk");
+            const std::string dryJson = dryRes.FormatJsonV1();
+            ok &= Check(dryJson.find("\"schemaVersion\":1") != std::string::npos &&
+                        dryJson.find("\"dryRun\":true") != std::string::npos &&
+                        dryJson.find("\"status\":\"pass\"") != std::string::npos,
+                        "AssetImportResult::FormatJsonV1 must emit valid dry-run metadata");
+        }
+
+        // 2. Full import: convert mesh -> .kiteasset, copy textures, author Prefab, place in Scene, run AssetLinter
+        {
+            AssetImportRequest req{};
+            req.ProjectPath = projPath;
+            req.SourcePath = extPack;
+            req.AssetName = "TestBoulder";
+            req.CreatePrefab = true;
+            req.ScenePath = "Start.kitescene";
+            req.EntityTag = "PlacedBoulder";
+            req.Position = { 2.5f, 0.74f, -1.0f };
+            req.RotationEulerDeg = { 0.0f, 90.0f, 0.0f };
+            req.Scale = { 2.0f, 2.0f, 2.0f };
+            const AssetImportResult res = AssetImporter::Import(req);
+
+            ok &= Check(res.Success && !res.DryRun &&
+                        std::filesystem::exists(res.MeshDestinationPath) &&
+                        std::filesystem::exists(tmp.Root / "assets/models/.cache/TestBoulder.kitebin") &&
+                        std::filesystem::exists(res.PrefabDestinationPath) &&
+                        res.LintExecuted && res.LintPassed && res.LintErrorCount == 0u,
+                        "AssetImporter real import must convert mesh, author prefab, place in scene, and pass lint: " + res.ErrorMessage);
+
+            ok &= Check(AssetDSL::PeekAssetKindFromFile(res.MeshDestinationPath) == AssetKind::Mesh &&
+                        AssetDSL::PeekAssetKindFromFile(res.PrefabDestinationPath) == AssetKind::Prefab,
+                        "Imported mesh & prefab must both use .kiteasset with distinct AssetKind");
+            ok &= Check(!std::filesystem::exists(tmp.Root / "assets/textures/TestBoulder/Boulder_2K_Bump.tga") &&
+                        !std::filesystem::exists(tmp.Root / "assets/textures/TestBoulder/thumbnail.tga"),
+                        "Auxiliary Bump & thumbnail textures must not be copied unless requested");
+
+            const KiteLoadedMesh meshCheck = AssetSerializer::LoadMesh(res.MeshDestinationPath);
+            ok &= Check(meshCheck.Success && meshCheck.SourceData.Vertices.size() >= 6u && !meshCheck.SourceData.Indices.empty(),
+                        "Imported TestBoulder.kiteasset must load cleanly via LoadMesh");
+
+            // Deserialize prefab to confirm shader-safe PBR multiplier defaults
+            const auto prevDir = FileSystem::GetAssetDirectory();
+            FileSystem::SetAssetDirectory(tmp.Root / "assets");
+            {
+                Scene prefabVerify;
+                std::string pfErr;
+                Entity pfEnt = PrefabSerializer::Deserialize(res.PrefabDestinationPath, &prefabVerify, nullptr, glm::vec3(0.0f), nullptr, &pfErr);
+                ok &= Check(static_cast<bool>(pfEnt) &&
+                            pfEnt.HasComponent<MeshInstance3D>() &&
+                            pfEnt.HasComponent<MaterialComponent>(),
+                            "Imported prefab must instantiate MeshInstance3D + MaterialComponent: " + pfErr);
+                if (pfEnt && pfEnt.HasComponent<MeshInstance3D>() && pfEnt.HasComponent<MaterialComponent>()) {
+                    const auto& mi = pfEnt.GetComponent<MeshInstance3D>();
+                    const auto& mc = pfEnt.GetComponent<MaterialComponent>();
+                    ok &= Check(mi.AssetPath == "models/TestBoulder.kiteasset" && mi.PatternMode == 0 &&
+                                mc.UseAlbedoMap && mc.UseNormalMap && mc.UseRoughnessMap && mc.UseAOMap &&
+                                std::abs(mc.Roughness - 1.0f) < 1e-4f && std::abs(mc.AOStrength - 1.0f) < 1e-4f,
+                                "Imported prefab must wire PBR maps with Roughness=1.0 multiplier");
+                }
+            }
+
+            // Re-run with --replace at new position and verify no duplicate entity + ExistingNode & PassiveSection preserved
+            AssetImportRequest replaceReq = req;
+            replaceReq.ReplaceExistingEntity = true;
+            replaceReq.SkipExisting = true;
+            replaceReq.Position = { 5.0f, 1.0f, -2.0f };
+            const AssetImportResult repRes = AssetImporter::Import(replaceReq);
+            ok &= Check(repRes.Success, "ReplaceExistingEntity import must succeed: " + repRes.ErrorMessage);
+
+            Scene verifyScene;
+            SceneSerializer verifySer(&verifyScene);
+            ok &= Check(verifySer.Deserialize(scenePath), "Deserialize updated Start.kitescene");
+            size_t boulderCount = 0;
+            bool foundExisting = false;
+            bool placedAtUpdatedPos = false;
+            for (const auto id : verifyScene.GetRegistry().view<TagComponent>()) {
+                Entity e{ id, &verifyScene };
+                const std::string& tag = e.GetComponent<TagComponent>().Tag;
+                if (tag == "ExistingNode") {
+                    foundExisting = e.HasComponent<PassiveExtensionComponent>() &&
+                                    !e.GetComponent<PassiveExtensionComponent>().Sections.empty();
+                } else if (tag == "PlacedBoulder") {
+                    ++boulderCount;
+                    const auto& tr = e.GetComponent<TransformComponent>();
+                    placedAtUpdatedPos = std::abs(tr.Translation.x - 5.0f) < 1e-3f &&
+                                         std::abs(tr.Scale.x - 2.0f) < 1e-3f;
+                }
+            }
+            ok &= Check(foundExisting && boulderCount == 1u && placedAtUpdatedPos,
+                        "Scene update must preserve ExistingNode + PassiveExtensionComponent and replace PlacedBoulder cleanly");
+            FileSystem::SetAssetDirectory(prevDir);
+        }
+
+        // 3. Packed ORM + Emissive + path-escape rejection
+        {
+            const std::filesystem::path ormPack = tmp.Root / "OrmPack";
+            ok &= Check(WriteClosedOctahedronOBJ(ormPack / "TrimProp.obj"), "Write TrimProp.obj");
+            ok &= Check(WriteValid4x4TGA(ormPack / "TrimProp_BaseColor.tga"), "Write TrimProp_BaseColor.tga");
+            ok &= Check(WriteValid4x4TGA(ormPack / "TrimProp_ORM.tga"), "Write TrimProp_ORM.tga");
+            ok &= Check(WriteValid4x4TGA(ormPack / "TrimProp_Emissive.tga"), "Write TrimProp_Emissive.tga");
+
+            AssetImportRequest ormReq{};
+            ormReq.ProjectPath = projPath;
+            ormReq.SourcePath = ormPack;
+            ormReq.CreatePrefab = true;
+            ormReq.RunLint = false;
+            const AssetImportResult ormRes = AssetImporter::Import(ormReq);
+            ok &= Check(ormRes.Success && ormRes.Textures.size() == 3u,
+                        "Packed ORM + Emissive import must succeed: " + ormRes.ErrorMessage);
+
+            const auto prevDir = FileSystem::GetAssetDirectory();
+            FileSystem::SetAssetDirectory(tmp.Root / "assets");
+            Scene ormScene;
+            Entity ormEnt = PrefabSerializer::Deserialize(ormRes.PrefabDestinationPath, &ormScene);
+            ok &= Check(static_cast<bool>(ormEnt) && ormEnt.HasComponent<MaterialComponent>(),
+                        "ORM prefab must deserialize cleanly");
+            if (ormEnt && ormEnt.HasComponent<MaterialComponent>()) {
+                const auto& mc = ormEnt.GetComponent<MaterialComponent>();
+                ok &= Check(mc.TextureMode == TextureMode::PackedORM && mc.UseORMMap &&
+                            mc.UseEmissiveMap &&
+                            std::abs(mc.Roughness - 1.0f) < 1e-4f &&
+                            std::abs(mc.Metallic - 1.0f) < 1e-4f &&
+                            std::abs(mc.EmissionIntensity - 1.0f) < 1e-4f,
+                            "PackedORM import must set Roughness=1, Metallic=1, EmissionIntensity=1");
+            }
+            FileSystem::SetAssetDirectory(prevDir);
+
+            AssetImportRequest badEscape = ormReq;
+            badEscape.MeshRelativePath = "../escape.kiteasset";
+            const AssetImportResult badRes = AssetImporter::Import(badEscape);
+            ok &= Check(!badRes.Success && badRes.ErrorMessage.find("escapes") != std::string::npos,
+                        "AssetImporter must reject output path escaping AssetDirectory");
+        }
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -1124,6 +1362,7 @@ int main() {
     ok &= TestG005AndG006VSMAndSkeletalNaniteLint();
     ok &= TestL005AndL006AtmosphereLint();
     ok &= TestUnifiedKiteAssetMeshAndSamples();
+    ok &= TestAssetImporterWorkflow();
     extern bool RunM47CookerAndLintTests();
     ok &= RunM47CookerAndLintTests();
 

@@ -1,5 +1,6 @@
 add_library(KiteCookerLib STATIC
     src/AnimationClipCooker.cpp
+    src/AssetImporter.cpp
     src/AssetLinter.cpp
     src/AssetLinter_Animation.cpp
     src/AssetLinter_Atmosphere.cpp
