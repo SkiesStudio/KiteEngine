@@ -225,6 +225,34 @@ namespace Kite {
                     { "CSUpdateDistanceMoments", S::Compute },
                     { "CSRelocateAndClassifyProbes", S::Compute }
                 } },
+                { "RayTracedShadows.hlsl", expandBindlessCubeCaps({
+                    { "CSMain", S::Compute, {}, "6_6", true }
+                }) },
+                { "RayTracedReflections.hlsl", [&]() {
+                    auto entries = expandBindlessCubeCaps({
+                        { "CSTrace", S::Compute, { { "KITE_RT_REFLECTION_TRACE", "1" } }, "6_6", true }
+                    });
+                    entries.push_back({ "VSApply", S::Vertex });
+                    entries.push_back({ "PSApply", S::Fragment });
+                    return entries;
+                }() },
+                { "DDGIRayTrace.hlsl", [&]() {
+                    auto entries = expandBindlessCubeCaps({
+                        { "CSTraceProbes", S::Compute, { { "KITE_DDGI_RT_TRACE", "1" } }, "6_6", true }
+                    });
+                    entries.push_back({ "CSRTUpdateIrradiance", S::Compute });
+                    entries.push_back({ "CSRTUpdateDistanceMoments", S::Compute });
+                    entries.push_back({ "CSRTRelocateAndClassifyProbes", S::Compute });
+                    return entries;
+                }() },
+                { "RTSVGFDenoise.hlsl", {
+                    { "CSTemporal", S::Compute },
+                    { "CSAtrous", S::Compute }
+                } },
+                { "RTDebugView.hlsl", {
+                    { "CSDebugScreenBuffers", S::Compute, { { "KITE_RT_DEBUG_RAYQUERY", "0" } } },
+                    { "CSDebugRayQuery", S::Compute, { { "KITE_RT_DEBUG_RAYQUERY", "1" } }, "6_6", true }
+                } },
                 { "GTAO.hlsl", {
                     { "CSMain", S::Compute },
                     { "CSUpsample", S::Compute },

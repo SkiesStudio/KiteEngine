@@ -971,6 +971,8 @@ int main() {
     ok &= TestG004MaterialGraphVisBufferFallback();
     ok &= TestG005AndG006VSMAndSkeletalNaniteLint();
     ok &= TestL005AndL006AtmosphereLint();
+    extern bool RunM47CookerAndLintTests();
+    ok &= RunM47CookerAndLintTests();
 
     Kite::Log::Shutdown();
 

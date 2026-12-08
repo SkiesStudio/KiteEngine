@@ -4,6 +4,7 @@ add_library(KiteCookerLib STATIC
     src/AssetLinter_Animation.cpp
     src/AssetLinter_Atmosphere.cpp
     src/AssetLinter_Nanite.cpp
+    src/AssetLinter_RayTracing.cpp
     src/AssetLinter_VFX.cpp
     src/CookGraphBuilder.cpp
     src/DerivedCacheStore.cpp
@@ -16,6 +17,7 @@ add_library(KiteCookerLib STATIC
     src/PoseSearchCooker.cpp
     src/ProjectCooker.cpp
     src/ShaderPrewarmer.cpp
+    src/ShaderPrewarmer_RayTracing.cpp
     src/SplineCooker.cpp
     src/TerrainCooker.cpp
     src/TerrainCooker_Nanite.cpp

@@ -360,13 +360,17 @@ set_tests_properties(KiteM26DiagnosticsAndLintTests PROPERTIES LABELS "m26;nanit
 
 add_executable(KiteCookerLintTests
     src/Test_CookerLint.cpp
+    src/Test_CookerLint_RayTracing.cpp
 )
 target_link_libraries(KiteCookerLintTests PRIVATE
     Kite::Engine
     Kite::Cooker
 )
+target_compile_definitions(KiteCookerLintTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
 if(KITE_BUILD_SHARED_ENGINE)
-    kite_stage_runtime_dlls(KiteCookerLintTests)
+    kite_stage_runtime_dlls(KiteCookerLintTests WITH_DXC)
 endif()
 if(MSVC)
     target_compile_options(KiteCookerLintTests PRIVATE /FS)
