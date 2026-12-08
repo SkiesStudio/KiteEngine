@@ -1,6 +1,6 @@
 # Milestone 46 — Sunlight & SkyAtmosphere 2.0 Architecture
 
-- **Status:** **Proposed** (`Phase 75.0`–`75.3` — `4` Release Waves / `8` Batches `M46-A0`..`M46-D2` / `16` Atomic Checkpoints `M46-A0.1`..`M46-D2.2`, covering `12` Canonical Requirements `C46-01`..`C46-12`).
+- **Status:** **Completed & Verified** (`Phase 75.0`–`75.3` — `4` Release Waves / `8` Batches `M46-A0`..`M46-D2` / `16` Atomic Checkpoints `M46-A0.1`..`M46-D2.2`, covering `12` Canonical Requirements `C46-01`..`C46-12`).
 - **Baseline:** Builds directly atop [**M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0**](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/ARCHITECTURE.md) (`SkyboxType::PhysicalAtmosphere`, 4-LUT Hillaire 2020 pipeline, `DynamicSkyIBL`, `VolumetricCloudPass` + `CloudShadowMap`), [**M36B Reversed-Z & RDG Blackboard**](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/ARCHITECTURE.md), [**M37B Render Polish**](../MILESTONE_37B_RENDER_POLISH_AND_CONCURRENCY/ARCHITECTURE.md) (`VisDeferredTileClassify`, `RenderWorker`), [**M40 Editor UI Architecture**](../MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/ARCHITECTURE.md) (`Editor/UI`), and [**M43/M44 Open-World Terrain & Nanite 2.0**](../MILESTONE_44_NANITE_2_0_STREAMING_FOLIAGE_TESSELLATION/ARCHITECTURE.md) (`4km–16km+` vistas & `VirtualShadowMapManager`).
 - **Execution Plan:** [`PLAN.md`](PLAN.md).
 

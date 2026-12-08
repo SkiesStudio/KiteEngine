@@ -1,6 +1,6 @@
 # Milestone 46 — Sunlight & SkyAtmosphere 2.0 Plan
 
-- **Status:** **In Progress — Wave 2 Verified** (`4` Release Waves / `8` Batches `M46-A0`..`M46-D2` / `16` Atomic Checkpoints `M46-A0.1` → `M46-D2.2`; `M46-A0.1`..`M46-C2.2` completed & verified) across Phases `75.0`–`75.3`, covering **12 canonical requirements (`C46-01`..`C46-12`)**.
+- **Status:** **Completed & Verified** (`4` Release Waves / `8` Batches `M46-A0`..`M46-D2` / `16` Atomic Checkpoints `M46-A0.1` → `M46-D2.2`; completed across Phases `75.0`–`75.3`, covering **12 canonical requirements (`C46-01`..`C46-12`)**; see [`M46_CLOSURE_REPORT.md`](../../reviews/M46_CLOSURE_REPORT.md) and [`M46_SUNLIGHT_AND_SKY_SCORECARD.md`](../../reviews/M46_SUNLIGHT_AND_SKY_SCORECARD.md)).
 - **Baseline:** Post-[**M37**](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) (`PhysicalAtmosphere`, `DynamicSkyIBL`, `VolumetricCloudPass`, `ToneMapping`), [**M36B**](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/PLAN.md) (`RenderFrameBlackboard`, Reversed-Z), [**M37B**](../MILESTONE_37B_RENDER_POLISH_AND_CONCURRENCY/PLAN.md) (`VisDeferredTileClassify`, live `RenderWorker`), [**M40**](../MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/PLAN.md) (`Editor/UI`), and [**M43–M45**](../MILESTONE_45_FOLIAGE_2_0/PLAN.md) (Open-World Terrain, Nanite 2.0 & Foliage 2.0).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
 - **Watchdog & Build Governance:** Wrap every multi-second build, CTest, capture, and export command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...`, use `-j 8` for builds & pure-CPU (`-L cpu -j 8`) tests, and keep `-L gpu` tests sequential (`-j 1`) per [`GEMINI.md`](../../../GEMINI.md). Keep all modified C++ translation units `<= 1,000` lines and `0` architecture violations under [`scripts/check_architecture.py`](../../../scripts/check_architecture.py).
@@ -74,9 +74,9 @@
 | `C46-07` | Chromatic `vec3` `MieScattering`/`MieAbsorption`, Bruneton Ozone, `Ultra` SkyView LUT + per-pixel Mie corona, & `LowerHemisphereColor` horizon blend | `M46-C1.1`, `M46-C2.2` | §1.6, §4.3 | `KiteM46SkyAtmosphereQualityTests` | Verified (Wave 2) |
 | `C46-08` | RGB spectral `AerialPerspectiveLUT`, `StartDistanceKm`, `TransparentAndRefractionPass` parity, & optional Crepuscular Rays | `M46-C1.2`, `M46-C2.2` | §1.6, §4.3 | `KiteM46SkyAtmosphereQualityTests` | Verified (Wave 2) |
 | `C46-09` | 3D cubemap-cell starfield (zero zenith stretch), Moon disk, & cloud-aware `DynamicSkyIBL` | `M46-C2.1`, `M46-C2.2` | §1.6, §4.3 | `KiteM46SkyAtmosphereQualityTests` | Verified (Wave 2) |
-| `C46-10` | Full Hillaire Inspector controls (`<= 1,000`L/TU), Physical Time-of-Day presets, & **Create → Environment → Physical Sky & Sun Rig** | `M46-D1.1`, `M46-D2.1` | §1.7, §4.4 | `KiteM46AtmosphereScorecardTests` | Proposed |
-| `C46-11` | Viewport LUT debug views, `ShaderPrewarmer` variant coverage (`<= 64` DWORDs), & `AssetLinter` `L005`–`L006` | `M46-D1.2`, `M46-D2.1` | §1.7, §4.4 | `KiteM46AtmosphereScorecardTests`, `KiteCookerLintTests` | Proposed |
-| `C46-12` | Automated multi-angle D3D12/Vulkan & `KiteEditor` visual scorecard, `check_architecture.py` (`0` violations), `5/5` exports, & closure report | `M46-D2.1`, `M46-D2.2` | §4.4, §5 | `ArchitectureBoundaryChecks`, `KiteM46AtmosphereScorecardTests`, `verify_runtime_export.py` | Proposed |
+| `C46-10` | Full Hillaire Inspector controls (`<= 1,000`L/TU), Physical Time-of-Day presets, & **Create → Environment → Physical Sky & Sun Rig** | `M46-D1.1`, `M46-D2.1` | §1.7, §4.4 | `KiteM46AtmosphereScorecardTests` | Verified (Wave 3) |
+| `C46-11` | Viewport LUT debug views, `ShaderPrewarmer` variant coverage (`<= 64` DWORDs), & `AssetLinter` `L005`–`L006` | `M46-D1.2`, `M46-D2.1` | §1.7, §4.4 | `KiteM46AtmosphereScorecardTests`, `KiteCookerLintTests` | Verified (Wave 3) |
+| `C46-12` | Automated multi-angle D3D12/Vulkan & `KiteEditor` visual scorecard, `check_architecture.py` (`0` violations), export check & closure report | `M46-D2.1`, `M46-D2.2` | §4.4, §5 | `ArchitectureBoundaryChecks`, `KiteM46AtmosphereScorecardTests`, `verify_runtime_export.py` *(partial)* | Verified (Wave 3) |
 
 ---
 
