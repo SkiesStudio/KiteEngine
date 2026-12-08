@@ -1,4 +1,5 @@
 #include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIAccelerationStructure.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHIStreamer.hpp>
 #include <Kite/Log.hpp>
@@ -10,6 +11,20 @@
 namespace Kite::RHI {
 
     namespace {
+        void ResolveDescriptorReadBufferTransition(const RHIResourceService& resources,
+                                                   const nri::Buffer* buffer,
+                                                   RHIAccess& outAccess,
+                                                   RHIPipelineStage& outStage) {
+            const auto lease = resources.AcquireNative(buffer);
+            if (lease.IsLive() && resources.IsAccelerationStructure(lease)) {
+                outAccess = RHIAccess::AccelerationStructureRead;
+                outStage = GetDefaultStageForBufferAccess(outAccess);
+            } else {
+                outAccess = RHIAccess::ConstantBuffer;
+                outStage = RHIPipelineStage::AllShaders;
+            }
+        }
+
         bool TransitionDescriptorReadRetained(nri::CommandBuffer* cmdBuf,
                                               RHIQueueType queueType,
                                               const void* descriptor,
@@ -36,10 +51,13 @@ namespace Kite::RHI {
             nriBuffers.clear();
             nriTextures.clear();
             for (auto* buffer : readBuffers) {
+                RHIAccess bufAccess = RHIAccess::ConstantBuffer;
+                RHIPipelineStage bufStage = RHIPipelineStage::AllShaders;
+                ResolveDescriptorReadBufferTransition(resources, buffer, bufAccess, bufStage);
                 if (!resources.BuildBufferBarrier(
                         cmdBuf,
-                        RHIBufferBarrier(buffer, RHIAccess::None, RHIAccess::ConstantBuffer,
-                                         RHIPipelineStage::None, RHIPipelineStage::AllShaders).ToNRIDesc(),
+                        RHIBufferBarrier(buffer, RHIAccess::None, bufAccess,
+                                         RHIPipelineStage::None, bufStage).ToNRIDesc(),
                         nriBuffers)) {
                     resources.EndRecording(cmdBuf, false);
                     rhiDevice.ObserveResult(nri::Result::INVALID_ARGUMENT, "BufferState", "unregistered resource or invalid recording");
@@ -284,8 +302,11 @@ namespace Kite::RHI {
             m_ScratchBarrierGroup.AddTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
         }
         for (auto* buffer : m_ScratchReadBuffers) {
-            m_ScratchBarrierGroup.AddBuffer(buffer, RHIAccess::None, RHIAccess::ConstantBuffer,
-                                            RHIPipelineStage::None, RHIPipelineStage::AllShaders);
+            RHIAccess bufAccess = RHIAccess::ConstantBuffer;
+            RHIPipelineStage bufStage = RHIPipelineStage::AllShaders;
+            ResolveDescriptorReadBufferTransition(resources, buffer, bufAccess, bufStage);
+            m_ScratchBarrierGroup.AddBuffer(buffer, RHIAccess::None, bufAccess,
+                                            RHIPipelineStage::None, bufStage);
         }
         PipelineBarrier(m_ScratchBarrierGroup);
         return CanRecord();
@@ -715,6 +736,194 @@ namespace Kite::RHI {
 
     void RHICommandBuffer::SetScissor(const nri::Rect& rect) {
         SetScissors(&rect, 1);
+    }
+
+    bool RHICommandBuffer::BuildBottomLevelAccelerationStructure(RHIAccelerationStructure& dst,
+                                                                 std::span<const RHIBottomLevelGeometryDesc> geometries,
+                                                                 const RHIBuffer& scratchBuffer,
+                                                                 uint64_t scratchOffset,
+                                                                 const RHIAccelerationStructure* srcForUpdate) {
+        auto& device = RHIDevice::Get();
+        if (!CanRecord() || !device.HasRayTracingInterface() || !dst.IsValid() ||
+            dst.GetType() != RHIAccelerationStructureType::BottomLevel ||
+            !scratchBuffer.IsValid() || geometries.empty()) {
+            return false;
+        }
+        const auto& nriRT = device.GetNRIRayTracing();
+        if (!nriRT.CmdBuildBottomLevelAccelerationStructures) return false;
+        if (srcForUpdate && (!srcForUpdate->IsValid() || !srcForUpdate->IsBuilt())) return false;
+
+        if (!KeepAlive(dst.AcquireLease()) || !KeepAlive(scratchBuffer.AcquireLease())) return false;
+        if (srcForUpdate && !KeepAlive(srcForUpdate->AcquireLease())) return false;
+
+        std::vector<nri::BottomLevelGeometryDesc> nriGeoms;
+        nriGeoms.reserve(geometries.size());
+        m_ScratchBarrierGroup.Clear();
+        m_ScratchBarrierGroup.AddBuffer(dst.GetBackingBuffer(), RHIAccess::None, RHIAccess::AccelerationStructureWrite,
+                                        RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+        m_ScratchBarrierGroup.AddBuffer(scratchBuffer.GetNative(), RHIAccess::None, RHIAccess::Scratch,
+                                        RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+        if (srcForUpdate && srcForUpdate->GetBackingBuffer() != dst.GetBackingBuffer()) {
+            m_ScratchBarrierGroup.AddBuffer(srcForUpdate->GetBackingBuffer(), RHIAccess::None, RHIAccess::AccelerationStructureRead,
+                                            RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+        }
+        for (const auto& geom : geometries) {
+            if (geom.Type == nri::BottomLevelGeometryType::TRIANGLES) {
+                if (geom.Triangles.VertexBuffer) {
+                    if (!RetainNative(geom.Triangles.VertexBuffer)) return false;
+                    m_ScratchBarrierGroup.AddBuffer(const_cast<nri::Buffer*>(geom.Triangles.VertexBuffer),
+                        RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+                }
+                if (geom.Triangles.IndexBuffer) {
+                    if (!RetainNative(geom.Triangles.IndexBuffer)) return false;
+                    m_ScratchBarrierGroup.AddBuffer(const_cast<nri::Buffer*>(geom.Triangles.IndexBuffer),
+                        RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+                }
+                if (geom.Triangles.TransformBuffer) {
+                    if (!RetainNative(geom.Triangles.TransformBuffer)) return false;
+                    m_ScratchBarrierGroup.AddBuffer(const_cast<nri::Buffer*>(geom.Triangles.TransformBuffer),
+                        RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+                }
+            } else if (geom.Aabbs.buffer) {
+                if (!RetainNative(geom.Aabbs.buffer)) return false;
+                m_ScratchBarrierGroup.AddBuffer(const_cast<nri::Buffer*>(geom.Aabbs.buffer),
+                    RHIAccess::None, RHIAccess::ShaderResourceRead, RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+            }
+            nriGeoms.push_back(ToNRIBottomLevelGeometryDesc(geom));
+        }
+
+        PipelineBarrier(m_ScratchBarrierGroup);
+        if (!CanRecord()) return false;
+
+        nri::BuildBottomLevelAccelerationStructureDesc buildDesc = {};
+        buildDesc.dst = dst.GetNative();
+        buildDesc.src = srcForUpdate ? srcForUpdate->GetNative() : nullptr;
+        buildDesc.geometries = nriGeoms.data();
+        buildDesc.geometryNum = static_cast<uint32_t>(nriGeoms.size());
+        buildDesc.scratchBuffer = scratchBuffer.GetNative();
+        buildDesc.scratchOffset = scratchOffset;
+
+        nriRT.CmdBuildBottomLevelAccelerationStructures(*m_CommandBuffer, &buildDesc, 1u);
+        dst.MarkBuilt(true);
+        return true;
+    }
+
+    bool RHICommandBuffer::BuildTopLevelAccelerationStructure(RHIAccelerationStructure& dst,
+                                                              const RHIBuffer& instanceBuffer,
+                                                              uint64_t instanceOffset,
+                                                              uint32_t instanceCount,
+                                                              const RHIBuffer& scratchBuffer,
+                                                              uint64_t scratchOffset,
+                                                              const RHIAccelerationStructure* srcForUpdate) {
+        auto& device = RHIDevice::Get();
+        if (!CanRecord() || !device.HasRayTracingInterface() || !dst.IsValid() ||
+            dst.GetType() != RHIAccelerationStructureType::TopLevel ||
+            !instanceBuffer.IsValid() || !scratchBuffer.IsValid() ||
+            instanceCount > dst.GetGeometryOrInstanceCapacity()) {
+            return false;
+        }
+        const auto& nriRT = device.GetNRIRayTracing();
+        if (!nriRT.CmdBuildTopLevelAccelerationStructures) return false;
+        if (srcForUpdate && (!srcForUpdate->IsValid() || !srcForUpdate->IsBuilt())) return false;
+
+        if (!KeepAlive(dst.AcquireLease()) || !KeepAlive(instanceBuffer.AcquireLease()) ||
+            !KeepAlive(scratchBuffer.AcquireLease())) {
+            return false;
+        }
+        if (srcForUpdate && !KeepAlive(srcForUpdate->AcquireLease())) return false;
+
+        m_ScratchBarrierGroup.Clear();
+        m_ScratchBarrierGroup.AddBuffer(dst.GetBackingBuffer(), RHIAccess::None, RHIAccess::AccelerationStructureWrite,
+                                        RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+        m_ScratchBarrierGroup.AddBuffer(instanceBuffer.GetNative(), RHIAccess::None, RHIAccess::ShaderResourceRead,
+                                        RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+        m_ScratchBarrierGroup.AddBuffer(scratchBuffer.GetNative(), RHIAccess::None, RHIAccess::Scratch,
+                                        RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+        if (srcForUpdate && srcForUpdate->GetBackingBuffer() != dst.GetBackingBuffer()) {
+            m_ScratchBarrierGroup.AddBuffer(srcForUpdate->GetBackingBuffer(), RHIAccess::None, RHIAccess::AccelerationStructureRead,
+                                            RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+        }
+        PipelineBarrier(m_ScratchBarrierGroup);
+        if (!CanRecord()) return false;
+
+        nri::BuildTopLevelAccelerationStructureDesc buildDesc = {};
+        buildDesc.dst = dst.GetNative();
+        buildDesc.src = srcForUpdate ? srcForUpdate->GetNative() : nullptr;
+        buildDesc.instanceNum = instanceCount;
+        buildDesc.instanceBuffer = instanceBuffer.GetNative();
+        buildDesc.instanceOffset = instanceOffset;
+        buildDesc.scratchBuffer = scratchBuffer.GetNative();
+        buildDesc.scratchOffset = scratchOffset;
+
+        nriRT.CmdBuildTopLevelAccelerationStructures(*m_CommandBuffer, &buildDesc, 1u);
+        dst.MarkBuilt(true);
+        return true;
+    }
+
+    bool RHICommandBuffer::CopyAccelerationStructure(RHIAccelerationStructure& dst,
+                                                     const RHIAccelerationStructure& src,
+                                                     nri::CopyMode mode) {
+        auto& device = RHIDevice::Get();
+        if (!CanRecord() || !device.HasRayTracingInterface() || !dst.IsValid() || !src.IsValid() || !src.IsBuilt()) {
+            return false;
+        }
+        const auto& nriRT = device.GetNRIRayTracing();
+        if (!nriRT.CmdCopyAccelerationStructure) return false;
+        if (!KeepAlive(dst.AcquireLease()) || !KeepAlive(src.AcquireLease())) return false;
+
+        m_ScratchBarrierGroup.Clear();
+        m_ScratchBarrierGroup.AddBuffer(src.GetBackingBuffer(), RHIAccess::None, RHIAccess::AccelerationStructureRead,
+                                        RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+        m_ScratchBarrierGroup.AddBuffer(dst.GetBackingBuffer(), RHIAccess::None, RHIAccess::AccelerationStructureWrite,
+                                        RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+        PipelineBarrier(m_ScratchBarrierGroup);
+        if (!CanRecord()) return false;
+
+        nriRT.CmdCopyAccelerationStructure(*m_CommandBuffer, *dst.GetNative(), *src.GetNative(), mode);
+        dst.MarkBuilt(true);
+        return true;
+    }
+
+    bool RHICommandBuffer::WriteAccelerationStructureSizes(std::span<const RHIAccelerationStructure* const> srcAS,
+                                                           nri::QueryPool& queryPool,
+                                                           uint32_t queryOffset) {
+        auto& device = RHIDevice::Get();
+        if (!CanRecord() || !device.HasRayTracingInterface() || srcAS.empty()) return false;
+        const auto& nriRT = device.GetNRIRayTracing();
+        if (!nriRT.CmdWriteAccelerationStructureSizes) return false;
+
+        std::vector<nri::AccelerationStructure*> nativeList;
+        nativeList.reserve(srcAS.size());
+        m_ScratchBarrierGroup.Clear();
+        for (const auto* as : srcAS) {
+            if (!as || !as->IsValid() || !as->IsBuilt()) return false;
+            if (!KeepAlive(as->AcquireLease())) return false;
+            m_ScratchBarrierGroup.AddBuffer(as->GetBackingBuffer(), RHIAccess::None, RHIAccess::AccelerationStructureRead,
+                                            RHIPipelineStage::None, RHIPipelineStage::AccelerationStructure);
+            nativeList.push_back(as->GetNative());
+        }
+        PipelineBarrier(m_ScratchBarrierGroup);
+        if (!CanRecord()) return false;
+
+        nriRT.CmdWriteAccelerationStructureSizes(*m_CommandBuffer, nativeList.data(), static_cast<uint32_t>(nativeList.size()), queryPool, queryOffset);
+        return true;
+    }
+
+    bool RHICommandBuffer::DispatchRays(const nri::DispatchRaysDesc& desc) {
+        auto& device = RHIDevice::Get();
+        if (!CanRecord() || !device.GetCapabilities().SupportsRayTracingPipeline || !desc.raygenShaderRecord.buffer) {
+            return false;
+        }
+        const auto& nriRT = device.GetNRIRayTracing();
+        if (!nriRT.CmdDispatchRays) return false;
+        if (!RetainNative(desc.raygenShaderRecord.buffer)) return false;
+        if (desc.missShaderBindingTable.buffer && !RetainNative(desc.missShaderBindingTable.buffer)) return false;
+        if (desc.hitShaderBindingTable.buffer && !RetainNative(desc.hitShaderBindingTable.buffer)) return false;
+        if (desc.callableShaderBindingTable.buffer && !RetainNative(desc.callableShaderBindingTable.buffer)) return false;
+
+        nriRT.CmdDispatchRays(*m_CommandBuffer, desc);
+        ++m_Counters.Dispatches;
+        return true;
     }
 
 } // namespace Kite::RHI

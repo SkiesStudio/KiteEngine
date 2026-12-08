@@ -1,4 +1,5 @@
 #include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/Log.hpp>
 
 namespace Kite::RHI {
@@ -41,6 +42,9 @@ namespace Kite::RHI {
         if ((access & RHIAccess::ResolveDest) != RHIAccess::None) bits |= static_cast<uint32_t>(nri::AccessBits::RESOLVE_DESTINATION);
         if ((access & RHIAccess::HostRead) != RHIAccess::None) bits |= static_cast<uint32_t>(nri::AccessBits::HOST_READ);
         if ((access & RHIAccess::HostWrite) != RHIAccess::None) bits |= static_cast<uint32_t>(nri::AccessBits::HOST_WRITE);
+        if ((access & RHIAccess::AccelerationStructureRead) != RHIAccess::None) bits |= static_cast<uint32_t>(nri::AccessBits::ACCELERATION_STRUCTURE_READ);
+        if ((access & RHIAccess::AccelerationStructureWrite) != RHIAccess::None) bits |= static_cast<uint32_t>(nri::AccessBits::ACCELERATION_STRUCTURE_WRITE);
+        if ((access & RHIAccess::Scratch) != RHIAccess::None) bits |= static_cast<uint32_t>(nri::AccessBits::SCRATCH_BUFFER);
         return static_cast<nri::AccessBits>(bits);
     }
 
@@ -55,6 +59,17 @@ namespace Kite::RHI {
         if ((stage & RHIPipelineStage::DepthStencilAttachment) != RHIPipelineStage::None) bits |= static_cast<uint32_t>(nri::StageBits::DEPTH_STENCIL_ATTACHMENT);
         if ((stage & RHIPipelineStage::ColorAttachment) != RHIPipelineStage::None) bits |= static_cast<uint32_t>(nri::StageBits::COLOR_ATTACHMENT);
         if ((stage & RHIPipelineStage::ComputeShader) != RHIPipelineStage::None) bits |= static_cast<uint32_t>(nri::StageBits::COMPUTE_SHADER);
+        if ((stage & RHIPipelineStage::RayTracing) != RHIPipelineStage::None) {
+            const auto& caps = RHIDevice::Get().GetCapabilities();
+            if (caps.SupportsRayTracingPipeline) {
+                bits |= static_cast<uint32_t>(nri::StageBits::RAY_TRACING_SHADERS);
+            }
+        }
+        if ((stage & RHIPipelineStage::AccelerationStructure) != RHIPipelineStage::None) {
+            if (RHIDevice::Get().HasRayTracingInterface()) {
+                bits |= static_cast<uint32_t>(nri::StageBits::ACCELERATION_STRUCTURE);
+            }
+        }
         if ((stage & RHIPipelineStage::Copy) != RHIPipelineStage::None) bits |= static_cast<uint32_t>(nri::StageBits::COPY);
         if ((stage & RHIPipelineStage::Resolve) != RHIPipelineStage::None) bits |= static_cast<uint32_t>(nri::StageBits::RESOLVE);
         if ((stage & RHIPipelineStage::Host) != RHIPipelineStage::None) bits |= static_cast<uint32_t>(nri::StageBits::HOST);
@@ -137,6 +152,11 @@ namespace Kite::RHI {
         if ((access & (RHIAccess::CopySource | RHIAccess::CopyDest)) != RHIAccess::None) stages |= RHIPipelineStage::Copy;
         if ((access & (RHIAccess::ResolveSource | RHIAccess::ResolveDest)) != RHIAccess::None) stages |= RHIPipelineStage::Resolve;
         if ((access & (RHIAccess::HostRead | RHIAccess::HostWrite)) != RHIAccess::None) stages |= RHIPipelineStage::Host;
+        if ((access & RHIAccess::AccelerationStructureWrite) != RHIAccess::None) stages |= RHIPipelineStage::AccelerationStructure;
+        if ((access & RHIAccess::AccelerationStructureRead) != RHIAccess::None) {
+            stages |= (RHIPipelineStage::ComputeShader | RHIPipelineStage::RayTracing | RHIPipelineStage::AccelerationStructure);
+        }
+        if ((access & RHIAccess::Scratch) != RHIAccess::None) stages |= RHIPipelineStage::AccelerationStructure;
         return stages == RHIPipelineStage::None ? RHIPipelineStage::AllCommands : stages;
     }
 

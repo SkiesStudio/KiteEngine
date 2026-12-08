@@ -22,6 +22,7 @@ add_library(KiteRHI OBJECT
     src/RHIFrameContext.cpp
     src/RHIPresentationContext.cpp
     src/RHIBuffer.cpp
+    src/RHIAccelerationStructure.cpp
     src/RHIStreamer.cpp
     src/RHITexture.cpp
     src/RHIViewTargets.cpp

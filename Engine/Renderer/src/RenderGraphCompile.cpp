@@ -461,7 +461,8 @@ namespace Kite {
                 if (!isTransientBuf && !use.Lease.IsLive()) {
                     return Fail(pass.Name + ": missing buffer generation" + makeTag());
                 }
-                const auto writes = RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceStorage;
+                const auto writes = RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceStorage |
+                    RHI::RHIAccess::AccelerationStructureWrite | RHI::RHIAccess::Scratch;
                 if ((use.Mode == Access::Read) == ((use.Access & writes) != RHI::RHIAccess::None))
                     return Fail(pass.Name + ": buffer layout/access mismatch" + makeTag());
 
@@ -484,7 +485,11 @@ namespace Kite {
                     }
                 }
                 auto& bstate = scratch.BufferStates[stateIdx];
-                if (use.Mode != Access::Write && !bstate.Defined) return Fail(pass.Name + ": buffer read before stored write" + makeTag());
+                if (use.Mode != Access::Write && !bstate.Defined) {
+                    return Fail(pass.Name +
+                                (use.IsAccelerationStructure ? ": unbuilt acceleration structure read" : ": buffer read before stored write") +
+                                makeTag());
+                }
                 if (bstate.Writer >= 0) {
                     depend(static_cast<uint32_t>(bstate.Writer));
                     if (use.Mode != Access::Write) dataDepend(static_cast<uint32_t>(bstate.Writer));
@@ -674,6 +679,9 @@ namespace Kite {
                         return use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
                     };
                     bool physical = false;
+                    if (use.IsAccelerationStructure && !resources.IsAccelerationStructure(use.Lease)) {
+                        return Fail(pass.Name + ": resource is not a physical acceleration structure" + makeTag());
+                    }
                     for (nri::Buffer* buf : resources.GetCachedBuffers(use.Lease)) {
                         if (!buf) continue;
                         physical = true;
@@ -681,12 +689,18 @@ namespace Kite {
                         const auto supports = [&](RHI::RHIAccess access, nri::BufferUsageBits flag) {
                             return (use.Access & access) == RHI::RHIAccess::None || bool(usage & flag);
                         };
+                        const bool readInputSupported =
+                            (use.Access & RHI::RHIAccess::ShaderResourceRead) == RHI::RHIAccess::None ||
+                            bool(usage & (nri::BufferUsageBits::SHADER_RESOURCE | nri::BufferUsageBits::ACCELERATION_STRUCTURE_BUILD_INPUT));
                         if (!supports(RHI::RHIAccess::VertexBuffer, nri::BufferUsageBits::VERTEX) ||
                             !supports(RHI::RHIAccess::IndexBuffer, nri::BufferUsageBits::INDEX) ||
                             !supports(RHI::RHIAccess::ConstantBuffer, nri::BufferUsageBits::CONSTANT) ||
-                            !supports(RHI::RHIAccess::ShaderResourceRead, nri::BufferUsageBits::SHADER_RESOURCE) ||
+                            !readInputSupported ||
                             !supports(RHI::RHIAccess::ShaderResourceStorage, nri::BufferUsageBits::SHADER_RESOURCE_STORAGE) ||
-                            !supports(RHI::RHIAccess::ArgumentBuffer, nri::BufferUsageBits::ARGUMENT)) {
+                            !supports(RHI::RHIAccess::ArgumentBuffer, nri::BufferUsageBits::ARGUMENT) ||
+                            !supports(RHI::RHIAccess::Scratch, nri::BufferUsageBits::SCRATCH) ||
+                            !supports(RHI::RHIAccess::AccelerationStructureRead, nri::BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE) ||
+                            !supports(RHI::RHIAccess::AccelerationStructureWrite, nri::BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE)) {
                             return Fail(pass.Name + ": physical buffer usage does not support declaration" + makeTag());
                         }
                     }

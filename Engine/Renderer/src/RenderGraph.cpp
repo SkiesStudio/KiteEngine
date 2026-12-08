@@ -134,6 +134,10 @@ namespace Kite {
         m_EnableDeadPassCulling = true;
     }
 
+    void RenderGraph::MarkAccelerationStructureHandleOutput(RHI::RHIResourceHandle handle) {
+        MarkBufferHandleOutput(handle);
+    }
+
     void RenderGraph::MarkPassSideEffect(std::string_view passName) {
         if (passName.empty()) return;
         const uint64_t h = HashPassName(passName);
@@ -180,7 +184,44 @@ namespace Kite {
             if (use.Name.empty() && !resourceName.empty()) use.Name = std::move(resourceName);
             return true;
         }
-        pass->Buffers.push_back({std::move(lease), access, mode, defined, std::move(resourceName), UINT32_MAX});
+        pass->Buffers.push_back({std::move(lease), access, mode, defined, std::move(resourceName), UINT32_MAX, false});
+        return true;
+    }
+
+    bool RenderGraph::DeclareAccelerationStructure(std::string_view name,
+                                                   RHI::RHIResourceLease accelerationStructure,
+                                                   RHI::RHIAccess access,
+                                                   Access mode,
+                                                   bool contentsDefined,
+                                                   std::string resourceName) {
+        if (m_Sealed) return Fail("AccelerationStructure declaration after graph compile");
+        const uint64_t h = HashPassName(name);
+        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.NameHash == h && p.Name == name; });
+        auto makeTag = [&]() -> std::string {
+            return resourceName.empty() ? std::string{} : (" (" + resourceName + ")");
+        };
+        auto& resources = RHI::RHIDevice::Get().GetResources();
+        if (pass == m_Passes.end() || !accelerationStructure.IsLive() ||
+            !resources.IsAccelerationStructure(accelerationStructure) ||
+            access == RHI::RHIAccess::None ||
+            (access & ~RHI::RHIAccess::AccelerationStructure) != RHI::RHIAccess::None) {
+            return Fail(std::string(name) + ": invalid acceleration structure input" + makeTag());
+        }
+        const bool requestsWrite = (access & RHI::RHIAccess::AccelerationStructureWrite) != RHI::RHIAccess::None;
+        if ((mode == Access::Read && requestsWrite) || (mode != Access::Read && !requestsWrite)) {
+            return Fail(std::string(name) + ": acceleration structure access mismatch" + makeTag());
+        }
+        for (auto& use : pass->Buffers) {
+            if (use.Lease.GetHandle() == accelerationStructure.GetHandle()) {
+                if (use.Mode != mode || !use.IsAccelerationStructure) {
+                    return Fail(std::string(name) + ": conflicting acceleration structure access" + makeTag());
+                }
+                use.Access |= access;
+                if (use.Name.empty() && !resourceName.empty()) use.Name = std::move(resourceName);
+                return true;
+            }
+        }
+        pass->Buffers.push_back({std::move(accelerationStructure), access, mode, contentsDefined, std::move(resourceName), UINT32_MAX, true});
         return true;
     }
 
@@ -201,7 +242,7 @@ namespace Kite {
         }
         pass->Buffers.push_back({
             entry.IsTransient ? RHI::RHIResourceLease{} : entry.ImportedLease,
-            access, mode, entry.Defined, entry.Name, buffer
+            access, mode, entry.Defined, entry.Name, buffer, false
         });
         return true;
     }
@@ -249,6 +290,9 @@ namespace Kite {
                 if ((input.Access & nri::AccessBits::SHADER_RESOURCE) != 0) {
                     access |= RHI::RHIAccess::ShaderResourceRead;
                 }
+                if ((input.Access & nri::AccessBits::ACCELERATION_STRUCTURE_READ) != 0) {
+                    access |= RHI::RHIAccess::AccelerationStructureRead;
+                }
                 auto existing = std::find_if(bufferDeclares.begin(), bufferDeclares.end(), [&](const PendingBufferDeclare& pending) {
                     return pending.Resource.GetHandle() == input.Resource.GetHandle();
                 });
@@ -260,17 +304,27 @@ namespace Kite {
             }
         }
         for (auto& pending : bufferDeclares) {
+            const bool isAS = resources.IsAccelerationStructure(pending.Resource);
             if (pending.Access == RHI::RHIAccess::None) {
-                const auto usage = RHI::RHIDevice::Get().GetNRICore().GetBufferDesc(*pending.Buffer).usage;
-                if ((usage & nri::BufferUsageBits::CONSTANT) != 0) {
-                    pending.Access = RHI::RHIAccess::ConstantBuffer;
-                } else if ((usage & nri::BufferUsageBits::SHADER_RESOURCE) != 0) {
-                    pending.Access = RHI::RHIAccess::ShaderResourceRead;
+                if (isAS) {
+                    pending.Access = RHI::RHIAccess::AccelerationStructureRead;
                 } else {
-                    pending.Access = RHI::RHIAccess::ConstantBuffer;
+                    const auto usage = RHI::RHIDevice::Get().GetNRICore().GetBufferDesc(*pending.Buffer).usage;
+                    if ((usage & nri::BufferUsageBits::CONSTANT) != 0) {
+                        pending.Access = RHI::RHIAccess::ConstantBuffer;
+                    } else if ((usage & nri::BufferUsageBits::SHADER_RESOURCE) != 0) {
+                        pending.Access = RHI::RHIAccess::ShaderResourceRead;
+                    } else {
+                        pending.Access = RHI::RHIAccess::ConstantBuffer;
+                    }
                 }
             }
-            if (!DeclareBuffer(name, std::move(pending.Resource), pending.Access)) return false;
+            if (isAS) {
+                const bool definedAS = resources.GetBufferState(pending.Resource.GetHandle()).has_value();
+                if (!DeclareAccelerationStructure(name, std::move(pending.Resource), pending.Access, Access::Read, definedAS)) return false;
+            } else {
+                if (!DeclareBuffer(name, std::move(pending.Resource), pending.Access)) return false;
+            }
         }
         return true;
     }

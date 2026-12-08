@@ -233,7 +233,8 @@ namespace Kite {
             }
             if (!commands.KeepAlive(use.Lease))
                 return Fail(std::string(name) + ": dead buffer generation" + makeTag());
-            const auto writeMask = RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceStorage;
+            const auto writeMask = RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceStorage |
+                RHI::RHIAccess::AccelerationStructureWrite | RHI::RHIAccess::Scratch;
             const auto initialAccess = ((use.Access & writeMask) != RHI::RHIAccess::None)
                 ? (use.Access & writeMask)
                 : use.Access;

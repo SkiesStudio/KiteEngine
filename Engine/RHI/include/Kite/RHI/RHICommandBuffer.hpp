@@ -17,6 +17,8 @@
 namespace Kite::RHI {
 
     class RHIBuffer;
+    class RHIAccelerationStructure;
+    struct RHIBottomLevelGeometryDesc;
     struct RHIStreamedBuffer;
 
     struct RHICommandCounters {
@@ -130,6 +132,27 @@ namespace Kite::RHI {
                                    uint32_t stride = sizeof(nri::DrawMeshTasksDesc),
                                    const RHIBuffer* countBuffer = nullptr, uint64_t countOffset = 0);
         KITE_API bool RecordDispatchIndirect(const RHIBuffer& argBuffer, uint64_t argOffset = 0);
+
+        // Ray Tracing Acceleration Structure & Pipeline Commands
+        KITE_API bool BuildBottomLevelAccelerationStructure(RHIAccelerationStructure& dst,
+                                                            std::span<const RHIBottomLevelGeometryDesc> geometries,
+                                                            const RHIBuffer& scratchBuffer,
+                                                            uint64_t scratchOffset = 0,
+                                                            const RHIAccelerationStructure* srcForUpdate = nullptr);
+        KITE_API bool BuildTopLevelAccelerationStructure(RHIAccelerationStructure& dst,
+                                                         const RHIBuffer& instanceBuffer,
+                                                         uint64_t instanceOffset,
+                                                         uint32_t instanceCount,
+                                                         const RHIBuffer& scratchBuffer,
+                                                         uint64_t scratchOffset = 0,
+                                                         const RHIAccelerationStructure* srcForUpdate = nullptr);
+        KITE_API bool CopyAccelerationStructure(RHIAccelerationStructure& dst,
+                                                const RHIAccelerationStructure& src,
+                                                nri::CopyMode mode = nri::CopyMode::COMPACT);
+        KITE_API bool WriteAccelerationStructureSizes(std::span<const RHIAccelerationStructure* const> srcAS,
+                                                    nri::QueryPool& queryPool,
+                                                    uint32_t queryOffset = 0);
+        KITE_API bool DispatchRays(const nri::DispatchRaysDesc& desc);
 
         // Submission helper (submits this command buffer to the target queue)
         KITE_API bool Submit(nri::Queue* queue = nullptr, nri::Fence* waitFence = nullptr, uint64_t waitValue = 0, nri::Fence* signalFence = nullptr, uint64_t signalValue = 0);

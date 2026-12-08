@@ -334,6 +334,7 @@ namespace Kite::RHI {
                 }
             }
             bool typed = gen.Kind == RHIResourceKind::Texture || gen.Kind == RHIResourceKind::Buffer ||
+                gen.Kind == RHIResourceKind::AccelerationStructure ||
                 gen.Kind == RHIResourceKind::Sampler || gen.Kind == RHIResourceKind::Layout ||
                 gen.Kind == RHIResourceKind::Pool || gen.Kind == RHIResourceKind::Pipeline ||
                 gen.Kind == RHIResourceKind::Streamer ||

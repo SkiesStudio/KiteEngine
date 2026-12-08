@@ -112,6 +112,7 @@ namespace Kite {
                 AddBuiltin(MemoryDomain::VFXVectorFields, "VFXVectorFields", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientUnaliased, "RHITransientUnaliased", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientAliased, "RHITransientAliased", MemoryDomainKind::LogicalBreakdown);
+                AddBuiltin(MemoryDomain::RHIAccelerationStructures, "RHIAccelerationStructures", MemoryDomainKind::LogicalBreakdown);
             }
         };
 

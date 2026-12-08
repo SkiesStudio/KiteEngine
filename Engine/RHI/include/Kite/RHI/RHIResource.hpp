@@ -22,7 +22,7 @@ namespace Kite::RHI {
     };
 
     enum class RHIResourceKind : uint8_t {
-        Memory, Surface, Streamer, Buffer, Texture, Sampler, Layout, Pool, DescriptorSet, Pipeline, UIBackend, Commands, View
+        Memory, Surface, Streamer, Buffer, AccelerationStructure, Texture, Sampler, Layout, Pool, DescriptorSet, Pipeline, UIBackend, Commands, View
     };
     struct RHIResourceGeneration;
     struct RHIResourceOwner;
@@ -162,6 +162,7 @@ namespace Kite::RHI {
                              uint16_t layer = 0, nri::PlaneBits plane = nri::PlaneBits::ALL) const;
         KITE_API std::optional<nri::AccessStage> GetBufferState(RHIResourceHandle resource) const;
         KITE_API bool IsHostBackedBuffer(const RHIResourceLease& resource) const;
+        KITE_API bool IsAccelerationStructure(const RHIResourceLease& resource) const;
         KITE_API bool NeedsGraphicsQueueTransition(const void* commands, nri::Texture* texture,
                                                    uint16_t mipOffset, uint16_t mipNum,
                                                    uint16_t layerOffset, uint16_t layerNum,

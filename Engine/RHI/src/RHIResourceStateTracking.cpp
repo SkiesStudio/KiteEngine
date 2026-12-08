@@ -14,7 +14,7 @@ namespace {
     bool Writes(nri::AccessBits access) {
         constexpr auto writes = nri::AccessBits::COLOR_ATTACHMENT_WRITE | nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_WRITE |
             nri::AccessBits::SHADER_RESOURCE_STORAGE | nri::AccessBits::COPY_DESTINATION | nri::AccessBits::RESOLVE_DESTINATION |
-            nri::AccessBits::HOST_WRITE | nri::AccessBits::SCRATCH_BUFFER;
+            nri::AccessBits::HOST_WRITE | nri::AccessBits::SCRATCH_BUFFER | nri::AccessBits::ACCELERATION_STRUCTURE_WRITE;
         return access & writes;
     }
     bool TextureRange(const RHITrackedState& state, uint16_t mip, uint16_t mipNum, uint16_t layer, uint16_t layerNum,
@@ -50,7 +50,9 @@ bool RHIResourceService::DefineTextureState(const RHIResourceLease& resource, ui
 }
 bool RHIResourceService::DefineBufferState(const RHIResourceLease& resource, nri::AccessStage initial) {
     if (!IsOwnerThread() || !resource.IsLive() || resource.GetHandle().Epoch != GetEpoch() ||
-        resource.m_Generation->State.Defined || resource.m_Generation->Kind != RHIResourceKind::Buffer) return false;
+        resource.m_Generation->State.Defined ||
+        (resource.m_Generation->Kind != RHIResourceKind::Buffer &&
+         resource.m_Generation->Kind != RHIResourceKind::AccelerationStructure)) return false;
     auto& state = resource.m_Generation->State; state.Defined = true; state.Buffer = initial;
     state.HostAccess = static_cast<nri::AccessBits>(initial.access & (nri::AccessBits::HOST_READ | nri::AccessBits::HOST_WRITE));
     resource.m_Generation->AccessCacheValid = false;
@@ -103,6 +105,9 @@ std::optional<nri::AccessStage> RHIResourceService::GetBufferState(RHIResourceHa
 bool RHIResourceService::IsHostBackedBuffer(const RHIResourceLease& resource) const {
     if (!resource.IsLive() || !resource.m_Generation->State.Defined || resource.m_Generation->State.Texture) return false;
     return resource.m_Generation->State.HostAccess != nri::AccessBits::NONE;
+}
+bool RHIResourceService::IsAccelerationStructure(const RHIResourceLease& resource) const {
+    return resource.IsLive() && resource.m_Generation->Kind == RHIResourceKind::AccelerationStructure;
 }
 bool RHIResourceService::BuildTextureBarriers(const void* commands, const nri::TextureBarrierDesc& request,
     std::vector<nri::TextureBarrierDesc>& barriers) {

@@ -32,6 +32,12 @@ namespace Kite::RHI {
         if ((usage & RHIBufferUsage::Scratch) != RHIBufferUsage::None) {
             bits |= static_cast<uint16_t>(nri::BufferUsageBits::SCRATCH);
         }
+        if ((usage & RHIBufferUsage::ShaderBindingTable) != RHIBufferUsage::None) {
+            bits |= static_cast<uint16_t>(nri::BufferUsageBits::SHADER_BINDING_TABLE);
+        }
+        if ((usage & RHIBufferUsage::AccelerationStructureBuildInput) != RHIBufferUsage::None) {
+            bits |= static_cast<uint16_t>(nri::BufferUsageBits::ACCELERATION_STRUCTURE_BUILD_INPUT);
+        }
         return static_cast<nri::BufferUsageBits>(bits);
     }
 
@@ -52,7 +58,7 @@ namespace Kite::RHI {
             const auto& limits = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice());
             if (!desc.Size || desc.Size > limits.memory.bufferMaxSize || desc.Size > SIZE_MAX ||
                 static_cast<uint32_t>(desc.MemoryLocation) > static_cast<uint32_t>(RHIMemoryLocation::HostReadback) ||
-                (static_cast<uint32_t>(desc.Usage) & ~127u) ||
+                (static_cast<uint32_t>(desc.Usage) & ~511u) ||
                 (desc.StructureStride && (desc.StructureStride % 4 || desc.StructureStride > 2048 || desc.Size % desc.StructureStride)) ||
                 (desc.ByteAddress && desc.Size % 4)) return false;
             if ((desc.Usage & RHIBufferUsage::Constant) != RHIBufferUsage::None) {

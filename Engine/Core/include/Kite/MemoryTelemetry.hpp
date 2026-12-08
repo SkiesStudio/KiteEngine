@@ -39,6 +39,7 @@ namespace Kite {
         VFXVectorFields,
         RHITransientUnaliased,
         RHITransientAliased,
+        RHIAccelerationStructures,
 
         BuiltinCount
     };

@@ -75,6 +75,9 @@ namespace Kite::RHI {
         poolDesc.storageBufferMaxNum = candidate.m_Desc.MaxStorageBuffers;
         poolDesc.structuredBufferMaxNum = candidate.m_Desc.MaxStructuredBuffers;
         poolDesc.storageStructuredBufferMaxNum = std::max(candidate.m_Desc.MaxStorageStructuredBuffers, candidate.m_Desc.MaxStructuredBuffers);
+        if (rhiDevice.GetCapabilities().IsRayTracingSupported) {
+            poolDesc.accelerationStructureMaxNum = candidate.m_Desc.MaxAccelerationStructures;
+        }
         poolDesc.flags = candidate.m_Desc.Flags;
 
         nri::Result res = ScopedRHIFault::Invoke("CreateDescriptorPool", [&] { return nriCore.CreateDescriptorPool(*nativeDevice, poolDesc, candidate.m_Pool); });
@@ -253,6 +256,15 @@ namespace Kite::RHI {
     }
 
     bool RHIDescriptorPool::UpdateStructuredBuffer(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv) {
+        if (!set || !srv) return false;
+        return UpdateDescriptorRangeSpan(set, rangeIndex, slot, &srv, 1u);
+    }
+
+    bool RHIDescriptorPool::UpdateAccelerationStructureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::span<nri::Descriptor* const> descriptors) {
+        return UpdateDescriptorRangeSpan(set, rangeIndex, baseSlot, descriptors.data(), static_cast<uint32_t>(descriptors.size()));
+    }
+
+    bool RHIDescriptorPool::UpdateAccelerationStructure(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv) {
         if (!set || !srv) return false;
         return UpdateDescriptorRangeSpan(set, rangeIndex, slot, &srv, 1u);
     }

@@ -119,6 +119,7 @@ namespace Kite {
         KITE_API void MarkOutput(Resource texture);
         KITE_API void MarkBufferOutput(BufferResource buffer);
         KITE_API void MarkBufferHandleOutput(RHI::RHIResourceHandle handle);
+        KITE_API void MarkAccelerationStructureHandleOutput(RHI::RHIResourceHandle handle);
         KITE_API void MarkPassSideEffect(std::string_view passName);
         KITE_API void SetEnableDeadPassCulling(bool enable);
         KITE_API bool RequirePassFeatures(std::string_view pass, std::vector<BackendFeature> features);
@@ -128,6 +129,9 @@ namespace Kite {
             std::string resourceName = {});
         KITE_API bool DeclareTransientBuffer(std::string_view pass, BufferResource buffer,
             RHI::RHIAccess access, Access mode = Access::Read);
+        KITE_API bool DeclareAccelerationStructure(std::string_view pass, RHI::RHIResourceLease accelerationStructure,
+            RHI::RHIAccess access, Access mode = Access::Read, bool contentsDefined = false,
+            std::string resourceName = {});
         // When strictPhysicalResources is true, every resource used by a live pass
         // must have a native resource and live generation lease (transients are realized here).
         KITE_API bool Compile(bool strictPhysicalResources = false, bool validateBindings = true);
@@ -190,6 +194,7 @@ namespace Kite {
                 bool Defined;
                 std::string Name;
                 BufferResource TransientBuffer = UINT32_MAX;
+                bool IsAccelerationStructure = false;
             };
             std::vector<BufferUse> Buffers;
             std::vector<BackendFeature> RequiredFeatures;

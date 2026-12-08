@@ -66,7 +66,7 @@ namespace Kite::RHI {
         generation->Kind = kind; generation->Name = std::move(name);
         if (kind == RHIResourceKind::Texture && aliases.size())
             generation->NativeTexture = static_cast<nri::Texture*>(const_cast<void*>(*aliases.begin()));
-        if (kind == RHIResourceKind::Buffer && aliases.size())
+        if ((kind == RHIResourceKind::Buffer || kind == RHIResourceKind::AccelerationStructure) && aliases.size())
             generation->NativeBuffer = static_cast<nri::Buffer*>(const_cast<void*>(*aliases.begin()));
         generation->Cleanup = std::move(cleanup); generation->Dependencies = std::move(dependencies);
         slot.Value = generation;
@@ -365,7 +365,8 @@ namespace Kite::RHI {
             (access==nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_WRITE && layout==nri::Layout::DEPTH_STENCIL_ATTACHMENT) ||
             (access==nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_READ && layout==nri::Layout::DEPTH_STENCIL_READONLY));
         const bool buffer=resource.m_Generation->NativeBuffer && layout==nri::Layout::UNDEFINED &&
-            (access==nri::AccessBits::CONSTANT_BUFFER || access==nri::AccessBits::SHADER_RESOURCE || access==nri::AccessBits::SHADER_RESOURCE_STORAGE);
+            (access==nri::AccessBits::CONSTANT_BUFFER || access==nri::AccessBits::SHADER_RESOURCE ||
+             access==nri::AccessBits::SHADER_RESOURCE_STORAGE || access==nri::AccessBits::ACCELERATION_STRUCTURE_READ);
         if (texture || buffer) {
             resource.m_Generation->Views.emplace(alias,std::pair{access,layout});
             resource.m_Generation->AccessCacheValid=false;
@@ -592,7 +593,8 @@ namespace Kite::RHI {
         for (uint32_t i = 0; i < resources.size(); ++i) {
             const auto key = (static_cast<uint64_t>(range) << 32) | (baseSlot + i);
             const auto kind=resources[i].m_Generation->Kind;
-            if (kind!=RHIResourceKind::Texture && kind!=RHIResourceKind::Buffer && kind!=RHIResourceKind::Sampler &&
+            if (kind!=RHIResourceKind::Texture && kind!=RHIResourceKind::Buffer &&
+                kind!=RHIResourceKind::AccelerationStructure && kind!=RHIResourceKind::Sampler &&
                 !(kind==RHIResourceKind::View && resources[i].m_Generation->ViewAccess)) return false;
             auto accesses = GetAccesses(resources[i]);
             const bool physical=std::any_of(accesses.begin(),accesses.end(),[](const auto& input){return input.Texture || input.Buffer;});
@@ -617,6 +619,8 @@ namespace Kite::RHI {
                     compatible=kind==RHIResourceKind::Buffer && role.first==nri::AccessBits::SHADER_RESOURCE;
                 else if (expected==nri::DescriptorType::STORAGE_BUFFER || expected==nri::DescriptorType::STORAGE_STRUCTURED_BUFFER)
                     compatible=kind==RHIResourceKind::Buffer && role.first==nri::AccessBits::SHADER_RESOURCE_STORAGE;
+                else if (expected==nri::DescriptorType::ACCELERATION_STRUCTURE)
+                    compatible=kind==RHIResourceKind::AccelerationStructure && role.first==nri::AccessBits::ACCELERATION_STRUCTURE_READ;
                 else if (expected==nri::DescriptorType::MUTABLE)
                     compatible=(kind==RHIResourceKind::Buffer) || role.second==nri::Layout::SHADER_RESOURCE || role.second==nri::Layout::SHADER_RESOURCE_STORAGE;
             }

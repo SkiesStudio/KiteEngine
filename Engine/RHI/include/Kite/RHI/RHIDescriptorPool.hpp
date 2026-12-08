@@ -24,6 +24,7 @@ namespace Kite::RHI {
         uint32_t MaxStorageBuffers = 256;
         uint32_t MaxStructuredBuffers = 256;
         uint32_t MaxStorageStructuredBuffers = 256;
+        uint32_t MaxAccelerationStructures = 0;
         nri::DescriptorPoolBits Flags = nri::DescriptorPoolBits::NONE;
         std::string DebugName = "RHIDescriptorPool";
 
@@ -86,6 +87,10 @@ namespace Kite::RHI {
             return UpdateBufferRange(set, rangeIndex, baseSlot, std::span<nri::Descriptor* const>(descriptors.begin(), descriptors.size()));
         }
         KITE_API bool UpdateStructuredBuffer(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv);
+
+        // Update ray-tracing acceleration structure descriptor range
+        KITE_API bool UpdateAccelerationStructureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::span<nri::Descriptor* const> descriptors);
+        KITE_API bool UpdateAccelerationStructure(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv);
 
         // Publish a fresh arena; outstanding leases retain the old descriptor sets.
         KITE_API void Reset();

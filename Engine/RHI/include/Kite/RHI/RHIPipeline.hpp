@@ -178,6 +178,20 @@ namespace Kite::RHI {
         RHIShaderBytecode ComputeShader;
     };
 
+    struct RHIRayTracingShaderGroupDesc {
+        uint32_t ShaderIndices[3] = { 0u, 0u, 0u }; // 1-based into Shaders (0 = unused)
+    };
+
+    struct RHIRayTracingPipelineDesc {
+        const RHIPipelineLayout* Layout = nullptr;
+        std::vector<RHIShaderBytecode> Shaders;
+        std::vector<RHIRayTracingShaderGroupDesc> ShaderGroups;
+        uint32_t MaxRecursionDepth = 1u;
+        uint32_t MaxPayloadSize = 64u;
+        uint32_t MaxAttributeSize = 8u;
+        nri::RayTracingPipelineBits Flags = nri::RayTracingPipelineBits::NONE;
+    };
+
     // =========================================================================
     // 64-bit Fast PSO Hashing Functions
     // =========================================================================
@@ -186,6 +200,7 @@ namespace Kite::RHI {
 
     uint64_t ComputeGraphicsPipelineHash(const RHIGraphicsPipelineDesc& desc);
     uint64_t ComputeComputePipelineHash(const RHIComputePipelineDesc& desc);
+    KITE_API uint64_t ComputeRayTracingPipelineHash(const RHIRayTracingPipelineDesc& desc);
 
     struct RHIAsyncPipelineStats {
         uint64_t Submitted = 0;
@@ -213,6 +228,16 @@ namespace Kite::RHI {
 
         // Query or compile a Compute Pipeline State Object
         KITE_API nri::Pipeline* GetOrCreateComputePipeline(const RHIComputePipelineDesc& desc);
+
+        // Query or compile a Ray Tracing Pipeline State Object (Tier >= 1)
+        KITE_API nri::Pipeline* GetOrCreateRayTracingPipeline(const RHIRayTracingPipelineDesc& desc);
+
+        // Write Shader Binding Table group identifiers from a RT pipeline
+        KITE_API bool WriteShaderGroupIdentifiers(nri::Pipeline* pipeline,
+                                                  uint32_t baseShaderGroupIndex,
+                                                  uint32_t shaderGroupNum,
+                                                  uint32_t dstStride,
+                                                  void* dst) const;
 
         // Non-blocking async pipeline compilation via JobSystem (enkiTS): returns cached PSO on hit,
         // or schedules background native creation and returns fallbackPipeline immediately on miss.

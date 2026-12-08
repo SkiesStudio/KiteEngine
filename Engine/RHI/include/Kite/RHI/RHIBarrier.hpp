@@ -55,7 +55,11 @@ namespace Kite::RHI {
         ResolveSource                   = 1 << 12,
         ResolveDest                     = 1 << 13,
         HostRead                        = 1 << 14,
-        HostWrite                       = 1 << 15
+        HostWrite                       = 1 << 15,
+        AccelerationStructureRead       = 1 << 16,
+        AccelerationStructureWrite      = 1 << 17,
+        AccelerationStructure           = AccelerationStructureRead | AccelerationStructureWrite,
+        Scratch                         = 1 << 18
     };
 
     inline constexpr RHIAccess operator|(RHIAccess a, RHIAccess b) {
@@ -89,6 +93,7 @@ namespace Kite::RHI {
         Resolve                 = 1 << 8,
         Host                    = 1 << 9,
         Indirect                = 1 << 10,
+        AccelerationStructure   = 1 << 11,
         AllGraphics             = IndexInput | VertexShader | FragmentShader | DepthStencilAttachment | ColorAttachment,
         AllShaders              = VertexShader | FragmentShader | ComputeShader | RayTracing,
         AllCommands             = 0x7FFFFFFF

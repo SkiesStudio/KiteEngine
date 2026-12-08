@@ -27,8 +27,10 @@ namespace Kite::RHI {
         Constant                = 1 << 2,
         ShaderResource          = 1 << 3, // Read-only Structured/ByteAddress (SRV)
         ShaderResourceStorage   = 1 << 4, // Read-Write Structured/ByteAddress (UAV)
-        Argument                = 1 << 5, // Draw/Dispatch indirect arguments
-        Scratch                 = 1 << 6  // Ray-tracing/acceleration structure scratch
+        Argument                         = 1 << 5, // Draw/Dispatch indirect arguments
+        Scratch                          = 1 << 6, // Ray-tracing/acceleration structure scratch
+        ShaderBindingTable               = 1 << 7, // Ray-tracing shader binding table
+        AccelerationStructureBuildInput  = 1 << 8  // Read-only AS vertex/index/transform/instance input
     };
 
     inline constexpr RHIBufferUsage operator|(RHIBufferUsage a, RHIBufferUsage b) {
@@ -129,6 +131,29 @@ namespace Kite::RHI {
             RHIBufferDesc desc;
             desc.Size = size;
             desc.Usage = RHIBufferUsage::Argument | RHIBufferUsage::ShaderResourceStorage;
+            desc.MemoryLocation = location;
+            desc.DebugName = name;
+            return desc;
+        }
+
+        static RHIBufferDesc ScratchBuffer(uint64_t size, const std::string& name = "RHIAccelerationScratch") {
+            RHIBufferDesc desc;
+            desc.Size = size;
+            desc.ByteAddress = true;
+            desc.Usage = RHIBufferUsage::Scratch | RHIBufferUsage::ShaderResourceStorage;
+            desc.MemoryLocation = RHIMemoryLocation::Device;
+            desc.DebugName = name;
+            return desc;
+        }
+
+        static RHIBufferDesc ASBuildInput(uint64_t size, uint32_t stride = 0,
+                                          RHIMemoryLocation location = RHIMemoryLocation::Device,
+                                          const std::string& name = "RHIASBuildInput") {
+            RHIBufferDesc desc;
+            desc.Size = size;
+            desc.StructureStride = stride;
+            desc.ByteAddress = (stride == 0);
+            desc.Usage = RHIBufferUsage::ShaderResource | RHIBufferUsage::AccelerationStructureBuildInput;
             desc.MemoryLocation = location;
             desc.DebugName = name;
             return desc;
