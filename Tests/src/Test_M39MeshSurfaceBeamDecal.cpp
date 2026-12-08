@@ -4,6 +4,8 @@
 #include <Kite/AnimationStateMachine.hpp>
 #include <Kite/Animator.hpp>
 #include <Kite/AssetLinter.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/AssetTypes.hpp>
 #include <Kite/CompiledControllerProgram.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/Entity.hpp>
@@ -456,6 +458,50 @@ namespace {
                             "[C39-12] AssetLinter expected V001..V004 diagnostics (got V001=" +
                             std::to_string(hasV001) + ", V002=" + std::to_string(hasV002) +
                             ", V003=" + std::to_string(hasV003) + ", V004=" + std::to_string(hasV004) + ")");
+            }
+
+            // Unified .kiteasset inline Mesh sampler test (cached + uncached DSL fallback + sample shard)
+            {
+                const auto prevAssetDir = FileSystem::GetAssetDirectory();
+                std::error_code ec;
+                const auto meshAssetPath = tmpDir.Path / "assets/meshes/test_inline.kiteasset";
+                KiteMeshSource octa;
+                octa.Name = "InlineSamplerOcta";
+                octa.Vertices = {
+                    {  1.0f,  0.0f,  0.0f }, { -1.0f,  0.0f,  0.0f },
+                    {  0.0f,  1.0f,  0.0f }, {  0.0f, -1.0f,  0.0f },
+                    {  0.0f,  0.0f,  1.0f }, {  0.0f,  0.0f, -1.0f }
+                };
+                octa.Normals = octa.Vertices;
+                octa.UVs.assign(octa.Vertices.size(), { 0.5f, 0.5f });
+                octa.Indices = {
+                    0, 2, 4,   4, 2, 1,   1, 2, 5,   5, 2, 0,
+                    4, 3, 0,   1, 3, 4,   5, 3, 1,   0, 3, 5
+                };
+                octa.BoundingSize = { 2.0f, 2.0f, 2.0f };
+                octa.HalfExtent = { 1.0f, 1.0f, 1.0f };
+                ok &= Check(AssetSerializer::SaveToKiteText(meshAssetPath, octa),
+                            "[C39-10] Failed saving inline .kiteasset mesh");
+
+                FileSystem::SetAssetDirectory(tmpDir.Path / "assets");
+                ParticleMeshSampler cachedSampler;
+                ok &= Check(cachedSampler.LoadFromVFS("meshes/test_inline.kiteasset") &&
+                            cachedSampler.IsValid() && cachedSampler.GetTriangleCount() == 8u,
+                            "[C39-10] ParticleMeshSampler failed loading .kiteasset (cached): " + cachedSampler.GetLastError());
+
+                std::filesystem::remove_all(tmpDir.Path / "assets/meshes/.cache", ec);
+                ParticleMeshSampler uncachedSampler;
+                ok &= Check(uncachedSampler.LoadFromVFS("meshes/test_inline.kiteasset") &&
+                            uncachedSampler.IsValid() && uncachedSampler.GetTriangleCount() == 8u,
+                            "[C39-10] ParticleMeshSampler failed loading .kiteasset (uncached DSL): " + uncachedSampler.GetLastError());
+
+                FileSystem::SetAssetDirectory(std::filesystem::path(KITE_SOURCE_DIR) / "Samples/VFXDemo/assets");
+                ParticleMeshSampler sampleShardSampler;
+                ok &= Check(sampleShardSampler.LoadFromVFS("meshes/debris_shard.kiteasset") &&
+                            sampleShardSampler.IsValid() && sampleShardSampler.GetTriangleCount() > 0u,
+                            "[C39-10] ParticleMeshSampler failed loading VFXDemo debris_shard.kiteasset: " + sampleShardSampler.GetLastError());
+
+                FileSystem::SetAssetDirectory(prevAssetDir);
             }
 
             // Strict VFS roundtrip for cooked VCRV + VFLD payloads

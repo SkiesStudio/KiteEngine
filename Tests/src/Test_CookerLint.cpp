@@ -1,4 +1,6 @@
+#include <Kite/AssetDSL.hpp>
 #include <Kite/AssetLinter.hpp>
+#include <Kite/AssetTypes.hpp>
 #include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/CookGraph.hpp>
@@ -7,7 +9,9 @@
 #include <Kite/Log.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/Package.hpp>
 #include <Kite/Project.hpp>
+#include <Kite/ProjectCooker.hpp>
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
 #include <Kite/SkeletalClusterData.hpp>
@@ -960,6 +964,154 @@ namespace {
         return ok;
     }
 
+    bool TestUnifiedKiteAssetMeshAndSamples() {
+        bool ok = true;
+
+        // 1. AssetDSL::PeekAssetKind on Mesh { ... } and AssetType: ModelPackage -> AssetKind::Mesh
+        ok &= Check(AssetDSL::PeekAssetKind("Mesh {\n  name: \"Inline\"\n}\n") == AssetKind::Mesh,
+                    "AssetDSL::PeekAssetKind must map 'Mesh { ... }' to AssetKind::Mesh");
+        ok &= Check(AssetDSL::PeekAssetKind("AssetType: ModelPackage\nVersion: 1\n") == AssetKind::Mesh,
+                    "AssetDSL::PeekAssetKind must map 'AssetType: ModelPackage' to AssetKind::Mesh");
+
+        // 2. SaveToKiteText -> CompileAssetDirectory -> LoadFromKiteText / LoadMesh / CookProject / LintProject on .kiteasset
+        {
+            ScopedTempDir tmp("UnifiedKiteAssetMesh");
+            const std::filesystem::path projPath = tmp.Root / "Unified.kiteproj";
+            ok &= Check(WriteProjectFile(projPath, false, 256u), "Unified.kiteproj write");
+
+            const KiteMeshSource src = MakeClosedOctahedronMesh("UnifiedOcta");
+            const std::filesystem::path meshPath = tmp.Root / "assets/unified_octa.kiteasset";
+            ok &= Check(AssetSerializer::SaveToKiteText(meshPath, src),
+                        "Save unified_octa.kiteasset");
+            ok &= Check(GetAssetTypeFromPath(meshPath) == AssetType::Mesh,
+                        "GetAssetTypeFromPath(.kiteasset mesh) must return AssetType::Mesh");
+
+            // Remove .cache and verify CompileAssetDirectory compiles .kiteasset -> .cache/*.kitebin
+            std::error_code ec;
+            std::filesystem::remove_all(tmp.Root / "assets/.cache", ec);
+            const auto compileRes = AssetSerializer::CompileAssetDirectory(tmp.Root / "assets", true);
+            ok &= Check(compileRes.RecompiledCount >= 1u &&
+                        compileRes.FailedCount == 0u &&
+                        std::filesystem::exists(tmp.Root / "assets/.cache/unified_octa.kitebin"),
+                        "CompileAssetDirectory must compile .kiteasset AssetKind::Mesh to .cache/*.kitebin");
+
+            // Verify LoadFromKiteText (no cache bypass) & LoadMesh preserve geometry
+            std::filesystem::remove_all(tmp.Root / "assets/.cache", ec);
+            KiteMeshSource textLoaded;
+            ok &= Check(AssetSerializer::LoadFromKiteText(meshPath, textLoaded) &&
+                        textLoaded.Vertices.size() == src.Vertices.size() &&
+                        textLoaded.Indices.size() == src.Indices.size(),
+                        "LoadFromKiteText on .kiteasset must preserve vertices and indices");
+
+            const KiteLoadedMesh loaded = AssetSerializer::LoadMesh(meshPath);
+            ok &= Check(loaded.Success &&
+                        loaded.SourceData.Vertices.size() == src.Vertices.size() &&
+                        loaded.SourceData.Indices.size() == src.Indices.size(),
+                        "LoadMesh on .kiteasset must succeed");
+
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "unified_octa.kiteasset" }),
+                        "Write unified Start.kitescene");
+            const AssetLintReport cleanRep = AssetLinter::LintProject(projPath);
+            ok &= Check(cleanRep.Passed(),
+                        "Valid .kiteasset mesh must pass AssetLinter cleanly:\n" + cleanRep.FormatText());
+
+            CookSettings cs{};
+            cs.ProjectPath = projPath;
+            cs.AssetDirectory = tmp.Root / "assets";
+            cs.OutputDirectory = tmp.Root / "export";
+            cs.BakeMeshesToBinary = true;
+            cs.CopyExecutables = false;
+            cs.IncludeShaders = false;
+            cs.PrewarmShaders = false;
+            cs.CookPhysicsShapes = false;
+            cs.CookNavMeshes = false;
+            cs.CookTextures = false;
+            cs.EnableDerivedCache = false;
+            cs.RunAssetLintPreflight = true;
+            cs.VerifyStagedPackageIntegrity = true;
+            cs.VerifyStagedRuntimeContent = false;
+            cs.ValidatePluginDocument = [](const std::filesystem::path&, std::string&) { return true; };
+
+            const CookResult cookRes = ProjectCooker::CookProject(cs);
+            ok &= Check(cookRes.Success && cookRes.VerifiedPackageIntegrity,
+                        "ProjectCooker::CookProject must cook .kiteasset mesh cleanly: " + cookRes.ErrorMessage);
+            if (cookRes.Success) {
+                Package pkg;
+                std::string pkgErr;
+                ok &= Check(pkg.Open(cookRes.PackagePath, &pkgErr), "Open cooked KTPK for .kiteasset test: " + pkgErr);
+                if (pkg.IsOpen()) {
+                    bool foundKiteAsset = false;
+                    bool foundKiteBin = false;
+                    for (const auto& [entryPath, entryInfo] : pkg.GetEntries()) {
+                        (void)entryInfo;
+                        if (entryPath.find("unified_octa.kiteasset") != std::string::npos) foundKiteAsset = true;
+                        if (entryPath.find("unified_octa.kitebin") != std::string::npos) foundKiteBin = true;
+                    }
+                    ok &= Check(foundKiteAsset && foundKiteBin,
+                                "Cooked KTPK must contain unified_octa.kiteasset and baked unified_octa.kitebin");
+                    pkg.Close();
+                }
+            }
+        }
+
+        // 3. Lint diagnostics G001 / G002 also trigger on .kiteasset meshes
+        {
+            ScopedTempDir tmp("UnifiedKiteAssetLint");
+            const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
+            ok &= Check(WriteProjectFile(projPath, false, 256u), "UnifiedLint project write");
+
+            KiteMeshSource badMesh = MakeClosedOctahedronMesh("BadUnified");
+            badMesh.Indices.push_back(0u);
+            badMesh.Indices.push_back(2u);
+            badMesh.Indices.push_back(3u); // non-manifold edge
+            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/bad_unified.kiteasset", badMesh),
+                        "Save bad_unified.kiteasset");
+            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/big_unified.kiteasset",
+                                                        MakeDenseGridMesh(20u, "BigUnified")),
+                        "Save big_unified.kiteasset");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene",
+                                         { "bad_unified.kiteasset", "big_unified.kiteasset" }),
+                        "Write lint scene for .kiteasset");
+
+            AssetLintOptions opts{};
+            opts.NaniteStreamingWarningTriangleThreshold = 500u;
+            const AssetLintReport report = AssetLinter::LintProject(projPath, opts);
+            ok &= Check(!report.Passed() &&
+                        HasDiag(report, CookGraphDiagnosticSeverity::Error, "G001") &&
+                        HasDiag(report, CookGraphDiagnosticSeverity::Warning, "G002", "VPAG"),
+                        ".kiteasset meshes must trigger G001/G002 lint diagnostics:\n" + report.FormatText());
+        }
+
+        // 4. Migrated Samples/ meshes exist as .kiteasset and load cleanly
+#ifdef KITE_SOURCE_DIR
+        {
+            const std::filesystem::path srcRoot(KITE_SOURCE_DIR);
+            const std::filesystem::path rockNew = srcRoot / "Samples/Sandbox/Content/models/Granite_Rock_pjEr1_High.kiteasset";
+            const std::filesystem::path rockOld = srcRoot / "Samples/Sandbox/Content/models/Granite_Rock_pjEr1_High.kite";
+            const std::filesystem::path shardNew = srcRoot / "Samples/VFXDemo/assets/meshes/debris_shard.kiteasset";
+            const std::filesystem::path shardOld = srcRoot / "Samples/VFXDemo/assets/meshes/debris_shard.kitemesh";
+
+            ok &= Check(std::filesystem::exists(rockNew) && !std::filesystem::exists(rockOld),
+                        "Granite_Rock sample must exist only as .kiteasset");
+            ok &= Check(AssetDSL::PeekAssetKindFromFile(rockNew) == AssetKind::Mesh,
+                        "Granite_Rock .kiteasset must peek as AssetKind::Mesh");
+            const KiteLoadedMesh rockLoaded = AssetSerializer::LoadMesh(rockNew);
+            ok &= Check(rockLoaded.Success && !rockLoaded.SourceData.Vertices.empty() && !rockLoaded.SourceData.Indices.empty(),
+                        "Granite_Rock .kiteasset must load via LoadMesh");
+
+            ok &= Check(std::filesystem::exists(shardNew) && !std::filesystem::exists(shardOld),
+                        "debris_shard sample must exist only as .kiteasset");
+            ok &= Check(AssetDSL::PeekAssetKindFromFile(shardNew) == AssetKind::Mesh,
+                        "debris_shard .kiteasset must peek as AssetKind::Mesh");
+            const KiteLoadedMesh shardLoaded = AssetSerializer::LoadMesh(shardNew);
+            ok &= Check(shardLoaded.Success && !shardLoaded.SourceData.Vertices.empty() && !shardLoaded.SourceData.Indices.empty(),
+                        "debris_shard .kiteasset must load via LoadMesh");
+        }
+#endif
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -971,6 +1123,7 @@ int main() {
     ok &= TestG004MaterialGraphVisBufferFallback();
     ok &= TestG005AndG006VSMAndSkeletalNaniteLint();
     ok &= TestL005AndL006AtmosphereLint();
+    ok &= TestUnifiedKiteAssetMeshAndSamples();
     extern bool RunM47CookerAndLintTests();
     ok &= RunM47CookerAndLintTests();
 

@@ -28,7 +28,7 @@ ParticleEmitter {
         useNormalMap: false
         materialRef: "materials/M_VFX_DebrisPBR.kiteasset"
         materialAssetUUID: "13640093359709026016"
-        meshRef: "meshes/debris_shard.kitemesh"
+        meshRef: "meshes/debris_shard.kiteasset"
         Config {
             name: "Bouncing 3D Shards"
             moduleEmission: true
