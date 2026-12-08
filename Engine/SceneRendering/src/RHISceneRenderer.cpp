@@ -21,6 +21,7 @@
 #include "Passes/PostProcessPass.hpp"
 #include "Passes/RayTracedShadowPass.hpp"
 #include "Passes/RayTracedReflectionPass.hpp"
+#include "Passes/RTDebugViewPass.hpp"
 #include "Passes/ReflectionCapturePass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
 #include "Passes/ScreenSpaceReflectionPass.hpp"
@@ -170,6 +171,7 @@ namespace Kite {
           m_RayTracingASManager(std::make_unique<RayTracingASManager>()),
           m_RayTracedShadowPass(std::make_unique<Passes::RayTracedShadowPass>()),
           m_RayTracedReflectionPass(std::make_unique<Passes::RayTracedReflectionPass>()),
+          m_RTDebugViewPass(std::make_unique<Passes::RTDebugViewPass>()),
           m_VisibilityBufferScenePass(std::make_unique<Passes::VisibilityBufferScenePass>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
@@ -404,6 +406,9 @@ namespace Kite {
                 }
             }
         }
+        if (m_RTDebugViewPass && !m_RTDebugViewPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: RTDebugViewPass init failed");
+        }
 
         reportProgress(0.92f, "Initializing GPU VFX simulation & translucent passes...");
         m_VFXSimulationPass = std::make_unique<Passes::VFXSimulationPass>();
@@ -549,6 +554,7 @@ namespace Kite {
         if (m_VisibilityBufferScenePass) m_VisibilityBufferScenePass->Shutdown();
         m_LastEffectiveViewRoute = {};
         m_LastReceiverSurfaceStats = {};
+        if (m_RTDebugViewPass) m_RTDebugViewPass->Shutdown();
         if (m_RayTracedReflectionPass) m_RayTracedReflectionPass->Shutdown();
         if (m_RayTracedShadowPass) m_RayTracedShadowPass->Shutdown();
         if (m_RayTracingASManager) m_RayTracingASManager->Shutdown();
@@ -895,6 +901,10 @@ namespace Kite {
         if (flags.Subsurface && m_SubsurfaceScatteringPass) {
             m_SubsurfaceScatteringPass->Shutdown();
             if (!m_SubsurfaceScatteringPass->Init(*m_Device)) return false;
+        }
+        if (flags.PostProcess && m_RTDebugViewPass) {
+            m_RTDebugViewPass->Shutdown();
+            if (!m_RTDebugViewPass->Init(*m_Device)) return false;
         }
         if (flags.PostProcess && m_PostProcessPass) {
             m_PostProcessPass->Shutdown();

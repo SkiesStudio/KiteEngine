@@ -881,6 +881,28 @@ namespace {
                                 allRTDiag.RayTracingTelemetry.DDGIActive,
                                 std::string(tag) + ": Combined M47 scene must keep Shadows + Reflections + RT-DDGI active together");
 
+            // M47-D1.1: Verify all 5 Viewport RT Debug Views & Entity TLAS exclusion mask
+            for (RTDebugViewMode dbgMode : { RTDebugViewMode::ASBounds, RTDebugViewMode::RayHitDist,
+                                             RTDebugViewMode::ShadowMask, RTDebugViewMode::Reflections,
+                                             RTDebugViewMode::DDGI }) {
+                SceneRenderSettings sDbg = sAllRT;
+                sDbg.RTDebugView = dbgMode;
+                std::vector<uint32_t> dbgPx;
+                RenderFrameDiagnostics dbgDiag{};
+                res.Passed &= renderNFrames(combWorld, camComb, sDbg, 1, dbgPx, dbgDiag);
+                res.Passed &= Check(ContainsPass(dbgDiag, "RTDebugView") && !dbgPx.empty() && dbgPx != res.ShowcasePixels,
+                                    std::string(tag) + ": RTDebugView (" + RTDebugViewModeName(dbgMode) + ") must execute cleanly");
+            }
+            {
+                RenderWorld exclWorld = combWorld;
+                exclWorld.Meshes.back().RTParticipation = RTParticipationMode::ExcludeFromRT;
+                std::vector<uint32_t> exclPx;
+                RenderFrameDiagnostics exclDiag{};
+                res.Passed &= renderNFrames(exclWorld, camComb, sAllRT, 1, exclPx, exclDiag);
+                res.Passed &= Check(exclDiag.RayTracingTelemetry.TLASInstanceCount < allRTDiag.RayTracingTelemetry.TLASInstanceCount,
+                                    std::string(tag) + ": ExcludeFromRT entity must omit instance from TLAS");
+            }
+
             SceneRenderSettings sFallback = sAllRT;
             sFallback.ForceRayTracingRasterFallback = true;
             std::vector<uint32_t> fbPx;

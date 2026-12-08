@@ -206,6 +206,14 @@ namespace Kite {
             if (inst.MeshIndex == kInvalidRenderTableIndex || inst.MeshIndex >= world.MeshTable.size()) {
                 continue;
             }
+            if (inst.RTParticipation == RTParticipationMode::ExcludeFromRT) {
+                continue;
+            }
+            const bool forceInclude = (inst.RTParticipation == RTParticipationMode::ForceInclude);
+            const uint8_t instanceMask = static_cast<uint8_t>(
+                kRTMaskPrimaryDebug | kRTMaskGIContributor |
+                ((forceInclude || (inst.CastsShadows && inst.CastRTShadows)) ? kRTMaskShadowCaster : 0u) |
+                ((forceInclude || inst.VisibleInRTReflections) ? kRTMaskReflectionVisible : 0u));
             if (m_PlannedInstances.size() >= maxInstances) {
                 ++m_Telemetry.CulledInstanceCount;
                 continue;
@@ -222,7 +230,7 @@ namespace Kite {
                 boundRadius = glm::length(meshRec.Source->HalfExtent) * 1.5f;
             }
             const float distToCam = glm::length(instCenter - camRelPos) - boundRadius;
-            if (distToCam > maxRayDist) {
+            if (!forceInclude && distToCam > maxRayDist) {
                 ++m_Telemetry.CulledInstanceCount;
                 continue;
             }
@@ -243,7 +251,7 @@ namespace Kite {
             PlannedInstance pi{};
             pi.TLASDesc.Transform = lwcTransform;
             pi.TLASDesc.InstanceID = static_cast<uint32_t>(m_PlannedInstances.size());
-            pi.TLASDesc.Mask = 0xFFu;
+            pi.TLASDesc.Mask = instanceMask;
             pi.TLASDesc.SBTOffset = 0u;
             pi.TLASDesc.Flags = resMat.IsCutout
                 ? nri::TopLevelInstanceBits::NONE
@@ -341,7 +349,7 @@ namespace Kite {
         uint32_t omittedVS = 0u;
         for (size_t si = 0u; si < world.Skins.size(); ++si) {
             const auto& skin = world.Skins[si];
-            if (!skin.Visible) continue;
+            if (!skin.Visible || skin.RTParticipation == RTParticipationMode::ExcludeFromRT) continue;
             if (!skin.EnableNaniteDeformation || !config.IncludeSkeletalRefit) {
                 ++omittedVS;
             }
@@ -415,10 +423,14 @@ namespace Kite {
                 m_DynamicSkinBuildsThisFrame.push_back(skinKey);
 
                 const glm::mat4 lwcTransform = ComputeLWCRelativeTransform(skin.WorldTransform, activeOriginD);
+                const bool forceSkinRT = (skin.RTParticipation == RTParticipationMode::ForceInclude);
                 PlannedInstance pi{};
                 pi.TLASDesc.Transform = lwcTransform;
                 pi.TLASDesc.InstanceID = static_cast<uint32_t>(m_PlannedInstances.size());
-                pi.TLASDesc.Mask = 0xFFu;
+                pi.TLASDesc.Mask = static_cast<uint8_t>(
+                    kRTMaskPrimaryDebug | kRTMaskGIContributor |
+                    ((forceSkinRT || (skin.CastsShadows && skin.CastRTShadows)) ? kRTMaskShadowCaster : 0u) |
+                    ((forceSkinRT || skin.VisibleInRTReflections) ? kRTMaskReflectionVisible : 0u));
                 pi.TLASDesc.SBTOffset = 0u;
                 pi.TLASDesc.Flags = resMat.IsCutout
                     ? nri::TopLevelInstanceBits::NONE

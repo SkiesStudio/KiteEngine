@@ -648,6 +648,13 @@ Kite::ProjectRenderSettings EditorLayer::BuildEditorProjectRenderSettings() cons
     ps.EnableClusteredLighting = m_EnableClusteredLighting;
     ps.EnableBindlessMaterials = m_EnableBindlessMaterials;
     ps.EnableDecals = m_EnableDecals;
+    ps.EnableRayTracing = m_EnableRayTracing;
+    ps.RTQualityPreset = m_RTQualityPreset;
+    ps.EnableRTShadows = m_EnableRTShadows;
+    ps.EnableRTReflections = m_EnableRTReflections;
+    ps.SSRBackend = m_SSRBackend;
+    ps.RTShadowSamplesPerPixel = m_RTShadowSamples;
+    ps.RayTracingMaxDistance = m_RayTracingMaxDistance;
     Kite::RenderSettingsSync::ClampProjectRenderSettings(ps);
     return ps;
 }
@@ -741,6 +748,13 @@ void EditorLayer::ApplyProjectRenderSettingsToEditor() {
     m_EnableClusteredLighting = ps.EnableClusteredLighting;
     m_EnableBindlessMaterials = ps.EnableBindlessMaterials;
     m_EnableDecals = ps.EnableDecals;
+    m_EnableRayTracing = ps.EnableRayTracing;
+    m_RTQualityPreset = ps.RTQualityPreset;
+    m_EnableRTShadows = ps.EnableRTShadows;
+    m_EnableRTReflections = ps.EnableRTReflections;
+    m_SSRBackend = ps.SSRBackend;
+    m_RTShadowSamples = ps.RTShadowSamplesPerPixel;
+    m_RayTracingMaxDistance = ps.RayTracingMaxDistance;
 }
 
 Kite::PhysicsSettings EditorLayer::BuildProjectPhysicsSettings() const {
@@ -892,6 +906,15 @@ void EditorLayer::ResetRenderFXDefaults() {
     m_HiZVisualizationLevel = -1;
     m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
     m_AtmoDebugView = Kite::AtmoDebugViewMode::None;
+    m_EnableRayTracing = defaults.EnableRayTracing;
+    m_RTQualityPreset = defaults.RTQualityPreset;
+    m_EnableRTShadows = defaults.EnableRTShadows;
+    m_EnableRTReflections = defaults.EnableRTReflections;
+    m_SSRBackend = defaults.SSRBackend;
+    m_RTShadowSamples = defaults.RTShadowSamplesPerPixel;
+    m_RayTracingMaxDistance = defaults.RayTracingMaxDistance;
+    m_ForceRayTracingRasterFallback = false;
+    m_RTDebugView = Kite::RTDebugViewMode::None;
     SyncEditorRenderSettingsToProject();
 }
 

@@ -13,6 +13,7 @@
 #include "Passes/PostProcessPass.hpp"
 #include "Passes/RayTracedShadowPass.hpp"
 #include "Passes/RayTracedReflectionPass.hpp"
+#include "Passes/RTDebugViewPass.hpp"
 #include "Passes/ReflectionCapturePass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
 #include "Passes/ScreenSpaceReflectionPass.hpp"
@@ -149,6 +150,9 @@ namespace Kite {
         }
         if (m_RayTracedReflectionPass && lt.UseRTReflections) {
             m_RayTracedReflectionPass->StampCompletion(frameCompletion);
+        }
+        if (m_RTDebugViewPass && settings.RTDebugView != RTDebugViewMode::None) {
+            m_RTDebugViewPass->StampCompletion(frameCompletion);
         }
         if (sh.UseVSM && fs.ActiveVSMManager && m_VSMRenderPass) {
             fs.ActiveVSMManager->MarkSlotSubmitted(frameCompletion);

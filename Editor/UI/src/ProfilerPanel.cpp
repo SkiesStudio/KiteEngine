@@ -619,6 +619,36 @@ namespace Kite {
                     }
                 }
 
+                if (ImGui::CollapsingHeader("Ray Tracing 2.0 (M47)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    const auto& rt = renderDiag.RayTracingTelemetry;
+                    ImGui::Text("Status: %s (%s) | HW Tier %u [RQ=%s Pipeline=%s OMM=%s]",
+                                rt.Active ? "Active" : "Standby",
+                                rt.EffectiveMode.c_str(),
+                                rt.HardwareTier,
+                                rt.RayQuerySupported ? "Yes" : "No",
+                                rt.PipelineSupported ? "Yes" : "No",
+                                rt.OpacityMicromapSupported ? "Yes" : "No");
+                    ImGui::Text("Features: Shadows=%s | Reflections=%s | RT-DDGI=%s | Fallback=%s",
+                                rt.ShadowPassActive ? "Active" : "Off",
+                                rt.ReflectionPassActive ? "Active" : "Off",
+                                rt.DDGIActive ? "Active" : "Off",
+                                rt.FallbackActive ? "Yes" : "No");
+                    ImGui::Text("AS: StaticBLAS=%u | DynRefits=%u | TLAS=%u (Culled=%u) | PendingCompact=%u | MatLUT=%u",
+                                rt.CachedStaticBLASCount,
+                                rt.ActiveDynamicBLASRefits,
+                                rt.TLASInstanceCount,
+                                rt.CulledInstanceCount,
+                                rt.PendingCompactionCount,
+                                rt.MaterialLUTEntryCount);
+                    ImGui::Text("AS Memory: BLAS=%.2f MB | TLAS=%.2f MB | Scratch=%.2f MB",
+                                BytesToMB(rt.BLASMemoryBytes),
+                                BytesToMB(rt.TLASMemoryBytes),
+                                BytesToMB(rt.ScratchMemoryBytes));
+                    if (!rt.Diagnostic.empty()) {
+                        ImGui::TextDisabled("RT Diagnostic: %s", rt.Diagnostic.c_str());
+                    }
+                }
+
                 {
                     const auto& dt = renderDiag.DDGITelemetry;
                     const ImGuiTreeNodeFlags ddgiFlags = dt.Active ? ImGuiTreeNodeFlags_DefaultOpen : 0;
@@ -890,7 +920,16 @@ namespace Kite {
                                 nt.VisualizeMode.c_str(),
                                 BytesToMB(nt.PagePoolUsedBytes));
                     const auto& vt = renderDiag.VSMTelemetry;
+                    const auto& rt = renderDiag.RayTracingTelemetry;
                     const auto& st = renderDiag.SkeletalNaniteTelemetry;
+                    ImGui::Text("RayTracing (M47): %s (%s) | BLAS=%u (%.2f MB) | TLAS=%u (%.2f MB) | Scratch=%.2f MB",
+                                rt.Active ? "Active" : "Off",
+                                rt.EffectiveMode.c_str(),
+                                rt.CachedStaticBLASCount,
+                                BytesToMB(rt.BLASMemoryBytes),
+                                rt.TLASInstanceCount,
+                                BytesToMB(rt.TLASMemoryBytes),
+                                BytesToMB(rt.ScratchMemoryBytes));
                     ImGui::Text("VSM: %s (%s) | Hit=%.1f%% | Pages=%u/%u | Pool=%.2f MB | SkelNanite: Skins=%u Clusters=%u",
                                 vt.Active ? "Active" : "Off",
                                 vt.EffectiveShadowRoute.c_str(),

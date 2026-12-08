@@ -106,7 +106,7 @@ float3 RTReflEvaluateHit(KiteRTHitSurface hit, float3 rayOrigin, float3 viewDirF
         float3 shadowOrg = KiteRTNormalOffsetRayOrigin(hit.WorldPos, hit.WorldNormal, 0.025);
         sunVis = KiteTraceVisibilityRay(
             g_SceneTLAS, g_InstanceMeta, g_GeoVertices, g_GeoIndices,
-            shadowOrg, sunDir, 0.005, maxDist, 0xFFu, 0.5) ? 1.0 : 0.0;
+            shadowOrg, sunDir, 0.005, maxDist, KITE_RT_MASK_SHADOW, 0.5) ? 1.0 : 0.0;
     }
 
     float3 albedo = max(hit.Albedo.rgb, 0.0);
@@ -198,7 +198,7 @@ void CSTrace(uint3 dtid : SV_DispatchThreadID) {
         float mipLevel = clamp(roughness * 3.0, 0.0, 4.0);
         KiteRTHitSurface hit = KiteTraceClosestHitSurface(
             g_SceneTLAS, g_InstanceMeta, g_GeoVertices, g_GeoIndices,
-            rayOrigin, R, 0.01, maxDist, 0xFFu, mipLevel, false);
+            rayOrigin, R, 0.01, maxDist, KITE_RT_MASK_REFLECTION, mipLevel, false);
         if (hit.Hit) {
             radiance = RTReflEvaluateHit(hit, rayOrigin, -R, maxDist);
         } else {

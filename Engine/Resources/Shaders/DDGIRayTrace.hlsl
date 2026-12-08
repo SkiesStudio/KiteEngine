@@ -121,7 +121,7 @@ void CSTraceProbes(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThreadID)
         ray.TMax = maxDist;
 
         RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-        q.TraceRayInline(g_SceneTLAS, RAY_FLAG_NONE, 0xFFu, ray);
+        q.TraceRayInline(g_SceneTLAS, RAY_FLAG_NONE, KITE_RT_MASK_GI, ray);
         while (q.Proceed()) {
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
                 if (KiteEvaluateCutoutAlphaCandidate(

@@ -817,6 +817,9 @@ namespace Kite {
             rmi.DecalReceiverMask = mc.ReceiveDecals ? (mc.DecalReceiverMask & entityLayerBit) : 0u;
             rmi.LightChannelMask = mc.LightChannelMask;
             rmi.MaxWPOExtent = std::max(0.0f, mc.MaxWPOExtent);
+            rmi.RTParticipation = mc.RTParticipation;
+            rmi.CastRTShadows = mc.CastRTShadows;
+            rmi.VisibleInRTReflections = mc.VisibleInRTReflections;
             world.Meshes.push_back(rmi);
         }
 

@@ -132,6 +132,7 @@ namespace Kite {
         bs.RayTracingASManagerPtr = m_RayTracingASManager.get();
         bs.RayTracedShadowPass = m_RayTracedShadowPass.get();
         bs.RayTracedReflectionPass = m_RayTracedReflectionPass.get();
+        bs.RTDebugViewPass = m_RTDebugViewPass.get();
         bs.VisibilityBufferScenePass = m_VisibilityBufferScenePass.get();
         bs.DecalBufferPass = m_DecalBufferPass.get();
         bs.VSMRenderPass = m_VSMRenderPass.get();

@@ -8,6 +8,7 @@ add_executable(KiteEditor
     src/Services/EditorMenuBar.cpp
     src/Services/SelectionService.cpp
     src/Services/ViewportController.cpp
+    src/Services/ViewportController_RayTracing.cpp
     src/Services/ViewportSceneWindow.cpp
     src/Services/ViewportGizmos.cpp
     src/Services/ViewportSunOrbitHelper.cpp

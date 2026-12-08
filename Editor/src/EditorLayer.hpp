@@ -126,6 +126,9 @@ public:
         std::optional<int> HiZLevel;
         std::optional<int> NaniteVisualizeMode;
         std::optional<int> AtmoDebugView;
+        std::optional<bool> RayTracing, RTShadows, RTReflections, RTForceFallback;
+        std::optional<int> RTQualityPreset, RTDebugView, RTShadowSamples, SSRBackend;
+        std::optional<float> RayTracingMaxDistance;
     };
     void ApplyRenderFXOverride(const RenderFXOverride& state);
     void SetNaniteVisualizeMode(Kite::NaniteVisualizeMode mode) { m_NaniteVisualizeMode = mode; }
@@ -181,6 +184,8 @@ private:
     void RenderWorkspaceTabBar(float yPos, float height);
     void RenderViewportHeaderBar();
     void RenderFXPopup();
+    void RenderRayTracingFXSection(bool& fxChanged, bool& rtPresetSelected, void (*fxTooltip)(const char*));
+    void ApplyRayTracingFXOverride(const RenderFXOverride& state);
     void RenderDebugOverlayPopup();
     void RenderNaniteVisualizePopup();
     bool IsViewportFogEnabled() const;
@@ -308,6 +313,15 @@ private:
     int m_HiZVisualizationLevel = -1;
     Kite::NaniteVisualizeMode m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
     Kite::AtmoDebugViewMode m_AtmoDebugView = Kite::AtmoDebugViewMode::None;
+    Kite::RTDebugViewMode m_RTDebugView = Kite::RTDebugViewMode::None;
+    int m_RTQualityPreset = 0;
+    bool m_EnableRayTracing = false;
+    bool m_EnableRTShadows = true;
+    bool m_EnableRTReflections = true;
+    int m_SSRBackend = 0;
+    int m_RTShadowSamples = 1;
+    float m_RayTracingMaxDistance = 250.0f;
+    bool m_ForceRayTracingRasterFallback = false;
     bool m_PinRenderFXPopup = false;
     Kite::SceneRenderSettings m_LastRenderSettings;
     std::vector<std::string> m_LastMainViewFallbacks;

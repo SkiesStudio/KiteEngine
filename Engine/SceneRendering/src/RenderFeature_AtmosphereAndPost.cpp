@@ -8,6 +8,9 @@
 #include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/PostProcessPass.hpp"
+#include "Passes/RTDebugViewPass.hpp"
+#include "Passes/RayTracedShadowPass.hpp"
+#include "Passes/RayTracedReflectionPass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
 #include "Passes/SceneFrameState.hpp"
 #include "Passes/ShadowPass.hpp"
@@ -273,6 +276,75 @@ namespace Kite {
                     const bool useFXAAStage = base->UseFXAA && !pp->UseTAA;
 
                     const auto atmoDebug = ctx.Settings ? ctx.Settings->AtmoDebugView : AtmoDebugViewMode::None;
+                    const auto rtDebug = ctx.Settings ? ctx.Settings->RTDebugView : RTDebugViewMode::None;
+                    const bool rtDebugActive =
+                        (rtDebug != RTDebugViewMode::None) &&
+                        (atmoDebug == AtmoDebugViewMode::None) &&
+                        bs->RTDebugViewPass && bs->RTDebugViewPass->IsInitialized() &&
+                        base->UseToneMap && base->SampleCount == 1u &&
+                        base->SceneDepthHasSRV && base->SceneDepthWrapper && base->SceneDepthWrapper->IsValid();
+
+                    RenderGraph::Resource toneMapInputRes = pp->ToneMapInputRes;
+                    RHI::RHITexture* toneMapInputTex = pp->ToneMapInputTex;
+                    bool effectiveBloom = pp->UseBloom;
+                    bool effectiveAutoExp = pp->UseAutoExposure;
+                    bool effectiveDOF = pp->UseDOF;
+                    bool effectiveMB = pp->UseMotionBlur;
+                    if (rtDebugActive) {
+                        RHI::RHITexture* rtDbgOut = bs->RTDebugViewPass->EnsureDebugTarget(base->Width, base->Height);
+                        if (rtDbgOut && rtDbgOut->IsValid()) {
+                            const auto rtDbgRes = ctx.Graph->Import("RTDebugViewOut", rtDbgOut->GetNative(), false);
+                            const auto* lt = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardLighting>() : nullptr;
+                            RHI::RHITexture* rtShadTex = (fs->UseRTShadows && bs->RayTracedShadowPass)
+                                ? bs->RayTracedShadowPass->GetResolvedMaskTexture(base->ViewKey) : nullptr;
+                            RHI::RHITexture* rtReflTex = (lt && lt->UseRTReflections && bs->RayTracedReflectionPass)
+                                ? bs->RayTracedReflectionPass->GetResolvedReflectionTexture(base->ViewKey) : nullptr;
+                            const RenderGraph::Resource rtReflRes = (rtReflTex && rtReflTex->IsValid())
+                                ? ctx.Graph->Import("RTReflDebugSrc", rtReflTex->GetNative(), true) : UINT32_MAX;
+                            const bool ddgiValid = lt && lt->UseDDGI &&
+                                lt->DDGIIrradTex && lt->DDGIIrradTex->IsValid() &&
+                                lt->DDGIDistTex && lt->DDGIDistTex->IsValid() &&
+                                lt->DDGIOutput != UINT32_MAX && lt->DDGIDistanceOutput != UINT32_MAX;
+                            bs->RTDebugViewPass->SetFrameInputs({
+                                true,
+                                rtDebug,
+                                base->Width,
+                                base->Height,
+                                bs->ViewProjZO,
+                                ctx.World,
+                                &view.Camera,
+                                ctx.Settings,
+                                bs->RayTracingASManagerPtr,
+                                base->SceneDepthWrapper,
+                                pp->ToneMapInputTex,
+                                rtShadTex,
+                                rtReflTex,
+                                ddgiValid ? lt->DDGIIrradTex : nullptr,
+                                ddgiValid ? lt->DDGIDistTex : nullptr,
+                                ddgiValid,
+                                &fs->DDGIPlanData.Constants,
+                                base->SceneDepth,
+                                pp->ToneMapInputRes,
+                                (fs->UseRTShadows && rtShadTex) ? fs->RTShadowMaskRes : UINT32_MAX,
+                                rtReflRes,
+                                ddgiValid ? lt->DDGIOutput : UINT32_MAX,
+                                ddgiValid ? lt->DDGIDistanceOutput : UINT32_MAX,
+                                rtDbgRes,
+                                dispatchPtr
+                            });
+                            toneMapInputRes = rtDbgRes;
+                            toneMapInputTex = rtDbgOut;
+                            effectiveBloom = false;
+                            effectiveAutoExp = false;
+                            effectiveDOF = false;
+                            effectiveMB = false;
+                        } else {
+                            bs->RTDebugViewPass->SetFrameInputs({});
+                        }
+                    } else if (bs->RTDebugViewPass) {
+                        bs->RTDebugViewPass->SetFrameInputs({});
+                    }
+
                     const bool atmoValid = atmo && atmo->UsePhysicalAtmosphere;
                     const RenderGraph::Resource dbgTransRes =
                         (atmoValid && atmo->TransmittanceLUT && atmo->TransmittanceLUT->IsValid() && atmo->TransmittanceRes != UINT32_MAX)
@@ -303,12 +375,12 @@ namespace Kite {
                           pp->BloomInputRes, pp->AEInputRes, exposureHistogram, exposureOutput,
                           pp->TAAInputRes, pp->TAADepthRes, pp->VelocityTarget, pp->ReactiveTarget,
                           pp->TAAHistoryRead, pp->TAAHistoryWrite, pp->TAAHistoryDepth, pp->MotionDepth, pp->BloomResources,
-                          pp->UseBloom, pp->UseAutoExposure, pp->UseTAA, pp->UseVelocity,
+                          effectiveBloom, effectiveAutoExp, pp->UseTAA, pp->UseVelocity,
                           pp->UseReactive, base->UseToneMap, useFXAAStage, pp->ResetAutoExposure,
                           true, pp->AENeedsCopy, pp->BloomNeedsCopy, pp->TAANeedsSourceCopy,
                           pp->TAANeedsDepthCopy, pp->TAACopyColorToScene,
-                          pp->BloomOutputRes, pp->TAAInputRes, pp->TAADepthRes, pp->ToneMapInputRes,
-                          pp->UseDOF, pp->UseMotionBlur, pp->DOFNeedsDepthCopy, pp->MotionBlurNeedsDepthCopy,
+                          pp->BloomOutputRes, pp->TAAInputRes, pp->TAADepthRes, toneMapInputRes,
+                          effectiveDOF, effectiveMB, pp->DOFNeedsDepthCopy, pp->MotionBlurNeedsDepthCopy,
                           pp->DOFInputRes, pp->DOFDepthRes, pp->DOFOutputRes,
                           pp->MotionBlurInputRes, pp->MotionBlurDepthRes, pp->MotionBlurOutputRes,
                           atmoDebug, dbgTransRes, dbgSkyRes, dbgAerialRes, dbgIBLCubeRes },
@@ -320,7 +392,7 @@ namespace Kite {
                         base->SceneTargetFormat, base->DisplayColorFormat, base->Width, base->Height,
                         outputExtent.x, outputExtent.y,
                         view.Jitter.x, view.Jitter.y, view.DeltaTime, pp->ResetAutoExposure,
-                        pp->UseBloom, pp->UseAutoExposure, pp->UseTAA, pp->UseVelocity, pp->UseReactive,
+                        effectiveBloom, effectiveAutoExp, pp->UseTAA, pp->UseVelocity, pp->UseReactive,
                         base->UseToneMap, useFXAAStage,
                         pp->HistoryRead, pp->HistoryWrite, pp->VelocityTex, pp->ReactiveTex,
                         pp->HistoryDepth, pp->MotionPreviousDepth,
@@ -329,8 +401,8 @@ namespace Kite {
                         true, pp->AENeedsCopy, pp->BloomNeedsCopy, pp->TAANeedsSourceCopy,
                         pp->TAANeedsDepthCopy, pp->TAACopyColorToScene,
                         pp->AEInputTex, pp->BloomInputTex, pp->BloomOutputTex,
-                        pp->TAAInputTex, pp->TAADepthTex, pp->ToneMapInputTex, pp->BloomTargets,
-                        pp->UseDOF, pp->UseMotionBlur, pp->DOFNeedsDepthCopy, pp->MotionBlurNeedsDepthCopy,
+                        pp->TAAInputTex, pp->TAADepthTex, toneMapInputTex, pp->BloomTargets,
+                        effectiveDOF, effectiveMB, pp->DOFNeedsDepthCopy, pp->MotionBlurNeedsDepthCopy,
                         bs->ProjZO, static_cast<uint32_t>(ctx.View->GetFrameIndex()),
                         pp->DOFInputTex, pp->DOFDepthTex, pp->DOFOutputTex,
                         pp->MotionBlurInputTex, pp->MotionBlurDepthTex, pp->MotionBlurOutputTex,
@@ -375,6 +447,9 @@ namespace Kite {
                         }
                         if (bs->GeometrySurfacePass) {
                             AddPass(scheduler, *bs, bs->GeometrySurfacePass->ReactiveMaskStage());
+                        }
+                        if (bs->RTDebugViewPass) {
+                            AddPass(scheduler, *bs, *bs->RTDebugViewPass);
                         }
                         if (bs->PostProcessPass) {
                             AddPass(scheduler, *bs, *bs->PostProcessPass);

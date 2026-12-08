@@ -98,6 +98,15 @@ namespace Kite {
         bool EnableClusteredLighting = true;
         bool EnableBindlessMaterials = true;
         bool EnableDecals = true;
+
+        // M47 Hardware Ray Tracing 2.0 Settings (Off by default for M30..M46 backward compatibility)
+        bool EnableRayTracing = false;
+        int RTQualityPreset = 0; // 0=Off, 1=Medium, 2=High, 3=Ultra, 4=Custom
+        bool EnableRTShadows = true;
+        bool EnableRTReflections = true;
+        int SSRBackend = 0; // 0=StochasticHiZ, 1=RTReflection
+        int RTShadowSamplesPerPixel = 1;
+        float RayTracingMaxDistance = 250.0f;
     };
 
     struct ProjectPhysicsSettings {

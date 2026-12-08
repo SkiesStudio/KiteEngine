@@ -1,9 +1,19 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectRenderSettingsSync.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/RayTracingData.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderCapabilities.hpp>
 #include <Kite/RenderDiagnostics.hpp>
 #include <Kite/RenderGraph.hpp>
+#include <Kite/RenderQualityPreset.hpp>
+#include <Kite/Scene.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/RHI/RHIShaderLibrary.hpp>
+#include <filesystem>
 #include <Kite/RHI/RHIAccelerationStructure.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
@@ -311,6 +321,142 @@ void ClosestHitMain(inout Payload p, in BuiltInTriangleIntersectionAttributes at
                                 std::string("lib_6_6 ") + fmtName + " reflection missing g_Output at u0 space1");
                 }
             }
+
+            // 3b. RTDebugView.hlsl both permutations (SM 6.0 screen buffers + SM 6.6 RayQuery) on DXIL + SPIRV
+            auto& shaderLib = RHIShaderLibrary::Get();
+            const std::filesystem::path prevRoot = shaderLib.GetShaderRootDirectory();
+            shaderLib.SetShaderRootDirectory(std::filesystem::path(KITE_SOURCE_DIR) / "Engine/Resources/Shaders");
+            LoadedShaderSource rtDbgLoaded{};
+            std::string rtDbgErr;
+            const bool loadedDbg = shaderLib.LoadShader("RTDebugView.hlsl", rtDbgLoaded, &rtDbgErr);
+            ok &= Check(loadedDbg, "Failed to load RTDebugView.hlsl: " + rtDbgErr);
+            if (loadedDbg) {
+                for (RHIShaderFormat fmt : { RHIShaderFormat::DXIL, RHIShaderFormat::SPIRV }) {
+                    const char* fmtName = (fmt == RHIShaderFormat::SPIRV) ? "SPIRV" : "DXIL";
+                    for (int rqMode = 0; rqMode <= 1; ++rqMode) {
+                        RHIShaderCompileDesc dDesc{};
+                        dDesc.Source = rtDbgLoaded.Source;
+                        dDesc.SourcePath = rtDbgLoaded.VirtualPath;
+                        dDesc.IncludeDirs = rtDbgLoaded.IncludeDirs;
+                        dDesc.EntryPoint = rqMode ? "CSDebugRayQuery" : "CSDebugScreenBuffers";
+                        dDesc.Stage = RHIShaderStage::Compute;
+                        dDesc.Format = fmt;
+                        dDesc.ShaderModel = rqMode ? "6_6" : "6_0";
+                        dDesc.HLSLVersion = "2021";
+                        dDesc.Optimization = true;
+                        dDesc.EnableVulkanDXLayout = true;
+                        dDesc.VulkanTargetEnv = "vulkan1.3";
+                        dDesc.Macros = { { "KITE_RT_DEBUG_RAYQUERY", rqMode ? "1" : "0" } };
+                        const auto resDbg = compiler.Compile(dDesc);
+                        ok &= Check(resDbg.Success && resDbg.Bytecode.IsValid(),
+                                    std::string("RTDebugView.hlsl ") + dDesc.EntryPoint + " failed (" + fmtName + "): " + resDbg.ErrorMessage);
+                    }
+                }
+            }
+            shaderLib.SetShaderRootDirectory(prevRoot);
+        }
+
+        // 4. M47-D1.1 RT Quality Presets, ProjectSettings round-trip, and Entity RT flags YAML serialization
+        {
+            SceneRenderSettings rtPresetCfg{};
+            ApplyRayTracingPreset(rtPresetCfg, RayTracingQualityPreset::Ultra);
+            ok &= Check(rtPresetCfg.EnableRayTracing && rtPresetCfg.EnableRTShadows && rtPresetCfg.EnableRTReflections &&
+                        rtPresetCfg.SSRBackend == SSRBackendMode::RTReflection && rtPresetCfg.RTShadowSamplesPerPixel == 4u &&
+                        DetectRayTracingPreset(rtPresetCfg) == RayTracingQualityPreset::Ultra,
+                        "ApplyRayTracingPreset(Ultra) must configure Ultra RT budgets and round-trip through DetectRayTracingPreset");
+
+            ApplyRayTracingPreset(rtPresetCfg, RayTracingQualityPreset::Medium);
+            ok &= Check(rtPresetCfg.EnableRayTracing && rtPresetCfg.EnableRTShadows && !rtPresetCfg.EnableRTReflections &&
+                        rtPresetCfg.SSRBackend == SSRBackendMode::StochasticHiZ &&
+                        DetectRayTracingPreset(rtPresetCfg) == RayTracingQualityPreset::Medium,
+                        "ApplyRayTracingPreset(Medium) must enable RT Shadows only and round-trip through DetectRayTracingPreset");
+
+            rtPresetCfg.RTShadowSamplesPerPixel = 6u;
+            ok &= Check(DetectRayTracingPreset(rtPresetCfg) == RayTracingQualityPreset::Custom,
+                        "Modifying RT samples must detect Custom RT preset");
+
+            RayTracingQualityPreset parsedRT = RayTracingQualityPreset::Off;
+            ok &= Check(ParseRayTracingPreset("high", parsedRT) && parsedRT == RayTracingQualityPreset::High,
+                        "ParseRayTracingPreset('high') failed");
+
+            std::error_code ec;
+            const std::filesystem::path tmpProj = std::filesystem::temp_directory_path(ec) / "KiteM47_PresetRoundTrip.kiteproj";
+            {
+                auto pOut = std::make_shared<Project>();
+                auto& rs = pOut->GetConfig().RenderSettings;
+                rs.EnableRayTracing = true;
+                rs.RTQualityPreset = static_cast<int>(RayTracingQualityPreset::High);
+                rs.EnableRTShadows = true;
+                rs.EnableRTReflections = true;
+                rs.SSRBackend = static_cast<int>(SSRBackendMode::RTReflection);
+                rs.RTShadowSamplesPerPixel = 2;
+                rs.RayTracingMaxDistance = 310.0f;
+                pOut->GetConfig().HasAuthoredRenderSettings = true;
+                ProjectSerializer serOut(pOut);
+                ok &= Check(serOut.Serialize(tmpProj), "ProjectSerializer::Serialize failed for M47 RT settings");
+            }
+            {
+                auto pIn = std::make_shared<Project>();
+                ProjectSerializer serIn(pIn);
+                ok &= Check(serIn.Deserialize(tmpProj), "ProjectSerializer::Deserialize failed for M47 RT settings");
+                const auto& rs = pIn->GetConfig().RenderSettings;
+                ok &= Check(rs.EnableRayTracing && rs.RTQualityPreset == static_cast<int>(RayTracingQualityPreset::High) &&
+                            rs.EnableRTShadows && rs.EnableRTReflections &&
+                            rs.SSRBackend == static_cast<int>(SSRBackendMode::RTReflection) &&
+                            rs.RTShadowSamplesPerPixel == 2 && std::abs(rs.RayTracingMaxDistance - 310.0f) < 0.01f,
+                            "M47 ProjectRenderSettings must round-trip cleanly through ProjectSerializer");
+                SceneRenderSettings dst{};
+                RenderSettingsSync::ApplyToSceneSettings(rs, dst);
+                ok &= Check(dst.EnableRayTracing && dst.RTQualityPreset == RayTracingQualityPreset::High &&
+                            dst.SSRBackend == SSRBackendMode::RTReflection,
+                            "RenderSettingsSync::ApplyToSceneSettings must propagate M47 RT fields");
+            }
+            std::filesystem::remove(tmpProj, ec);
+
+            Scene srcScene;
+            Entity eStatic = srcScene.CreateEntity("RTProxyTestMesh");
+            auto& mc = eStatic.AddComponent<MeshInstance3D>();
+            mc.AssetPath = "builtin://cube";
+            mc.RTParticipation = RTParticipationMode::ForceInclude;
+            mc.CastRTShadows = false;
+            mc.VisibleInRTReflections = false;
+
+            Entity eSkel = srcScene.CreateEntity("RTSkelExcluded");
+            auto& skc = eSkel.AddComponent<SkeletalMeshComponent>();
+            skc.RTParticipation = RTParticipationMode::ExcludeFromRT;
+            skc.CastRTShadows = false;
+            skc.VisibleInRTReflections = true;
+
+            SceneSerializer sSerOut(&srcScene);
+            const std::string yamlText = sSerOut.SerializeToString();
+
+            Scene dstScene;
+            SceneSerializer sSerIn(&dstScene);
+            ok &= Check(sSerIn.DeserializeFromString(yamlText), "SceneSerializer round-trip failed for M47 entity RT flags");
+            auto staticView = dstScene.GetRegistry().view<TagComponent, MeshInstance3D>();
+            bool foundStatic = false, foundSkel = false;
+            for (auto ent : staticView) {
+                const auto& tc = staticView.get<TagComponent>(ent);
+                const auto& m = staticView.get<MeshInstance3D>(ent);
+                if (tc.Tag == "RTProxyTestMesh") {
+                    foundStatic = true;
+                    ok &= Check(m.RTParticipation == RTParticipationMode::ForceInclude &&
+                                !m.CastRTShadows && !m.VisibleInRTReflections,
+                                "MeshInstance3D RTParticipation/CastRTShadows/VisibleInRTReflections YAML round-trip mismatch");
+                }
+            }
+            auto skelView = dstScene.GetRegistry().view<TagComponent, SkeletalMeshComponent>();
+            for (auto ent : skelView) {
+                const auto& tc = skelView.get<TagComponent>(ent);
+                const auto& s = skelView.get<SkeletalMeshComponent>(ent);
+                if (tc.Tag == "RTSkelExcluded") {
+                    foundSkel = true;
+                    ok &= Check(s.RTParticipation == RTParticipationMode::ExcludeFromRT &&
+                                !s.CastRTShadows && s.VisibleInRTReflections,
+                                "SkeletalMeshComponent RTParticipation YAML round-trip mismatch");
+                }
+            }
+            ok &= Check(foundStatic && foundSkel, "Missing round-tripped entities with M47 RT flags");
         }
 
         if (ok) {

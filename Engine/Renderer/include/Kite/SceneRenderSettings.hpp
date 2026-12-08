@@ -61,6 +61,48 @@ namespace Kite {
         }
     }
 
+    enum class RayTracingQualityPreset : uint8_t {
+        Off    = 0,
+        Medium = 1,
+        High   = 2,
+        Ultra  = 3,
+        Custom = 4
+    };
+    inline constexpr uint32_t kRayTracingQualityPresetCount = 5u;
+
+    inline const char* RayTracingQualityPresetName(RayTracingQualityPreset preset) {
+        switch (preset) {
+            case RayTracingQualityPreset::Off:    return "Off";
+            case RayTracingQualityPreset::Medium: return "Medium";
+            case RayTracingQualityPreset::High:   return "High";
+            case RayTracingQualityPreset::Ultra:  return "Ultra";
+            case RayTracingQualityPreset::Custom: return "Custom";
+            default:                              return "Off";
+        }
+    }
+
+    enum class RTDebugViewMode : uint8_t {
+        None        = 0,
+        ASBounds    = 1,
+        RayHitDist  = 2,
+        ShadowMask  = 3,
+        Reflections = 4,
+        DDGI        = 5
+    };
+    inline constexpr uint32_t kRTDebugViewModeCount = 6u;
+
+    inline const char* RTDebugViewModeName(RTDebugViewMode mode) {
+        switch (mode) {
+            case RTDebugViewMode::None:        return "None";
+            case RTDebugViewMode::ASBounds:    return "AS Bounds & Triangles";
+            case RTDebugViewMode::RayHitDist:  return "Ray Hit Distance";
+            case RTDebugViewMode::ShadowMask:  return "RT Shadow Mask";
+            case RTDebugViewMode::Reflections: return "RT Reflections";
+            case RTDebugViewMode::DDGI:        return "RT-DDGI Irradiance";
+            default:                           return "None";
+        }
+    }
+
     enum class RenderQualityPreset : uint8_t {
         Low    = 0,
         Medium = 1,
@@ -247,6 +289,8 @@ namespace Kite {
         float RayTracingMaxDistance = 250.0f;
         float RayTracingFoliageCullDistance = 90.0f;
         bool RayTracingPreferProxy = true;
+        RayTracingQualityPreset RTQualityPreset = RayTracingQualityPreset::Off;
+        RTDebugViewMode RTDebugView = RTDebugViewMode::None;
         bool EnableRTShadows = true;
         bool EnableRTReflections = true;
         float RTShadowMaxLocalDistance = 60.0f;

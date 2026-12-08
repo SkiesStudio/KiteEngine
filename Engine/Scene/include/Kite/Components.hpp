@@ -2,6 +2,7 @@
 #include <Kite/DataComponents.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
+#include <Kite/RayTracingData.hpp>
 #include <Kite/Material.hpp>
 #include <Kite/MaterialGraphProgram.hpp>
 #include <Kite/FileSystem.hpp>
@@ -41,6 +42,9 @@ namespace Kite {
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
         uint32_t LightChannelMask = 0xFFFFFFFFu;
         float MaxWPOExtent = 0.0f;
+        RTParticipationMode RTParticipation = RTParticipationMode::Default;
+        bool CastRTShadows = true;
+        bool VisibleInRTReflections = true;
 
         MeshInstance3D() = default;
         MeshInstance3D(int patternMode, float tileScale, const glm::vec4& c1, const glm::vec4& c2)

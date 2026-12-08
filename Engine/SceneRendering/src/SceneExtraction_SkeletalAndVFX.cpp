@@ -108,6 +108,9 @@ namespace Kite::Detail::SceneExtract {
             skin.SourceSkinnedMesh = mesh.Mesh;
             skin.Color = mesh.Color1;
             skin.CastsShadows = mesh.CastShadows;
+            skin.RTParticipation = mesh.RTParticipation;
+            skin.CastRTShadows = mesh.CastRTShadows;
+            skin.VisibleInRTReflections = mesh.VisibleInRTReflections;
             const uint32_t entityLayerBit = 1u << (GetEntityLayerIndex(registry, entity) & 31u);
             skin.DecalReceiverMask = mesh.ReceiveDecals ? (mesh.DecalReceiverMask & entityLayerBit) : 0u;
             skin.LightChannelMask = mesh.LightChannelMask;

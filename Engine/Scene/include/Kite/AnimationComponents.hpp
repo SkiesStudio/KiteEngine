@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Kite/UUID.hpp>
+#include <Kite/RayTracingData.hpp>
 #include <Kite/SkeletalMesh.hpp>
 #include <Kite/Animator.hpp>
 #include <Kite/AnimationIK.hpp>
@@ -34,6 +35,9 @@ namespace Kite {
         glm::vec4 Color1{ 0.20f, 0.45f, 0.85f, 1.0f }; // Primary color
         glm::vec4 Color2{ 0.15f, 0.20f, 0.30f, 1.0f }; // Accent color
         bool CastShadows = true;
+        bool CastRTShadows = true;
+        bool VisibleInRTReflections = true;
+        RTParticipationMode RTParticipation = RTParticipationMode::Default;
         bool Visible = true;
         bool ReceiveDecals = true;
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;

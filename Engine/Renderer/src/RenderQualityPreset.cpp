@@ -431,7 +431,9 @@ namespace Kite {
                 : "Disabled (experimental opt-in only)";
         }
 
-        report.RayTracingPolicy = "Deferred (M16 Ray Tracing fallback)";
+        report.RayTracingPolicy = effective.EnableRayTracing
+            ? (std::string("Enabled (M47 ") + RayTracingQualityPresetName(DetectRayTracingPreset(effective)) + ")")
+            : std::string("Deferred (M16 Ray Tracing fallback)");
         if (effective.EnableVirtualShadowMaps && !isCompat) {
             report.VSMPoolMemoryBytes = ComputeVSMPhysicalPoolConfig(effective.VSMPhysicalPoolBudgetMB).PoolBytes;
         }
@@ -463,6 +465,99 @@ namespace Kite {
             report.DDGIPolicy.c_str());
         report.Summary = buf;
         return report;
+    }
+
+    bool ParseRayTracingPreset(const std::string& text, RayTracingQualityPreset& outPreset) {
+        std::string lower;
+        lower.reserve(text.size());
+        for (unsigned char c : text) lower.push_back(static_cast<char>(std::tolower(c)));
+        if (lower == "off" || lower == "0" || lower == "false") { outPreset = RayTracingQualityPreset::Off; return true; }
+        if (lower == "medium" || lower == "med" || lower == "1") { outPreset = RayTracingQualityPreset::Medium; return true; }
+        if (lower == "high" || lower == "2") { outPreset = RayTracingQualityPreset::High; return true; }
+        if (lower == "ultra" || lower == "3") { outPreset = RayTracingQualityPreset::Ultra; return true; }
+        if (lower == "custom" || lower == "4") { outPreset = RayTracingQualityPreset::Custom; return true; }
+        return false;
+    }
+
+    void ApplyRayTracingPreset(SceneRenderSettings& settings, RayTracingQualityPreset preset) {
+        settings.RTQualityPreset = preset;
+        switch (preset) {
+            case RayTracingQualityPreset::Off:
+                settings.EnableRayTracing = false;
+                settings.ForceRayTracingRasterFallback = false;
+                settings.EnableRTShadows = false;
+                settings.EnableRTReflections = false;
+                settings.SSRBackend = SSRBackendMode::StochasticHiZ;
+                settings.RTShadowSamplesPerPixel = 1u;
+                settings.RayTracingMaxInstances = 8192u;
+                settings.RayTracingMaxDistance = 250.0f;
+                break;
+            case RayTracingQualityPreset::Medium:
+                settings.EnableRayTracing = true;
+                settings.ForceRayTracingRasterFallback = false;
+                settings.EnableRTShadows = true;
+                settings.EnableRTReflections = false;
+                settings.SSRBackend = SSRBackendMode::StochasticHiZ;
+                settings.RTShadowSamplesPerPixel = 1u;
+                settings.RayTracingMaxInstances = 4096u;
+                settings.RayTracingMaxDistance = 150.0f;
+                break;
+            case RayTracingQualityPreset::High:
+                settings.EnableRayTracing = true;
+                settings.ForceRayTracingRasterFallback = false;
+                settings.EnableShadows = true;
+                settings.EnableRTShadows = true;
+                settings.EnableRTReflections = true;
+                settings.EnableSSR = true;
+                settings.SSRBackend = SSRBackendMode::RTReflection;
+                settings.RTShadowSamplesPerPixel = 2u;
+                settings.RayTracingMaxInstances = 8192u;
+                settings.RayTracingMaxDistance = 250.0f;
+                break;
+            case RayTracingQualityPreset::Ultra:
+                settings.EnableRayTracing = true;
+                settings.ForceRayTracingRasterFallback = false;
+                settings.EnableShadows = true;
+                settings.EnableRTShadows = true;
+                settings.EnableRTReflections = true;
+                settings.EnableSSR = true;
+                settings.SSRBackend = SSRBackendMode::RTReflection;
+                settings.RTShadowSamplesPerPixel = 4u;
+                settings.RayTracingMaxInstances = 16384u;
+                settings.RayTracingMaxDistance = 400.0f;
+                break;
+            case RayTracingQualityPreset::Custom:
+            default:
+                break;
+        }
+    }
+
+    RayTracingQualityPreset DetectRayTracingPreset(const SceneRenderSettings& settings) {
+        if (!settings.EnableRayTracing || settings.ForceRayTracingRasterFallback) {
+            return RayTracingQualityPreset::Off;
+        }
+        if (settings.EnableRTShadows && !settings.EnableRTReflections &&
+            settings.SSRBackend == SSRBackendMode::StochasticHiZ &&
+            settings.RTShadowSamplesPerPixel == 1u &&
+            settings.RayTracingMaxInstances == 4096u &&
+            std::abs(settings.RayTracingMaxDistance - 150.0f) < 1e-2f) {
+            return RayTracingQualityPreset::Medium;
+        }
+        if (settings.EnableRTShadows && settings.EnableRTReflections &&
+            settings.SSRBackend == SSRBackendMode::RTReflection &&
+            settings.RTShadowSamplesPerPixel == 2u &&
+            settings.RayTracingMaxInstances == 8192u &&
+            std::abs(settings.RayTracingMaxDistance - 250.0f) < 1e-2f) {
+            return RayTracingQualityPreset::High;
+        }
+        if (settings.EnableRTShadows && settings.EnableRTReflections &&
+            settings.SSRBackend == SSRBackendMode::RTReflection &&
+            settings.RTShadowSamplesPerPixel == 4u &&
+            settings.RayTracingMaxInstances == 16384u &&
+            std::abs(settings.RayTracingMaxDistance - 400.0f) < 1e-2f) {
+            return RayTracingQualityPreset::Ultra;
+        }
+        return RayTracingQualityPreset::Custom;
     }
 
 } // namespace Kite

@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/Types.hpp>
 #include <Kite/LocalShadowSettings.hpp>
+#include <Kite/RayTracingData.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/BuiltinMesh.hpp>
@@ -197,6 +198,9 @@ namespace Kite {
         float MaxDisplacementExtent = 0.0f;
         bool HasMotionHistory = false;
         bool CastsShadows = true;
+        RTParticipationMode RTParticipation = RTParticipationMode::Default;
+        bool CastRTShadows = true;
+        bool VisibleInRTReflections = true;
         bool Selected = false;
     };
     static_assert(std::is_trivially_copyable_v<RenderMeshInstance>,
@@ -606,6 +610,9 @@ namespace Kite {
         uint32_t LightChannelMask = 0xFFFFFFFFu;
         float MaxWPOExtent = 0.0f;
         bool CastsShadows = true;
+        RTParticipationMode RTParticipation = RTParticipationMode::Default;
+        bool CastRTShadows = true;
+        bool VisibleInRTReflections = true;
         bool Selected = false;
         bool Visible = true;
         bool EnableNaniteDeformation = false;

@@ -105,4 +105,8 @@ namespace Kite {
         const RenderBackendPolicy* policy = nullptr,
         const RHI::RHIDDGIAtlasExtent* ddgiGrid = nullptr);
 
+    KITE_API bool ParseRayTracingPreset(const std::string& text, RayTracingQualityPreset& outPreset);
+    KITE_API void ApplyRayTracingPreset(SceneRenderSettings& settings, RayTracingQualityPreset preset);
+    KITE_API RayTracingQualityPreset DetectRayTracingPreset(const SceneRenderSettings& settings);
+
 } // namespace Kite

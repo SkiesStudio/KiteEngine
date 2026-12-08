@@ -135,7 +135,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
                 if (dot(N, sampleDir) > 0.0) {
                     bool unoccluded = KiteTraceVisibilityRay(
                         g_SceneTLAS, g_InstanceMeta, g_GeoVertices, g_GeoIndices,
-                        rayOrigin, sampleDir, 0.005, maxDist, 0xFFu, 0.0);
+                        rayOrigin, sampleDir, 0.005, maxDist, KITE_RT_MASK_SHADOW, 0.0);
                     accum += unoccluded ? 1.0 : 0.0;
                 }
             }
@@ -170,7 +170,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             float3 sDir = RTShadowJitterDiskDirection(baseDir, tanLocal, xi);
             bool unoccluded = KiteTraceVisibilityRay(
                 g_SceneTLAS, g_InstanceMeta, g_GeoVertices, g_GeoIndices,
-                rayOrigin, sDir, 0.005, max(dist - 0.02, 0.01), 0xFFu, 0.0);
+                rayOrigin, sDir, 0.005, max(dist - 0.02, 0.01), KITE_RT_MASK_SHADOW, 0.0);
             accumL += unoccluded ? 1.0 : 0.0;
         }
         localVis[li] = accumL / float(spp);

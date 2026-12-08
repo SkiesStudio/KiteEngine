@@ -302,7 +302,25 @@ namespace Kite {
                 MakeProperty<MeshInstance3D, &MeshInstance3D::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask),
                 MakeProperty<MeshInstance3D, &MeshInstance3D::LightChannelMask>("LightChannelMask", PropertyType::Bitmask),
                 MakeProperty<MeshInstance3D, &MeshInstance3D::MaxWPOExtent>("MaxWPOExtent", PropertyType::Float)
-                    .WithRange(0.0f, 100.0f, 0.05f)
+                    .WithRange(0.0f, 100.0f, 0.05f),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::RTParticipation>("RTParticipation", PropertyType::Enum)
+                    .WithEnumNames({ "Default", "ForceInclude", "ExcludeFromRT" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string {
+                            switch (static_cast<RTParticipationMode>(v)) {
+                                case RTParticipationMode::ForceInclude: return "ForceInclude";
+                                case RTParticipationMode::ExcludeFromRT: return "ExcludeFromRT";
+                                default: return "Default";
+                            }
+                        },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            if (s == "ForceInclude" || s == "1") out = static_cast<uint64_t>(RTParticipationMode::ForceInclude);
+                            else if (s == "ExcludeFromRT" || s == "2") out = static_cast<uint64_t>(RTParticipationMode::ExcludeFromRT);
+                            else out = static_cast<uint64_t>(RTParticipationMode::Default);
+                            return true;
+                        }),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::CastRTShadows>("CastRTShadows", PropertyType::Bool),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::VisibleInRTReflections>("VisibleInRTReflections", PropertyType::Bool)
             };
             RegisterReflectedCodec<MeshInstance3D>(codecs, std::move(desc));
         }
@@ -2098,6 +2116,24 @@ namespace Kite {
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::Color1>("Color1", PropertyType::Color4),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::Color2>("Color2", PropertyType::Color4),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::CastShadows>("CastShadows", PropertyType::Bool),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::RTParticipation>("RTParticipation", PropertyType::Enum)
+                    .WithEnumNames({ "Default", "ForceInclude", "ExcludeFromRT" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string {
+                            switch (static_cast<RTParticipationMode>(v)) {
+                                case RTParticipationMode::ForceInclude: return "ForceInclude";
+                                case RTParticipationMode::ExcludeFromRT: return "ExcludeFromRT";
+                                default: return "Default";
+                            }
+                        },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            if (s == "ForceInclude" || s == "1") out = static_cast<uint64_t>(RTParticipationMode::ForceInclude);
+                            else if (s == "ExcludeFromRT" || s == "2") out = static_cast<uint64_t>(RTParticipationMode::ExcludeFromRT);
+                            else out = static_cast<uint64_t>(RTParticipationMode::Default);
+                            return true;
+                        }),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::CastRTShadows>("CastRTShadows", PropertyType::Bool),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::VisibleInRTReflections>("VisibleInRTReflections", PropertyType::Bool),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::Visible>("Visible", PropertyType::Bool),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::ReceiveDecals>("ReceiveDecals", PropertyType::Bool),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask),
@@ -2204,6 +2240,12 @@ namespace Kite {
                 CodecYaml::WriteVec4(out, "Color1", src->Color1);
                 CodecYaml::WriteVec4(out, "Color2", src->Color2);
                 out << "      CastShadows: " << (src->CastShadows ? "true" : "false") << "\n";
+                out << "      RTParticipation: "
+                    << (src->RTParticipation == RTParticipationMode::ForceInclude ? "ForceInclude"
+                        : (src->RTParticipation == RTParticipationMode::ExcludeFromRT ? "ExcludeFromRT" : "Default"))
+                    << "\n";
+                out << "      CastRTShadows: " << (src->CastRTShadows ? "true" : "false") << "\n";
+                out << "      VisibleInRTReflections: " << (src->VisibleInRTReflections ? "true" : "false") << "\n";
                 out << "      Visible: " << (src->Visible ? "true" : "false") << "\n";
                 out << "      ReceiveDecals: " << (src->ReceiveDecals ? "true" : "false") << "\n";
                 out << "      DecalReceiverMask: " << src->DecalReceiverMask << "\n";

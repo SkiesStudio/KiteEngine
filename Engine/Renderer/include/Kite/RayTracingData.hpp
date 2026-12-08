@@ -15,6 +15,19 @@ namespace Kite {
     inline constexpr uint32_t kRTInstanceFlagUsedRTPRProxy   = (1u << 4);
     inline constexpr uint32_t kRTInstanceFlagFoliage         = (1u << 5);
 
+    // Hardware TLAS instance inclusion mask bits (8-bit NRI/DXR/VK instanceMask)
+    inline constexpr uint8_t kRTMaskShadowCaster      = (1u << 0);
+    inline constexpr uint8_t kRTMaskReflectionVisible = (1u << 1);
+    inline constexpr uint8_t kRTMaskGIContributor     = (1u << 2);
+    inline constexpr uint8_t kRTMaskPrimaryDebug      = (1u << 3);
+    inline constexpr uint8_t kRTMaskAll               = 0xFFu;
+
+    enum class RTParticipationMode : uint8_t {
+        Default       = 0,
+        ForceInclude  = 1,
+        ExcludeFromRT = 2
+    };
+
     struct alignas(16) GPURayTracingInstanceMeta {
         uint32_t MaterialIndex = 0u;
         uint32_t InstanceFlags = 0u;

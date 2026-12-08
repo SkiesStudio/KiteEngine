@@ -129,6 +129,8 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
     renderSettings.HiZVisualizationLevel = m_HiZVisualizationLevel;
     renderSettings.NaniteVisualize = m_NaniteVisualizeMode;
     renderSettings.AtmoDebugView = m_AtmoDebugView;
+    renderSettings.RTDebugView = m_RTDebugView;
+    renderSettings.ForceRayTracingRasterFallback = m_ForceRayTracingRasterFallback;
     renderSettings.EnableVirtualShadowMaps = m_EnableVirtualShadowMaps && renderSettings.EnableShadows;
     renderSettings.VSMFilter = static_cast<Kite::VSMFilterMode>(std::clamp(m_VSMFilterMode, 0, 3));
     renderSettings.EnableAsyncCompute = m_EnableAsyncCompute;
@@ -971,6 +973,7 @@ void EditorLayer::RenderFXPopup() {
     };
     bool fxChanged = false;
     bool presetSelected = false;
+    bool rtPresetSelected = false;
     static constexpr const char* kQualityPresetItems[] = { "Low", "Medium", "High", "Ultra", "Custom" };
     int activePreset = m_QualityPreset;
     if (ImGui::Combo("Quality Preset##FXQualityPreset", &activePreset, kQualityPresetItems, 5) && activePreset != 4) {
@@ -1204,19 +1207,24 @@ void EditorLayer::RenderFXPopup() {
         }
         fxTooltip("Inspect Hillaire 2020 Transmittance LUT, Sky-View LUT, Aerial Perspective volume slice, or Dynamic Sky IBL cubemap in the viewport.");
     }
+    RenderRayTracingFXSection(fxChanged, rtPresetSelected, fxTooltip);
     if (ImGui::Button("Reset Render FX Defaults")) {
         ResetRenderFXDefaults();
         fxChanged = true;
     }
     fxTooltip("Restore standardized Editor/Runtime Render FX defaults and sync to active ProjectConfig.");
     if (fxChanged) {
+        Kite::SceneRenderSettings candidate{};
+        Kite::RenderSettingsSync::ApplyToSceneSettings(
+            BuildEditorProjectRenderSettings(), candidate,
+            m_ViewportFogOverride, true,
+            m_ViewportDDGIOverride, IsViewportDDGIEnabled(), std::nullopt);
+        candidate.ForceRayTracingRasterFallback = m_ForceRayTracingRasterFallback;
         if (!presetSelected) {
-            Kite::SceneRenderSettings candidate{};
-            Kite::RenderSettingsSync::ApplyToSceneSettings(
-                BuildEditorProjectRenderSettings(), candidate,
-                m_ViewportFogOverride, true,
-                m_ViewportDDGIOverride, IsViewportDDGIEnabled(), std::nullopt);
             m_QualityPreset = static_cast<int>(Kite::DetectRenderQualityPreset(candidate));
+        }
+        if (!rtPresetSelected) {
+            m_RTQualityPreset = static_cast<int>(Kite::DetectRayTracingPreset(candidate));
         }
         SyncEditorRenderSettingsToProject();
     }
@@ -1391,6 +1399,7 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
     }
     if (state.ProbeMaxProbes.has_value()) m_ReflectionCaptureMaxProbesPerFrame = std::clamp(*state.ProbeMaxProbes, 1, 8);
     if (state.ProbeMaxFaces.has_value()) m_ReflectionCaptureMaxFacesPerFrame = std::clamp(*state.ProbeMaxFaces, 1, 48);
+    ApplyRayTracingFXOverride(state);
     if (state.HDRViewport.has_value() && m_RHIViewport && m_RHIViewport->IsValid()) {
         m_RHIViewport->SetHDR(*state.HDRViewport);
         ClearRHIViewport();

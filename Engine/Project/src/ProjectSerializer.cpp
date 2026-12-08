@@ -185,6 +185,13 @@ namespace Kite {
         out << "    EnableClusteredLighting: " << (rs.EnableClusteredLighting ? "true" : "false") << "\n";
         out << "    EnableBindlessMaterials: " << (rs.EnableBindlessMaterials ? "true" : "false") << "\n";
         out << "    EnableDecals: " << (rs.EnableDecals ? "true" : "false") << "\n";
+        out << "    EnableRayTracing: " << (rs.EnableRayTracing ? "true" : "false") << "\n";
+        out << "    RTQualityPreset: " << rs.RTQualityPreset << "\n";
+        out << "    EnableRTShadows: " << (rs.EnableRTShadows ? "true" : "false") << "\n";
+        out << "    EnableRTReflections: " << (rs.EnableRTReflections ? "true" : "false") << "\n";
+        out << "    SSRBackend: " << rs.SSRBackend << "\n";
+        out << "    RTShadowSamplesPerPixel: " << rs.RTShadowSamplesPerPixel << "\n";
+        out << "    RayTracingMaxDistance: " << rs.RayTracingMaxDistance << "\n";
     }
 
     static void ClampPhysicsSettings(ProjectPhysicsSettings& cfg) {
@@ -358,6 +365,13 @@ namespace Kite {
         boolField("EnableClusteredLighting", rs.EnableClusteredLighting, def.EnableClusteredLighting);
         boolField("EnableBindlessMaterials", rs.EnableBindlessMaterials, def.EnableBindlessMaterials);
         boolField("EnableDecals", rs.EnableDecals, def.EnableDecals);
+        boolField("EnableRayTracing", rs.EnableRayTracing, def.EnableRayTracing);
+        intField("RTQualityPreset", rs.RTQualityPreset, def.RTQualityPreset);
+        boolField("EnableRTShadows", rs.EnableRTShadows, def.EnableRTShadows);
+        boolField("EnableRTReflections", rs.EnableRTReflections, def.EnableRTReflections);
+        intField("SSRBackend", rs.SSRBackend, def.SSRBackend);
+        intField("RTShadowSamplesPerPixel", rs.RTShadowSamplesPerPixel, def.RTShadowSamplesPerPixel);
+        floatField("RayTracingMaxDistance", rs.RayTracingMaxDistance, def.RayTracingMaxDistance);
 
         const std::string text = body.str();
         if (!text.empty()) {
@@ -942,6 +956,13 @@ namespace Kite {
                             else if (key == "EnableClusteredLighting") rs.EnableClusteredLighting = parseBool(val);
                             else if (key == "EnableBindlessMaterials") rs.EnableBindlessMaterials = parseBool(val);
                             else if (key == "EnableDecals") rs.EnableDecals = parseBool(val);
+                            else if (key == "EnableRayTracing") rs.EnableRayTracing = parseBool(val);
+                            else if (key == "RTQualityPreset") rs.RTQualityPreset = std::stoi(val);
+                            else if (key == "EnableRTShadows") rs.EnableRTShadows = parseBool(val);
+                            else if (key == "EnableRTReflections") rs.EnableRTReflections = parseBool(val);
+                            else if (key == "SSRBackend") rs.SSRBackend = std::stoi(val);
+                            else if (key == "RTShadowSamplesPerPixel") rs.RTShadowSamplesPerPixel = std::stoi(val);
+                            else if (key == "RayTracingMaxDistance") rs.RayTracingMaxDistance = std::stof(val);
                         } catch (...) {}
                     }
                 } else if (section == Section::PhysicsSettings) {

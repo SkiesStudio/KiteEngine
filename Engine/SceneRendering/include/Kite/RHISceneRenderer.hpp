@@ -79,6 +79,7 @@ namespace Kite {
         class DDGIPass;
         class RayTracedShadowPass;
         class RayTracedReflectionPass;
+        class RTDebugViewPass;
         class SubsurfaceScatteringPass;
         class ShadowPass;
         class SceneDrawListBuilder;
@@ -775,6 +776,7 @@ namespace Kite {
         std::unique_ptr<class RayTracingASManager> m_RayTracingASManager;
         std::unique_ptr<Passes::RayTracedShadowPass> m_RayTracedShadowPass;
         std::unique_ptr<Passes::RayTracedReflectionPass> m_RayTracedReflectionPass;
+        std::unique_ptr<Passes::RTDebugViewPass> m_RTDebugViewPass;
         std::unique_ptr<Passes::VisibilityBufferScenePass> m_VisibilityBufferScenePass;
         EffectiveViewRouteDecision m_LastEffectiveViewRoute{};
         ReceiverSurfaceStats m_LastReceiverSurfaceStats{};

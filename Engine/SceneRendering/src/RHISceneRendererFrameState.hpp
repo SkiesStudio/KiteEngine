@@ -58,6 +58,7 @@ namespace Kite {
         class ReflectionCapturePass;
         class RayTracedShadowPass;
         class RayTracedReflectionPass;
+        class RTDebugViewPass;
         class SceneDrawListBuilder;
         struct SceneFrameState;
         class ScreenSpaceReflectionPass;
@@ -91,6 +92,7 @@ namespace Kite {
         RayTracingASManager* RayTracingASManagerPtr = nullptr;
         Passes::RayTracedShadowPass* RayTracedShadowPass = nullptr;
         Passes::RayTracedReflectionPass* RayTracedReflectionPass = nullptr;
+        Passes::RTDebugViewPass* RTDebugViewPass = nullptr;
         Passes::VisibilityBufferScenePass* VisibilityBufferScenePass = nullptr;
         Passes::DecalBufferPass* DecalBufferPass = nullptr;
         Passes::VSMRenderPass* VSMRenderPass = nullptr;

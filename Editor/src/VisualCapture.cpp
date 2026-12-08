@@ -2,6 +2,7 @@
 #include "EditorLayer.hpp"
 #include <Kite/Application.hpp>
 #include <Kite/Profiler.hpp>
+#include <Kite/RenderQualityPreset.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/ApplicationUI.hpp>
 #include <Kite/ImGuiLayer.hpp>
@@ -594,6 +595,19 @@ private:
                     else if (k == "planar_scale") fx.PlanarScale = std::stof(v);
                     else if (k == "probe_max_probes") fx.ProbeMaxProbes = std::stoi(v);
                     else if (k == "probe_max_faces") fx.ProbeMaxFaces = std::stoi(v);
+                    else if (k == "raytracing" || k == "rt") fx.RayTracing = asBool();
+                    else if (k == "rt_shadows") fx.RTShadows = asBool();
+                    else if (k == "rt_reflections") fx.RTReflections = asBool();
+                    else if (k == "rt_fallback") fx.RTForceFallback = asBool();
+                    else if (k == "rt_samples") fx.RTShadowSamples = std::stoi(v);
+                    else if (k == "ssr_backend") fx.SSRBackend = (v == "rt" || v == "1") ? 1 : 0;
+                    else if (k == "rt_max_dist") fx.RayTracingMaxDistance = std::stof(v);
+                    else if (k == "rt_debug") fx.RTDebugView = std::stoi(v);
+                    else if (k == "rt_preset") {
+                        RayTracingQualityPreset rtp = RayTracingQualityPreset::Off;
+                        if (ParseRayTracingPreset(v, rtp)) fx.RTQualityPreset = static_cast<int>(rtp);
+                        else fx.RTQualityPreset = std::clamp(std::stoi(v), 0, 4);
+                    }
                 }
                 m_Editor->ApplyRenderFXOverride(fx);
             } else if (cmd.Op == "play") {

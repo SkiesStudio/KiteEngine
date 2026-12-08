@@ -25,6 +25,12 @@
 #define KITE_RT_INSTANCE_FLAG_USED_RTPR_PROXY    (1u << 4u)
 #define KITE_RT_INSTANCE_FLAG_FOLIAGE            (1u << 5u)
 
+// Hardware TLAS instance inclusion mask bits (match Kite::kRTMask*)
+#define KITE_RT_MASK_SHADOW                      (1u << 0u)
+#define KITE_RT_MASK_REFLECTION                  (1u << 1u)
+#define KITE_RT_MASK_GI                          (1u << 2u)
+#define KITE_RT_MASK_DEBUG                       (1u << 3u)
+
 // Material flags packed into GPUBindlessMaterialRecord.TextureIndices1AndMeta.z >> 16
 #define KITE_RT_MAT_FLAG_BUILT_IN_OPAQUE         (1u << 0u)
 #define KITE_RT_MAT_FLAG_MATERIAL_GRAPH          (1u << 1u)

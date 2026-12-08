@@ -95,6 +95,10 @@ namespace Kite::RenderSettingsSync {
         cfg.VSMDirectionalClipmapCount = std::clamp(cfg.VSMDirectionalClipmapCount, 1, 6);
         cfg.VSMPhysicalPoolBudgetMB = std::clamp(cfg.VSMPhysicalPoolBudgetMB, 16, 256);
         cfg.VSMLocalLightMaxResolution = std::clamp(cfg.VSMLocalLightMaxResolution, 512, static_cast<int>(kVSMLocalMaxVirtualDim));
+        cfg.RTQualityPreset = std::clamp(cfg.RTQualityPreset, 0, 4);
+        cfg.SSRBackend = std::clamp(cfg.SSRBackend, 0, 1);
+        cfg.RTShadowSamplesPerPixel = std::clamp(cfg.RTShadowSamplesPerPixel, 1, 8);
+        cfg.RayTracingMaxDistance = ClampFinite(cfg.RayTracingMaxDistance, 16.0f, 4000.0f, 250.0f);
     }
 
     template<typename TProjectRenderSettings>
@@ -196,6 +200,13 @@ namespace Kite::RenderSettingsSync {
         dst.EnableClusteredLighting = clamped.EnableClusteredLighting;
         dst.EnableBindlessMaterials = clamped.EnableBindlessMaterials;
         dst.EnableDecals = clamped.EnableDecals;
+        dst.EnableRayTracing = clamped.EnableRayTracing;
+        dst.RTQualityPreset = static_cast<RayTracingQualityPreset>(clamped.RTQualityPreset);
+        dst.EnableRTShadows = clamped.EnableRTShadows;
+        dst.EnableRTReflections = clamped.EnableRTReflections;
+        dst.SSRBackend = static_cast<SSRBackendMode>(clamped.SSRBackend);
+        dst.RTShadowSamplesPerPixel = static_cast<uint32_t>(clamped.RTShadowSamplesPerPixel);
+        dst.RayTracingMaxDistance = clamped.RayTracingMaxDistance;
     }
 
     template<typename TProjectRenderSettings>
@@ -280,6 +291,13 @@ namespace Kite::RenderSettingsSync {
         dst.EnableClusteredLighting = src.EnableClusteredLighting;
         dst.EnableBindlessMaterials = src.EnableBindlessMaterials;
         dst.EnableDecals = src.EnableDecals;
+        dst.EnableRayTracing = src.EnableRayTracing;
+        dst.RTQualityPreset = static_cast<int>(src.RTQualityPreset);
+        dst.EnableRTShadows = src.EnableRTShadows;
+        dst.EnableRTReflections = src.EnableRTReflections;
+        dst.SSRBackend = static_cast<int>(src.SSRBackend);
+        dst.RTShadowSamplesPerPixel = static_cast<int>(src.RTShadowSamplesPerPixel);
+        dst.RayTracingMaxDistance = src.RayTracingMaxDistance;
 
         ClampProjectRenderSettings(dst);
     }
