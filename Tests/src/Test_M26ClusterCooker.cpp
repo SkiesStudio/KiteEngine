@@ -573,6 +573,21 @@ namespace {
         ok &= Check(!farSel.empty() && farSel.size() < 256u, "Far 1M+ cut must select coarse root clusters");
         ok &= Check(nearSel.size() > kClusterDAGMaxGPUNodesPerMesh,
                     "Near 1M+ BVH cut must select > 4096 clusters without node cap");
+
+        DAGCutConstants frozenNearConst = nearConst;
+        frozenNearConst.ProjectionParams.y = farConst.ProjectionParams.y;
+        frozenNearConst.FlagsAndArena.x |= kDAGCutFlagFreezeLODCut | kDAGCutFlagFreezeLODPerspective;
+        frozenNearConst.LODCameraPosAndScale = {
+            farConst.CameraPosAndNear.x,
+            farConst.CameraPosAndNear.y,
+            farConst.CameraPosAndNear.z,
+            farConst.ProjectionParams.x
+        };
+        std::vector<uint32_t> frozenNearSel;
+        ok &= Check(EvaluateClusterBVHCutCPU(cbvh1M, inst1M, frozenNearConst, frozenNearSel),
+                    "Frozen LOD cut evaluation from near camera must succeed");
+        ok &= Check(frozenNearSel == farSel,
+                    "kDAGCutFlagFreezeLODCut must preserve far cluster cut when live camera moves near");
         return ok;
     }
 

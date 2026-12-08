@@ -57,6 +57,10 @@ namespace Kite::Passes {
         bool HasPrevUnjitteredViewProj = false;
         glm::dvec3 PrevViewOriginD{ 0.0 };
         bool HasPrevViewOrigin = false;
+        bool HasFrozenLODCut = false;
+        glm::dvec3 FrozenLODCamWorldPosD{ 0.0 };
+        float FrozenLODProjScalePx = 0.0f;
+        bool FrozenLODIsPerspective = true;
         uint32_t ActiveRouteEpoch = 0u;
 
         bool IsValidFor(uint32_t width, uint32_t height, uint64_t epoch) const {

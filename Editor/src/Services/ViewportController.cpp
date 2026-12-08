@@ -128,6 +128,7 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
         std::nullopt);
     renderSettings.HiZVisualizationLevel = m_HiZVisualizationLevel;
     renderSettings.NaniteVisualize = m_NaniteVisualizeMode;
+    renderSettings.FreezeNaniteLODCut = m_FreezeNaniteLODCut;
     renderSettings.AtmoDebugView = m_AtmoDebugView;
     renderSettings.RTDebugView = m_RTDebugView;
     renderSettings.ForceRayTracingRasterFallback = m_ForceRayTracingRasterFallback;
@@ -706,7 +707,7 @@ void EditorLayer::RenderViewportHeaderBar() {
                     openDebugPopup = true;
                 }
                 ImGui::SameLine();
-                const bool naniteActive = (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None);
+                const bool naniteActive = (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None) || m_FreezeNaniteLODCut;
                 if (SegmentedTextBtn("##HudNaniteVisBtn", nullptr, "Nanite",
                         naniteActive || naniteOpen,
                         "Select Nanite Virtual Geometry Diagnostic Visualization Mode", 62.0f, true)) {
@@ -824,8 +825,17 @@ void EditorLayer::RenderNaniteVisualizePopup() {
         }
     }
     ImGui::Separator();
+    ImGui::Checkbox("Freeze Nanite LOD Cut", &m_FreezeNaniteLODCut);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+        ImGui::SetTooltip("Freeze Nanite cluster/LOD cut evaluation at the current camera pose so you can fly closer and inspect coarsened geometry up close.");
+    }
+    ImGui::Separator();
     const auto diag = Kite::RenderService::Get().GetLastFrameDiagnostics();
     const auto& nt = diag.NaniteTelemetry;
+    if (!nt.Active && (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None || m_FreezeNaniteLODCut)) {
+        ImGui::TextColored(Kite::EditorTheme::PauseAmber,
+                           "VisibilityBuffer inactive (needs Nanite ClusterDAG/meshlets & MSAA 1x)");
+    }
     ImGui::Text("Route: %s (%s)",
                 nt.Active ? "VisibilityBuffer" : "Fallback",
                 nt.MeshShaderRouteActive ? "MeshShader" : "Indexed");
@@ -1190,6 +1200,8 @@ void EditorLayer::RenderFXPopup() {
         }
         fxTooltip("Visualize Nanite triangles, clusters, DAG levels, SW vs HW rasterizers, overdraw, page streaming, VSM pages/cache, or skeletal clusters.");
     }
+    ImGui::Checkbox("Freeze Nanite LOD Cut", &m_FreezeNaniteLODCut);
+    fxTooltip("Freeze Nanite cluster/LOD cut evaluation at the current camera pose so you can fly closer and inspect coarsened geometry up close.");
     {
         static constexpr const char* kAtmoDebugLabels[] = {
             "None",
@@ -1364,6 +1376,9 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
     if (state.NaniteVisualizeMode.has_value()) {
         const int clamped = std::clamp(*state.NaniteVisualizeMode, 0, static_cast<int>(Kite::kNaniteVisualizeModeCount) - 1);
         m_NaniteVisualizeMode = static_cast<Kite::NaniteVisualizeMode>(clamped);
+    }
+    if (state.FreezeNaniteLODCut.has_value()) {
+        m_FreezeNaniteLODCut = *state.FreezeNaniteLODCut;
     }
     if (state.AtmoDebugView.has_value()) {
         const int clamped = std::clamp(*state.AtmoDebugView, 0, static_cast<int>(Kite::kAtmoDebugViewModeCount) - 1);
@@ -1567,6 +1582,7 @@ std::optional<Kite::RenderWorkerAuxView> EditorLayer::BuildSelectedCameraPiPAuxV
     pipSettings.MSAASamples = 1u;
     pipSettings.ShowPhysicsDebug = false;
     pipSettings.NaniteVisualize = Kite::NaniteVisualizeMode::None;
+    pipSettings.FreezeNaniteLODCut = false;
     camComp.ApplyPostProcessOverrides(pipSettings);
 
     Kite::ViewRequest req;

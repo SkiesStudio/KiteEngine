@@ -125,6 +125,7 @@ public:
         std::optional<float> FogTemporalWeight, Exposure, PlanarScale, RenderScale;
         std::optional<int> HiZLevel;
         std::optional<int> NaniteVisualizeMode;
+        std::optional<bool> FreezeNaniteLODCut;
         std::optional<int> AtmoDebugView;
         std::optional<bool> RayTracing, RTShadows, RTReflections, RTForceFallback;
         std::optional<int> RTQualityPreset, RTDebugView, RTShadowSamples, SSRBackend;
@@ -133,6 +134,8 @@ public:
     void ApplyRenderFXOverride(const RenderFXOverride& state);
     void SetNaniteVisualizeMode(Kite::NaniteVisualizeMode mode) { m_NaniteVisualizeMode = mode; }
     Kite::NaniteVisualizeMode GetNaniteVisualizeMode() const { return m_NaniteVisualizeMode; }
+    void SetFreezeNaniteLODCut(bool freeze) { m_FreezeNaniteLODCut = freeze; }
+    bool IsFreezeNaniteLODCut() const { return m_FreezeNaniteLODCut; }
     void SetCameraPose(const glm::vec3& position, const glm::vec3& rotationDeg, bool cameraCut = true);
     void SetGameCameraEjected(bool eject);
     bool SelectEntityByName(const std::string& name);
@@ -313,6 +316,7 @@ private:
     int m_MSAASamples = 1;
     int m_HiZVisualizationLevel = -1;
     Kite::NaniteVisualizeMode m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
+    bool m_FreezeNaniteLODCut = false;
     Kite::AtmoDebugViewMode m_AtmoDebugView = Kite::AtmoDebugViewMode::None;
     Kite::RTDebugViewMode m_RTDebugView = Kite::RTDebugViewMode::None;
     int m_RTQualityPreset = 0;

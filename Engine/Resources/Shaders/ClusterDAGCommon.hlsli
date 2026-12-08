@@ -28,6 +28,8 @@
 #define KITE_DAG_CUT_FLAG_FORCE_VPAG_SW          32u
 #define KITE_DAG_CUT_FLAG_ENABLE_PROG_SW         64u
 #define KITE_DAG_CUT_FLAG_ENABLE_TESSELLATION    128u
+#define KITE_DAG_CUT_FLAG_FREEZE_LOD_CUT         256u
+#define KITE_DAG_CUT_FLAG_FREEZE_LOD_PERSP       512u
 #define KITE_BVH_QUEUE_LEGACY_CDAG_BIT       0x80000000u
 #define KITE_BVH_QUEUE_LEAF_SLOT_BIT         0x40000000u
 #define KITE_BVH_QUEUE_SINGLE_CLUSTER_BIT    0x20000000u
@@ -160,6 +162,7 @@ struct DAGCutConstants {
     float4 ViewCol3;
     float4 HiZParams;        // x=width, y=height, z=levelCount, w=historyValid
     float4 CullThresholds;   // x=hiZDepthEps, y=coneEps, z=swThresholdPx, w=viewW
+    float4 LODCameraPosAndScale; // xyz = LOD eval cam pos, w = projScalePx (0 -> ProjectionParams.x)
 };
 
 struct DrawIndexedCommand {
@@ -228,6 +231,24 @@ uint KitePackDAGGeometryGeneration(uint instanceGeomGen, uint level, uint nodeOr
     return (h == 0u) ? 1u : h;
 }
 
+float3 KiteResolveDAGLODCameraPos(DAGCutConstants cut) {
+    return ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_FREEZE_LOD_CUT) != 0u)
+        ? cut.LODCameraPosAndScale.xyz
+        : cut.CameraPosAndNear.xyz;
+}
+
+float KiteResolveDAGLODProjScalePixels(DAGCutConstants cut) {
+    return ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_FREEZE_LOD_CUT) != 0u && cut.LODCameraPosAndScale.w > 0.0f)
+        ? cut.LODCameraPosAndScale.w
+        : cut.ProjectionParams.x;
+}
+
+bool KiteResolveDAGLODIsPerspective(DAGCutConstants cut) {
+    return ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_FREEZE_LOD_CUT) != 0u)
+        ? ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_FREEZE_LOD_PERSP) != 0u)
+        : (cut.ProjectionParams.w > 0.5f);
+}
+
 float KiteComputeDAGProjectedError(float4 localSphere, float localError, GPUInstanceData inst, DAGCutConstants cut) {
     float3 worldCenter =
         inst.WorldCol0.xyz * localSphere.x +
@@ -237,10 +258,11 @@ float KiteComputeDAGProjectedError(float4 localSphere, float localError, GPUInst
     float axisScale = max(inst.LocalBoundsMinAndScale.w, 1e-6);
     float worldRadius = max(localSphere.w * axisScale, 0.0);
     float worldError = max(localError * axisScale, 0.0);
-    float dist = max(length(worldCenter - cut.CameraPosAndNear.xyz) - worldRadius,
+    float3 lodCamPos = KiteResolveDAGLODCameraPos(cut);
+    float dist = max(length(worldCenter - lodCamPos) - worldRadius,
                      max(cut.CameraPosAndNear.w, 1e-4));
-    float projScalePixels = cut.ProjectionParams.x;
-    return (cut.ProjectionParams.w > 0.5)
+    float projScalePixels = KiteResolveDAGLODProjScalePixels(cut);
+    return KiteResolveDAGLODIsPerspective(cut)
         ? (worldError * projScalePixels / dist)
         : (worldError * projScalePixels);
 }
@@ -329,13 +351,14 @@ inline bool KiteClusterBVHSlotMayContainCut(
         inst.WorldCol3.xyz;
     float axisScale = max(inst.LocalBoundsMinAndScale.w, 1e-6);
     float worldRadius = max(slot.LODSphere.w * axisScale, 0.0);
-    float distCenter = length(worldCenter - cut.CameraPosAndNear.xyz);
+    float3 lodCamPos = KiteResolveDAGLODCameraPos(cut);
+    float distCenter = length(worldCenter - lodCamPos);
     float nearClip = max(cut.CameraPosAndNear.w, 1e-4);
     float distMin = max(distCenter - worldRadius, nearClip);
     float distMax = max(distCenter + worldRadius, nearClip);
-    float projScalePixels = cut.ProjectionParams.x;
+    float projScalePixels = KiteResolveDAGLODProjScalePixels(cut);
     float errThresholdPx = cut.ProjectionParams.y;
-    bool isPersp = (cut.ProjectionParams.w > 0.5);
+    bool isPersp = KiteResolveDAGLODIsPerspective(cut);
 
     float maxParentErr = slot.BoundsMinAndMaxParentError.w;
     if (maxParentErr < 1e29) {

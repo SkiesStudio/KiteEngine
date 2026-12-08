@@ -96,10 +96,12 @@ uint SelectDiscreteLODLane0(GPUInstanceData inst) {
     if (inst.ArenaOffsets.w + 64u > u_Cut.FlagsAndArena.y) {
         return 0u;
     }
-    float dist = max(length(inst.WorldBoundsSphere.xyz - u_Cut.CameraPosAndNear.xyz) - inst.WorldBoundsSphere.w,
+    float3 lodCamPos = KiteResolveDAGLODCameraPos(u_Cut);
+    float dist = max(length(inst.WorldBoundsSphere.xyz - lodCamPos) - inst.WorldBoundsSphere.w,
                      max(u_Cut.CameraPosAndNear.w, 1e-4));
-    float projScalePixels = u_Cut.ProjectionParams.x;
+    float projScalePixels = KiteResolveDAGLODProjScalePixels(u_Cut);
     float errThresholdPx = u_Cut.ProjectionParams.y;
+    bool isPersp = KiteResolveDAGLODIsPerspective(u_Cut);
     float axisScale = max(inst.LocalBoundsMinAndScale.w, 1e-6);
     uint chosen = 0u;
     for (uint l = 1u; l < lodCount; ++l) {
@@ -109,7 +111,7 @@ uint SelectDiscreteLODLane0(GPUInstanceData inst) {
         float worldErr = (signedErr >= 0.0)
             ? (signedErr * axisScale)
             : (-signedErr * max(inst.WorldBoundsSphere.w, 0.0));
-        float projErr = (u_Cut.ProjectionParams.w > 0.5)
+        float projErr = isPersp
             ? (worldErr * projScalePixels / dist)
             : (worldErr * projScalePixels);
         if (projErr <= errThresholdPx) {

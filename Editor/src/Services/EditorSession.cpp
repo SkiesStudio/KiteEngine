@@ -905,6 +905,7 @@ void EditorLayer::ResetRenderFXDefaults() {
     m_EnableDecals = defaults.EnableDecals;
     m_HiZVisualizationLevel = -1;
     m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
+    m_FreezeNaniteLODCut = false;
     m_AtmoDebugView = Kite::AtmoDebugViewMode::None;
     m_EnableRayTracing = defaults.EnableRayTracing;
     m_RTQualityPreset = defaults.RTQualityPreset;

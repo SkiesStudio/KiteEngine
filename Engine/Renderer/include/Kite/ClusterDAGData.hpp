@@ -35,6 +35,8 @@ namespace Kite {
     inline constexpr uint32_t kDAGCutFlagForceVPAGToSW        = 1u << 5;
     inline constexpr uint32_t kDAGCutFlagEnableProgSW         = 1u << 6;
     inline constexpr uint32_t kDAGCutFlagEnableTessellation   = 1u << 7;
+    inline constexpr uint32_t kDAGCutFlagFreezeLODCut         = 1u << 8;
+    inline constexpr uint32_t kDAGCutFlagFreezeLODPerspective = 1u << 9;
     inline constexpr uint32_t kClusterBVHQueueLegacyCDAGBit    = 0x80000000u;
     inline constexpr uint32_t kClusterBVHQueueLeafSlotBit      = 0x40000000u;
     inline constexpr uint32_t kClusterBVHQueueSingleClusterBit = 0x20000000u;
@@ -250,7 +252,7 @@ namespace Kite {
     };
     static_assert(sizeof(DAGInstanceInput) == 32, "DAGInstanceInput must be 32 bytes");
 
-    /// Byte-locked 288-byte cut selection constant buffer (`t14, space2`).
+    /// Byte-locked 304-byte cut selection constant buffer (`t14, space2`).
     struct alignas(16) DAGCutConstants {
         glm::vec4  CameraPosAndNear{ 0.0f, 0.0f, 0.0f, 0.1f }; // xyz = world cam pos, w = nearClip
         glm::vec4  ProjectionParams{ 500.0f, 1.0f, 720.0f, 1.0f }; // x=projScalePx, y=errThresholdPx, z=viewH, w=isPersp
@@ -270,8 +272,9 @@ namespace Kite {
         glm::vec4  ViewCol3{ 0.0f, 0.0f, 0.0f, 1.0f };
         glm::vec4  HiZParams{ 0.0f }; // x=width, y=height, z=levelCount, w=historyValid
         glm::vec4  CullThresholds{ 1e-4f, 1e-4f, 4.0f, 1280.0f }; // x=hiZDepthEps, y=coneEps, z=swThresholdPx, w=viewW
+        glm::vec4  LODCameraPosAndScale{ 0.0f, 0.0f, 0.0f, 0.0f }; // xyz = LOD eval cam pos, w = projScalePx (0 -> ProjectionParams.x)
     };
-    static_assert(sizeof(DAGCutConstants) == 288, "DAGCutConstants must be 288 bytes");
+    static_assert(sizeof(DAGCutConstants) == 304, "DAGCutConstants must be 304 bytes");
 
     /// Layout of `g_OutIndirectCounts[0..15]`.
     struct DAGCutTelemetry {
@@ -346,6 +349,24 @@ namespace Kite {
         return h == 0u ? 1u : h;
     }
 
+    inline glm::vec3 ResolveDAGLODCameraPos(const DAGCutConstants& constants) {
+        return ((constants.FlagsAndArena.x & kDAGCutFlagFreezeLODCut) != 0u)
+            ? glm::vec3(constants.LODCameraPosAndScale)
+            : glm::vec3(constants.CameraPosAndNear);
+    }
+
+    inline float ResolveDAGLODProjScalePixels(const DAGCutConstants& constants) {
+        return ((constants.FlagsAndArena.x & kDAGCutFlagFreezeLODCut) != 0u && constants.LODCameraPosAndScale.w > 0.0f)
+            ? constants.LODCameraPosAndScale.w
+            : constants.ProjectionParams.x;
+    }
+
+    inline bool ResolveDAGLODIsPerspective(const DAGCutConstants& constants) {
+        return ((constants.FlagsAndArena.x & kDAGCutFlagFreezeLODCut) != 0u)
+            ? ((constants.FlagsAndArena.x & kDAGCutFlagFreezeLODPerspective) != 0u)
+            : (constants.ProjectionParams.w > 0.5f);
+    }
+
     inline float ComputeDAGProjectedErrorCPU(const glm::vec4& localSphere,
                                              float localError,
                                              const GPUInstanceData& inst,
@@ -358,11 +379,11 @@ namespace Kite {
         const float axisScale = std::max(inst.LocalBoundsMinAndScale.w, 1e-6f);
         const float worldRadius = std::max(localSphere.w * axisScale, 0.0f);
         const float worldError = std::max(localError * axisScale, 0.0f);
-        const glm::vec3 camPos(constants.CameraPosAndNear);
+        const glm::vec3 camPos = ResolveDAGLODCameraPos(constants);
         const float dist = std::max(glm::length(worldCenter - camPos) - worldRadius,
                                     std::max(constants.CameraPosAndNear.w, 1e-4f));
-        const float projScalePixels = constants.ProjectionParams.x;
-        return (constants.ProjectionParams.w > 0.5f)
+        const float projScalePixels = ResolveDAGLODProjScalePixels(constants);
+        return ResolveDAGLODIsPerspective(constants)
             ? (worldError * projScalePixels / dist)
             : (worldError * projScalePixels);
     }
@@ -402,10 +423,10 @@ namespace Kite {
             if (!readBytes(inst.ArenaOffsets.w, &lodRec, sizeof(lodRec))) {
                 return 0u;
             }
-            const glm::vec3 camPos(constants.CameraPosAndNear);
+            const glm::vec3 camPos = ResolveDAGLODCameraPos(constants);
             const float dist = std::max(glm::length(glm::vec3(inst.WorldBoundsSphere) - camPos) - inst.WorldBoundsSphere.w,
                                         std::max(constants.CameraPosAndNear.w, 1e-4f));
-            const float projScalePixels = constants.ProjectionParams.x;
+            const float projScalePixels = ResolveDAGLODProjScalePixels(constants);
             const float errThresholdPx = constants.ProjectionParams.y;
             const float axisScale = std::max(inst.LocalBoundsMinAndScale.w, 1e-6f);
             uint32_t chosen = 0u;
@@ -417,7 +438,7 @@ namespace Kite {
                 const float worldErr = (signedErr >= 0.0f)
                     ? (signedErr * axisScale)
                     : (-signedErr * std::max(inst.WorldBoundsSphere.w, 0.0f));
-                const float projErr = (constants.ProjectionParams.w > 0.5f)
+                const float projErr = ResolveDAGLODIsPerspective(constants)
                     ? (worldErr * projScalePixels / dist)
                     : (worldErr * projScalePixels);
                 if (projErr <= errThresholdPx) {
@@ -824,11 +845,11 @@ namespace Kite {
         };
 
         const float axisScale = std::max(inst.LocalBoundsMinAndScale.w, 1e-6f);
-        const float projScalePixels = constants.ProjectionParams.x;
+        const float projScalePixels = ResolveDAGLODProjScalePixels(constants);
         const float errThresholdPx = constants.ProjectionParams.y;
         const float nearClip = std::max(constants.CameraPosAndNear.w, 1e-4f);
-        const glm::vec3 camPos(constants.CameraPosAndNear);
-        const bool isPersp = (constants.ProjectionParams.w > 0.5f);
+        const glm::vec3 camPos = ResolveDAGLODCameraPos(constants);
+        const bool isPersp = ResolveDAGLODIsPerspective(constants);
         const bool enableFrustum = (constants.FlagsAndArena.x & kDAGCutFlagEnableFrustum) != 0u;
 
         auto frustumTestLocalAABB = [&](glm::vec3 bMin, glm::vec3 bMax) -> bool {

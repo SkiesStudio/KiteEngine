@@ -991,7 +991,7 @@ void EditorLayer::RenderSceneViewportWindow() {
     // Collapsible Camera PiP Preview Inset
     RenderCameraPiPOverlay(viewportMin, viewportMax);
 
-    const bool showNaniteBadge = (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None &&
+    const bool showNaniteBadge = ((m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None || m_FreezeNaniteLODCut) &&
         (viewportMax.x - viewportMin.x) >= 220.0f && (viewportMax.y - viewportMin.y) >= 120.0f);
     if (showNaniteBadge) {
         ImGui::PushClipRect(viewportMin, viewportMax, true);
@@ -1001,30 +1001,46 @@ void EditorLayer::RenderSceneViewportWindow() {
         {
             ImGui::BeginGroup();
             ImGui::AlignTextToFramePadding();
-            const auto diag = Kite::RenderService::Get().GetLastFrameDiagnostics();
-            if (m_NaniteVisualizeMode == Kite::NaniteVisualizeMode::VirtualShadowPages ||
-                m_NaniteVisualizeMode == Kite::NaniteVisualizeMode::VirtualShadowCacheHit) {
-                const auto& vt = diag.VSMTelemetry;
-                ImGui::TextColored(Kite::EditorTheme::CompileCyan,
-                                   "Nanite: %s | Cache Hit %.1f%% (%u/%u pages)",
-                                   Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode),
-                                   vt.CacheHitRate * 100.0f,
-                                   vt.PhysicalPagesAllocated,
-                                   vt.PhysicalPoolCapacityPages);
-            } else if (m_NaniteVisualizeMode == Kite::NaniteVisualizeMode::SkeletalNaniteClusters) {
-                const auto& st = diag.SkeletalNaniteTelemetry;
-                ImGui::TextColored(Kite::EditorTheme::CompileCyan,
-                                   "Nanite: %s (%u skins, %u clusters)",
-                                   Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode),
-                                   st.ActiveSkinCount,
-                                   st.DeformedClusterCount);
-            } else {
-                ImGui::TextColored(Kite::EditorTheme::CompileCyan, "Nanite: %s",
-                                   Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode));
+            if (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None) {
+                const auto diag = Kite::RenderService::Get().GetLastFrameDiagnostics();
+                if (m_NaniteVisualizeMode == Kite::NaniteVisualizeMode::VirtualShadowPages ||
+                    m_NaniteVisualizeMode == Kite::NaniteVisualizeMode::VirtualShadowCacheHit) {
+                    const auto& vt = diag.VSMTelemetry;
+                    ImGui::TextColored(Kite::EditorTheme::CompileCyan,
+                                       "Nanite: %s | Cache Hit %.1f%% (%u/%u pages)",
+                                       Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode),
+                                       vt.CacheHitRate * 100.0f,
+                                       vt.PhysicalPagesAllocated,
+                                       vt.PhysicalPoolCapacityPages);
+                } else if (m_NaniteVisualizeMode == Kite::NaniteVisualizeMode::SkeletalNaniteClusters) {
+                    const auto& st = diag.SkeletalNaniteTelemetry;
+                    ImGui::TextColored(Kite::EditorTheme::CompileCyan,
+                                       "Nanite: %s (%u skins, %u clusters)",
+                                       Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode),
+                                       st.ActiveSkinCount,
+                                       st.DeformedClusterCount);
+                } else {
+                    ImGui::TextColored(Kite::EditorTheme::CompileCyan, "Nanite: %s",
+                                       Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode));
+                }
             }
-            ImGui::SameLine(0.0f, 6.0f);
-            if (ImGui::SmallButton("Off##ClearNaniteVis")) {
-                m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
+            if (m_FreezeNaniteLODCut) {
+                if (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None) {
+                    ImGui::SameLine(0.0f, 6.0f);
+                    ImGui::TextColored(Kite::EditorTheme::PauseAmber, "| LOD Cut Frozen");
+                } else {
+                    ImGui::TextColored(Kite::EditorTheme::PauseAmber, "Nanite: LOD Cut Frozen");
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ImGui::SmallButton("Unfreeze##UnfreezeNaniteLOD")) {
+                    m_FreezeNaniteLODCut = false;
+                }
+            }
+            if (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None) {
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ImGui::SmallButton("Off##ClearNaniteVis")) {
+                    m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
+                }
             }
             ImGui::EndGroup();
         }

@@ -802,6 +802,8 @@ void EditorLayer::RenderMainMenuBar() {
                         m_NaniteVisualizeMode = mode;
                     }
                 }
+                ImGui::Separator();
+                ImGui::MenuItem("Freeze Nanite LOD Cut", nullptr, &m_FreezeNaniteLODCut);
                 ImGui::EndMenu();
             }
             if (m_RHIViewport && m_RHIViewport->IsValid()) {

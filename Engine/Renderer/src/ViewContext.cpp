@@ -524,20 +524,35 @@ namespace Kite {
         const uint32_t seed = static_cast<uint32_t>(TemporalObjectKeyHash{}(key) & 0xFFu);
         const ConservativeWorldSphere sphere = ComputeConservativeWorldSphere(localMin, localMax, worldTransform);
         LODObjectHistoryState& state = m_WorkingLODStates[key];
-        const LODSelectionResult result = StepObjectLODSelection(
-            seed,
-            sphere,
-            levels,
-            geometryGeneration,
-            camera.GetViewMatrix(),
-            projMatrixZO,
-            camera.GetNearClip(),
-            viewportWidth,
-            viewportHeight,
-            deltaTime,
-            m_ActiveLODPolicy,
-            m_ActiveLODFrameResetReasons,
-            state);
+        LODSelectionResult result{};
+        if (m_Input.Settings.FreezeNaniteLODCut && state.Valid &&
+            state.GeometryGeneration == geometryGeneration && !levels.empty()) {
+            const uint32_t frozenLOD = std::min<uint32_t>(
+                state.ActiveLOD, static_cast<uint32_t>(levels.size() - 1u));
+            state.ActiveLOD = frozenLOD;
+            state.TransitionFromLOD = frozenLOD;
+            state.TransitionProgress = 1.0f;
+            result.PrimaryLOD = frozenLOD;
+            result.OutgoingLOD = frozenLOD;
+            result.TransitionProgress = 1.0f;
+            result.TransitionSeed = state.Seed != 0u ? state.Seed : seed;
+            result.IsTransitioning = false;
+        } else {
+            result = StepObjectLODSelection(
+                seed,
+                sphere,
+                levels,
+                geometryGeneration,
+                camera.GetViewMatrix(),
+                projMatrixZO,
+                camera.GetNearClip(),
+                viewportWidth,
+                viewportHeight,
+                deltaTime,
+                m_ActiveLODPolicy,
+                m_ActiveLODFrameResetReasons,
+                state);
+        }
 
         m_LastLODSelections.insert_or_assign(key, result);
         ++m_LastLODStats.EvaluatedObjects;

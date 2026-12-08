@@ -767,6 +767,23 @@ namespace Kite::Passes {
                 }
             }
 
+            glm::vec3 lodCamPos = context.Camera->GetPosition();
+            float lodProjScalePx = projScalePx;
+            if (context.Settings->FreezeNaniteLODCut) {
+                if (!viewRes.HasFrozenLODCut) {
+                    viewRes.FrozenLODCamWorldPosD = b.ViewOriginD + glm::dvec3(context.Camera->GetPosition());
+                    viewRes.FrozenLODProjScalePx = projScalePx;
+                    viewRes.FrozenLODIsPerspective = isPersp;
+                    viewRes.HasFrozenLODCut = true;
+                }
+                lodCamPos = glm::vec3(viewRes.FrozenLODCamWorldPosD - b.ViewOriginD);
+                lodProjScalePx = viewRes.FrozenLODProjScalePx;
+                cutFlags |= kDAGCutFlagFreezeLODCut |
+                            (viewRes.FrozenLODIsPerspective ? kDAGCutFlagFreezeLODPerspective : 0u);
+            } else {
+                viewRes.HasFrozenLODCut = false;
+            }
+
             DAGCutConstants cutCB{};
             cutCB.CameraPosAndNear = glm::vec4(context.Camera->GetPosition(), std::max(0.001f, context.Camera->GetNearClip()));
             cutCB.ProjectionParams = glm::vec4(projScalePx, errThresh, static_cast<float>(std::max(1u, b.Height)), isPersp ? 1.0f : 0.0f);
@@ -801,6 +818,7 @@ namespace Kite::Passes {
                 1e-4f,
                 context.Settings->NaniteSWThresholdPx,
                 static_cast<float>(std::max(1u, b.Width)));
+            cutCB.LODCameraPosAndScale = glm::vec4(lodCamPos, lodProjScalePx);
 
             const uint32_t arenaDepth = fs.GeometryArena->GetMaxAdmittedBVHDepth();
             const uint32_t minDepth = fs.DeformedSkinSlice.DeformedArenaBuffer ? 5u : 1u;
