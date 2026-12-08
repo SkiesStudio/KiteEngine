@@ -401,8 +401,9 @@ namespace Kite {
         if (!CanMutate()) return;
         auto& propagation = m_Registry.ctx().get<TransformPropagationState>();
         auto* changes = propagation.Changes.empty() ? nullptr : &propagation.Changes;
-        if (changes && changes->size() < JobSystem::GetTotalThreadCount()) {
-            changes->resize(JobSystem::GetTotalThreadCount());
+        const size_t requiredSlots = std::max<size_t>(1u, static_cast<size_t>(JobSystem::GetSchedulerThreadCapacity()));
+        if (changes && changes->size() < requiredSlots) {
+            changes->resize(requiredSlots);
         }
         bool anyChanged;
         if (propagation.HierarchyDirty || propagation.ReconciliationEnabled) {

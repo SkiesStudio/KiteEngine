@@ -98,7 +98,7 @@ namespace Kite {
     class PhysicsContactCollector final : public JPH::ContactListener {
     public:
         PhysicsContactCollector() {
-            const size_t initialSlots = std::max<size_t>(1u, static_cast<size_t>(JobSystem::GetTotalThreadCount()));
+            const size_t initialSlots = std::max<size_t>(1u, static_cast<size_t>(JobSystem::GetSchedulerThreadCapacity()));
             m_WorkerSlots.resize(initialSlots);
         }
 
@@ -455,7 +455,7 @@ namespace Kite {
         }
 
         void PrepareForStep() {
-            const size_t desiredSlots = std::max<size_t>(1u, static_cast<size_t>(JobSystem::GetTotalThreadCount()));
+            const size_t desiredSlots = std::max<size_t>(1u, static_cast<size_t>(JobSystem::GetSchedulerThreadCapacity()));
             if (m_WorkerSlots.size() < desiredSlots) {
                 m_WorkerSlots.resize(desiredSlots);
             }

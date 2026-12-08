@@ -595,7 +595,7 @@ namespace Kite::Passes {
 
     EnvironmentCoordinator::CaptureStateSnapshot EnvironmentCoordinator::SnapshotCaptureState() const {
         CaptureStateSnapshot snap;
-        snap.Environment = m_Environment;
+        snap.EnvironmentSelection = m_Environment.SnapshotSelection();
         snap.PreparedManualIBL = m_PreparedManualIBL;
         snap.ActiveProbePrefilter = m_ActiveReflectionProbePrefilter;
         snap.ActiveProbeDesc = m_ActiveReflectionProbe;
@@ -613,7 +613,7 @@ namespace Kite::Passes {
     }
 
     void EnvironmentCoordinator::RestoreCaptureState(CaptureStateSnapshot&& snapshot) {
-        m_Environment = std::move(snapshot.Environment);
+        m_Environment.RestoreSelection(std::move(snapshot.EnvironmentSelection));
         m_PreparedManualIBL = snapshot.PreparedManualIBL;
         m_BoundIBL = {};
         m_ActiveReflectionProbePrefilter = std::move(snapshot.ActiveProbePrefilter);

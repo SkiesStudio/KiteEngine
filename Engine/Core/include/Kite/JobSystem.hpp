@@ -204,6 +204,27 @@ namespace Kite {
         // Total worker/task threads in scheduler (including main thread = 0). Preserved for existing callers.
         KITE_API static u32 GetWorkerThreadCount();
 
+        // Exclusive upper bound for scheduler thread indices returned to ParallelFor callbacks and GetCurrentThreadIndex().
+        // Includes main thread, external registered threads, and dedicated worker threads. Returns 0 when stopped.
+        KITE_API static u32 GetSchedulerThreadCapacity();
+
+        // RAII guard registering a non-owner engine thread (such as RenderWorker) as an external enkiTS task thread
+        // for the lifetime of the current JobSystem epoch. Safe no-op on the owner thread or when JobSystem is stopped.
+        class ScopedExternalThread {
+        public:
+            KITE_API ScopedExternalThread() noexcept;
+            KITE_API ~ScopedExternalThread();
+            ScopedExternalThread(const ScopedExternalThread&) = delete;
+            ScopedExternalThread& operator=(const ScopedExternalThread&) = delete;
+            ScopedExternalThread(ScopedExternalThread&&) = delete;
+            ScopedExternalThread& operator=(ScopedExternalThread&&) = delete;
+            bool IsRegistered() const noexcept { return m_Registered; }
+        private:
+            std::shared_ptr<void> m_Data;
+            u32 m_Epoch = 0;
+            bool m_Registered = false;
+        };
+
         // Calling thread's scheduler index (0 = main thread, < TotalThreadCount, or enki::NO_THREAD_NUM).
         // External unregistered threads receive enki::NO_THREAD_NUM (never mapped to 0).
         KITE_API static u32 GetCurrentThreadIndex();

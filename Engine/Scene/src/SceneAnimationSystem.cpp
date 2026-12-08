@@ -55,7 +55,7 @@ namespace {
     std::vector<PoseEvalScratch>& AcquireWorkerScratches(uint32_t& outThreadCount) {
         auto& scratches = WorkerScratchStorage();
         const uint32_t totalThreads = JobSystem::IsInitialized()
-            ? std::max<uint32_t>(1u, JobSystem::GetTotalThreadCount())
+            ? std::max<uint32_t>(1u, JobSystem::GetSchedulerThreadCapacity())
             : 1u;
         if (scratches.size() < totalThreads) {
             scratches.resize(totalThreads);

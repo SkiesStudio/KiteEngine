@@ -192,7 +192,7 @@ namespace Kite {
 
     bool EditorRenderContext::Flush() {
         if (m_ShutdownDone || !IsAsyncWorkerActive()) return m_LastError.empty();
-        const bool drained = DrainAndWait(10000u, false);
+        const bool drained = DrainAndWait(60000u, false);
         const bool polled = PollCompletedResults(true);
         return drained && polled && m_LastError.empty();
     }
@@ -351,12 +351,23 @@ namespace Kite {
         }
 
         if (!PollCompletedResults(true)) return false;
+        constexpr uint32_t kWaitSliceMs = 5000u;
+        constexpr uint32_t kMaxWaitMs = 120000u;
+        uint32_t waitedMs = 0u;
         while (m_Worker->GetInFlightCount() >= 2u) {
-            if (!m_Worker->WaitForAvailableSlot(5000u)) {
-                return PollCompletedResults(true) && m_Worker->GetInFlightCount() < 2u;
-            }
+            const bool slotAvailable = m_Worker->WaitForAvailableSlot(kWaitSliceMs);
             if (!PollCompletedResults(true)) return false;
             if (!m_Worker->IsRunning()) break;
+            if (!slotAvailable && m_Worker->GetInFlightCount() >= 2u) {
+                waitedMs += kWaitSliceMs;
+                KITE_WARN("EditorRenderContext::Present waiting {0}ms for RenderWorker frame slot (inFlight={1})",
+                          waitedMs, m_Worker->GetInFlightCount());
+                if (waitedMs >= kMaxWaitMs) {
+                    m_LastError = "Timed out waiting for RenderWorker frame slot after 120s";
+                    KITE_ERROR("EditorRenderContext::Present aborting: {0}", m_LastError);
+                    return false;
+                }
+            }
         }
         if (!m_Worker->IsRunning()) {
             if (m_LastError.empty()) m_LastError = m_Worker->GetLastError();

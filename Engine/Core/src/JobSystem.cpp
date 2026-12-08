@@ -16,6 +16,8 @@ namespace Kite {
         std::atomic<JobSystemState> State{JobSystemState::Stopped};
         u32 TotalThreads = 0;
         u32 DedicatedWorkerThreads = 0;
+        u32 SchedulerThreadCapacity = 1;
+        std::mutex ExternalThreadMutex;
 
         std::mutex AdmissionMutex;
         std::condition_variable AdmissionChanged;
@@ -218,6 +220,7 @@ namespace Kite {
         data->DedicatedWorkerThreads = dedicatedWorkers;
         enki::TaskSchedulerConfig schedulerConfig{};
         schedulerConfig.numTaskThreadsToCreate = dedicatedWorkers;
+        schedulerConfig.numExternalTaskThreads = 8;
 #if KITE_ENABLE_PROFILER
         schedulerConfig.profilerCallbacks.threadStart = [](uint32_t threadNum) {
             if (threadNum != 0u) {
@@ -241,6 +244,7 @@ namespace Kite {
         };
 #endif
         data->Scheduler.Initialize(schedulerConfig);
+        data->SchedulerThreadCapacity = data->Scheduler.GetNumTaskThreads();
         data->State.store(JobSystemState::Running, std::memory_order_release);
 
         s_Data = data;
@@ -283,7 +287,10 @@ namespace Kite {
         }
 
         // 2. Draining: wait for all admitted tasks and internal children to complete, shut down enkiTS
-        data->State.store(JobSystemState::Draining, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> extLock(data->ExternalThreadMutex);
+            data->State.store(JobSystemState::Draining, std::memory_order_release);
+        }
         data->Scheduler.WaitforAllAndShutdown();
 
         // 3. Retire captures outside all scheduler/queue locks. Destructors may post.
@@ -343,6 +350,56 @@ namespace Kite {
 
     u32 JobSystem::GetWorkerThreadCount() {
         return GetTotalThreadCount();
+    }
+
+    u32 JobSystem::GetSchedulerThreadCapacity() {
+        auto data = GetJobSystemData();
+        if (!data || data->State.load(std::memory_order_acquire) == JobSystemState::Stopped) {
+            return 0;
+        }
+        return data->SchedulerThreadCapacity;
+    }
+
+    JobSystem::ScopedExternalThread::ScopedExternalThread() noexcept {
+        std::shared_ptr<JobSystemData> data;
+        bool isMain = false;
+        u32 epoch = 0;
+        {
+            std::lock_guard<std::mutex> lock(s_LifecycleMutex);
+            data = s_Data;
+            epoch = s_Epoch.load(std::memory_order_acquire);
+            isMain = (s_OwnerThreadId != std::thread::id()) && (std::this_thread::get_id() == s_OwnerThreadId);
+        }
+        if (isMain || !data) return;
+
+        std::lock_guard<std::mutex> extLock(data->ExternalThreadMutex);
+        if (data->State.load(std::memory_order_acquire) != JobSystemState::Running) return;
+        if (data->Scheduler.GetThreadNum() != enki::NO_THREAD_NUM) return;
+        if (data->Scheduler.RegisterExternalTaskThread()) {
+            m_Data = data;
+            m_Epoch = epoch;
+            m_Registered = true;
+            t_CachedThreadIndex = data->Scheduler.GetThreadNum();
+            t_CachedThreadEpoch = epoch;
+        } else {
+            KITE_CORE_WARN("JobSystem::ScopedExternalThread failed to register external task thread (capacity exhausted)");
+        }
+    }
+
+    JobSystem::ScopedExternalThread::~ScopedExternalThread() {
+        t_CachedThreadIndex = enki::NO_THREAD_NUM;
+        t_CachedThreadEpoch = 0;
+        if (!m_Registered) return;
+        auto data = std::static_pointer_cast<JobSystemData>(m_Data);
+        if (!data) return;
+        std::lock_guard<std::mutex> extLock(data->ExternalThreadMutex);
+        const JobSystemState state = data->State.load(std::memory_order_acquire);
+        if ((state == JobSystemState::Running || state == JobSystemState::Quiescing) &&
+            m_Epoch == s_Epoch.load(std::memory_order_acquire) &&
+            data->Scheduler.GetThreadNum() != enki::NO_THREAD_NUM) {
+            data->Scheduler.DeRegisterExternalTaskThread();
+        }
+        m_Registered = false;
     }
 
     u32 JobSystem::GetCurrentThreadIndex() {

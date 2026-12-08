@@ -1,5 +1,6 @@
 #include <Kite/RenderWorker.hpp>
 
+#include <Kite/JobSystem.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include <stdexcept>
@@ -609,6 +610,7 @@ namespace Kite {
     }
 
     void RenderWorker::ThreadMain(RenderWorkerConfig config) {
+        JobSystem::ScopedExternalThread externalJobThread;
         RHI::RHIDevice* device = nullptr;
         RenderService* service = nullptr;
         std::unique_ptr<QueuedFrame> active;

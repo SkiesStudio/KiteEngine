@@ -22,7 +22,7 @@ namespace Kite::Passes {
     class EnvironmentCoordinator {
     public:
         struct CaptureStateSnapshot {
-            RHIEnvironment Environment;
+            RHIEnvironment::SelectionSnapshot EnvironmentSelection;
             bool PreparedManualIBL = false;
             std::shared_ptr<RHI::RHITexture> ActiveProbePrefilter;
             RenderReflectionProbe ActiveProbeDesc{};

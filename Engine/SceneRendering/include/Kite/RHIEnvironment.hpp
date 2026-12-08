@@ -21,9 +21,21 @@ namespace Kite {
     // submissions; stale device-owned generations are rejected by IsValid().
     class RHIEnvironment {
     public:
+        struct SelectionSnapshot {
+            std::shared_ptr<RHIEnvironmentGeneration> Selected;
+            std::string Diagnostic;
+            float SourceExposure = 1.0f;
+        };
+
         bool SetBakeSettings(const EnvironmentBakeSettings&,std::string* error=nullptr);
         bool Prepare(const RenderSkyboxData&);
         void Clear();
+        SelectionSnapshot SnapshotSelection() const {return {m_Selected,m_Diagnostic,m_SourceExposure};}
+        void RestoreSelection(SelectionSnapshot&& snapshot) {
+            m_Selected=std::move(snapshot.Selected);
+            m_Diagnostic=std::move(snapshot.Diagnostic);
+            m_SourceExposure=snapshot.SourceExposure;
+        }
         std::shared_ptr<const RHIEnvironmentGeneration> Ready() const {return m_Selected;}
         const std::string& Diagnostic() const {return m_Diagnostic;}
         float SourceExposure() const {return m_SourceExposure;}
