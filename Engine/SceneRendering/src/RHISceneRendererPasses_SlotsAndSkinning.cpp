@@ -502,9 +502,20 @@ namespace Kite {
             nextDepthPass(pp.FogDepthTex, pp.FogDepthRes, pp.FogNeedsDepthCopy);
         }
 
+        auto& water = s.water;
+        if (water.UseWater) {
+            water.NeedsBackdropCopy = (base.SampleCount == 1u) &&
+                m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
+                m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid();
+            water.BackdropNeedsDepthCopy = water.NeedsBackdropCopy && !opaqueDepthCopied;
+            if (water.BackdropNeedsDepthCopy) {
+                opaqueDepthCopied = true;
+            }
+        }
+
         pp.RefractionNeedsDepthCopy = false;
-        if (base.CopyRefraction) {
-            pp.RefractionNeedsDepthCopy = !opaqueDepthCopied;
+        if (base.CopyRefraction && base.TransparentNeedsRefraction) {
+            pp.RefractionNeedsDepthCopy = true;
             opaqueDepthCopied = true;
         }
 
@@ -602,7 +613,12 @@ namespace Kite {
         else if (lt.UseHiZVisual) fullResCopyCount += (lt.SSRNeedsDepthCopy ? 1u : 0u);
         if (lt.UsePlanarResolve) fullResCopyCount += (lt.PlanarNeedsColorCopy ? 1u : 0u) + (lt.PlanarNeedsDepthCopy ? 1u : 0u);
         if (pp.UseFog) fullResCopyCount += (pp.FogNeedsColorCopy ? 1u : 0u) + (pp.FogNeedsDepthCopy ? 1u : 0u);
-        if (base.CopyRefraction) fullResCopyCount += 1u + (pp.RefractionNeedsDepthCopy ? 1u : 0u);
+        if (water.UseWater && water.NeedsBackdropCopy) {
+            fullResCopyCount += 1u + (water.BackdropNeedsDepthCopy ? 1u : 0u);
+        }
+        if (base.CopyRefraction && base.TransparentNeedsRefraction) {
+            fullResCopyCount += 1u + (pp.RefractionNeedsDepthCopy ? 1u : 0u);
+        }
         if (pp.VFXPreCopyDepth || pp.VFXPostCopyDepth) fullResCopyCount += 1u;
         if (pp.UseAutoExposure && pp.AENeedsCopy) fullResCopyCount += 1u;
         if (pp.UseBloom && pp.BloomNeedsCopy) fullResCopyCount += 1u;

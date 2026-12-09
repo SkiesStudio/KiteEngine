@@ -7,6 +7,8 @@
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/VolumetricCloudPass.hpp"
+#include "Passes/WaterReflectionPass.hpp"
+#include "Passes/WaterRenderPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
@@ -243,6 +245,8 @@ namespace Kite {
         if (m_FroxelFogPass) m_FroxelFogPass->StampCompletion(frameCompletion);
         if (m_PhysicalAtmospherePass) m_PhysicalAtmospherePass->StampCompletion(frameCompletion);
         if (m_VolumetricCloudPass) m_VolumetricCloudPass->StampCompletion(frameCompletion);
+        if (m_WaterReflectionPass) m_WaterReflectionPass->StampCompletion(frameCompletion);
+        if (m_WaterRenderPass) m_WaterRenderPass->StampCompletion(frameCompletion);
         if (m_DDGIPass) m_DDGIPass->StampCompletion(frameCompletion);
         if (m_PostProcessPass) m_PostProcessPass->StampCompletion(frameCompletion);
 

@@ -39,6 +39,9 @@ namespace Kite {
         }
 
         const char* ClassifyRenderPassGroupUncached(std::string_view passName) {
+            if (ContainsInsensitive(passName, "Water") || ContainsInsensitive(passName, "Underwater")) {
+                return "Water";
+            }
             if (ContainsInsensitive(passName, "Shadow") || ContainsInsensitive(passName, "VSM") ||
                 ContainsInsensitive(passName, "RTShadow")) return "Shadow";
             if (ContainsInsensitive(passName, "NaniteVisualize") ||

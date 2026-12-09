@@ -162,6 +162,7 @@ namespace Kite {
               lighting(blackboard.Emplace<BlackboardLighting>()),
               post(blackboard.Emplace<BlackboardPostProcess>()),
               atmosphere(blackboard.Emplace<BlackboardAtmosphere>()),
+              water(blackboard.Emplace<BlackboardWater>()),
               transient(blackboard.Emplace<BlackboardTransientPlan>()),
               scene(blackboard.Emplace<BlackboardSceneBindings>()) {}
 
@@ -178,6 +179,7 @@ namespace Kite {
         BlackboardLighting& lighting;
         BlackboardPostProcess& post;
         BlackboardAtmosphere& atmosphere;
+        BlackboardWater& water;
         BlackboardTransientPlan& transient;
         BlackboardSceneBindings& scene;
 

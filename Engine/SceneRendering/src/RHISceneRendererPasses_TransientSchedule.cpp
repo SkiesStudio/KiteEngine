@@ -289,7 +289,19 @@ namespace Kite {
             addSeqPass("FogApply", std::move(fogUses));
         }
 
-        if (base.CopyRefraction) {
+        const auto& water = s.water;
+        if (water.UseWater) {
+            ensurePostOpaqueDepthReady("Water");
+            if (tp.ResOpaqueColor != kInvalidTRes) {
+                addSeqPass("WaterBackdropCopy", { { tp.ResOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+            }
+            std::vector<TGraph::Use> waterUses;
+            if (tp.ResOpaqueColor != kInvalidTRes) waterUses.push_back({ tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+            pushPostOpaqueDepthRead(waterUses);
+            addSeqPass("WaterRender", std::move(waterUses));
+        }
+
+        if (base.CopyRefraction && base.TransparentNeedsRefraction) {
             ensurePostOpaqueDepthReady("Refraction");
             if (tp.ResOpaqueColor != kInvalidTRes) {
                 addSeqPass("RefractionCopy", { { tp.ResOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
@@ -418,6 +430,7 @@ namespace Kite {
             mixFlag(base.PostOpaqueNeedsOwnDepth, 12); mixFlag(vis.UseDecals, 13); mixFlag(vis.UseSurfaceNormalPrepass, 14);
             mixFlag(vis.WantVisBufferGBuffer, 15); mixFlag(vis.WantVisBufferSW, 16); mixFlag(vis.SWUsesBufferFallback, 17);
             mixFlag(pp.UseDOF, 18); mixFlag(pp.UseMotionBlur, 19); mixFlag(lt.UseRTReflections, 20);
+            mixFlag(water.UseWater, 21); mixFlag(base.TransparentNeedsRefraction, 22);
             sig ^= static_cast<uint64_t>(s.inputs.sceneTargetFormat) << 24;
             sig ^= static_cast<uint64_t>(m_CurrentColorFormat) << 32;
             sig ^= static_cast<uint64_t>(m_CurrentDepthFormat) << 40;

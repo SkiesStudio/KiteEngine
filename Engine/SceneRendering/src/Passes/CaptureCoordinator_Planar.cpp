@@ -509,6 +509,49 @@ namespace Kite::Passes {
         std::erase_if(m_PlanarViewCache->Invalidations, [&](const auto& item) { return !liveKeys.contains(item.first); });
         std::erase_if(m_PlanarViewCache->FailedRevisions, [&](const auto& item) { return !liveKeys.contains(item.first); });
 
+        // M48 Wave 1: Synthesize an automatic planar reflector from the closest reflective water body
+        // when no explicit PlanarReflector entity exists in the scene and planar capture is enabled.
+        RenderPlanarReflector syntheticWaterReflector{};
+        bool syntheticForWater = false;
+        if (!primaryReflector && requestedSettings.EnablePlanarReflections &&
+            viewTargets && viewTargets->IsValid() && viewTargets->GetDesc().EnablePlanarReflection &&
+            !world.WaterBodies.empty()) {
+            const RenderWaterBody* bestWater = nullptr;
+            float bestDistSq = std::numeric_limits<float>::max();
+            for (const auto& wb : world.WaterBodies) {
+                if ((wb.Flags & RenderWaterFlags::Visible) == 0u ||
+                    (wb.Flags & RenderWaterFlags::EnableReflections) == 0u) {
+                    continue;
+                }
+                const glm::vec3 d = wb.Position - mainCamera.GetPosition();
+                const float dSq = glm::dot(d, d);
+                if (!bestWater || dSq < bestDistSq) {
+                    bestWater = &wb;
+                    bestDistSq = dSq;
+                }
+            }
+            if (bestWater) {
+                syntheticWaterReflector.EntityID = static_cast<uint32_t>(bestWater->EntityHandle);
+                syntheticWaterReflector.StableUUID = bestWater->WaterId ? bestWater->WaterId : bestWater->EntityHandle;
+                syntheticWaterReflector.Enabled = true;
+                syntheticWaterReflector.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+                syntheticWaterReflector.Position = (bestWater->Kind == RenderWaterBodyKind::Lake)
+                    ? bestWater->Position
+                    : glm::vec3(mainCamera.GetPosition().x, bestWater->Position.y, mainCamera.GetPosition().z);
+                syntheticWaterReflector.HalfExtents = glm::vec2(256.0f, 256.0f);
+                syntheticWaterReflector.EdgeFadeDistance = 8.0f;
+                syntheticWaterReflector.Intensity = 1.0f;
+                syntheticWaterReflector.MaxRoughness = 0.65f;
+                syntheticWaterReflector.ResolutionScale = requestedSettings.PlanarReflectionResolutionScale;
+                syntheticWaterReflector.ClipToExtents = false;
+                syntheticWaterReflector.CaptureSkybox = true;
+                syntheticWaterReflector.CaptureShadows = false;
+                syntheticWaterReflector.CaptureMode = PlanarReflectionCaptureMode::Automatic;
+                primaryReflector = &syntheticWaterReflector;
+                syntheticForWater = true;
+            }
+        }
+
         if (!primaryReflector || !requestedSettings.EnablePlanarReflections ||
             !viewTargets || !viewTargets->IsValid() || !viewTargets->GetDesc().EnablePlanarReflection) {
             return;
@@ -567,6 +610,7 @@ namespace Kite::Passes {
         auto activateExistingResolve = [&] {
             if (hasPrevious) {
                 m_PlanarViewCache->Resolve.ValidForResolve = true;
+                m_PlanarViewCache->Resolve.WaterOnlyCapture = syntheticForWater;
                 m_PlanarViewCache->Resolve.ReflectorKey = key;
                 m_PlanarViewCache->Resolve.Reflector = *primaryReflector;
                 m_PlanarViewCache->Resolve.ReflectedViewProj = existingIt->second.ReflectedViewProj;
@@ -720,6 +764,7 @@ namespace Kite::Passes {
         status.LastDiagnostic.clear();
 
         m_PlanarViewCache->Resolve.ValidForResolve = true;
+        m_PlanarViewCache->Resolve.WaterOnlyCapture = syntheticForWater;
         m_PlanarViewCache->Resolve.ReflectorKey = key;
         m_PlanarViewCache->Resolve.Reflector = entry.Reflector;
         m_PlanarViewCache->Resolve.ReflectedViewProj = entry.ReflectedViewProj;

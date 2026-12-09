@@ -109,6 +109,7 @@ namespace Kite::Passes {
 
         struct ActivePlanarResolveState {
             bool ValidForResolve = false;
+            bool WaterOnlyCapture = false;
             std::string ReflectorKey;
             RenderPlanarReflector Reflector{};
             glm::mat4 ReflectedViewProj{ 1.0f };

@@ -195,6 +195,27 @@ namespace Kite::Detail::SceneExtract {
                                      const PresentationMotionResolver& motionResolver,
                                      RenderWorld& world) {
         const auto& registry = scene.GetRegistry();
+        const auto extWaterBodies = scene.ExtractExtensionWaterBodies();
+        struct WaterProxyResolved {
+            std::shared_ptr<const RHI::RHIMesh> NativeMesh;
+            std::shared_ptr<const RHI::RHIMeshView> NativeView;
+            glm::mat4 WorldTransform{ 1.0f };
+            glm::mat4 PrevWorldTransform{ 1.0f };
+            bool Visible = true;
+            bool Resolved = false;
+        };
+        auto makeWaterProxyKey = [](uint64_t ownerId, uint64_t proxyId) noexcept -> ProceduralMeshCacheKey {
+            return { ownerId, proxyId, 0u };
+        };
+        std::unordered_map<ProceduralMeshCacheKey, WaterProxyResolved, ProceduralMeshCacheKeyHasher> waterProxyByKey;
+        if (!extWaterBodies.empty()) {
+            waterProxyByKey.reserve(extWaterBodies.size());
+            for (const auto& wb : extWaterBodies) {
+                if (wb.MeshProxyId != 0ull) {
+                    waterProxyByKey.try_emplace(makeWaterProxyKey(wb.OwnerId, wb.MeshProxyId));
+                }
+            }
+        }
         // 6b. Procedural plugin meshes & textures (active in both Edit and Play modes)
         {
             const auto procTextures = scene.ExtractExtensionProceduralTextures();
@@ -339,6 +360,16 @@ namespace Kite::Detail::SceneExtract {
                     }
 
                     meshRec.MeshURI = "procedural://" + std::to_string(pm.OwnerId) + "/" + std::to_string(pm.ProxyId);
+                    if (auto wpIt = waterProxyByKey.find(makeWaterProxyKey(pm.OwnerId, pm.ProxyId));
+                        wpIt != waterProxyByKey.end()) {
+                        wpIt->second.NativeMesh = meshRec.NativeMesh;
+                        wpIt->second.NativeView = meshRec.NativeView;
+                        wpIt->second.WorldTransform = rmi.WorldTransform;
+                        wpIt->second.PrevWorldTransform = rmi.PrevWorldTransform;
+                        wpIt->second.Visible = true;
+                        wpIt->second.Resolved = true;
+                        continue;
+                    }
                     rmi.CastsShadows = pm.CastsShadows;
                     ResolveProceduralMaterialRecord(
                         pm.MaterialPath,
@@ -561,7 +592,6 @@ namespace Kite::Detail::SceneExtract {
             MemoryTelemetryRegistry::Get().SetGauge(GetFoliageInstancesDomainId(), foliageInstanceBytes);
 
             // 6d. Physical Water bodies & SWE wake stamps (M48-A0.2, LWC ViewOriginD rebased)
-            const auto extWaterBodies = scene.ExtractExtensionWaterBodies();
             world.WaterBodies.reserve(extWaterBodies.size());
             for (const auto& wb : extWaterBodies) {
                 RenderWaterBody dst;
@@ -603,6 +633,16 @@ namespace Kite::Detail::SceneExtract {
                 dst.CausticsIntensity = wb.CausticsIntensity;
                 dst.ShorelineWetnessHeight = wb.ShorelineWetnessHeight;
                 dst.MaterialPath = wb.MaterialPath;
+                if (wb.MeshProxyId != 0ull) {
+                    if (const auto wpIt = waterProxyByKey.find(makeWaterProxyKey(wb.OwnerId, wb.MeshProxyId));
+                        wpIt != waterProxyByKey.end() && wpIt->second.Resolved) {
+                        dst.NativeMesh = wpIt->second.NativeMesh;
+                        dst.NativeView = wpIt->second.NativeView;
+                        dst.MeshWorldTransform = wpIt->second.WorldTransform;
+                        dst.PrevMeshWorldTransform = wpIt->second.PrevWorldTransform;
+                        dst.HasMeshTransform = true;
+                    }
+                }
                 world.WaterBodies.push_back(std::move(dst));
             }
 

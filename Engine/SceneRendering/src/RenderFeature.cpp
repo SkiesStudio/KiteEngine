@@ -553,8 +553,9 @@ namespace Kite {
         registry.Register(Detail::CreateVisibilityGeometryFeature());
         registry.Register(Detail::CreateForwardOpaqueFeature());
         registry.Register(Detail::CreateLightingReflectionsFeature());
-        registry.Register(Detail::CreateAtmospherePostFeature());
         registry.Register(Detail::CreateVFXFeature());
+        registry.Register(Detail::CreateWaterFeature());
+        registry.Register(Detail::CreateAtmospherePostFeature());
     }
 
 } // namespace Kite

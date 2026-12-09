@@ -3511,3 +3511,31 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM47RayTracingScorecardTests_GPU PROPERTIES LABELS "raytracing;gpu;m47;validation" TIMEOUT 600)
+
+add_executable(KiteM48WaterOpticalAndReflectionTests
+    src/Test_M48WaterOpticalAndReflection.cpp
+)
+target_link_libraries(KiteM48WaterOpticalAndReflectionTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM48WaterOpticalAndReflectionTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM48WaterOpticalAndReflectionTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM48WaterOpticalAndReflectionTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM48WaterOpticalAndReflectionTests
+    COMMAND KiteM48WaterOpticalAndReflectionTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM48WaterOpticalAndReflectionTests PROPERTIES LABELS "water;cpu;m48" TIMEOUT 120)
+add_test(
+    NAME KiteM48WaterOpticalAndReflectionTests_GPU
+    COMMAND KiteM48WaterOpticalAndReflectionTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM48WaterOpticalAndReflectionTests_GPU PROPERTIES LABELS "water;gpu;m48;validation" TIMEOUT 300)

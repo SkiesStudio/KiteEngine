@@ -703,6 +703,16 @@ namespace Kite {
         Volume = 3
     };
 
+    namespace RenderWaterFlags {
+        inline constexpr uint32_t Visible                 = 1u << 0;
+        inline constexpr uint32_t InfiniteHorizon         = 1u << 1;
+        inline constexpr uint32_t EnableFFT               = 1u << 2;
+        inline constexpr uint32_t EnableReflections       = 1u << 3;
+        inline constexpr uint32_t EnableCaustics          = 1u << 4;
+        inline constexpr uint32_t Active                  = 1u << 5;
+        inline constexpr uint32_t AffectsCameraUnderwater = 1u << 6;
+    }
+
     struct RenderWaterBody {
         uint64_t OwnerId = 0;
         uint64_t WaterId = 0;
@@ -742,6 +752,11 @@ namespace Kite {
         float CausticsIntensity = 1.0f;
         float ShorelineWetnessHeight = 0.45f;
         std::string MaterialPath;
+        std::shared_ptr<const RHI::RHIMesh> NativeMesh;
+        std::shared_ptr<const RHI::RHIMeshView> NativeView;
+        glm::mat4 MeshWorldTransform{ 1.0f };
+        glm::mat4 PrevMeshWorldTransform{ 1.0f };
+        bool HasMeshTransform = false;
     };
 
     struct RenderWaterWakeStamp {

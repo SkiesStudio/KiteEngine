@@ -8,6 +8,8 @@
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/VolumetricCloudPass.hpp"
+#include "Passes/WaterReflectionPass.hpp"
+#include "Passes/WaterRenderPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
@@ -213,6 +215,8 @@ namespace Kite {
         }
         bs.VGUpdatePass = m_VGUpdatePass.get();
         bs.VGFeedbackPass = m_VGFeedbackPass.get();
+        bs.WaterReflectionPass = m_WaterReflectionPass.get();
+        bs.WaterRenderPass = m_WaterRenderPass.get();
     }
 
     void RHISceneRenderer::BindPostProcessAndFeatures(FrameRecordState& s) {

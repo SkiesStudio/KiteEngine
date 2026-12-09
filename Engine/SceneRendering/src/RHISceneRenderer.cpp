@@ -13,6 +13,8 @@
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/VolumetricCloudPass.hpp"
+#include "Passes/WaterReflectionPass.hpp"
+#include "Passes/WaterRenderPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
@@ -346,6 +348,14 @@ namespace Kite {
         if (m_VolumetricCloudPass && !m_VolumetricCloudPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: Volumetric cloud GPU resources are unavailable");
         }
+        m_WaterReflectionPass = std::make_unique<Passes::WaterReflectionPass>();
+        if (!m_WaterReflectionPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: WaterReflectionPass GPU resources are unavailable");
+        }
+        m_WaterRenderPass = std::make_unique<Passes::WaterRenderPass>();
+        if (!m_WaterRenderPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: WaterRenderPass GPU resources are unavailable");
+        }
         if (!m_FroxelFogPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: Froxel fog GPU resources are unavailable");
         }
@@ -524,6 +534,15 @@ namespace Kite {
             m_VFXSimulationPass.reset();
         }
 
+        if (m_WaterRenderPass) {
+            m_WaterRenderPass->Shutdown();
+            m_WaterRenderPass.reset();
+        }
+        if (m_WaterReflectionPass) {
+            m_WaterReflectionPass->Shutdown();
+            m_WaterReflectionPass.reset();
+        }
+
         if (m_PostProcessPass) m_PostProcessPass->Shutdown();
         m_IntermediateFXAATarget = nullptr;
 
@@ -673,6 +692,9 @@ namespace Kite {
         if (m_InstanceStream) {
             m_InstanceStream->RetireView(viewKey);
         }
+        if (m_WaterReflectionPass) {
+            m_WaterReflectionPass->RetireView(viewKey);
+        }
         if (auto it = m_KeyedViewContexts.find(viewKey); it != m_KeyedViewContexts.end()) {
             if (it->second) {
                 const uint64_t ctxPtrKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(it->second.get()));
@@ -685,6 +707,9 @@ namespace Kite {
                 }
                 if (m_InstanceStream) {
                     m_InstanceStream->RetireView(ctxPtrKey);
+                }
+                if (m_WaterReflectionPass) {
+                    m_WaterReflectionPass->RetireView(ctxPtrKey);
                 }
                 it->second->Shutdown();
             }
@@ -721,6 +746,7 @@ namespace Kite {
             bool FroxelFog = false;
             bool PhysicalAtmosphere = false;
             bool VolumetricClouds = false;
+            bool Water = false;
             bool DDGI = false;
             bool Subsurface = false;
             bool PostProcess = false;
@@ -769,6 +795,7 @@ namespace Kite {
             matchIf(contains("skybox"), flags.SkyboxAndResolve);
             matchIf(contains("physicalatmosphere") || contains("skybox"), flags.PhysicalAtmosphere);
             matchIf(contains("volumetriccloud") || contains("cloud"), flags.VolumetricClouds);
+            matchIf(contains("water"), flags.Water);
             matchIf(contains("shadow"), flags.Shadow);
             matchIf(contains("forwardpbr") || contains("materialsurface"), flags.ForwardOpaque);
             if (contains("materialsurface")) {
@@ -893,6 +920,10 @@ namespace Kite {
         }
         if (flags.VolumetricClouds && m_VolumetricCloudPass) {
             (void)m_VolumetricCloudPass->ReloadShaders(*m_Device);
+        }
+        if (flags.Water) {
+            if (m_WaterReflectionPass) (void)m_WaterReflectionPass->ReloadShaders(*m_Device);
+            if (m_WaterRenderPass) (void)m_WaterRenderPass->ReloadShaders(*m_Device);
         }
         if (flags.DDGI && m_DDGIPass) {
             m_DDGIPass->Shutdown();

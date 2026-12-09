@@ -5,6 +5,8 @@
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/VolumetricCloudPass.hpp"
+#include "Passes/WaterReflectionPass.hpp"
+#include "Passes/WaterRenderPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include <Kite/LightingComponents.hpp>
 #include "Passes/GeometrySurfacePass.hpp"
@@ -162,31 +164,43 @@ namespace Kite {
                     auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(m_ActiveViewOverrides->MaterialGraphGenerationOverride);
                     if (directGen && directGen->DeviceEpoch == base.DeviceEpoch &&
                         directGen->Program.SurfaceType == "Transparent" &&
-                        directGen->Program.Graph.UsesRefraction) {
+                        (directGen->Program.Graph.UsesRefraction || directGen->Program.Graph.UsesSceneDepth)) {
                         return true;
                     }
                 }
                 const auto selected = m_CustomProgramCache.SelectMaterialGraph(mat.MaterialPath, *m_Device, refractionGraphFingerprints);
                 if (selected.Generation && selected.Generation->Program.SurfaceType == "Transparent" &&
-                    selected.Generation->Program.Graph.UsesRefraction) {
+                    (selected.Generation->Program.Graph.UsesRefraction || selected.Generation->Program.Graph.UsesSceneDepth)) {
                     return true;
                 }
             }
             const auto& material = mat.RHIMaterialAsset;
             return material && material->GetSurfaceType() == SurfaceType::Transparent && material->GetDesc().RefractionEnabled;
         };
-        base.CopyRefraction = base.AllowCaptureTransparent && base.SampleCount == 1 &&
-            inputs.sceneDepthDSV && inputs.sceneDepthTexture &&
-            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
-            (std::any_of(world.Meshes.begin(), world.Meshes.end(), [&](const auto& mesh) {
-                const auto* meshRec = world.FindMeshRecord(mesh);
-                return meshRec && meshRec->NativeView && meshRec->NativeView->IsValid() &&
-                       materialRequiresRefraction(world.GetMaterialRecord(mesh));
-            }) ||
+        auto meshRequiresRefraction = [&](const RenderMeshInstance& mesh) -> bool {
+            const auto* meshRec = world.FindMeshRecord(mesh);
+            if (!meshRec || !meshRec->NativeView || !meshRec->NativeView->IsValid()) return false;
+            if (materialRequiresRefraction(world.GetMaterialRecord(mesh))) return true;
+            for (size_t sIdx = 0u; sIdx < mesh.SubmeshMaterialCount; ++sIdx) {
+                if (materialRequiresRefraction(world.GetSubmeshMaterialRecord(mesh, sIdx))) return true;
+            }
+            return false;
+        };
+        base.TransparentNeedsRefraction =
+            std::any_of(world.Meshes.begin(), world.Meshes.end(), meshRequiresRefraction) ||
             std::any_of(world.Skins.begin(), world.Skins.end(), [&](const auto& skin) {
                 if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) return false;
                 return std::any_of(skin.SubmeshMaterials.begin(), skin.SubmeshMaterials.end(), materialRequiresRefraction);
-            }));
+            });
+        const bool hasVisibleWaterBody = std::any_of(
+            world.WaterBodies.begin(), world.WaterBodies.end(),
+            [](const RenderWaterBody& wb) {
+                return (wb.Flags & RenderWaterFlags::Visible) != 0u;
+            });
+        base.CopyRefraction = base.AllowCaptureTransparent && base.SampleCount == 1 &&
+            inputs.sceneDepthDSV && inputs.sceneDepthTexture &&
+            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+            (base.TransparentNeedsRefraction || hasVisibleWaterBody);
         const bool hasSoftVFX = base.AllowCaptureParticlesAndOverlays && settings.EnableParticles &&
             m_VFXTranslucentPass && !world.VFX.IsEmpty() &&
             (world.VFX.AnySoftParticles() ||
@@ -375,6 +389,7 @@ namespace Kite {
         lt.PlanarColorTex = (settings.EnablePlanarReflections && !base.CaptureActive && !base.PlanarActive && viewTargets)
             ? viewTargets->GetPlanarColor() : nullptr;
         lt.UsePlanarResolve = settings.EnablePlanarReflections && !base.CaptureActive && !base.PlanarActive &&
+            !planarResolve.WaterOnlyCapture &&
             base.SampleCount == 1 && inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
             m_PlanarReflectionPass && m_PlanarReflectionPass->IsInitialized() &&
             (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
@@ -386,6 +401,58 @@ namespace Kite {
             planarResolve.PublishedColorHandle == lt.PlanarColorTex->GetHandle();
         if (settings.EnablePlanarReflections && !base.CaptureActive && !base.PlanarActive && base.SampleCount > 1) {
             viewCtx.Diagnostics().AddFallback("planar_reflection_unavailable: single-sample depth, normal, and reflection terms required");
+        }
+
+        // Physical Water routing (M48 Wave 1)
+        {
+            auto& water = s.water;
+            water = {};
+            const RenderWaterBody* primaryWater = nullptr;
+            float bestWaterDistSq = std::numeric_limits<float>::max();
+            const glm::vec3 relCamPos = world.HasViewOrigin
+                ? camera.MakeRelativeToOrigin(world.ViewOriginD).GetPosition()
+                : camera.GetPosition();
+            for (const auto& wb : world.WaterBodies) {
+                if ((wb.Flags & RenderWaterFlags::Visible) == 0u) continue;
+                const glm::vec3 d = wb.Position - relCamPos;
+                const float dSq = glm::dot(d, d);
+                if (!primaryWater || dSq < bestWaterDistSq) {
+                    primaryWater = &wb;
+                    bestWaterDistSq = dSq;
+                }
+            }
+            water.UseWater = (primaryWater != nullptr) &&
+                !base.PlanarActive &&
+                m_WaterReflectionPass && m_WaterReflectionPass->IsInitialized() &&
+                m_WaterRenderPass && m_WaterRenderPass->IsInitialized();
+            if (water.UseWater && primaryWater) {
+                water.Width = width;
+                water.Height = height;
+                water.PrimaryWaterSurfaceY = primaryWater->Position.y;
+                water.PrimaryWaterTurbidity = primaryWater->Turbidity;
+                water.PrimaryAbsorptionRGB = primaryWater->AbsorptionRGB;
+                water.PrimaryScatterRGB = primaryWater->ScatterRGB;
+                water.UseOceanClipmap = (primaryWater->Kind == RenderWaterBodyKind::Ocean);
+                water.UsePlanarReflection = !base.CaptureActive && !base.PlanarActive &&
+                    settings.EnablePlanarReflections &&
+                    (primaryWater->Flags & RenderWaterFlags::EnableReflections) != 0u &&
+                    lt.PlanarColorTex && lt.PlanarColorTex->IsValid() &&
+                    planarResolve.ValidForResolve &&
+                    planarResolve.PublishedColorHandle == lt.PlanarColorTex->GetHandle();
+                water.PlanarColorTex = water.UsePlanarReflection ? lt.PlanarColorTex : nullptr;
+                water.PlanarReflectedViewProj = water.UsePlanarReflection ? planarResolve.ReflectedViewProj : glm::mat4(1.0f);
+                water.UseWaterRTReflection = !base.CaptureActive && !base.PlanarActive &&
+                    settings.EnableSSR && settings.SSRBackend == SSRBackendMode::RTReflection &&
+                    settings.EnableRayTracing && settings.EnableRTReflections &&
+                    s.earlyRoute.RayTracingMode == RayTracingIntegrationMode::ActiveM16RT &&
+                    m_RayTracingASManager && m_RayTracingASManager->IsInitialized() &&
+                    m_WaterReflectionPass->SupportsRayQuery();
+                water.UseWaterSSR = !water.UseWaterRTReflection && !base.CaptureActive && !base.PlanarActive &&
+                    base.SampleCount == 1 && (primaryWater->Flags & RenderWaterFlags::EnableReflections) != 0u;
+                water.HasSkyViewLUT = s.atmosphere.UsePhysicalAtmosphere &&
+                    s.atmosphere.SkyViewLUT && s.atmosphere.SkyViewLUT->IsValid() &&
+                    s.atmosphere.TransmittanceLUT && s.atmosphere.TransmittanceLUT->IsValid();
+            }
         }
 
         const bool wantsSSS = !base.CaptureActive && !base.PlanarActive &&

@@ -37,6 +37,7 @@ namespace Kite::Passes {
         uint32_t Height = 0;
         ViewPixelRect ViewportPixelRect{};
         bool NeedsDepthCopy = true;
+        bool EnableRefractionCopy = true;
     };
 
     class TransparentAndRefractionPass final : public IRenderPass {

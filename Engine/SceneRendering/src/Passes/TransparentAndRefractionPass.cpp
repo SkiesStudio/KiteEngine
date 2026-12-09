@@ -34,7 +34,7 @@ namespace Kite::Passes {
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
 
-        if (fs.CopyRefraction) {
+        if (fs.CopyRefraction && b.EnableRefractionCopy) {
             std::vector<RenderGraph::Use> copyUses{
                 {b.SceneColor, Layout::CopySource},
                 {b.OpaqueColor, Layout::CopyDest, Access::Write}};
@@ -51,7 +51,7 @@ namespace Kite::Passes {
         }
         if (fs.Shadows.SampledLocalAtlas) uses.push_back({fs.Shadows.LocalShadowAtlas, Layout::ShaderResource});
         if (fs.Shadows.SampledCascadeAtlas) uses.push_back({fs.Shadows.CascadeAtlas, Layout::ShaderResource});
-        if (fs.CopyRefraction) {
+        if (fs.CopyRefraction && b.EnableRefractionCopy) {
             uses.push_back({b.OpaqueColor, Layout::ShaderResource});
             uses.push_back({b.OpaqueDepth, Layout::ShaderResource});
         }
@@ -198,7 +198,7 @@ namespace Kite::Passes {
         fs.ObserveMaterialGenerationOnce();
         auto& commands = *context.Commands;
 
-        if (fs.CopyRefraction) {
+        if (fs.CopyRefraction && b.EnableRefractionCopy) {
             if (!m_Recorder.BeginPass("RefractionCopy") || !b.OpaqueSceneColor || !b.SceneTargetTexture ||
                 (b.NeedsDepthCopy && (!b.OpaqueSceneDepth || !b.SceneDepthTexture))) {
                 return RenderPassResult::Failed("RefractionCopy: recording failed");

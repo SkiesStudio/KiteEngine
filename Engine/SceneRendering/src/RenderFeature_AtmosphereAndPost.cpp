@@ -222,7 +222,8 @@ namespace Kite {
                         lt->DDGIOutput, lt->DDGIDistanceOutput,
                         base->BaseSceneTargetTexture, base->BaseSceneTargetRTV, bs->SceneDepthTexture, bs->SceneDepthDSV,
                         base->OpaqueSceneColorTex, base->OpaqueSceneDepthTex,
-                        base->Width, base->Height, bs->ViewportPixelRect, pp->RefractionNeedsDepthCopy
+                        base->Width, base->Height, bs->ViewportPixelRect,
+                        pp->RefractionNeedsDepthCopy, base->TransparentNeedsRefraction
                     });
                 }
                 if (bs->SkyboxAndResolvePass) {
@@ -448,6 +449,8 @@ namespace Kite {
                         if (bs->GeometrySurfacePass) {
                             AddPass(scheduler, *bs, bs->GeometrySurfacePass->ReactiveMaskStage());
                         }
+                        break;
+                    case RenderFrameSchedulePhase::PostProcess:
                         if (bs->RTDebugViewPass) {
                             AddPass(scheduler, *bs, *bs->RTDebugViewPass);
                         }

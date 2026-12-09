@@ -253,6 +253,7 @@ namespace Kite {
         bool UseTransientIntermediates = false;
         bool SceneDepthHasSRV = false;
         bool CopyRefraction = false;
+        bool TransparentNeedsRefraction = false;
         bool CopyVFXDepth = false;
         bool NeedsTransientOpaqueDepth = false;
         bool NeedsTransientOpaqueColor = false;
@@ -583,6 +584,10 @@ namespace Kite {
         bool UseUnderwater = false;
         bool CameraSubmerged = false;
         bool ActiveAsyncCompute = false;
+        bool NeedsBackdropCopy = false;
+        bool BackdropNeedsDepthCopy = false;
+        bool HasSkyViewLUT = false;
+        bool HasWaterReflectionTex = false;
 
         uint32_t Width = 1u;
         uint32_t Height = 1u;
@@ -596,6 +601,7 @@ namespace Kite {
         glm::vec2 WakeOriginXZ{ -32.0f, -32.0f };
         glm::vec3 PrimaryAbsorptionRGB{ 0.35f, 0.09f, 0.05f };
         glm::vec3 PrimaryScatterRGB{ 0.02f, 0.14f, 0.18f };
+        glm::mat4 PlanarReflectedViewProj{ 1.0f };
 
         RHI::RHITexture* FFTDisplacementTex = nullptr;
         RHI::RHITexture* FFTNormalJacobianTex = nullptr;
@@ -603,6 +609,7 @@ namespace Kite {
         RHI::RHITexture* CausticsTex = nullptr;
         RHI::RHITexture* WaterReflectionTex = nullptr;
         RHI::RHITexture* WaterDepthTex = nullptr;
+        RHI::RHITexture* PlanarColorTex = nullptr;
 
         RenderGraph::Resource FFTDisplacementRes = UINT32_MAX;
         RenderGraph::Resource FFTNormalJacobianRes = UINT32_MAX;
@@ -611,6 +618,7 @@ namespace Kite {
         RenderGraph::Resource CausticsRes = UINT32_MAX;
         RenderGraph::Resource WaterReflectionRes = UINT32_MAX;
         RenderGraph::Resource WaterDepthRes = UINT32_MAX;
+        RenderGraph::Resource PlanarColorRes = UINT32_MAX;
     };
     static_assert(std::is_trivially_destructible_v<BlackboardWater>,
                   "BlackboardWater must remain trivially destructible");
