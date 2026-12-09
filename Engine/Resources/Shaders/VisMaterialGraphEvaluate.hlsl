@@ -719,7 +719,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
             validity = (prevCorr == corrID) ? 1.0 : 0.0;
         }
         float prevDepth = (prevClip.w > 1e-6) ? saturate(prevClip.z / prevClip.w) : -1.0;
-        float packedPrevDepth = (prevDepth >= 0.0) ? saturate(1.0 - prevDepth) : -0.5;
+        float packedPrevDepth = (prevDepth >= 0.0) ? prevDepth : -0.5;
         out_ReceiverMotionValidity[px] = float4(motion, validity, packedPrevDepth);
     }
 }

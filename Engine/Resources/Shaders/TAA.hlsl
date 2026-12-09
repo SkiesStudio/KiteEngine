@@ -112,7 +112,7 @@ bool ReprojectCamera(float2 uv, float depth, out float2 velocity, out float prev
     return all(isfinite(velocity)) && isfinite(previousDepth);
 }
 
-bool MatchesHistoryDepth(float2 uv, float2 velocity, float previousDepth) {
+bool MatchesHistoryDepthNeighborhood(float2 uv, float2 velocity, float previousDepth, float2 texelSize) {
     if (!all(isfinite(velocity)) || !isfinite(previousDepth) || previousDepth < 0.0 || previousDepth > 1.0)
         return false;
     // Depth is still on the previous raster grid, whose jitter differs from
@@ -120,10 +120,26 @@ bool MatchesHistoryDepth(float2 uv, float2 velocity, float previousDepth) {
     float2 jitterDelta = (u_PreviousJitter.xy - u_TAAParams.xy) * float2(-1.0, 1.0);
     float2 previousUV = uv - velocity + jitterDelta;
     if (any(previousUV < 0.0) || any(previousUV > 1.0)) return false;
-    float historyDepth = u_HistoryDepth.SampleLevel(u_PointSampler, previousUV, 0);
-    if (!isfinite(historyDepth) || (KiteIsSkyDepth(historyDepth) != KiteIsSkyDepth(previousDepth))) return false;
+    bool prevIsSky = KiteIsSkyDepth(previousDepth);
     float tolerance = max(2e-5, u_TAAFlags.w * previousDepth);
-    return abs(historyDepth - previousDepth) <= tolerance;
+    const float2 offsets[5] = {
+        float2(0.0, 0.0),
+        float2(-1.0, 0.0),
+        float2(1.0, 0.0),
+        float2(0.0, -1.0),
+        float2(0.0, 1.0)
+    };
+    [unroll]
+    for (int k = 0; k < 5; ++k) {
+        float2 sampleUV = clamp(previousUV + offsets[k] * texelSize, 0.0, 1.0);
+        float historyDepth = u_HistoryDepth.SampleLevel(u_PointSampler, sampleUV, 0);
+        if (isfinite(historyDepth) &&
+            (KiteIsSkyDepth(historyDepth) == prevIsSky) &&
+            abs(historyDepth - previousDepth) <= tolerance) {
+            return true;
+        }
+    }
+    return false;
 }
 
 float4 PSMain(VSOutput input) : SV_Target {
@@ -140,16 +156,14 @@ float4 PSMain(VSOutput input) : SV_Target {
     if (u_TAAFlags.x < 0.5) return current;
 
     float depth = u_DepthTexture.SampleLevel(u_PointSampler, uv, 0);
-    float2 centerVelocity;
-    float previousDepth;
+    float2 centerVelocity = float2(0.0, 0.0);
+    float previousDepth = -1.0;
     if (u_TAAFlags.y > 0.5) {
         centerVelocity = u_VelocityTexture.SampleLevel(u_PointSampler, uv, 0);
         previousDepth = u_PreviousSurfaceDepth.SampleLevel(u_PointSampler, uv, 0);
     } else if (!ReprojectCamera(uv, depth, centerVelocity, previousDepth)) {
         return current;
     }
-    if ((KiteIsSkyDepth(depth) != KiteIsSkyDepth(previousDepth)) ||
-        !MatchesHistoryDepth(uv, centerVelocity, previousDepth)) return current;
 
     // 1. Closest 3x3 depth tap (Reversed-Z largest depth) + YCoCg neighborhood statistics
     float closestDepth = KiteFarDepth;
@@ -182,27 +196,39 @@ float4 PSMain(VSOutput input) : SV_Target {
     }
 
     // 2. Dilated velocity lookup at closest 3x3 depth texel (camera + per-object motion)
-    float2 velocity = float2(0.0, 0.0);
+    float2 velocity = centerVelocity;
+    float dilatedPreviousDepth = previousDepth;
     if (u_TAAFlags.y > 0.5) {
-        velocity = u_VelocityTexture.SampleLevel(u_PointSampler, uv + closestOffset * texelSize, 0).xy;
-    } else {
-        float unusedDepth;
-        if (!ReprojectCamera(uv + closestOffset * texelSize, closestDepth, velocity, unusedDepth))
-            return current;
+        float2 dilatedUV = clamp(uv + closestOffset * texelSize, 0.0, 1.0);
+        velocity = u_VelocityTexture.SampleLevel(u_PointSampler, dilatedUV, 0).xy;
+        if (any(closestOffset != 0.0)) {
+            dilatedPreviousDepth = u_PreviousSurfaceDepth.SampleLevel(u_PointSampler, dilatedUV, 0);
+        }
+    } else if (any(closestOffset != 0.0)) {
+        if (!ReprojectCamera(uv + closestOffset * texelSize, closestDepth, velocity, dilatedPreviousDepth)) {
+            velocity = centerVelocity;
+            dilatedPreviousDepth = previousDepth;
+        }
     }
 
-    // A nearest foreground tap can belong to a different surface. Keep its
-    // dilated motion only when it points to history at the center surface depth.
-    if (any(closestOffset != 0.0) && !MatchesHistoryDepth(uv, velocity, previousDepth))
+    // A nearest foreground tap can belong to a different moving surface; fall back to
+    // center velocity when that foreground tap itself does not match history depth.
+    if (any(closestOffset != 0.0) &&
+        !MatchesHistoryDepthNeighborhood(uv, velocity, dilatedPreviousDepth, texelSize)) {
         velocity = centerVelocity;
+    }
+    if (!all(isfinite(velocity))) return current;
 
     float2 historyUV = uv - velocity;
     if (any(historyUV < 0.0) || any(historyUV > 1.0)) return current;
 
+    float speedPx = length(velocity * u_ScreenSize.xy);
+    float motionFactor = saturate(speedPx * 0.25);
+
     // 3. Variance-clipped YCoCg rejection & disocclusion gating
     float3 mu = m1 / 9.0;
     float3 sigma = sqrt(max(m2 / 9.0 - mu * mu, 0.0));
-    float gamma = 1.25;
+    float gamma = lerp(2.25, 1.25, motionFactor);
     float3 varianceMin = max(boxMin, mu - gamma * sigma);
     float3 varianceMax = min(boxMax, mu + gamma * sigma);
 
@@ -213,15 +239,17 @@ float4 PSMain(VSOutput input) : SV_Target {
     float3 outOfBox = max(float3(0.0, 0.0, 0.0), max(boxMin - historyYCoCg, historyYCoCg - boxMax));
     float boxSpread = max(length(sigma), 0.02);
     float disocclusionRatio = length(outOfBox) / boxSpread;
-    float disocclusionGate = exp(-disocclusionRatio * 2.5);
+    float disocclusionGate = exp(-disocclusionRatio * lerp(0.5, 2.5, motionFactor));
+    bool depthVerified = MatchesHistoryDepthNeighborhood(uv, velocity, previousDepth, texelSize);
+    float depthGate = (speedPx > 0.35 && !depthVerified)
+        ? lerp(1.0, 0.20, saturate((speedPx - 0.35) * 0.5))
+        : 1.0;
 
-    float speedPx = length(velocity * u_ScreenSize.xy);
-    float motionFactor = saturate(speedPx * 0.25);
     float reactive = saturate(reactiveMax * saturate(u_TAAFlags.z));
     float effectiveMax = lerp(u_TAAParams.w, 0.08, reactive);
     float effectiveMin = lerp(u_TAAParams.z, 0.04, reactive);
     float baseFeedback = min(lerp(effectiveMax, effectiveMin, motionFactor), effectiveMax);
-    float historyWeight = clamp(baseFeedback * disocclusionGate, 0.0, 0.96);
+    float historyWeight = clamp(baseFeedback * disocclusionGate * depthGate, 0.0, 0.96);
 
     float3 currentYCoCg = RGBToYCoCg(TonemapWeight(currentCenter));
     float3 blendedYCoCg = lerp(currentYCoCg, clampedHistoryYCoCg, historyWeight);

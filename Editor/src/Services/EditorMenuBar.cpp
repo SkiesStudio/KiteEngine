@@ -1037,8 +1037,13 @@ void EditorLayer::RenderStatusBar() {
             ImGui::TextColored(Kite::EditorTheme::TextSecondary, KITE_ICON_CIRCLE_CHECK " Ready");
         }
 
-        const float fps = m_LastDeltaTime > 0.0f ? 1.0f / m_LastDeltaTime : 0.0f;
-        const float ms = m_LastDeltaTime * 1000.0f;
+        const auto perfStats = m_FpsOverlay.GetStatsSnapshot();
+        const float fps = perfStats.DisplayFps > 0.0f
+            ? perfStats.DisplayFps
+            : (m_LastDeltaTime > 0.0f ? 1.0f / m_LastDeltaTime : 0.0f);
+        const float ms = perfStats.DisplayFrameMs > 0.0f
+            ? perfStats.DisplayFrameMs
+            : (m_LastDeltaTime * 1000.0f);
         const char* rhiName = "Direct3D 12";
         if (Kite::RHI::RHIDevice::Get().IsNativeReady() && Kite::RHI::RHIDevice::Get().GetBackend() == Kite::RHI::RHIType::Vulkan) {
             rhiName = "Vulkan 1.3";

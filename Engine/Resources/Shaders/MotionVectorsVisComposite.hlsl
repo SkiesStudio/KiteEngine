@@ -33,6 +33,6 @@ PSOutput PSMain(VSOutput input) {
     }
     PSOutput o;
     o.Velocity = -mv.xy; // Convert (prevUV - currUV) -> (currUV - prevUV)
-    o.PreviousDepth = (mv.z > 0.5 && mv.w >= 0.0) ? saturate(1.0 - mv.w) : -1.0;
+    o.PreviousDepth = (mv.z > 0.5 && mv.w >= 0.0) ? saturate(mv.w) : -1.0;
     return o;
 }
