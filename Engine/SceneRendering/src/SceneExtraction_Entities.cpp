@@ -61,15 +61,14 @@
 
 namespace Kite::Detail::SceneExtract {
 
-    namespace {
-        void ResolveProceduralMaterialRecord(
-            const std::string& materialPath,
-            const std::vector<ExtensionProceduralScalarOverride>& scalarOverrides,
-            const std::vector<ExtensionProceduralTextureBinding>& textureBindings,
-            uint64_t contentRevision,
-            const std::unordered_map<ProceduralTextureCacheKey, std::pair<std::shared_ptr<const RHI::RHITexture>, uint64_t>, ProceduralTextureCacheKeyHasher>& resolvedProcTextures,
-            RenderMaterialRecord& matRec) {
-            matRec.MaterialPath = materialPath;
+    void ResolveProceduralMaterialRecord(
+        const std::string& materialPath,
+        const std::vector<ExtensionProceduralScalarOverride>& scalarOverrides,
+        const std::vector<ExtensionProceduralTextureBinding>& textureBindings,
+        uint64_t contentRevision,
+        const ResolvedProceduralTextureMap& resolvedProcTextures,
+        RenderMaterialRecord& matRec) {
+        matRec.MaterialPath = materialPath;
             if (!materialPath.empty()) {
                 const auto resolvedMatPath = FileSystem::ResolveAssetPath(PathFromUtf8(materialPath));
                 const auto fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedMatPath);
@@ -184,8 +183,61 @@ namespace Kite::Detail::SceneExtract {
                     matRec.ProceduralTextureOverrides.push_back(std::move(rtov));
                 }
             }
+    }
+
+    void EmitResolvedVirtualGeometryTiles(
+        const std::vector<ResolvedVirtualGeometryTileOutput>& resolvedTiles,
+        const glm::dvec3& originD,
+        const std::shared_ptr<const RHI::RHITexture>& poolSplat0,
+        const std::shared_ptr<const RHI::RHITexture>& poolSplat1,
+        const std::shared_ptr<const RHI::RHITexture>& poolIndir,
+        uint64_t poolRev,
+        const ResolvedProceduralTextureMap& resolvedProcTextures,
+        RenderWorld& world) {
+        for (const auto& rt : resolvedTiles) {
+            if (!rt.NativeView || !rt.NativeView->IsValid()) {
+                continue;
+            }
+            RenderMeshInstance rmi{};
+            const glm::vec3 relPos = glm::vec3(rt.WorldOriginD - originD);
+            rmi.WorldTransform = glm::translate(glm::mat4(1.0f), relPos);
+            rmi.PrevWorldTransform = rmi.WorldTransform;
+            rmi.HasMotionHistory = false;
+            rmi.CastsShadows = ((rt.Flags & 0x2u) != 0u);
+
+            RenderMeshRecord meshRec{};
+            meshRec.MeshURI = "nanite_tile://" + std::to_string(rt.OwnerId) + "/" + std::to_string(rt.TileId);
+            meshRec.StreamingKitebinPath = rt.CookedVPAGVfsPath;
+            meshRec.NativeMesh = rt.NativeMesh;
+            meshRec.NativeView = rt.NativeView;
+            meshRec.OptionalMeshlets = rt.Meshlets;
+            meshRec.CBVHBlob = rt.CBVHBlob;
+            meshRec.InMemoryVPAG = rt.InMemoryVPAG;
+            meshRec.ProceduralAssetKey = rt.ProceduralAssetKey;
+            meshRec.ProceduralContentRevision = rt.ContentRevision;
+
+            RenderMaterialRecord matRec{};
+            ResolveProceduralMaterialRecord(
+                rt.MaterialPath,
+                rt.ScalarOverrides,
+                rt.TextureBindings,
+                rt.ContentRevision,
+                resolvedProcTextures,
+                matRec);
+            auto appendSlotIfMissing = [&](const char* slotName, const std::shared_ptr<const RHI::RHITexture>& tex) {
+                if (!tex || !tex->IsValid()) return;
+                for (const auto& ov : matRec.ProceduralTextureOverrides) {
+                    if (ov.SlotName == slotName) return;
+                }
+                matRec.ProceduralTextureOverrides.push_back({ slotName, tex, poolRev });
+                matRec.ContentRevision ^= (poolRev + 0x9e3779b97f4a7c15ull);
+            };
+            appendSlotIfMissing("SplatAtlas0", poolSplat0);
+            appendSlotIfMissing("SplatAtlas1", poolSplat1);
+            appendSlotIfMissing("SplatIndirection", poolIndir);
+            world.EmplaceMeshInstance(rmi, std::move(meshRec), std::move(matRec));
         }
-    } // namespace
+    }
 
     void ExtractProceduralAndFoliage(const Scene& scene,
                                      const SceneExtractionOptions& options,
@@ -220,8 +272,10 @@ namespace Kite::Detail::SceneExtract {
         {
             const auto procTextures = scene.ExtractExtensionProceduralTextures();
             const auto procMeshes = scene.ExtractExtensionProceduralMeshes();
-            const bool nativeReady = RHI::RHIDevice::Get().IsNativeReady();
-            const uint64_t deviceEpoch = nativeReady ? RHI::RHIDevice::Get().GetEpoch() : 0ull;
+            auto& device = RHI::RHIDevice::Get();
+            const bool nativeReady = device.IsNativeReady();
+            const bool canCreateGPU = nativeReady && device.CanCreateResources();
+            const uint64_t deviceEpoch = nativeReady ? device.GetEpoch() : 0ull;
 
             auto& gpuCache = GetProceduralGPUCache();
             std::lock_guard<std::mutex> cacheLock(gpuCache.Mutex);
@@ -231,65 +285,48 @@ namespace Kite::Detail::SceneExtract {
                 gpuCache.DeviceEpoch = deviceEpoch;
             }
             const uint64_t currentTick = ++gpuCache.Tick;
+            std::shared_ptr<PendingProceduralExtractionPayload> pendingPayload;
+            auto ensurePending = [&]() -> PendingProceduralExtractionPayload& {
+                if (!pendingPayload) {
+                    pendingPayload = std::make_shared<PendingProceduralExtractionPayload>();
+                    pendingPayload->DeviceEpoch = deviceEpoch;
+                    pendingPayload->CacheTick = currentTick;
+                }
+                return *pendingPayload;
+            };
 
-            std::unordered_map<ProceduralTextureCacheKey, std::pair<std::shared_ptr<const RHI::RHITexture>, uint64_t>, ProceduralTextureCacheKeyHasher> resolvedProcTextures;
+            ResolvedProceduralTextureMap resolvedProcTextures;
             if (nativeReady && !procTextures.empty()) {
                 uint64_t frameStagingBytes = 0ull;
                 resolvedProcTextures.reserve(procTextures.size());
-                for (const auto& pt : procTextures) {
-                    const ProceduralTextureCacheKey key{ pt.OwnerId, pt.TextureId };
-                    auto& cached = gpuCache.Textures[key];
-                    if (!cached.Texture || !cached.Texture->IsValid() || cached.ContentRevision != pt.ContentRevision) {
-                        bool patchedInPlace = false;
-                        const bool compatibleTex =
-                            cached.MutableTexture && cached.MutableTexture->IsValid() &&
-                            !pt.FromAssets &&
-                            cached.Width == pt.Width &&
-                            cached.Height == pt.Height &&
-                            cached.ArrayLayers == pt.ArrayLayers &&
-                            cached.Format == pt.Format &&
-                            cached.SRGB == pt.SRGB &&
-                            !pt.PendingSubrects.empty() &&
-                            cached.AppliedUpdateSeq < pt.LastUpdateSeq &&
-                            (pt.LastUpdateSeq - cached.AppliedUpdateSeq) <= pt.PendingSubrects.size() &&
-                            pt.PendingSubrects.front().UpdateSeq <= (cached.AppliedUpdateSeq + 1ull);
-                        if (compatibleTex) {
-                            patchedInPlace = true;
-                            for (const auto& sub : pt.PendingSubrects) {
-                                if (sub.UpdateSeq <= cached.AppliedUpdateSeq) continue;
-                                if (!sub.Pixels ||
-                                    !cached.MutableTexture->UploadRegion2D(
-                                        sub.Layer, sub.X, sub.Y, sub.Width, sub.Height,
-                                        sub.Pixels->data(), sub.RowPitchBytes, sub.Pixels->size())) {
-                                    patchedInPlace = false;
-                                    break;
-                                }
-                                frameStagingBytes += static_cast<uint64_t>(sub.Pixels->size());
-                            }
+                if (canCreateGPU) {
+                    for (const auto& pt : procTextures) {
+                        std::shared_ptr<const RHI::RHITexture> builtTex;
+                        SyncCachedProceduralTextureLocked(gpuCache, pt, currentTick, frameStagingBytes, builtTex);
+                        if (builtTex) {
+                            resolvedProcTextures.emplace(
+                                ProceduralTextureCacheKey{ pt.OwnerId, pt.TextureId },
+                                std::make_pair(std::move(builtTex), pt.ContentRevision));
                         }
-                        if (!patchedInPlace) {
-                            uint64_t bytes = 0;
-                            auto built = BuildProceduralRHITexture(pt, bytes);
-                            cached.MutableTexture = std::const_pointer_cast<RHI::RHITexture>(built);
-                            cached.Texture = std::move(built);
-                            cached.ByteSize = bytes;
-                            cached.Width = pt.Width;
-                            cached.Height = pt.Height;
-                            cached.ArrayLayers = pt.ArrayLayers;
-                            cached.Format = pt.Format;
-                            cached.SRGB = pt.SRGB;
-                        }
-                        cached.AppliedUpdateSeq = pt.LastUpdateSeq;
-                        cached.ContentRevision = pt.ContentRevision;
                     }
-                    cached.LastUsedTick = currentTick;
-                    if (cached.Texture) {
-                        resolvedProcTextures.emplace(key, std::make_pair(cached.Texture, pt.ContentRevision));
+                    const uint32_t stagingFrameDomain = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
+                        "TerrainStagingFrameUpload", MemoryDomainKind::LogicalBreakdown);
+                    MemoryTelemetryRegistry::Get().SetGauge(stagingFrameDomain, frameStagingBytes);
+                } else {
+                    for (const auto& pt : procTextures) {
+                        const ProceduralTextureCacheKey key{ pt.OwnerId, pt.TextureId };
+                        if (const auto cit = gpuCache.Textures.find(key);
+                            cit != gpuCache.Textures.end() &&
+                            cit->second.Texture &&
+                            cit->second.Texture->IsValid() &&
+                            cit->second.ContentRevision == pt.ContentRevision) {
+                            cit->second.LastUsedTick = currentTick;
+                            resolvedProcTextures.emplace(key, std::make_pair(cit->second.Texture, pt.ContentRevision));
+                        } else {
+                            ensurePending().Textures.push_back(pt);
+                        }
                     }
                 }
-                const uint32_t stagingFrameDomain = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
-                    "TerrainStagingFrameUpload", MemoryDomainKind::LogicalBreakdown);
-                MemoryTelemetryRegistry::Get().SetGauge(stagingFrameDomain, frameStagingBytes);
             } else {
                 const uint32_t stagingFrameDomain = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
                     "TerrainStagingFrameUpload", MemoryDomainKind::LogicalBreakdown);
@@ -379,29 +416,37 @@ namespace Kite::Detail::SceneExtract {
                         continue;
                     }
 
-                    if (nativeReady) {
-                        const ProceduralMeshCacheKey mkey{ pm.OwnerId, pm.ProxyId, chosenLOD };
-                        auto& cachedMesh = gpuCache.Meshes[mkey];
-                        const auto& lod = pm.LODs[chosenLOD];
-                        if (!cachedMesh.Mesh || !cachedMesh.Mesh->IsValid() || !cachedMesh.View || !cachedMesh.View->IsValid() ||
-                            cachedMesh.ContentRevision != pm.ContentRevision) {
-                            CopyProceduralVerticesToRHI(*lod.Vertices, scratchVertices);
-                            auto mesh = std::make_shared<RHI::RHIMesh>();
-                            if (mesh->Init(scratchVertices, *lod.Indices, "ProceduralPluginMesh")) {
-                                cachedMesh.Mesh = std::move(mesh);
-                                cachedMesh.View = cachedMesh.Mesh->CaptureView();
-                                cachedMesh.ByteSize = lod.Vertices->size() * sizeof(RHI::RHIVertex3D) +
-                                    lod.Indices->size() * sizeof(uint32_t);
-                            } else {
-                                cachedMesh.Mesh.reset();
-                                cachedMesh.View.reset();
-                                cachedMesh.ByteSize = 0;
-                            }
-                            cachedMesh.ContentRevision = pm.ContentRevision;
+                    bool deferMeshUpload = false;
+                    const ProceduralMeshCacheKey mkey{ pm.OwnerId, pm.ProxyId, chosenLOD };
+                    const auto& chosenLodData = pm.LODs[chosenLOD];
+                    if (canCreateGPU) {
+                        std::shared_ptr<RHI::RHIMesh> builtMesh;
+                        std::shared_ptr<const RHI::RHIMeshView> builtView;
+                        SyncCachedProceduralMeshLocked(
+                            gpuCache,
+                            mkey,
+                            pm.ContentRevision,
+                            *chosenLodData.Vertices,
+                            *chosenLodData.Indices,
+                            "ProceduralPluginMesh",
+                            currentTick,
+                            scratchVertices,
+                            builtMesh,
+                            builtView);
+                        meshRec.NativeMesh = std::move(builtMesh);
+                        meshRec.NativeView = std::move(builtView);
+                    } else if (nativeReady) {
+                        if (const auto cit = gpuCache.Meshes.find(mkey);
+                            cit != gpuCache.Meshes.end() &&
+                            cit->second.Mesh && cit->second.Mesh->IsValid() &&
+                            cit->second.View && cit->second.View->IsValid() &&
+                            cit->second.ContentRevision == pm.ContentRevision) {
+                            cit->second.LastUsedTick = currentTick;
+                            meshRec.NativeMesh = cit->second.Mesh;
+                            meshRec.NativeView = cit->second.View;
+                        } else {
+                            deferMeshUpload = true;
                         }
-                        cachedMesh.LastUsedTick = currentTick;
-                        meshRec.NativeMesh = cachedMesh.Mesh;
-                        meshRec.NativeView = cachedMesh.View;
                     }
 
                     meshRec.MeshURI = "procedural://" + std::to_string(pm.OwnerId) + "/" + std::to_string(pm.ProxyId);
@@ -413,6 +458,20 @@ namespace Kite::Detail::SceneExtract {
                         wpIt->second.PrevWorldTransform = rmi.PrevWorldTransform;
                         wpIt->second.Visible = true;
                         wpIt->second.Resolved = true;
+                        if (deferMeshUpload) {
+                            PendingProceduralMeshJob job;
+                            job.CacheKey = mkey;
+                            job.OwnerId = pm.OwnerId;
+                            job.ProxyId = pm.ProxyId;
+                            job.ContentRevision = pm.ContentRevision;
+                            job.MeshIndex = kInvalidRenderTableIndex;
+                            job.IsWaterProxy = true;
+                            job.CodeLease = pm.CodeLease;
+                            job.Vertices = chosenLodData.Vertices;
+                            job.Indices = chosenLodData.Indices;
+                            job.DebugName = "ProceduralPluginMesh";
+                            ensurePending().MeshJobs.push_back(std::move(job));
+                        }
                         continue;
                     }
                     rmi.CastsShadows = pm.CastsShadows;
@@ -423,7 +482,30 @@ namespace Kite::Detail::SceneExtract {
                         pm.ContentRevision,
                         resolvedProcTextures,
                         matRec);
-                    world.EmplaceMeshInstance(rmi, std::move(meshRec), std::move(matRec));
+                    const auto& pushedInst = world.EmplaceMeshInstance(rmi, std::move(meshRec), std::move(matRec));
+                    if (deferMeshUpload) {
+                        PendingProceduralMeshJob job;
+                        job.CacheKey = mkey;
+                        job.OwnerId = pm.OwnerId;
+                        job.ProxyId = pm.ProxyId;
+                        job.ContentRevision = pm.ContentRevision;
+                        job.MeshIndex = pushedInst.MeshIndex;
+                        job.IsWaterProxy = false;
+                        job.CodeLease = pm.CodeLease;
+                        job.Vertices = chosenLodData.Vertices;
+                        job.Indices = chosenLodData.Indices;
+                        job.DebugName = "ProceduralPluginMesh";
+                        ensurePending().MeshJobs.push_back(std::move(job));
+                    }
+                    if (nativeReady && !canCreateGPU) {
+                        for (const auto& tb : pm.TextureBindings) {
+                            if (resolvedProcTextures.find({ tb.OwnerId, tb.TextureId }) == resolvedProcTextures.end()) {
+                                ensurePending().MaterialTextureBindings.push_back({
+                                    pushedInst.MaterialIndex, tb.SlotName, tb.OwnerId, tb.TextureId
+                                });
+                            }
+                        }
+                    }
                 }
             }
 
@@ -452,61 +534,37 @@ namespace Kite::Detail::SceneExtract {
                     }
                     world.VirtualSplatPages.push_back(std::move(dst));
                 }
-                splatPool.UploadDirtyToGPU(nativeReady, deviceEpoch);
+                if (canCreateGPU) {
+                    splatPool.UploadDirtyToGPU(true, deviceEpoch);
+                } else if (nativeReady) {
+                    ensurePending().HasPendingSplatPool = true;
+                }
             }
             if (!extVGTiles.empty()) {
-                auto& splatPool = VirtualSplatPagePool::Get();
-                const auto poolSplat0 = splatPool.GetSplatAtlas0Texture();
-                const auto poolSplat1 = splatPool.GetSplatAtlas1Texture();
-                const auto poolIndir = splatPool.GetIndirectionTexture();
-                const uint64_t poolRev = splatPool.GetStats().ContentRevision;
-
-                std::vector<ResolvedVirtualGeometryTileOutput> resolvedTiles;
-                ProceduralVirtualGeometryRegistry::Get().SyncTiles(
-                    extVGTiles, nativeReady, deviceEpoch, resolvedTiles);
                 const glm::dvec3 originD = motionResolver.ApplyOrigin ? motionResolver.ViewOriginD : glm::dvec3(0.0);
-                for (const auto& rt : resolvedTiles) {
-                    if (!rt.NativeView || !rt.NativeView->IsValid()) {
-                        continue;
-                    }
-                    RenderMeshInstance rmi{};
-                    const glm::vec3 relPos = glm::vec3(rt.WorldOriginD - originD);
-                    rmi.WorldTransform = glm::translate(glm::mat4(1.0f), relPos);
-                    rmi.PrevWorldTransform = rmi.WorldTransform;
-                    rmi.HasMotionHistory = false;
-                    rmi.CastsShadows = ((rt.Flags & 0x2u) != 0u);
+                if (canCreateGPU || !nativeReady) {
+                    auto& splatPool = VirtualSplatPagePool::Get();
+                    const auto poolSplat0 = splatPool.GetSplatAtlas0Texture();
+                    const auto poolSplat1 = splatPool.GetSplatAtlas1Texture();
+                    const auto poolIndir = splatPool.GetIndirectionTexture();
+                    const uint64_t poolRev = splatPool.GetStats().ContentRevision;
 
-                    RenderMeshRecord meshRec{};
-                    meshRec.MeshURI = "nanite_tile://" + std::to_string(rt.OwnerId) + "/" + std::to_string(rt.TileId);
-                    meshRec.StreamingKitebinPath = rt.CookedVPAGVfsPath;
-                    meshRec.NativeMesh = rt.NativeMesh;
-                    meshRec.NativeView = rt.NativeView;
-                    meshRec.OptionalMeshlets = rt.Meshlets;
-                    meshRec.CBVHBlob = rt.CBVHBlob;
-                    meshRec.InMemoryVPAG = rt.InMemoryVPAG;
-                    meshRec.ProceduralAssetKey = rt.ProceduralAssetKey;
-                    meshRec.ProceduralContentRevision = rt.ContentRevision;
-
-                    RenderMaterialRecord matRec{};
-                    ResolveProceduralMaterialRecord(
-                        rt.MaterialPath,
-                        rt.ScalarOverrides,
-                        rt.TextureBindings,
-                        rt.ContentRevision,
+                    std::vector<ResolvedVirtualGeometryTileOutput> resolvedTiles;
+                    ProceduralVirtualGeometryRegistry::Get().SyncTiles(
+                        extVGTiles, canCreateGPU, deviceEpoch, resolvedTiles);
+                    EmitResolvedVirtualGeometryTiles(
+                        resolvedTiles,
+                        originD,
+                        poolSplat0,
+                        poolSplat1,
+                        poolIndir,
+                        poolRev,
                         resolvedProcTextures,
-                        matRec);
-                    auto appendSlotIfMissing = [&](const char* slotName, const std::shared_ptr<const RHI::RHITexture>& tex) {
-                        if (!tex || !tex->IsValid()) return;
-                        for (const auto& ov : matRec.ProceduralTextureOverrides) {
-                            if (ov.SlotName == slotName) return;
-                        }
-                        matRec.ProceduralTextureOverrides.push_back({ slotName, tex, poolRev });
-                        matRec.ContentRevision ^= (poolRev + 0x9e3779b97f4a7c15ull);
-                    };
-                    appendSlotIfMissing("SplatAtlas0", poolSplat0);
-                    appendSlotIfMissing("SplatAtlas1", poolSplat1);
-                    appendSlotIfMissing("SplatIndirection", poolIndir);
-                    world.EmplaceMeshInstance(rmi, std::move(meshRec), std::move(matRec));
+                        world);
+                } else {
+                    auto& pending = ensurePending();
+                    pending.VGTiles = extVGTiles;
+                    pending.VGOriginD = originD;
                 }
             }
 
@@ -516,10 +574,7 @@ namespace Kite::Detail::SceneExtract {
             std::erase_if(gpuCache.Textures, [&](const auto& kv) {
                 return (currentTick - kv.second.LastUsedTick) > 240ull;
             });
-            uint64_t totalBytes = 0;
-            for (const auto& kv : gpuCache.Meshes) totalBytes += kv.second.ByteSize;
-            for (const auto& kv : gpuCache.Textures) totalBytes += kv.second.ByteSize;
-            MemoryTelemetryRegistry::Get().SetGauge(GetProceduralPluginGeometryDomainId(), totalBytes);
+            UpdateProceduralGeometryVRAMGauge(gpuCache);
 
             // 6c. Instanced foliage batches & Persistent Grass Bend Map (M35-A0.1)
             const auto instBatches = scene.ExtractExtensionInstancedBatches();
@@ -552,13 +607,17 @@ namespace Kite::Detail::SceneExtract {
                 bendState.Map.Step(glm::vec2(world.Camera.Position.x, world.Camera.Position.z),
                                    dt,
                                    world.FoliageBendStamps,
-                                   nativeReady);
+                                   canCreateGPU);
                 world.GrassBendMap.WorldOriginXZ = bendState.Map.GetWorldOriginXZ();
                 world.GrassBendMap.CoverageMeters = bendState.Map.GetCoverageMeters();
                 world.GrassBendMap.Resolution = bendState.Map.GetResolution();
                 world.GrassBendMap.RecoveryRate = bendState.Map.GetRecoveryRate();
                 world.GrassBendMap.Texture = bendState.Map.GetTexture();
                 world.GrassBendMap.ContentRevision = bendState.Map.GetContentRevision();
+                if (nativeReady && !canCreateGPU &&
+                    (!instBatches.empty() || !world.FoliageBendStamps.empty() || !world.GrassBendMap.Texture)) {
+                    ensurePending().HasPendingGrassBendUpload = true;
+                }
             }
 
             uint64_t foliageInstanceBytes = 0ull;
@@ -605,28 +664,43 @@ namespace Kite::Detail::SceneExtract {
                 if (nativeReady && ib.InlineLODCount > 0u && ib.InlineLODs[0].Vertices && !ib.InlineLODs[0].Vertices->empty() &&
                     ib.InlineLODs[0].Indices && !ib.InlineLODs[0].Indices->empty()) {
                     const ProceduralMeshCacheKey key{ ib.OwnerId, ib.BatchId ^ 0x464F4C4900000000ull, 0u };
-                    auto& cached = gpuCache.Meshes[key];
-                    if (!cached.Mesh || !cached.Mesh->IsValid() || !cached.View || !cached.View->IsValid() ||
-                        cached.ContentRevision != ib.ContentRevision) {
+                    const std::string batchDebugName = "FoliageBatch_" + std::to_string(ib.BatchId);
+                    if (canCreateGPU) {
                         std::vector<RHI::RHIVertex3D> scratchVertices;
-                        CopyProceduralVerticesToRHI(*ib.InlineLODs[0].Vertices, scratchVertices);
-                        auto rhiMesh = std::make_shared<RHI::RHIMesh>();
-                        if (rhiMesh->Init(scratchVertices, *ib.InlineLODs[0].Indices,
-                                          "FoliageBatch_" + std::to_string(ib.BatchId))) {
-                            cached.Mesh = std::move(rhiMesh);
-                            cached.View = cached.Mesh->CaptureView();
-                            cached.ByteSize = static_cast<uint64_t>(scratchVertices.size() * sizeof(RHI::RHIVertex3D) +
-                                                                    ib.InlineLODs[0].Indices->size() * sizeof(uint32_t));
-                        } else {
-                            cached.Mesh.reset();
-                            cached.View.reset();
-                            cached.ByteSize = 0u;
-                        }
-                        cached.ContentRevision = ib.ContentRevision;
+                        std::shared_ptr<RHI::RHIMesh> builtMesh;
+                        std::shared_ptr<const RHI::RHIMeshView> builtView;
+                        SyncCachedProceduralMeshLocked(
+                            gpuCache,
+                            key,
+                            ib.ContentRevision,
+                            *ib.InlineLODs[0].Vertices,
+                            *ib.InlineLODs[0].Indices,
+                            batchDebugName,
+                            currentTick,
+                            scratchVertices,
+                            builtMesh,
+                            builtView);
+                        rib.NativeMesh = std::move(builtMesh);
+                        rib.NativeView = std::move(builtView);
+                    } else if (const auto cit = gpuCache.Meshes.find(key);
+                               cit != gpuCache.Meshes.end() &&
+                               cit->second.Mesh && cit->second.Mesh->IsValid() &&
+                               cit->second.View && cit->second.View->IsValid() &&
+                               cit->second.ContentRevision == ib.ContentRevision) {
+                        cit->second.LastUsedTick = currentTick;
+                        rib.NativeMesh = cit->second.Mesh;
+                        rib.NativeView = cit->second.View;
+                    } else {
+                        PendingInstancedBatchMeshJob job;
+                        job.BatchIndex = static_cast<uint32_t>(world.InstancedBatches.size());
+                        job.CacheKey = key;
+                        job.ContentRevision = ib.ContentRevision;
+                        job.CodeLease = ib.CodeLease;
+                        job.Vertices = ib.InlineLODs[0].Vertices;
+                        job.Indices = ib.InlineLODs[0].Indices;
+                        job.DebugName = batchDebugName;
+                        ensurePending().InstancedBatchMeshJobs.push_back(std::move(job));
                     }
-                    cached.LastUsedTick = currentTick;
-                    rib.NativeMesh = cached.Mesh;
-                    rib.NativeView = cached.View;
                 }
 
                 world.InstancedBatches.push_back(std::move(rib));
@@ -752,26 +826,33 @@ namespace Kite::Detail::SceneExtract {
                     dst.AlbedoArrayTex = resolveTex(tc.OwnerId, tc.AlbedoArrayTexId);
                     dst.NormalArrayTex = resolveTex(tc.OwnerId, tc.NormalArrayTexId);
                     dst.ORMArrayTex = resolveTex(tc.OwnerId, tc.ORMArrayTexId);
+                    const uint32_t clipIdx = static_cast<uint32_t>(world.TerrainClipmaps.size());
+                    if (nativeReady && !canCreateGPU) {
+                        const bool missingTex =
+                            (tc.HeightmapAtlasTexId != 0ull && !dst.HeightmapAtlasTex) ||
+                            (tc.Splat0AtlasTexId != 0ull && !dst.Splat0AtlasTex) ||
+                            (tc.Splat1AtlasTexId != 0ull && !dst.Splat1AtlasTex) ||
+                            (tc.HoleMaskTexId != 0ull && !dst.HoleMaskTex) ||
+                            (tc.AlbedoArrayTexId != 0ull && !dst.AlbedoArrayTex) ||
+                            (tc.NormalArrayTexId != 0ull && !dst.NormalArrayTex) ||
+                            (tc.ORMArrayTexId != 0ull && !dst.ORMArrayTex);
+                        if (missingTex) {
+                            PendingTerrainClipmapTexBindings cb{};
+                            cb.ClipmapIndex = clipIdx;
+                            cb.OwnerId = tc.OwnerId;
+                            cb.HeightmapAtlasTexId = tc.HeightmapAtlasTexId;
+                            cb.Splat0AtlasTexId = tc.Splat0AtlasTexId;
+                            cb.Splat1AtlasTexId = tc.Splat1AtlasTexId;
+                            cb.HoleMaskTexId = tc.HoleMaskTexId;
+                            cb.AlbedoArrayTexId = tc.AlbedoArrayTexId;
+                            cb.NormalArrayTexId = tc.NormalArrayTexId;
+                            cb.ORMArrayTexId = tc.ORMArrayTexId;
+                            ensurePending().ClipmapTextureBindings.push_back(cb);
+                        }
+                    }
                     world.TerrainClipmaps.push_back(std::move(dst));
                 }
-                uint64_t clipmapVramBytes = 0ull;
-                auto accumTex = [&](const std::shared_ptr<const RHI::RHITexture>& tex) {
-                    if (tex && tex->IsValid()) {
-                        clipmapVramBytes += RHI::ComputeTextureSliceSizeBytes(
-                            tex->GetFormat(), tex->GetWidth(), tex->GetHeight()) *
-                            static_cast<uint64_t>((std::max)(1u, tex->GetDesc().ArrayLayers));
-                    }
-                };
-                for (const auto& tc : world.TerrainClipmaps) {
-                    accumTex(tc.HeightmapAtlasTex);
-                    accumTex(tc.Splat0AtlasTex);
-                    accumTex(tc.Splat1AtlasTex);
-                    accumTex(tc.HoleMaskTex);
-                    accumTex(tc.AlbedoArrayTex);
-                    accumTex(tc.NormalArrayTex);
-                    accumTex(tc.ORMArrayTex);
-                }
-                MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::TerrainClipmap, clipmapVramBytes);
+                UpdateTerrainClipmapVRAMGauge(world);
             } else {
                 MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::TerrainClipmap, 0ull);
             }
@@ -793,6 +874,9 @@ namespace Kite::Detail::SceneExtract {
                     dst.Flags = td.Flags;
                     world.TerrainDeformStamps.push_back(dst);
                 }
+            }
+            if (pendingPayload) {
+                world.PendingProceduralResources = std::move(pendingPayload);
             }
         }
     }

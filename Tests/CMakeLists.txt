@@ -3666,6 +3666,7 @@ set_tests_properties(KiteM49TerrainContractsAndStagingTests PROPERTIES LABELS "p
 
 add_executable(KiteM49TerrainClipmapRenderingTests
     src/Test_M49TerrainClipmapRendering.cpp
+    src/Test_M49AsyncRenderWorkerTerrain.cpp
     ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
 )
 add_dependencies(KiteM49TerrainClipmapRenderingTests

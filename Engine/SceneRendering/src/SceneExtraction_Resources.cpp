@@ -428,6 +428,7 @@ namespace Kite {
 
     bool ResolveRenderWorldResources(RenderWorld& world) {
         if (!world.ErrorMessage.empty()) return false;
+        if (!ResolvePendingProceduralResources(world)) return false;
         for (auto& mesh : world.MeshTable) {
             if (RHI::RHIDevice::Get().IsNativeReady() && mesh.NativeView) {
                 if (!mesh.NativeView->IsValid()) { world.ErrorMessage = "Stale captured mesh generation"; return false; }

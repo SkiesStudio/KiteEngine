@@ -5,6 +5,7 @@
 #include <Kite/Components.hpp>
 #include <Kite/MaterialCache.hpp>
 #include <Kite/PersistentGrassBendMap.hpp>
+#include <Kite/ProceduralVirtualGeometryRegistry.hpp>
 #include <Kite/SkeletalMesh.hpp>
 #include <Kite/VFXRenderPlanner.hpp>
 #include <Kite/RHI/RHIMesh.hpp>
@@ -126,6 +127,101 @@ namespace Kite::Detail::SceneExtract {
                                      std::vector<RHI::RHIVertex3D>& dst);
     std::shared_ptr<const RHI::RHITexture> BuildProceduralRHITexture(const ExtensionProceduralTexture& desc,
                                                                      uint64_t& outBytes);
+    using ResolvedProceduralTextureMap = std::unordered_map<
+        ProceduralTextureCacheKey,
+        std::pair<std::shared_ptr<const RHI::RHITexture>, uint64_t>,
+        ProceduralTextureCacheKeyHasher>;
+
+    struct PendingProceduralMaterialBinding {
+        uint32_t MaterialIndex = UINT32_MAX;
+        std::string SlotName;
+        uint64_t OwnerId = 0;
+        uint64_t TextureId = 0;
+    };
+
+    struct PendingProceduralMeshJob {
+        ProceduralMeshCacheKey CacheKey{};
+        uint64_t OwnerId = 0;
+        uint64_t ProxyId = 0;
+        uint64_t ContentRevision = 0;
+        uint32_t MeshIndex = UINT32_MAX;
+        bool IsWaterProxy = false;
+        std::shared_ptr<void> CodeLease;
+        std::shared_ptr<const std::vector<ExtensionProceduralVertex>> Vertices;
+        std::shared_ptr<const std::vector<uint32_t>> Indices;
+        std::string DebugName;
+    };
+
+    struct PendingInstancedBatchMeshJob {
+        uint32_t BatchIndex = UINT32_MAX;
+        ProceduralMeshCacheKey CacheKey{};
+        uint64_t ContentRevision = 0;
+        std::shared_ptr<void> CodeLease;
+        std::shared_ptr<const std::vector<ExtensionProceduralVertex>> Vertices;
+        std::shared_ptr<const std::vector<uint32_t>> Indices;
+        std::string DebugName;
+    };
+
+    struct PendingTerrainClipmapTexBindings {
+        uint32_t ClipmapIndex = UINT32_MAX;
+        uint64_t OwnerId = 0;
+        uint64_t HeightmapAtlasTexId = 0;
+        uint64_t Splat0AtlasTexId = 0;
+        uint64_t Splat1AtlasTexId = 0;
+        uint64_t HoleMaskTexId = 0;
+        uint64_t AlbedoArrayTexId = 0;
+        uint64_t NormalArrayTexId = 0;
+        uint64_t ORMArrayTexId = 0;
+    };
+
+    struct PendingProceduralExtractionPayload {
+        uint64_t DeviceEpoch = 0;
+        uint64_t CacheTick = 0;
+        std::vector<ExtensionProceduralTexture> Textures;
+        std::vector<PendingProceduralMaterialBinding> MaterialTextureBindings;
+        std::vector<PendingProceduralMeshJob> MeshJobs;
+        std::vector<PendingInstancedBatchMeshJob> InstancedBatchMeshJobs;
+        std::vector<PendingTerrainClipmapTexBindings> ClipmapTextureBindings;
+        std::vector<ExtensionVirtualGeometryTile> VGTiles;
+        glm::dvec3 VGOriginD{ 0.0 };
+        bool HasPendingSplatPool = false;
+        bool HasPendingGrassBendUpload = false;
+    };
+
+    void SyncCachedProceduralTextureLocked(ProceduralGPUCacheState& gpuCache,
+                                           const ExtensionProceduralTexture& pt,
+                                           uint64_t cacheTick,
+                                           uint64_t& inOutStagingBytes,
+                                           std::shared_ptr<const RHI::RHITexture>& outTex);
+    bool SyncCachedProceduralMeshLocked(ProceduralGPUCacheState& gpuCache,
+                                        const ProceduralMeshCacheKey& key,
+                                        uint64_t contentRevision,
+                                        const std::vector<ExtensionProceduralVertex>& vertices,
+                                        const std::vector<uint32_t>& indices,
+                                        const std::string& debugName,
+                                        uint64_t cacheTick,
+                                        std::vector<RHI::RHIVertex3D>& scratchVertices,
+                                        std::shared_ptr<RHI::RHIMesh>& outMesh,
+                                        std::shared_ptr<const RHI::RHIMeshView>& outView);
+    void ResolveProceduralMaterialRecord(
+        const std::string& materialPath,
+        const std::vector<ExtensionProceduralScalarOverride>& scalarOverrides,
+        const std::vector<ExtensionProceduralTextureBinding>& textureBindings,
+        uint64_t contentRevision,
+        const ResolvedProceduralTextureMap& resolvedProcTextures,
+        RenderMaterialRecord& matRec);
+    void EmitResolvedVirtualGeometryTiles(
+        const std::vector<ResolvedVirtualGeometryTileOutput>& resolvedTiles,
+        const glm::dvec3& originD,
+        const std::shared_ptr<const RHI::RHITexture>& poolSplat0,
+        const std::shared_ptr<const RHI::RHITexture>& poolSplat1,
+        const std::shared_ptr<const RHI::RHITexture>& poolIndir,
+        uint64_t poolRev,
+        const ResolvedProceduralTextureMap& resolvedProcTextures,
+        RenderWorld& world);
+    void UpdateTerrainClipmapVRAMGauge(const RenderWorld& world);
+    void UpdateProceduralGeometryVRAMGauge(const ProceduralGPUCacheState& gpuCache);
+    bool ResolvePendingProceduralResources(RenderWorld& world);
     uint32_t GetProceduralPluginGeometryDomainId();
     uint32_t GetFoliageInstancesDomainId();
 

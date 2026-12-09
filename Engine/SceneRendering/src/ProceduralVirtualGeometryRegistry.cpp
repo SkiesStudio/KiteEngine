@@ -306,13 +306,14 @@ void ProceduralVirtualGeometryRegistry::DrainCompletedAsyncLocked(bool nativeRea
         e.NaniteCBVHBlob = std::move(item.CBVHBlob);
         e.NaniteVPAG = std::move(item.InMemoryVPAG);
         e.ActiveNaniteRevision = item.ContentRevision;
-        if (nativeReady && item.SourceVertices && item.SourceIndices) {
+        const bool canCreateGPU = nativeReady && RHI::RHIDevice::Get().CanCreateResources();
+        if (canCreateGPU && item.SourceVertices && item.SourceIndices) {
             e.NaniteRHIMesh = CreateRHIMeshFromExtensionVertices(
                 *item.SourceVertices, *item.SourceIndices,
                 "NaniteTerrainTile_" + std::to_string(e.TileX) + "_" + std::to_string(e.TileZ));
             e.NaniteRHIView = e.NaniteRHIMesh ? e.NaniteRHIMesh->CaptureView() : nullptr;
             e.MeshDeviceEpoch = deviceEpoch;
-        } else {
+        } else if (!nativeReady) {
             e.NaniteRHIMesh.reset();
             e.NaniteRHIView.reset();
         }
@@ -398,6 +399,7 @@ void ProceduralVirtualGeometryRegistry::SyncTiles(
     std::vector<ResolvedVirtualGeometryTileOutput>& outTiles) {
     outTiles.clear();
     std::lock_guard<std::mutex> lock(m_Mutex);
+    const bool canCreateGPU = nativeReady && RHI::RHIDevice::Get().CanCreateResources();
     ++m_Tick;
     if (!nativeReady || m_LastDeviceEpoch != deviceEpoch) {
         for (auto& [k, entry] : m_Tiles) {
@@ -438,7 +440,7 @@ void ProceduralVirtualGeometryRegistry::SyncTiles(
         entry.LastSubmittedRevision = tile.ContentRevision;
 
         // Refresh preview RHI mesh whenever revision changes or device epoch reset.
-        if (nativeReady && tile.InlineVertices && tile.InlineIndices &&
+        if (canCreateGPU && tile.InlineVertices && tile.InlineIndices &&
             (!entry.PreviewRHIMesh || !entry.PreviewRHIView ||
              entry.ActivePreviewRevision != tile.ContentRevision ||
              entry.MeshDeviceEpoch != deviceEpoch)) {
@@ -463,7 +465,7 @@ void ProceduralVirtualGeometryRegistry::SyncTiles(
                     StaticClusterDAGBuilder::PackGPUBVHBlob(dag, *cbvh, nullptr, true)) {
                     entry.NaniteCBVHBlob = std::move(cbvh);
                     entry.NaniteVPAG = std::move(vpag);
-                    if (nativeReady && tile.InlineVertices && tile.InlineIndices) {
+                    if (canCreateGPU && tile.InlineVertices && tile.InlineIndices) {
                         entry.NaniteRHIMesh = entry.PreviewRHIMesh;
                         entry.NaniteRHIView = entry.PreviewRHIView;
                     }
@@ -486,7 +488,7 @@ void ProceduralVirtualGeometryRegistry::SyncTiles(
                         }
                         entry.NaniteMeshSource = loadedSource;
                         entry.NaniteVPAG.reset();
-                        if (nativeReady && !loadedSource->Vertices.empty() && !loadedSource->Indices.empty()) {
+                        if (canCreateGPU && !loadedSource->Vertices.empty() && !loadedSource->Indices.empty()) {
                             entry.NaniteRHIMesh = RHI::RHIMesh::CreateFromRaw(
                                 loadedSource->Vertices,
                                 loadedSource->Indices,
@@ -514,7 +516,7 @@ void ProceduralVirtualGeometryRegistry::SyncTiles(
         }
 
         // Ensure RHI view exists if native device recovered after async CPU build completed.
-        if (nativeReady && entry.ActiveMode == ExtensionVirtualGeometryTileMode::NaniteVirtualTile &&
+        if (canCreateGPU && entry.ActiveMode == ExtensionVirtualGeometryTileMode::NaniteVirtualTile &&
             (!entry.NaniteRHIView || entry.MeshDeviceEpoch != deviceEpoch) &&
             entry.NaniteMeshSource && !entry.NaniteMeshSource->Vertices.empty() && !entry.NaniteMeshSource->Indices.empty()) {
             entry.NaniteRHIMesh = RHI::RHIMesh::CreateFromRaw(

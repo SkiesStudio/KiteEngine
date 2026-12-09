@@ -36,6 +36,7 @@ public:
     KITE_API bool Init(const PersistentGrassBendMapDesc& desc = {});
     KITE_API void Shutdown();
     KITE_API void Reset();
+    KITE_API bool UploadToGPU();
 
     KITE_API void Step(const glm::vec2& centerXZ,
                        float dtSeconds,

@@ -3,6 +3,7 @@ add_library(KiteSceneRendering OBJECT
     src/SceneExtraction.cpp
     src/SceneExtraction_Materials.cpp
     src/SceneExtraction_Resources.cpp
+    src/SceneExtraction_ProceduralResolve.cpp
     src/SceneExtraction_Entities.cpp
     src/SceneExtraction_LightingAndSky.cpp
     src/SceneExtraction_SkeletalAndVFX.cpp

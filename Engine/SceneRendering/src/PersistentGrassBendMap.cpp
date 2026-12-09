@@ -265,39 +265,47 @@ void PersistentGrassBendMap::Step(const glm::vec2& centerXZ,
 
     ++m_ContentRevision;
 
-    if (uploadToGPU && RHI::RHIDevice::Get().CanCreateResources()) {
-        const uint64_t epoch = RHI::RHIDevice::Get().GetEpoch();
-        if (!m_Texture || !m_Texture->IsValid() || m_DeviceEpoch != epoch ||
-            m_Texture->GetWidth() != m_Resolution || m_Texture->GetHeight() != m_Resolution) {
-            RHI::RHITextureDesc td = RHI::RHITextureDesc::RenderTarget2D(
-                m_Resolution, m_Resolution, RHI::RHITextureFormat::RG16_FLOAT, "PersistentGrassBendMap");
-            auto tex = std::make_shared<RHI::RHITexture>();
-            if (tex->Init(td)) {
-                m_Texture = std::move(tex);
-                m_DeviceEpoch = epoch;
-            } else {
-                m_Texture.reset();
-            }
-        }
-        if (m_Texture && m_Texture->IsValid()) {
-            PackRG16FloatTexelsInto(m_HalfScratch);
-            const uint32_t rowPitch = RHI::ComputeTextureRowPitchBytes(RHI::RHITextureFormat::RG16_FLOAT, m_Resolution);
-            const uint64_t sliceBytes = RHI::ComputeTextureSliceSizeBytes(RHI::RHITextureFormat::RG16_FLOAT, m_Resolution, m_Resolution);
-            if (rowPitch > 0u && sliceBytes <= std::numeric_limits<uint32_t>::max()) {
-                nri::TextureSubresourceUploadDesc sub{};
-                sub.slices = m_HalfScratch.data();
-                sub.sliceNum = 1u;
-                sub.rowPitch = rowPitch;
-                sub.slicePitch = static_cast<uint32_t>(sliceBytes);
-                nri::TextureUploadDesc upload{};
-                upload.texture = m_Texture->GetNative();
-                upload.subresources = &sub;
-                upload.planes = nri::PlaneBits::COLOR;
-                upload.after = { nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::ALL };
-                (void)RHI::RHIDevice::Get().UploadData(&upload, 1u, nullptr, 0u);
-            }
+    if (uploadToGPU) {
+        (void)UploadToGPU();
+    }
+}
+
+bool PersistentGrassBendMap::UploadToGPU() {
+    auto& device = RHI::RHIDevice::Get();
+    if (!device.CanCreateResources() || m_Resolution == 0u || m_Texels.empty()) {
+        return false;
+    }
+    const uint64_t epoch = device.GetEpoch();
+    if (!m_Texture || !m_Texture->IsValid() || m_DeviceEpoch != epoch ||
+        m_Texture->GetWidth() != m_Resolution || m_Texture->GetHeight() != m_Resolution) {
+        RHI::RHITextureDesc td = RHI::RHITextureDesc::RenderTarget2D(
+            m_Resolution, m_Resolution, RHI::RHITextureFormat::RG16_FLOAT, "PersistentGrassBendMap");
+        auto tex = std::make_shared<RHI::RHITexture>();
+        if (tex->Init(td)) {
+            m_Texture = std::move(tex);
+            m_DeviceEpoch = epoch;
+        } else {
+            m_Texture.reset();
+            return false;
         }
     }
+    PackRG16FloatTexelsInto(m_HalfScratch);
+    const uint32_t rowPitch = RHI::ComputeTextureRowPitchBytes(RHI::RHITextureFormat::RG16_FLOAT, m_Resolution);
+    const uint64_t sliceBytes = RHI::ComputeTextureSliceSizeBytes(RHI::RHITextureFormat::RG16_FLOAT, m_Resolution, m_Resolution);
+    if (rowPitch == 0u || sliceBytes > std::numeric_limits<uint32_t>::max()) {
+        return false;
+    }
+    nri::TextureSubresourceUploadDesc sub{};
+    sub.slices = m_HalfScratch.data();
+    sub.sliceNum = 1u;
+    sub.rowPitch = rowPitch;
+    sub.slicePitch = static_cast<uint32_t>(sliceBytes);
+    nri::TextureUploadDesc upload{};
+    upload.texture = m_Texture->GetNative();
+    upload.subresources = &sub;
+    upload.planes = nri::PlaneBits::COLOR;
+    upload.after = { nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::ALL };
+    return device.UploadData(&upload, 1u, nullptr, 0u) == nri::Result::SUCCESS;
 }
 
 void PersistentGrassBendMap::PackRG16FloatTexelsInto(std::vector<uint16_t>& out) const {

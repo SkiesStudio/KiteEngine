@@ -875,6 +875,7 @@ namespace Kite {
             TerrainClipmaps.clear();
             TerrainDeformStamps.clear();
             GrassBendMap = RenderGrassBendMapState{};
+            PendingProceduralResources.reset();
             VFX.Clear();
             DebugLines.clear();
             ErrorMessage.clear();
@@ -998,7 +999,7 @@ namespace Kite {
             return inst.SubmeshMaterialCount;
         }
 
-        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && InstancedBatches.empty() && WaterBodies.empty() && TerrainClipmaps.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && !(VolumetricClouds.Authored && VolumetricClouds.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
+        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && InstancedBatches.empty() && WaterBodies.empty() && TerrainClipmaps.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !PendingProceduralResources && !(Skybox.Authored && Skybox.Enabled) && !(VolumetricClouds.Authored && VolumetricClouds.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
         size_t GetMeshCount() const { return Meshes.size(); }
         size_t GetPointLightCount() const { return PointLights.size(); }
         size_t GetSpotLightCount() const { return SpotLights.size(); }
@@ -1026,6 +1027,7 @@ namespace Kite {
         std::vector<RenderTerrainClipmap> TerrainClipmaps;
         std::vector<RenderTerrainDeformStamp> TerrainDeformStamps;
         RenderGrassBendMapState GrassBendMap;
+        std::shared_ptr<void> PendingProceduralResources;
         RenderVFXSnapshot VFX;
         std::vector<RenderDebugLine> DebugLines;
         std::string ErrorMessage;

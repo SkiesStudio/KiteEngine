@@ -914,6 +914,7 @@ namespace Kite {
 
     bool RenderWorldNeedsResourceResolution(const RenderWorld& world, bool forNativeRHI) {
         if (!world.ErrorMessage.empty()) return true;
+        if (forNativeRHI && world.PendingProceduralResources) return true;
         for (const auto& mesh : world.MeshTable) {
             if (forNativeRHI) {
                 if (!mesh.NativeMesh || !mesh.NativeMesh->IsValid() || !mesh.NativeView || !mesh.NativeView->IsValid()) {

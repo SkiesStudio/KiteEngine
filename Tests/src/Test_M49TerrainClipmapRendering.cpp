@@ -50,6 +50,10 @@
 #include <string_view>
 #include <vector>
 
+namespace Kite::TestM49AsyncWorker {
+    bool RunGPUChecks();
+}
+
 namespace {
     using namespace Kite;
 
@@ -891,6 +895,7 @@ namespace {
             ok &= Check(visPsnr >= 45.0 && fwdPsnr >= 45.0,
                         "D3D12 <-> Vulkan M49 Clipmap PSNR must be >= 45 dB");
         }
+        ok &= Kite::TestM49AsyncWorker::RunGPUChecks();
         if (ok) std::cout << "[PASS] KiteM49TerrainClipmapRenderingTests GPU checks passed.\n";
         return ok;
     }
