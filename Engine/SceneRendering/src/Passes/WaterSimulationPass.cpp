@@ -1,5 +1,6 @@
 #include "WaterSimulationPass.hpp"
 #include <Kite/Log.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <algorithm>
 #include <array>
@@ -81,6 +82,7 @@ namespace Kite::Passes {
         m_FFTRootDwords = 0u;
         m_WakeRootDwords = 0u;
         m_Initialized = false;
+        MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::WaterSimulation, 0ull);
     }
 
     bool WaterSimulationPass::ReloadShaders(const RHIDevice& device) {
@@ -310,6 +312,21 @@ namespace Kite::Passes {
             vt.WakeReadIndex = writeIdx;
             vt.WakeValid = true;
         }
+
+        uint64_t simBytes = 0ull;
+        for (const auto& [k, t] : m_ViewTargets) {
+            if (t.FFTDisplacement && t.FFTDisplacement->IsValid()) {
+                simBytes += RHI::ComputeTextureSliceSizeBytes(
+                    RHITextureFormat::RGBA16_FLOAT, t.FFTDisplacement->GetWidth(), t.FFTDisplacement->GetHeight()) * 2ull;
+            }
+            for (const auto& wg : t.WakeGrid) {
+                if (wg && wg->IsValid()) {
+                    simBytes += RHI::ComputeTextureSliceSizeBytes(
+                        RHITextureFormat::RGBA16_FLOAT, wg->GetWidth(), wg->GetHeight());
+                }
+            }
+        }
+        MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::WaterSimulation, simBytes);
         return out;
     }
 

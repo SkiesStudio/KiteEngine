@@ -59,6 +59,7 @@ namespace Kite {
         float DOFMaxBlurRadiusPx = 12.0f;
         bool SupportsMotionBlur = true;
         uint32_t MotionBlurSampleCount = 12u;
+        WaterQualityTier WaterQuality = WaterQualityTier::High;
     };
 
     struct RenderQualityBudgetReport {

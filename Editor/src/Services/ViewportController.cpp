@@ -130,6 +130,9 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
     renderSettings.NaniteVisualize = m_NaniteVisualizeMode;
     renderSettings.FreezeNaniteLODCut = m_FreezeNaniteLODCut;
     renderSettings.AtmoDebugView = m_AtmoDebugView;
+    renderSettings.EnableWater = m_EnableWater;
+    renderSettings.WaterQuality = static_cast<Kite::WaterQualityTier>(std::clamp(m_WaterQuality, 0, 3));
+    renderSettings.WaterDebugView = m_WaterDebugView;
     renderSettings.RTDebugView = m_RTDebugView;
     renderSettings.ForceRayTracingRasterFallback = m_ForceRayTracingRasterFallback;
     renderSettings.EnableVirtualShadowMaps = m_EnableVirtualShadowMaps && renderSettings.EnableShadows;
@@ -1220,6 +1223,39 @@ void EditorLayer::RenderFXPopup() {
         }
         fxTooltip("Inspect Hillaire 2020 Transmittance LUT, Sky-View LUT, Aerial Perspective volume slice, or Dynamic Sky IBL cubemap in the viewport.");
     }
+    ImGui::Separator();
+    if (ImGui::Checkbox("Enable Water", &m_EnableWater)) {
+        fxChanged = true;
+    }
+    fxTooltip("Toggle Physical Water rendering and simulation passes (Ocean clipmap, Lake, River, Caustics, Underwater).");
+    {
+        static constexpr const char* kWaterQualityLabels[] = { "Low", "Medium", "High", "Ultra" };
+        static_assert(std::size(kWaterQualityLabels) == Kite::kWaterQualityTierCount);
+        int wq = std::clamp(m_WaterQuality, 0, static_cast<int>(Kite::kWaterQualityTierCount) - 1);
+        if (ImGui::Combo("Water Quality", &wq, kWaterQualityLabels, static_cast<int>(Kite::kWaterQualityTierCount))) {
+            m_WaterQuality = wq;
+            fxChanged = true;
+        }
+        fxTooltip("Scale FFT wave resolution, SWE wake grid density (256-1024), caustics, and reflection tiers.");
+    }
+    {
+        static constexpr const char* kWaterDebugLabels[] = {
+            "None",
+            "Water Depth",
+            "Flow Velocity",
+            "Wake Grid",
+            "Water Reflection",
+            "Wave Normals",
+            "Underwater Mask"
+        };
+        static_assert(std::size(kWaterDebugLabels) == Kite::kWaterDebugViewModeCount);
+        int wdIdx = static_cast<int>(m_WaterDebugView);
+        if (ImGui::Combo("Water Debug View", &wdIdx, kWaterDebugLabels, static_cast<int>(Kite::kWaterDebugViewModeCount))) {
+            m_WaterDebugView = static_cast<Kite::WaterDebugViewMode>(
+                std::clamp(wdIdx, 0, static_cast<int>(Kite::kWaterDebugViewModeCount) - 1));
+        }
+        fxTooltip("Inspect water optical depth, flow vectors, SWE wake impulses, reflection buffer, wave normals, or underwater Snell mask.");
+    }
     RenderRayTracingFXSection(fxChanged, rtPresetSelected, fxTooltip);
     if (ImGui::Button("Reset Render FX Defaults")) {
         ResetRenderFXDefaults();
@@ -1354,6 +1390,7 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
             m_DOFMaxBlurRadiusPx = s.DOFMaxBlurRadiusPx;
             m_EnableMotionBlur = s.EnableMotionBlur;
             m_MotionBlurSampleCount = static_cast<int>(s.MotionBlurSampleCount);
+            m_WaterQuality = static_cast<int>(s.WaterQuality);
         } else {
             m_QualityPreset = 4;
         }
@@ -1383,6 +1420,12 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
     if (state.AtmoDebugView.has_value()) {
         const int clamped = std::clamp(*state.AtmoDebugView, 0, static_cast<int>(Kite::kAtmoDebugViewModeCount) - 1);
         m_AtmoDebugView = static_cast<Kite::AtmoDebugViewMode>(clamped);
+    }
+    if (state.EnableWater.has_value()) m_EnableWater = *state.EnableWater;
+    if (state.WaterQuality.has_value()) m_WaterQuality = std::clamp(*state.WaterQuality, 0, 3);
+    if (state.WaterDebugView.has_value()) {
+        const int clamped = std::clamp(*state.WaterDebugView, 0, static_cast<int>(Kite::kWaterDebugViewModeCount) - 1);
+        m_WaterDebugView = static_cast<Kite::WaterDebugViewMode>(clamped);
     }
     if (state.PinRenderFXPopup.has_value()) m_PinRenderFXPopup = *state.PinRenderFXPopup;
     if (state.FogQuality.has_value()) m_FogQuality = std::clamp(*state.FogQuality, 0, 3);

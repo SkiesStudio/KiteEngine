@@ -96,6 +96,7 @@ namespace Kite {
         cfg.VSMDirectionalClipmapCount = std::clamp(cfg.VSMDirectionalClipmapCount, 1, 6);
         cfg.VSMPhysicalPoolBudgetMB = std::clamp(cfg.VSMPhysicalPoolBudgetMB, 16, 256);
         cfg.VSMLocalLightMaxResolution = std::clamp(cfg.VSMLocalLightMaxResolution, 512, 4096);
+        cfg.WaterQuality = std::clamp(cfg.WaterQuality, 0, 3);
     }
 
     void ProjectSerializer::AppendRenderSettingsYaml(std::ostream& out, const ProjectRenderSettings& raw) {
@@ -192,6 +193,8 @@ namespace Kite {
         out << "    SSRBackend: " << rs.SSRBackend << "\n";
         out << "    RTShadowSamplesPerPixel: " << rs.RTShadowSamplesPerPixel << "\n";
         out << "    RayTracingMaxDistance: " << rs.RayTracingMaxDistance << "\n";
+        out << "    EnableWater: " << (rs.EnableWater ? "true" : "false") << "\n";
+        out << "    WaterQuality: " << rs.WaterQuality << "\n";
     }
 
     static void ClampPhysicsSettings(ProjectPhysicsSettings& cfg) {
@@ -372,6 +375,8 @@ namespace Kite {
         intField("SSRBackend", rs.SSRBackend, def.SSRBackend);
         intField("RTShadowSamplesPerPixel", rs.RTShadowSamplesPerPixel, def.RTShadowSamplesPerPixel);
         floatField("RayTracingMaxDistance", rs.RayTracingMaxDistance, def.RayTracingMaxDistance);
+        boolField("EnableWater", rs.EnableWater, def.EnableWater);
+        intField("WaterQuality", rs.WaterQuality, def.WaterQuality);
 
         const std::string text = body.str();
         if (!text.empty()) {
@@ -963,6 +968,8 @@ namespace Kite {
                             else if (key == "SSRBackend") rs.SSRBackend = std::stoi(val);
                             else if (key == "RTShadowSamplesPerPixel") rs.RTShadowSamplesPerPixel = std::stoi(val);
                             else if (key == "RayTracingMaxDistance") rs.RayTracingMaxDistance = std::stof(val);
+                            else if (key == "EnableWater") rs.EnableWater = parseBool(val);
+                            else if (key == "WaterQuality") rs.WaterQuality = std::stoi(val);
                         } catch (...) {}
                     }
                 } else if (section == Section::PhysicsSettings) {

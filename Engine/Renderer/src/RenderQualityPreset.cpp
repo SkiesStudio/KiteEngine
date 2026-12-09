@@ -21,7 +21,8 @@ namespace Kite {
                 3u, 16u, VSMFilterMode::HardPCF, 1024u,
                 GeometryVisibilityMode::Auto, true, true, false, true, 0, false, 0.75f,
                 0u, 0u,
-                false, 0u, 0.0f, false, 0u
+                false, 0u, 0.0f, false, 0u,
+                WaterQualityTier::Low
             },
             // M30 Medium: half-res AO, SSR/decals, M23 CSM/Local shadows, DRS 0.85, FXAA, Bloom+AutoExposure
             RenderQualityTierBudget{
@@ -34,7 +35,8 @@ namespace Kite {
                 4u, 32u, VSMFilterMode::SoftPCF, 2048u,
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, false, 0.85f,
                 1u, 4u,
-                true, 16u, 8.0f, true, 8u
+                true, 16u, 8.0f, true, 8u,
+                WaterQualityTier::Medium
             },
             // M30 High (Production Default): VSM (64 MB), TAA, ACES Filmic, GTAO, Contact, SSR, Planar, Fog, Bloom, AE, Clustered/Bindless, Decals
             RenderQualityTierBudget{
@@ -47,7 +49,8 @@ namespace Kite {
                 4u, 64u, VSMFilterMode::SoftPCF, 4096u,
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
                 2u, 12u,
-                true, 24u, 12.0f, true, 12u
+                true, 24u, 12.0f, true, 12u,
+                WaterQualityTier::High
             },
             // M30 Ultra: maximum raster budgets, VSM 6 clipmaps (96 MB, PCSS), optional experimental DDGI opt-in; RT deferred under M16
             RenderQualityTierBudget{
@@ -60,7 +63,8 @@ namespace Kite {
                 6u, 96u, VSMFilterMode::PCSS, 4096u,
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
                 3u, 24u,
-                true, 40u, 20.0f, true, 16u
+                true, 40u, 20.0f, true, 16u,
+                WaterQualityTier::Ultra
             },
             // Custom fallback descriptor (reports declared default Tier-A raster envelopes)
             RenderQualityTierBudget{
@@ -73,7 +77,8 @@ namespace Kite {
                 4u, 64u, VSMFilterMode::SoftPCF, 4096u,
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
                 3u, 32u,
-                true, 24u, 12.0f, true, 12u
+                true, 24u, 12.0f, true, 12u,
+                WaterQualityTier::High
             }
         }};
 
@@ -249,6 +254,7 @@ namespace Kite {
         settings.AtmosphereQuality = (b.Preset == RenderQualityPreset::Ultra)
             ? SkyAtmosphereQuality::Ultra
             : SkyAtmosphereQuality::Standard;
+        settings.WaterQuality = b.WaterQuality;
     }
 
     RenderQualityPreset DetectRenderQualityPreset(const SceneRenderSettings& settings) {

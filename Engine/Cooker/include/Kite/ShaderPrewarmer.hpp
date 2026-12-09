@@ -85,6 +85,10 @@ namespace Kite {
         static bool AuditM47RTShaders(const std::filesystem::path& shaderDirectory,
                                       std::vector<M37ShaderAuditIssue>& outIssues,
                                       const std::unordered_set<std::string>* prewarmedVirtualPaths = nullptr);
+
+        static bool AuditM48WaterShaders(const std::filesystem::path& shaderDirectory,
+                                         std::vector<M37ShaderAuditIssue>& outIssues,
+                                         const std::unordered_set<std::string>* prewarmedVirtualPaths = nullptr);
     };
 
 } // namespace Kite

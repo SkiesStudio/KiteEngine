@@ -45,6 +45,7 @@ namespace Kite::Passes {
         bool HasOpaqueDepth = false;
         bool HasFFT = false;
         bool HasSkyLUT = false;
+        uint32_t DebugViewMode = 0u;
 
         RenderGraph::Resource SceneColor = UINT32_MAX;
         RenderGraph::Resource OpaqueColor = UINT32_MAX;

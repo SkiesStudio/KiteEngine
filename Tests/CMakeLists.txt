@@ -361,6 +361,7 @@ set_tests_properties(KiteM26DiagnosticsAndLintTests PROPERTIES LABELS "m26;nanit
 add_executable(KiteCookerLintTests
     src/Test_CookerLint.cpp
     src/Test_CookerLint_RayTracing.cpp
+    src/Test_CookerLint_Water.cpp
 )
 target_link_libraries(KiteCookerLintTests PRIVATE
     Kite::Engine
@@ -1569,6 +1570,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterBuoyancySystem.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterClipmapBuilder.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterLakeMeshBuilder.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterRuntimeExports.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterPluginRuntime.cpp
     )
     target_include_directories(KiteTestWaterRuntimeDll PRIVATE
@@ -1578,6 +1580,7 @@ if(KITE_BUILD_EDITOR)
         Kite::RuntimeHost
     )
     target_compile_definitions(KiteTestWaterRuntimeDll PRIVATE
+        KITE_WATER_RUNTIME_EXPORTS
         KITE_PLUGIN_ID="kite.water"
         KITE_PLUGIN_MODULE_NAME="WaterRuntime"
         KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
@@ -1590,10 +1593,13 @@ if(KITE_BUILD_EDITOR)
 
     add_library(KiteTestWaterEditorDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Water/Editor/src/WaterPluginEditor.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Editor/src/WaterEditorInspectors.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Editor/src/WaterEditorViewportTool.cpp
     )
     target_include_directories(KiteTestWaterEditorDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/include"
         "${CMAKE_SOURCE_DIR}/Plugins/Water/Editor/include"
+        "${CMAKE_SOURCE_DIR}/Plugins/Water/Editor/src"
     )
     target_link_libraries(KiteTestWaterEditorDll PRIVATE
         Kite::EditorHost

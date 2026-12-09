@@ -231,7 +231,7 @@ namespace Kite {
                 surfBind.HasCaustics = water->UseCaustics;
                 surfBind.HasFroxelFog = pp && pp->UseFog && fs && fs->FroxelIntegratedTex && fs->FroxelIntegratedTex->IsValid() &&
                     pp->FogIntegrated != UINT32_MAX;
-                surfBind.DebugViewMode = 0u;
+                surfBind.DebugViewMode = ctx.Settings ? static_cast<uint32_t>(ctx.Settings->WaterDebugView) : 0u;
                 surfBind.SceneColor = base->BaseSceneColorRes;
                 surfBind.SceneDepth = base->SceneDepth;
                 surfBind.OpaqueColor = base->OpaqueColor;
@@ -300,6 +300,7 @@ namespace Kite {
                     uwBind.HasFFT = (water->FFTDisplacementTex && water->FFTDisplacementTex->IsValid() &&
                         water->FFTDisplacementRes != UINT32_MAX);
                     uwBind.HasSkyLUT = hasAtmo;
+                    uwBind.DebugViewMode = ctx.Settings ? static_cast<uint32_t>(ctx.Settings->WaterDebugView) : 0u;
                     uwBind.SceneColor = base->BaseSceneColorRes;
                     uwBind.OpaqueColor = base->OpaqueColor;
                     uwBind.OpaqueDepth = base->OpaqueDepth;

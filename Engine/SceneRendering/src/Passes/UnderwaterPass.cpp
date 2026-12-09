@@ -330,6 +330,7 @@ namespace Kite::Passes {
             : glm::dvec2(wb.AbsWorldOriginD.x - static_cast<double>(wb.Position.x),
                          wb.AbsWorldOriginD.z - static_cast<double>(wb.Position.z));
         ComputeUWWrappedPhases(wb, originShiftD, windXZ, uc.WavePhase0, uc.WavePhase1);
+        uc.Padding[0] = glm::vec4(static_cast<float>(f.DebugViewMode), 0.0f, 0.0f, 0.0f);
 
         if (!m_Recorder.BeginPass(GetName()) || !m_Recorder.Uniform().UpdateData(&uc, sizeof(uc))) {
             return RenderPassResult::Failed("UnderwaterPass: BeginPass/Uniform update failed");

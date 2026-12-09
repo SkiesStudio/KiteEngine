@@ -61,6 +61,48 @@ namespace Kite {
         }
     }
 
+    enum class WaterQualityTier : uint8_t {
+        Low    = 0,
+        Medium = 1,
+        High   = 2,
+        Ultra  = 3
+    };
+    inline constexpr uint32_t kWaterQualityTierCount = 4u;
+
+    inline const char* WaterQualityTierName(WaterQualityTier tier) {
+        switch (tier) {
+            case WaterQualityTier::Low:    return "Low";
+            case WaterQualityTier::Medium: return "Medium";
+            case WaterQualityTier::High:   return "High";
+            case WaterQualityTier::Ultra:  return "Ultra";
+            default:                       return "High";
+        }
+    }
+
+    enum class WaterDebugViewMode : uint8_t {
+        None            = 0,
+        WaterDepth      = 1,
+        FlowVelocity    = 2,
+        WakeGrid        = 3,
+        WaterReflection = 4,
+        WaveNormals     = 5,
+        UnderwaterMask  = 6
+    };
+    inline constexpr uint32_t kWaterDebugViewModeCount = 7u;
+
+    inline const char* WaterDebugViewModeName(WaterDebugViewMode mode) {
+        switch (mode) {
+            case WaterDebugViewMode::None:            return "None";
+            case WaterDebugViewMode::WaterDepth:      return "Water Depth";
+            case WaterDebugViewMode::FlowVelocity:    return "Flow Velocity";
+            case WaterDebugViewMode::WakeGrid:        return "Wake Grid";
+            case WaterDebugViewMode::WaterReflection: return "Water Reflection";
+            case WaterDebugViewMode::WaveNormals:     return "Wave Normals";
+            case WaterDebugViewMode::UnderwaterMask:  return "Underwater Mask";
+            default:                                  return "None";
+        }
+    }
+
     enum class RayTracingQualityPreset : uint8_t {
         Off    = 0,
         Medium = 1,
@@ -350,6 +392,11 @@ namespace Kite {
         // M37B Wave 0: VisDeferredLighting 8x8 Shading-Tile Binning
         bool EnableDeferredLightingTileBinning = true;
         uint32_t DeferredLightingTileCapacityOverride = 0u;
+
+        // M48 Physical Water Quality Tiers & Debug Views
+        bool EnableWater = true;
+        WaterQualityTier WaterQuality = WaterQualityTier::High;
+        WaterDebugViewMode WaterDebugView = WaterDebugViewMode::None;
     };
 
 }

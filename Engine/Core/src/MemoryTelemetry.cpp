@@ -113,6 +113,8 @@ namespace Kite {
                 AddBuiltin(MemoryDomain::RHITransientUnaliased, "RHITransientUnaliased", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientAliased, "RHITransientAliased", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHIAccelerationStructures, "RHIAccelerationStructures", MemoryDomainKind::LogicalBreakdown);
+                AddBuiltin(MemoryDomain::WaterSimulation, "WaterSimulation", MemoryDomainKind::LogicalBreakdown);
+                AddBuiltin(MemoryDomain::WaterClipmap, "WaterClipmap", MemoryDomainKind::LogicalBreakdown);
             }
         };
 

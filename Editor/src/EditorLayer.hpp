@@ -127,6 +127,8 @@ public:
         std::optional<int> NaniteVisualizeMode;
         std::optional<bool> FreezeNaniteLODCut;
         std::optional<int> AtmoDebugView;
+        std::optional<bool> EnableWater;
+        std::optional<int> WaterQuality, WaterDebugView;
         std::optional<bool> RayTracing, RTShadows, RTReflections, RTForceFallback;
         std::optional<int> RTQualityPreset, RTDebugView, RTShadowSamples, SSRBackend;
         std::optional<float> RayTracingMaxDistance;
@@ -318,6 +320,9 @@ private:
     Kite::NaniteVisualizeMode m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
     bool m_FreezeNaniteLODCut = false;
     Kite::AtmoDebugViewMode m_AtmoDebugView = Kite::AtmoDebugViewMode::None;
+    bool m_EnableWater = true;
+    int m_WaterQuality = static_cast<int>(Kite::WaterQualityTier::High);
+    Kite::WaterDebugViewMode m_WaterDebugView = Kite::WaterDebugViewMode::None;
     Kite::RTDebugViewMode m_RTDebugView = Kite::RTDebugViewMode::None;
     int m_RTQualityPreset = 0;
     bool m_EnableRayTracing = false;

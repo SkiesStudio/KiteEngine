@@ -20,6 +20,7 @@
 #include <Kite/SceneDataDocument.hpp>
 #include <Kite/SplineCooker.hpp>
 #include <Kite/TerrainCooker.hpp>
+#include <Kite/WaterCooker.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include <Kite/VFXAssetCodec.hpp>
 
@@ -991,6 +992,38 @@ namespace Kite {
                                 sourceUUID, sourcePath, sourceDirRel,
                                 nodePrefix + ".MaterialPath", parsedS.MaterialPath,
                                 CookTargetKind::Material, scReq);
+                        }
+                    }
+                } else if (sectionName == kWaterOceanPassiveSection || sectionName == kWaterLakePassiveSection) {
+                    const AssetEdgeRequirement waterReq = isEditorOnly
+                        ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
+                    std::string payloadHex;
+                    for (const auto& l : lines) {
+                        std::string k, v;
+                        if (getKV(l, k, v) && k == "Payload" && !v.empty()) {
+                            payloadHex = std::move(v);
+                            break;
+                        }
+                    }
+                    std::string payloadText;
+                    if (!payloadHex.empty() && TerrainCooker::HexDecode(payloadHex, payloadText)) {
+                        std::string matPath;
+                        if (sectionName == kWaterOceanPassiveSection) {
+                            ParsedPassiveOceanWater parsedOcean{};
+                            if (WaterCooker::ParsePassiveOceanPayload(payloadText, parsedOcean)) {
+                                matPath = parsedOcean.MaterialPath;
+                            }
+                        } else {
+                            ParsedPassiveLakeWater parsedLake{};
+                            if (WaterCooker::ParsePassiveLakePayload(payloadText, parsedLake)) {
+                                matPath = parsedLake.MaterialPath;
+                            }
+                        }
+                        if (!matPath.empty()) {
+                            EmitReferenceEdge(
+                                sourceUUID, sourcePath, sourceDirRel,
+                                nodePrefix + ".MaterialPath", matPath,
+                                CookTargetKind::Material, waterReq);
                         }
                     }
                 } else if (sectionName == "KitePlugin_6b6974652e73706c696e652f5761746572526962626f6e") {

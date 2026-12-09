@@ -38,6 +38,7 @@
 #include <Kite/TerrainCooker.hpp>
 #include <Kite/TextureCooker.hpp>
 #include <Kite/VectorFieldCooker.hpp>
+#include <Kite/WaterCooker.hpp>
 #include <Kite/WorldPartitionContainer.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include <Kite/UUID.hpp>
@@ -1418,7 +1419,8 @@ namespace Kite {
                         cookManifest.AddPhysicsShape(std::move(physEntry));
                     }
 
-                    // M33-D2.1a: Pre-cook KTDC TERR terrains and passive scene Splines into KTDC PHYS shapes
+                    // M33-D2.1a / M48-D1.2: Pre-cook KTDC TERR terrains, passive scene Splines & Water bodies
+                    std::unordered_set<std::string> emittedDerivedWaterPaths;
                     for (const auto& fileDisk : assetFiles) {
                         if (IsCancelled(settings)) {
                             result.Cancelled = true;
@@ -1607,7 +1609,7 @@ namespace Kite {
                                 }
                                 if (isEditorOnlyEnt) continue;
                                 for (const auto& sec : *passive) {
-                                    if (sec.SectionName != kSplinePluginPassiveSection) continue;
+                                    if (sec.SectionName == kSplinePluginPassiveSection) {
                                     std::string payloadHex, payloadText;
                                     for (const auto& line : sec.Lines) {
                                         std::string k, v;
@@ -1667,6 +1669,73 @@ namespace Kite {
                                         result.PhysicsShapesCooked++;
                                     }
                                     cookManifest.AddPhysicsShape(std::move(physEntry));
+                                } else if (sec.SectionName == kWaterLakePassiveSection || sec.SectionName == kWaterOceanPassiveSection) {
+                                    std::string payloadHex, payloadText;
+                                    for (const auto& line : sec.Lines) {
+                                        std::string k, v;
+                                        if (CodecYaml::TrySplitKeyValue(line, k, v) && k == "Payload") {
+                                            payloadHex = v;
+                                            break;
+                                        }
+                                    }
+                                    if (payloadHex.empty() || !TerrainCooker::HexDecode(payloadHex, payloadText)) continue;
+                                    SHA256Digest productKey{};
+                                    std::string derivedPath;
+                                    std::function<bool(std::vector<uint8_t>&, std::string&)> produceWater;
+                                    if (sec.SectionName == kWaterLakePassiveSection) {
+                                        ParsedPassiveLakeWater parsedLake{};
+                                        if (!WaterCooker::ParsePassiveLakePayload(payloadText, parsedLake)) continue;
+                                        productKey = WaterCooker::ComputeLakeWaterProductKey(
+                                            sceneUuid, entUuid, parsedLake, profileHash);
+                                        derivedPath = "derived/water/lake_" + productKey.ToHex().substr(0, 16) + ".kitewater";
+                                        produceWater = [parsedLake, productKey](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                                            WaterCookResult wr{};
+                                            if (!WaterCooker::CookLakeWaterBinary(parsedLake, productKey, wr)) {
+                                                outErr = wr.ErrorMessage;
+                                                return false;
+                                            }
+                                            outBytes = std::move(wr.CookedBytes);
+                                            return true;
+                                        };
+                                    } else {
+                                        ParsedPassiveOceanWater parsedOcean{};
+                                        if (!WaterCooker::ParsePassiveOceanPayload(payloadText, parsedOcean)) continue;
+                                        productKey = WaterCooker::ComputeOceanWaterProductKey(
+                                            sceneUuid, entUuid, parsedOcean, profileHash);
+                                        derivedPath = "derived/water/ocean_" + productKey.ToHex().substr(0, 16) + ".kitewater";
+                                        produceWater = [parsedOcean, productKey](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                                            WaterCookResult wr{};
+                                            if (!WaterCooker::CookOceanWaterBinary(parsedOcean, productKey, wr)) {
+                                                outErr = wr.ErrorMessage;
+                                                return false;
+                                            }
+                                            outBytes = std::move(wr.CookedBytes);
+                                            return true;
+                                        };
+                                    }
+
+                                    std::vector<uint8_t> ktdcWater;
+                                    std::string cacheErr;
+                                    bool waterOk = false;
+                                    if (derivedCache) {
+                                        bool fromCache = false;
+                                        waterOk = derivedCache->GetOrBuild(productKey, "WATR", produceWater, ktdcWater, &fromCache, &cacheErr);
+                                        if (waterOk) {
+                                            if (fromCache) ++result.DerivedCacheHits;
+                                            else ++result.DerivedCacheMisses;
+                                        }
+                                    } else {
+                                        waterOk = produceWater(ktdcWater, cacheErr);
+                                    }
+                                    if (waterOk && !ktdcWater.empty() && emittedDerivedWaterPaths.insert(derivedPath).second) {
+                                        if (!writer.AddData(derivedPath, ktdcWater.data(), ktdcWater.size(),
+                                                            UUID(sceneUuid ^ entUuid ^ 0x57415452ull),
+                                                            static_cast<uint16_t>(AssetType::Mesh))) {
+                                            throw std::runtime_error("Failed to append cooked water data: " + derivedPath);
+                                        }
+                                        result.TotalAssetsCooked++;
+                                    }
+                                    }
                                 }
                             }
                         }

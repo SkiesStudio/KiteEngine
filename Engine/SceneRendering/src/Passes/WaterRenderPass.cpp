@@ -1,4 +1,5 @@
 #include "WaterRenderPass.hpp"
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/SceneLighting.hpp>
@@ -154,6 +155,7 @@ namespace Kite::Passes {
         m_RootSignatureDwords = 0u;
         m_FallbackPrevSceneTime = -1.0;
         m_Initialized = false;
+        MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::WaterClipmap, 0ull);
     }
 
     bool WaterRenderPass::ReloadShaders(const RHIDevice& device) {
@@ -503,6 +505,14 @@ namespace Kite::Passes {
         outCBuf = cb;
         m_PreparedConstantBuffer = cb;
         m_VelocityDraws = m_PreparedDraws;
+
+        uint64_t waterGeoBytes = 0ull;
+        for (const auto& draw : m_PreparedDraws) {
+            if (!draw.MeshView) continue;
+            waterGeoBytes += static_cast<uint64_t>(draw.MeshView->GetVertexCount()) * sizeof(RHIVertex3D) +
+                             static_cast<uint64_t>(draw.MeshView->GetIndexCount()) * sizeof(uint32_t);
+        }
+        MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::WaterClipmap, waterGeoBytes);
         return true;
     }
 

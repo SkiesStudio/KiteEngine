@@ -40,6 +40,8 @@ namespace Kite {
         RHITransientUnaliased,
         RHITransientAliased,
         RHIAccelerationStructures,
+        WaterSimulation,
+        WaterClipmap,
 
         BuiltinCount
     };

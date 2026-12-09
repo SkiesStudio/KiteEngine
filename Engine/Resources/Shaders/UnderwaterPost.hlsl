@@ -16,6 +16,7 @@ cbuffer UnderwaterPostConstants : register(b0, space0)
     float4   u_UWScreenSize;             // xy = width, height, zw = 1/width, 1/height
     float4   u_UWWavePhase0;
     float4   u_UWWavePhase1;
+    float4   u_UWPad0;                   // x = DebugViewMode (6 = UnderwaterMask)
 };
 
 Texture2D<float4> g_SceneColorInput : register(t0, space1);
@@ -85,6 +86,20 @@ float4 PSUnderwaterMain(VSUnderwaterOut i) : SV_Target
 
     float signedH = (u_UWWindAndTiming.w > 0.5) ? -1.0 : (nearWorld.y - waterHeightNear);
     float meniscusHalfBand = 0.018;
+
+    // Debug view 6: Underwater Mask & Snell TIR Cone overlay
+    if (u_UWPad0.x > 5.5)
+    {
+        float isSubmerged = (signedH <= meniscusHalfBand) ? 1.0 : 0.0;
+        float isMeniscus = (abs(signedH) <= meniscusHalfBand) ? 1.0 : 0.0;
+        float ior = max(u_UWSunColorAndIOR.w, 1.333);
+        float cosCrit = sqrt(max(0.0, 1.0 - 1.0 / (ior * ior)));
+        float cosTheta = saturate(dot(rayDir, float3(0.0, 1.0, 0.0)));
+        float tirCone = (rayDir.y > 0.02 && cosTheta < cosCrit) ? 1.0 : 0.0;
+        float3 maskCol = isSubmerged * float3(0.05, 0.45, 0.92) + tirCone * float3(0.85, 0.35, 0.05);
+        maskCol = lerp(maskCol, float3(0.1, 0.95, 0.85), isMeniscus);
+        return float4(lerp(baseCol.rgb, maskCol, 0.72), baseCol.a);
+    }
 
     // Early out above meniscus split line
     if (signedH > meniscusHalfBand && u_UWCameraPosAndWaterY.y > waterHeightNear + 0.02)

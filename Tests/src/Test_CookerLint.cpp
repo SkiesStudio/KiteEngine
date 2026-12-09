@@ -1365,6 +1365,8 @@ int main() {
     ok &= TestAssetImporterWorkflow();
     extern bool RunM47CookerAndLintTests();
     ok &= RunM47CookerAndLintTests();
+    extern bool RunM48CookerAndLintTests();
+    ok &= RunM48CookerAndLintTests();
 
     Kite::Log::Shutdown();
 

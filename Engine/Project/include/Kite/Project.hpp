@@ -107,6 +107,10 @@ namespace Kite {
         int SSRBackend = 0; // 0=StochasticHiZ, 1=RTReflection
         int RTShadowSamplesPerPixel = 1;
         float RayTracingMaxDistance = 250.0f;
+
+        // M48 Physical Water System
+        bool EnableWater = true;
+        int WaterQuality = 2; // 0=Low, 1=Medium, 2=High, 3=Ultra
     };
 
     struct ProjectPhysicsSettings {

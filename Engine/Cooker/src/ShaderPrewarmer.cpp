@@ -528,6 +528,31 @@ namespace Kite {
                     { "CSClearPageTables", S::Compute },
                     { "CSApplyPageFixups", S::Compute },
                     { "CSEvaluateStreamingCut", S::Compute, { { "KITE_VG_STREAMING_CUT_EVAL", "1" } } }
+                } },
+                { "WaterSurface.hlsl", {
+                    { "VSWaterMain", S::Vertex },
+                    { "PSWaterMain", S::Fragment },
+                    { "PSWaterVelocityReactive", S::Fragment }
+                } },
+                { "WaterReflection.hlsl", {
+                    { "CSWaterReflect", S::Compute }
+                } },
+                { "WaterReflectionRayQuery.hlsl", expandBindlessCubeCaps({
+                    { "CSTraceWaterRT", S::Compute, {}, "6_6", true }
+                }) },
+                { "WaterFFTSpectrumCS.hlsl", {
+                    { "CSWaterFFT", S::Compute }
+                } },
+                { "WaterShallowWaveCS.hlsl", {
+                    { "CSShallowWaveStep", S::Compute }
+                } },
+                { "WaterCaustics.hlsl", {
+                    { "VSCausticsMain", S::Vertex },
+                    { "PSCausticsMain", S::Fragment }
+                } },
+                { "UnderwaterPost.hlsl", {
+                    { "VSUnderwaterMain", S::Vertex },
+                    { "PSUnderwaterMain", S::Fragment }
                 } }
             };
         }

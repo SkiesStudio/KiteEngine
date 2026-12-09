@@ -424,11 +424,31 @@ namespace Kite {
                     bestWaterDistSq = dSq;
                 }
             }
-            water.UseWater = (primaryWater != nullptr) &&
+            water.UseWater = settings.EnableWater &&
+                (primaryWater != nullptr) &&
                 !base.PlanarActive &&
                 m_WaterReflectionPass && m_WaterReflectionPass->IsInitialized() &&
                 m_WaterRenderPass && m_WaterRenderPass->IsInitialized();
             if (water.UseWater && primaryWater) {
+                switch (settings.WaterQuality) {
+                    case WaterQualityTier::Low:
+                        water.FFTResolution = 128u;
+                        water.WakeGridResolution = 256u;
+                        break;
+                    case WaterQualityTier::Medium:
+                        water.FFTResolution = 128u;
+                        water.WakeGridResolution = 256u;
+                        break;
+                    case WaterQualityTier::Ultra:
+                        water.FFTResolution = 512u;
+                        water.WakeGridResolution = 1024u;
+                        break;
+                    case WaterQualityTier::High:
+                    default:
+                        water.FFTResolution = 256u;
+                        water.WakeGridResolution = 512u;
+                        break;
+                }
                 water.Width = width;
                 water.Height = height;
                 water.PrimaryWaterSurfaceY = primaryWater->Position.y;
@@ -440,11 +460,13 @@ namespace Kite {
                 water.UseOceanClipmap = (primaryWater->Kind == RenderWaterBodyKind::Ocean);
                 water.ActiveAsyncCompute = settings.EnableAsyncCompute && m_Device && m_Device->HasHardwareComputeQueue();
                 water.UseFFT = !base.PlanarActive &&
+                    (settings.WaterQuality != WaterQualityTier::Low) &&
                     (primaryWater->Flags & RenderWaterFlags::EnableFFT) != 0u &&
                     m_WaterSimulationPass && m_WaterSimulationPass->IsInitialized();
                 water.UseWakeSim = !base.PlanarActive &&
                     m_WaterSimulationPass && m_WaterSimulationPass->IsInitialized();
                 water.UseCaustics = !base.CaptureActive && !base.PlanarActive && base.SampleCount == 1 &&
+                    (settings.WaterQuality >= WaterQualityTier::High) &&
                     (primaryWater->Flags & RenderWaterFlags::EnableCaustics) != 0u &&
                     primaryWater->CausticsIntensity > 0.001f &&
                     inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
@@ -454,13 +476,14 @@ namespace Kite {
                     (std::max)(0.45f, primaryWater->SwellAmplitude * 1.6f + 0.35f);
                 water.CameraSubmerged = (primaryWater->Flags & RenderWaterFlags::AffectsCameraUnderwater) != 0u &&
                     (relCamPos.y < primaryWater->Position.y);
+                const bool uwDebugMask = (settings.WaterDebugView == WaterDebugViewMode::UnderwaterMask);
                 water.UseUnderwater = !base.CaptureActive && !base.PlanarActive && base.SampleCount == 1 &&
-                    (primaryWater->Flags & RenderWaterFlags::AffectsCameraUnderwater) != 0u &&
-                    (relCamPos.y <= maxUnderwaterY) &&
+                    ((primaryWater->Flags & RenderWaterFlags::AffectsCameraUnderwater) != 0u && (relCamPos.y <= maxUnderwaterY) || uwDebugMask) &&
                     inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
                     (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
                     m_UnderwaterPass && m_UnderwaterPass->IsInitialized();
                 water.UsePlanarReflection = !base.CaptureActive && !base.PlanarActive &&
+                    (settings.WaterQuality >= WaterQualityTier::High) &&
                     settings.EnablePlanarReflections &&
                     (primaryWater->Flags & RenderWaterFlags::EnableReflections) != 0u &&
                     lt.PlanarColorTex && lt.PlanarColorTex->IsValid() &&
@@ -469,6 +492,7 @@ namespace Kite {
                 water.PlanarColorTex = water.UsePlanarReflection ? lt.PlanarColorTex : nullptr;
                 water.PlanarReflectedViewProj = water.UsePlanarReflection ? planarResolve.ReflectedViewProj : glm::mat4(1.0f);
                 water.UseWaterRTReflection = !base.CaptureActive && !base.PlanarActive &&
+                    (settings.WaterQuality >= WaterQualityTier::High) &&
                     settings.EnableSSR && settings.SSRBackend == SSRBackendMode::RTReflection &&
                     settings.EnableRayTracing && settings.EnableRTReflections &&
                     s.earlyRoute.RayTracingMode == RayTracingIntegrationMode::ActiveM16RT &&

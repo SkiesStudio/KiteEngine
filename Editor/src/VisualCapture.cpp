@@ -579,6 +579,9 @@ private:
                     else if (k == "popup") fx.PinRenderFXPopup = asBool();
                     else if (k == "hiz") fx.HiZLevel = std::stoi(v);
                     else if (k == "atmo_debug") fx.AtmoDebugView = std::stoi(v);
+                    else if (k == "water") fx.EnableWater = asBool();
+                    else if (k == "water_quality") fx.WaterQuality = std::clamp(std::stoi(v), 0, 3);
+                    else if (k == "water_debug") fx.WaterDebugView = std::clamp(std::stoi(v), 0, 6);
                     else if (k == "fog_quality") fx.FogQuality = std::stoi(v);
         else if (k == "quality_preset") {
             RenderQualityPreset p = RenderQualityPreset::Custom;
