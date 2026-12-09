@@ -60,6 +60,7 @@ namespace Kite {
         bool SupportsMotionBlur = true;
         uint32_t MotionBlurSampleCount = 12u;
         WaterQualityTier WaterQuality = WaterQualityTier::High;
+        TerrainQualityTier TerrainQuality = TerrainQualityTier::High;
     };
 
     struct RenderQualityBudgetReport {

@@ -183,6 +183,12 @@ constexpr const char* kTerraceSvg =
 constexpr const char* kErosionSvg =
     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#8ed6ff' stroke-width='2'>"
     "<path d='M12 3c-3 5-5 8-5 11a5 5 0 0 0 10 0c0-3-2-6-5-11z'/></svg>";
+constexpr const char* kCraterSvg =
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#ff9e5e' stroke-width='2'>"
+    "<circle cx='12' cy='12' r='7'/><path d='M12 2v3M12 19v3M2 12h3M19 12h3'/></svg>";
+constexpr const char* kTrackSvg =
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#d2b48c' stroke-width='2'>"
+    "<path d='M7 4v16M17 4v16M5 8h4M15 8h4M5 14h4M15 14h4'/></svg>";
 
 void Draw(void*, Kite::SDK::EntityRef entity, void* value) {
     auto& st = EdState();
@@ -227,13 +233,14 @@ void Draw(void*, Kite::SDK::EntityRef entity, void* value) {
             st.ViewportTools->Checkbox(st.ViewportTools->User, st.Owner, "Sculpt Tool Active", &st.SculptEnabled);
         }
         if (st.ViewportTools->Combo) {
-            static const char* const kBrushNames[10] = {
+            static const char* const kBrushNames[12] = {
                 "Raise / Lower", "Smooth", "Flatten", "Ramp", "Paint Layer",
-                "Paint Holes", "Noise", "Alpha Stamp", "Terrace", "Erosion"
+                "Paint Holes", "Noise", "Alpha Stamp", "Terrace", "Erosion",
+                "Deform Crater", "Wheel Track"
             };
             std::int32_t modeIdx = static_cast<std::int32_t>(st.Brush.Mode);
-            if (st.ViewportTools->Combo(st.ViewportTools->User, st.Owner, "Brush Mode", &modeIdx, kBrushNames, 10u)) {
-                st.Brush.Mode = static_cast<KiteTerrainEditor::TerrainBrushMode>(std::clamp(modeIdx, 0, 9));
+            if (st.ViewportTools->Combo(st.ViewportTools->User, st.Owner, "Brush Mode", &modeIdx, kBrushNames, 12u)) {
+                st.Brush.Mode = static_cast<KiteTerrainEditor::TerrainBrushMode>(std::clamp(modeIdx, 0, 11));
             }
         }
         if (st.ViewportTools->SliderFloat) {
@@ -298,7 +305,7 @@ void DrawTerrainLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) 
     }
 
     struct BrushToolItem { const char* Id; const char* IconName; const char* ShortLabel; const char* Tooltip; };
-    static constexpr BrushToolItem kTools[10] = {
+    static constexpr BrushToolItem kTools[12] = {
         {"##TB_Raise",   "kite.terrain/raise",   "R+", "Raise / Lower (Shift: Invert)"},
         {"##TB_Smooth",  "kite.terrain/smooth",  "Sm", "Smooth heightfield"},
         {"##TB_Flatten", "kite.terrain/flatten", "Fl", "Flatten to height (Ctrl+Click: Pick)"},
@@ -309,8 +316,10 @@ void DrawTerrainLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) 
         {"##TB_Stamp",   "kite.terrain/stamp",   "St", "Stamp custom alpha height mask"},
         {"##TB_Terrace", "kite.terrain/terrace", "Tr", "Terrace step plateaus"},
         {"##TB_Erosion", "kite.terrain/erosion", "Er", "Thermal / hydraulic brush erosion"},
+        {"##TB_Crater",  "kite.terrain/crater",  "Cr", "Real-time Explosion Crater test stamp (M49)"},
+        {"##TB_Track",   "kite.terrain/track",   "Tk", "Real-time Wheel Track test stamp (M49)"},
     };
-    for (std::int32_t i = 0; i < 10; ++i) {
+    for (std::int32_t i = 0; i < 12; ++i) {
         const bool active = (static_cast<std::int32_t>(st.Brush.Mode) == i);
         if (panels->ViewportToolIconButton &&
             panels->ViewportToolIconButton(panels->User, st.Owner, kTools[i].Id,
@@ -397,6 +406,48 @@ void DrawTerrainLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) 
         if (panels->Button && panels->Button(panels->User, st.Owner, "Save KTDC Terrain")) {
             (void)kite_terrain_save_ktdc(value, st.KtdcSavePath.c_str());
         }
+        if (panels->Separator) panels->Separator(panels->User, st.Owner);
+        if (panels->TextColored) panels->TextColored(panels->User, st.Owner, Kite::SDK::EditorPanelTone::Accent, "GPU Clipmap & Real-Time Deform (M49)");
+        std::uint8_t clipmapOn = (kite_terrain_get_render_mode(value) == 1u) ? 1u : 0u;
+        if (panels->Checkbox && panels->Checkbox(panels->User, st.Owner, "GPU Heightfield Clipmap Mode", &clipmapOn)) {
+            (void)kite_terrain_set_render_mode(value, clipmapOn ? 1u : 0u);
+            if (clipmapOn) {
+                (void)kite_terrain_sync_clipmap_now(value, 0.0, 0.0, 0.0);
+            }
+        }
+        if (panels->Button && panels->Button(panels->User, st.Owner, "Stamp Test Crater")) {
+            Kite::SDK::Transform xf{};
+            GetEntityTransform(sceneId, targetUUID, xf);
+            const double cx = static_cast<double>(xf.Position[0]) + 16.0;
+            const double cy = static_cast<double>(xf.Position[1]);
+            const double cz = static_cast<double>(xf.Position[2]) + 16.0;
+            (void)kite_terrain_push_deform_stamp(value, cx, cy, cz, cx, cy, cz,
+                                                 std::max(1.5f, st.Brush.Radius * 0.5f),
+                                                 -1.25f, 0.25f, 1.0f, 0u, 0x3u, true);
+            (void)kite_terrain_pump_physics_deform(value, 4u, false);
+        }
+        if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 6.0f);
+        if (panels->Button && panels->Button(panels->User, st.Owner, "Clear Deforms")) {
+            (void)kite_terrain_clear_deform_stamps(value);
+        }
+        {
+            std::uint32_t persistentCnt = 0u, pendingCnt = 0u, foliageCnt = 0u, waterCnt = 0u;
+            (void)kite_terrain_get_deform_stats(value, &persistentCnt, &pendingCnt, &foliageCnt, &waterCnt);
+            std::uint64_t qCnt = 0ull, dCnt = 0ull, skipCnt = 0ull;
+            std::uint32_t qPending = 0u, inFlight = 0u;
+            (void)kite_terrain_get_physics_deform_stats(value, &qCnt, &dCnt, &skipCnt, &qPending, &inFlight);
+            char m49Line[192]{};
+            std::snprintf(m49Line, sizeof(m49Line),
+                          "Stamps: %u persistent (%u pending) | PhysPatches: Q=%llu D=%llu Skip=%llu Pending=%u",
+                          persistentCnt, pendingCnt,
+                          static_cast<unsigned long long>(qCnt),
+                          static_cast<unsigned long long>(dCnt),
+                          static_cast<unsigned long long>(skipCnt),
+                          qPending);
+            if (panels->TextColored) {
+                panels->TextColored(panels->User, st.Owner, Kite::SDK::EditorPanelTone::Muted, m49Line);
+            }
+        }
         if (panels->EndToolPopover) panels->EndToolPopover(panels->User, st.Owner);
     }
 
@@ -420,10 +471,11 @@ void DrawTerrainBottomBar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
         return;
     }
 
-    static constexpr const char* kNames[10] = {
-        "Raise/Lower", "Smooth", "Flatten", "Ramp", "Paint Layer", "Paint Holes", "Noise", "Alpha Stamp", "Terrace", "Erosion"
+    static constexpr const char* kNames[12] = {
+        "Raise/Lower", "Smooth", "Flatten", "Ramp", "Paint Layer", "Paint Holes", "Noise", "Alpha Stamp", "Terrace", "Erosion",
+        "Deform Crater", "Wheel Track"
     };
-    const int modeIdx = std::clamp(static_cast<int>(st.Brush.Mode), 0, 9);
+    const int modeIdx = std::clamp(static_cast<int>(st.Brush.Mode), 0, 11);
     if (panels->TextColored) panels->TextColored(panels->User, st.Owner, Kite::SDK::EditorPanelTone::Accent, kNames[modeIdx]);
     if (panels->SameLine) panels->SameLine(panels->User, st.Owner, 10.0f);
     if (panels->CompactSliderFloat) {
@@ -630,6 +682,8 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             if (st.PanelService->RegisterIconSvg) {
                 (void)st.PanelService->RegisterIconSvg(st.PanelService->User, st.Owner, "kite.terrain/terrace", kTerraceSvg);
                 (void)st.PanelService->RegisterIconSvg(st.PanelService->User, st.Owner, "kite.terrain/erosion", kErosionSvg);
+                (void)st.PanelService->RegisterIconSvg(st.PanelService->User, st.Owner, "kite.terrain/crater", kCraterSvg);
+                (void)st.PanelService->RegisterIconSvg(st.PanelService->User, st.Owner, "kite.terrain/track", kTrackSvg);
             }
         }
         if (st.PanelService && st.PanelService->RegisterPanel) {

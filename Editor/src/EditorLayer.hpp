@@ -129,6 +129,7 @@ public:
         std::optional<int> AtmoDebugView;
         std::optional<bool> EnableWater;
         std::optional<int> WaterQuality, WaterDebugView;
+        std::optional<int> TerrainQuality, TerrainDebugView;
         std::optional<bool> RayTracing, RTShadows, RTReflections, RTForceFallback;
         std::optional<int> RTQualityPreset, RTDebugView, RTShadowSamples, SSRBackend;
         std::optional<float> RayTracingMaxDistance;
@@ -323,6 +324,8 @@ private:
     bool m_EnableWater = true;
     int m_WaterQuality = static_cast<int>(Kite::WaterQualityTier::High);
     Kite::WaterDebugViewMode m_WaterDebugView = Kite::WaterDebugViewMode::None;
+    int m_TerrainQuality = static_cast<int>(Kite::TerrainQualityTier::High);
+    Kite::TerrainDebugViewMode m_TerrainDebugView = Kite::TerrainDebugViewMode::None;
     Kite::RTDebugViewMode m_RTDebugView = Kite::RTDebugViewMode::None;
     int m_RTQualityPreset = 0;
     bool m_EnableRayTracing = false;

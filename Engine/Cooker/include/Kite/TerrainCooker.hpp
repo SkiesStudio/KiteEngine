@@ -57,6 +57,19 @@ namespace Kite {
         uint64_t StreamRamBudgetBytes = 64ull * 1024ull * 1024ull;
         uint64_t StreamVramBudgetBytes = 64ull * 1024ull * 1024ull;
         uint32_t StreamMaxConcurrentLoads = 4u;
+        bool HasClipmapConfig = false;
+        bool ClipmapEnabled = false;
+        uint32_t ClipmapHeightFormat = 0u; // 0=R16_UNORM, 1=R32_FLOAT
+        uint32_t ClipmapAtlasTileSize = 256u;
+        uint32_t ClipmapAtlasTilesPerSide = 8u;
+        uint32_t ClipmapRings = 8u;
+        float ClipmapBaseCellMeters = 1.0f;
+        float ClipmapRadiusMeters = 16384.0f;
+        uint32_t DeformResolution = 1024u;
+        float DeformGridMeters = 256.0f;
+        float CollisionDeformThreshold = 0.15f;
+        uint32_t MaxPhysicsPatchesPerStep = 4u;
+        float RTProxyRadiusMeters = 128.0f;
     };
 
     struct ParsedTerrainChunkSplat {
@@ -85,6 +98,20 @@ namespace Kite {
         std::vector<ParsedTerrainChunkSplat> Chunks;
         bool HasLayrSection = false;
         bool HasHlodSection = false;
+        bool IsTerrV3 = false;
+        bool HasCompactHeightPages = false;
+        bool HasClipmapSection = false;
+        bool ClipmapEnabled = false;
+        uint32_t CompactHeightPageTileSize = 0u;
+        uint32_t CompactHeightPageCount = 0u;
+        uint64_t CompactHeightPagePayloadBytes = 0ull;
+        float ClipmapBaseCellMeters = 1.0f;
+        float ClipmapRadiusMeters = 16384.0f;
+        float DeformGridMeters = 256.0f;
+        uint32_t DeformResolution = 1024u;
+        float CollisionDeformThreshold = 0.15f;
+        uint32_t MaxPhysicsPatchesPerStep = 4u;
+        float RTProxyRadiusMeters = 128.0f;
         SHA256Digest LayrAndHeightHash{};
         SHA256Digest EmbeddedHlodSourceHash{};
     };

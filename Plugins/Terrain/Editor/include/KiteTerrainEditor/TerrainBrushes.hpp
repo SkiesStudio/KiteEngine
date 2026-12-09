@@ -19,7 +19,9 @@ enum class TerrainBrushMode : std::int32_t {
     Noise = 6,
     CustomAlphaStamp = 7,
     Terrace = 8,
-    Erosion = 9
+    Erosion = 9,
+    DeformCrater = 10,
+    DeformTrack = 11
 };
 
 struct TerrainBrushSettings {

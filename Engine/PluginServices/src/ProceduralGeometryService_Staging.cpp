@@ -1,10 +1,17 @@
 #include "PluginServicesInternal.hpp"
+#include <Kite/MemoryTelemetry.hpp>
 #include <algorithm>
 #include <cstring>
 
 namespace Kite::PluginServicesDetail {
 
 namespace {
+
+std::uint32_t GetTerrainStagingRingDomainId() {
+    static const std::uint32_t s_DomainId =
+        MemoryTelemetryRegistry::Get().RegisterCustomDomain("TerrainStagingRing", MemoryDomainKind::LogicalBreakdown);
+    return s_DomainId;
+}
 
 std::size_t BytesPerPixelForFormat(ExtensionProceduralTextureFormat fmt) noexcept {
     switch (fmt) {
@@ -111,6 +118,7 @@ void InitProceduralGeometryService_Staging(PluginServiceSession::State& state) {
         rec.Buffer = buf;
         void* mappedPtr = rec.Buffer->data();
         bucket.ActiveStagingSlices.emplace(handle, std::move(rec));
+        MemoryTelemetryRegistry::Get().RecordAlloc(GetTerrainStagingRingDomainId(), totalBytes);
 
         *outSlice = {};
         outSlice->StructSize = sizeof(SDK::TextureStagingSlicePOD);
@@ -143,6 +151,8 @@ void InitProceduralGeometryService_Staging(PluginServiceSession::State& state) {
 
         PendingTextureStagingSlice slice = std::move(sIt->second);
         bucket.ActiveStagingSlices.erase(sIt);
+        const std::uint64_t releasedBytes = slice.Buffer ? slice.Buffer->size() : 0ull;
+        MemoryTelemetryRegistry::Get().RecordFree(GetTerrainStagingRingDomainId(), releasedBytes);
 
         const auto tIt = bucket.Textures.find(slice.TextureId);
         if (tIt == bucket.Textures.end() || tIt->second.FromAssets ||
@@ -203,6 +213,8 @@ void InitProceduralGeometryService_Staging(PluginServiceSession::State& state) {
         if (sIt == bucket.ActiveStagingSlices.end()) return SDK::ProceduralGeometryStatus::NotFound;
         auto buf = std::move(sIt->second.Buffer);
         bucket.ActiveStagingSlices.erase(sIt);
+        const std::uint64_t releasedBytes = buf ? buf->size() : 0ull;
+        MemoryTelemetryRegistry::Get().RecordFree(GetTerrainStagingRingDomainId(), releasedBytes);
         RecycleBuffer(bucket, buf);
         return SDK::ProceduralGeometryStatus::Ok;
     };

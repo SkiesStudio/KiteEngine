@@ -29,6 +29,7 @@
 
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/RayTracingASManager.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
@@ -564,6 +565,26 @@ namespace Kite {
                 !base.PlanarActive &&
                 m_TerrainHeightfieldPass && m_TerrainHeightfieldPass->IsInitialized();
             if (terrain.UseTerrainClipmap) {
+                switch (settings.TerrainQuality) {
+                    case TerrainQualityTier::Low:
+                        maxRings = (std::min)(maxRings, 5u);
+                        deformRes = (std::min)(deformRes, 256u);
+                        anyRTProxy = false;
+                        break;
+                    case TerrainQualityTier::Medium:
+                        maxRings = (std::min)(maxRings, 6u);
+                        deformRes = (std::min)(deformRes, 512u);
+                        break;
+                    case TerrainQualityTier::Ultra:
+                        maxRings = std::clamp((std::max)(maxRings, 8u), 1u, 10u);
+                        deformRes = std::clamp((std::max)(deformRes, 1024u), 256u, 2048u);
+                        break;
+                    case TerrainQualityTier::High:
+                    default:
+                        maxRings = (std::min)(maxRings, 8u);
+                        deformRes = (std::min)(deformRes, 1024u);
+                        break;
+                }
                 terrain.ClipmapCount = visClipmaps;
                 terrain.ClipmapRings = maxRings;
                 terrain.BaseCellMeters = minBaseCell;
@@ -573,6 +594,19 @@ namespace Kite {
                     settings.EnableAsyncCompute && m_Device && m_Device->HasHardwareComputeQueue();
                 terrain.DeformResolution = deformRes;
                 terrain.DeformGridMeters = deformMeters;
+                terrain.DebugViewMode = static_cast<uint32_t>(settings.TerrainDebugView);
+                {
+                    const uint32_t stagingId = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
+                        "TerrainStagingRing", MemoryDomainKind::LogicalBreakdown);
+                    const uint32_t frameId = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
+                        "TerrainStagingFrameUpload", MemoryDomainKind::LogicalBreakdown);
+                    const auto stagingStats = MemoryTelemetryRegistry::Get().GetDomainStats(stagingId);
+                    const auto frameStats = MemoryTelemetryRegistry::Get().GetDomainStats(frameId);
+                    constexpr double kReferenceStagingWindowBytes = 4.0 * 1024.0 * 1024.0;
+                    const uint64_t busyBytes = (std::max)(stagingStats.CurrentBytes, frameStats.CurrentBytes);
+                    terrain.StagingRingUtilization = static_cast<float>(
+                        std::clamp(static_cast<double>(busyBytes) / kReferenceStagingWindowBytes, 0.0, 1.0));
+                }
                 terrain.UpdateVSMShadows = anyShadowCaster &&
                     m_TerrainShadowPass && m_TerrainShadowPass->IsInitialized();
                 terrain.EnableRTProxy = anyRTProxy &&

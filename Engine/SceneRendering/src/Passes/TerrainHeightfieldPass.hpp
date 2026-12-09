@@ -70,6 +70,7 @@ namespace Kite::Passes {
         bool ReverseWinding = false;
         const RenderWorld* World = nullptr;
         uint32_t DebugViewMode = 0u;
+        float StagingRingUtilization = 0.0f;
         uint32_t Width = 1u;
         uint32_t Height = 1u;
         ViewPixelRect ViewportPixelRect{};

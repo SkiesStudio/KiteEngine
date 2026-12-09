@@ -85,6 +85,12 @@ namespace Kite::Detail {
         const AssetLintOptions& options,
         bool isShippingProfile,
         std::vector<CookGraphDiagnostic>& outDiagnostics);
+    void ValidateM49TerrainClipmapAssets(
+        const CookSnapshot& snapshot,
+        const CookGraph& graph,
+        const AssetLintOptions& options,
+        bool isShippingProfile,
+        std::vector<CookGraphDiagnostic>& outDiagnostics);
 }
 
 namespace Kite {
@@ -4425,6 +4431,7 @@ namespace Kite {
         Detail::ValidateM46AtmosphereAssets(snapshot, graph, isShippingProfile, report.Diagnostics);
         Detail::ValidateM47RayTracingAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
         Detail::ValidateM48WaterAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
+        Detail::ValidateM49TerrainClipmapAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
 
         std::sort(report.Diagnostics.begin(), report.Diagnostics.end(),
                   [](const CookGraphDiagnostic& a, const CookGraphDiagnostic& b) {

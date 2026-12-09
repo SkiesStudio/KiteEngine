@@ -69,6 +69,54 @@ namespace Kite {
         };
         static_assert(std::is_trivially_copyable_v<TerrMetaHeaderPOD>);
 
+        struct TerrHpgsHeaderPOD {
+            uint32_t Magic = 0x53475048u; // 'HPGS'
+            uint32_t FormatVersion = 3u;
+            uint32_t PixelFormat = 1u;
+            uint32_t TileSize = 128u;
+            uint32_t TilesX = 0u;
+            uint32_t TilesZ = 0u;
+            uint32_t PageCount = 0u;
+            uint32_t Width = 0u;
+            uint32_t Depth = 0u;
+            float MinHeight = 0.0f;
+            float MaxHeight = 60.0f;
+        };
+        static_assert(std::is_trivially_copyable_v<TerrHpgsHeaderPOD>);
+
+        struct TerrHpgsPageEntryPOD {
+            uint32_t DataOffset = 0u;
+            uint32_t StoredSize = 0u;
+            uint32_t UncompressedSize = 0u;
+            uint16_t PixelWidth = 0u;
+            uint16_t PixelHeight = 0u;
+            uint8_t Compressed = 0u;
+            uint8_t Pad[3]{};
+            float MinY = 0.0f;
+            float MaxY = 0.0f;
+        };
+        static_assert(std::is_trivially_copyable_v<TerrHpgsPageEntryPOD>);
+
+        struct TerrClipHeaderPOD {
+            uint32_t Magic = 0x50494C43u; // 'CLIP'
+            uint32_t FormatVersion = 3u;
+            uint8_t RenderMode = 0u;
+            uint8_t ClipmapEnabled = 0u;
+            uint8_t HeightFormat = 0u;
+            uint8_t Reserved = 0u;
+            uint32_t AtlasTileSize = 256u;
+            uint32_t AtlasTilesPerSide = 8u;
+            uint32_t ClipmapRings = 8u;
+            uint32_t DeformResolution = 1024u;
+            uint32_t MaxPhysicsPatchesPerStep = 4u;
+            float BaseCellMeters = 1.0f;
+            float ClipmapRadiusMeters = 16384.0f;
+            float DeformGridMeters = 256.0f;
+            float CollisionDeformThreshold = 0.15f;
+            float RTProxyRadiusMeters = 128.0f;
+        };
+        static_assert(std::is_trivially_copyable_v<TerrClipHeaderPOD>);
+
         bool ReadPod(const uint8_t*& cur, const uint8_t* end, void* dst, size_t size) noexcept {
             if (static_cast<size_t>(end - cur) < size) return false;
             std::memcpy(dst, cur, size);
@@ -268,6 +316,28 @@ namespace Kite {
                 }
                 out.EnableStreaming = (en != 0);
                 out.StreamMaxConcurrentLoads = std::clamp(conc, 1u, 16u);
+            } else if (opt.rfind("clipmap=", 0) == 0) {
+                int modeVal = 0;
+                try {
+                    modeVal = std::stoi(opt.substr(8));
+                } catch (...) {
+                    return false;
+                }
+                if (!(in >> out.ClipmapHeightFormat
+                         >> out.ClipmapAtlasTileSize
+                         >> out.ClipmapAtlasTilesPerSide
+                         >> out.ClipmapRings
+                         >> out.ClipmapBaseCellMeters
+                         >> out.ClipmapRadiusMeters
+                         >> out.DeformResolution
+                         >> out.DeformGridMeters
+                         >> out.CollisionDeformThreshold
+                         >> out.MaxPhysicsPatchesPerStep
+                         >> out.RTProxyRadiusMeters)) {
+                    return false;
+                }
+                out.HasClipmapConfig = true;
+                out.ClipmapEnabled = (modeVal != 0);
             } else {
                 return false;
             }
@@ -466,6 +536,85 @@ namespace Kite {
                     if (outError) *outError = "KTDC TERR SPLA decompression failure";
                     return false;
                 }
+            }
+        }
+
+        // TERR v3 Compact R16_UNORM Height-Pages validation ('HPGS')
+        {
+            std::span<const uint8_t> secHpgs;
+            const auto hpgsStatus = reader.ReadSection("HPGS", 3u, secHpgs, nullptr);
+            if (hpgsStatus == SectionedBinaryReader::SectionReadStatus::CorruptChecksum ||
+                hpgsStatus == SectionedBinaryReader::SectionReadStatus::VersionMismatch ||
+                hpgsStatus == SectionedBinaryReader::SectionReadStatus::OutOfBounds) {
+                if (outError) *outError = "KTDC TERR v3 HPGS section invalid or corrupt";
+                return false;
+            }
+            if (hpgsStatus == SectionedBinaryReader::SectionReadStatus::Ok) {
+                const uint8_t* hCur = secHpgs.data();
+                const uint8_t* hEnd = hCur + secHpgs.size();
+                TerrHpgsHeaderPOD hHdr{};
+                if (!ReadPod(hCur, hEnd, &hHdr, sizeof(hHdr)) ||
+                    hHdr.Magic != 0x53475048u || hHdr.FormatVersion != 3u || hHdr.PixelFormat != 1u ||
+                    hHdr.TileSize == 0u || hHdr.Width != out.Width || hHdr.Depth != out.Depth ||
+                    hHdr.PageCount == 0u || hHdr.PageCount != hHdr.TilesX * hHdr.TilesZ) {
+                    if (outError) *outError = "KTDC TERR v3 HPGS header mismatch";
+                    return false;
+                }
+                std::vector<TerrHpgsPageEntryPOD> pageDir(hHdr.PageCount);
+                if (!ReadPod(hCur, hEnd, pageDir.data(), pageDir.size() * sizeof(TerrHpgsPageEntryPOD))) {
+                    if (outError) *outError = "KTDC TERR v3 HPGS page directory truncated";
+                    return false;
+                }
+                const uint8_t* pageDataBase = hCur;
+                const size_t pageDataSize = static_cast<size_t>(hEnd - hCur);
+                std::vector<uint8_t> pageScratch;
+                for (uint32_t pi = 0u; pi < hHdr.PageCount; ++pi) {
+                    const auto& pe = pageDir[pi];
+                    const size_t expectedPageBytes = static_cast<size_t>(pe.PixelWidth) * pe.PixelHeight * sizeof(uint16_t);
+                    if (pe.PixelWidth == 0u || pe.PixelHeight == 0u || pe.UncompressedSize != expectedPageBytes ||
+                        static_cast<uint64_t>(pe.DataOffset) + pe.StoredSize > pageDataSize ||
+                        !DecompressChunkSpan(pageDataBase + pe.DataOffset, pe.StoredSize,
+                                             expectedPageBytes, pe.Compressed != 0u, pageScratch)) {
+                        if (outError) *outError = "KTDC TERR v3 HPGS page payload corrupt";
+                        return false;
+                    }
+                }
+                out.HasCompactHeightPages = true;
+                out.IsTerrV3 = true;
+                out.CompactHeightPageTileSize = hHdr.TileSize;
+                out.CompactHeightPageCount = hHdr.PageCount;
+                out.CompactHeightPagePayloadBytes = secHpgs.size();
+            }
+        }
+
+        // TERR v3 Clipmap & Deform metadata ('CLIP')
+        {
+            std::span<const uint8_t> secClip;
+            const auto clipStatus = reader.ReadSection("CLIP", 3u, secClip, nullptr);
+            if (clipStatus == SectionedBinaryReader::SectionReadStatus::CorruptChecksum ||
+                clipStatus == SectionedBinaryReader::SectionReadStatus::VersionMismatch ||
+                clipStatus == SectionedBinaryReader::SectionReadStatus::OutOfBounds) {
+                if (outError) *outError = "KTDC TERR v3 CLIP section invalid or corrupt";
+                return false;
+            }
+            if (clipStatus == SectionedBinaryReader::SectionReadStatus::Ok) {
+                const uint8_t* cCur = secClip.data();
+                const uint8_t* cEnd = cCur + secClip.size();
+                TerrClipHeaderPOD ch{};
+                if (!ReadPod(cCur, cEnd, &ch, sizeof(ch)) || ch.Magic != 0x50494C43u || ch.FormatVersion != 3u) {
+                    if (outError) *outError = "KTDC TERR v3 CLIP header corrupt";
+                    return false;
+                }
+                out.HasClipmapSection = true;
+                out.IsTerrV3 = true;
+                out.ClipmapEnabled = (ch.ClipmapEnabled != 0u) || (ch.RenderMode == 1u);
+                out.ClipmapBaseCellMeters = ch.BaseCellMeters;
+                out.ClipmapRadiusMeters = ch.ClipmapRadiusMeters;
+                out.DeformGridMeters = ch.DeformGridMeters;
+                out.DeformResolution = ch.DeformResolution;
+                out.CollisionDeformThreshold = ch.CollisionDeformThreshold;
+                out.MaxPhysicsPatchesPerStep = ch.MaxPhysicsPatchesPerStep;
+                out.RTProxyRadiusMeters = ch.RTProxyRadiusMeters;
             }
         }
         return true;

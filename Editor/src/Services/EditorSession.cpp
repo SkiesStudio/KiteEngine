@@ -657,6 +657,7 @@ Kite::ProjectRenderSettings EditorLayer::BuildEditorProjectRenderSettings() cons
     ps.RayTracingMaxDistance = m_RayTracingMaxDistance;
     ps.EnableWater = m_EnableWater;
     ps.WaterQuality = m_WaterQuality;
+    ps.TerrainQuality = m_TerrainQuality;
     Kite::RenderSettingsSync::ClampProjectRenderSettings(ps);
     return ps;
 }
@@ -759,6 +760,7 @@ void EditorLayer::ApplyProjectRenderSettingsToEditor() {
     m_RayTracingMaxDistance = ps.RayTracingMaxDistance;
     m_EnableWater = ps.EnableWater;
     m_WaterQuality = std::clamp(ps.WaterQuality, 0, 3);
+    m_TerrainQuality = std::clamp(ps.TerrainQuality, 0, 3);
 }
 
 Kite::PhysicsSettings EditorLayer::BuildProjectPhysicsSettings() const {
@@ -923,6 +925,8 @@ void EditorLayer::ResetRenderFXDefaults() {
     m_EnableWater = defaults.EnableWater;
     m_WaterQuality = defaults.WaterQuality;
     m_WaterDebugView = Kite::WaterDebugViewMode::None;
+    m_TerrainQuality = defaults.TerrainQuality;
+    m_TerrainDebugView = Kite::TerrainDebugViewMode::None;
     SyncEditorRenderSettingsToProject();
 }
 

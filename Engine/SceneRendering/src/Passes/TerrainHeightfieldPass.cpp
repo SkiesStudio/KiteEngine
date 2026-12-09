@@ -494,7 +494,7 @@ namespace Kite::Passes {
             c.LayerTiling0 = glm::vec4(0.25f);
             c.LayerTiling1 = glm::vec4(0.25f);
             c.MaterialParams = glm::vec4(0.05f, 80.0f, 240.0f, f.SceneTimeSeconds);
-            c.LWCOriginWrap = glm::vec4(static_cast<float>(originWrapX), static_cast<float>(originWrapZ), 0.0f, 0.0f);
+            c.LWCOriginWrap = glm::vec4(static_cast<float>(originWrapX), static_cast<float>(originWrapZ), f.StagingRingUtilization, 0.0f);
 
             PreparedClipmapDraw draw{};
             draw.SourceClipmap = &tc;

@@ -133,6 +133,8 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
     renderSettings.EnableWater = m_EnableWater;
     renderSettings.WaterQuality = static_cast<Kite::WaterQualityTier>(std::clamp(m_WaterQuality, 0, 3));
     renderSettings.WaterDebugView = m_WaterDebugView;
+    renderSettings.TerrainQuality = static_cast<Kite::TerrainQualityTier>(std::clamp(m_TerrainQuality, 0, 3));
+    renderSettings.TerrainDebugView = m_TerrainDebugView;
     renderSettings.RTDebugView = m_RTDebugView;
     renderSettings.ForceRayTracingRasterFallback = m_ForceRayTracingRasterFallback;
     renderSettings.EnableVirtualShadowMaps = m_EnableVirtualShadowMaps && renderSettings.EnableShadows;
@@ -1256,6 +1258,34 @@ void EditorLayer::RenderFXPopup() {
         }
         fxTooltip("Inspect water optical depth, flow vectors, SWE wake impulses, reflection buffer, wave normals, or underwater Snell mask.");
     }
+    ImGui::Separator();
+    {
+        static constexpr const char* kTerrainQualityLabels[] = { "Low", "Medium", "High", "Ultra" };
+        static_assert(std::size(kTerrainQualityLabels) == Kite::kTerrainQualityTierCount);
+        int tq = std::clamp(m_TerrainQuality, 0, static_cast<int>(Kite::kTerrainQualityTierCount) - 1);
+        if (ImGui::Combo("Terrain Quality", &tq, kTerrainQualityLabels, static_cast<int>(Kite::kTerrainQualityTierCount))) {
+            m_TerrainQuality = tq;
+            fxChanged = true;
+        }
+        fxTooltip("Scale GPU heightfield clipmap ring count (5-10) and deform grid resolution (256-2048).");
+    }
+    {
+        static constexpr const char* kTerrainDebugLabels[] = {
+            "None",
+            "Heightmap Atlas",
+            "Clipmap LOD",
+            "Deform Delta",
+            "Mud & Scorch Mask",
+            "Staging Ring Utilization"
+        };
+        static_assert(std::size(kTerrainDebugLabels) == Kite::kTerrainDebugViewModeCount);
+        int tdIdx = static_cast<int>(m_TerrainDebugView);
+        if (ImGui::Combo("Terrain Debug View", &tdIdx, kTerrainDebugLabels, static_cast<int>(Kite::kTerrainDebugViewModeCount))) {
+            m_TerrainDebugView = static_cast<Kite::TerrainDebugViewMode>(
+                std::clamp(tdIdx, 0, static_cast<int>(Kite::kTerrainDebugViewModeCount) - 1));
+        }
+        fxTooltip("Inspect heightmap atlas elevation ramp, clipmap LOD rings, real-time deform deltas, mud/scorch mask, or StagingRing upload pressure.");
+    }
     RenderRayTracingFXSection(fxChanged, rtPresetSelected, fxTooltip);
     if (ImGui::Button("Reset Render FX Defaults")) {
         ResetRenderFXDefaults();
@@ -1391,6 +1421,7 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
             m_EnableMotionBlur = s.EnableMotionBlur;
             m_MotionBlurSampleCount = static_cast<int>(s.MotionBlurSampleCount);
             m_WaterQuality = static_cast<int>(s.WaterQuality);
+            m_TerrainQuality = static_cast<int>(s.TerrainQuality);
         } else {
             m_QualityPreset = 4;
         }
@@ -1426,6 +1457,11 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
     if (state.WaterDebugView.has_value()) {
         const int clamped = std::clamp(*state.WaterDebugView, 0, static_cast<int>(Kite::kWaterDebugViewModeCount) - 1);
         m_WaterDebugView = static_cast<Kite::WaterDebugViewMode>(clamped);
+    }
+    if (state.TerrainQuality.has_value()) m_TerrainQuality = std::clamp(*state.TerrainQuality, 0, 3);
+    if (state.TerrainDebugView.has_value()) {
+        const int clamped = std::clamp(*state.TerrainDebugView, 0, static_cast<int>(Kite::kTerrainDebugViewModeCount) - 1);
+        m_TerrainDebugView = static_cast<Kite::TerrainDebugViewMode>(clamped);
     }
     if (state.PinRenderFXPopup.has_value()) m_PinRenderFXPopup = *state.PinRenderFXPopup;
     if (state.FogQuality.has_value()) m_FogQuality = std::clamp(*state.FogQuality, 0, 3);

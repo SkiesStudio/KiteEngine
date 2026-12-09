@@ -111,6 +111,9 @@ namespace Kite {
         // M48 Physical Water System
         bool EnableWater = true;
         int WaterQuality = 2; // 0=Low, 1=Medium, 2=High, 3=Ultra
+
+        // M49 GPU Heightfield Terrain System
+        int TerrainQuality = 2; // 0=Low, 1=Medium, 2=High, 3=Ultra
     };
 
     struct ProjectPhysicsSettings {

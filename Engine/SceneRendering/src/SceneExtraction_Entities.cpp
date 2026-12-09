@@ -234,6 +234,7 @@ namespace Kite::Detail::SceneExtract {
 
             std::unordered_map<ProceduralTextureCacheKey, std::pair<std::shared_ptr<const RHI::RHITexture>, uint64_t>, ProceduralTextureCacheKeyHasher> resolvedProcTextures;
             if (nativeReady && !procTextures.empty()) {
+                uint64_t frameStagingBytes = 0ull;
                 resolvedProcTextures.reserve(procTextures.size());
                 for (const auto& pt : procTextures) {
                     const ProceduralTextureCacheKey key{ pt.OwnerId, pt.TextureId };
@@ -263,6 +264,7 @@ namespace Kite::Detail::SceneExtract {
                                     patchedInPlace = false;
                                     break;
                                 }
+                                frameStagingBytes += static_cast<uint64_t>(sub.Pixels->size());
                             }
                         }
                         if (!patchedInPlace) {
@@ -285,6 +287,13 @@ namespace Kite::Detail::SceneExtract {
                         resolvedProcTextures.emplace(key, std::make_pair(cached.Texture, pt.ContentRevision));
                     }
                 }
+                const uint32_t stagingFrameDomain = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
+                    "TerrainStagingFrameUpload", MemoryDomainKind::LogicalBreakdown);
+                MemoryTelemetryRegistry::Get().SetGauge(stagingFrameDomain, frameStagingBytes);
+            } else {
+                const uint32_t stagingFrameDomain = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
+                    "TerrainStagingFrameUpload", MemoryDomainKind::LogicalBreakdown);
+                MemoryTelemetryRegistry::Get().SetGauge(stagingFrameDomain, 0ull);
             }
 
             if (!procMeshes.empty()) {
@@ -745,6 +754,26 @@ namespace Kite::Detail::SceneExtract {
                     dst.ORMArrayTex = resolveTex(tc.OwnerId, tc.ORMArrayTexId);
                     world.TerrainClipmaps.push_back(std::move(dst));
                 }
+                uint64_t clipmapVramBytes = 0ull;
+                auto accumTex = [&](const std::shared_ptr<const RHI::RHITexture>& tex) {
+                    if (tex && tex->IsValid()) {
+                        clipmapVramBytes += RHI::ComputeTextureSliceSizeBytes(
+                            tex->GetFormat(), tex->GetWidth(), tex->GetHeight()) *
+                            static_cast<uint64_t>((std::max)(1u, tex->GetDesc().ArrayLayers));
+                    }
+                };
+                for (const auto& tc : world.TerrainClipmaps) {
+                    accumTex(tc.HeightmapAtlasTex);
+                    accumTex(tc.Splat0AtlasTex);
+                    accumTex(tc.Splat1AtlasTex);
+                    accumTex(tc.HoleMaskTex);
+                    accumTex(tc.AlbedoArrayTex);
+                    accumTex(tc.NormalArrayTex);
+                    accumTex(tc.ORMArrayTex);
+                }
+                MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::TerrainClipmap, clipmapVramBytes);
+            } else {
+                MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::TerrainClipmap, 0ull);
             }
 
             const auto extTerrainDeforms = scene.ExtractExtensionTerrainDeformStamps();

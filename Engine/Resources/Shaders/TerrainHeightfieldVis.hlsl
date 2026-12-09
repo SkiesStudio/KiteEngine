@@ -424,6 +424,15 @@ void EvaluateTerrainSurfaceData(
         outAlbedo = float3(dNeg, 0.15 + dPos * 0.75, 0.2 + mudScorch * 0.6);
     } else if (u_Terrain.FlagsAndCounts.w == 4u) {
         outAlbedo = lerp(float3(0.15, 0.20, 0.25), float3(0.90, 0.42, 0.08), mudScorch);
+    } else if (u_Terrain.FlagsAndCounts.w == 5u) {
+        // StagingRingUtilization heat ramp + atlas tile page boundaries
+        float util = saturate(u_Terrain.LWCOriginWrap.z);
+        float2 uvAtlas = KiteTerrainWorldXZToAtlasUV(relXZ, u_Terrain.AtlasOriginAndInvSpanXZ, u_Terrain.AtlasSpanAndTexelXZ);
+        float2 pageCell = abs(frac(uvAtlas * 8.0) - 0.5);
+        float border = smoothstep(0.46, 0.495, max(pageCell.x, pageCell.y));
+        float3 baseRamp = lerp(float3(0.10, 0.62, 0.28), float3(0.95, 0.58, 0.10), saturate(util * 2.0));
+        baseRamp = lerp(baseRamp, float3(0.95, 0.14, 0.12), saturate((util - 0.5) * 2.0));
+        outAlbedo = lerp(baseRamp, float3(0.92, 0.94, 0.98), border * 0.65);
     }
 }
 

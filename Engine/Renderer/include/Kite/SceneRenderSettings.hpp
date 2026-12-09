@@ -103,6 +103,46 @@ namespace Kite {
         }
     }
 
+    enum class TerrainQualityTier : uint8_t {
+        Low    = 0,
+        Medium = 1,
+        High   = 2,
+        Ultra  = 3
+    };
+    inline constexpr uint32_t kTerrainQualityTierCount = 4u;
+
+    inline const char* TerrainQualityTierName(TerrainQualityTier tier) {
+        switch (tier) {
+            case TerrainQualityTier::Low:    return "Low";
+            case TerrainQualityTier::Medium: return "Medium";
+            case TerrainQualityTier::High:   return "High";
+            case TerrainQualityTier::Ultra:  return "Ultra";
+            default:                         return "High";
+        }
+    }
+
+    enum class TerrainDebugViewMode : uint8_t {
+        None                    = 0,
+        HeightmapAtlas          = 1,
+        ClipmapLOD              = 2,
+        DeformDelta             = 3,
+        MudScorchMask           = 4,
+        StagingRingUtilization  = 5
+    };
+    inline constexpr uint32_t kTerrainDebugViewModeCount = 6u;
+
+    inline const char* TerrainDebugViewModeName(TerrainDebugViewMode mode) {
+        switch (mode) {
+            case TerrainDebugViewMode::None:                   return "None";
+            case TerrainDebugViewMode::HeightmapAtlas:         return "Heightmap Atlas";
+            case TerrainDebugViewMode::ClipmapLOD:             return "Clipmap LOD";
+            case TerrainDebugViewMode::DeformDelta:            return "Deform Delta";
+            case TerrainDebugViewMode::MudScorchMask:          return "Mud & Scorch Mask";
+            case TerrainDebugViewMode::StagingRingUtilization: return "Staging Ring Utilization";
+            default:                                           return "None";
+        }
+    }
+
     enum class RayTracingQualityPreset : uint8_t {
         Off    = 0,
         Medium = 1,
@@ -397,6 +437,10 @@ namespace Kite {
         bool EnableWater = true;
         WaterQualityTier WaterQuality = WaterQualityTier::High;
         WaterDebugViewMode WaterDebugView = WaterDebugViewMode::None;
+
+        // M49 GPU Terrain Quality Tiers & Debug Views
+        TerrainQualityTier TerrainQuality = TerrainQualityTier::High;
+        TerrainDebugViewMode TerrainDebugView = TerrainDebugViewMode::None;
     };
 
 }

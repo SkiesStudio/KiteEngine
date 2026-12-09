@@ -97,6 +97,7 @@ namespace Kite {
         cfg.VSMPhysicalPoolBudgetMB = std::clamp(cfg.VSMPhysicalPoolBudgetMB, 16, 256);
         cfg.VSMLocalLightMaxResolution = std::clamp(cfg.VSMLocalLightMaxResolution, 512, 4096);
         cfg.WaterQuality = std::clamp(cfg.WaterQuality, 0, 3);
+        cfg.TerrainQuality = std::clamp(cfg.TerrainQuality, 0, 3);
     }
 
     void ProjectSerializer::AppendRenderSettingsYaml(std::ostream& out, const ProjectRenderSettings& raw) {
@@ -195,6 +196,7 @@ namespace Kite {
         out << "    RayTracingMaxDistance: " << rs.RayTracingMaxDistance << "\n";
         out << "    EnableWater: " << (rs.EnableWater ? "true" : "false") << "\n";
         out << "    WaterQuality: " << rs.WaterQuality << "\n";
+        out << "    TerrainQuality: " << rs.TerrainQuality << "\n";
     }
 
     static void ClampPhysicsSettings(ProjectPhysicsSettings& cfg) {
@@ -377,6 +379,7 @@ namespace Kite {
         floatField("RayTracingMaxDistance", rs.RayTracingMaxDistance, def.RayTracingMaxDistance);
         boolField("EnableWater", rs.EnableWater, def.EnableWater);
         intField("WaterQuality", rs.WaterQuality, def.WaterQuality);
+        intField("TerrainQuality", rs.TerrainQuality, def.TerrainQuality);
 
         const std::string text = body.str();
         if (!text.empty()) {
@@ -970,6 +973,7 @@ namespace Kite {
                             else if (key == "RayTracingMaxDistance") rs.RayTracingMaxDistance = std::stof(val);
                             else if (key == "EnableWater") rs.EnableWater = parseBool(val);
                             else if (key == "WaterQuality") rs.WaterQuality = std::stoi(val);
+                            else if (key == "TerrainQuality") rs.TerrainQuality = std::stoi(val);
                         } catch (...) {}
                     }
                 } else if (section == Section::PhysicsSettings) {

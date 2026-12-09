@@ -113,6 +113,55 @@ struct TerrLayrEntryHeaderPOD {
 };
 static_assert(std::is_trivially_copyable_v<TerrLayrEntryHeaderPOD>);
 
+// TERR v3 Compact R16_UNORM Height-Page Atlas Directory ('HPGS') & Clipmap Config ('CLIP')
+struct TerrHpgsHeaderPOD {
+    std::uint32_t Magic = 0x53475048u; // 'HPGS'
+    std::uint32_t FormatVersion = 3u;
+    std::uint32_t PixelFormat = 1u;    // 1 = R16_UNORM
+    std::uint32_t TileSize = 128u;
+    std::uint32_t TilesX = 0u;
+    std::uint32_t TilesZ = 0u;
+    std::uint32_t PageCount = 0u;
+    std::uint32_t Width = 0u;
+    std::uint32_t Depth = 0u;
+    float MinHeight = 0.0f;
+    float MaxHeight = 60.0f;
+};
+static_assert(std::is_trivially_copyable_v<TerrHpgsHeaderPOD>);
+
+struct TerrHpgsPageEntryPOD {
+    std::uint32_t DataOffset = 0u;
+    std::uint32_t StoredSize = 0u;
+    std::uint32_t UncompressedSize = 0u;
+    std::uint16_t PixelWidth = 0u;
+    std::uint16_t PixelHeight = 0u;
+    std::uint8_t Compressed = 0u;
+    std::uint8_t Pad[3]{};
+    float MinY = 0.0f;
+    float MaxY = 0.0f;
+};
+static_assert(std::is_trivially_copyable_v<TerrHpgsPageEntryPOD>);
+
+struct TerrClipHeaderPOD {
+    std::uint32_t Magic = 0x50494C43u; // 'CLIP'
+    std::uint32_t FormatVersion = 3u;
+    std::uint8_t RenderMode = 0u;
+    std::uint8_t ClipmapEnabled = 0u;
+    std::uint8_t HeightFormat = 0u;
+    std::uint8_t Reserved = 0u;
+    std::uint32_t AtlasTileSize = 256u;
+    std::uint32_t AtlasTilesPerSide = 8u;
+    std::uint32_t ClipmapRings = 8u;
+    std::uint32_t DeformResolution = 1024u;
+    std::uint32_t MaxPhysicsPatchesPerStep = 4u;
+    float BaseCellMeters = 1.0f;
+    float ClipmapRadiusMeters = 16384.0f;
+    float DeformGridMeters = 256.0f;
+    float CollisionDeformThreshold = 0.15f;
+    float RTProxyRadiusMeters = 128.0f;
+};
+static_assert(std::is_trivially_copyable_v<TerrClipHeaderPOD>);
+
 struct SectionInput {
     char FourCC[4]{};
     std::uint32_t SchemaVersion = 1u;

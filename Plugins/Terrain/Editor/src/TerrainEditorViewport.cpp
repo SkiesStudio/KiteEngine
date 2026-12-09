@@ -70,9 +70,35 @@ void ResetTransientStrokeFlags(TerrainEditorState& st) noexcept {
     st.StrokeActive = false;
     st.ActiveDelta = {};
     st.HasLastStrokeLocalXZ = false;
+    st.HasLastDeformWorldXZ = false;
     st.HasLastStrokeTime = false;
     st.Brush.HasRampStart = false;
     st.Brush.HasRampEnd = false;
+}
+
+bool PushViewportDeformStamp(TerrainEditorState& st, void* comp, const float worldPos[3], bool isTrack, bool invert) noexcept {
+    if (!comp) return false;
+    const double wx = static_cast<double>(worldPos[0]);
+    const double wy = static_cast<double>(worldPos[1]);
+    const double wz = static_cast<double>(worldPos[2]);
+    const double prevX = (isTrack && st.HasLastDeformWorldXZ) ? st.LastDeformWorldPos[0] : wx;
+    const double prevY = (isTrack && st.HasLastDeformWorldXZ) ? st.LastDeformWorldPos[1] : wy;
+    const double prevZ = (isTrack && st.HasLastDeformWorldXZ) ? st.LastDeformWorldPos[2] : wz;
+    st.LastDeformWorldPos = {wx, wy, wz};
+    st.HasLastDeformWorldXZ = true;
+
+    const float radius = isTrack ? std::clamp(st.Brush.Radius * 0.25f, 0.35f, 6.0f) : std::clamp(st.Brush.Radius * 0.5f, 0.8f, 24.0f);
+    const float depthSign = invert ? 1.0f : -1.0f;
+    const float depthDelta = depthSign * std::clamp(st.Brush.Strength * (isTrack ? 0.08f : 0.45f), 0.05f, 6.0f);
+    const float rimHeight = isTrack ? 0.06f : (invert ? 0.0f : std::clamp(std::abs(depthDelta) * 0.22f, 0.05f, 1.5f));
+    const std::uint32_t kind = isTrack ? 1u : 0u;
+    const std::uint32_t flags = isTrack ? 0x2u : 0x3u;
+    const bool pushed = kite_terrain_push_deform_stamp(
+        comp, wx, wy, wz, prevX, prevY, prevZ, radius, depthDelta, rimHeight, 1.0f, kind, flags, true);
+    if (pushed && !isTrack) {
+        (void)kite_terrain_pump_physics_deform(comp, 4u, false);
+    }
+    return pushed;
 }
 
 } // namespace
@@ -158,12 +184,29 @@ bool ToolOnViewportEvent(void*,
             st.Brush.HasRampEnd = false;
             st.Brush.RampStartLocal = {localHit[0], localRelY, localHit[2]};
         }
+        if (st.Brush.Mode == KiteTerrainEditor::TerrainBrushMode::DeformCrater ||
+            st.Brush.Mode == KiteTerrainEditor::TerrainBrushMode::DeformTrack) {
+            return PushViewportDeformStamp(
+                st, comp, st.HoverWorldPos.data(),
+                st.Brush.Mode == KiteTerrainEditor::TerrainBrushMode::DeformTrack, invert);
+        }
         return KiteTerrainEditor::TerrainBrushEngine::ApplyDab(
             comp, st.Brush, st.HasAlphaStamp ? &st.AlphaStamp : nullptr,
             localHit[0], localHit[2], 0.016f, invert, st.ActiveDelta);
     }
 
     if (mouse->LeftDown != 0u && st.StrokeActive) {
+        if (st.Brush.Mode == KiteTerrainEditor::TerrainBrushMode::DeformTrack) {
+            const double dx = static_cast<double>(st.HoverWorldPos[0]) - st.LastDeformWorldPos[0];
+            const double dz = static_cast<double>(st.HoverWorldPos[2]) - st.LastDeformWorldPos[2];
+            if (!st.HasLastDeformWorldXZ || (dx * dx + dz * dz) >= 0.16) {
+                return PushViewportDeformStamp(st, comp, st.HoverWorldPos.data(), true, invert);
+            }
+            return false;
+        }
+        if (st.Brush.Mode == KiteTerrainEditor::TerrainBrushMode::DeformCrater) {
+            return false;
+        }
         const float dt = StepRealDt(st);
         if (st.Brush.Mode == KiteTerrainEditor::TerrainBrushMode::Ramp && st.Brush.HasRampStart) {
             st.Brush.HasRampEnd = true;
@@ -218,7 +261,7 @@ void ToolOnDrawOverlay(void*,
 KITE_PLUGIN_EXPORT void kite_terrain_editor_set_brush_mode(std::int32_t mode) noexcept {
     auto& st = KiteTerrainEditor::detail::EdState();
     st.SculptEnabled = 1u;
-    st.Brush.Mode = static_cast<KiteTerrainEditor::TerrainBrushMode>(std::clamp(mode, 0, 9));
+    st.Brush.Mode = static_cast<KiteTerrainEditor::TerrainBrushMode>(std::clamp(mode, 0, 11));
 }
 
 KITE_PLUGIN_EXPORT void kite_terrain_editor_set_brush_params(float radius,

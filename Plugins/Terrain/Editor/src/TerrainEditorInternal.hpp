@@ -63,6 +63,22 @@ MODULE_IMPORT bool kite_terrain_layer_move(void*, std::uint32_t, std::uint32_t) 
 MODULE_IMPORT bool kite_terrain_layer_recomposite_all(void*) noexcept;
 MODULE_IMPORT void* kite_terrain_layer_stack_snapshot_capture(const void*) noexcept;
 MODULE_IMPORT void kite_terrain_layer_stack_snapshot_destroy(void*) noexcept;
+MODULE_IMPORT bool kite_terrain_set_render_mode(void*, std::uint32_t) noexcept;
+MODULE_IMPORT std::uint32_t kite_terrain_get_render_mode(const void*) noexcept;
+MODULE_IMPORT bool kite_terrain_sync_clipmap_now(void*, double, double, double) noexcept;
+MODULE_IMPORT bool kite_terrain_push_deform_stamp(void*,
+                                                  double, double, double,
+                                                  double, double, double,
+                                                  float, float, float, float,
+                                                  std::uint32_t, std::uint32_t, bool) noexcept;
+MODULE_IMPORT bool kite_terrain_clear_deform_stamps(void*) noexcept;
+MODULE_IMPORT bool kite_terrain_get_deform_stats(const void*,
+                                                   std::uint32_t*, std::uint32_t*,
+                                                   std::uint32_t*, std::uint32_t*) noexcept;
+MODULE_IMPORT bool kite_terrain_pump_physics_deform(void*, std::uint32_t, bool) noexcept;
+MODULE_IMPORT bool kite_terrain_get_physics_deform_stats(const void*,
+                                                           std::uint64_t*, std::uint64_t*, std::uint64_t*,
+                                                           std::uint32_t*, std::uint32_t*) noexcept;
 
 namespace KiteTerrainEditor::detail {
 
@@ -86,6 +102,8 @@ struct TerrainEditorState {
     KiteTerrainEditor::TerrainStrokeDelta ActiveDelta{};
     bool HasLastStrokeLocalXZ = false;
     std::array<float, 2> LastStrokeLocalXZ{0.0f, 0.0f};
+    bool HasLastDeformWorldXZ = false;
+    std::array<double, 3> LastDeformWorldPos{0.0, 0.0, 0.0};
     std::chrono::steady_clock::time_point LastStrokeTime{};
     bool HasLastStrokeTime = false;
 

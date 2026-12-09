@@ -690,6 +690,40 @@ namespace Kite {
                     }
                 }
 
+                if (ImGui::CollapsingHeader("Terrain Clipmap & Deform (M49)")) {
+                    const MemoryTelemetrySnapshot m49Mem = MemoryTelemetryRegistry::Get().GetSnapshot();
+                    const MemoryDomainStats* clipStats = nullptr;
+                    const MemoryDomainStats* defStats = nullptr;
+                    const MemoryDomainStats* stgRingStats = nullptr;
+                    const MemoryDomainStats* stgFrameStats = nullptr;
+                    for (const auto& dom : m49Mem.Domains) {
+                        if (dom.DomainId == static_cast<uint32_t>(MemoryDomain::TerrainClipmap)) clipStats = &dom;
+                        else if (dom.DomainId == static_cast<uint32_t>(MemoryDomain::TerrainDeformGrid)) defStats = &dom;
+                        else if (dom.Name == "TerrainStagingRing") stgRingStats = &dom;
+                        else if (dom.Name == "TerrainStagingFrameUpload") stgFrameStats = &dom;
+                    }
+                    ImGui::Text("Clipmap VRAM: %.2f MB (Peak %.2f MB) | DeformGrid: %.2f MB (Peak %.2f MB)",
+                                clipStats ? BytesToMB(clipStats->CurrentBytes) : 0.0,
+                                clipStats ? BytesToMB(clipStats->PeakBytes) : 0.0,
+                                defStats ? BytesToMB(defStats->CurrentBytes) : 0.0,
+                                defStats ? BytesToMB(defStats->PeakBytes) : 0.0);
+                    const uint64_t activeStg = stgRingStats ? stgRingStats->CurrentBytes : 0ull;
+                    const uint64_t peakStg = stgRingStats ? stgRingStats->PeakBytes : 0ull;
+                    const uint64_t frameUpload = stgFrameStats ? stgFrameStats->CurrentBytes : 0ull;
+                    const uint64_t slicesAcquired = stgRingStats ? stgRingStats->AllocationCount : 0ull;
+                    const uint64_t slicesFreed = stgRingStats ? stgRingStats->FreeCount : 0ull;
+                    ImGui::Text("StagingRing: Active %.2f MB | Peak %.2f MB | FrameUpload %.2f MB | Slices +%llu / -%llu",
+                                BytesToMB(activeStg), BytesToMB(peakStg), BytesToMB(frameUpload),
+                                static_cast<unsigned long long>(slicesAcquired),
+                                static_cast<unsigned long long>(slicesFreed));
+                    const float stgUtil = static_cast<float>(std::clamp(
+                        static_cast<double>(std::max(activeStg, frameUpload)) / (4.0 * 1024.0 * 1024.0), 0.0, 1.0));
+                    char stgOverlay[96]{};
+                    std::snprintf(stgOverlay, sizeof(stgOverlay), "StagingRing Utilization: %.1f%% (%.2f / 4.00 MB window)",
+                                  stgUtil * 100.0f, BytesToMB(std::max(activeStg, frameUpload)));
+                    ImGui::ProgressBar(stgUtil, ImVec2(-1.0f, 0.0f), stgOverlay);
+                }
+
                 {
                     const auto& mq = renderDiag.MultiQueueTelemetry;
                     const ImGuiTreeNodeFlags mqFlags = (mq.AsyncComputeUsed || mq.AsyncCopySubmissionCount > 0u || mq.RenderScale < 0.9999f)

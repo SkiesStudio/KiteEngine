@@ -385,6 +385,92 @@ bool TerrainContainer::SerializeToBytes(const NativeTerrain& terrain,
         pushSec("HLOD", 1u, 0u, *optionalHlodSection);
     }
 
+    // TERR v3 Compact R16_UNORM Height-Page Atlas ('HPGS') for O(page) streaming / GPU heightfield upload
+    if (!terrain.Heights.empty() && terrain.Width >= 2u && terrain.Depth >= 2u) {
+        const std::uint32_t pageTileSize = 128u;
+        const std::uint32_t pTilesX = (terrain.Width + pageTileSize - 1u) / pageTileSize;
+        const std::uint32_t pTilesZ = (terrain.Depth + pageTileSize - 1u) / pageTileSize;
+        const std::uint32_t pageCount = pTilesX * pTilesZ;
+        TerrHpgsHeaderPOD hpgsHdr{};
+        hpgsHdr.TileSize = pageTileSize;
+        hpgsHdr.TilesX = pTilesX;
+        hpgsHdr.TilesZ = pTilesZ;
+        hpgsHdr.PageCount = pageCount;
+        hpgsHdr.Width = terrain.Width;
+        hpgsHdr.Depth = terrain.Depth;
+        hpgsHdr.MinHeight = effMin;
+        hpgsHdr.MaxHeight = effMax;
+
+        std::vector<TerrHpgsPageEntryPOD> pageDir(pageCount);
+        std::vector<std::uint8_t> pageDataBlob;
+        std::vector<std::uint16_t> pageU16;
+        for (std::uint32_t tz = 0u; tz < pTilesZ; ++tz) {
+            for (std::uint32_t tx = 0u; tx < pTilesX; ++tx) {
+                const std::uint32_t pi = tz * pTilesX + tx;
+                const std::uint32_t px0 = tx * pageTileSize;
+                const std::uint32_t pz0 = tz * pageTileSize;
+                const std::uint32_t pw = std::min(pageTileSize, terrain.Width - px0);
+                const std::uint32_t ph = std::min(pageTileSize, terrain.Depth - pz0);
+                pageU16.resize(static_cast<std::size_t>(pw) * ph);
+                float pMinY = 1e20f;
+                float pMaxY = -1e20f;
+                for (std::uint32_t lz = 0u; lz < ph; ++lz) {
+                    const std::size_t srcRow = static_cast<std::size_t>(pz0 + lz) * terrain.Width + px0;
+                    const std::size_t dstRow = static_cast<std::size_t>(lz) * pw;
+                    for (std::uint32_t lx = 0u; lx < pw; ++lx) {
+                        const float h = terrain.Heights[srcRow + lx];
+                        pMinY = std::min(pMinY, h);
+                        pMaxY = std::max(pMaxY, h);
+                        pageU16[dstRow + lx] = QuantizeHeightU16(h, effMin, heightSpan);
+                    }
+                }
+                bool pComp = false;
+                TryCompressChunk(assetIO, owner, pageU16.data(), pageU16.size() * sizeof(std::uint16_t),
+                                 compressedScratch, pComp);
+                auto& pe = pageDir[pi];
+                pe.DataOffset = static_cast<std::uint32_t>(pageDataBlob.size());
+                pe.StoredSize = static_cast<std::uint32_t>(compressedScratch.size());
+                pe.UncompressedSize = static_cast<std::uint32_t>(pageU16.size() * sizeof(std::uint16_t));
+                pe.PixelWidth = static_cast<std::uint16_t>(pw);
+                pe.PixelHeight = static_cast<std::uint16_t>(ph);
+                pe.Compressed = pComp ? 1u : 0u;
+                pe.MinY = pMinY;
+                pe.MaxY = pMaxY;
+                pageDataBlob.insert(pageDataBlob.end(), compressedScratch.begin(), compressedScratch.end());
+            }
+        }
+
+        std::vector<std::uint8_t> hpgsPayload;
+        hpgsPayload.reserve(sizeof(hpgsHdr) + pageDir.size() * sizeof(TerrHpgsPageEntryPOD) + pageDataBlob.size());
+        AppendPod(hpgsPayload, &hpgsHdr, sizeof(hpgsHdr));
+        AppendPod(hpgsPayload, pageDir.data(), pageDir.size() * sizeof(TerrHpgsPageEntryPOD));
+        if (!pageDataBlob.empty()) {
+            AppendPod(hpgsPayload, pageDataBlob.data(), pageDataBlob.size());
+        }
+        pushSec("HPGS", 3u, 0u, std::move(hpgsPayload));
+    }
+
+    // TERR v3 Clipmap & Real-Time Deformation config ('CLIP')
+    {
+        TerrClipHeaderPOD clipHdr{};
+        clipHdr.RenderMode = static_cast<std::uint8_t>(terrain.RenderMode);
+        clipHdr.ClipmapEnabled = terrain.ClipmapConfig.Enabled ? 1u : 0u;
+        clipHdr.HeightFormat = static_cast<std::uint8_t>(terrain.ClipmapConfig.HeightFormat);
+        clipHdr.AtlasTileSize = terrain.ClipmapConfig.AtlasTileSize;
+        clipHdr.AtlasTilesPerSide = terrain.ClipmapConfig.AtlasTilesPerSide;
+        clipHdr.ClipmapRings = terrain.ClipmapConfig.ClipmapRings;
+        clipHdr.DeformResolution = terrain.ClipmapConfig.DeformResolution;
+        clipHdr.MaxPhysicsPatchesPerStep = terrain.ClipmapConfig.MaxPhysicsPatchesPerStep;
+        clipHdr.BaseCellMeters = terrain.ClipmapConfig.BaseCellMeters;
+        clipHdr.ClipmapRadiusMeters = terrain.ClipmapConfig.ClipmapRadiusMeters;
+        clipHdr.DeformGridMeters = terrain.ClipmapConfig.DeformGridMeters;
+        clipHdr.CollisionDeformThreshold = terrain.ClipmapConfig.CollisionDeformThreshold;
+        clipHdr.RTProxyRadiusMeters = terrain.ClipmapConfig.RTProxyRadiusMeters;
+        std::vector<std::uint8_t> clipPayload(sizeof(clipHdr));
+        std::memcpy(clipPayload.data(), &clipHdr, sizeof(clipHdr));
+        pushSec("CLIP", 3u, 0u, std::move(clipPayload));
+    }
+
     return BuildKTDCBytes(sections, outBytes);
 }
 
@@ -635,6 +721,30 @@ bool TerrainContainer::DeserializeFromBytes(const std::uint8_t* bytes,
     parsed.AssetPath = outTerrain.AssetPath;
     if (parsed.MaterialPath.empty() && !outTerrain.MaterialPath.empty()) {
         parsed.MaterialPath = outTerrain.MaterialPath;
+    }
+    if (const auto* secClip = FindEntry(entries, count, "CLIP"); secClip && secClip->Size64 >= sizeof(TerrClipHeaderPOD)) {
+        const std::uint8_t* cCur = bytes + secClip->Offset64;
+        const std::uint8_t* cEnd = cCur + secClip->Size64;
+        TerrClipHeaderPOD ch{};
+        if (ReadPod(cCur, cEnd, &ch, sizeof(ch)) && ch.Magic == 0x50494C43u && ch.FormatVersion == 3u) {
+            parsed.RenderMode = (ch.RenderMode == 1u)
+                ? NativeTerrain::RenderModeKind::GPUHeightfieldClipmap
+                : NativeTerrain::RenderModeKind::MeshLODOrNanite;
+            parsed.ClipmapConfig.Enabled = (ch.ClipmapEnabled != 0u);
+            parsed.ClipmapConfig.HeightFormat = (ch.HeightFormat == 1u)
+                ? NativeTerrain::ClipmapAtlasFormatKind::R32_FLOAT
+                : NativeTerrain::ClipmapAtlasFormatKind::R16_UNORM;
+            parsed.ClipmapConfig.AtlasTileSize = std::clamp(ch.AtlasTileSize, 32u, 512u);
+            parsed.ClipmapConfig.AtlasTilesPerSide = std::clamp(ch.AtlasTilesPerSide, 1u, 16u);
+            parsed.ClipmapConfig.ClipmapRings = std::clamp(ch.ClipmapRings, 1u, 16u);
+            parsed.ClipmapConfig.DeformResolution = std::clamp(ch.DeformResolution, 128u, 2048u);
+            parsed.ClipmapConfig.MaxPhysicsPatchesPerStep = std::clamp(ch.MaxPhysicsPatchesPerStep, 1u, 64u);
+            parsed.ClipmapConfig.BaseCellMeters = std::max(0.0625f, ch.BaseCellMeters);
+            parsed.ClipmapConfig.ClipmapRadiusMeters = std::max(64.0f, ch.ClipmapRadiusMeters);
+            parsed.ClipmapConfig.DeformGridMeters = std::max(16.0f, ch.DeformGridMeters);
+            parsed.ClipmapConfig.CollisionDeformThreshold = std::max(0.005f, ch.CollisionDeformThreshold);
+            parsed.ClipmapConfig.RTProxyRadiusMeters = std::max(0.0f, ch.RTProxyRadiusMeters);
+        }
     }
     parsed.Running = outTerrain.Running;
     parsed.SceneId = outTerrain.SceneId;

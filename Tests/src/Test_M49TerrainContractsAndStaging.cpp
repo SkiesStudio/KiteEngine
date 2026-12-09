@@ -531,8 +531,19 @@ bool Test_TerrainAtlasClipmapAndCleanFrameFix(LoadedTestDll& terrainRt, Kite::Pl
 
     const auto memSnap = Kite::MemoryTelemetryRegistry::Get().GetSnapshot();
     const auto clipDomainIdx = static_cast<std::size_t>(Kite::MemoryDomain::TerrainClipmap);
+    bool hasStagingDomain = false;
+    bool stagingUsed = false;
+    for (const auto& dom : memSnap.Domains) {
+        if (dom.Name == "TerrainStagingRing") {
+            hasStagingDomain = true;
+            stagingUsed = (dom.PeakBytes > 0ull && dom.AllocationCount > 0ull);
+            break;
+        }
+    }
     ok &= Check(clipDomainIdx < memSnap.Domains.size() && memSnap.Domains[clipDomainIdx].CurrentBytes > 0ull,
                 "MemoryDomain::TerrainClipmap reports live tracked bytes");
+    ok &= Check(hasStagingDomain && stagingUsed,
+                "TerrainStagingRing custom domain reports live peak bytes and slice acquisitions");
 
     scene.Clear();
     ok &= Check(scene.ExtractExtensionTerrainClipmaps().empty(),

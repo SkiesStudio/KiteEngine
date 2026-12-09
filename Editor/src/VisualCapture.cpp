@@ -582,6 +582,8 @@ private:
                     else if (k == "water") fx.EnableWater = asBool();
                     else if (k == "water_quality") fx.WaterQuality = std::clamp(std::stoi(v), 0, 3);
                     else if (k == "water_debug") fx.WaterDebugView = std::clamp(std::stoi(v), 0, 6);
+                    else if (k == "terrain_quality") fx.TerrainQuality = std::clamp(std::stoi(v), 0, 3);
+                    else if (k == "terrain_debug") fx.TerrainDebugView = std::clamp(std::stoi(v), 0, 5);
                     else if (k == "fog_quality") fx.FogQuality = std::stoi(v);
         else if (k == "quality_preset") {
             RenderQualityPreset p = RenderQualityPreset::Custom;

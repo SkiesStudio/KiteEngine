@@ -553,6 +553,19 @@ namespace Kite {
                 { "UnderwaterPost.hlsl", {
                     { "VSUnderwaterMain", S::Vertex },
                     { "PSUnderwaterMain", S::Fragment }
+                } },
+                { "TerrainHeightfieldVis.hlsl", {
+                    { "VSMain", S::Vertex },
+                    { "PSMainVis", S::Fragment },
+                    { "PSMainForward", S::Fragment },
+                    { "CSTerrainMaterialEval", S::Compute }
+                } },
+                { "TerrainShadowDepth.hlsl", {
+                    { "CSRenderTerrainVSMShadows", S::Compute },
+                    { "CSBuildTerrainRTProxy", S::Compute }
+                } },
+                { "TerrainDeformCS.hlsl", {
+                    { "CSDeformTerrainGrid", S::Compute }
                 } }
             };
         }

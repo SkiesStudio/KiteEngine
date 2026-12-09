@@ -1367,6 +1367,8 @@ int main() {
     ok &= RunM47CookerAndLintTests();
     extern bool RunM48CookerAndLintTests();
     ok &= RunM48CookerAndLintTests();
+    extern bool RunM49CookerAndLintTests();
+    ok &= RunM49CookerAndLintTests();
 
     Kite::Log::Shutdown();
 

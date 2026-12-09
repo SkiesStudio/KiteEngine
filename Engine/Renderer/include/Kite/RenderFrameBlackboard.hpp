@@ -638,8 +638,10 @@ namespace Kite {
         uint32_t ClipmapRings = 8u;
         uint32_t DeformResolution = 1024u;
         uint32_t ActiveStampCount = 0u;
+        uint32_t DebugViewMode = 0u;
         float DeformGridMeters = 128.0f;
         float BaseCellMeters = 0.5f;
+        float StagingRingUtilization = 0.0f;
         glm::vec2 DeformOriginXZ{ -64.0f, -64.0f };
         glm::vec2 PrevDeformOriginXZ{ -64.0f, -64.0f };
 

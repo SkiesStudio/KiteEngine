@@ -100,6 +100,7 @@ namespace Kite::RenderSettingsSync {
         cfg.RTShadowSamplesPerPixel = std::clamp(cfg.RTShadowSamplesPerPixel, 1, 8);
         cfg.RayTracingMaxDistance = ClampFinite(cfg.RayTracingMaxDistance, 16.0f, 4000.0f, 250.0f);
         cfg.WaterQuality = std::clamp(cfg.WaterQuality, 0, 3);
+        cfg.TerrainQuality = std::clamp(cfg.TerrainQuality, 0, 3);
     }
 
     template<typename TProjectRenderSettings>
@@ -210,6 +211,7 @@ namespace Kite::RenderSettingsSync {
         dst.RayTracingMaxDistance = clamped.RayTracingMaxDistance;
         dst.EnableWater = clamped.EnableWater;
         dst.WaterQuality = static_cast<WaterQualityTier>(clamped.WaterQuality);
+        dst.TerrainQuality = static_cast<TerrainQualityTier>(clamped.TerrainQuality);
     }
 
     template<typename TProjectRenderSettings>
@@ -303,6 +305,7 @@ namespace Kite::RenderSettingsSync {
         dst.RayTracingMaxDistance = src.RayTracingMaxDistance;
         dst.EnableWater = src.EnableWater;
         dst.WaterQuality = static_cast<int>(src.WaterQuality);
+        dst.TerrainQuality = static_cast<int>(src.TerrainQuality);
 
         ClampProjectRenderSettings(dst);
     }

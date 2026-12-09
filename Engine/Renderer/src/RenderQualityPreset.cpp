@@ -22,7 +22,8 @@ namespace Kite {
                 GeometryVisibilityMode::Auto, true, true, false, true, 0, false, 0.75f,
                 0u, 0u,
                 false, 0u, 0.0f, false, 0u,
-                WaterQualityTier::Low
+                WaterQualityTier::Low,
+                TerrainQualityTier::Low
             },
             // M30 Medium: half-res AO, SSR/decals, M23 CSM/Local shadows, DRS 0.85, FXAA, Bloom+AutoExposure
             RenderQualityTierBudget{
@@ -36,7 +37,8 @@ namespace Kite {
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, false, 0.85f,
                 1u, 4u,
                 true, 16u, 8.0f, true, 8u,
-                WaterQualityTier::Medium
+                WaterQualityTier::Medium,
+                TerrainQualityTier::Medium
             },
             // M30 High (Production Default): VSM (64 MB), TAA, ACES Filmic, GTAO, Contact, SSR, Planar, Fog, Bloom, AE, Clustered/Bindless, Decals
             RenderQualityTierBudget{
@@ -50,7 +52,8 @@ namespace Kite {
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
                 2u, 12u,
                 true, 24u, 12.0f, true, 12u,
-                WaterQualityTier::High
+                WaterQualityTier::High,
+                TerrainQualityTier::High
             },
             // M30 Ultra: maximum raster budgets, VSM 6 clipmaps (96 MB, PCSS), optional experimental DDGI opt-in; RT deferred under M16
             RenderQualityTierBudget{
@@ -64,7 +67,8 @@ namespace Kite {
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
                 3u, 24u,
                 true, 40u, 20.0f, true, 16u,
-                WaterQualityTier::Ultra
+                WaterQualityTier::Ultra,
+                TerrainQualityTier::Ultra
             },
             // Custom fallback descriptor (reports declared default Tier-A raster envelopes)
             RenderQualityTierBudget{
@@ -78,7 +82,8 @@ namespace Kite {
                 GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
                 3u, 32u,
                 true, 24u, 12.0f, true, 12u,
-                WaterQualityTier::High
+                WaterQualityTier::High,
+                TerrainQualityTier::High
             }
         }};
 
@@ -255,6 +260,7 @@ namespace Kite {
             ? SkyAtmosphereQuality::Ultra
             : SkyAtmosphereQuality::Standard;
         settings.WaterQuality = b.WaterQuality;
+        settings.TerrainQuality = b.TerrainQuality;
     }
 
     RenderQualityPreset DetectRenderQualityPreset(const SceneRenderSettings& settings) {

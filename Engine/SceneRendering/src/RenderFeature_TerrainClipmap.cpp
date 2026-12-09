@@ -98,7 +98,8 @@ namespace Kite {
                 thBind.UseVisibilityBuffer = vis->UseVisibilityBuffer;
                 thBind.ReverseWinding = base->ReverseWinding;
                 thBind.World = ctx.World;
-                thBind.DebugViewMode = 0u;
+                thBind.DebugViewMode = terrain->DebugViewMode;
+                thBind.StagingRingUtilization = terrain->StagingRingUtilization;
                 thBind.Width = base->Width;
                 thBind.Height = base->Height;
                 thBind.ViewportPixelRect = bs->ViewportPixelRect;
