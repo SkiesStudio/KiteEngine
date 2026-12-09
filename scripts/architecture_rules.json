@@ -49,7 +49,8 @@
     "MaterialGraphCompiler": "Engine/MaterialGraphCompiler",
     "SceneRendering": "Engine/SceneRendering",
     "EngineBundle": "Engine/EngineBundle",
-    "Foliage": "Plugins/Foliage"
+    "Foliage": "Plugins/Foliage",
+    "Water": "Plugins/Water"
   },
   "layers": {
     "Level0_Foundation": [
@@ -83,7 +84,8 @@
       "Spline",
       "Terrain",
       "Vehicle",
-      "Foliage"
+      "Foliage",
+      "Water"
     ],
     "Level5_Applications": [
       "EditorUI",
@@ -293,6 +295,11 @@
       "KiteSDK::Runtime",
       "KiteSDK::Editor",
       "FoliageRuntime"
+    ],
+    "Water": [
+      "KiteSDK::Runtime",
+      "KiteSDK::Editor",
+      "WaterRuntime"
     ]
   },
   "forbidden_include_rules": [
@@ -315,6 +322,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Editor",
         "Runtime",
         "SceneData",
@@ -401,6 +409,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Vehicle",
         "Editor",
         "Runtime",
@@ -522,6 +531,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Vehicle",
         "ScriptTooling",
         "Cooker",
@@ -548,6 +558,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Editor",
         "Runtime",
         "Plugin",
@@ -583,6 +594,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Editor",
         "Runtime",
         "SceneData",
@@ -618,6 +630,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Editor",
         "Runtime",
         "SceneData",
@@ -652,6 +665,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Editor",
         "Runtime",
         "SceneData",
@@ -686,6 +700,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Vehicle",
         "KiteCooker"
       ],
@@ -702,6 +717,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "PluginServices",
         "Cooker",
         "KiteCooker",
@@ -750,6 +766,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Editor",
         "Runtime",
         "PluginServices",
@@ -773,6 +790,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "PluginServices",
         "Cooker",
         "KiteCooker",
@@ -797,6 +815,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "PluginServices",
         "Cooker",
         "KiteCooker",
@@ -869,6 +888,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "PluginServices",
         "Cooker",
         "KiteCooker",
@@ -888,6 +908,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Vehicle",
         "Scene",
         "SceneRendering",
@@ -905,6 +926,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Vehicle",
         "Renderer",
         "RHI",
@@ -940,6 +962,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Vehicle",
         "Cooker",
         "KiteCooker",
@@ -959,6 +982,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Vehicle",
         "Cooker",
         "KiteCooker",
@@ -993,6 +1017,7 @@
         "Spline",
         "Terrain",
         "Foliage",
+        "Water",
         "Vehicle",
         "Cooker",
         "KiteCooker"
@@ -1010,6 +1035,18 @@
         "SceneRendering"
       ],
       "description": "Foliage plugin must not depend on Editor UI or host applications."
+    },
+    {
+      "from": "Water",
+      "forbidden_to": [
+        "EditorUI",
+        "Editor",
+        "Runtime",
+        "Cooker",
+        "KiteCooker",
+        "SceneRendering"
+      ],
+      "description": "Water plugin must not depend on Editor UI or host applications."
     }
   ],
   "baseline_allowances": [],
@@ -1330,6 +1367,20 @@
       "nanosvg/"
     ],
     "Foliage": [
+      "imgui.h",
+      "Jolt/",
+      "entt/",
+      "GLFW/",
+      "NRI",
+      "NRD",
+      "Recast",
+      "Detour",
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
+    ],
+    "Water": [
       "imgui.h",
       "Jolt/",
       "entt/",

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "kite.water",
+  "name": "Kite Physical Water Ecosystem",
+  "version": "1.0.0",
+  "category": "Environment",
+  "author": "KiteEngine Team",
+  "description": "Physical Water 1.0: LWC ocean clipmaps, basin lakes with Terrain carving, unified flow rivers, multi-pontoon buoyancy, AsyncCompute shallow-water ripples, cascaded FFT waves, Beer-Lambert optical shading, Planar/SSR/RayQuery reflections, caustics, wetness, and underwater optics.",
+  "engineApiVersion": 1,
+  "platforms": ["windows-x64"],
+  "dependencies": [],
+  "modules": [
+    {
+      "name": "WaterRuntime",
+      "kind": "runtime",
+      "sourceRoot": "Runtime",
+      "dependencies": []
+    },
+    {
+      "name": "WaterEditor",
+      "kind": "editor",
+      "sourceRoot": "Editor",
+      "dependencies": [
+        "WaterRuntime"
+      ]
+    }
+  ]
+}
