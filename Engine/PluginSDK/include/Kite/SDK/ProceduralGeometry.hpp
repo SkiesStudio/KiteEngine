@@ -227,6 +227,80 @@ struct ProceduralVirtualSplatPageDescPOD {
 static_assert(std::is_standard_layout_v<ProceduralVirtualSplatPageDescPOD> &&
               std::is_trivially_copyable_v<ProceduralVirtualSplatPageDescPOD>);
 
+enum class WaterBodyKindPOD : std::uint32_t {
+    Ocean = 0,
+    Lake = 1,
+    River = 2,
+    Volume = 3
+};
+
+enum WaterBodyFlagsPOD : std::uint32_t {
+    WaterBodyFlagVisible = 1u << 0,
+    WaterBodyFlagInfiniteHorizon = 1u << 1,
+    WaterBodyFlagEnableFFT = 1u << 2,
+    WaterBodyFlagEnableReflections = 1u << 3,
+    WaterBodyFlagEnableCaustics = 1u << 4,
+    WaterBodyFlagActive = 1u << 5,
+    WaterBodyFlagAffectsCameraUnderwater = 1u << 6
+};
+
+struct WaterBodyDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    WaterBodyKindPOD Kind;
+    std::uint32_t Flags;
+    std::uint64_t EntityHandle;
+    std::uint64_t MeshProxyId;
+    std::uint64_t ContentRevision;
+    double WorldOriginD[3];
+    float BoundsMin[3];
+    float BoundsMax[3];
+    float SwellAmplitude;
+    float SwellWavelength;
+    float SwellSteepness;
+    float Choppiness;
+    float WindCoupling;
+    float WindDirectionDeg;
+    std::uint32_t WaveOctaves;
+    float ClipmapRadiusMeters;
+    float ClipmapBaseCellMeters;
+    std::uint32_t ClipmapRingCount;
+    float DepthMeters;
+    float ShorelineWidth;
+    float FlowSpeed;
+    float FluidDensity;
+    float AbsorptionRGB[3];
+    float ScatterRGB[3];
+    float Turbidity;
+    float SubsurfaceStrength;
+    float IndexOfRefraction;
+    float RefractionDistortion;
+    float NormalStrength;
+    float Roughness;
+    float FoamDepthFadeMeters;
+    float FoamCrestThreshold;
+    float CausticsIntensity;
+    float ShorelineWetnessHeight;
+    std::uint32_t Reserved;
+    const char* MaterialPath;
+};
+static_assert(std::is_standard_layout_v<WaterBodyDescPOD> &&
+              std::is_trivially_copyable_v<WaterBodyDescPOD>);
+
+struct WaterWakeStampPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    double WorldPositionD[3];
+    float RadiusMeters;
+    float VelocityXZ[2];
+    float Strength;
+    float TurbidityDeposit;
+    std::uint32_t Flags;
+    std::uint32_t Reserved;
+};
+static_assert(std::is_standard_layout_v<WaterWakeStampPOD> &&
+              std::is_trivially_copyable_v<WaterWakeStampPOD>);
+
 struct ProceduralGeometryService {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -275,6 +349,12 @@ struct ProceduralGeometryService {
         const ProceduralVirtualSplatPageDescPOD* desc);
     ProceduralGeometryStatus (*UnregisterVirtualGeometryTile)(void* user, std::uint64_t owner, std::uint64_t sceneId,
         std::uint64_t tileId);
+    ProceduralGeometryStatus (*UpsertWaterBody)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t waterId, const WaterBodyDescPOD* desc, std::uint64_t* outWaterId);
+    ProceduralGeometryStatus (*DestroyWaterBody)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t waterId);
+    ProceduralGeometryStatus (*SetWaterWakeStamps)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        const WaterWakeStampPOD* stamps, std::uint32_t stampCount);
 };
 static_assert(std::is_standard_layout_v<ProceduralGeometryService> &&
               std::is_trivially_copyable_v<ProceduralGeometryService>);

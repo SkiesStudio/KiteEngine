@@ -596,6 +596,127 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
     };
 
     InitProceduralGeometryService_Nanite(state);
+
+    state.ProceduralApi.UpsertWaterBody = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                             std::uint64_t waterId, const SDK::WaterBodyDescPOD* desc,
+                                             std::uint64_t* outWaterId) -> SDK::ProceduralGeometryStatus {
+        PluginServiceSession::State* st = nullptr;
+        PluginScene* scene = nullptr;
+        if (const auto s = ValidateProceduralScene(user, owner, sceneId, st, scene); s != SDK::ProceduralGeometryStatus::Ok)
+            return s;
+        if (!desc || desc->StructSize != sizeof(SDK::WaterBodyDescPOD))
+            return SDK::ProceduralGeometryStatus::InvalidArgument;
+        if (desc->Version != SDK::Version) return SDK::ProceduralGeometryStatus::UnsupportedVersion;
+        if (!std::isfinite(desc->WorldOriginD[0]) || !std::isfinite(desc->WorldOriginD[1]) ||
+            !std::isfinite(desc->WorldOriginD[2]) || !IsFiniteFloat3(desc->BoundsMin) ||
+            !IsFiniteFloat3(desc->BoundsMax) || !IsFiniteFloat3(desc->AbsorptionRGB) ||
+            !IsFiniteFloat3(desc->ScatterRGB) || !std::isfinite(desc->SwellAmplitude) ||
+            !std::isfinite(desc->SwellWavelength) || !std::isfinite(desc->FlowSpeed) ||
+            !std::isfinite(desc->FluidDensity)) {
+            return SDK::ProceduralGeometryStatus::InvalidArgument;
+        }
+        auto* bucket = EnsureOwnerProceduralBucket(*st, *scene, owner);
+        if (!bucket) return SDK::ProceduralGeometryStatus::InactiveScope;
+
+        const std::uint64_t resolvedId = (waterId != 0ull) ? waterId : scene->NextWaterBodyId++;
+        StoredWaterBody body;
+        body.WaterId = resolvedId;
+        body.EntityHandle = desc->EntityHandle;
+        body.MeshProxyId = desc->MeshProxyId;
+        if (desc->ContentRevision != 0ull) {
+            body.ContentRevision = desc->ContentRevision;
+        } else if (const auto prev = bucket->WaterBodies.find(resolvedId); prev != bucket->WaterBodies.end()) {
+            body.ContentRevision = prev->second.ContentRevision + 1ull;
+        }
+        body.Kind = static_cast<ExtensionWaterBodyKind>(static_cast<std::uint8_t>(desc->Kind));
+        body.Flags = desc->Flags;
+        std::copy_n(desc->WorldOriginD, 3, body.WorldOriginD.begin());
+        std::copy_n(desc->BoundsMin, 3, body.BoundsMin.begin());
+        std::copy_n(desc->BoundsMax, 3, body.BoundsMax.begin());
+        body.SwellAmplitude = desc->SwellAmplitude;
+        body.SwellWavelength = desc->SwellWavelength;
+        body.SwellSteepness = desc->SwellSteepness;
+        body.Choppiness = desc->Choppiness;
+        body.WindCoupling = desc->WindCoupling;
+        body.WindDirectionDeg = desc->WindDirectionDeg;
+        body.WaveOctaves = desc->WaveOctaves;
+        body.ClipmapRadiusMeters = desc->ClipmapRadiusMeters;
+        body.ClipmapBaseCellMeters = desc->ClipmapBaseCellMeters;
+        body.ClipmapRingCount = desc->ClipmapRingCount;
+        body.DepthMeters = desc->DepthMeters;
+        body.ShorelineWidth = desc->ShorelineWidth;
+        body.FlowSpeed = desc->FlowSpeed;
+        body.FluidDensity = desc->FluidDensity;
+        std::copy_n(desc->AbsorptionRGB, 3, body.AbsorptionRGB.begin());
+        std::copy_n(desc->ScatterRGB, 3, body.ScatterRGB.begin());
+        body.Turbidity = desc->Turbidity;
+        body.SubsurfaceStrength = desc->SubsurfaceStrength;
+        body.IndexOfRefraction = desc->IndexOfRefraction;
+        body.RefractionDistortion = desc->RefractionDistortion;
+        body.NormalStrength = desc->NormalStrength;
+        body.Roughness = desc->Roughness;
+        body.FoamDepthFadeMeters = desc->FoamDepthFadeMeters;
+        body.FoamCrestThreshold = desc->FoamCrestThreshold;
+        body.CausticsIntensity = desc->CausticsIntensity;
+        body.ShorelineWetnessHeight = desc->ShorelineWetnessHeight;
+        body.MaterialPath = desc->MaterialPath ? desc->MaterialPath : "";
+
+        bucket->WaterBodies[resolvedId] = std::move(body);
+        if (outWaterId) *outWaterId = resolvedId;
+        return SDK::ProceduralGeometryStatus::Ok;
+    };
+
+    state.ProceduralApi.DestroyWaterBody = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                              std::uint64_t waterId) -> SDK::ProceduralGeometryStatus {
+        PluginServiceSession::State* st = nullptr;
+        PluginScene* scene = nullptr;
+        if (const auto s = ValidateProceduralScene(user, owner, sceneId, st, scene); s != SDK::ProceduralGeometryStatus::Ok)
+            return s;
+        const auto bIt = scene->ProceduralBuckets.find(owner);
+        if (bIt == scene->ProceduralBuckets.end()) return SDK::ProceduralGeometryStatus::NotFound;
+        if (bIt->second.WaterBodies.erase(waterId) == 0u) return SDK::ProceduralGeometryStatus::NotFound;
+        return SDK::ProceduralGeometryStatus::Ok;
+    };
+
+    state.ProceduralApi.SetWaterWakeStamps = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                const SDK::WaterWakeStampPOD* stamps,
+                                                std::uint32_t stampCount) -> SDK::ProceduralGeometryStatus {
+        PluginServiceSession::State* st = nullptr;
+        PluginScene* scene = nullptr;
+        if (const auto s = ValidateProceduralScene(user, owner, sceneId, st, scene); s != SDK::ProceduralGeometryStatus::Ok)
+            return s;
+        if (stampCount > 0u && !stamps) return SDK::ProceduralGeometryStatus::InvalidArgument;
+        auto* bucket = EnsureOwnerProceduralBucket(*st, *scene, owner);
+        if (!bucket) return SDK::ProceduralGeometryStatus::InactiveScope;
+
+        std::vector<StoredWaterWakeStamp> next;
+        next.reserve(stampCount);
+        for (std::uint32_t i = 0; i < stampCount; ++i) {
+            const auto& ws = stamps[i];
+            if (ws.StructSize != sizeof(SDK::WaterWakeStampPOD))
+                return SDK::ProceduralGeometryStatus::InvalidArgument;
+            if (ws.Version != SDK::Version)
+                return SDK::ProceduralGeometryStatus::UnsupportedVersion;
+            if (!std::isfinite(ws.WorldPositionD[0]) || !std::isfinite(ws.WorldPositionD[1]) ||
+                !std::isfinite(ws.WorldPositionD[2]) || !std::isfinite(ws.RadiusMeters) ||
+                ws.RadiusMeters < 0.0f || !std::isfinite(ws.VelocityXZ[0]) ||
+                !std::isfinite(ws.VelocityXZ[1]) || !std::isfinite(ws.Strength) ||
+                !std::isfinite(ws.TurbidityDeposit)) {
+                return SDK::ProceduralGeometryStatus::InvalidArgument;
+            }
+            StoredWaterWakeStamp dst;
+            dst.StampId = i + 1u;
+            std::copy_n(ws.WorldPositionD, 3, dst.WorldPositionD.begin());
+            dst.RadiusMeters = ws.RadiusMeters;
+            std::copy_n(ws.VelocityXZ, 2, dst.VelocityXZ.begin());
+            dst.Strength = ws.Strength;
+            dst.TurbidityDeposit = ws.TurbidityDeposit;
+            dst.Flags = ws.Flags;
+            next.push_back(std::move(dst));
+        }
+        bucket->WaterWakeStamps = std::move(next);
+        return SDK::ProceduralGeometryStatus::Ok;
+    };
 }
 
 } // namespace Kite::PluginServicesDetail

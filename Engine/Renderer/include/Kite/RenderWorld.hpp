@@ -696,6 +696,65 @@ namespace Kite {
         uint64_t ContentRevision = 0;
     };
 
+    enum class RenderWaterBodyKind : uint8_t {
+        Ocean = 0,
+        Lake = 1,
+        River = 2,
+        Volume = 3
+    };
+
+    struct RenderWaterBody {
+        uint64_t OwnerId = 0;
+        uint64_t WaterId = 0;
+        uint64_t EntityHandle = 0;
+        uint64_t MeshProxyId = 0;
+        uint64_t ContentRevision = 0;
+        RenderWaterBodyKind Kind = RenderWaterBodyKind::Ocean;
+        uint32_t Flags = 0u;
+        glm::vec3 Position{ 0.0f }; // LWC rebased relative to ViewOriginD
+        glm::dvec3 AbsWorldOriginD{ 0.0 };
+        glm::vec3 BoundsMin{ 0.0f };
+        glm::vec3 BoundsMax{ 0.0f };
+        float SwellAmplitude = 0.85f;
+        float SwellWavelength = 42.0f;
+        float SwellSteepness = 0.55f;
+        float Choppiness = 0.65f;
+        float WindCoupling = 1.0f;
+        float WindDirectionDeg = 35.0f;
+        uint32_t WaveOctaves = 6u;
+        float ClipmapRadiusMeters = 32768.0f;
+        float ClipmapBaseCellMeters = 0.15f;
+        uint32_t ClipmapRingCount = 10u;
+        float DepthMeters = 12.0f;
+        float ShorelineWidth = 1.5f;
+        float FlowSpeed = 0.0f;
+        float FluidDensity = 1000.0f;
+        glm::vec3 AbsorptionRGB{ 0.35f, 0.09f, 0.05f };
+        glm::vec3 ScatterRGB{ 0.02f, 0.14f, 0.18f };
+        float Turbidity = 0.18f;
+        float SubsurfaceStrength = 0.65f;
+        float IndexOfRefraction = 1.333f;
+        float RefractionDistortion = 0.35f;
+        float NormalStrength = 1.0f;
+        float Roughness = 0.04f;
+        float FoamDepthFadeMeters = 1.2f;
+        float FoamCrestThreshold = 0.55f;
+        float CausticsIntensity = 1.0f;
+        float ShorelineWetnessHeight = 0.45f;
+        std::string MaterialPath;
+    };
+
+    struct RenderWaterWakeStamp {
+        uint64_t OwnerId = 0;
+        uint64_t StampId = 0;
+        glm::vec3 Position{ 0.0f }; // LWC rebased relative to ViewOriginD
+        float RadiusMeters = 1.0f;
+        glm::vec2 VelocityXZ{ 0.0f };
+        float Strength = 1.0f;
+        float TurbidityDeposit = 0.0f;
+        uint32_t Flags = 0u;
+    };
+
     struct RenderDebugLine {
         std::shared_ptr<void> OwnerLease;
         glm::vec3 From{0}, To{0};
@@ -725,6 +784,8 @@ namespace Kite {
             InstancedBatches.clear();
             FoliageBendStamps.clear();
             VirtualSplatPages.clear();
+            WaterBodies.clear();
+            WaterWakeStamps.clear();
             GrassBendMap = RenderGrassBendMapState{};
             VFX.Clear();
             DebugLines.clear();
@@ -849,7 +910,7 @@ namespace Kite {
             return inst.SubmeshMaterialCount;
         }
 
-        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && InstancedBatches.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && !(VolumetricClouds.Authored && VolumetricClouds.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
+        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && InstancedBatches.empty() && WaterBodies.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && !(VolumetricClouds.Authored && VolumetricClouds.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
         size_t GetMeshCount() const { return Meshes.size(); }
         size_t GetPointLightCount() const { return PointLights.size(); }
         size_t GetSpotLightCount() const { return SpotLights.size(); }
@@ -872,6 +933,8 @@ namespace Kite {
         std::vector<RenderInstancedBatch> InstancedBatches;
         std::vector<RenderFoliageBendStamp> FoliageBendStamps;
         std::vector<RenderVirtualSplatPage> VirtualSplatPages;
+        std::vector<RenderWaterBody> WaterBodies;
+        std::vector<RenderWaterWakeStamp> WaterWakeStamps;
         RenderGrassBendMapState GrassBendMap;
         RenderVFXSnapshot VFX;
         std::vector<RenderDebugLine> DebugLines;

@@ -10,8 +10,10 @@ inline constexpr const char* kTerrainWorldGridInterfaceV1 = "kite.terrain.worldg
 inline constexpr const char* kTerrainFlowmapInterfaceV1 = "kite.terrain.flowmap/v1";
 inline constexpr const char* kSplineCurveInterfaceV1 = "kite.spline.curve/v1";
 inline constexpr const char* kSplineJunctionInterfaceV1 = "kite.spline.junction/v1";
+inline constexpr const char* kWaterSurfaceInterfaceV1 = "kite.water.surface/v1";
 inline constexpr const char* kTerrainModifiedEventTopic = "world.terrain.modified";
 inline constexpr const char* kSplineModifiedEventTopic = "world.spline.modified";
+inline constexpr const char* kWaterModifiedEventTopic = "world.water.modified";
 inline constexpr const char* kSplineFollowerEventTopic = "world.spline.follower.event";
 inline constexpr const char* kFoliageExclusionCorridorTopic = "world.terrain.foliage_exclusion";
 
@@ -187,5 +189,48 @@ struct FoliageExclusionCorridorV1 {
 };
 static_assert(std::is_standard_layout_v<FoliageExclusionCorridorV1> &&
               std::is_trivially_copyable_v<FoliageExclusionCorridorV1>);
+
+struct WaterSurfaceSampleV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint8_t Found;
+    std::uint8_t BodyKind; // 0 = Ocean, 1 = Lake, 2 = River, 3 = Volume
+    std::uint8_t Reserved[2];
+    std::uint32_t Flags;
+    double SurfaceHeightD;
+    float WaterDepth;
+    float FluidDensity;
+    float Turbidity;
+    float ShoreDistanceMeters;
+    float Normal[3];
+    float FlowVelocity[3];
+    float WaveVelocity[3];
+    std::uint64_t WaterEntityUUID;
+};
+static_assert(std::is_standard_layout_v<WaterSurfaceSampleV1> &&
+              std::is_trivially_copyable_v<WaterSurfaceSampleV1>);
+
+struct WaterSurfaceInterfaceV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    void* User;
+    bool (*SampleWaterSurface)(void* user, std::uint64_t sceneId, double worldX, double worldZ,
+        WaterSurfaceSampleV1* outSample);
+};
+static_assert(std::is_standard_layout_v<WaterSurfaceInterfaceV1> &&
+              std::is_trivially_copyable_v<WaterSurfaceInterfaceV1>);
+
+struct WaterModifiedEventV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint64_t SceneId;
+    std::uint64_t EntityId;
+    float BoundsMin[3];
+    float BoundsMax[3];
+    std::uint32_t ModificationMask; // bit 0: surface/waves, bit 1: basin/carve, bit 2: optics, bit 3: removed
+    std::uint32_t Reserved;
+};
+static_assert(std::is_standard_layout_v<WaterModifiedEventV1> &&
+              std::is_trivially_copyable_v<WaterModifiedEventV1>);
 
 } // namespace Kite::SDK::Contracts

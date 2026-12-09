@@ -853,4 +853,21 @@ namespace Kite {
             searchRadius);
     }
 
+    WaterSurfaceSample ScriptableEntity::SampleWaterSurface(double worldX, double worldZ) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return {};
+        return WorldQueryRegistry::SampleWaterSurfaceD(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            worldX,
+            worldZ);
+    }
+
+    WaterSurfaceSample ScriptableEntity::SampleWaterSurface(const glm::vec3& worldPos) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return {};
+        const auto& origin = m_Entity.GetSceneData()->GetWorldOriginFrame().OriginD;
+        return WorldQueryRegistry::SampleWaterSurfaceD(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            origin.x + static_cast<double>(worldPos.x),
+            origin.z + static_cast<double>(worldPos.z));
+    }
+
 }

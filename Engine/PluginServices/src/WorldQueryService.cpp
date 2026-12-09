@@ -63,6 +63,42 @@ void CopySplineSampleFromPOD(const SDK::WorldSplineSamplePOD& pod, SplineQuerySa
     }
 }
 
+void CopyWaterPODToSample(const SDK::WorldWaterSamplePOD& pod, WaterSurfaceSample& dst) noexcept {
+    dst.Valid = (pod.Valid != 0u);
+    dst.BodyKind = pod.BodyKind;
+    dst.Flags = pod.Flags;
+    dst.SurfaceHeightD = pod.SurfaceHeightD;
+    dst.WaterDepth = pod.WaterDepth;
+    dst.FluidDensity = pod.FluidDensity;
+    dst.Turbidity = pod.Turbidity;
+    dst.ShoreDistanceMeters = pod.ShoreDistanceMeters;
+    dst.Normal = { pod.Normal[0], pod.Normal[1], pod.Normal[2] };
+    dst.FlowVelocity = { pod.FlowVelocity[0], pod.FlowVelocity[1], pod.FlowVelocity[2] };
+    dst.WaveVelocity = { pod.WaveVelocity[0], pod.WaveVelocity[1], pod.WaveVelocity[2] };
+    dst.WaterEntityUUID = pod.WaterEntityUUID;
+}
+
+void CopyWaterSampleToPOD(const WaterSurfaceSample& src, SDK::WorldWaterSamplePOD& dst) noexcept {
+    dst.Valid = src.Valid ? 1u : 0u;
+    dst.BodyKind = src.BodyKind;
+    dst.Flags = src.Flags;
+    dst.SurfaceHeightD = src.SurfaceHeightD;
+    dst.WaterDepth = src.WaterDepth;
+    dst.FluidDensity = src.FluidDensity;
+    dst.Turbidity = src.Turbidity;
+    dst.ShoreDistanceMeters = src.ShoreDistanceMeters;
+    dst.Normal[0] = src.Normal.x;
+    dst.Normal[1] = src.Normal.y;
+    dst.Normal[2] = src.Normal.z;
+    dst.FlowVelocity[0] = src.FlowVelocity.x;
+    dst.FlowVelocity[1] = src.FlowVelocity.y;
+    dst.FlowVelocity[2] = src.FlowVelocity.z;
+    dst.WaveVelocity[0] = src.WaveVelocity.x;
+    dst.WaveVelocity[1] = src.WaveVelocity.y;
+    dst.WaveVelocity[2] = src.WaveVelocity.z;
+    dst.WaterEntityUUID = src.WaterEntityUUID;
+}
+
 } // namespace
 
 void InitWorldQueryService(PluginServiceSession::State& state) {
@@ -568,6 +604,112 @@ void InitWorldQueryService(PluginServiceSession::State& state) {
                 return true;
             });
         return ok ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::InvalidArgument;
+    };
+
+    state.WorldQueryApi.RegisterWaterSurfaceProviderD = [](
+                                                            void* user, std::uint64_t owner, std::uint64_t providerId,
+                                                            SDK::WorldWaterQueryDFn fn,
+                                                            SDK::WorldWaterBatchQueryDFn batchFn,
+                                                            void* providerUser) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!fn && !batchFn) return SDK::WorldQueryStatus::InvalidArgument;
+        auto ctx = st->EnsureOwner(owner);
+        if (!ctx || !ctx->Code) return SDK::WorldQueryStatus::InactiveScope;
+
+        WorldQueryRegistry::WaterSurfaceProviderDFn singleWrapper;
+        if (fn) {
+            singleWrapper = [weakState = st->weak_from_this(), codeLease = ctx->Code, owner, fn, providerUser](
+                                uint64_t sceneId, double worldX, double worldZ, WaterSurfaceSample& outSample) -> bool {
+                auto locked = weakState.lock();
+                if (!locked || !locked->Access(owner) || !codeLease) return false;
+                SDK::WorldWaterSamplePOD pod{};
+                pod.StructSize = sizeof(pod);
+                pod.Version = SDK::Version;
+                if (!Checked([&] { return fn(providerUser, sceneId, worldX, worldZ, &pod); }) || pod.Valid == 0u) {
+                    return false;
+                }
+                CopyWaterPODToSample(pod, outSample);
+                return true;
+            };
+        }
+
+        WorldQueryRegistry::WaterSurfaceBatchProviderDFn batchWrapper;
+        if (batchFn) {
+            batchWrapper = [weakState = st->weak_from_this(), codeLease = ctx->Code, owner, batchFn, providerUser](
+                               uint64_t sceneId, const double* worldXZ2, uint32_t count, WaterSurfaceSample* outSamples) -> uint32_t {
+                auto locked = weakState.lock();
+                if (!locked || !locked->Access(owner) || !codeLease || !worldXZ2 || !outSamples || count == 0u) return 0u;
+                thread_local std::vector<SDK::WorldWaterSamplePOD> tlPods;
+                tlPods.resize(count);
+                for (uint32_t i = 0u; i < count; ++i) {
+                    tlPods[i] = SDK::WorldWaterSamplePOD{};
+                    tlPods[i].StructSize = sizeof(SDK::WorldWaterSamplePOD);
+                    tlPods[i].Version = SDK::Version;
+                }
+                uint32_t validCount = 0u;
+                if (!Checked([&] { validCount = batchFn(providerUser, sceneId, worldXZ2, count, tlPods.data()); return true; })) {
+                    return 0u;
+                }
+                for (uint32_t i = 0u; i < count; ++i) {
+                    CopyWaterPODToSample(tlPods[i], outSamples[i]);
+                }
+                return validCount;
+            };
+        }
+
+        const bool ok = WorldQueryRegistry::RegisterWaterSurfaceProviderD(
+            owner, providerId, std::move(singleWrapper), std::move(batchWrapper));
+        return ok ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::InvalidArgument;
+    };
+
+    state.WorldQueryApi.UnregisterWaterSurfaceProvider = [](void* user, std::uint64_t owner, std::uint64_t providerId) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        return WorldQueryRegistry::UnregisterWaterSurfaceProvider(owner, providerId)
+            ? SDK::WorldQueryStatus::Ok
+            : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.SampleWaterSurfaceD = [](
+                                                  void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                  double worldX, double worldZ,
+                                                  SDK::WorldWaterSamplePOD* outSample) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!outSample || outSample->StructSize != sizeof(SDK::WorldWaterSamplePOD))
+            return SDK::WorldQueryStatus::InvalidArgument;
+        if (outSample->Version != SDK::Version) return SDK::WorldQueryStatus::UnsupportedVersion;
+        if (!std::isfinite(worldX) || !std::isfinite(worldZ)) return SDK::WorldQueryStatus::InvalidArgument;
+
+        const WaterSurfaceSample sample = WorldQueryRegistry::SampleWaterSurfaceD(sceneId, worldX, worldZ);
+        CopyWaterSampleToPOD(sample, *outSample);
+        return sample.Valid ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.BatchSampleWaterSurfaceD = [](
+                                                       void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                       const double* worldXZ2, std::uint32_t count,
+                                                       SDK::WorldWaterSamplePOD* outSamples) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (count == 0u || !worldXZ2 || !outSamples) return SDK::WorldQueryStatus::InvalidArgument;
+        for (std::uint32_t i = 0u; i < count; ++i) {
+            if (outSamples[i].StructSize != sizeof(SDK::WorldWaterSamplePOD))
+                return SDK::WorldQueryStatus::InvalidArgument;
+            if (outSamples[i].Version != SDK::Version) return SDK::WorldQueryStatus::UnsupportedVersion;
+            const double wx = worldXZ2[static_cast<std::size_t>(i) * 2u + 0u];
+            const double wz = worldXZ2[static_cast<std::size_t>(i) * 2u + 1u];
+            if (!std::isfinite(wx) || !std::isfinite(wz)) return SDK::WorldQueryStatus::InvalidArgument;
+        }
+        thread_local std::vector<WaterSurfaceSample> tlSamples;
+        tlSamples.resize(count);
+        const std::uint32_t validCount = WorldQueryRegistry::BatchSampleWaterSurfaceD(
+            sceneId, worldXZ2, count, tlSamples.data());
+        for (std::uint32_t i = 0u; i < count; ++i) {
+            CopyWaterSampleToPOD(tlSamples[i], outSamples[i]);
+        }
+        return validCount > 0u ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
     };
 }
 

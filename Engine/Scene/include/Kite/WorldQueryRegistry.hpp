@@ -59,6 +59,21 @@ namespace Kite {
         std::string DynamicPrefabPath;
     };
 
+    struct WaterSurfaceSample {
+        bool Valid = false;
+        uint8_t BodyKind = 0u; // 0 = Ocean, 1 = Lake, 2 = River, 3 = Volume
+        uint32_t Flags = 0u;
+        double SurfaceHeightD = 0.0;
+        float WaterDepth = 0.0f;
+        float FluidDensity = 1000.0f;
+        float Turbidity = 0.18f;
+        float ShoreDistanceMeters = 1000.0f;
+        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+        glm::vec3 FlowVelocity{ 0.0f };
+        glm::vec3 WaveVelocity{ 0.0f };
+        uint64_t WaterEntityUUID = 0ull;
+    };
+
     class WorldQueryRegistry {
     public:
         using TerrainSurfaceProviderFn = std::function<bool(
@@ -71,6 +86,10 @@ namespace Kite {
             uint64_t sceneId, uint64_t entityUuid, const glm::vec3& worldPos, SplineQuerySample& outSample)>;
         using FoliageFellProviderFn = std::function<bool(
             uint64_t sceneId, const glm::vec3& worldPos, float searchRadius, FoliageFellResult& outResult)>;
+        using WaterSurfaceProviderDFn = std::function<bool(
+            uint64_t sceneId, double worldX, double worldZ, WaterSurfaceSample& outSample)>;
+        using WaterSurfaceBatchProviderDFn = std::function<uint32_t(
+            uint64_t sceneId, const double* worldXZ2, uint32_t count, WaterSurfaceSample* outSamples)>;
 
         struct SplineExtendedCallbacks {
             std::function<bool(uint64_t sceneId, uint64_t entityUuid, float& outLen)> GetLength;
@@ -99,6 +118,10 @@ namespace Kite {
         KITE_API static bool RegisterSplineExtendedProvider(uint64_t ownerId, uint64_t providerId,
                                                             SplineExtendedCallbacks callbacks);
         KITE_API static bool UnregisterSplineExtendedProvider(uint64_t ownerId, uint64_t providerId);
+        KITE_API static bool RegisterWaterSurfaceProviderD(uint64_t ownerId, uint64_t providerId,
+                                                           WaterSurfaceProviderDFn fn,
+                                                           WaterSurfaceBatchProviderDFn batchFn = nullptr);
+        KITE_API static bool UnregisterWaterSurfaceProvider(uint64_t ownerId, uint64_t providerId);
         KITE_API static void UnregisterAllProvidersForOwner(uint64_t ownerId);
 
         [[nodiscard]] KITE_API static TerrainSurfaceSample SampleTerrainSurface(
@@ -125,6 +148,10 @@ namespace Kite {
         KITE_API static bool RebuildSpline(uint64_t sceneId, uint64_t entityUuid);
         [[nodiscard]] KITE_API static FoliageFellResult FellFoliageInstance(
             uint64_t sceneId, const glm::vec3& worldPos, float searchRadius = 2.0f);
+        [[nodiscard]] KITE_API static WaterSurfaceSample SampleWaterSurfaceD(
+            uint64_t sceneId, double worldX, double worldZ);
+        KITE_API static uint32_t BatchSampleWaterSurfaceD(
+            uint64_t sceneId, const double* worldXZ2, uint32_t count, WaterSurfaceSample* outSamples);
     };
 
 } // namespace Kite

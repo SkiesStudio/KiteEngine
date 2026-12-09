@@ -114,6 +114,32 @@ static_assert(std::is_standard_layout_v<WorldFoliageFellResultPOD> &&
 using WorldFoliageFellFn = bool (*)(void* providerUser, std::uint64_t sceneId,
     const float* worldPos3, float searchRadius, WorldFoliageFellResultPOD* outResult);
 
+struct WorldWaterSamplePOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint8_t Valid;
+    std::uint8_t BodyKind; // 0 = Ocean, 1 = Lake, 2 = River, 3 = Volume
+    std::uint8_t Reserved[2];
+    std::uint32_t Flags;
+    double SurfaceHeightD;
+    float WaterDepth;
+    float FluidDensity;
+    float Turbidity;
+    float ShoreDistanceMeters;
+    float Normal[3];
+    float FlowVelocity[3];
+    float WaveVelocity[3];
+    std::uint32_t Reserved1;
+    std::uint64_t WaterEntityUUID;
+};
+static_assert(std::is_standard_layout_v<WorldWaterSamplePOD> &&
+              std::is_trivially_copyable_v<WorldWaterSamplePOD>);
+
+using WorldWaterQueryDFn = bool (*)(void* providerUser, std::uint64_t sceneId,
+    double worldX, double worldZ, WorldWaterSamplePOD* outSample);
+using WorldWaterBatchQueryDFn = std::uint32_t (*)(void* providerUser, std::uint64_t sceneId,
+    const double* worldXZ2, std::uint32_t count, WorldWaterSamplePOD* outSamples);
+
 struct WorldQueryService {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -163,6 +189,13 @@ struct WorldQueryService {
         double worldX, double worldZ, WorldTerrainSamplePOD* outSample);
     WorldQueryStatus (*RegisterTerrainSurfaceProviderD)(void* user, std::uint64_t owner, std::uint64_t providerId,
         WorldTerrainQueryDFn fn, void* providerUser);
+    WorldQueryStatus (*RegisterWaterSurfaceProviderD)(void* user, std::uint64_t owner, std::uint64_t providerId,
+        WorldWaterQueryDFn fn, WorldWaterBatchQueryDFn batchFn, void* providerUser);
+    WorldQueryStatus (*UnregisterWaterSurfaceProvider)(void* user, std::uint64_t owner, std::uint64_t providerId);
+    WorldQueryStatus (*SampleWaterSurfaceD)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        double worldX, double worldZ, WorldWaterSamplePOD* outSample);
+    WorldQueryStatus (*BatchSampleWaterSurfaceD)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        const double* worldXZ2, std::uint32_t count, WorldWaterSamplePOD* outSamples);
 };
 inline constexpr std::uint32_t kWorldQueryServiceV1Size =
     static_cast<std::uint32_t>(offsetof(WorldQueryService, RegisterFoliageInteractionProvider));
@@ -170,6 +203,8 @@ inline constexpr std::uint32_t kWorldQueryServiceV2Size =
     static_cast<std::uint32_t>(offsetof(WorldQueryService, RegisterSplineExtendedProvider));
 inline constexpr std::uint32_t kWorldQueryServiceV3Size =
     static_cast<std::uint32_t>(offsetof(WorldQueryService, GetWorldOriginD));
+inline constexpr std::uint32_t kWorldQueryServiceV4Size =
+    static_cast<std::uint32_t>(sizeof(WorldQueryService));
 static_assert(std::is_standard_layout_v<WorldQueryService> &&
               std::is_trivially_copyable_v<WorldQueryService>);
 

@@ -1,5 +1,6 @@
 #include <Kite/WorldQueryRegistry.hpp>
 #include <algorithm>
+#include <memory>
 #include <mutex>
 #include <tuple>
 #include <vector>
@@ -38,12 +39,20 @@ namespace Kite {
             WorldQueryRegistry::TerrainSurfaceProviderDFn Fn;
         };
 
+        struct WaterProviderDEntry {
+            uint64_t OwnerId = 0;
+            uint64_t ProviderId = 0;
+            WorldQueryRegistry::WaterSurfaceProviderDFn Fn;
+            WorldQueryRegistry::WaterSurfaceBatchProviderDFn BatchFn;
+        };
+
         std::mutex g_WorldQueryMutex;
         std::vector<TerrainProviderEntry> g_TerrainProviders;
         std::vector<TerrainProviderDEntry> g_TerrainProvidersD;
         std::vector<SplineProviderEntry> g_SplineProviders;
         std::vector<FoliageProviderEntry> g_FoliageProviders;
         std::vector<SplineExtProviderEntry> g_SplineExtProviders;
+        std::vector<std::shared_ptr<const WaterProviderDEntry>> g_WaterProvidersD;
 
         template <typename Fn>
         bool InvokeSplineExt(Fn&& fn) {
@@ -135,6 +144,44 @@ namespace Kite {
         std::erase_if(g_SplineProviders, [&](const SplineProviderEntry& e) { return e.OwnerId == ownerId; });
         std::erase_if(g_FoliageProviders, [&](const FoliageProviderEntry& e) { return e.OwnerId == ownerId; });
         std::erase_if(g_SplineExtProviders, [&](const SplineExtProviderEntry& e) { return e.OwnerId == ownerId; });
+        std::erase_if(g_WaterProvidersD, [&](const std::shared_ptr<const WaterProviderDEntry>& e) {
+            return !e || e->OwnerId == ownerId;
+        });
+    }
+
+    bool WorldQueryRegistry::RegisterWaterSurfaceProviderD(uint64_t ownerId, uint64_t providerId,
+                                                           WaterSurfaceProviderDFn fn,
+                                                           WaterSurfaceBatchProviderDFn batchFn) {
+        if (!fn && !batchFn) return false;
+        auto record = std::make_shared<WaterProviderDEntry>(
+            WaterProviderDEntry{ ownerId, providerId, std::move(fn), std::move(batchFn) });
+        std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
+        bool replaced = false;
+        for (auto& e : g_WaterProvidersD) {
+            if (e && e->OwnerId == ownerId && e->ProviderId == providerId) {
+                e = record;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            g_WaterProvidersD.push_back(std::move(record));
+        }
+        std::sort(g_WaterProvidersD.begin(), g_WaterProvidersD.end(),
+                  [](const std::shared_ptr<const WaterProviderDEntry>& a,
+                     const std::shared_ptr<const WaterProviderDEntry>& b) {
+                      return std::tie(a->OwnerId, a->ProviderId) < std::tie(b->OwnerId, b->ProviderId);
+                  });
+        return true;
+    }
+
+    bool WorldQueryRegistry::UnregisterWaterSurfaceProvider(uint64_t ownerId, uint64_t providerId) {
+        std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
+        const size_t before = g_WaterProvidersD.size();
+        std::erase_if(g_WaterProvidersD, [&](const std::shared_ptr<const WaterProviderDEntry>& e) {
+            return !e || (e->OwnerId == ownerId && e->ProviderId == providerId);
+        });
+        return g_WaterProvidersD.size() != before;
     }
 
     bool WorldQueryRegistry::RegisterSplineExtendedProvider(uint64_t ownerId, uint64_t providerId,
@@ -343,6 +390,99 @@ namespace Kite {
         return InvokeSplineExt([&](const SplineExtendedCallbacks& cb) {
             return cb.RebuildSpline && cb.RebuildSpline(sceneId, entityUuid);
         });
+    }
+
+    WaterSurfaceSample WorldQueryRegistry::SampleWaterSurfaceD(uint64_t sceneId, double worldX, double worldZ) {
+        thread_local std::vector<std::shared_ptr<const WaterProviderDEntry>> tlSnapshot;
+        tlSnapshot.clear();
+        {
+            std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
+            tlSnapshot.assign(g_WaterProvidersD.begin(), g_WaterProvidersD.end());
+        }
+        WaterSurfaceSample best{};
+        for (const auto& provider : tlSnapshot) {
+            if (!provider) continue;
+            WaterSurfaceSample sample{};
+            if (provider->Fn && provider->Fn(sceneId, worldX, worldZ, sample) && sample.Valid) {
+                // River (2) > Lake (1) > Volume (3) / Ocean (0) priority when multiple providers overlap
+                const auto rank = [](uint8_t k) noexcept -> int {
+                    if (k == 2u) return 3; // River
+                    if (k == 1u) return 2; // Lake
+                    if (k == 3u) return 1; // Volume
+                    return 0;              // Ocean
+                };
+                if (!best.Valid || rank(sample.BodyKind) > rank(best.BodyKind)) {
+                    best = sample;
+                }
+            }
+        }
+        tlSnapshot.clear();
+        return best;
+    }
+
+    uint32_t WorldQueryRegistry::BatchSampleWaterSurfaceD(uint64_t sceneId,
+                                                          const double* worldXZ2,
+                                                          uint32_t count,
+                                                          WaterSurfaceSample* outSamples) {
+        if (!worldXZ2 || !outSamples || count == 0u) return 0u;
+        for (uint32_t i = 0u; i < count; ++i) {
+            outSamples[i] = WaterSurfaceSample{};
+        }
+        thread_local std::vector<std::shared_ptr<const WaterProviderDEntry>> tlSnapshot;
+        tlSnapshot.clear();
+        {
+            std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
+            tlSnapshot.assign(g_WaterProvidersD.begin(), g_WaterProvidersD.end());
+        }
+        if (tlSnapshot.empty()) return 0u;
+
+        if (tlSnapshot.size() == 1u && tlSnapshot[0] && tlSnapshot[0]->BatchFn) {
+            const uint32_t res = tlSnapshot[0]->BatchFn(sceneId, worldXZ2, count, outSamples);
+            tlSnapshot.clear();
+            return res;
+        }
+
+        const auto rank = [](uint8_t k) noexcept -> int {
+            if (k == 2u) return 3;
+            if (k == 1u) return 2;
+            if (k == 3u) return 1;
+            return 0;
+        };
+
+        thread_local std::vector<WaterSurfaceSample> tlScratch;
+        tlScratch.resize(count);
+        for (const auto& provider : tlSnapshot) {
+            if (!provider) continue;
+            if (provider->BatchFn) {
+                for (uint32_t i = 0u; i < count; ++i) tlScratch[i] = WaterSurfaceSample{};
+                (void)provider->BatchFn(sceneId, worldXZ2, count, tlScratch.data());
+                for (uint32_t i = 0u; i < count; ++i) {
+                    if (tlScratch[i].Valid &&
+                        (!outSamples[i].Valid || rank(tlScratch[i].BodyKind) > rank(outSamples[i].BodyKind))) {
+                        outSamples[i] = tlScratch[i];
+                    }
+                }
+            } else if (provider->Fn) {
+                for (uint32_t i = 0u; i < count; ++i) {
+                    WaterSurfaceSample sample{};
+                    if (provider->Fn(sceneId,
+                                     worldXZ2[static_cast<size_t>(i) * 2u + 0u],
+                                     worldXZ2[static_cast<size_t>(i) * 2u + 1u],
+                                     sample) && sample.Valid) {
+                        if (!outSamples[i].Valid || rank(sample.BodyKind) > rank(outSamples[i].BodyKind)) {
+                            outSamples[i] = sample;
+                        }
+                    }
+                }
+            }
+        }
+        tlSnapshot.clear();
+
+        uint32_t validCount = 0u;
+        for (uint32_t i = 0u; i < count; ++i) {
+            if (outSamples[i].Valid) ++validCount;
+        }
+        return validCount;
     }
 
 } // namespace Kite

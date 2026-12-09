@@ -571,6 +571,50 @@ namespace Kite {
     static_assert(std::is_trivially_destructible_v<BlackboardAtmosphere>,
                   "BlackboardAtmosphere must remain trivially destructible");
 
+    struct BlackboardWater {
+        bool UseWater = false;
+        bool UseOceanClipmap = false;
+        bool UseFFT = false;
+        bool UseWakeSim = false;
+        bool UseCaustics = false;
+        bool UsePlanarReflection = false;
+        bool UseWaterSSR = false;
+        bool UseWaterRTReflection = false;
+        bool UseUnderwater = false;
+        bool CameraSubmerged = false;
+        bool ActiveAsyncCompute = false;
+
+        uint32_t Width = 1u;
+        uint32_t Height = 1u;
+        uint32_t QualityTier = 2u;
+        uint32_t FFTResolution = 256u;
+        uint32_t WakeGridResolution = 512u;
+        float WakeCoverageMeters = 64.0f;
+        float PrimaryWaterSurfaceY = 0.0f;
+        float CameraSplitFraction = 0.0f;
+        float PrimaryWaterTurbidity = 0.18f;
+        glm::vec2 WakeOriginXZ{ -32.0f, -32.0f };
+        glm::vec3 PrimaryAbsorptionRGB{ 0.35f, 0.09f, 0.05f };
+        glm::vec3 PrimaryScatterRGB{ 0.02f, 0.14f, 0.18f };
+
+        RHI::RHITexture* FFTDisplacementTex = nullptr;
+        RHI::RHITexture* FFTNormalJacobianTex = nullptr;
+        RHI::RHITexture* WakeGridTex = nullptr;
+        RHI::RHITexture* CausticsTex = nullptr;
+        RHI::RHITexture* WaterReflectionTex = nullptr;
+        RHI::RHITexture* WaterDepthTex = nullptr;
+
+        RenderGraph::Resource FFTDisplacementRes = UINT32_MAX;
+        RenderGraph::Resource FFTNormalJacobianRes = UINT32_MAX;
+        RenderGraph::Resource WakeGridReadRes = UINT32_MAX;
+        RenderGraph::Resource WakeGridWriteRes = UINT32_MAX;
+        RenderGraph::Resource CausticsRes = UINT32_MAX;
+        RenderGraph::Resource WaterReflectionRes = UINT32_MAX;
+        RenderGraph::Resource WaterDepthRes = UINT32_MAX;
+    };
+    static_assert(std::is_trivially_destructible_v<BlackboardWater>,
+                  "BlackboardWater must remain trivially destructible");
+
     struct BlackboardTransientPlan {
         static RHI::RHITextureUsage AliasedHDRUsage() noexcept {
             return RHI::RHITextureUsage::ShaderResource |

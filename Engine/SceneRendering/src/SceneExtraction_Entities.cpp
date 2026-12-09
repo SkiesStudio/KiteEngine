@@ -559,6 +559,67 @@ namespace Kite::Detail::SceneExtract {
                 foliageInstanceBytes += GetPersistentGrassBendState().Map.GetBackingBytes();
             }
             MemoryTelemetryRegistry::Get().SetGauge(GetFoliageInstancesDomainId(), foliageInstanceBytes);
+
+            // 6d. Physical Water bodies & SWE wake stamps (M48-A0.2, LWC ViewOriginD rebased)
+            const auto extWaterBodies = scene.ExtractExtensionWaterBodies();
+            world.WaterBodies.reserve(extWaterBodies.size());
+            for (const auto& wb : extWaterBodies) {
+                RenderWaterBody dst;
+                dst.OwnerId = wb.OwnerId;
+                dst.WaterId = wb.WaterId;
+                dst.EntityHandle = wb.EntityHandle;
+                dst.MeshProxyId = wb.MeshProxyId;
+                dst.ContentRevision = wb.ContentRevision;
+                dst.Kind = static_cast<RenderWaterBodyKind>(static_cast<uint8_t>(wb.Kind));
+                dst.Flags = wb.Flags;
+                dst.AbsWorldOriginD = glm::dvec3(wb.WorldOriginD[0], wb.WorldOriginD[1], wb.WorldOriginD[2]);
+                dst.Position = glm::vec3(dst.AbsWorldOriginD - originD);
+                dst.BoundsMin = glm::vec3(wb.BoundsMin[0], wb.BoundsMin[1], wb.BoundsMin[2]);
+                dst.BoundsMax = glm::vec3(wb.BoundsMax[0], wb.BoundsMax[1], wb.BoundsMax[2]);
+                dst.SwellAmplitude = wb.SwellAmplitude;
+                dst.SwellWavelength = wb.SwellWavelength;
+                dst.SwellSteepness = wb.SwellSteepness;
+                dst.Choppiness = wb.Choppiness;
+                dst.WindCoupling = wb.WindCoupling;
+                dst.WindDirectionDeg = wb.WindDirectionDeg;
+                dst.WaveOctaves = wb.WaveOctaves;
+                dst.ClipmapRadiusMeters = wb.ClipmapRadiusMeters;
+                dst.ClipmapBaseCellMeters = wb.ClipmapBaseCellMeters;
+                dst.ClipmapRingCount = wb.ClipmapRingCount;
+                dst.DepthMeters = wb.DepthMeters;
+                dst.ShorelineWidth = wb.ShorelineWidth;
+                dst.FlowSpeed = wb.FlowSpeed;
+                dst.FluidDensity = wb.FluidDensity;
+                dst.AbsorptionRGB = glm::vec3(wb.AbsorptionRGB[0], wb.AbsorptionRGB[1], wb.AbsorptionRGB[2]);
+                dst.ScatterRGB = glm::vec3(wb.ScatterRGB[0], wb.ScatterRGB[1], wb.ScatterRGB[2]);
+                dst.Turbidity = wb.Turbidity;
+                dst.SubsurfaceStrength = wb.SubsurfaceStrength;
+                dst.IndexOfRefraction = wb.IndexOfRefraction;
+                dst.RefractionDistortion = wb.RefractionDistortion;
+                dst.NormalStrength = wb.NormalStrength;
+                dst.Roughness = wb.Roughness;
+                dst.FoamDepthFadeMeters = wb.FoamDepthFadeMeters;
+                dst.FoamCrestThreshold = wb.FoamCrestThreshold;
+                dst.CausticsIntensity = wb.CausticsIntensity;
+                dst.ShorelineWetnessHeight = wb.ShorelineWetnessHeight;
+                dst.MaterialPath = wb.MaterialPath;
+                world.WaterBodies.push_back(std::move(dst));
+            }
+
+            const auto extWaterWakes = scene.ExtractExtensionWaterWakeStamps();
+            world.WaterWakeStamps.reserve(extWaterWakes.size());
+            for (const auto& ws : extWaterWakes) {
+                RenderWaterWakeStamp dst;
+                dst.OwnerId = ws.OwnerId;
+                dst.StampId = ws.StampId;
+                dst.Position = glm::vec3(glm::dvec3(ws.WorldPositionD[0], ws.WorldPositionD[1], ws.WorldPositionD[2]) - originD);
+                dst.RadiusMeters = ws.RadiusMeters;
+                dst.VelocityXZ = glm::vec2(ws.VelocityXZ[0], ws.VelocityXZ[1]);
+                dst.Strength = ws.Strength;
+                dst.TurbidityDeposit = ws.TurbidityDeposit;
+                dst.Flags = ws.Flags;
+                world.WaterWakeStamps.push_back(dst);
+            }
         }
     }
 

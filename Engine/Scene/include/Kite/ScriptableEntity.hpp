@@ -360,6 +360,8 @@ namespace Kite {
         KITE_API bool SetSplinePoint(Entity splineEntity, uint32_t index, const glm::vec3& localPos, float width = -1.0f, float rollDeg = 0.0f) const;
         KITE_API bool RebuildSpline(Entity splineEntity = Entity{}) const;
         [[nodiscard]] KITE_API FoliageFellResult FellFoliageInstance(const glm::vec3& worldPos, float searchRadius = 2.0f) const;
+        [[nodiscard]] KITE_API WaterSurfaceSample SampleWaterSurface(double worldX, double worldZ) const;
+        [[nodiscard]] KITE_API WaterSurfaceSample SampleWaterSurface(const glm::vec3& worldPos) const;
 
         virtual void OnCreate() {}
         virtual void OnEnable() {}

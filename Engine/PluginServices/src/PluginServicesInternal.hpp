@@ -215,6 +215,55 @@ struct StoredVirtualSplatPage {
     std::shared_ptr<const std::vector<std::uint8_t>> Splat1RGBA;
 };
 
+struct StoredWaterBody {
+    std::uint64_t WaterId = 0;
+    std::uint64_t EntityHandle = 0;
+    std::uint64_t MeshProxyId = 0;
+    std::uint64_t ContentRevision = 1;
+    ExtensionWaterBodyKind Kind = ExtensionWaterBodyKind::Ocean;
+    std::uint32_t Flags = 0u;
+    std::array<double, 3> WorldOriginD{0.0, 0.0, 0.0};
+    std::array<float, 3> BoundsMin{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> BoundsMax{0.0f, 0.0f, 0.0f};
+    float SwellAmplitude = 0.85f;
+    float SwellWavelength = 42.0f;
+    float SwellSteepness = 0.55f;
+    float Choppiness = 0.65f;
+    float WindCoupling = 1.0f;
+    float WindDirectionDeg = 35.0f;
+    std::uint32_t WaveOctaves = 6u;
+    float ClipmapRadiusMeters = 32768.0f;
+    float ClipmapBaseCellMeters = 0.15f;
+    std::uint32_t ClipmapRingCount = 10u;
+    float DepthMeters = 12.0f;
+    float ShorelineWidth = 1.5f;
+    float FlowSpeed = 0.0f;
+    float FluidDensity = 1000.0f;
+    std::array<float, 3> AbsorptionRGB{0.35f, 0.09f, 0.05f};
+    std::array<float, 3> ScatterRGB{0.02f, 0.14f, 0.18f};
+    float Turbidity = 0.18f;
+    float SubsurfaceStrength = 0.65f;
+    float IndexOfRefraction = 1.333f;
+    float RefractionDistortion = 0.35f;
+    float NormalStrength = 1.0f;
+    float Roughness = 0.04f;
+    float FoamDepthFadeMeters = 1.2f;
+    float FoamCrestThreshold = 0.55f;
+    float CausticsIntensity = 1.0f;
+    float ShorelineWetnessHeight = 0.45f;
+    std::string MaterialPath;
+};
+
+struct StoredWaterWakeStamp {
+    std::uint64_t StampId = 0;
+    std::array<double, 3> WorldPositionD{0.0, 0.0, 0.0};
+    float RadiusMeters = 1.0f;
+    std::array<float, 2> VelocityXZ{0.0f, 0.0f};
+    float Strength = 1.0f;
+    float TurbidityDeposit = 0.0f;
+    std::uint32_t Flags = 0u;
+};
+
 struct OwnerProceduralBucket {
     std::shared_ptr<void> CodeLease;
     std::unordered_map<std::uint64_t, StoredProceduralProxy> Proxies;
@@ -223,6 +272,8 @@ struct OwnerProceduralBucket {
     std::vector<StoredFoliageBendStamp> BendStamps;
     std::unordered_map<std::uint64_t, StoredVirtualGeometryTile> VirtualGeometryTiles;
     std::unordered_map<std::uint64_t, StoredVirtualSplatPage> VirtualSplatPages;
+    std::unordered_map<std::uint64_t, StoredWaterBody> WaterBodies;
+    std::vector<StoredWaterWakeStamp> WaterWakeStamps;
 };
 
 // EnTT owns one host-compiled wrapper pool storing non-owning TypeBucket*
@@ -535,6 +586,7 @@ public:
     std::uint64_t NextProceduralProxyId = 1;
     std::uint64_t NextProceduralTextureId = 1;
     std::uint64_t NextInstancedBatchId = 1;
+    std::uint64_t NextWaterBodyId = 1;
     bool Running = false, Faulted = false;
     unsigned Transactions = 0;
 
@@ -1133,6 +1185,74 @@ public:
                 out.CodeLease = bucket.CodeLease;
                 out.Splat0RGBA = p.Splat0RGBA;
                 out.Splat1RGBA = p.Splat1RGBA;
+                output.push_back(std::move(out));
+            }
+        }
+    }
+
+    void ExtractWaterBodies(std::vector<ExtensionWaterBody>& output) const override {
+        for (const auto& [owner, bucket] : ProceduralBuckets) {
+            if (!State->Access(owner) || !bucket.CodeLease) continue;
+            for (const auto& [waterId, w] : bucket.WaterBodies) {
+                (void)waterId;
+                ExtensionWaterBody out;
+                out.OwnerId = owner;
+                out.WaterId = w.WaterId;
+                out.EntityHandle = w.EntityHandle;
+                out.MeshProxyId = w.MeshProxyId;
+                out.ContentRevision = w.ContentRevision;
+                out.CodeLease = bucket.CodeLease;
+                out.Kind = w.Kind;
+                out.Flags = w.Flags;
+                out.WorldOriginD = w.WorldOriginD;
+                out.BoundsMin = w.BoundsMin;
+                out.BoundsMax = w.BoundsMax;
+                out.SwellAmplitude = w.SwellAmplitude;
+                out.SwellWavelength = w.SwellWavelength;
+                out.SwellSteepness = w.SwellSteepness;
+                out.Choppiness = w.Choppiness;
+                out.WindCoupling = w.WindCoupling;
+                out.WindDirectionDeg = w.WindDirectionDeg;
+                out.WaveOctaves = w.WaveOctaves;
+                out.ClipmapRadiusMeters = w.ClipmapRadiusMeters;
+                out.ClipmapBaseCellMeters = w.ClipmapBaseCellMeters;
+                out.ClipmapRingCount = w.ClipmapRingCount;
+                out.DepthMeters = w.DepthMeters;
+                out.ShorelineWidth = w.ShorelineWidth;
+                out.FlowSpeed = w.FlowSpeed;
+                out.FluidDensity = w.FluidDensity;
+                out.AbsorptionRGB = w.AbsorptionRGB;
+                out.ScatterRGB = w.ScatterRGB;
+                out.Turbidity = w.Turbidity;
+                out.SubsurfaceStrength = w.SubsurfaceStrength;
+                out.IndexOfRefraction = w.IndexOfRefraction;
+                out.RefractionDistortion = w.RefractionDistortion;
+                out.NormalStrength = w.NormalStrength;
+                out.Roughness = w.Roughness;
+                out.FoamDepthFadeMeters = w.FoamDepthFadeMeters;
+                out.FoamCrestThreshold = w.FoamCrestThreshold;
+                out.CausticsIntensity = w.CausticsIntensity;
+                out.ShorelineWetnessHeight = w.ShorelineWetnessHeight;
+                out.MaterialPath = w.MaterialPath;
+                output.push_back(std::move(out));
+            }
+        }
+    }
+
+    void ExtractWaterWakeStamps(std::vector<ExtensionWaterWakeStamp>& output) const override {
+        for (const auto& [owner, bucket] : ProceduralBuckets) {
+            if (!State->Access(owner) || !bucket.CodeLease) continue;
+            for (const auto& st : bucket.WaterWakeStamps) {
+                ExtensionWaterWakeStamp out;
+                out.OwnerId = owner;
+                out.StampId = st.StampId;
+                out.CodeLease = bucket.CodeLease;
+                out.WorldPositionD = st.WorldPositionD;
+                out.RadiusMeters = st.RadiusMeters;
+                out.VelocityXZ = st.VelocityXZ;
+                out.Strength = st.Strength;
+                out.TurbidityDeposit = st.TurbidityDeposit;
+                out.Flags = st.Flags;
                 output.push_back(std::move(out));
             }
         }

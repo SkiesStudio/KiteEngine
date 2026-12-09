@@ -133,6 +133,16 @@ std::vector<ExtensionVirtualSplatPage> SceneData::ExtractExtensionVirtualSplatPa
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractVirtualSplatPages(pages);
     return pages;
 }
+std::vector<ExtensionWaterBody> SceneData::ExtractExtensionWaterBodies() const {
+    std::vector<ExtensionWaterBody> bodies;
+    for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractWaterBodies(bodies);
+    return bodies;
+}
+std::vector<ExtensionWaterWakeStamp> SceneData::ExtractExtensionWaterWakeStamps() const {
+    std::vector<ExtensionWaterWakeStamp> stamps;
+    for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractWaterWakeStamps(stamps);
+    return stamps;
+}
 void SceneData::BeginExtensionTransaction() {
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->BeginTransaction();
 }

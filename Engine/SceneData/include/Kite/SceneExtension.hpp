@@ -197,6 +197,66 @@ struct ExtensionVirtualSplatPage {
     std::shared_ptr<const std::vector<std::uint8_t>> Splat1RGBA;
 };
 
+enum class ExtensionWaterBodyKind : std::uint8_t {
+    Ocean = 0,
+    Lake = 1,
+    River = 2,
+    Volume = 3
+};
+
+struct ExtensionWaterBody {
+    std::uint64_t OwnerId = 0;
+    std::uint64_t WaterId = 0;
+    std::uint64_t EntityHandle = 0;
+    std::uint64_t MeshProxyId = 0;
+    std::uint64_t ContentRevision = 1;
+    std::shared_ptr<void> CodeLease;
+    ExtensionWaterBodyKind Kind = ExtensionWaterBodyKind::Ocean;
+    std::uint32_t Flags = 0u;
+    std::array<double, 3> WorldOriginD{0.0, 0.0, 0.0};
+    std::array<float, 3> BoundsMin{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> BoundsMax{0.0f, 0.0f, 0.0f};
+    float SwellAmplitude = 0.85f;
+    float SwellWavelength = 42.0f;
+    float SwellSteepness = 0.55f;
+    float Choppiness = 0.65f;
+    float WindCoupling = 1.0f;
+    float WindDirectionDeg = 35.0f;
+    std::uint32_t WaveOctaves = 6u;
+    float ClipmapRadiusMeters = 32768.0f;
+    float ClipmapBaseCellMeters = 0.15f;
+    std::uint32_t ClipmapRingCount = 10u;
+    float DepthMeters = 12.0f;
+    float ShorelineWidth = 1.5f;
+    float FlowSpeed = 0.0f;
+    float FluidDensity = 1000.0f;
+    std::array<float, 3> AbsorptionRGB{0.35f, 0.09f, 0.05f};
+    std::array<float, 3> ScatterRGB{0.02f, 0.14f, 0.18f};
+    float Turbidity = 0.18f;
+    float SubsurfaceStrength = 0.65f;
+    float IndexOfRefraction = 1.333f;
+    float RefractionDistortion = 0.35f;
+    float NormalStrength = 1.0f;
+    float Roughness = 0.04f;
+    float FoamDepthFadeMeters = 1.2f;
+    float FoamCrestThreshold = 0.55f;
+    float CausticsIntensity = 1.0f;
+    float ShorelineWetnessHeight = 0.45f;
+    std::string MaterialPath;
+};
+
+struct ExtensionWaterWakeStamp {
+    std::uint64_t OwnerId = 0;
+    std::uint64_t StampId = 0;
+    std::shared_ptr<void> CodeLease;
+    std::array<double, 3> WorldPositionD{0.0, 0.0, 0.0};
+    float RadiusMeters = 1.0f;
+    std::array<float, 2> VelocityXZ{0.0f, 0.0f};
+    float Strength = 1.0f;
+    float TurbidityDeposit = 0.0f;
+    std::uint32_t Flags = 0u;
+};
+
 // Host-owned implementations isolate optional systems from the data/simulation
 // layers. Extension objects retain any executable code required by their data.
 class SceneExtension {
@@ -220,6 +280,8 @@ public:
     virtual void ExtractFoliageBendStamps(std::vector<ExtensionFoliageBendStamp>&) const {}
     virtual void ExtractVirtualGeometryTiles(std::vector<ExtensionVirtualGeometryTile>&) const {}
     virtual void ExtractVirtualSplatPages(std::vector<ExtensionVirtualSplatPage>&) const {}
+    virtual void ExtractWaterBodies(std::vector<ExtensionWaterBody>&) const {}
+    virtual void ExtractWaterWakeStamps(std::vector<ExtensionWaterWakeStamp>&) const {}
     virtual void BeginTransaction() {}
     virtual bool EndTransaction(bool) { return true; }
 };
