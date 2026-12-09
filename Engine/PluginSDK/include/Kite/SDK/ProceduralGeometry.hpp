@@ -67,6 +67,24 @@ enum class ProceduralTextureFormat : std::uint32_t {
     R32_FLOAT = 4
 };
 
+struct TextureStagingSlicePOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint64_t SliceHandle;
+    void* MappedPtr;
+    std::uint64_t ByteSize;
+    std::uint32_t RowPitchBytes;
+    std::uint32_t BytesPerPixel;
+    std::uint32_t Width;
+    std::uint32_t Height;
+    std::uint32_t Layer;
+    std::uint32_t OffsetX;
+    std::uint32_t OffsetY;
+    std::uint32_t Reserved;
+};
+static_assert(std::is_standard_layout_v<TextureStagingSlicePOD> &&
+              std::is_trivially_copyable_v<TextureStagingSlicePOD>);
+
 struct ProceduralTextureDescPOD {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -436,6 +454,13 @@ struct ProceduralGeometryService {
         std::uint64_t clipmapId);
     ProceduralGeometryStatus (*PushTerrainDeformStamps)(void* user, std::uint64_t owner, std::uint64_t sceneId,
         const TerrainDeformStampPOD* stamps, std::uint32_t stampCount);
+    ProceduralGeometryStatus (*AcquireTextureStagingSlice)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t textureId, std::uint32_t layer, std::uint32_t x, std::uint32_t y,
+        std::uint32_t width, std::uint32_t height, TextureStagingSlicePOD* outSlice);
+    ProceduralGeometryStatus (*CommitTextureStagingSlice)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t sliceHandle);
+    ProceduralGeometryStatus (*DiscardTextureStagingSlice)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t sliceHandle);
 };
 static_assert(std::is_standard_layout_v<ProceduralGeometryService> &&
               std::is_trivially_copyable_v<ProceduralGeometryService>);

@@ -48,10 +48,22 @@ enum class ExtensionProceduralTextureFormat : std::uint8_t {
     R32_FLOAT = 4
 };
 
+struct ExtensionProceduralTextureSubrect {
+    std::uint32_t Layer = 0u;
+    std::uint32_t X = 0u;
+    std::uint32_t Y = 0u;
+    std::uint32_t Width = 0u;
+    std::uint32_t Height = 0u;
+    std::uint32_t RowPitchBytes = 0u;
+    std::uint64_t UpdateSeq = 0ull;
+    std::shared_ptr<const std::vector<std::uint8_t>> Pixels;
+};
+
 struct ExtensionProceduralTexture {
     std::uint64_t OwnerId = 0;
     std::uint64_t TextureId = 0;
     std::uint64_t ContentRevision = 0;
+    std::uint64_t LastUpdateSeq = 0;
     std::shared_ptr<void> CodeLease;
     std::uint32_t Width = 0;
     std::uint32_t Height = 0;
@@ -61,6 +73,7 @@ struct ExtensionProceduralTexture {
     ExtensionProceduralTextureFormat Format = ExtensionProceduralTextureFormat::RGBA8_UNORM;
     bool SRGB = false;
     std::shared_ptr<const std::vector<std::uint8_t>> Pixels;
+    std::vector<ExtensionProceduralTextureSubrect> PendingSubrects;
     std::vector<std::string> AssetPaths;
 };
 

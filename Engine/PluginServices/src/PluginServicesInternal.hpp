@@ -137,6 +137,7 @@ struct StoredProceduralProxy {
 struct StoredProceduralTexture {
     std::uint64_t TextureId = 0;
     std::uint64_t ContentRevision = 1;
+    std::uint64_t LastUpdateSeq = 0;
     std::uint32_t Width = 0;
     std::uint32_t Height = 0;
     std::uint32_t ArrayLayers = 1;
@@ -144,8 +145,24 @@ struct StoredProceduralTexture {
     bool FromAssets = false;
     ExtensionProceduralTextureFormat Format = ExtensionProceduralTextureFormat::RGBA8_UNORM;
     bool SRGB = false;
+    std::shared_ptr<std::vector<std::uint8_t>> MutablePixels;
     std::shared_ptr<const std::vector<std::uint8_t>> Pixels;
+    std::vector<ExtensionProceduralTextureSubrect> RecentSubrects;
     std::vector<std::string> AssetPaths;
+};
+
+struct PendingTextureStagingSlice {
+    std::uint64_t SliceHandle = 0;
+    std::uint64_t TextureId = 0;
+    std::uint32_t Layer = 0;
+    std::uint32_t X = 0;
+    std::uint32_t Y = 0;
+    std::uint32_t Width = 0;
+    std::uint32_t Height = 0;
+    std::uint32_t RowPitchBytes = 0;
+    std::uint32_t BytesPerPixel = 0;
+    std::shared_ptr<void> CodeLease;
+    std::shared_ptr<std::vector<std::uint8_t>> Buffer;
 };
 
 struct StoredInstancedBatch {
@@ -323,6 +340,9 @@ struct OwnerProceduralBucket {
     std::vector<StoredWaterWakeStamp> WaterWakeStamps;
     std::unordered_map<std::uint64_t, StoredTerrainClipmap> TerrainClipmaps;
     std::vector<StoredTerrainDeformStamp> TerrainDeformStamps;
+    std::uint64_t NextStagingSliceHandle = 1;
+    std::unordered_map<std::uint64_t, PendingTextureStagingSlice> ActiveStagingSlices;
+    std::vector<std::shared_ptr<std::vector<std::uint8_t>>> StagingRecyclePool;
 };
 
 // EnTT owns one host-compiled wrapper pool storing non-owning TypeBucket*
@@ -1119,6 +1139,7 @@ public:
                 out.OwnerId = owner;
                 out.TextureId = t.TextureId;
                 out.ContentRevision = t.ContentRevision;
+                out.LastUpdateSeq = t.LastUpdateSeq;
                 out.CodeLease = bucket.CodeLease;
                 out.Width = t.Width;
                 out.Height = t.Height;
@@ -1128,6 +1149,7 @@ public:
                 out.Format = t.Format;
                 out.SRGB = t.SRGB;
                 out.Pixels = t.Pixels;
+                out.PendingSubrects = t.RecentSubrects;
                 out.AssetPaths = t.AssetPaths;
                 output.push_back(std::move(out));
             }
@@ -1414,6 +1436,7 @@ inline bool IsFiniteQuat4(const float* q) {
 
 void InitProceduralGeometryService(PluginServiceSession::State& state);
 void InitProceduralGeometryService_Nanite(PluginServiceSession::State& state);
+void InitProceduralGeometryService_Staging(PluginServiceSession::State& state);
 void InitAssetIOService(PluginServiceSession::State& state);
 void InitPhysicsServiceExtensions(PluginServiceSession::State& state);
 void DestroyOwnerPluginPhysicsBodies(PluginServiceSession::State& state, std::uint64_t owner);

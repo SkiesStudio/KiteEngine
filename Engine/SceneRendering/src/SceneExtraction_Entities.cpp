@@ -239,10 +239,46 @@ namespace Kite::Detail::SceneExtract {
                     const ProceduralTextureCacheKey key{ pt.OwnerId, pt.TextureId };
                     auto& cached = gpuCache.Textures[key];
                     if (!cached.Texture || !cached.Texture->IsValid() || cached.ContentRevision != pt.ContentRevision) {
-                        uint64_t bytes = 0;
-                        cached.Texture = BuildProceduralRHITexture(pt, bytes);
+                        bool patchedInPlace = false;
+                        const bool compatibleTex =
+                            cached.MutableTexture && cached.MutableTexture->IsValid() &&
+                            !pt.FromAssets &&
+                            cached.Width == pt.Width &&
+                            cached.Height == pt.Height &&
+                            cached.ArrayLayers == pt.ArrayLayers &&
+                            cached.Format == pt.Format &&
+                            cached.SRGB == pt.SRGB &&
+                            !pt.PendingSubrects.empty() &&
+                            cached.AppliedUpdateSeq < pt.LastUpdateSeq &&
+                            (pt.LastUpdateSeq - cached.AppliedUpdateSeq) <= pt.PendingSubrects.size() &&
+                            pt.PendingSubrects.front().UpdateSeq <= (cached.AppliedUpdateSeq + 1ull);
+                        if (compatibleTex) {
+                            patchedInPlace = true;
+                            for (const auto& sub : pt.PendingSubrects) {
+                                if (sub.UpdateSeq <= cached.AppliedUpdateSeq) continue;
+                                if (!sub.Pixels ||
+                                    !cached.MutableTexture->UploadRegion2D(
+                                        sub.Layer, sub.X, sub.Y, sub.Width, sub.Height,
+                                        sub.Pixels->data(), sub.RowPitchBytes, sub.Pixels->size())) {
+                                    patchedInPlace = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!patchedInPlace) {
+                            uint64_t bytes = 0;
+                            auto built = BuildProceduralRHITexture(pt, bytes);
+                            cached.MutableTexture = std::const_pointer_cast<RHI::RHITexture>(built);
+                            cached.Texture = std::move(built);
+                            cached.ByteSize = bytes;
+                            cached.Width = pt.Width;
+                            cached.Height = pt.Height;
+                            cached.ArrayLayers = pt.ArrayLayers;
+                            cached.Format = pt.Format;
+                            cached.SRGB = pt.SRGB;
+                        }
+                        cached.AppliedUpdateSeq = pt.LastUpdateSeq;
                         cached.ContentRevision = pt.ContentRevision;
-                        cached.ByteSize = bytes;
                     }
                     cached.LastUsedTick = currentTick;
                     if (cached.Texture) {

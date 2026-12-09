@@ -388,6 +388,13 @@ namespace Kite {
                 }
             }
         }
+
+        // Non-template exported entrypoint so callers outside KiteEngine.dll can fan out over enkiTS safely.
+        KITE_API static void ParallelForRangeCallback(
+            u32 count,
+            u32 minRange,
+            void (*rangeWork)(u32 start, u32 end, u32 threadNum, void* user),
+            void* user);
     };
 
 }

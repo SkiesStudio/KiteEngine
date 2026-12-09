@@ -692,4 +692,18 @@ namespace Kite {
         s_OwnerThreadId = std::this_thread::get_id();
     }
 
+    void JobSystem::ParallelForRangeCallback(
+        u32 count,
+        u32 minRange,
+        void (*rangeWork)(u32 start, u32 end, u32 threadNum, void* user),
+        void* user) {
+        if (!rangeWork || count == 0u) return;
+        ParallelForRange(
+            count,
+            [rangeWork, user](u32 start, u32 end, u32 threadNum) {
+                rangeWork(start, end, threadNum, user);
+            },
+            (std::max)(1u, minRange));
+    }
+
 }

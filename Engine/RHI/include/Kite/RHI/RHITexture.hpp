@@ -349,6 +349,14 @@ namespace Kite::RHI {
         KITE_API bool UploadVolume3D(const void* data,
                                      size_t dataBytes,
                                      nri::StageBits afterStages = nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER);
+        KITE_API bool UploadRegion2D(uint32_t layer,
+                                     uint32_t x,
+                                     uint32_t y,
+                                     uint32_t width,
+                                     uint32_t height,
+                                     const void* data,
+                                     uint32_t srcRowPitchBytes,
+                                     size_t dataBytes);
 
         // Returns native platform descriptor handle (e.g. D3D12_CPU_DESCRIPTOR_HANDLE ptr for SRV)
         KITE_API uint64_t GetNativeSRVHandle() const;

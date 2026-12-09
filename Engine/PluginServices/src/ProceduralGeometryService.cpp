@@ -239,7 +239,9 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         tex.AssetPaths.clear();
         auto copy = std::make_shared<std::vector<std::uint8_t>>(expectedBytes);
         std::memcpy(copy->data(), desc->PixelData, static_cast<std::size_t>(expectedBytes));
+        tex.MutablePixels = copy;
         tex.Pixels = std::move(copy);
+        tex.RecentSubrects.clear();
         ++tex.ContentRevision;
         if (outTextureId) *outTextureId = assignedId;
         return SDK::ProceduralGeometryStatus::Ok;
@@ -279,7 +281,9 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         tex.FromAssets = true;
         tex.Format = ExtensionProceduralTextureFormat::RGBA8_UNORM;
         tex.SRGB = srgb;
+        tex.MutablePixels.reset();
         tex.Pixels.reset();
+        tex.RecentSubrects.clear();
         tex.AssetPaths = std::move(copiedPaths);
         ++tex.ContentRevision;
         if (outTextureId) *outTextureId = assignedId;
@@ -310,17 +314,33 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         const std::uint64_t requiredBytes = srcRowBytes * height;
         if (!pixelData || byteSize < requiredBytes) return SDK::ProceduralGeometryStatus::InvalidArgument;
 
-        auto nextPixels = std::make_shared<std::vector<std::uint8_t>>(*tex.Pixels);
         const std::size_t sliceStride = static_cast<std::size_t>(tex.Width) * tex.Height * bpp;
         const std::size_t dstRowStride = static_cast<std::size_t>(tex.Width) * bpp;
         const auto* src = static_cast<const std::uint8_t*>(pixelData);
-        std::uint8_t* dstSlice = nextPixels->data() + static_cast<std::size_t>(layer) * sliceStride;
-        for (std::uint32_t row = 0; row < height; ++row) {
-            std::memcpy(dstSlice + (static_cast<std::size_t>(y + row) * dstRowStride) + static_cast<std::size_t>(x) * bpp,
-                        src + static_cast<std::size_t>(row) * srcRowBytes,
-                        static_cast<std::size_t>(srcRowBytes));
+        if (tex.MutablePixels && tex.Pixels.get() == tex.MutablePixels.get()) {
+            std::uint8_t* dstSlice = tex.MutablePixels->data() + static_cast<std::size_t>(layer) * sliceStride;
+            for (std::uint32_t row = 0; row < height; ++row) {
+                std::memcpy(dstSlice + (static_cast<std::size_t>(y + row) * dstRowStride) + static_cast<std::size_t>(x) * bpp,
+                            src + static_cast<std::size_t>(row) * srcRowBytes,
+                            static_cast<std::size_t>(srcRowBytes));
+            }
         }
-        tex.Pixels = std::move(nextPixels);
+        auto patchBytes = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(requiredBytes));
+        std::memcpy(patchBytes->data(), src, static_cast<std::size_t>(requiredBytes));
+        ++tex.LastUpdateSeq;
+        ExtensionProceduralTextureSubrect patch{};
+        patch.Layer = layer;
+        patch.X = x;
+        patch.Y = y;
+        patch.Width = width;
+        patch.Height = height;
+        patch.RowPitchBytes = static_cast<std::uint32_t>(srcRowBytes);
+        patch.UpdateSeq = tex.LastUpdateSeq;
+        patch.Pixels = std::move(patchBytes);
+        if (tex.RecentSubrects.size() >= 128u) {
+            tex.RecentSubrects.erase(tex.RecentSubrects.begin());
+        }
+        tex.RecentSubrects.push_back(std::move(patch));
         ++tex.ContentRevision;
         return SDK::ProceduralGeometryStatus::Ok;
     };
@@ -596,6 +616,7 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
     };
 
     InitProceduralGeometryService_Nanite(state);
+    InitProceduralGeometryService_Staging(state);
 
     state.ProceduralApi.UpsertWaterBody = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
                                              std::uint64_t waterId, const SDK::WaterBodyDescPOD* desc,

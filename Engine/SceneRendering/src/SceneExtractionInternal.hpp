@@ -103,8 +103,15 @@ namespace Kite::Detail::SceneExtract {
     };
     struct CachedProceduralTexture {
         uint64_t ContentRevision = 0;
+        uint64_t AppliedUpdateSeq = 0;
         uint64_t ByteSize = 0;
         uint64_t LastUsedTick = 0;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint32_t ArrayLayers = 1;
+        ExtensionProceduralTextureFormat Format = ExtensionProceduralTextureFormat::RGBA8_UNORM;
+        bool SRGB = false;
+        std::shared_ptr<RHI::RHITexture> MutableTexture;
         std::shared_ptr<const RHI::RHITexture> Texture;
     };
     struct ProceduralGPUCacheState {

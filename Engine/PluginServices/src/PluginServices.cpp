@@ -590,6 +590,37 @@ bool PluginServiceSession::Bind(std::string& error) {
         return readCount;
     };
     api.SubmitDebugLines = SubmitDebugLinesImpl;
+    api.SubmitParallelFor = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                               std::uint32_t itemCount, std::uint32_t minRange,
+                               void (*rangeWork)(std::uint32_t, std::uint32_t, std::uint32_t, void*),
+                               void* userData) -> bool {
+        return Checked([&] {
+            auto* state = Access(user, owner);
+            if (!state || !rangeWork || !SceneData::FindInstance(sceneId) || !JobSystem::IsInitialized()) return false;
+            if (state->Thread != std::this_thread::get_id() || JobSystem::GetActiveTaskDepth() != 0) return false;
+            if (!state->AcceptJobs) return false;
+            auto context = state->EnsureOwner(owner);
+            if (!context || !context->Code) return false;
+            auto codePin = context->Code;
+            const std::uint32_t grain = (minRange > 0u) ? minRange : 1u;
+            struct ParallelForThunkCtx {
+                void (*Work)(std::uint32_t, std::uint32_t, std::uint32_t, void*) = nullptr;
+                void* UserData = nullptr;
+            } thunk{ rangeWork, userData };
+            JobSystem::ParallelForRangeCallback(
+                itemCount,
+                grain,
+                [](u32 start, u32 end, u32 threadIndex, void* ctxPtr) {
+                    const auto* c = static_cast<const ParallelForThunkCtx*>(ctxPtr);
+                    Checked([&] {
+                        c->Work(start, end, threadIndex, c->UserData);
+                        return true;
+                    });
+                },
+                &thunk);
+            return true;
+        });
+    };
     m_State->SimScaleService = {};
     m_State->SimScaleService.StructSize = sizeof(SDK::SimulationScaleService);
     m_State->SimScaleService.Version = SDK::Version;

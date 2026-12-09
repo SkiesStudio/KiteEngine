@@ -394,10 +394,11 @@ namespace Kite {
                 texDesc.MipLevels = 1u;
                 texDesc.ArrayLayers = 1u;
                 texDesc.Format = rhiFmt;
-                texDesc.Usage = RHI::RHITextureUsage::ShaderResource;
+                texDesc.Usage = RHI::RHITextureUsage::ShaderResource | RHI::RHITextureUsage::CopyDest;
                 texDesc.DebugName = "ProceduralTexture2D";
             }
             texDesc.IsTextureArray = isArray;
+            texDesc.Usage = texDesc.Usage | RHI::RHITextureUsage::CopyDest;
             auto texture = std::make_shared<RHI::RHITexture>();
             if (!texture->Init(texDesc)) {
                 return fallback();

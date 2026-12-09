@@ -87,8 +87,13 @@ struct RuntimeServices {
     std::uint32_t (*BatchSetTransforms)(void* user, std::uint64_t owner, const EntityRef* entities, const Transform* transforms, std::uint32_t count);
     std::uint32_t (*BatchGetLinearVelocities)(void* user, std::uint64_t owner, const EntityRef* entities, float* outVelocities3, std::uint32_t count);
     bool (*SubmitDebugLines)(void* user, std::uint64_t owner, std::uint64_t sceneId, const char* channel, const DebugLineDesc* lines, std::uint32_t count);
+    bool (*SubmitParallelFor)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                              std::uint32_t itemCount, std::uint32_t minRange,
+                              void (*rangeWork)(std::uint32_t start, std::uint32_t end, std::uint32_t threadIndex, void* userData),
+                              void* userData);
 };
 inline constexpr std::uint32_t kRuntimeServicesV1Size = static_cast<std::uint32_t>(offsetof(RuntimeServices, BatchGetTransforms));
+inline constexpr std::uint32_t kRuntimeServicesV2Size = static_cast<std::uint32_t>(offsetof(RuntimeServices, SubmitParallelFor));
 static_assert(std::is_standard_layout_v<RuntimeServices> && std::is_trivially_copyable_v<RuntimeServices>);
 using InspectorDraw = void (*)(void* user, EntityRef entity, void* component);
 struct EditorServices {
