@@ -1,5 +1,6 @@
 #include "SceneVFXSystemInternal.hpp"
 #include <Kite/JobSystem.hpp>
+#include <Kite/WorldQueryRegistry.hpp>
 
 namespace Kite {
     using namespace VFXDetail;
@@ -751,10 +752,21 @@ namespace Kite {
             }
 
             const auto pending = cvfx.Driver.ConsumePendingEvents();
+            const auto& originD = scene.GetWorldOriginFrame().OriginD;
             for (const auto& ev : pending) {
                 const VFXInstanceHandle target =
                     (ev.Type == CharacterVFXTriggerEvent::Kind::Footstep) ? cvfx.FootstepHandle : cvfx.LandingHandle;
-                EmitBurst(target, ev.BurstCount, ev.WorldPosition, ev.WorldRotation);
+                glm::vec3 emitPos = ev.WorldPosition;
+                uint32_t emitCount = ev.BurstCount;
+                const WaterSurfaceSample ws = WorldQueryRegistry::SampleWaterSurfaceD(
+                    scene.GetInstanceId(),
+                    originD.x + static_cast<double>(ev.WorldPosition.x),
+                    originD.z + static_cast<double>(ev.WorldPosition.z));
+                if (ws.Valid && (originD.y + static_cast<double>(ev.WorldPosition.y)) <= ws.SurfaceHeightD + 0.15) {
+                    emitPos.y = static_cast<float>(ws.SurfaceHeightD - originD.y);
+                    emitCount = (std::min)(64u, (std::max)(8u, ev.BurstCount * 2u));
+                }
+                EmitBurst(target, emitCount, emitPos, ev.WorldRotation);
             }
 
             if (auto* footInst = GetInstance(cvfx.FootstepHandle)) {

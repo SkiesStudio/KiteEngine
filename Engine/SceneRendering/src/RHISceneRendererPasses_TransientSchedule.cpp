@@ -292,6 +292,9 @@ namespace Kite {
         const auto& water = s.water;
         if (water.UseWater) {
             ensurePostOpaqueDepthReady("Water");
+            if (water.UseCaustics && tp.ResOpaqueDepth != kInvalidTRes) {
+                addSeqPass("WaterCaustics", { { tp.ResOpaqueDepth, TUsage::ShaderResource, TAccess::Read } });
+            }
             if (tp.ResOpaqueColor != kInvalidTRes) {
                 addSeqPass("WaterBackdropCopy", { { tp.ResOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
             }
@@ -317,6 +320,15 @@ namespace Kite {
             std::vector<TGraph::Use> vfxUses;
             pushPostOpaqueDepthRead(vfxUses);
             addSeqPass("VFXTranslucent", std::move(vfxUses));
+        }
+
+        if (water.UseWater && water.UseUnderwater && tp.ResOpaqueColor != kInvalidTRes) {
+            addSeqPass("UnderwaterCopy", { { tp.ResOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+            std::vector<TGraph::Use> uwUses{
+                { tp.ResOpaqueColor, TUsage::ShaderResource, TAccess::Read }
+            };
+            pushPostOpaqueDepthRead(uwUses);
+            addSeqPass("UnderwaterPost", std::move(uwUses));
         }
 
         if (pp.UseAutoExposure && !base.UseToneMap && !base.UseFXAA && tp.ResOpaqueColor != kInvalidTRes) {

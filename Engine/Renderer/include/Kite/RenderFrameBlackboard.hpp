@@ -586,6 +586,7 @@ namespace Kite {
         bool ActiveAsyncCompute = false;
         bool NeedsBackdropCopy = false;
         bool BackdropNeedsDepthCopy = false;
+        bool CausticsNeedsDepthCopy = false;
         bool HasSkyViewLUT = false;
         bool HasWaterReflectionTex = false;
 
@@ -594,11 +595,13 @@ namespace Kite {
         uint32_t QualityTier = 2u;
         uint32_t FFTResolution = 256u;
         uint32_t WakeGridResolution = 512u;
-        float WakeCoverageMeters = 64.0f;
+        float WakeCoverageMeters = 96.0f;
         float PrimaryWaterSurfaceY = 0.0f;
+        float PrimaryWaterSwellAmp = 0.45f;
+        float PrimaryWaterWetnessHeight = 0.45f;
         float CameraSplitFraction = 0.0f;
         float PrimaryWaterTurbidity = 0.18f;
-        glm::vec2 WakeOriginXZ{ -32.0f, -32.0f };
+        glm::vec2 WakeOriginXZ{ -48.0f, -48.0f };
         glm::vec3 PrimaryAbsorptionRGB{ 0.35f, 0.09f, 0.05f };
         glm::vec3 PrimaryScatterRGB{ 0.02f, 0.14f, 0.18f };
         glm::mat4 PlanarReflectedViewProj{ 1.0f };

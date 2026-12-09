@@ -5,8 +5,11 @@
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/VolumetricCloudPass.hpp"
+#include "Passes/WaterCausticsPass.hpp"
 #include "Passes/WaterReflectionPass.hpp"
 #include "Passes/WaterRenderPass.hpp"
+#include "Passes/WaterSimulationPass.hpp"
+#include "Passes/UnderwaterPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include <Kite/LightingComponents.hpp>
 #include "Passes/GeometrySurfacePass.hpp"
@@ -429,10 +432,34 @@ namespace Kite {
                 water.Width = width;
                 water.Height = height;
                 water.PrimaryWaterSurfaceY = primaryWater->Position.y;
+                water.PrimaryWaterSwellAmp = primaryWater->SwellAmplitude;
+                water.PrimaryWaterWetnessHeight = primaryWater->ShorelineWetnessHeight;
                 water.PrimaryWaterTurbidity = primaryWater->Turbidity;
                 water.PrimaryAbsorptionRGB = primaryWater->AbsorptionRGB;
                 water.PrimaryScatterRGB = primaryWater->ScatterRGB;
                 water.UseOceanClipmap = (primaryWater->Kind == RenderWaterBodyKind::Ocean);
+                water.ActiveAsyncCompute = settings.EnableAsyncCompute && m_Device && m_Device->HasHardwareComputeQueue();
+                water.UseFFT = !base.PlanarActive &&
+                    (primaryWater->Flags & RenderWaterFlags::EnableFFT) != 0u &&
+                    m_WaterSimulationPass && m_WaterSimulationPass->IsInitialized();
+                water.UseWakeSim = !base.PlanarActive &&
+                    m_WaterSimulationPass && m_WaterSimulationPass->IsInitialized();
+                water.UseCaustics = !base.CaptureActive && !base.PlanarActive && base.SampleCount == 1 &&
+                    (primaryWater->Flags & RenderWaterFlags::EnableCaustics) != 0u &&
+                    primaryWater->CausticsIntensity > 0.001f &&
+                    inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
+                    (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+                    m_WaterCausticsPass && m_WaterCausticsPass->IsInitialized();
+                const float maxUnderwaterY = primaryWater->Position.y +
+                    (std::max)(0.45f, primaryWater->SwellAmplitude * 1.6f + 0.35f);
+                water.CameraSubmerged = (primaryWater->Flags & RenderWaterFlags::AffectsCameraUnderwater) != 0u &&
+                    (relCamPos.y < primaryWater->Position.y);
+                water.UseUnderwater = !base.CaptureActive && !base.PlanarActive && base.SampleCount == 1 &&
+                    (primaryWater->Flags & RenderWaterFlags::AffectsCameraUnderwater) != 0u &&
+                    (relCamPos.y <= maxUnderwaterY) &&
+                    inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
+                    (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+                    m_UnderwaterPass && m_UnderwaterPass->IsInitialized();
                 water.UsePlanarReflection = !base.CaptureActive && !base.PlanarActive &&
                     settings.EnablePlanarReflections &&
                     (primaryWater->Flags & RenderWaterFlags::EnableReflections) != 0u &&

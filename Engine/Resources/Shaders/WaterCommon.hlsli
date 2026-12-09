@@ -15,6 +15,7 @@ static const float kWaterSpreadAngles[8] = {
 
 // Shared 768-byte (aligned) water surface uniform block for WaterRenderPass & WaterSurface.hlsl.
 // Root CBV b0, space0 (2 DWORDs).
+#ifndef KITE_WATER_CUSTOM_CBUFFER
 cbuffer WaterSurfaceConstants : register(b0, space0) {
     column_major float4x4 u_ViewProj;
     column_major float4x4 u_UnjitteredViewProj;
@@ -42,7 +43,10 @@ cbuffer WaterSurfaceConstants : register(b0, space0) {
     // LWC double-precision wrapped wave phases per octave: fmod(k * dot(dir, proxyOriginD.xz), 2*PI)
     float4 u_WavePhaseOffset0;          // octaves 0..3
     float4 u_WavePhaseOffset1;          // octaves 4..7
+    float4 u_FFTParams;                 // x = fftDomainMeters, y = fftStrength, z = sedimentScale, w = wakeTexelInv
+    float4 u_WaterPad[2];
 };
+#endif
 
 #define KITE_WATER_FLAG_HAS_BACKDROP     (1u << 0u)
 #define KITE_WATER_FLAG_HAS_REFLECTION   (1u << 1u)
@@ -50,6 +54,8 @@ cbuffer WaterSurfaceConstants : register(b0, space0) {
 #define KITE_WATER_FLAG_HAS_WAKE_MAP     (1u << 3u)
 #define KITE_WATER_FLAG_HAS_FROXEL_FOG   (1u << 4u)
 #define KITE_WATER_FLAG_DEPTH_WRITE      (1u << 5u)
+#define KITE_WATER_FLAG_HAS_FFT          (1u << 6u)
+#define KITE_WATER_FLAG_HAS_CAUSTICS     (1u << 7u)
 
 struct KiteWaterGerstnerResult {
     float3 Displacement;
@@ -57,46 +63,52 @@ struct KiteWaterGerstnerResult {
     float  CrestFactor;
 };
 
-float KiteWaterGetWrappedPhaseOffset(uint octaveIdx) {
-    if (octaveIdx == 0u) return u_WavePhaseOffset0.x;
-    if (octaveIdx == 1u) return u_WavePhaseOffset0.y;
-    if (octaveIdx == 2u) return u_WavePhaseOffset0.z;
-    if (octaveIdx == 3u) return u_WavePhaseOffset0.w;
-    if (octaveIdx == 4u) return u_WavePhaseOffset1.x;
-    if (octaveIdx == 5u) return u_WavePhaseOffset1.y;
-    if (octaveIdx == 6u) return u_WavePhaseOffset1.z;
-    return u_WavePhaseOffset1.w;
+float KiteWaterGetWrappedPhaseFrom(uint octaveIdx, float4 p0, float4 p1) {
+    if (octaveIdx == 0u) return p0.x;
+    if (octaveIdx == 1u) return p0.y;
+    if (octaveIdx == 2u) return p0.z;
+    if (octaveIdx == 3u) return p0.w;
+    if (octaveIdx == 4u) return p1.x;
+    if (octaveIdx == 5u) return p1.y;
+    if (octaveIdx == 6u) return p1.z;
+    return p1.w;
 }
 
-KiteWaterGerstnerResult KiteEvaluateWaterGerstner(
+KiteWaterGerstnerResult KiteEvaluateWaterGerstnerExplicit(
+    float4 waveParams0,
+    float4 waveParams1,
+    float2 windXZ,
+    uint   octaveCount,
+    float4 wavePhase0,
+    float4 wavePhase1,
     float2 localPosXZ,
-    float simTime,
-    float amplitudeScale) {
+    float  simTime,
+    float  amplitudeScale) {
     KiteWaterGerstnerResult res;
     res.Displacement = float3(0.0, 0.0, 0.0);
     res.Normal = float3(0.0, 1.0, 0.0);
     res.CrestFactor = 0.0;
 
-    uint count = clamp(u_WaterFlags.w, 1u, 8u);
-    float windLen = length(u_WindAndTiming.xy);
+    uint count = clamp(octaveCount, 1u, 8u);
+    float windLen = length(windXZ);
     float2 baseDir = float2(1.0, 0.0);
     if (windLen > 0.05) {
-        baseDir = u_WindAndTiming.xy / windLen;
+        baseDir = windXZ / windLen;
     } else {
-        float rad = u_WaveParams1.y * (KITE_WATER_PI / 180.0);
+        float rad = waveParams1.y * (KITE_WATER_PI / 180.0);
         baseDir = float2(cos(rad), sin(rad));
     }
 
     float clampedWindSpeed = min(windLen, 25.0);
-    float windAmpScale = 1.0 + 0.08 * max(0.0, u_WaveParams1.x) * clampedWindSpeed;
-    float effAmp = max(0.0, u_WaveParams0.x * windAmpScale) * saturate(amplitudeScale);
+    float windAmpScale = 1.0 + 0.08 * max(0.0, waveParams1.x) * clampedWindSpeed;
+    float effAmp = max(0.0, waveParams0.x * windAmpScale) * saturate(amplitudeScale);
     if (effAmp <= 1e-6) {
         return res;
     }
 
-    float baseWL = max(0.5, u_WaveParams0.y);
-    float maxSteepnessSum = clamp(u_WaveParams0.z * max(u_WaveParams0.w, 0.25), 0.0, 0.92);
-    float spreadScale = 0.5 + 0.5 * clamp(u_WaveParams0.w, 0.0, 1.0);
+    float baseWL = max(0.5, waveParams0.y);
+    float maxSteepnessSum = clamp(waveParams0.z * max(waveParams0.w, 0.25), 0.0, 0.92);
+    float spreadScale = 0.5 + 0.5 * clamp(waveParams0.w, 0.0, 1.0);
 
     float weights[8];
     float weightSum = 0.0;
@@ -129,7 +141,7 @@ KiteWaterGerstnerResult KiteEvaluateWaterGerstner(
         float qA = q * amp;
         float QkA = q * k * amp;
 
-        float phase = k * dot(dir, localPosXZ) + KiteWaterGetWrappedPhaseOffset(oi) - omega * simTime;
+        float phase = k * dot(dir, localPosXZ) + KiteWaterGetWrappedPhaseFrom(oi, wavePhase0, wavePhase1) - omega * simTime;
         float c = cos(phase);
         float s = sin(phase);
 
@@ -157,6 +169,21 @@ KiteWaterGerstnerResult KiteEvaluateWaterGerstner(
     res.CrestFactor = saturate(1.0 - jacobianDet + saturate(disp.y / max(effAmp, 0.1)) * 0.35);
     return res;
 }
+
+#ifndef KITE_WATER_CUSTOM_CBUFFER
+float KiteWaterGetWrappedPhaseOffset(uint octaveIdx) {
+    return KiteWaterGetWrappedPhaseFrom(octaveIdx, u_WavePhaseOffset0, u_WavePhaseOffset1);
+}
+
+KiteWaterGerstnerResult KiteEvaluateWaterGerstner(
+    float2 localPosXZ,
+    float simTime,
+    float amplitudeScale) {
+    return KiteEvaluateWaterGerstnerExplicit(
+        u_WaveParams0, u_WaveParams1, u_WindAndTiming.xy, u_WaterFlags.w,
+        u_WavePhaseOffset0, u_WavePhaseOffset1, localPosXZ, simTime, amplitudeScale);
+}
+#endif
 
 float KiteWaterFresnelSchlick(float cosTheta, float ior) {
     float r0 = (1.0 - ior) / max(1.0 + ior, 1e-4);

@@ -191,4 +191,20 @@ float2 KiteSampleGrassBendTexture(Texture2D bendTex, SamplerState linearSampler,
     return bendTex.SampleLevel(linearSampler, uv, 0.0).xy * edgeFade;
 }
 
+float KiteEvaluateShorelineWetness(float3 worldPos)
+{
+    uint packed = asuint(g_WindPad0);
+    if (packed == 0u) {
+        return 0.0;
+    }
+    float waterY = (float(packed & 0xFFFFu) - 32768.0) * (1.0 / 16.0);
+    float wetHeight = float(packed >> 16u) * (1.0 / 256.0);
+    float waveRunup = 0.05 * sin(worldPos.x * 0.65 + worldPos.z * 0.45 + g_WindSimTime * 1.9);
+    float dy = worldPos.y - waterY - waveRunup;
+    if (dy <= 0.0) {
+        return 1.0;
+    }
+    return saturate(1.0 - smoothstep(0.0, max(wetHeight, 0.05), dy));
+}
+
 #endif

@@ -134,6 +134,21 @@ namespace {
         output.Outputs["windDirection"] = dirVar;
         return true;
     }
+    bool ShorelineWetnessNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const std::string wetVar = context.Temporary + "_wet";
+        const std::string pVar = context.Temporary + "_pk";
+        const std::string hVar = context.Temporary + "_waterH";
+        const std::string dVar = context.Temporary + "_depth";
+        output.Statements =
+            "    float " + wetVar + " = KiteEvaluateShorelineWetness(g_KiteGraphWorldPos);\n"
+            "    uint " + pVar + " = asuint(g_WindPad0);\n"
+            "    float " + hVar + " = (" + pVar + " != 0u) ? ((float(" + pVar + " & 0xFFFFu) - 32768.0) * (1.0 / 16.0)) : 0.0;\n"
+            "    float " + dVar + " = (" + pVar + " != 0u) ? max(0.0, " + hVar + " - g_KiteGraphWorldPos.y) : 0.0;\n";
+        output.Outputs["wetness"] = wetVar;
+        output.Outputs["waterHeight"] = hVar;
+        output.Outputs["depthBelowWater"] = dVar;
+        return true;
+    }
     bool Parameter(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         if (!context.Definition.ParameterAttribute) return false;
         for (const auto& [name, value] : context.Node.Attributes) if (name == *context.Definition.ParameterAttribute) {
@@ -1028,6 +1043,7 @@ namespace {
             add({"InputTime", 1, 1, InputTime, {}, {}, {}});
             add({"InputWorldPosition", 1, 1, InputWorldPosition, {}, {}, {}});
             add({"SceneWind", 1, 1, SceneWind, {}, {}, {}});
+            add({"ShorelineWetness", 1, 1, ShorelineWetnessNode, {}, {}, {}});
             add({"VertexColor", 1, 1, VertexColorNode, {}, {}, {}});
             add({"UV1", 1, 1, UV1Node, {}, {}, {}});
             add({"WorldNormal", 1, 1, WorldNormalNode, {}, {}, {}});

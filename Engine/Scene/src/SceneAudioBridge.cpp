@@ -14,6 +14,7 @@
 #include <Kite/SceneData.hpp>
 #include <Kite/ScenePhysicsQueries.hpp>
 #include <Kite/WindField.hpp>
+#include <Kite/WorldQueryRegistry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,8 @@ namespace Kite {
             size_t RoundRobinCursor = 0;
             u32 LastTickQueryCount = 0;
             float ListenerWindSpeed = 0.0f;
+            float ListenerUnderwaterDepth = 0.0f;
+            float ListenerWaterFlowSpeed = 0.0f;
         };
 
         SceneAudioBridgeState& GetOrCreateState(SceneData& scene) {
@@ -76,6 +79,8 @@ namespace Kite {
         state.RoundRobinCursor = 0;
         state.LastTickQueryCount = 0;
         state.ListenerWindSpeed = 0.0f;
+        state.ListenerUnderwaterDepth = 0.0f;
+        state.ListenerWaterFlowSpeed = 0.0f;
 
         auto& registry = scene.GetRegistry();
         for (auto entityID : registry.view<AudioSourceComponent>()) {
@@ -176,6 +181,27 @@ namespace Kite {
                                                   runtimeScene->GetDeterministicSimTimeSeconds()).Speed
             : 0.0f;
 
+        state.ListenerUnderwaterDepth = 0.0f;
+        state.ListenerWaterFlowSpeed = 0.0f;
+        if (hasListenerPos) {
+            const auto& origin = scene.GetWorldOriginFrame().OriginD;
+            const WaterSurfaceSample ws = WorldQueryRegistry::SampleWaterSurfaceD(
+                scene.GetInstanceId(),
+                origin.x + static_cast<double>(activeListenerPos.x),
+                origin.z + static_cast<double>(activeListenerPos.z));
+            if (ws.Valid) {
+                state.ListenerWaterFlowSpeed = glm::length(ws.FlowVelocity);
+                const double absListenerY = origin.y + static_cast<double>(activeListenerPos.y);
+                if (absListenerY < ws.SurfaceHeightD) {
+                    state.ListenerUnderwaterDepth = static_cast<float>(ws.SurfaceHeightD - absListenerY);
+                }
+            }
+        }
+        const float underwaterGain = (state.ListenerUnderwaterDepth > 0.0f)
+            ? std::clamp(std::exp(-state.ListenerUnderwaterDepth * 0.45f), 0.25f, 0.72f)
+            : 1.0f;
+        const float underwaterPitchScale = (state.ListenerUnderwaterDepth > 0.0f) ? 0.85f : 1.0f;
+
         // 2. Advance PhysicsImpactAudioComponent timers & voice pruning
         for (auto entityID : registry.view<PhysicsImpactAudioComponent>()) {
             auto& imp = registry.get<PhysicsImpactAudioComponent>(entityID);
@@ -270,27 +296,27 @@ namespace Kite {
             if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             auto& asc = registry.get<AudioSourceComponent>(entityID);
             const bool usesWind = (asc.WindVolumeScale > 0.0f) || (asc.WindPitchScale != 0.0f);
-            if (!usesWind) {
+            if (!usesWind && state.ListenerUnderwaterDepth <= 0.0f) {
                 asc.CurrentWindVolumeFactor = 1.0f;
                 asc.CurrentWindPitchFactor = 1.0f;
                 continue;
             }
             float localWindSpeed = state.ListenerWindSpeed;
-            if (asc.Spatialized && runtimeScene && registry.all_of<TransformComponent>(entityID)) {
+            if (usesWind && asc.Spatialized && runtimeScene && registry.all_of<TransformComponent>(entityID)) {
                 const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
                 localWindSpeed = runtimeScene->GetWindField().Sample(
                     glm::vec3(worldMat[3]), runtimeScene->GetDeterministicSimTimeSeconds()).Speed;
             }
-            asc.CurrentWindVolumeFactor = (asc.WindVolumeScale > 0.0f)
+            asc.CurrentWindVolumeFactor = (usesWind && asc.WindVolumeScale > 0.0f)
                 ? std::clamp(localWindSpeed * asc.WindVolumeScale, 0.0f, 1.0f)
                 : 1.0f;
-            asc.CurrentWindPitchFactor = (asc.WindPitchScale != 0.0f)
+            asc.CurrentWindPitchFactor = (usesWind && asc.WindPitchScale != 0.0f)
                 ? std::clamp(1.0f + localWindSpeed * asc.WindPitchScale, 0.25f, 4.0f)
                 : 1.0f;
             if (asc.Source) {
-                asc.Source->SetVolume(asc.Volume * asc.CurrentOcclusionFactor * asc.CurrentWindVolumeFactor);
-                if (asc.WindPitchScale != 0.0f) {
-                    asc.Source->SetPitch(asc.Pitch * asc.CurrentWindPitchFactor);
+                asc.Source->SetVolume(asc.Volume * asc.CurrentOcclusionFactor * asc.CurrentWindVolumeFactor * underwaterGain);
+                if (asc.WindPitchScale != 0.0f || underwaterPitchScale < 0.99f) {
+                    asc.Source->SetPitch(asc.Pitch * asc.CurrentWindPitchFactor * underwaterPitchScale);
                 }
             }
         }
@@ -319,12 +345,28 @@ namespace Kite {
             state->LastTickQueryCount = 0;
             state->RoundRobinCursor = 0;
             state->ListenerWindSpeed = 0.0f;
+            state->ListenerUnderwaterDepth = 0.0f;
+            state->ListenerWaterFlowSpeed = 0.0f;
         }
     }
 
     float SceneAudioBridge::GetListenerWindSpeed(const SceneData& scene) {
         if (const auto* s = FindState(scene)) {
             return s->ListenerWindSpeed;
+        }
+        return 0.0f;
+    }
+
+    float SceneAudioBridge::GetListenerUnderwaterDepth(const SceneData& scene) {
+        if (const auto* s = FindState(scene)) {
+            return s->ListenerUnderwaterDepth;
+        }
+        return 0.0f;
+    }
+
+    float SceneAudioBridge::GetListenerWaterFlowSpeed(const SceneData& scene) {
+        if (const auto* s = FindState(scene)) {
+            return s->ListenerWaterFlowSpeed;
         }
         return 0.0f;
     }

@@ -101,8 +101,9 @@ cbuffer SceneConstants : register(b1, space0) {
     float4   u_AmbientLight;   // 16 bytes (Offset 208) - rgb: Ambient Light Color, w: Ambient Intensity
     float4   u_SunDirection;   // 16 bytes (Offset 224) - xyz: Sun Vector, w: Sun Illuminance
     float4   u_SunColor;       // 16 bytes (Offset 240) - rgb: Sun Light Color, w: Shadow Bias
-    float4   u_ViewOriginTile; // 16 bytes (Offset 256) - xyz: floor(ViewOriginD / tileSize), w: tileSizeMeters
-    float4   u_ViewOriginFrac; // 16 bytes (Offset 272) - xyz: frac inside tile, w: 1 if LWC active
+    float4   u_ViewOriginTile;     // 16 bytes (Offset 256) - xyz: floor(ViewOriginD / tileSize), w: tileSizeMeters
+    float4   u_ViewOriginFrac;     // 16 bytes (Offset 272) - xyz: frac inside tile, w: 1 if LWC active
+    float4   u_WaterWetnessParams; // 16 bytes (Offset 288) - x: surfaceY, y: wetnessHeight, z: active, w: timeSec
 };
 
 // -----------------------------------------------------------------------------
@@ -586,6 +587,18 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     float3 rotatedT = tangent * cs + bitangent * sn;
     bitangent = bitangent * cs - tangent * sn;
     tangent = rotatedT;
+
+    // Shoreline & submerged surface wetness from active M48 water plane
+    if (u_WaterWetnessParams.z > 0.5) {
+        float runupWave = 0.06 * sin(input.WorldPos.x * 0.65 + input.WorldPos.z * 0.45 + u_WaterWetnessParams.w * 1.9);
+        float wetBandTop = u_WaterWetnessParams.x + max(u_WaterWetnessParams.y, 0.05) + runupWave;
+        if (input.WorldPos.y <= wetBandTop) {
+            float heightAbove = max(0.0, input.WorldPos.y - u_WaterWetnessParams.x);
+            float wetMask = 1.0 - smoothstep(0.0, max(u_WaterWetnessParams.y, 0.05), heightAbove);
+            albedo.rgb *= lerp(1.0, 0.48, wetMask * saturate(1.0 - metallic));
+            roughness = lerp(roughness, min(roughness, 0.08), wetMask * 0.88);
+        }
+    }
 
     // 5. Populate shared MaterialSurface and forward lighting context directly (no runtime graph synthesis).
     MaterialSurface surface = (MaterialSurface)0;

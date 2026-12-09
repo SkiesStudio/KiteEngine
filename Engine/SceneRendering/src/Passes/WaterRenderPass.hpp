@@ -55,7 +55,8 @@ namespace Kite::Passes {
         glm::vec4 WakeGridOriginAndInvSize{ 0.0f };
         glm::vec4 WavePhaseOffset0{ 0.0f };
         glm::vec4 WavePhaseOffset1{ 0.0f };
-        glm::vec4 Padding[3]{};
+        glm::vec4 FFTParams{ 64.0f, 0.0f, 1.0f, 1.0f / 512.0f };
+        glm::vec4 Padding[2]{};
     };
     static_assert(sizeof(RHIWaterSurfaceConstants) == 768, "RHIWaterSurfaceConstants must match HLSL CBV alignment");
 
@@ -65,6 +66,8 @@ namespace Kite::Passes {
         bool HasReflection = false;
         bool HasAtmoLUT = false;
         bool HasWakeMap = false;
+        bool HasFFT = false;
+        bool HasCaustics = false;
         bool HasFroxelFog = false;
         uint32_t DebugViewMode = 0u;
 
@@ -74,6 +77,8 @@ namespace Kite::Passes {
         RenderGraph::Resource OpaqueDepth = UINT32_MAX;
         RenderGraph::Resource WaterReflectionRes = UINT32_MAX;
         RenderGraph::Resource WakeGridReadRes = UINT32_MAX;
+        RenderGraph::Resource FFTDisplacementRes = UINT32_MAX;
+        RenderGraph::Resource FFTNormalJacobianRes = UINT32_MAX;
         RenderGraph::Resource SkyViewRes = UINT32_MAX;
         RenderGraph::Resource TransmittanceRes = UINT32_MAX;
         RenderGraph::Resource FogIntegratedRes = UINT32_MAX;
@@ -93,9 +98,13 @@ namespace Kite::Passes {
         RHI::RHITexture* OpaqueSceneDepth = nullptr;
         RHI::RHITexture* WaterReflectionTex = nullptr;
         RHI::RHITexture* WakeGridTex = nullptr;
+        RHI::RHITexture* FFTDisplacementTex = nullptr;
+        RHI::RHITexture* FFTNormalJacobianTex = nullptr;
         RHI::RHITexture* SkyViewLUT = nullptr;
         RHI::RHITexture* TransmittanceLUT = nullptr;
         RHI::RHITexture* FroxelIntegratedTex = nullptr;
+        glm::vec2 WakeGridOriginRelXZ{ 0.0f, 0.0f };
+        float WakeGridWorldSpan = 96.0f;
 
         glm::mat4 ViewProjZO{ 1.0f };
         glm::mat4 UnjitteredViewProjZO{ 1.0f };
@@ -192,6 +201,7 @@ namespace Kite::Passes {
         std::unordered_map<uint64_t, RHI::RHIResourceRef<nri::Pipeline>> m_PipelineCache;
         RHI::RHISampler m_LinearClampSampler;
         RHI::RHISampler m_PointClampSampler;
+        RHI::RHISampler m_LinearWrapSampler;
         RHI::RHIDescriptorRing m_DescriptorRing;
         RHI::RHIBufferRing m_SurfaceConstantRing;
         std::shared_ptr<RHI::RHIMesh> m_FallbackGridMesh;

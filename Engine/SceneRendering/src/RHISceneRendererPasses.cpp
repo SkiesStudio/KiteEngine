@@ -215,8 +215,11 @@ namespace Kite {
         }
         bs.VGUpdatePass = m_VGUpdatePass.get();
         bs.VGFeedbackPass = m_VGFeedbackPass.get();
+        bs.WaterSimulationPass = m_WaterSimulationPass.get();
+        bs.WaterCausticsPass = m_WaterCausticsPass.get();
         bs.WaterReflectionPass = m_WaterReflectionPass.get();
         bs.WaterRenderPass = m_WaterRenderPass.get();
+        bs.UnderwaterPass = m_UnderwaterPass.get();
     }
 
     void RHISceneRenderer::BindPostProcessAndFeatures(FrameRecordState& s) {

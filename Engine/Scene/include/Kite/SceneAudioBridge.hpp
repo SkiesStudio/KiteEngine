@@ -29,6 +29,10 @@ namespace Kite {
         // Return cached scene wind speed (m/s) sampled at the active audio listener on the latest OnUpdate
         KITE_API static float GetListenerWindSpeed(const SceneData& scene);
 
+        // Return cached water submersion depth (meters, 0 if above water) and flow speed (m/s) at the listener
+        KITE_API static float GetListenerUnderwaterDepth(const SceneData& scene);
+        KITE_API static float GetListenerWaterFlowSpeed(const SceneData& scene);
+
         // Clean up entity audio on destruction
         static void TeardownEntityAudio(SceneData& scene, entt::entity entityID);
 

@@ -136,8 +136,11 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/VSMClusterCull.cpp
     src/Passes/VSMShadowRaster.cpp
     src/Passes/VSMShadowRaster_StagePass.cpp
+    src/Passes/WaterCausticsPass.cpp
     src/Passes/WaterReflectionPass.cpp
     src/Passes/WaterRenderPass.cpp
+    src/Passes/WaterSimulationPass.cpp
+    src/Passes/UnderwaterPass.cpp
     src/RenderFeature_Water.cpp
     src/ComputeSkinningArena.cpp
     src/GPUSplineClusterDeformer.cpp

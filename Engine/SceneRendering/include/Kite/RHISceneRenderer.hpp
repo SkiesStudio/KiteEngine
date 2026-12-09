@@ -74,8 +74,11 @@ namespace Kite {
         class FroxelFogPass;
         class PhysicalAtmospherePass;
         class VolumetricCloudPass;
+        class WaterCausticsPass;
         class WaterReflectionPass;
         class WaterRenderPass;
+        class WaterSimulationPass;
+        class UnderwaterPass;
         class PostProcessPass;
         class ReflectionCapturePass;
         class DDGIPass;
@@ -762,8 +765,11 @@ namespace Kite {
         std::unique_ptr<Passes::FroxelFogPass> m_FroxelFogPass;
         std::unique_ptr<Passes::PhysicalAtmospherePass> m_PhysicalAtmospherePass;
         std::unique_ptr<Passes::VolumetricCloudPass> m_VolumetricCloudPass;
+        std::unique_ptr<Passes::WaterSimulationPass> m_WaterSimulationPass;
+        std::unique_ptr<Passes::WaterCausticsPass> m_WaterCausticsPass;
         std::unique_ptr<Passes::WaterReflectionPass> m_WaterReflectionPass;
         std::unique_ptr<Passes::WaterRenderPass> m_WaterRenderPass;
+        std::unique_ptr<Passes::UnderwaterPass> m_UnderwaterPass;
         std::unique_ptr<Passes::DDGIPass> m_DDGIPass;
         std::unique_ptr<Passes::PostProcessPass> m_PostProcessPass;
         std::unique_ptr<Passes::ShadowPass> m_ShadowPass;

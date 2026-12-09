@@ -60,6 +60,14 @@ namespace {
         }}};
         Add(registry, std::move(sceneWind));
 
+        MaterialNodeDefinition shorelineWetness; shorelineWetness.Type = "ShorelineWetness";
+        shorelineWetness.Signatures = {{{}, {
+            {"wetness", Type::Float, {}},
+            {"waterHeight", Type::Float, {}},
+            {"depthBelowWater", Type::Float, {}}
+        }}};
+        Add(registry, std::move(shorelineWetness));
+
         MaterialNodeDefinition vertexColor; vertexColor.Type = "VertexColor";
         vertexColor.Signatures = {{{}, {
             {"rgba", Type::Float4, {}},

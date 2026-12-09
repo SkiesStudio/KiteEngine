@@ -73,7 +73,8 @@ namespace Kite::Passes {
     bool WaterRenderPass::Init(const RHIDevice& device) {
         Shutdown();
         if (!m_LinearClampSampler.Init(RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge)) ||
-            !m_PointClampSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
+            !m_PointClampSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge)) ||
+            !m_LinearWrapSampler.Init(RHISamplerDesc::Trilinear(RHIAddressMode::Repeat))) {
             KITE_CORE_WARN("WaterRenderPass: Failed to initialize samplers.");
             Shutdown();
             return false;
@@ -85,8 +86,8 @@ namespace Kite::Passes {
 
         RHIDescriptorRingDesc ringDesc{};
         ringDesc.PoolDesc.MaxDescriptorSets = 8u;
-        ringDesc.PoolDesc.MaxTextures = 32u;
-        ringDesc.PoolDesc.MaxSamplers = 8u;
+        ringDesc.PoolDesc.MaxTextures = 40u;
+        ringDesc.PoolDesc.MaxSamplers = 12u;
         ringDesc.MinSlots = 3u;
         ringDesc.MaxSlots = 8u;
         ringDesc.DebugName = "WaterSurfaceDescRing";
@@ -94,8 +95,8 @@ namespace Kite::Passes {
                 auto* surfSet = pool.AllocateDescriptorSet(m_PipelineLayout, 0u);
                 auto* motionSet = pool.AllocateDescriptorSet(m_PipelineLayout, 0u);
                 if (!surfSet || !motionSet) return false;
-                const std::array<nri::Descriptor*, 2> samps{
-                    m_LinearClampSampler.GetNative(), m_PointClampSampler.GetNative()
+                const std::array<nri::Descriptor*, 3> samps{
+                    m_LinearClampSampler.GetNative(), m_PointClampSampler.GetNative(), m_LinearWrapSampler.GetNative()
                 };
                 if (!pool.UpdateSamplerRange(surfSet, 1u, 0u, samps) ||
                     !pool.UpdateSamplerRange(motionSet, 1u, 0u, samps)) {
@@ -147,6 +148,7 @@ namespace Kite::Passes {
         m_VelocityReactivePixelShader = {};
         m_SurfacePixelShader = {};
         m_VertexShader = {};
+        m_LinearWrapSampler.Shutdown();
         m_PointClampSampler.Shutdown();
         m_LinearClampSampler.Shutdown();
         m_RootSignatureDwords = 0u;
@@ -178,11 +180,11 @@ namespace Kite::Passes {
         };
         std::array<nri::DescriptorRangeDesc, 2> s1Ranges{};
         s1Ranges[0] = {
-            0u, 7u, nri::DescriptorType::TEXTURE,
+            0u, 9u, nri::DescriptorType::TEXTURE,
             nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::NONE
         };
         s1Ranges[1] = {
-            0u, 2u, nri::DescriptorType::SAMPLER,
+            0u, 3u, nri::DescriptorType::SAMPLER,
             nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::NONE
         };
         nri::DescriptorSetDesc s1Desc{
@@ -458,12 +460,26 @@ namespace Kite::Passes {
                 1.0f / static_cast<float>((std::max)(1u, f.Width)),
                 1.0f / static_cast<float>((std::max)(1u, f.Height)));
             c.AtmoParams = glm::vec4(camAltKm, groundR, topR, skyInt);
+            const uint32_t bodyFeatureFlags = baseFeatureFlags |
+                ((f.HasFFT && (wb.Flags & RenderWaterFlags::EnableFFT) != 0u) ? (1u << 6u) : 0u) |
+                ((f.HasCaustics && (wb.Flags & RenderWaterFlags::EnableCaustics) != 0u) ? (1u << 7u) : 0u);
             c.WaterFlags = glm::uvec4(
                 static_cast<uint32_t>(wb.Kind),
-                baseFeatureFlags,
+                bodyFeatureFlags,
                 f.DebugViewMode,
                 std::clamp(wb.WaveOctaves, 1u, 8u));
-            c.WakeGridOriginAndInvSize = glm::vec4(0.0f);
+            const float invWakeSpan = 1.0f / (std::max)(8.0f, f.WakeGridWorldSpan);
+            const float wakeTexelInv = (f.WakeGridTex && f.WakeGridTex->GetWidth() > 0u)
+                ? (1.0f / static_cast<float>(f.WakeGridTex->GetWidth()))
+                : (1.0f / 512.0f);
+            c.WakeGridOriginAndInvSize = f.HasWakeMap
+                ? glm::vec4(f.WakeGridOriginRelXZ.x, f.WakeGridOriginRelXZ.y, invWakeSpan, 1.0f)
+                : glm::vec4(0.0f);
+            c.FFTParams = glm::vec4(
+                64.0f,
+                ((f.HasFFT && (wb.Flags & RenderWaterFlags::EnableFFT) != 0u) ? 0.55f : 0.0f),
+                (std::max)(0.5f, wb.Turbidity * 3.0f),
+                wakeTexelInv);
 
             const glm::dvec2 originShiftD = world.HasViewOrigin
                 ? glm::dvec2(world.ViewOriginD.x, world.ViewOriginD.z)
@@ -521,6 +537,10 @@ namespace Kite::Passes {
         }
         if (f.HasWakeMap && f.WakeGridReadRes != UINT32_MAX) {
             uses.push_back({ f.WakeGridReadRes, Layout::ShaderResource });
+        }
+        if (f.HasFFT) {
+            if (f.FFTDisplacementRes != UINT32_MAX) uses.push_back({ f.FFTDisplacementRes, Layout::ShaderResource });
+            if (f.FFTNormalJacobianRes != UINT32_MAX) uses.push_back({ f.FFTNormalJacobianRes, Layout::ShaderResource });
         }
         if (f.HasAtmoLUT) {
             if (f.SkyViewRes != UINT32_MAX) uses.push_back({ f.SkyViewRes, Layout::ShaderResource });
@@ -595,15 +615,19 @@ namespace Kite::Passes {
         const bool hasAtmo = f.HasAtmoLUT && f.SkyViewLUT && f.SkyViewLUT->IsValid() &&
             f.TransmittanceLUT && f.TransmittanceLUT->IsValid();
         const bool hasFog = f.HasFroxelFog && f.FroxelIntegratedTex && f.FroxelIntegratedTex->IsValid();
+        const bool hasFFT = f.HasFFT && f.FFTDisplacementTex && f.FFTDisplacementTex->IsValid() &&
+            f.FFTNormalJacobianTex && f.FFTNormalJacobianTex->IsValid();
 
-        const std::array<nri::Descriptor*, 7> srvs{
+        const std::array<nri::Descriptor*, 9> srvs{
             hasBackdrop ? f.OpaqueSceneColor->GetSRV() : blackTex->GetSRV(),
             hasBackdrop ? f.OpaqueSceneDepth->GetSRV() : blackTex->GetSRV(),
             hasRefl ? f.WaterReflectionTex->GetSRV() : blackTex->GetSRV(),
             hasWake ? f.WakeGridTex->GetSRV() : blackTex->GetSRV(),
             hasAtmo ? f.SkyViewLUT->GetSRV() : blackTex->GetSRV(),
             hasAtmo ? f.TransmittanceLUT->GetSRV() : blackTex->GetSRV(),
-            hasFog ? f.FroxelIntegratedTex->GetSRV() : emptyFroxel->GetSRV()
+            hasFog ? f.FroxelIntegratedTex->GetSRV() : emptyFroxel->GetSRV(),
+            hasFFT ? f.FFTDisplacementTex->GetSRV() : blackTex->GetSRV(),
+            hasFFT ? f.FFTNormalJacobianTex->GetSRV() : blackTex->GetSRV()
         };
         if (!pool->UpdateTextureRange(s1Set, 0u, 0u, srvs)) {
             return RenderPassResult::Failed("WaterRenderPass: failed updating space1 descriptors");
@@ -736,9 +760,10 @@ namespace Kite::Passes {
         if (!pso || !pool || !motionSet || !blackTex || !emptyFroxel) {
             return RenderPassResult::Failed("WaterVelocityReactive: pipeline or descriptor set unavailable");
         }
-        const std::array<nri::Descriptor*, 7> motionSrvs{
+        const std::array<nri::Descriptor*, 9> motionSrvs{
             blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV(),
-            blackTex->GetSRV(), blackTex->GetSRV(), emptyFroxel->GetSRV()
+            blackTex->GetSRV(), blackTex->GetSRV(), emptyFroxel->GetSRV(),
+            blackTex->GetSRV(), blackTex->GetSRV()
         };
         if (!pool->UpdateTextureRange(motionSet, 0u, 0u, motionSrvs) || !m_Recorder.BeginPass(GetName())) {
             return RenderPassResult::Failed("WaterVelocityReactive: descriptor update or BeginPass failed");

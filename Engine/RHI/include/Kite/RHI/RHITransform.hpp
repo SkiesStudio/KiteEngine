@@ -48,7 +48,8 @@ namespace Kite::RHI {
         glm::vec4 SunColor{ 1.0f, 0.98f, 0.92f, 1.0f };      // 16 bytes - rgba
         glm::vec4 ViewOriginTile{ 0.0f, 0.0f, 0.0f, 1024.0f }; // 16 bytes - xyz: floor(ViewOriginD / tileSize), w: tileSizeMeters
         glm::vec4 ViewOriginFrac{ 0.0f, 0.0f, 0.0f, 0.0f };    // 16 bytes - xyz: ViewOriginD - tile * tileSize, w: 1 if LWC active
-        glm::vec4 LWCReserved[14]{};                           // 224 bytes padding -> 512 bytes total
+        glm::vec4 WaterWetnessParams{ 0.0f, 0.0f, 0.0f, 0.0f }; // 16 bytes - x: surfaceY, y: wetnessHeight, z: active, w: timeSec
+        glm::vec4 LWCReserved[13]{};                           // 208 bytes padding -> 512 bytes total
 
         static constexpr uint32_t GetByteSize() { return sizeof(RHISceneConstants); }
     };

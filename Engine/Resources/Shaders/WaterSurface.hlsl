@@ -8,15 +8,18 @@
 
 #include "WaterCommon.hlsli"
 
-Texture2D<float4> u_OpaqueColor      : register(t0, space1);
-Texture2D<float>  u_OpaqueDepth      : register(t1, space1);
-Texture2D<float4> u_WaterReflection  : register(t2, space1);
-Texture2D<float4> u_WaterWakeMap     : register(t3, space1);
-Texture2D<float4> u_SkyViewLUT       : register(t4, space1);
-Texture2D<float4> u_Transmittance    : register(t5, space1);
-Texture3D<float4> u_FroxelIntegrated : register(t6, space1);
-SamplerState      u_LinearClamp      : register(s0, space1);
-SamplerState      u_PointClamp       : register(s1, space1);
+Texture2D<float4> u_OpaqueColor          : register(t0, space1);
+Texture2D<float>  u_OpaqueDepth          : register(t1, space1);
+Texture2D<float4> u_WaterReflection      : register(t2, space1);
+Texture2D<float4> u_WaterWakeMap         : register(t3, space1);
+Texture2D<float4> u_SkyViewLUT           : register(t4, space1);
+Texture2D<float4> u_Transmittance        : register(t5, space1);
+Texture3D<float4> u_FroxelIntegrated     : register(t6, space1);
+Texture2D<float4> u_WaterFFTDisplacement : register(t7, space1);
+Texture2D<float4> u_WaterFFTNormalJacob  : register(t8, space1);
+SamplerState      u_LinearClamp          : register(s0, space1);
+SamplerState      u_PointClamp           : register(s1, space1);
+SamplerState      u_LinearWrap           : register(s2, space1);
 
 struct VSInput {
     float3 Position : POSITION;
@@ -56,7 +59,7 @@ VSOutput VSWaterMain(VSInput input) {
     KiteWaterGerstnerResult gCurr = KiteEvaluateWaterGerstner(baseCurrPos.xz, simTime, ampScale);
     KiteWaterGerstnerResult gPrev = KiteEvaluateWaterGerstner(basePrevPos.xz, prevTime, ampScale);
 
-    // Optional SWE wake height displacement offset from Wave 2 WaterWakeMap (active when KITE_WATER_FLAG_HAS_WAKE_MAP).
+    // Optional SWE wake height displacement & cascaded FFT ocean displacement
     float sweDispY = 0.0;
     if ((u_WaterFlags.y & KITE_WATER_FLAG_HAS_WAKE_MAP) != 0u) {
         float2 wakeUV = (baseCurrPos.xz - u_WakeGridOriginAndInvSize.xy) * u_WakeGridOriginAndInvSize.z + 0.5;
@@ -64,9 +67,18 @@ VSOutput VSWaterMain(VSInput input) {
             sweDispY = u_WaterWakeMap.SampleLevel(u_LinearClamp, wakeUV, 0.0).r * u_WakeGridOriginAndInvSize.w;
         }
     }
+    float3 fftDisp = float3(0.0, 0.0, 0.0);
+    float fftCrest = 0.0;
+    if ((u_WaterFlags.y & KITE_WATER_FLAG_HAS_FFT) != 0u && u_FFTParams.y > 0.001) {
+        float invDomain = 1.0 / max(u_FFTParams.x, 4.0);
+        float2 fftUV = baseCurrPos.xz * invDomain;
+        float4 fftSample = u_WaterFFTDisplacement.SampleLevel(u_LinearWrap, fftUV, 0.0);
+        fftDisp = fftSample.xyz * (ampScale * u_FFTParams.y);
+        fftCrest = fftSample.w * u_FFTParams.y;
+    }
 
-    float3 currWorldRel = baseCurrPos + gCurr.Displacement + float3(0.0, sweDispY, 0.0);
-    float3 prevWorldRel = basePrevPos + gPrev.Displacement + float3(0.0, sweDispY, 0.0);
+    float3 currWorldRel = baseCurrPos + gCurr.Displacement + fftDisp + float3(0.0, sweDispY, 0.0);
+    float3 prevWorldRel = basePrevPos + gPrev.Displacement + fftDisp + float3(0.0, sweDispY, 0.0);
 
     output.Position = mul(u_ViewProj, float4(currWorldRel, 1.0));
     output.CurrClip = mul(u_UnjitteredViewProj, float4(currWorldRel, 1.0));
@@ -76,7 +88,7 @@ VSOutput VSWaterMain(VSInput input) {
     output.WaterUV = input.TexCoord;
     output.VertexColor = input.Color;
     output.TangentXZ = normalize(float3(input.Tangent.x, 0.0, input.Tangent.z) + float3(1e-4, 0.0, 0.0));
-    output.CrestFactor = gCurr.CrestFactor;
+    output.CrestFactor = saturate(max(gCurr.CrestFactor, fftCrest));
     return output;
 }
 
@@ -97,15 +109,28 @@ float4 PSWaterMain(VSOutput input) : SV_TARGET0 {
     float3 microN = KiteWaterFlowCapillaryNormal(
         input.WorldRelPos.xz, flowDirXZ, u_WaveParams1.w, u_CameraPosAndTime.w, u_Optics0.z);
 
-    // Subtle wake gradient perturbation if SWE ripple map active
+    // SWE wake normal gradient (5-point finite diff), sediment turbidity trail & cascaded FFT normals
     float sweFoamBoost = 0.0;
+    float sweSediment = 0.0;
     if ((u_WaterFlags.y & KITE_WATER_FLAG_HAS_WAKE_MAP) != 0u) {
         float2 wakeUV = (input.WorldRelPos.xz - u_WakeGridOriginAndInvSize.xy) * u_WakeGridOriginAndInvSize.z + 0.5;
         if (all(wakeUV > 0.01) && all(wakeUV < 0.99)) {
+            float texelInv = max(u_FFTParams.w, 1.0 / 512.0);
             float4 wakeData = u_WaterWakeMap.SampleLevel(u_LinearClamp, wakeUV, 0.0);
-            sweFoamBoost = saturate(abs(wakeData.r) * 2.5 + wakeData.b);
-            microN = normalize(microN + float3(-wakeData.g * 0.25, 0.0, -wakeData.a * 0.25));
+            float hL = u_WaterWakeMap.SampleLevel(u_LinearClamp, wakeUV - float2(texelInv, 0.0), 0.0).r;
+            float hR = u_WaterWakeMap.SampleLevel(u_LinearClamp, wakeUV + float2(texelInv, 0.0), 0.0).r;
+            float hD = u_WaterWakeMap.SampleLevel(u_LinearClamp, wakeUV - float2(0.0, texelInv), 0.0).r;
+            float hU = u_WaterWakeMap.SampleLevel(u_LinearClamp, wakeUV + float2(0.0, texelInv), 0.0).r;
+            float gradScale = clamp(u_WakeGridOriginAndInvSize.w, 0.25, 3.0) * 1.8;
+            microN = normalize(microN + float3(-(hR - hL) * gradScale, 0.0, -(hU - hD) * gradScale));
+            sweSediment = saturate(wakeData.b * max(u_FFTParams.z, 0.5));
+            sweFoamBoost = saturate(abs(wakeData.r) * 1.8 + wakeData.a);
         }
+    }
+    if ((u_WaterFlags.y & KITE_WATER_FLAG_HAS_FFT) != 0u && u_FFTParams.y > 0.001) {
+        float invDomain = 1.0 / max(u_FFTParams.x, 4.0);
+        float4 fftN = u_WaterFFTNormalJacob.SampleLevel(u_LinearWrap, input.WorldRelPos.xz * invDomain, 0.0);
+        microN = normalize(lerp(microN, float3(fftN.x, fftN.z, fftN.y), saturate(u_FFTParams.y * 0.65)));
     }
 
     float3 N = normalize(float3(
@@ -155,11 +180,13 @@ float4 PSWaterMain(VSOutput input) : SV_TARGET0 {
 
     // 3. Spectral Beer-Lambert absorption + Turbidity scattering + Wave Subsurface Scattering
     float3 skyAmb = u_SunColorAndAmbient.rgb * 0.25 + float3(0.18, 0.28, 0.42) * u_SunColorAndAmbient.w;
+    float effTurbidity = saturate(u_AbsorptionAndTurbidity.w + sweSediment * 0.9);
+    float3 effScatter = lerp(u_ScatterAndSSS.rgb, float3(0.24, 0.19, 0.12), sweSediment * 0.65);
     float3 underwaterLit = KiteWaterEvaluateVolumeLighting(
         refractedBg, skyAmb, u_SunColorAndAmbient.rgb, sunDir, V, N,
         opticalPathMeters, input.CrestFactor,
-        u_AbsorptionAndTurbidity.rgb, u_ScatterAndSSS.rgb,
-        u_AbsorptionAndTurbidity.w, u_ScatterAndSSS.w);
+        u_AbsorptionAndTurbidity.rgb, effScatter,
+        effTurbidity, u_ScatterAndSSS.w);
 
     // 4. Specular reflection (Planar / Hi-Z SSR / RT WaterReflectionTex + Sky LUT fallback) + GGX Sun lobe
     float3 reflDir = reflect(-V, N);

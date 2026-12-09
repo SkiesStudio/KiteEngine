@@ -636,6 +636,21 @@ namespace Kite::Passes {
                 windEnv.GrassBendOriginAndInvCov = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
                 windEnv.GrassBendBindlessMeta = glm::uvec4(0xFFFFFFFFu, RHIBindlessRegistry::SamplerLinearClampIndex, 0u, 0u);
             }
+            windEnv.Pad0 = 0.0f;
+            if (fs.World && !fs.World->WaterBodies.empty()) {
+                for (const auto& wb : fs.World->WaterBodies) {
+                    if ((wb.Flags & RenderWaterFlags::Visible) == 0u) continue;
+                    if (wb.ShorelineWetnessHeight > 0.004f) {
+                        const uint32_t yQ = static_cast<uint32_t>(std::clamp<int32_t>(
+                            static_cast<int32_t>(std::lround(wb.Position.y * 16.0f)) + 32768, 0, 65535));
+                        const uint32_t hQ = static_cast<uint32_t>(std::clamp<int32_t>(
+                            static_cast<int32_t>(std::lround(wb.ShorelineWetnessHeight * 256.0f)), 1, 65535));
+                        const uint32_t packed = yQ | (hQ << 16u);
+                        std::memcpy(&windEnv.Pad0, &packed, sizeof(uint32_t));
+                    }
+                    break;
+                }
+            }
             std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
             std::memcpy(paddedWind.data(), &windEnv, sizeof(RenderWindEnvironment));
             if (!m_Owner->GetWindConstantBuffer().IsValid() ||

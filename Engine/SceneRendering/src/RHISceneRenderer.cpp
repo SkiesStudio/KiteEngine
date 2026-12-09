@@ -13,8 +13,11 @@
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
 #include "Passes/VolumetricCloudPass.hpp"
+#include "Passes/WaterCausticsPass.hpp"
 #include "Passes/WaterReflectionPass.hpp"
 #include "Passes/WaterRenderPass.hpp"
+#include "Passes/WaterSimulationPass.hpp"
+#include "Passes/UnderwaterPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
@@ -348,6 +351,14 @@ namespace Kite {
         if (m_VolumetricCloudPass && !m_VolumetricCloudPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: Volumetric cloud GPU resources are unavailable");
         }
+        m_WaterSimulationPass = std::make_unique<Passes::WaterSimulationPass>();
+        if (!m_WaterSimulationPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: WaterSimulationPass GPU resources are unavailable");
+        }
+        m_WaterCausticsPass = std::make_unique<Passes::WaterCausticsPass>();
+        if (!m_WaterCausticsPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: WaterCausticsPass GPU resources are unavailable");
+        }
         m_WaterReflectionPass = std::make_unique<Passes::WaterReflectionPass>();
         if (!m_WaterReflectionPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: WaterReflectionPass GPU resources are unavailable");
@@ -355,6 +366,10 @@ namespace Kite {
         m_WaterRenderPass = std::make_unique<Passes::WaterRenderPass>();
         if (!m_WaterRenderPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: WaterRenderPass GPU resources are unavailable");
+        }
+        m_UnderwaterPass = std::make_unique<Passes::UnderwaterPass>();
+        if (!m_UnderwaterPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: UnderwaterPass GPU resources are unavailable");
         }
         if (!m_FroxelFogPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: Froxel fog GPU resources are unavailable");
@@ -534,6 +549,10 @@ namespace Kite {
             m_VFXSimulationPass.reset();
         }
 
+        if (m_UnderwaterPass) {
+            m_UnderwaterPass->Shutdown();
+            m_UnderwaterPass.reset();
+        }
         if (m_WaterRenderPass) {
             m_WaterRenderPass->Shutdown();
             m_WaterRenderPass.reset();
@@ -541,6 +560,14 @@ namespace Kite {
         if (m_WaterReflectionPass) {
             m_WaterReflectionPass->Shutdown();
             m_WaterReflectionPass.reset();
+        }
+        if (m_WaterCausticsPass) {
+            m_WaterCausticsPass->Shutdown();
+            m_WaterCausticsPass.reset();
+        }
+        if (m_WaterSimulationPass) {
+            m_WaterSimulationPass->Shutdown();
+            m_WaterSimulationPass.reset();
         }
 
         if (m_PostProcessPass) m_PostProcessPass->Shutdown();
@@ -695,6 +722,9 @@ namespace Kite {
         if (m_WaterReflectionPass) {
             m_WaterReflectionPass->RetireView(viewKey);
         }
+        if (m_WaterSimulationPass) {
+            m_WaterSimulationPass->RetireView(viewKey);
+        }
         if (auto it = m_KeyedViewContexts.find(viewKey); it != m_KeyedViewContexts.end()) {
             if (it->second) {
                 const uint64_t ctxPtrKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(it->second.get()));
@@ -710,6 +740,9 @@ namespace Kite {
                 }
                 if (m_WaterReflectionPass) {
                     m_WaterReflectionPass->RetireView(ctxPtrKey);
+                }
+                if (m_WaterSimulationPass) {
+                    m_WaterSimulationPass->RetireView(ctxPtrKey);
                 }
                 it->second->Shutdown();
             }
@@ -922,8 +955,11 @@ namespace Kite {
             (void)m_VolumetricCloudPass->ReloadShaders(*m_Device);
         }
         if (flags.Water) {
+            if (m_WaterSimulationPass) (void)m_WaterSimulationPass->ReloadShaders(*m_Device);
+            if (m_WaterCausticsPass) (void)m_WaterCausticsPass->ReloadShaders(*m_Device);
             if (m_WaterReflectionPass) (void)m_WaterReflectionPass->ReloadShaders(*m_Device);
             if (m_WaterRenderPass) (void)m_WaterRenderPass->ReloadShaders(*m_Device);
+            if (m_UnderwaterPass) (void)m_UnderwaterPass->ReloadShaders(*m_Device);
         }
         if (flags.DDGI && m_DDGIPass) {
             m_DDGIPass->Shutdown();

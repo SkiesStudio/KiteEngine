@@ -4,8 +4,11 @@
 
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/SceneFrameState.hpp"
+#include "Passes/UnderwaterPass.hpp"
+#include "Passes/WaterCausticsPass.hpp"
 #include "Passes/WaterReflectionPass.hpp"
 #include "Passes/WaterRenderPass.hpp"
+#include "Passes/WaterSimulationPass.hpp"
 
 #include <Kite/RayTracingASManager.hpp>
 #include <Kite/ViewContext.hpp>
@@ -41,6 +44,113 @@ namespace Kite {
                 uint32_t dummyDispatch = 0u;
                 uint32_t* dispatchPtr = fs ? &fs->DispatchCount : &dummyDispatch;
 
+                const RenderWaterBody* primaryBody = nullptr;
+                for (const auto& wb : ctx.World->WaterBodies) {
+                    if ((wb.Flags & RenderWaterFlags::Visible) != 0u) {
+                        primaryBody = &wb;
+                        break;
+                    }
+                }
+                const RenderWaterBody defaultBody{};
+                const RenderWaterBody& pBody = primaryBody ? *primaryBody : defaultBody;
+
+                const glm::dvec3 viewOriginD = ctx.World->HasViewOrigin ? ctx.World->ViewOriginD : glm::dvec3(0.0);
+                const glm::vec3 camRelPos = ctx.World->HasViewOrigin
+                    ? view.Camera.MakeRelativeToOrigin(viewOriginD).GetPosition()
+                    : view.Camera.GetPosition();
+                const glm::vec2 windXZ = (ctx.World->Wind.Enabled != 0u)
+                    ? glm::vec2(ctx.World->Wind.GlobalDirAndSpeed.x, ctx.World->Wind.GlobalDirAndSpeed.z) *
+                        ctx.World->Wind.GlobalDirAndSpeed.w
+                    : glm::vec2(2.0f, 1.5f);
+
+                // 1. Wave 2 AsyncCompute FFT Ocean + Rolling 512x512 SWE Shallow-Water Wake Grid
+                Passes::WaterSimulationFrameOutput simOut{};
+                if (bs->WaterSimulationPass && bs->WaterSimulationPass->IsInitialized() &&
+                    (water->UseFFT || water->UseWakeSim)) {
+                    simOut = bs->WaterSimulationPass->EnsureAndPrepareViewTargets(
+                        base->ViewKey,
+                        water->FFTResolution,
+                        water->WakeGridResolution,
+                        viewOriginD,
+                        camRelPos,
+                        static_cast<double>(water->WakeCoverageMeters),
+                        view.CameraCut,
+                        water->UseFFT,
+                        water->UseWakeSim);
+
+                    Passes::WaterSimulationBinding simBind{};
+                    simBind.RunFFT = water->UseFFT && simOut.FFTDisplacementTex && simOut.FFTNormalJacobianTex;
+                    simBind.RunWake = water->UseWakeSim && simOut.WakeWriteTex;
+                    simBind.Enabled = simBind.RunFFT || simBind.RunWake;
+                    simBind.AllowAsyncCompute = water->ActiveAsyncCompute;
+                    simBind.CameraCut = view.CameraCut;
+                    simBind.ViewKey = base->ViewKey;
+                    simBind.FFTResolution = water->FFTResolution;
+                    simBind.WakeResolution = water->WakeGridResolution;
+                    simBind.DeltaTime = view.DeltaTime > 0.0f ? view.DeltaTime : 0.016f;
+                    simBind.SimTime = ctx.World->SceneTime;
+                    simBind.PrimaryWaterSurfaceY = pBody.Position.y;
+                    simBind.PrimarySwellAmp = pBody.SwellAmplitude;
+                    simBind.PrimarySwellWavelength = pBody.SwellWavelength;
+                    simBind.PrimaryChoppiness = pBody.Choppiness;
+                    simBind.WakeWorldSpanMeters = simOut.WakeGridWorldSpan;
+                    simBind.WindXZ = windXZ;
+                    simBind.PreparedTargets = simOut;
+                    simBind.World = ctx.World;
+                    simBind.DispatchCount = dispatchPtr;
+
+                    if (simBind.RunFFT) {
+                        water->FFTDisplacementTex = simOut.FFTDisplacementTex;
+                        water->FFTNormalJacobianTex = simOut.FFTNormalJacobianTex;
+                        water->FFTDisplacementRes = ctx.Graph->Import(
+                            "WaterFFTDisp", simOut.FFTDisplacementTex->GetNative(), false);
+                        water->FFTNormalJacobianRes = ctx.Graph->Import(
+                            "WaterFFTNorm", simOut.FFTNormalJacobianTex->GetNative(), false);
+                        simBind.FFTDisplacementRes = water->FFTDisplacementRes;
+                        simBind.FFTNormalJacobianRes = water->FFTNormalJacobianRes;
+                    }
+                    if (simBind.RunWake) {
+                        water->WakeGridTex = simOut.WakeWriteTex;
+                        if (simOut.HasPrevWake && simOut.WakePrevReadTex) {
+                            simBind.WakeReadRes = ctx.Graph->Import(
+                                "WaterWakePrev", simOut.WakePrevReadTex->GetNative(), true);
+                        }
+                        water->WakeGridWriteRes = ctx.Graph->Import(
+                            "WaterWakeCurr", simOut.WakeWriteTex->GetNative(), false);
+                        water->WakeGridReadRes = water->WakeGridWriteRes;
+                        simBind.WakeWriteRes = water->WakeGridWriteRes;
+                    }
+                    bs->WaterSimulationPass->SetFrameInputs(std::move(simBind));
+                }
+
+                // 2. Submerged Sun Caustics Pass (before WaterBackdropCopy so refractions see caustics)
+                if (bs->WaterCausticsPass && bs->WaterCausticsPass->IsInitialized()) {
+                    Passes::WaterCausticsBinding causticsBind{};
+                    causticsBind.Enabled = water->UseCaustics && water->NeedsBackdropCopy && base->OpaqueDepth != UINT32_MAX;
+                    causticsBind.NeedsDepthCopy = water->CausticsNeedsDepthCopy;
+                    causticsBind.SceneColor = base->BaseSceneColorRes;
+                    causticsBind.SceneDepth = base->SceneDepth;
+                    causticsBind.OpaqueDepth = base->OpaqueDepth;
+                    causticsBind.SceneTargetRTV = base->BaseSceneTargetRTV;
+                    causticsBind.SceneDepthTexture = bs->SceneDepthTexture;
+                    causticsBind.OpaqueSceneDepth = base->OpaqueSceneDepthTex;
+                    causticsBind.ColorFormat = base->SceneTargetFormat;
+                    causticsBind.Width = base->Width;
+                    causticsBind.Height = base->Height;
+                    causticsBind.ViewportPixelRect = bs->ViewportPixelRect;
+                    causticsBind.PrimaryWaterSurfaceY = water->PrimaryWaterSurfaceY;
+                    causticsBind.CausticsIntensity = pBody.CausticsIntensity;
+                    causticsBind.Turbidity = water->PrimaryWaterTurbidity;
+                    causticsBind.WaveAmp = water->PrimaryWaterSwellAmp;
+                    causticsBind.AbsorptionRGB = water->PrimaryAbsorptionRGB;
+                    causticsBind.ViewProjZO = bs->ViewProjZO;
+                    causticsBind.World = ctx.World;
+                    causticsBind.Lighting = fs ? &fs->Lighting.Scene : nullptr;
+                    causticsBind.DrawCallCount = bs->LastDrawCallCount;
+                    bs->WaterCausticsPass->SetFrameInputs(std::move(causticsBind));
+                }
+
+                // 3. Wave 1 Backdrop Copy + Water Reflection Pass
                 RHI::RHITexture* reflTex = bs->WaterReflectionPass->EnsureViewReflectionTarget(
                     base->ViewKey, base->Width, base->Height);
                 water->WaterReflectionTex = reflTex;
@@ -104,6 +214,7 @@ namespace Kite {
                 reflBind.DispatchCount = dispatchPtr;
                 bs->WaterReflectionPass->SetFrameInputs(std::move(reflBind));
 
+                // 4. Water Surface Pass + Velocity/TAA Reactive
                 const glm::mat4 prevUnjitteredVP = (bs->TemporalSelection && bs->TemporalSelection->HistoryValid)
                     ? ctx.View->Temporal().GetRebasedPreviousUnjitteredViewProjection(view.ViewOriginD)
                     : bs->UnjitteredViewProjZO;
@@ -114,6 +225,10 @@ namespace Kite {
                 surfBind.HasReflection = water->HasWaterReflectionTex;
                 surfBind.HasAtmoLUT = hasAtmo;
                 surfBind.HasWakeMap = (water->WakeGridTex && water->WakeGridTex->IsValid() && water->WakeGridReadRes != UINT32_MAX);
+                surfBind.HasFFT = (water->FFTDisplacementTex && water->FFTDisplacementTex->IsValid() &&
+                    water->FFTNormalJacobianTex && water->FFTNormalJacobianTex->IsValid() &&
+                    water->FFTDisplacementRes != UINT32_MAX && water->FFTNormalJacobianRes != UINT32_MAX);
+                surfBind.HasCaustics = water->UseCaustics;
                 surfBind.HasFroxelFog = pp && pp->UseFog && fs && fs->FroxelIntegratedTex && fs->FroxelIntegratedTex->IsValid() &&
                     pp->FogIntegrated != UINT32_MAX;
                 surfBind.DebugViewMode = 0u;
@@ -123,6 +238,8 @@ namespace Kite {
                 surfBind.OpaqueDepth = base->OpaqueDepth;
                 surfBind.WaterReflectionRes = water->WaterReflectionRes;
                 surfBind.WakeGridReadRes = water->WakeGridReadRes;
+                surfBind.FFTDisplacementRes = water->FFTDisplacementRes;
+                surfBind.FFTNormalJacobianRes = water->FFTNormalJacobianRes;
                 surfBind.SkyViewRes = hasAtmo ? atmo->SkyViewRes : UINT32_MAX;
                 surfBind.TransmittanceRes = hasAtmo ? atmo->TransmittanceRes : UINT32_MAX;
                 surfBind.FogIntegratedRes = pp ? pp->FogIntegrated : UINT32_MAX;
@@ -140,6 +257,10 @@ namespace Kite {
                 surfBind.OpaqueSceneDepth = base->OpaqueSceneDepthTex;
                 surfBind.WaterReflectionTex = reflTex;
                 surfBind.WakeGridTex = water->WakeGridTex;
+                surfBind.FFTDisplacementTex = water->FFTDisplacementTex;
+                surfBind.FFTNormalJacobianTex = water->FFTNormalJacobianTex;
+                surfBind.WakeGridOriginRelXZ = simOut.WakeGridOriginRelXZ;
+                surfBind.WakeGridWorldSpan = simOut.WakeGridWorldSpan;
                 surfBind.SkyViewLUT = hasAtmo ? atmo->SkyViewLUT : nullptr;
                 surfBind.TransmittanceLUT = hasAtmo ? atmo->TransmittanceLUT : nullptr;
                 surfBind.FroxelIntegratedTex = fs ? fs->FroxelIntegratedTex : nullptr;
@@ -169,6 +290,38 @@ namespace Kite {
                 vrBind.ViewportPixelRect = bs->ViewportPixelRect;
                 vrBind.DrawCallCount = bs->LastDrawCallCount;
                 bs->WaterRenderPass->VelocityReactiveStage().SetFrameInputs(std::move(vrBind));
+
+                // 5. Wave 2 Underwater Split-Line / Absorption / God-Ray / Snell's Window Pass
+                if (bs->UnderwaterPass && bs->UnderwaterPass->IsInitialized()) {
+                    Passes::UnderwaterBinding uwBind{};
+                    uwBind.Enabled = water->UseUnderwater && water->NeedsBackdropCopy &&
+                        base->OpaqueColor != UINT32_MAX && base->OpaqueSceneColorTex != nullptr;
+                    uwBind.HasOpaqueDepth = base->OpaqueDepth != UINT32_MAX && base->OpaqueSceneDepthTex != nullptr;
+                    uwBind.HasFFT = (water->FFTDisplacementTex && water->FFTDisplacementTex->IsValid() &&
+                        water->FFTDisplacementRes != UINT32_MAX);
+                    uwBind.HasSkyLUT = hasAtmo;
+                    uwBind.SceneColor = base->BaseSceneColorRes;
+                    uwBind.OpaqueColor = base->OpaqueColor;
+                    uwBind.OpaqueDepth = base->OpaqueDepth;
+                    uwBind.FFTDisplacementRes = water->FFTDisplacementRes;
+                    uwBind.SkyViewRes = hasAtmo ? atmo->SkyViewRes : UINT32_MAX;
+                    uwBind.SceneTargetTexture = base->BaseSceneTargetTexture;
+                    uwBind.SceneTargetRTV = base->BaseSceneTargetRTV;
+                    uwBind.ColorFormat = base->SceneTargetFormat;
+                    uwBind.Width = base->Width;
+                    uwBind.Height = base->Height;
+                    uwBind.ViewportPixelRect = bs->ViewportPixelRect;
+                    uwBind.OpaqueSceneColor = base->OpaqueSceneColorTex;
+                    uwBind.OpaqueSceneDepth = base->OpaqueSceneDepthTex;
+                    uwBind.FFTDisplacementTex = water->FFTDisplacementTex;
+                    uwBind.SkyViewLUT = hasAtmo ? atmo->SkyViewLUT : nullptr;
+                    uwBind.ViewProjZO = bs->ViewProjZO;
+                    uwBind.World = ctx.World;
+                    uwBind.Camera = &view.Camera;
+                    uwBind.Lighting = fs ? &fs->Lighting.Scene : nullptr;
+                    uwBind.DrawCallCount = bs->LastDrawCallCount;
+                    bs->UnderwaterPass->SetFrameInputs(std::move(uwBind));
+                }
             }
 
             void RegisterPhasePasses(RenderFrameSchedulePhase phase,
@@ -178,12 +331,23 @@ namespace Kite {
                 if (!bs || !bs->WaterReflectionPass || !bs->WaterRenderPass) return;
 
                 switch (phase) {
+                    case RenderFrameSchedulePhase::WaterSimulation:
+                        if (bs->WaterSimulationPass) {
+                            AddPass(scheduler, *bs, *bs->WaterSimulationPass);
+                        }
+                        break;
                     case RenderFrameSchedulePhase::WaterSurface:
+                        if (bs->WaterCausticsPass) {
+                            AddPass(scheduler, *bs, *bs->WaterCausticsPass);
+                        }
                         AddPass(scheduler, *bs, *bs->WaterReflectionPass);
                         AddPass(scheduler, *bs, *bs->WaterRenderPass);
                         break;
                     case RenderFrameSchedulePhase::WaterPostReactive:
                         AddPass(scheduler, *bs, bs->WaterRenderPass->VelocityReactiveStage());
+                        if (bs->UnderwaterPass) {
+                            AddPass(scheduler, *bs, *bs->UnderwaterPass);
+                        }
                         break;
                     default:
                         break;

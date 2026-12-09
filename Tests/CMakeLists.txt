@@ -3539,3 +3539,34 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM48WaterOpticalAndReflectionTests_GPU PROPERTIES LABELS "water;gpu;m48;validation" TIMEOUT 300)
+
+add_executable(KiteM48WaterDynamicsAndUnderwaterTests
+    src/Test_M48WaterDynamicsAndUnderwater.cpp
+)
+target_include_directories(KiteM48WaterDynamicsAndUnderwaterTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/ThirdParty/glfw/deps
+)
+target_link_libraries(KiteM48WaterDynamicsAndUnderwaterTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM48WaterDynamicsAndUnderwaterTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM48WaterDynamicsAndUnderwaterTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM48WaterDynamicsAndUnderwaterTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM48WaterDynamicsAndUnderwaterTests
+    COMMAND KiteM48WaterDynamicsAndUnderwaterTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM48WaterDynamicsAndUnderwaterTests PROPERTIES LABELS "water;cpu;m48" TIMEOUT 120)
+add_test(
+    NAME KiteM48WaterDynamicsAndUnderwaterTests_GPU
+    COMMAND KiteM48WaterDynamicsAndUnderwaterTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM48WaterDynamicsAndUnderwaterTests_GPU PROPERTIES LABELS "water;gpu;m48;validation" TIMEOUT 300)

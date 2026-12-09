@@ -507,9 +507,17 @@ namespace Kite {
             water.NeedsBackdropCopy = (base.SampleCount == 1u) &&
                 m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
                 m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid();
-            water.BackdropNeedsDepthCopy = water.NeedsBackdropCopy && !opaqueDepthCopied;
-            if (water.BackdropNeedsDepthCopy) {
+            const bool needDepthCopy = water.NeedsBackdropCopy && !opaqueDepthCopied;
+            if (needDepthCopy && water.UseCaustics) {
+                water.CausticsNeedsDepthCopy = true;
+                water.BackdropNeedsDepthCopy = false;
                 opaqueDepthCopied = true;
+            } else {
+                water.CausticsNeedsDepthCopy = false;
+                water.BackdropNeedsDepthCopy = needDepthCopy;
+                if (water.BackdropNeedsDepthCopy) {
+                    opaqueDepthCopied = true;
+                }
             }
         }
 
@@ -614,7 +622,10 @@ namespace Kite {
         if (lt.UsePlanarResolve) fullResCopyCount += (lt.PlanarNeedsColorCopy ? 1u : 0u) + (lt.PlanarNeedsDepthCopy ? 1u : 0u);
         if (pp.UseFog) fullResCopyCount += (pp.FogNeedsColorCopy ? 1u : 0u) + (pp.FogNeedsDepthCopy ? 1u : 0u);
         if (water.UseWater && water.NeedsBackdropCopy) {
-            fullResCopyCount += 1u + (water.BackdropNeedsDepthCopy ? 1u : 0u);
+            fullResCopyCount += 1u + ((water.CausticsNeedsDepthCopy || water.BackdropNeedsDepthCopy) ? 1u : 0u);
+        }
+        if (water.UseWater && water.UseUnderwater && water.NeedsBackdropCopy) {
+            fullResCopyCount += 1u;
         }
         if (base.CopyRefraction && base.TransparentNeedsRefraction) {
             fullResCopyCount += 1u + (pp.RefractionNeedsDepthCopy ? 1u : 0u);
@@ -636,6 +647,9 @@ namespace Kite {
         LWCContract::DecomposeViewOrigin(world.ViewOriginD, world.HasViewOrigin,
                                          fs.SceneConstants.ViewOriginTile,
                                          fs.SceneConstants.ViewOriginFrac);
+        fs.SceneConstants.WaterWetnessParams = water.UseWater
+            ? glm::vec4(water.PrimaryWaterSurfaceY, water.PrimaryWaterWetnessHeight, 1.0f, world.SceneTime)
+            : glm::vec4(0.0f);
         fs.World = &world;
         fs.Camera = &camera;
         fs.Settings = &settings;

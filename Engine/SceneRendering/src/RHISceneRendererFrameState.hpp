@@ -75,8 +75,11 @@ namespace Kite {
         class VSMClusterCull;
         class VSMRenderPass;
         class VSMShadowRaster;
+        class WaterCausticsPass;
         class WaterReflectionPass;
         class WaterRenderPass;
+        class WaterSimulationPass;
+        class UnderwaterPass;
     }
 
     struct BlackboardSceneBindings {
@@ -168,8 +171,11 @@ namespace Kite {
 
         IRenderPass* VGUpdatePass = nullptr;
         IRenderPass* VGFeedbackPass = nullptr;
+        Passes::WaterSimulationPass* WaterSimulationPass = nullptr;
+        Passes::WaterCausticsPass* WaterCausticsPass = nullptr;
         Passes::WaterReflectionPass* WaterReflectionPass = nullptr;
         Passes::WaterRenderPass* WaterRenderPass = nullptr;
+        Passes::UnderwaterPass* UnderwaterPass = nullptr;
         uint32_t RegisteredPassCount = 0u;
     };
 
