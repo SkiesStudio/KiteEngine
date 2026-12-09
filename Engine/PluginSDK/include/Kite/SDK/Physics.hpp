@@ -150,6 +150,13 @@ struct PhysicsService {
                                                const StaticPrimitiveBodyDescPOD* desc, std::uint64_t* outBodyId);
     PhysicsStatus (*CreateCookedStaticBody)(void* user, std::uint64_t owner, std::uint64_t sceneId,
                                             const CookedStaticBodyDescPOD* desc, std::uint64_t* outBodyId);
+    PhysicsStatus (*QueueAsyncStaticHeightFieldRegion)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                        std::uint64_t bodyId, const StaticHeightFieldBodyDescPOD* desc,
+                                                        std::uint32_t startX, std::uint32_t startZ,
+                                                        std::uint32_t sizeX, std::uint32_t sizeZ);
+    PhysicsStatus (*PumpAsyncHeightFieldPatches)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                 std::uint32_t maxApplyPerStep, bool waitForInFlight,
+                                                 std::uint32_t* outAppliedCount, std::uint32_t* outPendingCount);
 };
 inline constexpr std::uint32_t kPhysicsServiceV1Size = static_cast<std::uint32_t>(offsetof(PhysicsService, CreateStaticHeightFieldBody));
 static_assert(std::is_standard_layout_v<PhysicsRayHitPOD> && std::is_trivially_copyable_v<PhysicsRayHitPOD>);

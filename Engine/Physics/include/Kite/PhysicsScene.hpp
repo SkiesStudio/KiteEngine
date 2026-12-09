@@ -662,6 +662,17 @@ namespace Kite {
                                                     u32 startZ,
                                                     u32 sizeX,
                                                     u32 sizeZ);
+        KITE_API bool QueueAsyncStaticHeightFieldRegion(PhysicsBodyHandle handle,
+                                                         const StaticHeightFieldBodyDesc& desc,
+                                                         u32 startX,
+                                                         u32 startZ,
+                                                         u32 sizeX,
+                                                         u32 sizeZ);
+        KITE_API u32 PumpAsyncStaticHeightFieldPatches(u32 maxApplyPerStep = 0u);
+        KITE_API u32 WaitForAsyncHeightFieldPatches();
+        KITE_API u32 GetPendingAsyncHeightFieldPatchCount() const noexcept;
+        KITE_API u64 GetAsyncHeightFieldPatchesQueuedCount() const noexcept;
+        KITE_API u64 GetAsyncHeightFieldPatchesAppliedCount() const noexcept;
         KITE_API PhysicsBodyHandle CreateStaticMeshBody(const StaticMeshBodyDesc& desc);
         KITE_API glm::vec3 GetBodyPosition(PhysicsBodyHandle handle) const;
         KITE_API glm::dvec3 GetBodyPositionD(PhysicsBodyHandle handle) const;
@@ -982,6 +993,11 @@ namespace Kite {
 
         struct ConstraintStorage;
         std::unique_ptr<ConstraintStorage> m_ConstraintStorage;
+
+        struct AsyncHeightFieldPatchState;
+        std::shared_ptr<AsyncHeightFieldPatchState> m_AsyncHeightFieldState;
+        std::atomic<u64> m_AsyncHeightFieldPatchesQueued{ 0 };
+        std::atomic<u64> m_AsyncHeightFieldPatchesApplied{ 0 };
 
         KITE_API void RemoveConstraintsReferencingBody(BodyID bodyID);
         KITE_API void RefreshConstraintCollisionGroups();

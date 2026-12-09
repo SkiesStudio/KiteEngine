@@ -19,6 +19,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace Kite {
@@ -115,6 +118,25 @@ namespace Kite {
         std::vector<u32> FreeIndices;
         JPH::Ref<JPH::GroupFilterTable> JointGroupFilter;
         std::vector<BodyID> FilteredBodies;
+    };
+
+    struct PhysicsScene::AsyncHeightFieldPatchState {
+        struct ReadyPatch {
+            PhysicsBodyHandle Handle;
+            JPH::ShapeRefC ClonedShape;
+            JPH::AABox WorldActivateBox;
+            bool HasWorldActivateBox = false;
+            u64 Seq = 0ull;
+        };
+
+        std::atomic<bool> Alive{ true };
+        std::atomic<u32> InFlightCount{ 0u };
+        std::mutex QueueMutex;
+        std::condition_variable DoneCv;
+        std::vector<ReadyPatch> ReadyPatches;
+        std::unordered_map<u32, u64> LatestQueuedSeq;
+        std::unordered_map<u32, u64> LatestAppliedSeq;
+        u64 NextSeq = 1ull;
     };
 
     namespace PhysicsDetail {

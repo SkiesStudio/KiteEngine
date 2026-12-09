@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/PluginSDK.hpp>
 #include <Kite/Contracts/WorldPluginContracts.hpp>
+#include <KiteTerrain/TerrainPhysics.hpp>
 
 #include <cstdint>
 #include <deque>
@@ -38,6 +39,14 @@ struct TerrainDeformSceneBucket {
     std::uint32_t CoupledFoliageBendCount = 0u;
     std::uint32_t CoupledWaterWakeCount = 0u;
     std::uint32_t CoupledBusEventCount = 0u;
+
+    NativeTerrain* BoundTerrain = nullptr;
+    const TerrainWorldGrid* BoundWorldGrid = nullptr;
+    std::vector<TerrainChunkPatchRect> PendingPhysicsPatches;
+    std::unordered_map<std::uint32_t, std::size_t> PendingPatchIndexByChunk;
+    std::uint64_t PhysicsPatchesQueued = 0ull;
+    std::uint64_t PhysicsPatchesDispatched = 0ull;
+    std::uint64_t PhysicsPatchesSkippedThreshold = 0ull;
 };
 
 class TerrainDeformCouplingManager {
@@ -58,6 +67,13 @@ public:
                          const double observerAbsXZ[2],
                          float deformGridSpanMeters);
 
+    void FlushPhysicsPatches(const Kite::SDK::RuntimeServices* services,
+                             const Kite::SDK::PhysicsService* physics,
+                             std::uint64_t owner,
+                             std::uint64_t sceneId,
+                             std::uint32_t maxPatchesOverride = 0u,
+                             bool waitForAsync = false);
+
     void ClearScene(const Kite::SDK::ProceduralGeometryService* procGeo,
                     std::uint64_t owner,
                     std::uint64_t sceneId);
@@ -71,6 +87,15 @@ public:
                   std::uint32_t* outPendingCount,
                   std::uint32_t* outCoupledFoliageCount,
                   std::uint32_t* outCoupledWaterCount) const noexcept;
+
+    void GetPhysicsDeformStats(const Kite::SDK::PhysicsService* physics,
+                               std::uint64_t owner,
+                               std::uint64_t sceneId,
+                               std::uint64_t* outQueued,
+                               std::uint64_t* outDispatched,
+                               std::uint64_t* outSkippedThreshold,
+                               std::uint32_t* outPendingQueue,
+                               std::uint32_t* outInFlightAsync) const noexcept;
 
 private:
     static std::uint64_t CellKey(std::int32_t cx, std::int32_t cz) noexcept;

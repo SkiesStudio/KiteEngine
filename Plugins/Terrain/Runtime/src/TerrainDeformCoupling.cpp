@@ -1,6 +1,7 @@
 #include <KiteTerrain/TerrainDeformCoupling.hpp>
 #include <KiteTerrain/NativeTerrain.hpp>
 #include <KiteTerrain/TerrainWorldGrid.hpp>
+#include "TerrainRuntimeInternal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -257,7 +258,103 @@ void TerrainDeformCouplingManager::EnqueueStamp(
         bucket.SuppressBusReentry = false;
         ++bucket.CoupledBusEventCount;
     }
-    (void)terrain;
+
+    // Coupling 4: Threshold-gated collision dirty sub-rect bucketing (M49-C2)
+    bucket.BoundTerrain = terrain;
+    bucket.BoundWorldGrid = worldGrid;
+    if ((sanitized.Flags & Kite::SDK::TerrainDeformFlagAffectsPhysics) != 0u) {
+        const float threshold = (terrain && terrain->ClipmapConfig.CollisionDeformThreshold > 0.0f)
+            ? terrain->ClipmapConfig.CollisionDeformThreshold
+            : 0.15f;
+        const float peakMag = std::max(std::abs(sanitized.DepthDeltaMeters), std::abs(sanitized.RimHeightMeters));
+        if (peakMag < threshold) {
+            ++bucket.PhysicsPatchesSkippedThreshold;
+        } else if (terrain && terrain->Running && !terrain->Chunks.empty() && terrain->Spacing > 1e-4f) {
+            Kite::SDK::Transform xf{};
+            xf.Rotation[0] = 1.0f;
+            xf.Scale[0] = xf.Scale[1] = xf.Scale[2] = 1.0f;
+            const auto& rt = detail::RuntimeState();
+            const auto* srv = rt.Services;
+            if (srv && srv->GetTransform && terrain->EntityId != 0u) {
+                (void)srv->GetTransform(srv->User, owner, { sceneId, terrain->EntityId }, &xf);
+            }
+            const double invSpX = 1.0 / std::max(1e-4, static_cast<double>(terrain->Spacing) * xf.Scale[0]);
+            const double invSpZ = 1.0 / std::max(1e-4, static_cast<double>(terrain->Spacing) * xf.Scale[2]);
+            const double pad = std::max(static_cast<double>(sanitized.RadiusMeters), 0.05) * 1.65;
+            const double minWX = std::min(sanitized.WorldPositionD[0], sanitized.PrevWorldPositionD[0]) - pad;
+            const double maxWX = std::max(sanitized.WorldPositionD[0], sanitized.PrevWorldPositionD[0]) + pad;
+            const double minWZ = std::min(sanitized.WorldPositionD[2], sanitized.PrevWorldPositionD[2]) - pad;
+            const double maxWZ = std::max(sanitized.WorldPositionD[2], sanitized.PrevWorldPositionD[2]) + pad;
+
+            const auto gMinX = static_cast<std::int64_t>(std::floor((minWX - xf.Position[0]) * invSpX));
+            const auto gMaxX = static_cast<std::int64_t>(std::ceil((maxWX - xf.Position[0]) * invSpX));
+            const auto gMinZ = static_cast<std::int64_t>(std::floor((minWZ - xf.Position[2]) * invSpZ));
+            const auto gMaxZ = static_cast<std::int64_t>(std::ceil((maxWZ - xf.Position[2]) * invSpZ));
+
+            const std::uint32_t step = (terrain->ChunkSize > 1u) ? (terrain->ChunkSize - 1u) : 1u;
+            const std::uint32_t cxCount = terrain->ChunksX();
+            const std::uint32_t czCount = terrain->ChunksZ();
+            const std::int64_t maxVertX = static_cast<std::int64_t>(terrain->Width > 0u ? terrain->Width - 1u : 0u);
+            const std::int64_t maxVertZ = static_cast<std::int64_t>(terrain->Depth > 0u ? terrain->Depth - 1u : 0u);
+            if (gMaxX >= 0 && gMaxZ >= 0 && gMinX <= maxVertX && gMinZ <= maxVertZ && cxCount > 0u && czCount > 0u) {
+                const std::uint32_t clX0 = static_cast<std::uint32_t>(std::max<std::int64_t>(0, gMinX));
+                const std::uint32_t clX1 = static_cast<std::uint32_t>(std::min<std::int64_t>(maxVertX, gMaxX));
+                const std::uint32_t clZ0 = static_cast<std::uint32_t>(std::max<std::int64_t>(0, gMinZ));
+                const std::uint32_t clZ1 = static_cast<std::uint32_t>(std::min<std::int64_t>(maxVertZ, gMaxZ));
+                const std::uint32_t cx0 = std::min(clX0 / step, cxCount - 1u);
+                const std::uint32_t cx1 = std::min(clX1 / step, cxCount - 1u);
+                const std::uint32_t cz0 = std::min(clZ0 / step, czCount - 1u);
+                const std::uint32_t cz1 = std::min(clZ1 / step, czCount - 1u);
+
+                for (std::uint32_t cz = cz0; cz <= cz1; ++cz) {
+                    const std::uint32_t cStartZ = cz * step;
+                    const std::uint32_t cEndZ = std::min(cStartZ + step, terrain->Depth - 1u);
+                    const std::uint32_t nz = (cEndZ >= cStartZ) ? (cEndZ - cStartZ + 1u) : 0u;
+                    for (std::uint32_t cx = cx0; cx <= cx1; ++cx) {
+                        const std::uint32_t cStartX = cx * step;
+                        const std::uint32_t cEndX = std::min(cStartX + step, terrain->Width - 1u);
+                        const std::uint32_t nx = (cEndX >= cStartX) ? (cEndX - cStartX + 1u) : 0u;
+                        const std::uint32_t chunkIdx = cz * cxCount + cx;
+                        if (chunkIdx >= terrain->Chunks.size() || terrain->Chunks[chunkIdx].PhysicsBodyId == 0u ||
+                            nx < 2u || nz < 2u) {
+                            continue;
+                        }
+                        const std::uint32_t lMinX = (clX0 > cStartX) ? (clX0 - cStartX) : 0u;
+                        const std::uint32_t lMaxX = std::min(nx - 1u, (clX1 > cStartX) ? (clX1 - cStartX) : 0u);
+                        const std::uint32_t lMinZ = (clZ0 > cStartZ) ? (clZ0 - cStartZ) : 0u;
+                        const std::uint32_t lMaxZ = std::min(nz - 1u, (clZ1 > cStartZ) ? (clZ1 - cStartZ) : 0u);
+                        if (lMaxX < lMinX || lMaxZ < lMinZ) continue;
+                        const std::uint32_t lSizeX = (lMaxX - lMinX) + 1u;
+                        const std::uint32_t lSizeZ = (lMaxZ - lMinZ) + 1u;
+
+                        if (const auto pIt = bucket.PendingPatchIndexByChunk.find(chunkIdx);
+                            pIt != bucket.PendingPatchIndexByChunk.end() &&
+                            pIt->second < bucket.PendingPhysicsPatches.size()) {
+                            auto& ex = bucket.PendingPhysicsPatches[pIt->second];
+                            const std::uint32_t uMinX = std::min(ex.StartLocalX, lMinX);
+                            const std::uint32_t uMinZ = std::min(ex.StartLocalZ, lMinZ);
+                            const std::uint32_t uEndX = std::max(ex.StartLocalX + ex.SizeLocalX, lMinX + lSizeX);
+                            const std::uint32_t uEndZ = std::max(ex.StartLocalZ + ex.SizeLocalZ, lMinZ + lSizeZ);
+                            ex.StartLocalX = uMinX;
+                            ex.StartLocalZ = uMinZ;
+                            ex.SizeLocalX = uEndX - uMinX;
+                            ex.SizeLocalZ = uEndZ - uMinZ;
+                        } else {
+                            TerrainChunkPatchRect rect{};
+                            rect.ChunkIndex = chunkIdx;
+                            rect.StartLocalX = lMinX;
+                            rect.StartLocalZ = lMinZ;
+                            rect.SizeLocalX = lSizeX;
+                            rect.SizeLocalZ = lSizeZ;
+                            bucket.PendingPatchIndexByChunk[chunkIdx] = bucket.PendingPhysicsPatches.size();
+                            bucket.PendingPhysicsPatches.push_back(rect);
+                            ++bucket.PhysicsPatchesQueued;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 void TerrainDeformCouplingManager::FlushSceneFrame(
@@ -328,13 +425,69 @@ void TerrainDeformCouplingManager::FlushSceneFrame(
             bucket.HadWaterWakesLastFlush = false;
         }
     }
+
+    const auto& rt = detail::RuntimeState();
+    FlushPhysicsPatches(rt.Services, rt.PhysicsService, owner, sceneId, 0u, false);
+}
+
+void TerrainDeformCouplingManager::FlushPhysicsPatches(
+    const Kite::SDK::RuntimeServices* services,
+    const Kite::SDK::PhysicsService* physics,
+    std::uint64_t owner,
+    std::uint64_t sceneId,
+    std::uint32_t maxPatchesOverride,
+    bool waitForAsync) {
+    auto it = m_Scenes.find(sceneId);
+    if (it == m_Scenes.end() || !physics || owner == 0ull || sceneId == 0ull) {
+        return;
+    }
+    auto& bucket = it->second;
+    if (physics->StructSize >= sizeof(Kite::SDK::PhysicsService) && physics->PumpAsyncHeightFieldPatches) {
+        (void)physics->PumpAsyncHeightFieldPatches(physics->User, owner, sceneId, 0u, false, nullptr, nullptr);
+    }
+
+    if (bucket.BoundTerrain && bucket.BoundTerrain->Running && !bucket.PendingPhysicsPatches.empty()) {
+        const std::uint32_t defaultBudget = std::max(1u, bucket.BoundTerrain->ClipmapConfig.MaxPhysicsPatchesPerStep);
+        const std::uint32_t budget = (maxPatchesOverride > 0u) ? maxPatchesOverride : defaultBudget;
+        const std::size_t popCount = std::min<std::size_t>(budget, bucket.PendingPhysicsPatches.size());
+        auto sampleFn = [](void* user, std::uint64_t sId, double wx, double wz) noexcept -> float {
+            return static_cast<const TerrainDeformCouplingManager*>(user)->SampleDeformDeltaAtD(sId, wx, wz);
+        };
+        for (std::size_t i = 0u; i < popCount; ++i) {
+            const auto rect = bucket.PendingPhysicsPatches[i];
+            if (TerrainPhysics::PatchChunkSubRectAsync(
+                    services, physics, owner, *bucket.BoundTerrain, bucket.BoundWorldGrid,
+                    rect, sampleFn, this)) {
+                ++bucket.PhysicsPatchesDispatched;
+            }
+        }
+        bucket.PendingPhysicsPatches.erase(
+            bucket.PendingPhysicsPatches.begin(),
+            bucket.PendingPhysicsPatches.begin() + static_cast<std::ptrdiff_t>(popCount));
+        bucket.PendingPatchIndexByChunk.clear();
+        for (std::size_t i = 0u; i < bucket.PendingPhysicsPatches.size(); ++i) {
+            bucket.PendingPatchIndexByChunk[bucket.PendingPhysicsPatches[i].ChunkIndex] = i;
+        }
+    }
+
+    if (waitForAsync && physics->StructSize >= sizeof(Kite::SDK::PhysicsService) &&
+        physics->PumpAsyncHeightFieldPatches) {
+        (void)physics->PumpAsyncHeightFieldPatches(physics->User, owner, sceneId, 0u, true, nullptr, nullptr);
+    }
 }
 
 void TerrainDeformCouplingManager::ClearScene(
     const Kite::SDK::ProceduralGeometryService* procGeo,
     std::uint64_t owner,
     std::uint64_t sceneId) {
+    const auto it = m_Scenes.find(sceneId);
+    NativeTerrain* boundTerrain = (it != m_Scenes.end()) ? it->second.BoundTerrain : nullptr;
+    const bool hadPhysicsPatches = (it != m_Scenes.end() && it->second.PhysicsPatchesDispatched > 0ull);
     m_Scenes.erase(sceneId);
+    if (hadPhysicsPatches && boundTerrain && boundTerrain->Running) {
+        const auto& rt = detail::RuntimeState();
+        TerrainPhysics::SyncChunkPhysicsBodies(rt.Services, rt.PhysicsService, owner, *boundTerrain, true);
+    }
     if (procGeo && owner != 0ull && sceneId != 0ull) {
         if (procGeo->PushTerrainDeformStamps) {
             (void)procGeo->PushTerrainDeformStamps(procGeo->User, owner, sceneId, nullptr, 0u);
@@ -416,6 +569,39 @@ void TerrainDeformCouplingManager::GetStats(
     if (outPendingCount) *outPendingCount = static_cast<std::uint32_t>(b.PendingFrameStamps.size());
     if (outCoupledFoliageCount) *outCoupledFoliageCount = b.CoupledFoliageBendCount;
     if (outCoupledWaterCount) *outCoupledWaterCount = b.CoupledWaterWakeCount;
+}
+
+void TerrainDeformCouplingManager::GetPhysicsDeformStats(
+    const Kite::SDK::PhysicsService* physics,
+    std::uint64_t owner,
+    std::uint64_t sceneId,
+    std::uint64_t* outQueued,
+    std::uint64_t* outDispatched,
+    std::uint64_t* outSkippedThreshold,
+    std::uint32_t* outPendingQueue,
+    std::uint32_t* outInFlightAsync) const noexcept {
+    std::uint32_t inFlight = 0u;
+    if (physics && owner != 0ull && sceneId != 0ull &&
+        physics->StructSize >= sizeof(Kite::SDK::PhysicsService) && physics->PumpAsyncHeightFieldPatches) {
+        std::uint32_t applied = 0u;
+        (void)const_cast<Kite::SDK::PhysicsService*>(physics)->PumpAsyncHeightFieldPatches(
+            physics->User, owner, sceneId, 0xFFFFFFFFu, false, &applied, &inFlight);
+    }
+    if (outInFlightAsync) *outInFlightAsync = inFlight;
+
+    const auto sIt = m_Scenes.find(sceneId);
+    if (sIt == m_Scenes.end()) {
+        if (outQueued) *outQueued = 0ull;
+        if (outDispatched) *outDispatched = 0ull;
+        if (outSkippedThreshold) *outSkippedThreshold = 0ull;
+        if (outPendingQueue) *outPendingQueue = 0u;
+        return;
+    }
+    const auto& b = sIt->second;
+    if (outQueued) *outQueued = b.PhysicsPatchesQueued;
+    if (outDispatched) *outDispatched = b.PhysicsPatchesDispatched;
+    if (outSkippedThreshold) *outSkippedThreshold = b.PhysicsPatchesSkippedThreshold;
+    if (outPendingQueue) *outPendingQueue = static_cast<std::uint32_t>(b.PendingPhysicsPatches.size());
 }
 
 } // namespace KiteTerrain

@@ -341,6 +341,46 @@ void InitPhysicsServiceExtensions(PluginServiceSession::State& state) {
         *outBodyId = id;
         return SDK::PhysicsStatus::Ok;
     };
+
+    state.PhysicsApi.QueueAsyncStaticHeightFieldRegion = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                               std::uint64_t bodyId, const SDK::StaticHeightFieldBodyDescPOD* desc,
+                                                               std::uint32_t startX, std::uint32_t startZ,
+                                                               std::uint32_t sizeX, std::uint32_t sizeZ) -> SDK::PhysicsStatus {
+        PluginServiceSession::State* st = nullptr;
+        PhysicsScene* physics = nullptr;
+        if (const auto s = ValidateStaticPhysicsScene(user, owner, sceneId, st, physics); s != SDK::PhysicsStatus::Ok)
+            return s;
+        if (!desc) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->StructSize != sizeof(SDK::StaticHeightFieldBodyDescPOD)) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->Version != SDK::Version) return SDK::PhysicsStatus::UnsupportedVersion;
+
+        StaticHeightFieldBodyDesc nativeDesc{};
+        if (!PopulateHeightFieldDesc(*desc, nativeDesc)) return SDK::PhysicsStatus::InvalidArgument;
+
+        const auto oIt = st->PluginPhysicsBodies.find(owner);
+        if (oIt == st->PluginPhysicsBodies.end()) return SDK::PhysicsStatus::NoBody;
+        const auto bIt = oIt->second.find(bodyId);
+        if (bIt == oIt->second.end() || bIt->second.SceneId != sceneId) return SDK::PhysicsStatus::NoBody;
+
+        return physics->QueueAsyncStaticHeightFieldRegion(bIt->second.Handle, nativeDesc, startX, startZ, sizeX, sizeZ)
+            ? SDK::PhysicsStatus::Ok
+            : SDK::PhysicsStatus::NoBody;
+    };
+
+    state.PhysicsApi.PumpAsyncHeightFieldPatches = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                        std::uint32_t maxApplyPerStep, bool waitForInFlight,
+                                                        std::uint32_t* outAppliedCount, std::uint32_t* outPendingCount) -> SDK::PhysicsStatus {
+        PluginServiceSession::State* st = nullptr;
+        PhysicsScene* physics = nullptr;
+        if (const auto s = ValidateStaticPhysicsScene(user, owner, sceneId, st, physics); s != SDK::PhysicsStatus::Ok)
+            return s;
+        const u32 applied = waitForInFlight
+            ? physics->WaitForAsyncHeightFieldPatches()
+            : physics->PumpAsyncStaticHeightFieldPatches(maxApplyPerStep);
+        if (outAppliedCount) *outAppliedCount = applied;
+        if (outPendingCount) *outPendingCount = physics->GetPendingAsyncHeightFieldPatchCount();
+        return SDK::PhysicsStatus::Ok;
+    };
 }
 
 } // namespace Kite::PluginServicesDetail

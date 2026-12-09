@@ -13,7 +13,8 @@ namespace Kite {
     PhysicsScene::PhysicsScene(const PhysicsSettings& settings)
         : m_Settings(settings),
           m_ObjectLayerFilter(&m_LayerMatrix),
-          m_ConstraintStorage(std::make_unique<ConstraintStorage>()) {
+          m_ConstraintStorage(std::make_unique<ConstraintStorage>()),
+          m_AsyncHeightFieldState(std::make_shared<AsyncHeightFieldPatchState>()) {
 
         if (!PhysicsEngine::IsInitialized()) {
             PhysicsEngine::Init();
@@ -55,6 +56,14 @@ namespace Kite {
         }
         if (m_AliveToken) {
             m_AliveToken->store(false, std::memory_order_release);
+        }
+        if (m_AsyncHeightFieldState) {
+            m_AsyncHeightFieldState->Alive.store(false, std::memory_order_release);
+            std::unique_lock<std::mutex> lk(m_AsyncHeightFieldState->QueueMutex);
+            m_AsyncHeightFieldState->DoneCv.wait(lk, [&]() {
+                return m_AsyncHeightFieldState->InFlightCount.load(std::memory_order_acquire) == 0u;
+            });
+            m_AsyncHeightFieldState->ReadyPatches.clear();
         }
         m_PhysicsSystem.SetContactListener(nullptr);
         m_PhysicsSystem.SetBodyActivationListener(nullptr);
@@ -107,6 +116,7 @@ namespace Kite {
         if (!std::isfinite(dt) || dt <= 0.0f || effectiveCollisionSteps <= 0)
             return;
 
+        (void)PumpAsyncStaticHeightFieldPatches(0u);
         FlushBroadPhaseIfDirty();
         ApplyQueuedImpulses();
 

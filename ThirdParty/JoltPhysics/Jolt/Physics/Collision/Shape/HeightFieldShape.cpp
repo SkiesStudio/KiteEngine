@@ -1038,6 +1038,7 @@ void HeightFieldShape::SetHeights(uint inX, uint inY, uint inSizeX, uint inSizeY
 
 	// Calculate offset and stride
 	uint num_blocks = GetNumBlocks();
+	const uint orig_max_stride = (num_blocks + 1) >> 1;
 	uint range_block_offset, range_block_stride;
 	uint max_level = sGetMaxLevel(num_blocks);
 	sGetRangeBlockOffsetAndStride(num_blocks, max_level, range_block_offset, range_block_stride);
@@ -1126,9 +1127,10 @@ void HeightFieldShape::SetHeights(uint inX, uint inY, uint inSizeX, uint inSizeY
 	// Update hierarchy of range blocks
 	while (max_level > 1)
 	{
-		// Get offset and stride for destination blocks
-		uint dst_range_block_offset, dst_range_block_stride;
-		sGetRangeBlockOffsetAndStride(num_blocks >> 1, max_level - 1, dst_range_block_offset, dst_range_block_stride);
+		// Get offset and stride for destination blocks matching WalkHeightField's level stride = min(1 << level, orig_max_stride)
+		const uint dst_level = max_level - 2;
+		const uint dst_range_block_offset = sGridOffsets[dst_level];
+		const uint dst_range_block_stride = min(1U << dst_level, orig_max_stride);
 
 		// We'll be processing 2x2 blocks below so we need the start coordinates to be even and we extend the number of blocks to correct for that
 		if (block_start_x & 1) { --block_start_x; ++num_blocks_x; }
@@ -1165,7 +1167,7 @@ void HeightFieldShape::SetHeights(uint inX, uint inY, uint inSizeX, uint inSizeY
 
 		// Go up one level
 		--max_level;
-		num_blocks >>= 1;
+		num_blocks = (num_blocks + 1) >> 1;
 		block_start_x >>= 1;
 		block_start_y >>= 1;
 		num_blocks_x = min((num_blocks_x + 1) >> 1, num_blocks);

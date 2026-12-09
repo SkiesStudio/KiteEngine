@@ -498,6 +498,167 @@ namespace {
 
             scene.OnRuntimeStop(&phys);
         }
+
+        // M49-C2.1 + C2.2: CollisionDeformThreshold gating, MaxPhysicsPatchesPerStep budget,
+        // async enkiTS Jolt HeightFieldShape::Clone()+SetHeights() stress test (64 craters + 16 vehicles)
+        {
+            auto fnPumpPhysics = terrainRt.Resolve<bool (*)(void*, std::uint32_t, bool) noexcept>("kite_terrain_pump_physics_deform");
+            auto fnGetPhysStats = terrainRt.Resolve<bool (*)(
+                const void*, std::uint64_t*, std::uint64_t*, std::uint64_t*, std::uint32_t*, std::uint32_t*) noexcept>(
+                "kite_terrain_get_physics_deform_stats");
+            ok &= Check(fnPumpPhysics && fnGetPhysStats, "Resolve M49-C2 physics deform C-ABI exports");
+
+            Kite::PhysicsScene phys{};
+            Kite::Scene scene;
+            Kite::Entity terrainEnt = scene.CreateEntity("DeformPhysicsTerrain");
+            terrainEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, 2.0f, 0.0f });
+            KiteTerrain::NativeTerrain terrainInit{};
+            terrainInit.Width = 129u;
+            terrainInit.Depth = 129u;
+            terrainInit.ChunkSize = 33u; // 4x4 = 16 Jolt HeightFieldShape chunks covering 256m x 256m
+            terrainInit.Spacing = 2.0f;
+            terrainInit.MinHeight = -24.0f;
+            terrainInit.MaxHeight = 60.0f;
+            terrainInit.RenderMode = KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap;
+            terrainInit.ClipmapConfig.Enabled = true;
+            terrainInit.ClipmapConfig.DeformResolution = 1024u;
+            terrainInit.ClipmapConfig.DeformGridMeters = 256.0f;
+            terrainInit.ClipmapConfig.CollisionDeformThreshold = 0.25f;
+            terrainInit.ClipmapConfig.MaxPhysicsPatchesPerStep = 4u;
+            terrainInit.EnsureRuntimeStorage(true);
+            ok &= Check(scene.DeserializeExtension(terrainEnt, MakePluginSectionName("kite.terrain/Terrain"),
+                                                   MakePluginSectionLines(2u, true, false, terrainInit.Write())),
+                        "Attach 16-chunk M49-C2 deformable terrain");
+            scene.OnRuntimeStart(&phys);
+            const std::uint64_t terrainUuid = static_cast<std::uint64_t>(terrainEnt.GetUUID());
+            void* terrainComp = KiteRuntimeHost_GetV1()->GetComponent(
+                KiteRuntimeHost_GetV1()->User, terrainRt.Owner, { scene.GetInstanceId(), terrainUuid }, "kite.terrain/Terrain");
+            ok &= Check(terrainComp != nullptr, "Resolve M49-C2 terrain component handle");
+            scene.OnUpdateRuntime(0.016f, &phys);
+
+            Kite::RayCastHit baseRay{};
+            ok &= Check(phys.CastRay({ 128.0f, 25.0f, 128.0f }, { 0.0f, -1.0f, 0.0f }, 50.0f, baseRay) &&
+                        std::abs(baseRay.Position.y - 2.0f) < 0.08f,
+                        "Baseline Jolt raycast hits 16-chunk terrain at y=2.0m");
+
+            // 16 vehicles x 4 wheels = 64 swept shallow wheel tracks (< 0.25m threshold -> 0 physics rebuilds)
+            const std::uint32_t vehFlags =
+                Kite::SDK::TerrainDeformFlagAffectsPhysics |
+                Kite::SDK::TerrainDeformFlagPersistDelta;
+            for (int v = 0; v < 16; ++v) {
+                const double baseX = 24.0 + static_cast<double>(v % 4) * 52.0;
+                const double baseZ = 24.0 + static_cast<double>(v / 4) * 52.0;
+                for (int w = 0; w < 4; ++w) {
+                    const double wx = baseX + (w % 2) * 1.8;
+                    const double wz = baseZ + (w / 2) * 2.6;
+                    fnPushDeform(terrainComp, wx, 2.0, wz + 2.0, wx, 2.0, wz,
+                                 0.55f, -0.14f, 0.04f, 0.65f, 1u, vehFlags, false);
+                }
+            }
+            scene.OnUpdateRuntime(0.016f, &phys);
+
+            std::uint64_t qCnt = 0u, dCnt = 0u, skipCnt = 0u;
+            std::uint32_t pendQ = 0u, inFlight = 0u;
+            ok &= Check(fnGetPhysStats(terrainComp, &qCnt, &dCnt, &skipCnt, &pendQ, &inFlight),
+                        "Read M49-C2 threshold gate stats");
+            ok &= Check(skipCnt >= 64ull && qCnt == 0ull && dCnt == 0ull &&
+                        phys.GetAsyncHeightFieldPatchesQueuedCount() == 0ull,
+                        "16-vehicle shallow wheel tracks below 0.25m trigger 0 Jolt heightfield rebuilds");
+
+            // 64 deep explosion craters across all 16 chunks (> 0.25m threshold -> queued + budgeted <= 4/step)
+            const std::uint32_t craterFlags =
+                Kite::SDK::TerrainDeformFlagAffectsPhysics |
+                Kite::SDK::TerrainDeformFlagPersistDelta |
+                Kite::SDK::TerrainDeformFlagFlattenFoliage |
+                Kite::SDK::TerrainDeformFlagSpawnDebris;
+            std::vector<glm::vec2> craterCenters;
+            craterCenters.reserve(64u);
+            for (int iz = 0; iz < 8; ++iz) {
+                for (int ix = 0; ix < 8; ++ix) {
+                    const float cx = 22.0f + static_cast<float>(ix) * 30.0f;
+                    const float cz = 22.0f + static_cast<float>(iz) * 30.0f;
+                    craterCenters.push_back({ cx, cz });
+                    fnPushDeform(terrainComp, cx, 2.0, cz, cx, 2.0, cz,
+                                 4.2f, -1.6f, 0.30f, 0.9f, 0u, craterFlags, false);
+                }
+            }
+
+            // Step 1 frame -> respects MaxPhysicsPatchesPerStep = 4 budget
+            scene.OnUpdateRuntime(0.016f, &phys);
+            ok &= Check(fnGetPhysStats(terrainComp, &qCnt, &dCnt, &skipCnt, &pendQ, &inFlight),
+                        "Read M49-C2 budget stats after 1 step");
+            ok &= Check(qCnt > 4ull && dCnt <= 4ull && pendQ > 0u,
+                        "64-crater burst respects MaxPhysicsPatchesPerStep=4 per-step budget");
+
+            // Drop 16 dynamic physics spheres into sampled craters while remaining patches drain asynchronously
+            std::vector<Kite::PhysicsBodyHandle> dropBodies;
+            for (size_t i = 0; i < 16u; ++i) {
+                const auto& c = craterCenters[i * 4u];
+                Kite::BodyDesc bd{};
+                bd.Shape.Kind = Kite::PhysicsShapeKind::Sphere;
+                bd.Shape.Radius = 0.35f;
+                bd.Position = { c.x, 3.2f, c.y };
+                bd.IsDynamic = true;
+                bd.AllowSleeping = false;
+                const auto bh = phys.CreateBody(bd);
+                if (!bh.IsInvalid()) dropBodies.push_back(bh);
+            }
+            ok &= Check(dropBodies.size() == 16u, "Spawned 16 dynamic physics probe spheres over crater grid");
+
+            for (int step = 0; step < 60; ++step) {
+                scene.OnUpdateRuntime(1.0f / 60.0f, &phys);
+                phys.Step(Kite::Timestep(1.0f / 60.0f));
+            }
+            ok &= Check(fnPumpPhysics(terrainComp, 0u, true), "Wait-drain async heightfield patch queue");
+            ok &= Check(fnGetPhysStats(terrainComp, &qCnt, &dCnt, &skipCnt, &pendQ, &inFlight) &&
+                        pendQ == 0u && inFlight == 0u && dCnt == qCnt &&
+                        phys.GetAsyncHeightFieldPatchesQueuedCount() == dCnt &&
+                        phys.GetAsyncHeightFieldPatchesAppliedCount() == dCnt,
+                        "All async enkiTS Jolt HeightFieldShape::Clone()+SetHeights() patches completed and swapped");
+
+            // Extra physics steps so spheres settle onto newly lowered Jolt crater bowls
+            for (int step = 0; step < 30; ++step) {
+                scene.OnUpdateRuntime(1.0f / 60.0f, &phys);
+                phys.Step(Kite::Timestep(1.0f / 60.0f));
+            }
+
+            Kite::PhysicsQueryFilter staticTerrainFilter{};
+            staticTerrainFilter.MotionTypeMask = Kite::PhysicsMotionTypeMask::Static;
+            Kite::RayCastHit craterRay{};
+            Kite::RayCastHit sphereRay{};
+            bool rayOk = true;
+            for (size_t i : { size_t(0u), size_t(21u), size_t(43u), size_t(63u) }) {
+                const auto& c = craterCenters[i];
+                const bool hitR = phys.CastRay({ c.x, 25.0f, c.y }, { 0.0f, -1.0f, 0.0f }, 50.0f, craterRay, staticTerrainFilter);
+                const bool hitS = phys.SphereCast({ c.x, 25.0f, c.y }, 0.30f, { 0.0f, -1.0f, 0.0f }, 50.0f, sphereRay, staticTerrainFilter);
+                rayOk &= (hitR && craterRay.Position.y < 1.15f && hitS && sphereRay.Position.y < 1.25f);
+            }
+            ok &= Check(rayOk, "Jolt CastRay & SphereCast hit carved crater bowls (< 1.15m across chunks)");
+
+            bool allSettledInside = !dropBodies.empty();
+            float minSphereY = 999.f;
+            float maxSphereY = -999.f;
+            for (const auto& bh : dropBodies) {
+                const glm::vec3 pos = phys.GetBodyPosition(bh);
+                minSphereY = std::min(minSphereY, pos.y);
+                maxSphereY = std::max(maxSphereY, pos.y);
+                if (!(pos.y < 1.25f && pos.y > 0.40f)) {
+                    allSettledInside = false;
+                }
+            }
+            std::cout << "[INFO] M49-C2 Physics Deform: skippedRuts=" << skipCnt << ", patches=" << dCnt
+                      << ", queuedAsync=" << phys.GetAsyncHeightFieldPatchesQueuedCount()
+                      << ", appliedAsync=" << phys.GetAsyncHeightFieldPatchesAppliedCount()
+                      << ", sphereY=[" << minSphereY << ", " << maxSphereY << "]\n";
+            ok &= Check(allSettledInside, "All 16 dynamic Jolt rigid bodies settled cleanly inside carved crater bowls");
+            ok &= Check(phys.GetTempAllocatorStats().MallocFallbackCount == 0ull,
+                        "Main physics TempAllocator saw zero worker contention or fallback allocations");
+
+            // Queue one more crater burst & teardown immediately to prove async worker Shutdown safety
+            fnPushDeform(terrainComp, 96.0, 2.0, 96.0, 96.0, 2.0, 96.0, 4.5f, -1.6f, 0.3f, 0.9f, 0u, craterFlags, false);
+            scene.OnUpdateRuntime(0.016f, &phys);
+            scene.OnRuntimeStop(&phys);
+        }
         session.Stop();
         terrainRt.Unload();
         waterRt.Unload();
@@ -736,6 +897,49 @@ namespace {
         const double psnrScrollReturn = ComputePSNRRGBA8(res.DeformedPixels, pxScrolledBack);
         res.Passed &= Check(psnrScrollReturn >= 45.0,
                             std::string(tag) + ": Rolling DeformGrid scroll lost crater precision (PSNR=" + std::to_string(psnrScrollReturn) + ")");
+
+        // M49-C2.2 GPU stress frame: 64 craters + 16 vehicles (64 wheels = 128 stamps) on D3D12 & Vulkan
+        {
+            RenderWorld wStress = buildWorld(true);
+            for (int iz = 0; iz < 8; ++iz) {
+                for (int ix = 0; ix < 8; ++ix) {
+                    RenderTerrainDeformStamp cr{};
+                    cr.OwnerId = 49u;
+                    cr.StampId = 2000u + static_cast<uint64_t>(iz * 8 + ix);
+                    cr.Position = { 20.0f + ix * 30.0f, 2.0f, 20.0f + iz * 30.0f };
+                    cr.PrevPosition = cr.Position;
+                    cr.RadiusMeters = 4.0f;
+                    cr.DepthDeltaMeters = -1.4f;
+                    cr.RimHeightMeters = 0.25f;
+                    cr.ScorchOrMudFactor = 0.9f;
+                    cr.Kind = RenderTerrainDeformKind::Crater;
+                    cr.Flags = RenderTerrainDeformFlagPersistDelta;
+                    wStress.TerrainDeformStamps.push_back(cr);
+                }
+            }
+            for (int v = 0; v < 16; ++v) {
+                for (int w = 0; w < 4; ++w) {
+                    RenderTerrainDeformStamp wt{};
+                    wt.OwnerId = 49u;
+                    wt.StampId = 3000u + static_cast<uint64_t>(v * 4 + w);
+                    const float vx = 24.0f + (v % 4) * 52.0f + (w % 2) * 1.8f;
+                    const float vz = 24.0f + (v / 4) * 52.0f + (w / 2) * 2.4f;
+                    wt.PrevPosition = { vx, 2.0f, vz };
+                    wt.Position = { vx + 2.5f, 2.0f, vz + 2.5f };
+                    wt.RadiusMeters = 0.6f;
+                    wt.DepthDeltaMeters = -0.14f;
+                    wt.RimHeightMeters = 0.04f;
+                    wt.ScorchOrMudFactor = 0.7f;
+                    wt.Kind = RenderTerrainDeformKind::WheelTrack;
+                    wt.Flags = RenderTerrainDeformFlagPersistDelta;
+                    wStress.TerrainDeformStamps.push_back(wt);
+                }
+            }
+            std::vector<uint32_t> pxStress;
+            RenderFrameDiagnostics dStress{};
+            res.Passed &= Check(renderAndRead(wStress, cam, settings, false, pxStress, dStress),
+                                std::string(tag) + ": 64-crater + 16-vehicle stress frame render failed");
+        }
 
         col.Shutdown();
         dep.Shutdown();

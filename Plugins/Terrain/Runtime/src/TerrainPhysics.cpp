@@ -1,5 +1,6 @@
 #include <KiteTerrain/TerrainPhysics.hpp>
 #include <KiteTerrain/TerrainQuery.hpp>
+#include <KiteTerrain/TerrainWorldGrid.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -381,8 +382,11 @@ void TerrainPhysics::SyncChunkPhysicsBodies(const Kite::SDK::RuntimeServices* se
             desc.Scale[1] = xf.Scale[1];
             desc.Scale[2] = terrain.Spacing * xf.Scale[2];
             desc.SampleCount = n;
-            desc.MinHeight = std::min(terrain.MinHeight, minH - 1.0f);
-            desc.MaxHeight = std::max(terrain.MaxHeight, maxH + 1.0f);
+            const bool allowDeformHeadroom =
+                terrain.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap ||
+                terrain.ClipmapConfig.Enabled;
+            desc.MinHeight = std::min(terrain.MinHeight, minH - (allowDeformHeadroom ? 24.0f : 1.0f));
+            desc.MaxHeight = std::max(terrain.MaxHeight, maxH + (allowDeformHeadroom ? 12.0f : 1.0f));
             desc.ActiveEdgeCosThreshold = kTerrainActiveEdgeCosThreshold;
             desc.Heights = chunkHeights.data();
             desc.HeightSampleCount = static_cast<std::uint32_t>(chunkHeights.size());
@@ -517,8 +521,11 @@ void TerrainPhysics::SyncSingleChunkPhysicsBodyFromPayload(const Kite::SDK::Runt
     desc.Scale[1] = xf.Scale[1];
     desc.Scale[2] = terrain.Spacing * xf.Scale[2];
     desc.SampleCount = n;
-    desc.MinHeight = std::min(terrain.MinHeight, minH - 1.0f);
-    desc.MaxHeight = std::max(terrain.MaxHeight, maxH + 1.0f);
+    const bool allowDeformHeadroom =
+        terrain.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap ||
+        terrain.ClipmapConfig.Enabled;
+    desc.MinHeight = std::min(terrain.MinHeight, minH - (allowDeformHeadroom ? 24.0f : 1.0f));
+    desc.MaxHeight = std::max(terrain.MaxHeight, maxH + (allowDeformHeadroom ? 12.0f : 1.0f));
     desc.ActiveEdgeCosThreshold = kTerrainActiveEdgeCosThreshold;
     desc.Heights = chunkHeights.data();
     desc.HeightSampleCount = static_cast<std::uint32_t>(chunkHeights.size());
@@ -586,6 +593,123 @@ void TerrainPhysics::DestroyPhysicsHandles(const Kite::SDK::PhysicsService* phys
     for (auto& chunk : terrain.Chunks) {
         DestroyChunkBody(physics, owner, terrain.SceneId, chunk);
     }
+}
+
+bool TerrainPhysics::PatchChunkSubRectAsync(const Kite::SDK::RuntimeServices* services,
+                                            const Kite::SDK::PhysicsService* physics,
+                                            std::uint64_t owner,
+                                            NativeTerrain& terrain,
+                                            const TerrainWorldGrid* worldGrid,
+                                            const TerrainChunkPatchRect& rect,
+                                            TerrainDeformDeltaFn sampleDeformFn,
+                                            void* sampleDeformUser) {
+    if (!terrain.Running || !physics || terrain.SceneId == 0u || terrain.EntityId == 0u ||
+        rect.ChunkIndex >= terrain.Chunks.size() || rect.SizeLocalX == 0u || rect.SizeLocalZ == 0u) {
+        return false;
+    }
+    const auto& chunk = terrain.Chunks[rect.ChunkIndex];
+    if (chunk.PhysicsBodyId == 0u || chunk.PhysicsIsMesh || chunk.PhysicsHasHoles) {
+        return false;
+    }
+
+    const std::uint32_t cxCount = terrain.ChunksX();
+    if (cxCount == 0u) return false;
+    const std::uint32_t cx = rect.ChunkIndex % cxCount;
+    const std::uint32_t cz = rect.ChunkIndex / cxCount;
+    const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
+    const std::uint32_t startX = cx * step;
+    const std::uint32_t startZ = cz * step;
+    const std::uint32_t endX = std::min(startX + step, terrain.Width - 1u);
+    const std::uint32_t endZ = std::min(startZ + step, terrain.Depth - 1u);
+    const std::uint32_t nx = (endX >= startX) ? (endX - startX + 1u) : 0u;
+    const std::uint32_t nz = (endZ >= startZ) ? (endZ - startZ + 1u) : 0u;
+    if (nx != nz || nx < 2u) {
+        return false;
+    }
+
+    Kite::SDK::Transform xf{};
+    xf.Rotation[0] = 1.0f;
+    xf.Scale[0] = xf.Scale[1] = xf.Scale[2] = 1.0f;
+    if (services && services->GetTransform) {
+        (void)services->GetTransform(services->User, owner, { terrain.SceneId, terrain.EntityId }, &xf);
+    }
+    if (!IsAxisAlignedPositiveScale(xf)) {
+        return false;
+    }
+
+    const std::uint32_t n = nx;
+    const float invScaleY = 1.0f / std::max(1e-4f, xf.Scale[1]);
+    const std::size_t expectedVerts = static_cast<std::size_t>(terrain.Width) * terrain.Depth;
+    const bool hasFlatHeights = (terrain.Heights.size() == expectedVerts);
+    const bool useGrid = (!hasFlatHeights && worldGrid != nullptr);
+    if (!hasFlatHeights && !useGrid) {
+        return false;
+    }
+
+    std::vector<float> chunkHeights(static_cast<std::size_t>(n) * n, 0.0f);
+    float minH = 1e30f;
+    float maxH = -1e30f;
+    for (std::uint32_t lz = 0u; lz < n; ++lz) {
+        const std::uint32_t gz = startZ + lz;
+        const double worldZ = static_cast<double>(xf.Position[2]) +
+                              static_cast<double>(gz) * terrain.Spacing * xf.Scale[2];
+        const std::size_t srcRow = static_cast<std::size_t>(gz) * terrain.Width;
+        const std::size_t dstRow = static_cast<std::size_t>(lz) * n;
+        for (std::uint32_t lx = 0u; lx < n; ++lx) {
+            const std::uint32_t gx = startX + lx;
+            const double worldX = static_cast<double>(xf.Position[0]) +
+                                  static_cast<double>(gx) * terrain.Spacing * xf.Scale[0];
+            float baseH = terrain.Elevation;
+            if (hasFlatHeights) {
+                baseH += terrain.Heights[srcRow + gx];
+            } else {
+                baseH += worldGrid->EvaluateProceduralHeightD(worldX, worldZ);
+            }
+            const float delta = sampleDeformFn
+                ? sampleDeformFn(sampleDeformUser, terrain.SceneId, worldX, worldZ)
+                : 0.0f;
+            const float h = baseH + delta * invScaleY;
+            chunkHeights[dstRow + lx] = h;
+            minH = std::min(minH, h);
+            maxH = std::max(maxH, h);
+        }
+    }
+
+    Kite::SDK::StaticHeightFieldBodyDescPOD desc{};
+    desc.StructSize = sizeof(desc);
+    desc.Version = Kite::SDK::Version;
+    desc.Position[0] = xf.Position[0] + static_cast<float>(startX) * terrain.Spacing * xf.Scale[0];
+    desc.Position[1] = xf.Position[1];
+    desc.Position[2] = xf.Position[2] + static_cast<float>(startZ) * terrain.Spacing * xf.Scale[2];
+    desc.Scale[0] = terrain.Spacing * xf.Scale[0];
+    desc.Scale[1] = xf.Scale[1];
+    desc.Scale[2] = terrain.Spacing * xf.Scale[2];
+    desc.SampleCount = n;
+    desc.MinHeight = std::min(terrain.MinHeight, minH - 24.0f);
+    desc.MaxHeight = std::max(terrain.MaxHeight, maxH + 12.0f);
+    desc.ActiveEdgeCosThreshold = kTerrainActiveEdgeCosThreshold;
+    desc.Heights = chunkHeights.data();
+    desc.HeightSampleCount = static_cast<std::uint32_t>(chunkHeights.size());
+    desc.Friction = terrain.Friction;
+    desc.Restitution = terrain.Restitution;
+    desc.UserData = terrain.EntityId;
+
+    const std::uint32_t sx = std::min(rect.StartLocalX, n - 1u);
+    const std::uint32_t sz = std::min(rect.StartLocalZ, n - 1u);
+    const std::uint32_t wx = std::clamp(rect.SizeLocalX, 1u, n - sx);
+    const std::uint32_t wz = std::clamp(rect.SizeLocalZ, 1u, n - sz);
+
+    if (physics->StructSize >= sizeof(Kite::SDK::PhysicsService) && physics->QueueAsyncStaticHeightFieldRegion) {
+        return physics->QueueAsyncStaticHeightFieldRegion(
+                   physics->User, owner, terrain.SceneId, chunk.PhysicsBodyId, &desc, sx, sz, wx, wz) ==
+               Kite::SDK::PhysicsStatus::Ok;
+    }
+    if (physics->UpdateStaticHeightFieldRegion) {
+        return physics->UpdateStaticHeightFieldRegion(
+                   physics->User, owner, terrain.SceneId, chunk.PhysicsBodyId, &desc, sx, sz, wx, wz) ==
+               Kite::SDK::PhysicsStatus::Ok;
+    }
+    return false;
 }
 
 void CreateFallbackPayloadMeshCollider(const Kite::SDK::PhysicsService* physics,

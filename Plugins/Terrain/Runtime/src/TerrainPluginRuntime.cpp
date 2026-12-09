@@ -907,3 +907,31 @@ KITE_PLUGIN_EXPORT bool kite_terrain_get_deform_stats(const void* value,
         data.SceneId, outPersistentCount, outPendingCount, outCoupledFoliageCount, outCoupledWaterCount);
     return true;
 }
+
+KITE_PLUGIN_EXPORT bool kite_terrain_pump_physics_deform(void* value,
+                                                         std::uint32_t maxPatchesOverride,
+                                                         bool waitForAsync) noexcept {
+    if (!value) return false;
+    auto& st = RuntimeState();
+    auto& data = *static_cast<Data*>(value);
+    if (data.SceneId == 0u) return false;
+    st.DeformCoupling.FlushPhysicsPatches(
+        st.Services, st.PhysicsService, st.Owner, data.SceneId, maxPatchesOverride, waitForAsync);
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_get_physics_deform_stats(const void* value,
+                                                              std::uint64_t* outQueued,
+                                                              std::uint64_t* outDispatched,
+                                                              std::uint64_t* outSkippedThreshold,
+                                                              std::uint32_t* outPendingQueue,
+                                                              std::uint32_t* outInFlightAsync) noexcept {
+    if (!value) return false;
+    const auto& st = RuntimeState();
+    const auto& data = *static_cast<const Data*>(value);
+    if (data.SceneId == 0u) return false;
+    st.DeformCoupling.GetPhysicsDeformStats(
+        st.PhysicsService, st.Owner, data.SceneId,
+        outQueued, outDispatched, outSkippedThreshold, outPendingQueue, outInFlightAsync);
+    return true;
+}
