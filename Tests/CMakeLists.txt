@@ -3576,3 +3576,48 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM48WaterDynamicsAndUnderwaterTests_GPU PROPERTIES LABELS "water;gpu;m48;validation" TIMEOUT 300)
+
+add_executable(KiteM48WaterScorecardTests
+    src/Test_M48WaterScorecard.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterPersistence.cpp
+)
+add_dependencies(KiteM48WaterScorecardTests
+    KiteTestWaterRuntimeDll
+    KiteRuntimeHost
+)
+target_include_directories(KiteM48WaterScorecardTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/include"
+)
+target_link_libraries(KiteM48WaterScorecardTests PRIVATE
+    Kite::Engine
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteM48WaterScorecardTests PRIVATE
+    KITE_TEST_WATER_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestWaterRuntimeDll>"
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM48WaterScorecardTests WITH_DXC)
+endif()
+add_custom_command(TARGET KiteM48WaterScorecardTests POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:KiteRuntimeHost>"
+        "$<TARGET_FILE_DIR:KiteM48WaterScorecardTests>"
+    VERBATIM
+)
+if(MSVC)
+    target_compile_options(KiteM48WaterScorecardTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM48WaterScorecardTests
+    COMMAND KiteM48WaterScorecardTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM48WaterScorecardTests PROPERTIES LABELS "water;cpu;m48" TIMEOUT 120)
+add_test(
+    NAME KiteM48WaterScorecardTests_GPU
+    COMMAND KiteM48WaterScorecardTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM48WaterScorecardTests_GPU PROPERTIES LABELS "water;gpu;m48;validation" TIMEOUT 600)
