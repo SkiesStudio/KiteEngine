@@ -40,9 +40,11 @@ namespace Kite::Passes {
                 }
             }
 
+            const uint32_t holePad = (quads >= 16u) ? 1u : 0u;
             for (uint32_t z = 0u; z < quads; ++z) {
                 for (uint32_t x = 0u; x < quads; ++x) {
-                    if (hollowCenter && x >= q1 && x < q3 && z >= q1 && z < q3) {
+                    if (hollowCenter && x >= (q1 + holePad) && x < (q3 - holePad) &&
+                        z >= (q1 + holePad) && z < (q3 - holePad)) {
                         continue;
                     }
                     const uint32_t i00 = baseVert + z * rowStride + x;

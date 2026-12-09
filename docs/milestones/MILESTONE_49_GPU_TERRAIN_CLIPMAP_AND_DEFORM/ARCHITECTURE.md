@@ -1,6 +1,6 @@
 # Milestone 49 — GPU Heightfield Terrain, Staging Ring & Real-Time Deformation Architecture
 
-- **Status:** **Proposed** (`Phase 78.0`–`78.3` — `4` Release Waves / `8` Batches `M49-A0`..`M49-D2` / `16` Atomic Checkpoints `M49-A0.1`..`M49-D2.2`, covering `12` Canonical Requirements `C49-01`..`C49-12`).
+- **Status:** **Completed & Verified (`59a65236`..`HEAD`)** (`Phase 78.0`–`78.3` — `4` Release Waves / `8` Batches `M49-A0`..`M49-D2` / `16` Atomic Checkpoints `M49-A0.1`..`M49-D2.2`, covering `12` Canonical Requirements `C49-01`..`C49-12`); see [`M49_CLOSURE_REPORT.md`](../../reviews/M49_CLOSURE_REPORT.md).
 - **Baseline:** Additive, non-breaking extension atop KiteEngine's completed stack: [**M43 Terrain 2.0 & LWC**](../MILESTONE_43_TERRAIN_2_0_AND_INFINITE_WORLD/ARCHITECTURE.md), [**M44 Nanite 2.0 & GPU Tessellation (`VisBuffer64`)**](../MILESTONE_44_NANITE_2_0_STREAMING_FOLIAGE_TESSELLATION/ARCHITECTURE.md), [**M45 Foliage 2.0 (`GrassBendMap`)**](../MILESTONE_45_FOLIAGE_2_0/ARCHITECTURE.md), [**M47 Hardware Ray Tracing (`RTPR`/TLAS)**](../MILESTONE_47_HARDWARE_RAY_TRACING/ARCHITECTURE.md), and [**M48 Physical Water (`WaterClipmap` / `AsyncCompute` SWE)**](../MILESTONE_48_PHYSICAL_WATER_SYSTEM/ARCHITECTURE.md).
 - **Execution Plan:** [`PLAN.md`](PLAN.md).
 

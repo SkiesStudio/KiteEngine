@@ -3759,3 +3759,49 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM49TerrainRealtimeDeformTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m49;validation" TIMEOUT 600)
+
+add_executable(KiteM49TerrainScorecardTests
+    src/Test_M49TerrainScorecard.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+)
+add_dependencies(KiteM49TerrainScorecardTests
+    KiteTestTerrainRuntimeDll
+    KiteRuntimeHost
+)
+target_include_directories(KiteM49TerrainScorecardTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+)
+target_link_libraries(KiteM49TerrainScorecardTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteM49TerrainScorecardTests PRIVATE
+    KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM49TerrainScorecardTests WITH_DXC)
+endif()
+add_custom_command(TARGET KiteM49TerrainScorecardTests POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:KiteRuntimeHost>"
+        "$<TARGET_FILE_DIR:KiteM49TerrainScorecardTests>"
+    VERBATIM
+)
+if(MSVC)
+    target_compile_options(KiteM49TerrainScorecardTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM49TerrainScorecardTests
+    COMMAND KiteM49TerrainScorecardTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM49TerrainScorecardTests PROPERTIES LABELS "plugins;terrain;cpu;m49" TIMEOUT 180)
+add_test(
+    NAME KiteM49TerrainScorecardTests_GPU
+    COMMAND KiteM49TerrainScorecardTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM49TerrainScorecardTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m49;validation" TIMEOUT 600)
