@@ -1463,6 +1463,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainJunctionCarver.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHeightfieldAtlas.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainNaniteBridge.cpp
     )
@@ -3621,3 +3622,42 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM48WaterScorecardTests_GPU PROPERTIES LABELS "water;gpu;m48;validation" TIMEOUT 600)
+
+add_executable(KiteM49TerrainContractsAndStagingTests
+    src/Test_M49TerrainContractsAndStaging.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+)
+add_dependencies(KiteM49TerrainContractsAndStagingTests
+    KiteTestTerrainRuntimeDll
+    KiteRuntimeHost
+)
+target_include_directories(KiteM49TerrainContractsAndStagingTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+)
+target_link_libraries(KiteM49TerrainContractsAndStagingTests PRIVATE
+    Kite::Engine
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteM49TerrainContractsAndStagingTests PRIVATE
+    KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM49TerrainContractsAndStagingTests)
+endif()
+add_custom_command(TARGET KiteM49TerrainContractsAndStagingTests POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:KiteRuntimeHost>"
+        "$<TARGET_FILE_DIR:KiteM49TerrainContractsAndStagingTests>"
+    VERBATIM
+)
+if(MSVC)
+    target_compile_options(KiteM49TerrainContractsAndStagingTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM49TerrainContractsAndStagingTests
+    COMMAND KiteM49TerrainContractsAndStagingTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM49TerrainContractsAndStagingTests PROPERTIES LABELS "plugins;terrain;cpu;m49" TIMEOUT 120)

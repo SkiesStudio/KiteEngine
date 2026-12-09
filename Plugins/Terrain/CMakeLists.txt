@@ -18,6 +18,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/TerrainJunctionCarver.cpp
         Runtime/src/TerrainStreamPager.cpp
         Runtime/src/TerrainWorldGrid.cpp
+        Runtime/src/TerrainHeightfieldAtlas.cpp
         Runtime/src/TerrainHLOD.cpp
         Runtime/src/TerrainNaniteBridge.cpp
     )

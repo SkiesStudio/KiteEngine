@@ -38,8 +38,10 @@ void AppendDebugCircleXZ(std::vector<Kite::SDK::DebugLineDesc>& dst,
 void SyncModifiedFullTerrain(Data& data, std::uint32_t modMask) {
     auto& st = RuntimeState();
     data.HasUnbakedRuntimeEdits = true;
-    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
-        st.Services, st.ProcGeoService, st.Owner, data, false, st.AssetIOService);
+    if ((modMask & 0x7u) != 0u) {
+        data.HeightfieldAtlasDirty = true;
+    }
+    SyncTerrainVisualRepresentation(data, (data.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap));
     if (data.Running) {
         KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(
             st.Services, st.PhysicsService, st.Owner, data, false);
@@ -280,6 +282,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_recreate_grid(void* value,
         it->second->Shutdown(st.ProcGeoService, st.SimScaleService, st.Owner, data, MakeStreamingEvictCallback(data));
         st.StreamPagers.erase(it);
     }
+    DestroyHeightfieldAtlas(data);
     KiteTerrain::TerrainPhysics::DestroyPhysicsHandles(st.PhysicsService, st.Owner, data);
     KiteTerrain::TerrainMeshBuilder::DestroyRenderHandles(st.ProcGeoService, st.Owner, data);
 
@@ -326,6 +329,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_recreate_grid(void* value,
     }
 
     data.MaterialArraysDirty = true;
+    data.HeightfieldAtlasDirty = true;
     data.MarkAllChunksDirty(0x7u);
     SyncModifiedFullTerrain(data, 0x7u);
     return true;

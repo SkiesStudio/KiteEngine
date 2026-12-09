@@ -1,4 +1,5 @@
 #include "PluginServicesInternal.hpp"
+#include <Kite/MemoryTelemetry.hpp>
 #include <algorithm>
 #include <cstring>
 
@@ -803,6 +804,7 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         dst.MaterialPath = desc->MaterialPath ? desc->MaterialPath : "";
 
         bucket->TerrainClipmaps[resolvedId] = std::move(dst);
+        UpdateTerrainClipmapTelemetry(*st);
         if (outClipmapId) *outClipmapId = resolvedId;
         return SDK::ProceduralGeometryStatus::Ok;
     };
@@ -816,6 +818,7 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         const auto bIt = scene->ProceduralBuckets.find(owner);
         if (bIt == scene->ProceduralBuckets.end()) return SDK::ProceduralGeometryStatus::NotFound;
         if (bIt->second.TerrainClipmaps.erase(clipmapId) == 0u) return SDK::ProceduralGeometryStatus::NotFound;
+        UpdateTerrainClipmapTelemetry(*st);
         return SDK::ProceduralGeometryStatus::Ok;
     };
 
@@ -861,6 +864,32 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         bucket->TerrainDeformStamps = std::move(next);
         return SDK::ProceduralGeometryStatus::Ok;
     };
+}
+
+void UpdateTerrainClipmapTelemetry(const PluginServiceSession::State& state) {
+    std::uint64_t clipBytes = 0ull;
+    for (const auto& weak : state.Scenes) {
+        if (const auto scene = std::dynamic_pointer_cast<PluginScene>(weak.lock())) {
+            for (const auto& [ownerId, bucket] : scene->ProceduralBuckets) {
+                (void)ownerId;
+                for (const auto& [cid, tc] : bucket.TerrainClipmaps) {
+                    (void)cid;
+                    auto addTex = [&](std::uint64_t tid) {
+                        if (tid == 0u) return;
+                        if (const auto tIt = bucket.Textures.find(tid);
+                            tIt != bucket.Textures.end() && tIt->second.Pixels) {
+                            clipBytes += tIt->second.Pixels->size();
+                        }
+                    };
+                    addTex(tc.HeightmapAtlasTexId);
+                    addTex(tc.HoleMaskTexId);
+                    addTex(tc.Splat0AtlasTexId);
+                    addTex(tc.Splat1AtlasTexId);
+                }
+            }
+        }
+    }
+    MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::TerrainClipmap, clipBytes);
 }
 
 } // namespace Kite::PluginServicesDetail

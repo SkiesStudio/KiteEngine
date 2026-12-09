@@ -336,12 +336,10 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_rules(void* value, std::uint32_t 
 }
 
 KITE_PLUGIN_EXPORT bool kite_terrain_sync_preview_dirty(void* value) noexcept {
-    auto& st = RuntimeState();
     if (!value) return false;
     auto& data = *static_cast<Data*>(value);
     if (!data.Valid()) return false;
-    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
-        st.Services, st.ProcGeoService, st.Owner, data, false, st.AssetIOService);
+    SyncTerrainVisualRepresentation(data, false);
     return true;
 }
 
@@ -351,8 +349,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_commit_bounds(void* value, const float* loc
     if (!value) return false;
     auto& data = *static_cast<Data*>(value);
     if (!data.Valid()) return false;
-    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
-        st.Services, st.ProcGeoService, st.Owner, data, false, st.AssetIOService);
+    SyncTerrainVisualRepresentation(data, false, localMin3, localMax3);
     if (data.Running) {
         KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, data, false);
     }
@@ -381,14 +378,14 @@ KITE_PLUGIN_EXPORT void* kite_terrain_carve_spline(void* value, std::uint64_t sp
     if (!KiteTerrain::TerrainSplineCarver::CarveSplineIntoTerrain(st.Services, st.BusService, st.Owner, data, splineEntityId, cfg, *snap)) {
         return nullptr;
     }
-    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(st.Services, st.ProcGeoService, st.Owner, data, false, st.AssetIOService);
+    SyncTerrainVisualRepresentation(data, false, snap->BoundsMin, snap->BoundsMax);
     if (data.Running) KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, data, false);
     NotifyTerrainModified(data, snap->BoundsMin, snap->BoundsMax, snap->ModificationMask);
     return snap.release();
 }
 
 KITE_PLUGIN_EXPORT void* kite_terrain_carve_junction(void* value, std::uint64_t junctionEntityId, float embankmentWidth,
-                                                     std::int32_t roadLayerIndex, float heightOffset) noexcept {
+                                                   std::int32_t roadLayerIndex, float heightOffset) noexcept {
     auto& st = RuntimeState();
     if (!value) return nullptr;
     auto& data = *static_cast<Data*>(value);
@@ -397,7 +394,7 @@ KITE_PLUGIN_EXPORT void* kite_terrain_carve_junction(void* value, std::uint64_t 
     if (!KiteTerrain::TerrainSplineCarver::CarveJunctionIntoTerrain(st.Services, st.BusService, st.Owner, data, junctionEntityId, cfg, *snap)) {
         return nullptr;
     }
-    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(st.Services, st.ProcGeoService, st.Owner, data, false, st.AssetIOService);
+    SyncTerrainVisualRepresentation(data, false, snap->BoundsMin, snap->BoundsMax);
     if (data.Running) KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, data, false);
     NotifyTerrainModified(data, snap->BoundsMin, snap->BoundsMax, snap->ModificationMask);
     return snap.release();
@@ -409,7 +406,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_carve_undo_apply(void* value, void* snapsho
     auto& data = *static_cast<Data*>(value);
     auto* snap = static_cast<KiteTerrain::SplineCarveUndoSnapshot*>(snapshotPtr);
     if (!snap->Apply(data, redo)) return false;
-    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(st.Services, st.ProcGeoService, st.Owner, data, false, st.AssetIOService);
+    SyncTerrainVisualRepresentation(data, false, snap->BoundsMin, snap->BoundsMax);
     if (data.Running) KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, data, false);
     NotifyTerrainModified(data, snap->BoundsMin, snap->BoundsMax, snap->ModificationMask);
     return true;
@@ -750,4 +747,94 @@ KITE_PLUGIN_EXPORT bool kite_terrain_save_with_hlod(void* value, const char* pro
     if (!value || !projectRelativePath || !st.AssetIOService || st.Owner == 0u) return false;
     auto& data = *static_cast<Data*>(value);
     return KiteTerrain::TerrainContainer::SaveToVfsProjectWithHlod(projectRelativePath, data, st.AssetIOService, st.Owner);
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_set_render_mode(void* value, std::uint32_t renderMode) noexcept {
+    auto& st = RuntimeState();
+    if (!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    const auto newMode = (renderMode != 0u) ? KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap
+                                            : KiteTerrain::TerrainRenderMode::MeshLODOrNanite;
+    if (data.RenderMode == newMode && data.ClipmapConfig.Enabled == (renderMode != 0u)) {
+        return true;
+    }
+    if (newMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap) {
+        KiteTerrain::TerrainMeshBuilder::DestroyRenderHandles(st.ProcGeoService, st.Owner, data);
+        data.RenderMode = newMode;
+        data.ClipmapConfig.Enabled = true;
+        data.HeightfieldAtlasDirty = true;
+    } else {
+        DestroyHeightfieldAtlas(data);
+        data.RenderMode = newMode;
+        data.ClipmapConfig.Enabled = false;
+        for (auto& c : data.Chunks) c.DirtyFlags |= 0x7u;
+    }
+    SyncTerrainVisualRepresentation(data, true);
+    return true;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_get_render_mode(const void* value) noexcept {
+    if (!value) return 0u;
+    const auto& data = *static_cast<const Data*>(value);
+    return (data.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap || data.ClipmapConfig.Enabled) ? 1u : 0u;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_configure_clipmap(void* value, const KiteTerrain::TerrainClipmapConfig* cfg) noexcept {
+    if (!value || !cfg) return false;
+    auto& data = *static_cast<Data*>(value);
+    data.ClipmapConfig = *cfg;
+    data.ClipmapConfig.Enabled = true;
+    data.RenderMode = KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap;
+    data.HeightfieldAtlasDirty = true;
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_get_clipmap_config(const void* value, KiteTerrain::TerrainClipmapConfig* outCfg) noexcept {
+    if (!value || !outCfg) return false;
+    *outCfg = static_cast<const Data*>(value)->ClipmapConfig;
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_sync_clipmap_now(void* value, double obsX, double obsY, double obsZ) noexcept {
+    auto& st = RuntimeState();
+    if (!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    if (data.RenderMode != KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap && !data.ClipmapConfig.Enabled) {
+        return false;
+    }
+    auto* atlas = GetOrCreateHeightfieldAtlas(data);
+    Kite::SDK::Transform t{{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
+    if (st.Services && st.Services->GetTransform && data.SceneId != 0u && data.EntityId != 0u) {
+        (void)st.Services->GetTransform(st.Services->User, st.Owner, {data.SceneId, data.EntityId}, &t);
+    }
+    const double obsD[3]{obsX, obsY, obsZ};
+    return atlas->Sync(st.Services, st.ProcGeoService, st.AssetIOService, st.Owner, data, FindWorldGrid(&data), t, obsD, false);
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_mark_clipmap_dirty_rect(void* value, double minX, double minZ, double maxX, double maxZ) noexcept {
+    if (!value) return false;
+    auto* data = static_cast<Data*>(value);
+    if (auto* atlas = FindHeightfieldAtlas(data)) {
+        return atlas->MarkWorldRectDirty(minX, minZ, maxX, maxZ);
+    }
+    return false;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_get_clipmap_atlas_stats(const void* value, KiteTerrain::TerrainHeightfieldAtlasStats* outStats) noexcept {
+    if (!value || !outStats) return false;
+    auto* data = const_cast<Data*>(static_cast<const Data*>(value));
+    if (const auto* atlas = FindHeightfieldAtlas(data)) {
+        *outStats = atlas->GetStats();
+        return true;
+    }
+    *outStats = {};
+    return false;
+}
+
+KITE_PLUGIN_EXPORT void kite_terrain_set_debug_overlay_mask(std::uint32_t mask) noexcept {
+    RuntimeState().DebugOverlayChannelMask = mask;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_get_debug_overlay_mask() noexcept {
+    return RuntimeState().DebugOverlayChannelMask;
 }

@@ -128,6 +128,34 @@ struct NativeTerrain {
     std::uint32_t StreamMaxConcurrentLoads = 4u;
     TerrainWorldGridConfig WorldGridConfig{};
 
+    enum class RenderModeKind : std::uint8_t {
+        MeshLODOrNanite = 0u,
+        GPUHeightfieldClipmap = 1u
+    };
+
+    enum class ClipmapAtlasFormatKind : std::uint8_t {
+        R16_UNORM = 0u,
+        R32_FLOAT = 1u
+    };
+
+    struct ClipmapSettings {
+        bool Enabled = false;
+        ClipmapAtlasFormatKind HeightFormat = ClipmapAtlasFormatKind::R16_UNORM;
+        std::uint32_t AtlasTileSize = 256u;
+        std::uint32_t AtlasTilesPerSide = 8u;
+        std::uint32_t ClipmapRings = 8u;
+        float BaseCellMeters = 1.0f;
+        float ClipmapRadiusMeters = 16384.0f;
+        std::uint32_t DeformResolution = 1024u;
+        float DeformGridMeters = 256.0f;
+        float CollisionDeformThreshold = 0.15f;
+        std::uint32_t MaxPhysicsPatchesPerStep = 4u;
+        float RTProxyRadiusMeters = 128.0f;
+    };
+
+    RenderModeKind RenderMode = RenderModeKind::MeshLODOrNanite;
+    ClipmapSettings ClipmapConfig{};
+
     // Runtime arrays (populated via KTDC load, v1 migration, or heightmap import)
     std::vector<float> Heights = std::vector<float>(std::size_t(129u) * 129u, 0.0f);
     std::vector<std::uint8_t> HoleQuads = std::vector<std::uint8_t>(std::size_t(128u) * 128u, 0u);
@@ -151,6 +179,12 @@ struct NativeTerrain {
     bool ErosionPending = false;
     bool HasUnbakedRuntimeEdits = false;
     std::uint64_t CookedPhysicsBodyId = 0u;
+    std::uint64_t TerrainClipmapId = 0u;
+    std::uint64_t HeightfieldAtlasTexId = 0u;
+    std::uint64_t HoleMaskTexId = 0u;
+    std::uint64_t ClipmapSplat0TexId = 0u;
+    std::uint64_t ClipmapSplat1TexId = 0u;
+    bool HeightfieldAtlasDirty = true;
 
     std::uint32_t ChunksX() const noexcept {
         const std::uint32_t step = (ChunkSize > 1u) ? (ChunkSize - 1u) : 1u;
@@ -353,6 +387,37 @@ struct NativeTerrain {
                     }
                     parsed.EnableStreaming = (en != 0);
                     parsed.StreamMaxConcurrentLoads = std::clamp(conc, 1u, 16u);
+                } else if (opt.rfind("clipmap=", 0) == 0) {
+                    const int modeVal = std::stoi(opt.substr(8));
+                    int fmtVal = 0;
+                    if (!(in >> fmtVal
+                             >> parsed.ClipmapConfig.AtlasTileSize
+                             >> parsed.ClipmapConfig.AtlasTilesPerSide
+                             >> parsed.ClipmapConfig.ClipmapRings
+                             >> parsed.ClipmapConfig.BaseCellMeters
+                             >> parsed.ClipmapConfig.ClipmapRadiusMeters
+                             >> parsed.ClipmapConfig.DeformResolution
+                             >> parsed.ClipmapConfig.DeformGridMeters
+                             >> parsed.ClipmapConfig.CollisionDeformThreshold
+                             >> parsed.ClipmapConfig.MaxPhysicsPatchesPerStep
+                             >> parsed.ClipmapConfig.RTProxyRadiusMeters)) {
+                        return false;
+                    }
+                    parsed.RenderMode = (modeVal != 0) ? RenderModeKind::GPUHeightfieldClipmap
+                                                       : RenderModeKind::MeshLODOrNanite;
+                    parsed.ClipmapConfig.Enabled = (modeVal != 0);
+                    parsed.ClipmapConfig.HeightFormat = (fmtVal == 1) ? ClipmapAtlasFormatKind::R32_FLOAT
+                                                                      : ClipmapAtlasFormatKind::R16_UNORM;
+                    parsed.ClipmapConfig.AtlasTileSize = std::clamp(parsed.ClipmapConfig.AtlasTileSize, 32u, 1024u);
+                    parsed.ClipmapConfig.AtlasTilesPerSide = std::clamp(parsed.ClipmapConfig.AtlasTilesPerSide, 1u, 16u);
+                    parsed.ClipmapConfig.ClipmapRings = std::clamp(parsed.ClipmapConfig.ClipmapRings, 1u, 16u);
+                    parsed.ClipmapConfig.BaseCellMeters = std::max(0.0625f, parsed.ClipmapConfig.BaseCellMeters);
+                    parsed.ClipmapConfig.ClipmapRadiusMeters = std::max(32.0f, parsed.ClipmapConfig.ClipmapRadiusMeters);
+                    parsed.ClipmapConfig.DeformResolution = std::clamp(parsed.ClipmapConfig.DeformResolution, 128u, 2048u);
+                    parsed.ClipmapConfig.DeformGridMeters = std::max(16.0f, parsed.ClipmapConfig.DeformGridMeters);
+                    parsed.ClipmapConfig.CollisionDeformThreshold = std::clamp(parsed.ClipmapConfig.CollisionDeformThreshold, 0.01f, 5.0f);
+                    parsed.ClipmapConfig.MaxPhysicsPatchesPerStep = std::clamp(parsed.ClipmapConfig.MaxPhysicsPatchesPerStep, 1u, 64u);
+                    parsed.ClipmapConfig.RTProxyRadiusMeters = std::max(0.0f, parsed.ClipmapConfig.RTProxyRadiusMeters);
                 } else {
                     return false;
                 }
@@ -413,8 +478,26 @@ struct NativeTerrain {
                 << StreamVramBudgetBytes << ' '
                 << StreamMaxConcurrentLoads;
         }
+        if (RenderMode == RenderModeKind::GPUHeightfieldClipmap || ClipmapConfig.Enabled) {
+            out << " clipmap=1 "
+                << static_cast<int>(ClipmapConfig.HeightFormat) << ' '
+                << ClipmapConfig.AtlasTileSize << ' '
+                << ClipmapConfig.AtlasTilesPerSide << ' '
+                << ClipmapConfig.ClipmapRings << ' '
+                << ClipmapConfig.BaseCellMeters << ' '
+                << ClipmapConfig.ClipmapRadiusMeters << ' '
+                << ClipmapConfig.DeformResolution << ' '
+                << ClipmapConfig.DeformGridMeters << ' '
+                << ClipmapConfig.CollisionDeformThreshold << ' '
+                << ClipmapConfig.MaxPhysicsPatchesPerStep << ' '
+                << ClipmapConfig.RTProxyRadiusMeters;
+        }
         return out.str();
     }
 };
+
+using TerrainRenderMode = NativeTerrain::RenderModeKind;
+using TerrainAtlasFormat = NativeTerrain::ClipmapAtlasFormatKind;
+using TerrainClipmapConfig = NativeTerrain::ClipmapSettings;
 
 } // namespace KiteTerrain

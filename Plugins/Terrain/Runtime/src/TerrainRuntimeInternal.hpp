@@ -4,6 +4,7 @@
 #include <KiteTerrain/NativeTerrain.hpp>
 #include <KiteTerrain/TerrainContainer.hpp>
 #include <KiteTerrain/TerrainErosion.hpp>
+#include <KiteTerrain/TerrainHeightfieldAtlas.hpp>
 #include <KiteTerrain/TerrainHeightmapIO.hpp>
 #include <KiteTerrain/TerrainMeshBuilder.hpp>
 #include <KiteTerrain/TerrainPhysics.hpp>
@@ -51,11 +52,13 @@ struct TerrainRuntimeState {
     std::vector<TrackedTerrain> TrackedInstances;
     std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainStreamPager>> StreamPagers;
     std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainWorldGrid>> WorldGrids;
+    std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainHeightfieldAtlas>> HeightfieldAtlases;
     std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainErosionUndoPair>> PendingErosionUndo;
     std::unordered_map<std::uint64_t, SplineRefreshTrack> SplineRefreshTracks;
     float SplineRefreshDebounceSec = 0.05f;
     std::uint64_t SplineRefreshExecutedCount = 0u;
     std::uint64_t SplineRefreshCoalescedCount = 0u;
+    std::uint32_t DebugOverlayChannelMask = 0u; // Default 0 = no per-frame debug lines submitted unless enabled
     std::vector<Kite::SDK::Transform> ScratchTransforms;
     std::vector<Kite::SDK::DebugLineDesc> ScratchLines;
     std::vector<Kite::SDK::DebugLineDesc> ScratchChunkBoundLines;
@@ -71,6 +74,13 @@ KiteTerrain::TerrainStreamPager* GetOrCreateStreamPager(Data& data);
 KiteTerrain::TerrainStreamPager* FindStreamPager(Data* data) noexcept;
 KiteTerrain::TerrainWorldGrid* GetOrCreateWorldGrid(Data& data);
 KiteTerrain::TerrainWorldGrid* FindWorldGrid(Data* data) noexcept;
+KiteTerrain::TerrainHeightfieldAtlas* GetOrCreateHeightfieldAtlas(Data& data);
+KiteTerrain::TerrainHeightfieldAtlas* FindHeightfieldAtlas(Data* data) noexcept;
+void DestroyHeightfieldAtlas(Data& data);
+void SyncTerrainVisualRepresentation(Data& data,
+                                     bool forceAll = false,
+                                     const float* optionalLocalMin3 = nullptr,
+                                     const float* optionalLocalMax3 = nullptr);
 
 KiteTerrain::TerrainStreamPager::ChunkEventFn MakeStreamingMountCallback(Data& data);
 KiteTerrain::TerrainStreamPager::ChunkEventFn MakeStreamingEvictCallback(Data& data);

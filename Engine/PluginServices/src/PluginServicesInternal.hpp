@@ -642,6 +642,8 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
 
 namespace Kite::PluginServicesDetail {
 
+void UpdateTerrainClipmapTelemetry(const PluginServiceSession::State& state);
+
 class PluginScene final : public SceneExtension {
 public:
     SceneData& Scene;
@@ -669,6 +671,7 @@ public:
         OrderedBuckets.clear();
         DebugBuckets.clear();
         ProceduralBuckets.clear();
+        if (State) UpdateTerrainClipmapTelemetry(*State);
     }
 
     SDK::EntityRef Ref(Entity entity) const {
@@ -857,10 +860,12 @@ public:
         OrderDirty = true;
         Scene.GetRegistry().clear<NativeComponents>();
         Faulted = false;
+        if (State) UpdateTerrainClipmapTelemetry(*State);
     }
 
     void ClearOwnerProcedural(std::uint64_t owner) {
         ProceduralBuckets.erase(owner);
+        if (State) UpdateTerrainClipmapTelemetry(*State);
     }
 
     void RollbackOwner(std::uint64_t owner) {
@@ -1437,6 +1442,7 @@ inline bool IsFiniteQuat4(const float* q) {
 void InitProceduralGeometryService(PluginServiceSession::State& state);
 void InitProceduralGeometryService_Nanite(PluginServiceSession::State& state);
 void InitProceduralGeometryService_Staging(PluginServiceSession::State& state);
+void UpdateTerrainClipmapTelemetry(const PluginServiceSession::State& state);
 void InitAssetIOService(PluginServiceSession::State& state);
 void InitPhysicsServiceExtensions(PluginServiceSession::State& state);
 void DestroyOwnerPluginPhysicsBodies(PluginServiceSession::State& state, std::uint64_t owner);

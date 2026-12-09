@@ -130,6 +130,76 @@ KiteTerrain::TerrainWorldGrid* FindWorldGrid(Data* data) noexcept {
     return (it != st.WorldGrids.end()) ? it->second.get() : nullptr;
 }
 
+KiteTerrain::TerrainHeightfieldAtlas* GetOrCreateHeightfieldAtlas(Data& data) {
+    auto& st = RuntimeState();
+    if (auto it = st.HeightfieldAtlases.find(&data); it != st.HeightfieldAtlases.end()) {
+        return it->second.get();
+    }
+    auto atlas = std::make_unique<KiteTerrain::TerrainHeightfieldAtlas>();
+    auto* raw = atlas.get();
+    st.HeightfieldAtlases.emplace(&data, std::move(atlas));
+    return raw;
+}
+
+KiteTerrain::TerrainHeightfieldAtlas* FindHeightfieldAtlas(Data* data) noexcept {
+    if (!data) return nullptr;
+    auto& st = RuntimeState();
+    const auto it = st.HeightfieldAtlases.find(data);
+    return (it != st.HeightfieldAtlases.end()) ? it->second.get() : nullptr;
+}
+
+void DestroyHeightfieldAtlas(Data& data) {
+    auto& st = RuntimeState();
+    if (auto it = st.HeightfieldAtlases.find(&data); it != st.HeightfieldAtlases.end()) {
+        if (it->second) it->second->Destroy(st.ProcGeoService, st.Owner, data);
+        st.HeightfieldAtlases.erase(it);
+    }
+}
+
+void SyncTerrainVisualRepresentation(Data& data,
+                                     bool forceAll,
+                                     const float* optionalLocalMin3,
+                                     const float* optionalLocalMax3) {
+    auto& st = RuntimeState();
+    if (data.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap || data.ClipmapConfig.Enabled) {
+        auto* atlas = GetOrCreateHeightfieldAtlas(data);
+        Kite::SDK::Transform t{{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
+        if (st.Services && st.Services->GetTransform && data.SceneId != 0u && data.EntityId != 0u) {
+            (void)st.Services->GetTransform(st.Services->User, st.Owner, {data.SceneId, data.EntityId}, &t);
+        }
+        if (optionalLocalMin3 && optionalLocalMax3) {
+            const double minWX = static_cast<double>(t.Position[0]) + static_cast<double>(optionalLocalMin3[0]);
+            const double minWZ = static_cast<double>(t.Position[2]) + static_cast<double>(optionalLocalMin3[2]);
+            const double maxWX = static_cast<double>(t.Position[0]) + static_cast<double>(optionalLocalMax3[0]);
+            const double maxWZ = static_cast<double>(t.Position[2]) + static_cast<double>(optionalLocalMax3[2]);
+            if (!atlas->MarkWorldRectDirty(minWX, minWZ, maxWX, maxWZ)) {
+                atlas->MarkAllDirty();
+            }
+        } else if (forceAll) {
+            atlas->MarkAllDirty();
+        }
+        double obsD[3]{
+            static_cast<double>(t.Position[0]) + 0.5 * static_cast<double>(data.Width > 0u ? data.Width - 1u : 0u) * data.Spacing * t.Scale[0],
+            static_cast<double>(t.Position[1]) + static_cast<double>(data.Elevation),
+            static_cast<double>(t.Position[2]) + 0.5 * static_cast<double>(data.Depth > 0u ? data.Depth - 1u : 0u) * data.Spacing * t.Scale[2]
+        };
+        if (st.SimScaleService && st.SimScaleService->GetPrimaryObserverPosition &&
+            st.SimScaleService->StructSize >= sizeof(Kite::SDK::SimulationScaleService)) {
+            float queried[3]{};
+            std::uint8_t hasObs = 0u;
+            if (st.SimScaleService->GetPrimaryObserverPosition(
+                    st.SimScaleService->User, st.Owner, data.SceneId, queried, &hasObs) == Kite::SDK::SimulationScaleStatus::Ok &&
+                hasObs != 0u) {
+                obsD[0] = queried[0]; obsD[1] = queried[1]; obsD[2] = queried[2];
+            }
+        }
+        (void)atlas->Sync(st.Services, st.ProcGeoService, st.AssetIOService, st.Owner, data, FindWorldGrid(&data), t, obsD, forceAll);
+        return;
+    }
+    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
+        st.Services, st.ProcGeoService, st.Owner, data, forceAll, st.AssetIOService);
+}
+
 KiteTerrain::TerrainStreamPager::ChunkEventFn MakeStreamingMountCallback(Data& data) {
     return [&data](std::uint32_t, const KiteTerrain::StreamedChunkSlot& slot) {
         auto& st = RuntimeState();
@@ -250,8 +320,7 @@ void* TerrainComponentCreate(void*, Kite::SDK::EntityRef entity, const char* byt
         value->EnsureRuntimeStorage(false);
         Data* raw = value.release();
         TrackInstance(entity, raw);
-        KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
-            st.Services, st.ProcGeoService, st.Owner, *raw, true, st.AssetIOService);
+        SyncTerrainVisualRepresentation(*raw, true);
         return raw;
     } catch (...) {
         return nullptr;
@@ -266,6 +335,7 @@ void TerrainComponentDestroy(void*, void* value) {
             it->second->Shutdown(st.ProcGeoService, st.SimScaleService, st.Owner, *data, MakeStreamingEvictCallback(*data));
             st.StreamPagers.erase(it);
         }
+        DestroyHeightfieldAtlas(*data);
         st.WorldGrids.erase(data);
         KiteTerrain::TerrainPhysics::DestroyPhysicsHandles(st.PhysicsService, st.Owner, *data);
         KiteTerrain::TerrainMeshBuilder::DestroyRenderHandles(st.ProcGeoService, st.Owner, *data);
@@ -294,6 +364,12 @@ void* TerrainComponentClone(void*, const void* value, Kite::SDK::EntityRef entit
         copy->EntityId = entity.Entity;
         copy->Running = false;
         copy->CookedPhysicsBodyId = 0u;
+        copy->TerrainClipmapId = 0u;
+        copy->HeightfieldAtlasTexId = 0u;
+        copy->HoleMaskTexId = 0u;
+        copy->ClipmapSplat0TexId = 0u;
+        copy->ClipmapSplat1TexId = 0u;
+        copy->HeightfieldAtlasDirty = true;
         copy->AlbedoArrayTexId = 0u;
         copy->NormalArrayTexId = 0u;
         copy->ORMArrayTexId = 0u;
@@ -305,8 +381,7 @@ void* TerrainComponentClone(void*, const void* value, Kite::SDK::EntityRef entit
         }
         Data* raw = copy.release();
         TrackInstance(entity, raw);
-        KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
-            st.Services, st.ProcGeoService, st.Owner, *raw, true, st.AssetIOService);
+        SyncTerrainVisualRepresentation(*raw, true);
         return raw;
     } catch (...) {
         return nullptr;
@@ -319,6 +394,13 @@ void TerrainComponentStart(void*, void* value, Kite::SDK::EntityRef entity) {
     data->Running = true;
     data->SceneId = entity.Scene;
     data->EntityId = entity.Entity;
+    if (data->RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap || data->ClipmapConfig.Enabled) {
+        SyncTerrainVisualRepresentation(*data, true);
+        if (!data->Heights.empty()) {
+            KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, *data, true);
+        }
+        return;
+    }
     if (data->EnableStreaming) {
         auto* pager = GetOrCreateStreamPager(*data);
         pager->SyncHlodVisibility(st.ProcGeoService, st.Owner, *data);
@@ -493,8 +575,7 @@ std::uint32_t SyncLinkedSplineTransforms(Data& terrain) {
         std::uint32_t modMask = 0u;
         if (KiteTerrain::TerrainSplineCarver::RefreshLinkedSplineLayer(
                 st.Services, st.BusService, st.Owner, terrain, spId, localMin, localMax, modMask)) {
-            KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
-                st.Services, st.ProcGeoService, st.Owner, terrain, false, st.AssetIOService);
+            SyncTerrainVisualRepresentation(terrain, false, localMin, localMax);
             if (terrain.Running) {
                 KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, terrain, false);
             }
@@ -510,16 +591,19 @@ void TerrainComponentUpdateBatch(void*, void* const* instances, const Kite::SDK:
     if (!st.Services || !instances || !entities || count == 0u || phase != Kite::SDK::Phase::Late) return;
     st.ScratchTransforms.resize(count);
     st.Services->BatchGetTransforms(st.Services->User, st.Owner, entities, st.ScratchTransforms.data(), count);
-    st.ScratchLines.clear();
-    st.ScratchChunkBoundLines.clear();
-    st.ScratchLodColorLines.clear();
-    st.ScratchSlopeLines.clear();
-    st.ScratchPartitionCellLines.clear();
-    st.ScratchStreamingRingLines.clear();
+    const std::uint32_t dbgMask = st.DebugOverlayChannelMask;
+    if (dbgMask != 0u) {
+        st.ScratchLines.clear();
+        st.ScratchChunkBoundLines.clear();
+        st.ScratchLodColorLines.clear();
+        st.ScratchSlopeLines.clear();
+        st.ScratchPartitionCellLines.clear();
+        st.ScratchStreamingRingLines.clear();
+    }
     std::uint64_t currentScene = 0u;
 
     auto flushScene = [&]() {
-        if (currentScene == 0u) return;
+        if (currentScene == 0u || dbgMask == 0u) return;
         auto submit = [&](const char* ch, std::vector<Kite::SDK::DebugLineDesc>& lines) {
             if (!lines.empty()) {
                 st.Services->SubmitDebugLines(st.Services->User, st.Owner, currentScene, ch, lines.data(), static_cast<std::uint32_t>(lines.size()));
@@ -570,36 +654,61 @@ void TerrainComponentUpdateBatch(void*, void* const* instances, const Kite::SDK:
                 obs3[0] = queried[0]; obs3[1] = queried[1]; obs3[2] = queried[2];
             }
         }
+        if (data->RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap || data->ClipmapConfig.Enabled) {
+            auto* atlas = GetOrCreateHeightfieldAtlas(*data);
+            const double obsD[3]{static_cast<double>(obs3[0]), static_cast<double>(obs3[1]), static_cast<double>(obs3[2])};
+            const bool dirtyRender = data->HeightfieldAtlasDirty;
+            if (dirtyRender) {
+                atlas->MarkAllDirty();
+            }
+            (void)atlas->Sync(st.Services, st.ProcGeoService, st.AssetIOService, st.Owner, *data, FindWorldGrid(data), t, obsD, false);
+            for (auto& c : data->Chunks) c.DirtyFlags &= ~0x7u;
+            if (!data->Heights.empty()) {
+                KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, *data, false);
+            }
+            if ((dbgMask & 0x1Fu) != 0u) {
+                BuildTerrainDebugOverlayLines(
+                    *data, t, obs3, dbgMask & 0x1Fu, st.ScratchChunkBoundLines, st.ScratchLodColorLines,
+                    st.ScratchSlopeLines, st.ScratchPartitionCellLines, st.ScratchStreamingRingLines);
+            }
+            continue;
+        }
         if (data->EnableStreaming) {
             auto* pager = GetOrCreateStreamPager(*data);
             pager->Tick(st.Services, st.ProcGeoService, st.SimScaleService, st.AssetIOService, st.Owner, *data, t, obs3,
                         MakeStreamingMountCallback(*data), MakeStreamingEvictCallback(*data));
-            BuildTerrainDebugOverlayLines(
-                *data, t, obs3, 0x18u, st.ScratchChunkBoundLines, st.ScratchLodColorLines,
-                st.ScratchSlopeLines, st.ScratchPartitionCellLines, st.ScratchStreamingRingLines);
+            if ((dbgMask & 0x18u) != 0u) {
+                BuildTerrainDebugOverlayLines(
+                    *data, t, obs3, dbgMask & 0x18u, st.ScratchChunkBoundLines, st.ScratchLodColorLines,
+                    st.ScratchSlopeLines, st.ScratchPartitionCellLines, st.ScratchStreamingRingLines);
+            }
             continue;
         }
         KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
             st.Services, st.ProcGeoService, st.Owner, *data, false, st.AssetIOService);
         KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, *data, false);
-        if (data->Heights.empty()) continue;
+        if (data->Heights.empty() || dbgMask == 0u) continue;
 
-        const auto stride = std::max(1u, std::max(data->Width, data->Depth) / 16u);
-        const auto point = [&](unsigned x, unsigned z, float* p) {
-            p[0] = x * data->Spacing;
-            p[1] = data->Elevation + data->Heights[std::size_t(z) * data->Width + x];
-            p[2] = z * data->Spacing;
-        };
-        for (unsigned z = 0; z < data->Depth; z += stride) {
-            for (unsigned x = 0; x < data->Width; x += stride) {
-                float a[3], b[3]; point(x, z, a);
-                if (x + stride < data->Width) { point(x + stride, z, b); pushColored(st.ScratchLines, t, a, b, 0.3f, 1.f, 0.2f); }
-                if (z + stride < data->Depth) { point(x, z + stride, b); pushColored(st.ScratchLines, t, a, b, 0.3f, 1.f, 0.2f); }
+        if ((dbgMask & 0x20u) != 0u) {
+            const auto stride = std::max(1u, std::max(data->Width, data->Depth) / 16u);
+            const auto point = [&](unsigned x, unsigned z, float* p) {
+                p[0] = x * data->Spacing;
+                p[1] = data->Elevation + data->Heights[std::size_t(z) * data->Width + x];
+                p[2] = z * data->Spacing;
+            };
+            for (unsigned z = 0; z < data->Depth; z += stride) {
+                for (unsigned x = 0; x < data->Width; x += stride) {
+                    float a[3], b[3]; point(x, z, a);
+                    if (x + stride < data->Width) { point(x + stride, z, b); pushColored(st.ScratchLines, t, a, b, 0.3f, 1.f, 0.2f); }
+                    if (z + stride < data->Depth) { point(x, z + stride, b); pushColored(st.ScratchLines, t, a, b, 0.3f, 1.f, 0.2f); }
+                }
             }
         }
-        BuildTerrainDebugOverlayLines(
-            *data, t, obs3, 0x0Fu, st.ScratchChunkBoundLines, st.ScratchLodColorLines,
-            st.ScratchSlopeLines, st.ScratchPartitionCellLines, st.ScratchStreamingRingLines);
+        if ((dbgMask & 0x0Fu) != 0u) {
+            BuildTerrainDebugOverlayLines(
+                *data, t, obs3, dbgMask & 0x0Fu, st.ScratchChunkBoundLines, st.ScratchLodColorLines,
+                st.ScratchSlopeLines, st.ScratchPartitionCellLines, st.ScratchStreamingRingLines);
+        }
     }
     flushScene();
 }
@@ -686,8 +795,7 @@ void OnErosionCompletedMainThread(std::uint64_t sceneId, std::uint64_t entityId,
         undoPair->After.ErosionDepositionMask = found->ErosionDepositionMask;
         st.PendingErosionUndo[found] = std::move(undoPair);
 
-        KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
-            st.Services, st.ProcGeoService, st.Owner, *found, false, st.AssetIOService);
+        SyncTerrainVisualRepresentation(*found, false, localMin, localMax);
         if (found->Running) {
             KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, *found, false);
         }
@@ -806,7 +914,14 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         }
     }
     st.StreamPagers.clear();
+    for (auto& [ptr, atlas] : st.HeightfieldAtlases) {
+        if (ptr && atlas) {
+            atlas->Destroy(st.ProcGeoService, st.Owner, *ptr);
+        }
+    }
+    st.HeightfieldAtlases.clear();
     st.WorldGrids.clear();
+    st.DebugOverlayChannelMask = 0u;
     st.PendingErosionUndo.clear();
     st.SplineRefreshTracks.clear();
     st.SplineRefreshExecutedCount = 0u;
