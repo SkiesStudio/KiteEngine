@@ -56,9 +56,14 @@ namespace Kite {
         if (resource.Type == RHIResourceType::Texture && resource.Space == 5) {
             return (resource.BindPoint == 0 && resource.Name == "u_FroxelIntegrated") ||
                    (resource.BindPoint == 1 && resource.Name == "u_FroxelMedia") ||
-                   (resource.BindPoint == 2 && resource.Name == "u_CloudShadowMap");
+                   (resource.BindPoint == 2 && resource.Name == "u_CloudShadowMap") ||
+                   (resource.BindPoint == 3 && resource.Name == "u_AerialPerspectiveLUT") ||
+                   (resource.BindPoint == 4 && resource.Name == "u_AerialTransmittanceLUT");
         }
         if (resource.Type == RHIResourceType::Texture && resource.Space == 4) {
+            if (resource.BindPoint == 16u && resource.Name == "u_RTShadowMask") {
+                return true;
+            }
             static constexpr std::string_view space4Names[]{
                 "u_ForwardOcclusion", "u_ForwardOcclusionDepth",
                 "u_ReflectionProbeCube0", "u_ReflectionProbeCube1",
@@ -112,7 +117,7 @@ namespace Kite {
                 : buffer.Name == "VFXDrawConstantsBuffer" ? 256u
                 : buffer.Name == "CascadeReceiver" ? 304u
                 : buffer.Name == "ReflectionProbeBuffer" ? 512u
-                : buffer.Name == "VolumetricFogConstants" ? 368u
+                : buffer.Name == "VolumetricFogConstants" ? 384u
                 : buffer.Name == "DDGIConstants" ? 512u
                 : buffer.Name == "EngineWind" ? 1104u
                 : buffer.Name == "VSMReceiverConstants" ? 256u
