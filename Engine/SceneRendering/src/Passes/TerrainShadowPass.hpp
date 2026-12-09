@@ -126,7 +126,7 @@ namespace Kite::Passes {
                                            nri::DescriptorSet* s1Set,
                                            const RenderTerrainClipmap& tc,
                                            uint32_t dirtyTiles,
-                                           uint32_t cbOffsetBytes);
+                                           RHI::RHIBuffer* cbTarget);
         bool DeclareSpace1Reads(RenderGraph& graph, const char* passName, const RenderTerrainClipmap& tc);
         bool EnsureFrameRingSlots();
 
@@ -155,7 +155,11 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_RTProxyIndexBuffer;
         RHI::RHIDescriptorRing m_DescRing;
         RHI::RHIBufferRing m_ConstantRing;
+        RHI::RHIBufferRing m_VSMConstantRing;
+        RHI::RHIBufferRing m_DirtyMetaRing;
         RHI::RHIBuffer* m_PreparedCB = nullptr;
+        RHI::RHIBuffer* m_PreparedVSMCB = nullptr;
+        RHI::RHIBuffer* m_PreparedDirtyMeta = nullptr;
 
         std::optional<TerrainShadowBinding> m_Frame;
         const RenderTerrainClipmap* m_ActiveClipmap = nullptr;

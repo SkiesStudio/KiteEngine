@@ -80,10 +80,28 @@ namespace Kite::Passes {
 
         RHIBufferRingDesc cbDesc{};
         cbDesc.BufferDesc = RHIBufferDesc::Constant(
-            4ull * sizeof(RHITerrainShadowConstants), RHIMemoryLocation::HostUpload, "TerrainShadowConstantsRing");
+            2ull * sizeof(RHITerrainShadowConstants), RHIMemoryLocation::HostUpload, "TerrainShadowConstantsRing");
         cbDesc.MinSlots = 3u;
         cbDesc.MaxSlots = 8u;
         if (!m_ConstantRing.Init(cbDesc)) {
+            Shutdown();
+            return false;
+        }
+        RHIBufferRingDesc vsmCbDesc{};
+        vsmCbDesc.BufferDesc = RHIBufferDesc::Constant(
+            2ull * sizeof(RHITerrainShadowConstants), RHIMemoryLocation::HostUpload, "TerrainVSMConstantsRing");
+        vsmCbDesc.MinSlots = 3u;
+        vsmCbDesc.MaxSlots = 8u;
+        if (!m_VSMConstantRing.Init(vsmCbDesc)) {
+            Shutdown();
+            return false;
+        }
+        RHIBufferRingDesc dirtyMetaDesc{};
+        dirtyMetaDesc.BufferDesc = RHIBufferDesc::Structured(
+            4096u, sizeof(uint32_t), false, RHIMemoryLocation::HostUpload, "TerrainVSMDirtyMetaRing");
+        dirtyMetaDesc.MinSlots = 3u;
+        dirtyMetaDesc.MaxSlots = 8u;
+        if (!m_DirtyMetaRing.Init(dirtyMetaDesc)) {
             Shutdown();
             return false;
         }
@@ -113,11 +131,15 @@ namespace Kite::Passes {
         m_ActiveClipmap = nullptr;
         m_ActiveVSMClipmap = nullptr;
         m_PreparedCB = nullptr;
+        m_PreparedVSMCB = nullptr;
+        m_PreparedDirtyMeta = nullptr;
         m_RTProxyReadyThisFrame = false;
         m_HasVSMClipmap = false;
         m_VSMStage.ResetRecorder();
         m_RTProxyStage.ResetRecorder();
         m_ConstantRing.Shutdown();
+        m_VSMConstantRing.Shutdown();
+        m_DirtyMetaRing.Shutdown();
         m_DescRing.Shutdown();
         m_RTProxyIndexBuffer.Shutdown();
         m_RTProxyVertexBuffer.Shutdown();
@@ -148,6 +170,8 @@ namespace Kite::Passes {
         m_HasVSMClipmap = false;
         m_FrameRingAcquired = false;
         m_PreparedCB = nullptr;
+        m_PreparedVSMCB = nullptr;
+        m_PreparedDirtyMeta = nullptr;
         if (m_Initialized && m_Frame && m_Frame->Enabled && m_Frame->World) {
             for (const auto& tc : m_Frame->World->TerrainClipmaps) {
                 if ((tc.Flags & RenderTerrainClipmapFlagVisible) == 0u ||
@@ -178,17 +202,23 @@ namespace Kite::Passes {
         m_HasVSMClipmap = false;
         m_FrameRingAcquired = false;
         m_PreparedCB = nullptr;
+        m_PreparedVSMCB = nullptr;
+        m_PreparedDirtyMeta = nullptr;
     }
 
     bool TerrainShadowPass::EnsureFrameRingSlots() {
-        if (m_FrameRingAcquired && m_PreparedCB && m_DescRing.GetActivePool()) {
+        if (m_FrameRingAcquired && m_PreparedCB && m_PreparedVSMCB && m_PreparedDirtyMeta && m_DescRing.GetActivePool()) {
             return true;
         }
         if (!m_DescRing.EnsureIdleSlot(false)) {
             return false;
         }
-        m_PreparedCB = m_ConstantRing.AcquireIdle(2ull * sizeof(RHITerrainShadowConstants));
-        if (!m_PreparedCB || !m_PreparedCB->IsValid()) {
+        m_PreparedCB = m_ConstantRing.AcquireIdle(sizeof(RHITerrainShadowConstants));
+        m_PreparedVSMCB = m_VSMConstantRing.AcquireIdle(sizeof(RHITerrainShadowConstants));
+        m_PreparedDirtyMeta = m_DirtyMetaRing.AcquireIdle(4096ull * sizeof(uint32_t));
+        if (!m_PreparedCB || !m_PreparedCB->IsValid() ||
+            !m_PreparedVSMCB || !m_PreparedVSMCB->IsValid() ||
+            !m_PreparedDirtyMeta || !m_PreparedDirtyMeta->IsValid()) {
             return false;
         }
         m_FrameRingAcquired = true;
@@ -199,6 +229,8 @@ namespace Kite::Passes {
         if (!completion) return;
         m_DescRing.StampActiveCompletion(completion);
         m_ConstantRing.StampActive(completion);
+        m_VSMConstantRing.StampActive(completion);
+        m_DirtyMetaRing.StampActive(completion);
     }
 
     TerrainRTProxyInfo TerrainShadowPass::GetRTProxyInfo() const noexcept {
@@ -316,8 +348,8 @@ namespace Kite::Passes {
                                                          nri::DescriptorSet* s1Set,
                                                          const RenderTerrainClipmap& tc,
                                                          uint32_t dirtyTiles,
-                                                         uint32_t cbOffsetBytes) {
-        if (!m_Frame.has_value() || !context.Camera || !context.World || !m_PreparedCB) return false;
+                                                         RHIBuffer* cbTarget) {
+        if (!m_Frame.has_value() || !context.Camera || !context.World || !cbTarget) return false;
         const auto& f = *m_Frame;
         auto* blackTex = RHIMaterial::GetDefaultBlackTexture().get();
         if (!blackTex || !m_FallbackRG16FTex.IsValid()) return false;
@@ -367,7 +399,7 @@ namespace Kite::Passes {
         cb.VSMConfig = glm::uvec4(viewCount, pageSize, tilesPerAxis, shaderFlags);
         cb.DirtyTileCountAndPad = glm::uvec4(dirtyTiles, std::clamp(f.MaxRaySteps, 4u, 16u), 0u, 0u);
 
-        if (!m_PreparedCB->UpdateData(&cb, sizeof(cb), cbOffsetBytes)) {
+        if (!cbTarget->UpdateData(&cb, sizeof(cb), 0u)) {
             return false;
         }
 
@@ -451,7 +483,7 @@ namespace Kite::Passes {
         auto* s1Set = m_Owner->m_DescRing.GetActiveSet(0u);
         auto* s2Set = m_Owner->m_DescRing.GetActiveSet(1u);
         if (!pool || !s1Set || !s2Set ||
-            !m_Owner->PrepareConstantsAndBindSpace1(context, *pool, s1Set, *m_Owner->m_ActiveClipmap, 0u, 0u) ||
+            !m_Owner->PrepareConstantsAndBindSpace1(context, *pool, s1Set, *m_Owner->m_ActiveClipmap, 0u, m_Owner->m_PreparedCB) ||
             !m_Owner->DeclareSpace1Reads(*context.Graph, GetName(), *m_Owner->m_ActiveClipmap)) {
             return RenderPassResult::Failed("TerrainRTProxyBuild: failed preparing constants");
         }
@@ -547,7 +579,6 @@ namespace Kite::Passes {
 
         auto& mgrSlot = mgr->GetActiveSlot();
         (void)graph.DeclareBuffer(GetName(), mgrSlot.ViewDescUploadBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
-        (void)graph.DeclareBuffer(GetName(), mgr->GetVirtualPageTableBuffer().AcquireLease(), RHIAccess::ShaderResourceRead);
         (void)graph.DeclareBuffer(GetName(), mgr->GetDirtyTileListBuffer().AcquireLease(), RHIAccess::ShaderResourceRead);
         (void)graph.DeclareBuffer(GetName(), m_Owner->m_FallbackRWFloat3Buf.AcquireLease(),
                                   RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, true, "TerrainShadowFallbackRWFloat3");
@@ -568,16 +599,47 @@ namespace Kite::Passes {
         auto* pool = m_Owner->m_DescRing.GetActivePool();
         auto* s1Set = m_Owner->m_DescRing.GetActiveSet(2u);
         auto* s2Set = m_Owner->m_DescRing.GetActiveSet(3u);
-        constexpr uint32_t kVsmCbOffset = static_cast<uint32_t>(sizeof(RHITerrainShadowConstants));
-        if (!pool || !s1Set || !s2Set ||
-            !m_Owner->PrepareConstantsAndBindSpace1(context, *pool, s1Set, *m_Owner->m_ActiveVSMClipmap, dirtyCount, kVsmCbOffset) ||
+        if (!pool || !s1Set || !s2Set || !m_Owner->m_PreparedDirtyMeta ||
+            !m_Owner->PrepareConstantsAndBindSpace1(context, *pool, s1Set, *m_Owner->m_ActiveVSMClipmap, dirtyCount, m_Owner->m_PreparedVSMCB) ||
             !m_Owner->DeclareSpace1Reads(*context.Graph, GetName(), *m_Owner->m_ActiveVSMClipmap)) {
             return RenderPassResult::Failed("TerrainShadowDepth: failed preparing constants");
         }
+        const auto& dirtyTiles = mgr->GetDirtyPhysicalTiles();
+        const auto& physTiles = mgr->GetPhysicalTiles();
+        const auto& views = mgr->GetViews();
+        const uint32_t uploadCount = std::min<uint32_t>(dirtyCount, 4096u);
+        std::vector<uint32_t> packedCoords(uploadCount, 0xFFFFFFFFu);
+        for (uint32_t di = 0u; di < uploadCount; ++di) {
+            const uint32_t physIdx = (di < dirtyTiles.size()) ? dirtyTiles[di] : UINT32_MAX;
+            if (physIdx >= physTiles.size()) continue;
+            const uint32_t boundEntry = physTiles[physIdx].BoundEntryIndex;
+            if (boundEntry == kVSMInvalidPageIndex) continue;
+            for (uint32_t vi = 0u; vi < static_cast<uint32_t>(views.size()) && vi < 16u; ++vi) {
+                const auto& v = views[vi];
+                if ((v.TableLayoutAndFlags.w & 1u) == 0u || v.TableLayoutAndFlags.z != 0u) continue;
+                const uint32_t baseIdx = v.TableLayoutAndFlags.x;
+                const uint32_t dim = std::max(1u, v.TableLayoutAndFlags.y);
+                if (boundEntry >= baseIdx && boundEntry < baseIdx + dim * dim) {
+                    const uint32_t e = boundEntry - baseIdx;
+                    const int32_t wx = static_cast<int32_t>(e % dim);
+                    const int32_t wy = static_cast<int32_t>(e / dim);
+                    const int32_t idim = static_cast<int32_t>(dim);
+                    const uint32_t rawX = static_cast<uint32_t>(((wx - v.ToroidalPageOffset.x) % idim + idim) % idim);
+                    const uint32_t rawY = static_cast<uint32_t>(((wy - v.ToroidalPageOffset.y) % idim + idim) % idim);
+                    packedCoords[di] = (vi & 0xFFu) | ((rawX & 0xFFFu) << 8u) | ((rawY & 0xFFFu) << 20u);
+                    break;
+                }
+            }
+        }
+        if (!m_Owner->m_PreparedDirtyMeta->UpdateData(packedCoords.data(), packedCoords.size() * sizeof(uint32_t), 0u)) {
+            return RenderPassResult::Failed("TerrainShadowDepth: failed uploading dirty tile coords");
+        }
+        (void)context.Graph->DeclareBuffer(GetName(), m_Owner->m_PreparedDirtyMeta->AcquireLease(),
+                                          RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, "TerrainVSMDirtyMeta");
         const std::array<nri::Descriptor*, 1> physUav{ mgr->GetPhysicalPagePoolTexture().GetUAV() };
         const std::array<nri::Descriptor*, 3> srvs{
             mgrSlot.ViewDescUploadBuffer.GetSRV(),
-            mgr->GetVirtualPageTableBuffer().GetSRV(),
+            m_Owner->m_PreparedDirtyMeta->GetSRV(),
             mgr->GetDirtyTileListBuffer().GetSRV()
         };
         const std::array<nri::Descriptor*, 1> rtFb{ m_Owner->m_FallbackRWFloat3Buf.GetUAV() };
@@ -586,7 +648,7 @@ namespace Kite::Passes {
             !pool->UpdateBufferRange(s2Set, 2u, 0u, rtFb)) {
             return RenderPassResult::Failed("TerrainShadowDepth: failed updating space2");
         }
-        (void)context.Graph->DeclareRead(GetName(), m_Owner->m_PreparedCB->GetCBV());
+        (void)context.Graph->DeclareRead(GetName(), m_Owner->m_PreparedVSMCB->GetCBV());
         return {};
     }
 
@@ -598,7 +660,7 @@ namespace Kite::Passes {
         auto* pool = m_Owner->m_DescRing.GetActivePool();
         auto* s1Set = m_Owner->m_DescRing.GetActiveSet(2u);
         auto* s2Set = m_Owner->m_DescRing.GetActiveSet(3u);
-        if (!pool || !s1Set || !s2Set || !m_Owner->m_PreparedCB) {
+        if (!pool || !s1Set || !s2Set || !m_Owner->m_PreparedVSMCB) {
             return RenderPassResult::Failed("TerrainShadowDepth: missing desc sets");
         }
 
@@ -608,14 +670,16 @@ namespace Kite::Passes {
         auto& cmd = m_Recorder.Commands();
         cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Owner->m_Layout);
         pool->Bind(cmd.GetNative());
-        cmd.KeepAlive(m_Owner->m_PreparedCB->AcquireLease());
+        cmd.KeepAlive(m_Owner->m_PreparedVSMCB->AcquireLease());
+        if (m_Owner->m_PreparedDirtyMeta) {
+            cmd.KeepAlive(m_Owner->m_PreparedDirtyMeta->AcquireLease());
+        }
         cmd.KeepAlive(pool->AcquireLease());
         if (!m_Recorder.BindDescriptor(0u, s1Set, nri::BindPoint::COMPUTE) ||
             !m_Recorder.BindDescriptor(1u, s2Set, nri::BindPoint::COMPUTE)) {
             return RenderPassResult::Failed("TerrainShadowDepth: failed binding desc sets");
         }
-        cmd.SetRootDescriptor(0u, m_Owner->m_PreparedCB->GetCBV(),
-                              static_cast<uint32_t>(sizeof(RHITerrainShadowConstants)), nri::BindPoint::COMPUTE);
+        cmd.SetRootDescriptor(0u, m_Owner->m_PreparedVSMCB->GetCBV(), 0u, nri::BindPoint::COMPUTE);
         cmd.SetPipeline(m_Owner->m_VSMShadowPSO);
 
         const uint32_t pageSize = std::max(8u, m_Owner->m_Frame->VSMManager->GetPoolConfig().PageSizeTexels);

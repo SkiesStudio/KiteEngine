@@ -128,8 +128,12 @@ VSOutput VSMain(VSInput input) {
 
 void CheckHoleDiscard(float2 relXZ) {
     if ((u_Terrain.FlagsAndCounts.x & KITE_TERRAIN_CLIPMAP_FLAG_HAS_HOLES) != 0u) {
-        float2 uv = KiteTerrainWorldXZToAtlasUV(relXZ, u_Terrain.AtlasOriginAndInvSpanXZ, u_Terrain.AtlasSpanAndTexelXZ);
-        if (g_HoleMask.SampleLevel(g_PointClamp, uv, 0.0).r > 0.5) {
+        float2 uv01 = saturate((relXZ - u_Terrain.AtlasOriginAndInvSpanXZ.xy) * u_Terrain.AtlasOriginAndInvSpanXZ.zw);
+        float2 atlasDims = 1.0 / max(u_Terrain.AtlasSpanAndTexelXZ.zw, float2(1e-6, 1e-6));
+        float2 quadMax = max(float2(0.0, 0.0), atlasDims - 2.0);
+        float2 quadCoord = min(floor(uv01 * max(float2(1.0, 1.0), atlasDims - 1.0)), quadMax);
+        float2 holeUV = (quadCoord + 0.5) * u_Terrain.AtlasSpanAndTexelXZ.zw;
+        if (g_HoleMask.SampleLevel(g_PointClamp, holeUV, 0.0).r > 0.5) {
             discard;
         }
     }
@@ -150,33 +154,248 @@ void EvaluateTerrainSurfaceData(
     out float  outMetallic,
     out float  outAO)
 {
+    uint flags = u_Terrain.FlagsAndCounts.x;
+    uint layerCount = clamp(u_Terrain.FlagsAndCounts.z, 1u, 8u);
     float normalStep = max(u_Terrain.HeightAndSpacing.w, u_Terrain.CameraPosAndBaseCell.w * exp2(float(ringIdx)));
-    outNormalWS = KiteComputeTerrainNormalFiniteDiff(
+    float3 geomN = KiteComputeTerrainNormalFiniteDiff(
         g_HeightmapAtlas, g_DeformGrid, g_LinearClamp, relXZ, normalStep, u_Terrain);
 
     float2 def = KiteSampleTerrainDeform(
-        g_DeformGrid, g_LinearClamp, relXZ, u_Terrain.DeformOriginAndInvSpan, u_Terrain.FlagsAndCounts.x);
+        g_DeformGrid, g_LinearClamp, relXZ, u_Terrain.DeformOriginAndInvSpan, flags);
     float mudScorch = saturate(def.y);
 
-    // Base procedural albedo + normal slope fallback (full splat/ORM layers arrive in Wave 1 Commit 5).
-    float slope = 1.0 - saturate(outNormalWS.y);
-    float3 grassCol = float3(0.24, 0.34, 0.16);
-    float3 rockCol  = float3(0.32, 0.30, 0.28);
-    outAlbedo = lerp(grassCol, rockCol, smoothstep(0.18, 0.55, slope));
+    float2 atlasUV = KiteTerrainWorldXZToAtlasUV(relXZ, u_Terrain.AtlasOriginAndInvSpanXZ, u_Terrain.AtlasSpanAndTexelXZ);
+    float slope = 1.0 - saturate(geomN.y);
 
-    if ((u_Terrain.FlagsAndCounts.x & KITE_TERRAIN_CLIPMAP_FLAG_HAS_ALBEDO_ARR) != 0u) {
-        float2 texUV = relXZ * 0.25;
-        float3 arrSample0 = g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(texUV, 0.0), 0.0).rgb;
-        float3 arrSample1 = g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(texUV, min(1.0, max(0.0, float(u_Terrain.FlagsAndCounts.z) - 1.0))), 0.0).rgb;
-        outAlbedo = lerp(arrSample0, arrSample1, smoothstep(0.2, 0.6, slope));
+    // 1. Sample 8-layer splat weights (with slope procedural fallback when no splatmap uploaded)
+    float w[8];
+    if ((flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_SPLAT) != 0u) {
+        float4 sw0 = g_Splat0Atlas.SampleLevel(g_LinearClamp, atlasUV, 0.0);
+        float4 sw1 = ((flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_SPLAT1) != 0u)
+            ? g_Splat1Atlas.SampleLevel(g_LinearClamp, atlasUV, 0.0)
+            : float4(0.0, 0.0, 0.0, 0.0);
+        w[0] = sw0.x;
+        w[1] = (layerCount > 1u) ? sw0.y : 0.0;
+        w[2] = (layerCount > 2u) ? sw0.z : 0.0;
+        w[3] = (layerCount > 3u) ? sw0.w : 0.0;
+        w[4] = (layerCount > 4u) ? sw1.x : 0.0;
+        w[5] = (layerCount > 5u) ? sw1.y : 0.0;
+        w[6] = (layerCount > 6u) ? sw1.z : 0.0;
+        w[7] = (layerCount > 7u) ? sw1.w : 0.0;
+    } else {
+        [unroll] for (uint bi = 0u; bi < 8u; ++bi) {
+            w[bi] = 0.0;
+        }
+        float steepW = smoothstep(0.18, 0.55, slope);
+        if (layerCount >= 3u) {
+            float midW = smoothstep(0.08, 0.25, slope) * (1.0 - steepW);
+            w[0] = max(0.0, 1.0 - midW - steepW);
+            w[1] = midW;
+            w[2] = steepW;
+        } else if (layerCount == 2u) {
+            w[0] = 1.0 - steepW;
+            w[1] = steepW;
+        } else {
+            w[0] = 1.0;
+        }
     }
 
-    // Apply deformation disturbance (crater scorch / extruded vehicle mud tracks)
+    // 2. Top-4 sparse active layer selection & normalization (matches TerrainSplatBlend)
+    uint topIdx[4] = { 0u, 0u, 0u, 0u };
+    float topW[4] = { 0.0, 0.0, 0.0, 0.0 };
+    [unroll] for (uint li = 0u; li < 8u; ++li) {
+        float wi = w[li];
+        if (wi > topW[0]) {
+            topW[3] = topW[2]; topIdx[3] = topIdx[2];
+            topW[2] = topW[1]; topIdx[2] = topIdx[1];
+            topW[1] = topW[0]; topIdx[1] = topIdx[0];
+            topW[0] = wi;      topIdx[0] = li;
+        } else if (wi > topW[1]) {
+            topW[3] = topW[2]; topIdx[3] = topIdx[2];
+            topW[2] = topW[1]; topIdx[2] = topIdx[1];
+            topW[1] = wi;      topIdx[1] = li;
+        } else if (wi > topW[2]) {
+            topW[3] = topW[2]; topIdx[3] = topIdx[2];
+            topW[2] = wi;      topIdx[2] = li;
+        } else if (wi > topW[3]) {
+            topW[3] = wi;      topIdx[3] = li;
+        }
+    }
+    float wSum = topW[0] + topW[1] + topW[2] + topW[3];
+    if (wSum <= 1e-5) {
+        topIdx[0] = 0u;
+        topW[0] = 1.0;
+        wSum = 1.0;
+    }
+    float invSum = 1.0 / wSum;
+    topW[0] *= invSum;
+    topW[1] *= invSum;
+    topW[2] *= invSum;
+    topW[3] *= invSum;
+
+    // 3. LWC-stable world tiling + far macro blend + slope triplanar weights
+    float ltile[8] = {
+        u_Terrain.LayerTiling0.x, u_Terrain.LayerTiling0.y, u_Terrain.LayerTiling0.z, u_Terrain.LayerTiling0.w,
+        u_Terrain.LayerTiling1.x, u_Terrain.LayerTiling1.y, u_Terrain.LayerTiling1.z, u_Terrain.LayerTiling1.w
+    };
+    float2 lwcXZ = relXZ + u_Terrain.LWCOriginWrap.xy;
+    float3 worldRel3 = float3(relXZ.x, worldY, relXZ.y);
+    float3 worldLwc3 = float3(lwcXZ.x, worldY, lwcXZ.y);
+    float camDist = length(u_Terrain.CameraPosAndBaseCell.xyz - worldRel3);
+    float farBlend = saturate((camDist - u_Terrain.MaterialParams.y) / max(1.0, u_Terrain.MaterialParams.z - u_Terrain.MaterialParams.y));
+    float3 absN = abs(geomN);
+    bool useTri = ((1.0 - absN.y) > 0.28);
+    float3 triW = pow(max(absN, float3(1e-4, 1e-4, 1e-4)), 4.0);
+    triW /= max(1e-5, triW.x + triW.y + triW.z);
+
+    static const float3 kFallbackPalette[8] = {
+        float3(0.24, 0.34, 0.16), // 0 Grass
+        float3(0.30, 0.23, 0.16), // 1 Dirt
+        float3(0.32, 0.30, 0.28), // 2 Rock
+        float3(0.84, 0.87, 0.91), // 3 Snow
+        float3(0.36, 0.35, 0.33), // 4 Gravel
+        float3(0.58, 0.50, 0.36), // 5 Sand
+        float3(0.25, 0.23, 0.22), // 6 Cliff
+        float3(0.18, 0.29, 0.14)  // 7 Moss
+    };
+
+    float3 albL[4];
+    float3 nrmL[4];
+    float4 ormL[4];
+    float maxH = -1e6;
+    const bool hasAlbArr = (flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_ALBEDO_ARR) != 0u;
+    const bool hasNrmArr = (flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_NORMAL_ARR) != 0u;
+    const bool hasOrmArr = (flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_ORM_ARR) != 0u;
+
+    [unroll] for (int k = 0; k < 4; ++k) {
+        albL[k] = float3(0.0, 0.0, 0.0);
+        nrmL[k] = float3(0.0, 0.0, 1.0);
+        ormL[k] = float4(1.0, 0.80, 0.0, 0.5);
+        if (topW[k] <= 0.001) continue;
+
+        uint li2 = topIdx[k];
+        float layerF = float(li2);
+        float ts = max(1e-4, ltile[li2]);
+        float fs = max(1e-4, u_Terrain.MaterialParams.x);
+        float lodNear = clamp(log2(max(1.0, camDist * ts * 0.25)), 0.0, 6.0);
+        float lodFar = clamp(log2(max(1.0, camDist * fs * 0.25)), 0.0, 6.0);
+
+        float2 uvNear = worldLwc3.xz * ts;
+        float2 uvFar  = worldLwc3.xz * fs;
+        float2 uvTriX = worldLwc3.zy * ts;
+        float2 uvTriZ = worldLwc3.xy * ts;
+
+        float3 aS = hasAlbArr
+            ? g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(uvNear, layerF), lodNear).rgb
+            : kFallbackPalette[li2 & 7u];
+        float3 nTS = float3(0.0, 0.0, 1.0);
+        if (hasNrmArr) {
+            float2 nXY = g_NormalArray.SampleLevel(g_AnisoWrap, float3(uvNear, layerF), lodNear).xy * 2.0 - 1.0;
+            float nz = sqrt(saturate(1.0 - dot(nXY, nXY)));
+            nTS = normalize(float3(nXY, max(nz, 1e-4)));
+        }
+        float4 oS = hasOrmArr
+            ? g_ORMArray.SampleLevel(g_AnisoWrap, float3(uvNear, layerF), lodNear)
+            : float4(1.0, 0.80, 0.0, 0.5);
+
+        if (hasAlbArr && farBlend > 0.01) {
+            float3 aF = g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(uvFar, layerF), lodFar).rgb;
+            aS = lerp(aS, aF, farBlend * 0.65);
+            if (hasNrmArr) {
+                float2 nFxy = g_NormalArray.SampleLevel(g_AnisoWrap, float3(uvFar, layerF), lodFar).xy * 2.0 - 1.0;
+                float nFz = sqrt(saturate(1.0 - dot(nFxy, nFxy)));
+                float3 nTF = normalize(float3(nFxy, max(nFz, 1e-4)));
+                nTS = normalize(lerp(nTS, nTF, farBlend * 0.65));
+            }
+            if (hasOrmArr) {
+                float4 oF = g_ORMArray.SampleLevel(g_AnisoWrap, float3(uvFar, layerF), lodFar);
+                oS = lerp(oS, oF, farBlend * 0.65);
+            }
+        }
+
+        if (hasAlbArr && useTri) {
+            float3 ax = g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(uvTriX, layerF), lodNear).rgb;
+            float3 az = g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(uvTriZ, layerF), lodNear).rgb;
+            aS = ax * triW.x + aS * triW.y + az * triW.z;
+            if (hasNrmArr) {
+                float2 nxRaw = g_NormalArray.SampleLevel(g_AnisoWrap, float3(uvTriX, layerF), lodNear).xy * 2.0 - 1.0;
+                float2 nzRaw = g_NormalArray.SampleLevel(g_AnisoWrap, float3(uvTriZ, layerF), lodNear).xy * 2.0 - 1.0;
+                float3 nxN = normalize(float3(nxRaw, max(sqrt(saturate(1.0 - dot(nxRaw, nxRaw))), 1e-4)));
+                float3 nzN = normalize(float3(nzRaw, max(sqrt(saturate(1.0 - dot(nzRaw, nzRaw))), 1e-4)));
+                float3 rnmT = nTS + float3(0.0, 0.0, 1.0);
+                float3 rnmSide = normalize(lerp(nxN, nzN, triW.z / max(1e-4, triW.x + triW.z)));
+                float3 rnmU = rnmSide * float3(-1.0, -1.0, 1.0);
+                float3 rnmRes = normalize(rnmT * dot(rnmT, rnmU) / max(rnmT.z, 1e-4) - rnmU);
+                nTS = normalize(lerp(rnmRes, nTS, triW.y));
+            }
+            if (hasOrmArr) {
+                float4 ox = g_ORMArray.SampleLevel(g_AnisoWrap, float3(uvTriX, layerF), lodNear);
+                float4 oz = g_ORMArray.SampleLevel(g_AnisoWrap, float3(uvTriZ, layerF), lodNear);
+                oS = ox * triW.x + oS * triW.y + oz * triW.z;
+            }
+        }
+
+        albL[k] = aS;
+        nrmL[k] = nTS;
+        ormL[k] = oS;
+        maxH = max(maxH, oS.a);
+    }
+
+    // 4. Height-contrast final blend matching TerrainSplatBlend
+    float hb[4];
+    float hbSum = 0.0;
+    const float hc = 0.25;
+    [unroll] for (int j = 0; j < 4; ++j) {
+        hb[j] = (topW[j] > 0.001)
+            ? max(topW[j] + (ormL[j].a - maxH) * hc, 1e-4 * topW[j])
+            : 0.0;
+        hbSum += hb[j];
+    }
+    float invHb = (hbSum > 1e-6) ? (1.0 / hbSum) : 1.0;
+    float3 blendedAlbedo = float3(0.0, 0.0, 0.0);
+    float3 blendedNrmTS  = float3(0.0, 0.0, 0.0);
+    float  blendedAO     = 0.0;
+    float  blendedRough  = 0.0;
+    float  blendedMetal  = 0.0;
+    [unroll] for (int m = 0; m < 4; ++m) {
+        float bw = hb[m] * invHb;
+        blendedAlbedo += albL[m] * bw;
+        blendedNrmTS  += nrmL[m] * bw;
+        blendedAO     += ormL[m].r * bw;
+        blendedRough  += ormL[m].g * bw;
+        blendedMetal  += ormL[m].b * bw;
+    }
+    float nLenSq = dot(blendedNrmTS, blendedNrmTS);
+    blendedNrmTS = (nLenSq > 1e-8) ? (blendedNrmTS * rsqrt(nLenSq)) : float3(0.0, 0.0, 1.0);
+
+    // 5. Transform tangent-space normal into world space via terrain TBN frame
+    float3 rawT = float3(geomN.y, -geomN.x, 0.0);
+    float3 T = (dot(rawT, rawT) > 1e-8) ? normalize(rawT) : float3(1.0, 0.0, 0.0);
+    float3 B = cross(geomN, T);
+    outNormalWS = normalize(mul(blendedNrmTS, float3x3(T, B, geomN)));
+
+    // 6. Apply real-time deformation disturbance (crater scorch / extruded vehicle mud tracks)
     float3 mudScorchCol = (def.x < -0.05) ? float3(0.09, 0.08, 0.07) : float3(0.16, 0.12, 0.08);
-    outAlbedo = lerp(outAlbedo, mudScorchCol, mudScorch * 0.78);
-    outRoughness = lerp(0.84, 0.42, mudScorch * 0.7);
-    outMetallic = 0.0;
-    outAO = saturate(1.0 - mudScorch * 0.25);
+    outAlbedo    = lerp(blendedAlbedo, mudScorchCol, mudScorch * 0.78);
+    outRoughness = lerp(clamp(blendedRough, 0.04, 1.0), 0.42, mudScorch * 0.7);
+    outMetallic  = saturate(blendedMetal);
+    outAO        = saturate(blendedAO * (1.0 - mudScorch * 0.25));
+
+    // 7. MF_WetnessPuddle + ForwardPBR shoreline & submerged wetness parity
+    if ((flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_WETNESS) != 0u && u_Terrain.WetnessAndMeta.x > 0.001) {
+        float waterY = u_Terrain.PrevOriginShiftAndWaterY.w;
+        float wetBand = max(u_Terrain.WetnessAndMeta.x, 0.05);
+        float timeSec = u_Terrain.MaterialParams.w;
+        float runupWave = 0.06 * sin(lwcXZ.x * 0.65 + lwcXZ.y * 0.45 + timeSec * 1.9);
+        float wetBandTop = waterY + wetBand + runupWave;
+        if (worldY <= wetBandTop) {
+            float heightAbove = max(0.0, worldY - waterY);
+            float wetMask = 1.0 - smoothstep(0.0, wetBand, heightAbove);
+            outAlbedo *= lerp(1.0, 0.45, wetMask * saturate(1.0 - outMetallic));
+            outRoughness = lerp(outRoughness, min(outRoughness, 0.06), wetMask * 0.90);
+            outNormalWS = normalize(lerp(outNormalWS, geomN, wetMask * 0.45));
+        }
+    }
 
     // Debug visualizations if requested
     if (u_Terrain.FlagsAndCounts.w == 1u) {

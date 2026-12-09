@@ -290,6 +290,7 @@ namespace Kite {
                                      RenderPassScheduler& scheduler) override {
                 auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
                 const auto* vis = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
+                const auto* terrain = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardTerrainClipmap>() : nullptr;
                 if (!bs || !vis || !bs->ForwardOpaquePass) return;
 
                 switch (phase) {
@@ -312,6 +313,10 @@ namespace Kite {
                         break;
                     case RenderFrameSchedulePhase::OpaqueForward:
                         AddPass(scheduler, *bs, *bs->ForwardOpaquePass);
+                        if (!vis->UseVisibilityBuffer && terrain && terrain->UseTerrainClipmap &&
+                            bs->TerrainHeightfieldPass && bs->TerrainHeightfieldPass->IsInitialized()) {
+                            AddPass(scheduler, *bs, bs->TerrainHeightfieldPass->ForwardStage());
+                        }
                         break;
                     case RenderFrameSchedulePhase::PostOpaqueSurfaceNormal:
                         if (!vis->UseSurfaceNormalPrepass && bs->GeometrySurfacePass) {

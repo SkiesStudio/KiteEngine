@@ -492,48 +492,74 @@ bool TerrainHeightfieldAtlas::UploadTileViaStaging(const Kite::SDK::RuntimeServi
     if (!heightOk) return false;
 
     if (uploadHoles && terrain.HoleMaskTexId != 0u) {
+        auto runHoleRows = [&](std::uint8_t* ptr, std::uint32_t pitch) {
+            HoleTileRowWorkerCtx ctx{};
+            ctx.MappedPtr = ptr;
+            ctx.RowPitchBytes = pitch;
+            ctx.TexX = texX;
+            ctx.TexY = texY;
+            ctx.TexW = texW;
+            ctx.Terrain = &terrain;
+            ctx.Spacing = m_ConfiguredSpacing;
+            ctx.FiniteDirect = finiteDirect;
+            DispatchParallelRows(services, owner, terrain.SceneId, texH, &FillHoleTileRowsWorker, ctx, m_Stats);
+        };
         (void)acquireAndFill(
             terrain.HoleMaskTexId, 1u,
             [&](std::uint8_t* ptr, std::uint32_t pitch) -> bool {
-                HoleTileRowWorkerCtx ctx{};
-                ctx.MappedPtr = ptr;
-                ctx.RowPitchBytes = pitch;
-                ctx.TexX = texX;
-                ctx.TexY = texY;
-                ctx.TexW = texW;
-                ctx.Terrain = &terrain;
-                ctx.Spacing = m_ConfiguredSpacing;
-                ctx.FiniteDirect = finiteDirect;
-                DispatchParallelRows(services, owner, terrain.SceneId, texH, &FillHoleTileRowsWorker, ctx, m_Stats);
+                runHoleRows(ptr, pitch);
                 return true;
             },
-            [&]() -> bool { return false; });
+            [&]() -> bool {
+                if (!procGeo->UpdateTextureRegion) return false;
+                std::vector<std::uint8_t> tmp(static_cast<std::size_t>(texW) * texH, 0u);
+                runHoleRows(tmp.data(), texW);
+                const bool ok = procGeo->UpdateTextureRegion(
+                                    procGeo->User, owner, terrain.SceneId, terrain.HoleMaskTexId,
+                                    0u, texX, texY, texW, texH, tmp.data(), tmp.size()) ==
+                                Kite::SDK::ProceduralGeometryStatus::Ok;
+                if (ok) m_Stats.LastTickBytesUploaded += tmp.size();
+                return ok;
+            });
     }
 
     if (uploadSplats && terrain.ClipmapSplat0TexId != 0u && terrain.ClipmapSplat1TexId != 0u) {
         for (int band = 0; band < 2; ++band) {
             const std::uint64_t splatTexId = (band == 0) ? terrain.ClipmapSplat0TexId : terrain.ClipmapSplat1TexId;
+            auto runSplatRows = [&](std::uint8_t* ptr, std::uint32_t pitch) {
+                SplatTileRowWorkerCtx ctx{};
+                ctx.MappedPtr = ptr;
+                ctx.RowPitchBytes = pitch;
+                ctx.TexX = texX;
+                ctx.TexY = texY;
+                ctx.TexW = texW;
+                ctx.AtlasW = m_Stats.AtlasWidth;
+                ctx.AtlasH = m_Stats.AtlasHeight;
+                ctx.Terrain = &terrain;
+                ctx.WorldGrid = worldGrid;
+                ctx.OriginX = worldOriginBaseD[0];
+                ctx.OriginZ = worldOriginBaseD[1];
+                ctx.Spacing = m_ConfiguredSpacing;
+                ctx.HighBand = (band == 1);
+                DispatchParallelRows(services, owner, terrain.SceneId, texH, &FillSplatTileRowsWorker, ctx, m_Stats);
+            };
             (void)acquireAndFill(
                 splatTexId, 4u,
                 [&](std::uint8_t* ptr, std::uint32_t pitch) -> bool {
-                    SplatTileRowWorkerCtx ctx{};
-                    ctx.MappedPtr = ptr;
-                    ctx.RowPitchBytes = pitch;
-                    ctx.TexX = texX;
-                    ctx.TexY = texY;
-                    ctx.TexW = texW;
-                    ctx.AtlasW = m_Stats.AtlasWidth;
-                    ctx.AtlasH = m_Stats.AtlasHeight;
-                    ctx.Terrain = &terrain;
-                    ctx.WorldGrid = worldGrid;
-                    ctx.OriginX = worldOriginBaseD[0];
-                    ctx.OriginZ = worldOriginBaseD[1];
-                    ctx.Spacing = m_ConfiguredSpacing;
-                    ctx.HighBand = (band == 1);
-                    DispatchParallelRows(services, owner, terrain.SceneId, texH, &FillSplatTileRowsWorker, ctx, m_Stats);
+                    runSplatRows(ptr, pitch);
                     return true;
                 },
-                [&]() -> bool { return false; });
+                [&]() -> bool {
+                    if (!procGeo->UpdateTextureRegion) return false;
+                    std::vector<std::uint8_t> tmp(static_cast<std::size_t>(texW) * texH * 4u, 0u);
+                    runSplatRows(tmp.data(), texW * 4u);
+                    const bool ok = procGeo->UpdateTextureRegion(
+                                        procGeo->User, owner, terrain.SceneId, splatTexId,
+                                        0u, texX, texY, texW, texH, tmp.data(), tmp.size()) ==
+                                    Kite::SDK::ProceduralGeometryStatus::Ok;
+                    if (ok) m_Stats.LastTickBytesUploaded += tmp.size();
+                    return ok;
+                });
         }
     }
 
@@ -584,6 +610,9 @@ bool TerrainHeightfieldAtlas::Sync(const Kite::SDK::RuntimeServices* services,
     const std::uint32_t tilesX = std::max(1u, (desiredW + tileSize - 1u) / tileSize);
     const std::uint32_t tilesZ = std::max(1u, (desiredH + tileSize - 1u) / tileSize);
     const bool needHoleMask = TerrainHasAnyHole(terrain);
+    if (!useWorldGrid && !terrain.EnableStreaming && terrain.Chunks.empty() && terrain.Layers.size() > 1u) {
+        terrain.EnsureRuntimeStorage(false);
+    }
     const bool needSplatAtlases = useWorldGrid || !terrain.Chunks.empty();
     const bool useR32 = (terrain.ClipmapConfig.HeightFormat == TerrainAtlasFormat::R32_FLOAT);
 
@@ -650,7 +679,7 @@ bool TerrainHeightfieldAtlas::Sync(const Kite::SDK::RuntimeServices* services,
     m_Stats.LastTickTileUploads = 0u;
     m_Stats.LastTickBytesUploaded = 0ull;
 
-    if (forceAll || terrain.HeightfieldAtlasDirty || !m_ClipmapSyncedOnce) {
+    if (forceAll || terrain.HeightfieldAtlasDirty || terrain.SplatsDirty || terrain.MaterialArraysDirty || !m_ClipmapSyncedOnce) {
         MarkAllDirty();
     }
 
@@ -747,6 +776,7 @@ bool TerrainHeightfieldAtlas::Sync(const Kite::SDK::RuntimeServices* services,
     }
 
     terrain.HeightfieldAtlasDirty = false;
+    terrain.SplatsDirty = false;
     return true;
 }
 

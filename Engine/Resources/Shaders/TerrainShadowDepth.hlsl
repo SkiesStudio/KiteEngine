@@ -35,7 +35,7 @@ Texture2D<float2> g_DeformGrid     : register(t1, space1);
 Texture2D<float>  g_HoleMask       : register(t2, space1);
 
 StructuredBuffer<VSMViewDesc> g_VSMViews              : register(t0, space2);
-StructuredBuffer<uint>        g_VSMVirtualPageTable   : register(t1, space2);
+StructuredBuffer<uint>        g_VSMDirtyTileCoords    : register(t1, space2);
 StructuredBuffer<uint>        g_VSMDirtyTiles         : register(t2, space2);
 #if defined(__spirv__)
 [[vk::image_format("r32ui")]]
@@ -74,40 +74,16 @@ void CSRenderTerrainVSMShadows(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThre
         return;
     }
 
-    // Locate which VSM view & virtual page owns physTileIdx (fast scan over <= 16 views)
-    uint viewCount = min(u_Shadow.VSMConfig.x, 16u);
-    uint foundView = 0xFFFFFFFFu;
-    uint foundVirtX = 0u;
-    uint foundVirtY = 0u;
-
-    for (uint vi = 0u; vi < viewCount; ++vi) {
-        VSMViewDesc view = g_VSMViews[vi];
-        if ((view.TableLayoutAndFlags.w & 1u) == 0u || view.TableLayoutAndFlags.z != 0u) {
-            continue; // Directional clipmaps only for broad terrain shadows
-        }
-        uint baseIdx = view.TableLayoutAndFlags.x;
-        uint dim = view.TableLayoutAndFlags.y;
-        uint totalEntries = dim * dim;
-        for (uint e = 0u; e < totalEntries; ++e) {
-            uint entry = g_VSMVirtualPageTable[baseIdx + e];
-            // Mirrors VirtualShadowMapData.hpp & VSMCommon.hlsli:
-            // Bits 0..11 = physical page index (0x0FFF), Bit 12 (0x1000) = mapped flag.
-            if ((entry & 0x1000u) != 0u && (entry & 0x0FFFu) == physTileIdx) {
-                foundView = vi;
-                int2 wrapped = int2(e % dim, e / dim);
-                int2 rawCoord = (wrapped - view.ToroidalPageOffset.xy);
-                rawCoord.x = (rawCoord.x % int(dim) + int(dim)) % int(dim);
-                rawCoord.y = (rawCoord.y % int(dim) + int(dim)) % int(dim);
-                foundVirtX = uint(rawCoord.x);
-                foundVirtY = uint(rawCoord.y);
-                break;
-            }
-        }
-        if (foundView != 0xFFFFFFFFu) {
-            break;
-        }
+    // O(1) pre-resolved (viewIdx, virtX, virtY) per dirty tile (packed by CPU VSMStagePass::Prepare)
+    uint packedCoord = g_VSMDirtyTileCoords[dirtyIdx];
+    if (packedCoord == 0xFFFFFFFFu) {
+        return;
     }
-    if (foundView == 0xFFFFFFFFu) {
+    uint viewCount = min(u_Shadow.VSMConfig.x, 16u);
+    uint foundView = packedCoord & 0xFFu;
+    uint foundVirtX = (packedCoord >> 8u) & 0xFFFu;
+    uint foundVirtY = (packedCoord >> 20u) & 0xFFFu;
+    if (foundView >= viewCount) {
         return;
     }
 

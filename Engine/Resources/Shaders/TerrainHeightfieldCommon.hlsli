@@ -13,6 +13,8 @@
 #define KITE_TERRAIN_CLIPMAP_FLAG_HAS_ALBEDO_ARR (1u << 4u)
 #define KITE_TERRAIN_CLIPMAP_FLAG_HAS_NORMAL_ARR (1u << 5u)
 #define KITE_TERRAIN_CLIPMAP_FLAG_HAS_ORM_ARR    (1u << 6u)
+#define KITE_TERRAIN_CLIPMAP_FLAG_HAS_SPLAT1     (1u << 7u)
+#define KITE_TERRAIN_CLIPMAP_FLAG_HAS_WETNESS    (1u << 8u)
 
 struct TerrainClipmapConstants {
     float4x4 ViewProj;
@@ -41,10 +43,17 @@ struct TerrainClipmapConstants {
     uint4  FlagsAndCounts;
     // x = ScreenWidth, y = ScreenHeight, z = InvWidth, w = InvHeight
     float4 ViewportSize;
-    // xyz = PrevOriginDeltaRel (prevViewOriginD - viewOriginD + atlasShift), w =WetnessWaterY
+    // xyz = PrevOriginDeltaRel (prevViewOriginD - viewOriginD + atlasShift), w = WetnessWaterY
     float4 PrevOriginShiftAndWaterY;
     // x = ShorelineWetnessBand, y = ContentRevisionLow, z = ClipmapSlot, w = WriteReceiverFlag
     float4 WetnessAndMeta;
+    // xyzw = per-layer UV tiling scale for layers 0..3 and 4..7
+    float4 LayerTiling0;
+    float4 LayerTiling1;
+    // x = FarTilingScale, y = FarBlendStart, z = FarBlendEnd, w = SceneTimeSeconds
+    float4 MaterialParams;
+    // xy = ViewOriginD mod 400.0 XZ for jitter-free LWC texture phase; zw = unused
+    float4 LWCOriginWrap;
 };
 
 struct TerrainRingPushConstants {

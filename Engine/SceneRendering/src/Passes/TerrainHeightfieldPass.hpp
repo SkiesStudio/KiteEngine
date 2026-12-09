@@ -42,8 +42,11 @@ namespace Kite::Passes {
         glm::uvec4 FlagsAndCounts{ 0u };
         glm::vec4 ViewportSize{ 1280.0f, 720.0f, 1.0f / 1280.0f, 1.0f / 720.0f };
         glm::vec4 PrevOriginShiftAndWaterY{ 0.0f };
-        glm::vec4 WetnessAndMeta{ 1.2f, 1.0f, 0.0f, 0.0f };
-        glm::vec4 Padding[3]{};
+        glm::vec4 WetnessAndMeta{ 0.0f, 1.0f, 0.0f, 0.0f };
+        glm::vec4 LayerTiling0{ 0.25f, 0.25f, 0.25f, 0.25f };
+        glm::vec4 LayerTiling1{ 0.25f, 0.25f, 0.25f, 0.25f };
+        glm::vec4 MaterialParams{ 0.05f, 80.0f, 240.0f, 0.0f };
+        glm::vec4 LWCOriginWrap{ 0.0f };
     };
     static_assert(sizeof(RHITerrainClipmapConstants) == 768, "RHITerrainClipmapConstants must match HLSL CBV alignment");
 
@@ -105,9 +108,12 @@ namespace Kite::Passes {
         glm::mat4 ViewProjZO{ 1.0f };
         glm::mat4 UnjitteredViewProjZO{ 1.0f };
         glm::mat4 PrevUnjitteredViewProjZO{ 1.0f };
+        bool HasWaterWetness = false;
         glm::vec2 DeformOriginRelXZ{ 0.0f };
         float DeformSpanMeters = 256.0f;
         float WetnessWaterY = -1000.0f;
+        float WetnessBandHeight = 0.0f;
+        float SceneTimeSeconds = 0.0f;
         std::vector<std::string> VisAfterPasses;
         std::vector<std::string> ForwardAfterPasses;
         uint32_t* DispatchCount = nullptr;

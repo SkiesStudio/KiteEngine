@@ -73,12 +73,18 @@ namespace Kite {
                 thBind.PrevUnjitteredViewProjZO = (bs->TemporalSelection && bs->TemporalSelection->HistoryValid)
                     ? ctx.View->Temporal().GetRebasedPreviousUnjitteredViewProjection(view.ViewOriginD)
                     : bs->UnjitteredViewProjZO;
+                thBind.SceneTimeSeconds = ctx.World->SceneTime;
                 if (water && water->UseWater) {
+                    thBind.HasWaterWetness = true;
                     thBind.WetnessWaterY = water->PrimaryWaterSurfaceY;
+                    thBind.WetnessBandHeight = (std::max)(0.05f, water->PrimaryWaterWetnessHeight);
                 } else {
                     for (const auto& wb : ctx.World->WaterBodies) {
                         if ((wb.Flags & RenderWaterFlags::Visible) != 0u) {
+                            thBind.HasWaterWetness = true;
                             thBind.WetnessWaterY = wb.Position.y;
+                            thBind.WetnessBandHeight = (std::max)(
+                                0.05f, (wb.ShorelineWetnessHeight > 0.0f) ? wb.ShorelineWetnessHeight : 0.45f);
                             break;
                         }
                     }
@@ -130,7 +136,7 @@ namespace Kite {
                         thBind.UseVisibilityBuffer = false;
                     }
                 }
-                thBind.ForwardAfterPasses = { "ForwardOpaque" };
+                thBind.ForwardAfterPasses = { "OpaqueAndSky" };
                 bs->TerrainHeightfieldPass->SetFrameInputs(std::move(thBind));
 
                 if (bs->TerrainShadowPass && bs->TerrainShadowPass->IsInitialized()) {
@@ -174,11 +180,6 @@ namespace Kite {
                     case RenderFrameSchedulePhase::VirtualShadow:
                         if (terrain->UpdateVSMShadows && bs->TerrainShadowPass && bs->TerrainShadowPass->IsInitialized()) {
                             AddPass(scheduler, *bs, bs->TerrainShadowPass->VSMStage());
-                        }
-                        break;
-                    case RenderFrameSchedulePhase::OpaqueForward:
-                        if (!vis->UseVisibilityBuffer && bs->TerrainHeightfieldPass && bs->TerrainHeightfieldPass->IsInitialized()) {
-                            AddPass(scheduler, *bs, bs->TerrainHeightfieldPass->ForwardStage());
                         }
                         break;
                     default:

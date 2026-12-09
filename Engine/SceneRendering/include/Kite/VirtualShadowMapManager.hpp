@@ -171,6 +171,7 @@ namespace Kite {
         const std::vector<VSMViewDesc>& GetViews() const { return m_Views; }
         const std::vector<uint32_t>& GetCPUPageTable() const { return m_PageTable; }
         const std::vector<uint32_t>& GetDirtyPhysicalTiles() const { return m_DirtyPhysicalTiles; }
+        const std::vector<VSMPhysicalTileMeta>& GetPhysicalTiles() const { return m_PhysicalTiles; }
         uint32_t GetDirtyTileCount() const { return static_cast<uint32_t>(m_DirtyPhysicalTiles.size()); }
         bool IsExhaustionM23FallbackRecommended() const { return m_ExhaustionM23FallbackRecommended; }
         VSMPageCache& GetPageCache() { return m_PageCache; }

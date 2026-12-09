@@ -124,6 +124,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_hole(void* value, std::uint32_t qx, std
     if (idx < data.Chunks.size()) {
         data.Chunks[idx].DirtyFlags |= (0x2u | (0x2u << 3u));
     }
+    data.HeightfieldAtlasDirty = true;
     return true;
 }
 
@@ -141,6 +142,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_splat_weight(void* value, std::uint32_t
     else chunk.Splat1RGBA[off] = weight;
     chunk.DirtyFlags |= (0x4u | (0x4u << 3u));
     data.SplatsDirty = true;
+    data.HeightfieldAtlasDirty = true;
     return true;
 }
 
@@ -155,6 +157,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_info(void* value, std::uint32_t l
     if (surfaceTag) layer.SurfaceTag = surfaceTag;
     layer.GroundAlbedoRGB = {r, g, b};
     data.MaterialArraysDirty = true;
+    data.HeightfieldAtlasDirty = true;
     data.MarkAllChunksDirty(0x4u);
     return true;
 }

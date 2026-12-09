@@ -447,11 +447,20 @@ namespace Kite::Passes {
             if (tc.AlbedoArrayTex && tc.AlbedoArrayTex->IsValid()) shaderFlags |= (1u << 4u);
             if (tc.NormalArrayTex && tc.NormalArrayTex->IsValid()) shaderFlags |= (1u << 5u);
             if (tc.ORMArrayTex && tc.ORMArrayTex->IsValid()) shaderFlags |= (1u << 6u);
+            if (tc.Splat1AtlasTex && tc.Splat1AtlasTex->IsValid()) shaderFlags |= (1u << 7u);
+            if (f.HasWaterWetness && f.WetnessBandHeight > 0.001f) shaderFlags |= (1u << 8u);
 
             const float spanX = std::max(1.0f, tc.BoundsMax.x - tc.BoundsMin.x);
             const float spanZ = std::max(1.0f, tc.BoundsMax.z - tc.BoundsMin.z);
             const uint32_t atlasW = std::max(1u, tc.AtlasTexWidth);
             const uint32_t atlasH = std::max(1u, tc.AtlasTexHeight);
+            const double wrapPeriodD = 400.0;
+            const double originWrapX = world.HasViewOrigin
+                ? (world.ViewOriginD.x - std::floor(world.ViewOriginD.x / wrapPeriodD) * wrapPeriodD)
+                : 0.0;
+            const double originWrapZ = world.HasViewOrigin
+                ? (world.ViewOriginD.z - std::floor(world.ViewOriginD.z / wrapPeriodD) * wrapPeriodD)
+                : 0.0;
 
             RHITerrainClipmapConstants c{};
             c.ViewProj = f.ViewProjZO;
@@ -477,8 +486,15 @@ namespace Kite::Passes {
                 1.0f / static_cast<float>(std::max(1u, f.Width)),
                 1.0f / static_cast<float>(std::max(1u, f.Height)));
             c.PrevOriginShiftAndWaterY = glm::vec4(prevOriginShift, f.WetnessWaterY);
-            c.WetnessAndMeta = glm::vec4(1.2f, static_cast<float>(tc.ContentRevision & 0xFFFFu),
-                                         static_cast<float>(slotIdx), f.WriteReceiverOutputs ? 1.0f : 0.0f);
+            c.WetnessAndMeta = glm::vec4(
+                f.HasWaterWetness ? f.WetnessBandHeight : 0.0f,
+                static_cast<float>(tc.ContentRevision & 0xFFFFu),
+                static_cast<float>(slotIdx),
+                f.WriteReceiverOutputs ? 1.0f : 0.0f);
+            c.LayerTiling0 = glm::vec4(0.25f);
+            c.LayerTiling1 = glm::vec4(0.25f);
+            c.MaterialParams = glm::vec4(0.05f, 80.0f, 240.0f, f.SceneTimeSeconds);
+            c.LWCOriginWrap = glm::vec4(static_cast<float>(originWrapX), static_cast<float>(originWrapZ), 0.0f, 0.0f);
 
             PreparedClipmapDraw draw{};
             draw.SourceClipmap = &tc;
