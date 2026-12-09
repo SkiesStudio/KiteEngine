@@ -112,6 +112,7 @@ bool WorldQuerySampleTerrain(void*, std::uint64_t sceneId, float worldX, float w
 bool WorldQuerySampleTerrainD(void*, std::uint64_t sceneId, double worldX, double worldZ, Kite::SDK::WorldTerrainSamplePOD* outSample);
 bool PluginBusSampleSurface(void*, std::uint64_t sceneId, float worldX, float worldZ, Kite::SDK::Contracts::TerrainSurfaceSampleV1* outSample);
 bool PluginBusSampleFlowmap(void*, std::uint64_t sceneId, float worldX, float worldZ, Kite::SDK::Contracts::TerrainFlowmapSampleV1* outSample);
+bool PluginBusCarveLakeBasin(void*, const Kite::SDK::Contracts::WaterBasinCarveRequestV1* request) noexcept;
 void EmitWalkableGeometry(void*, std::uint64_t sceneId, const float* clipMin3, const float* clipMax3,
                           Kite::SDK::NavWalkableEmitFn emit, void* emitUser);
 

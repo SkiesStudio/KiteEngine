@@ -31,6 +31,7 @@ struct WaterRuntimeHostContext {
     const Kite::SDK::ProceduralGeometryService* ProcGeo = nullptr;
     const Kite::SDK::PluginBusService* Bus = nullptr;
     const Kite::SDK::WorldQueryService* WorldQuery = nullptr;
+    const Kite::SDK::SimulationScaleService* SimScale = nullptr;
     std::uint64_t OwnerId = 0ull;
     double AccumulatedTimeSeconds = 0.0;
 };

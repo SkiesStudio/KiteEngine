@@ -59,6 +59,7 @@ struct BuiltWaterRibbonMesh {
     std::vector<WaterRibbonSegmentCache> WorldSegments;
     float LocalBoundsMin[3]{0.0f, 0.0f, 0.0f};
     float LocalBoundsMax[3]{0.0f, 0.0f, 0.0f};
+    std::uint32_t CurvatureSubdividedCount = 0u;
 };
 
 struct SplineWaterRibbonBuilder {

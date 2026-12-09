@@ -110,11 +110,25 @@ void DestroyRendererWaterHandle(T* comp) noexcept {
                   std::is_same_v<T, KiteWater::NativeLakeWater> ||
                   std::is_same_v<T, KiteWater::NativeWaterVolume>) {
         const auto& host = KiteWater::GetWaterHostContext();
-        if (comp && comp->RendererWaterId != 0ull && comp->SceneId != 0ull &&
-            host.ProcGeo && host.ProcGeo->DestroyWaterBody && host.OwnerId != 0ull) {
+        if (!comp || comp->SceneId == 0ull || host.OwnerId == 0ull || !host.ProcGeo) return;
+        if (comp->RendererWaterId != 0ull && host.ProcGeo->DestroyWaterBody) {
             (void)host.ProcGeo->DestroyWaterBody(
                 host.ProcGeo->User, host.OwnerId, comp->SceneId, comp->RendererWaterId);
             comp->RendererWaterId = 0ull;
+        }
+        if constexpr (std::is_same_v<T, KiteWater::NativeOceanWater>) {
+            if (comp->ClipmapProxyId != 0ull && host.ProcGeo->DestroyMeshProxy) {
+                (void)host.ProcGeo->DestroyMeshProxy(
+                    host.ProcGeo->User, host.OwnerId, comp->SceneId, comp->ClipmapProxyId);
+                comp->ClipmapProxyId = 0ull;
+            }
+            comp->HasClipmapOrigin = false;
+        } else if constexpr (std::is_same_v<T, KiteWater::NativeLakeWater>) {
+            if (comp->RenderProxyId != 0ull && host.ProcGeo->DestroyMeshProxy) {
+                (void)host.ProcGeo->DestroyMeshProxy(
+                    host.ProcGeo->User, host.OwnerId, comp->SceneId, comp->RenderProxyId);
+                comp->RenderProxyId = 0ull;
+            }
         }
     }
 }
@@ -288,6 +302,8 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             host->get_service(host->user_data, Kite::SDK::PluginBusServiceId, sizeof(Kite::SDK::PluginBusService)));
         ctx.WorldQuery = static_cast<const Kite::SDK::WorldQueryService*>(
             host->get_service(host->user_data, Kite::SDK::WorldQueryServiceId, sizeof(Kite::SDK::WorldQueryService)));
+        ctx.SimScale = static_cast<const Kite::SDK::SimulationScaleService*>(
+            host->get_service(host->user_data, Kite::SDK::SimulationScaleServiceId, sizeof(Kite::SDK::SimulationScaleService)));
 
         if (ctx.WorldQuery && ctx.WorldQuery->StructSize >= Kite::SDK::kWorldQueryServiceV4Size &&
             ctx.WorldQuery->RegisterWaterSurfaceProviderD) {

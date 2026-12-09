@@ -11,6 +11,7 @@ inline constexpr const char* kTerrainFlowmapInterfaceV1 = "kite.terrain.flowmap/
 inline constexpr const char* kSplineCurveInterfaceV1 = "kite.spline.curve/v1";
 inline constexpr const char* kSplineJunctionInterfaceV1 = "kite.spline.junction/v1";
 inline constexpr const char* kWaterSurfaceInterfaceV1 = "kite.water.surface/v1";
+inline constexpr const char* kTerrainBasinCarveInterfaceV1 = "kite.terrain.basin_carve/v1";
 inline constexpr const char* kTerrainModifiedEventTopic = "world.terrain.modified";
 inline constexpr const char* kSplineModifiedEventTopic = "world.spline.modified";
 inline constexpr const char* kWaterModifiedEventTopic = "world.water.modified";
@@ -232,5 +233,38 @@ struct WaterModifiedEventV1 {
 };
 static_assert(std::is_standard_layout_v<WaterModifiedEventV1> &&
               std::is_trivially_copyable_v<WaterModifiedEventV1>);
+
+struct WaterBasinPolygonPointV1 {
+    float LocalX;
+    float LocalZ;
+    float ShoreSlopeWidth;
+};
+static_assert(std::is_standard_layout_v<WaterBasinPolygonPointV1> &&
+              std::is_trivially_copyable_v<WaterBasinPolygonPointV1>);
+
+struct WaterBasinCarveRequestV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint64_t SceneId;
+    std::uint64_t WaterEntityId;
+    double WorldCenterXZ[2];
+    double WaterSurfaceY;
+    float BasinDepthMeters;
+    float DefaultBlendWidth;
+    const WaterBasinPolygonPointV1* Points;
+    std::uint32_t PointCount;
+    std::uint32_t Flags; // bit 0: force re-carve even if locked/unchanged
+};
+static_assert(std::is_standard_layout_v<WaterBasinCarveRequestV1> &&
+              std::is_trivially_copyable_v<WaterBasinCarveRequestV1>);
+
+struct TerrainBasinCarveInterfaceV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    void* User;
+    bool (*CarveLakeBasin)(void* user, const WaterBasinCarveRequestV1* request);
+};
+static_assert(std::is_standard_layout_v<TerrainBasinCarveInterfaceV1> &&
+              std::is_trivially_copyable_v<TerrainBasinCarveInterfaceV1>);
 
 } // namespace Kite::SDK::Contracts

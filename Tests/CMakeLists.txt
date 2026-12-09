@@ -1458,6 +1458,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainQuery.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPhysics.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainSplineCarver.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainBasinCarver.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainJunctionCarver.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
@@ -1566,6 +1567,8 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterPersistence.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterSpatialIndex.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterBuoyancySystem.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterClipmapBuilder.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterLakeMeshBuilder.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterPluginRuntime.cpp
     )
     target_include_directories(KiteTestWaterRuntimeDll PRIVATE
@@ -1610,11 +1613,14 @@ if(KITE_BUILD_EDITOR)
     add_executable(KiteM48WaterFoundationAndBuoyancyTests
         src/Test_M48WaterFoundationAndBuoyancy.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterPersistence.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterClipmapBuilder.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterLakeMeshBuilder.cpp
     )
     add_dependencies(KiteM48WaterFoundationAndBuoyancyTests
         KiteTestWaterRuntimeDll
         KiteTestWaterEditorDll
         KiteTestSplineRuntimeDll
+        KiteTestTerrainRuntimeDll
         KiteRuntimeHost
         KiteEditorHost
     )
@@ -1631,6 +1637,7 @@ if(KITE_BUILD_EDITOR)
         KITE_TEST_WATER_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestWaterRuntimeDll>"
         KITE_TEST_WATER_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestWaterEditorDll>"
         KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
         KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     )
     if(KITE_BUILD_SHARED_ENGINE)

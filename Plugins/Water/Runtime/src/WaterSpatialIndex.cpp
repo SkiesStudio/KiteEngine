@@ -1,4 +1,5 @@
 #include <KiteWater/WaterInternal.hpp>
+#include <KiteWater/WaterGeometry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -421,6 +422,27 @@ void SyncOceanAndLakeBodiesToRenderer(std::uint64_t sceneId) {
     auto& host = GetWaterHostContext();
     if (!host.ProcGeo || !host.ProcGeo->UpsertWaterBody || host.OwnerId == 0ull || sceneId == 0ull) return;
 
+    double worldOriginD[3]{0.0, 0.0, 0.0};
+    if (host.WorldQuery && host.WorldQuery->StructSize >= Kite::SDK::kWorldQueryServiceV4Size &&
+        host.WorldQuery->GetWorldOriginD) {
+        (void)host.WorldQuery->GetWorldOriginD(host.WorldQuery->User, host.OwnerId, sceneId, worldOriginD);
+    }
+
+    double observerWorldX = worldOriginD[0];
+    double observerWorldZ = worldOriginD[2];
+    if (host.SimScale && host.SimScale->GetPrimaryObserverPosition &&
+        host.SimScale->StructSize >= sizeof(Kite::SDK::SimulationScaleService)) {
+        float obsPos3[3]{};
+        std::uint8_t hasObs = 0u;
+        if (host.SimScale->GetPrimaryObserverPosition(
+                host.SimScale->User, host.OwnerId, sceneId, obsPos3, &hasObs) ==
+                Kite::SDK::SimulationScaleStatus::Ok &&
+            hasObs != 0u && std::isfinite(obsPos3[0]) && std::isfinite(obsPos3[2])) {
+            observerWorldX = worldOriginD[0] + static_cast<double>(obsPos3[0]);
+            observerWorldZ = worldOriginD[2] + static_cast<double>(obsPos3[2]);
+        }
+    }
+
     auto fillOptics = [](const WaterOpticalSettings& opt, Kite::SDK::WaterBodyDescPOD& desc) {
         std::copy_n(opt.AbsorptionRGB.data(), 3, desc.AbsorptionRGB);
         std::copy_n(opt.ScatterRGB.data(), 3, desc.ScatterRGB);
@@ -436,9 +458,91 @@ void SyncOceanAndLakeBodiesToRenderer(std::uint64_t sceneId) {
         desc.ShorelineWetnessHeight = opt.ShorelineWetnessHeight;
     };
 
-    std::lock_guard<std::mutex> lock(g_WaterMutex);
-    for (NativeOceanWater* ocean : g_Oceans) {
-        if (!ocean || ocean->SceneId != sceneId || !ocean->Valid()) continue;
+    auto uploadWaterMeshProxy = [&](std::uint64_t attachedEntityId,
+                                    std::uint64_t& proxyId,
+                                    const WaterBuiltMesh& built,
+                                    const char* materialPath,
+                                    bool visible) {
+        if (!host.ProcGeo || !host.ProcGeo->CreateMeshProxy || !host.ProcGeo->UpdateMeshProxy ||
+            built.Vertices.empty() || built.Indices.empty()) {
+            return;
+        }
+        const float localPos[3]{
+            static_cast<float>(built.SnappedOriginD[0] - worldOriginD[0]),
+            static_cast<float>(built.SnappedOriginD[1] - worldOriginD[1]),
+            static_cast<float>(built.SnappedOriginD[2] - worldOriginD[2])
+        };
+        const float rotId[4]{1.0f, 0.0f, 0.0f, 0.0f};
+        const float sclOne[3]{1.0f, 1.0f, 1.0f};
+        if (proxyId == 0ull) {
+            Kite::SDK::ProceduralMeshProxyDescPOD pdesc{};
+            pdesc.StructSize = sizeof(pdesc);
+            pdesc.Version = Kite::SDK::Version;
+            pdesc.AttachedEntity = {sceneId, attachedEntityId};
+            std::memcpy(pdesc.Position, localPos, sizeof(localPos));
+            std::memcpy(pdesc.RotationWxyz, rotId, sizeof(rotId));
+            std::memcpy(pdesc.Scale, sclOne, sizeof(sclOne));
+            std::memcpy(pdesc.LocalBoundsMin, built.LocalBoundsMin, sizeof(built.LocalBoundsMin));
+            std::memcpy(pdesc.LocalBoundsMax, built.LocalBoundsMax, sizeof(built.LocalBoundsMax));
+            pdesc.UseEntityTransform = 0u;
+            pdesc.Visible = visible ? 1u : 0u;
+            pdesc.CastsShadows = 0u;
+            pdesc.MaterialPath = (materialPath && materialPath[0] != '\0') ? materialPath : nullptr;
+            (void)host.ProcGeo->CreateMeshProxy(
+                host.ProcGeo->User, host.OwnerId, sceneId, &pdesc, &proxyId);
+        }
+        if (proxyId != 0ull) {
+            Kite::SDK::ProceduralMeshLODDescPOD lod0{};
+            lod0.StructSize = sizeof(lod0);
+            lod0.Version = Kite::SDK::Version;
+            lod0.Vertices = built.Vertices.data();
+            lod0.VertexCount = static_cast<std::uint32_t>(built.Vertices.size());
+            lod0.Indices = built.Indices.data();
+            lod0.IndexCount = static_cast<std::uint32_t>(built.Indices.size());
+            lod0.MaxDistance = 100000.0f;
+            (void)host.ProcGeo->UpdateMeshProxy(
+                host.ProcGeo->User, host.OwnerId, sceneId, proxyId, &lod0);
+            if (host.ProcGeo->SetProxyTransformAndBounds) {
+                (void)host.ProcGeo->SetProxyTransformAndBounds(
+                    host.ProcGeo->User, host.OwnerId, sceneId, proxyId,
+                    localPos, rotId, sclOne, built.LocalBoundsMin, built.LocalBoundsMax, false);
+            }
+            if (host.ProcGeo->SetProxyVisibility) {
+                (void)host.ProcGeo->SetProxyVisibility(
+                    host.ProcGeo->User, host.OwnerId, sceneId, proxyId, visible, false);
+            }
+        }
+    };
+
+    std::vector<NativeOceanWater*> sceneOceans;
+    std::vector<NativeLakeWater*> sceneLakes;
+    {
+        std::lock_guard<std::mutex> lock(g_WaterMutex);
+        for (NativeOceanWater* ocean : g_Oceans) {
+            if (ocean && ocean->SceneId == sceneId && ocean->Valid()) sceneOceans.push_back(ocean);
+        }
+        for (NativeLakeWater* lake : g_Lakes) {
+            if (lake && lake->SceneId == sceneId && lake->Valid()) sceneLakes.push_back(lake);
+        }
+    }
+
+    for (NativeOceanWater* ocean : sceneOceans) {
+        const float cellStep = std::clamp(ocean->ClipmapBaseCellMeters, 0.25f, 16.0f);
+        const bool observerMoved = !ocean->HasClipmapOrigin ||
+            std::abs(observerWorldX - ocean->LastClipmapSnapOriginD[0]) > static_cast<double>(cellStep) * 4.0 ||
+            std::abs(observerWorldZ - ocean->LastClipmapSnapOriginD[1]) > static_cast<double>(cellStep) * 4.0;
+        if (ocean->ClipmapProxyId == 0ull || ocean->BuiltClipmapRevision != ocean->ContentRevision || observerMoved) {
+            WaterBuiltMesh clipMesh;
+            if (BuildOceanClipmapMesh(*ocean, observerWorldX, observerWorldZ, clipMesh)) {
+                uploadWaterMeshProxy(ocean->EntityId, ocean->ClipmapProxyId, clipMesh,
+                                     ocean->MaterialPath.c_str(), ocean->Visible);
+                ocean->LastClipmapSnapOriginD[0] = clipMesh.SnappedOriginD[0];
+                ocean->LastClipmapSnapOriginD[1] = clipMesh.SnappedOriginD[2];
+                ocean->HasClipmapOrigin = true;
+                ocean->BuiltClipmapRevision = ocean->ContentRevision;
+            }
+        }
+
         Kite::SDK::WaterBodyDescPOD desc{};
         desc.StructSize = sizeof(desc);
         desc.Version = Kite::SDK::Version;
@@ -453,7 +557,9 @@ void SyncOceanAndLakeBodiesToRenderer(std::uint64_t sceneId) {
         desc.EntityHandle = ocean->EntityId;
         desc.MeshProxyId = ocean->ClipmapProxyId;
         desc.ContentRevision = ocean->ContentRevision;
+        desc.WorldOriginD[0] = ocean->HasClipmapOrigin ? ocean->LastClipmapSnapOriginD[0] : worldOriginD[0];
         desc.WorldOriginD[1] = ocean->SeaLevelY;
+        desc.WorldOriginD[2] = ocean->HasClipmapOrigin ? ocean->LastClipmapSnapOriginD[1] : worldOriginD[2];
         desc.BoundsMin[0] = -ocean->ClipmapRadiusMeters;
         desc.BoundsMin[1] = -200.0f;
         desc.BoundsMin[2] = -ocean->ClipmapRadiusMeters;
@@ -482,8 +588,23 @@ void SyncOceanAndLakeBodiesToRenderer(std::uint64_t sceneId) {
         }
     }
 
-    for (NativeLakeWater* lake : g_Lakes) {
-        if (!lake || lake->SceneId != sceneId || !lake->Valid()) continue;
+    for (NativeLakeWater* lake : sceneLakes) {
+        if (lake->CarveTerrainBasin && lake->BakedBasinCarveRevision != lake->ContentRevision) {
+            if (CarveLakeBasinIntoTerrain(*lake, host.Bus, host.OwnerId, false)) {
+                lake->BakedBasinCarveRevision = lake->ContentRevision;
+                lake->GeometryDirty = true;
+            }
+        }
+        if (lake->RenderProxyId == 0ull || lake->BuiltMeshRevision != lake->ContentRevision || lake->GeometryDirty) {
+            WaterBuiltMesh lakeMesh;
+            if (BuildLakeBasinMesh(*lake, host.WorldQuery, host.OwnerId, lakeMesh)) {
+                uploadWaterMeshProxy(lake->EntityId, lake->RenderProxyId, lakeMesh,
+                                     lake->MaterialPath.c_str(), lake->Visible);
+                lake->BuiltMeshRevision = lake->ContentRevision;
+                lake->GeometryDirty = false;
+            }
+        }
+
         float minX = 0.0f, minZ = 0.0f, maxX = 0.0f, maxZ = 0.0f;
         for (std::size_t i = 0u; i < lake->BoundaryPoints.size(); ++i) {
             const float x = lake->BoundaryPoints[i].LocalX;

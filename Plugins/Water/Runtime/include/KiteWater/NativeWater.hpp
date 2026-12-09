@@ -60,6 +60,9 @@ struct NativeOceanWater {
     std::uint64_t ContentRevision = 1ull;
     std::uint64_t ClipmapProxyId = 0ull;
     std::uint64_t RendererWaterId = 0ull;
+    std::uint64_t BuiltClipmapRevision = 0ull;
+    double LastClipmapSnapOriginD[2]{0.0, 0.0};
+    bool HasClipmapOrigin = false;
 
     bool Valid() const noexcept;
     bool Read(const std::string& text);
@@ -106,6 +109,7 @@ struct NativeLakeWater {
     std::uint64_t RenderProxyId = 0ull;
     std::uint64_t RendererWaterId = 0ull;
     std::uint64_t BakedBasinCarveRevision = 0ull;
+    std::uint64_t BuiltMeshRevision = 0ull;
     double WorldElevationY = 0.0;
     std::array<double, 2> WorldCenterXZ{0.0, 0.0};
 

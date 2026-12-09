@@ -21,6 +21,7 @@
 #include <Kite/WorldQueryRegistry.hpp>
 
 #include <KiteWater/NativeWater.hpp>
+#include <KiteWater/WaterGeometry.hpp>
 #include <KiteWater/WaterWaveSolver.hpp>
 
 #include <algorithm>
@@ -530,6 +531,205 @@ bool TestQueriesLwcPriorityZeroAllocAndBuoyancy() {
     return true;
 }
 
+bool TestWaterGeometryAndBasinCarve() {
+    // 1. LWC Concentric Ocean Clipmap snap & geomorph verification at +-50 km
+    KiteWater::NativeOceanWater ocean{};
+    ocean.SeaLevelY = 0.0;
+    ocean.ClipmapBaseCellMeters = 1.0f;
+    ocean.ClipmapRingCount = 5u;
+    ocean.ClipmapRadiusMeters = 1024.0f;
+    ocean.InfiniteHorizon = true;
+
+    KiteWater::WaterBuiltMesh clipA, clipB;
+    if (!Check(KiteWater::BuildOceanClipmapMesh(ocean, 50000.0, -50000.0, clipA),
+               "BuildOceanClipmapMesh at +-50 km should succeed")) return false;
+    if (!Check(KiteWater::BuildOceanClipmapMesh(ocean, 50000.4, -50000.4, clipB),
+               "BuildOceanClipmapMesh shifted sub-quantum should succeed")) return false;
+    if (!Check(clipA.Vertices.size() > 2000u && clipA.Indices.size() > 6000u,
+               "Ocean clipmap must build multi-ring tessellated mesh")) return false;
+    if (!Check(std::abs(clipA.SnappedOriginD[0] - clipB.SnappedOriginD[0]) < 1e-6 &&
+               std::abs(clipA.SnappedOriginD[2] - clipB.SnappedOriginD[2]) < 1e-6,
+               "Ocean clipmap snapped origin must stay grid-locked for sub-quantum camera offsets")) return false;
+    bool hasMaxHorizon = false;
+    bool hasMorphRange = false;
+    for (const auto& v : clipA.Vertices) {
+        const float r = std::hypot(v.Position[0], v.Position[2]);
+        if (r > 900.0f) hasMaxHorizon = true;
+        if (v.Color[0] > 0.1f && v.Color[0] < 0.9f) hasMorphRange = true;
+        if (!Check(std::abs(v.Position[0]) <= 1500.0f && std::abs(v.Position[2]) <= 1500.0f,
+                   "Ocean clipmap FP32 vertices must stay rebased around SnappedOriginD")) return false;
+    }
+    if (!Check(hasMaxHorizon && hasMorphRange,
+               "Ocean clipmap must extend to horizon skirt with smooth geomorph weights")) return false;
+
+    // 2. Concave L-shaped Lake triangulation check
+    KiteWater::NativeLakeWater concaveLake{};
+    concaveLake.ElevationY = 5.0;
+    concaveLake.DepthMeters = 8.0f;
+    concaveLake.BoundaryPoints = {
+        {-20.0f, -20.0f, 2.0f},
+        { 20.0f, -20.0f, 2.0f},
+        { 20.0f,   0.0f, 2.0f},
+        {  0.0f,   0.0f, 2.0f},
+        {  0.0f,  20.0f, 2.0f},
+        {-20.0f,  20.0f, 2.0f}
+    };
+    KiteWater::WaterBuiltMesh lakeMesh;
+    if (!Check(KiteWater::BuildLakeBasinMesh(concaveLake, nullptr, 0ull, lakeMesh) &&
+               lakeMesh.Indices.size() >= 12u,
+               "Concave L-shaped lake polygon triangulation must succeed")) return false;
+    // Check that no triangle centroid lands inside the concave notch (+10, +10)!
+    for (std::size_t t = 0u; t + 2u < lakeMesh.Indices.size(); t += 3u) {
+        const auto& a = lakeMesh.Vertices[lakeMesh.Indices[t + 0u]].Position;
+        const auto& b = lakeMesh.Vertices[lakeMesh.Indices[t + 1u]].Position;
+        const auto& c = lakeMesh.Vertices[lakeMesh.Indices[t + 2u]].Position;
+        const float cx = (a[0] + b[0] + c[0]) / 3.0f;
+        const float cz = (a[2] + b[2] + c[2]) / 3.0f;
+        if (!Check(!(cx > 0.5f && cz > 0.5f),
+                   "Concave lake triangles must not bridge across empty outer corner")) return false;
+    }
+
+    // 3. Lake Terrain Basin Carving via PluginBus & Curvature-Adaptive River Subdivision
+    Kite::PluginRuntime::RegistrationRegistry registry;
+    Kite::PluginServiceSession session(registry);
+    std::string err;
+    if (!Check(session.Bind(err), "M48-B1.1 PluginServiceSession::Bind failed")) return false;
+
+    LoadedTestDll terrainRuntime, splineRuntime, waterRuntime;
+    if (!Check(terrainRuntime.Load<0>(
+            KITE_TEST_TERRAIN_RUNTIME_DLL_PATH,
+            "kite.terrain", "TerrainRuntime",
+            Kite::Plugin::ModuleKind::Runtime, Kite::Plugin::ProductKind::Runtime,
+            KiteRuntimeHost_SdkFingerprint(), KiteRuntimeHost_ToolchainFingerprint(),
+            session, registry), "Failed to load KiteTestTerrainRuntimeDll")) return false;
+    if (!Check(splineRuntime.Load<1>(
+            KITE_TEST_SPLINE_RUNTIME_DLL_PATH,
+            "kite.spline", "SplineRuntime",
+            Kite::Plugin::ModuleKind::Runtime, Kite::Plugin::ProductKind::Runtime,
+            KiteRuntimeHost_SdkFingerprint(), KiteRuntimeHost_ToolchainFingerprint(),
+            session, registry), "Failed to load KiteTestSplineRuntimeDll")) return false;
+    if (!Check(waterRuntime.Load<2>(
+            KITE_TEST_WATER_RUNTIME_DLL_PATH,
+            "kite.water", "WaterRuntime",
+            Kite::Plugin::ModuleKind::Runtime, Kite::Plugin::ProductKind::Runtime,
+            KiteRuntimeHost_SdkFingerprint(), KiteRuntimeHost_ToolchainFingerprint(),
+            session, registry), "Failed to load KiteTestWaterRuntimeDll")) return false;
+
+    using FnWaterVerts = std::uint32_t (*)(const void*) noexcept;
+    using FnWaterRebuild = void (*)(void*) noexcept;
+    const auto fnWaterVerts = reinterpret_cast<FnWaterVerts>(
+        GetProcAddress(splineRuntime.Handle, "kite_water_get_vertex_count"));
+    const auto fnWaterRebuild = reinterpret_cast<FnWaterRebuild>(
+        GetProcAddress(splineRuntime.Handle, "kite_water_rebuild_now"));
+    if (!Check(fnWaterVerts != nullptr && fnWaterRebuild != nullptr,
+               "Missing kite_water_get_vertex_count / kite_water_rebuild_now export")) return false;
+
+    {
+        Kite::PhysicsScene physicsScene{};
+        Kite::Scene scene;
+        struct SceneCleanupGuard {
+            Kite::Scene& SceneRef;
+            Kite::PhysicsScene& PhysicsRef;
+            bool RuntimeStarted = false;
+            ~SceneCleanupGuard() {
+                if (RuntimeStarted) SceneRef.OnRuntimeStop(&PhysicsRef);
+                SceneRef.Clear();
+            }
+        } sceneGuard{scene, physicsScene, false};
+
+        const std::uint64_t sceneId = scene.GetInstanceId();
+
+        // Terrain initially flat at elevation +4.0m over [0..128] x [0..128]
+        auto terrainEnt = scene.CreateEntity("BasinTerrain");
+        const std::string terrainPayload =
+            "terrain-native-v2 65 65 33 32 2.0 4.0 -20 80 0.85 0.05 h:5465727261696e - - - 1 "
+            "h:4772617373 - - - h:5465727261696e 0.25 1 0 0.35 0.55 0.25 0 90 -1000 1000";
+        if (!Check(scene.DeserializeExtension(
+                terrainEnt, MakePluginSectionName("kite.terrain/Terrain"),
+                MakePluginSectionLines(2u, true, false, terrainPayload)),
+                "Attach kite.terrain/Terrain for basin carve test failed")) return false;
+
+        // Lake at world (64, 64) with surface y = 2.0 and BasinCarveDepth = 6.0 (bed down to y = -4.0)
+        auto lakeEnt = scene.CreateEntity("CarvingLake");
+        lakeEnt.GetComponent<Kite::TransformComponent>().Translation = {64.0f, 0.0f, 64.0f};
+        KiteWater::NativeLakeWater lakeCfg{};
+        lakeCfg.ElevationY = 2.0;
+        lakeCfg.DepthMeters = 6.0f;
+        lakeCfg.BasinCarveDepth = 6.0f;
+        lakeCfg.BasinCarveBlendWidth = 6.0f;
+        lakeCfg.CarveTerrainBasin = true;
+        lakeCfg.BoundaryPoints = {{-18.0f, -18.0f, 3.0f}, {18.0f, -18.0f, 3.0f}, {18.0f, 18.0f, 3.0f}, {-18.0f, 18.0f, 3.0f}};
+        if (!Check(AttachPluginComponent(scene, lakeEnt, "kite.water/Lake", false, lakeCfg.Write()),
+                "Attach kite.water/Lake for basin carve failed")) return false;
+
+        // Compare straight vs curved river vertex density (curvature-adaptive subdivision)
+        auto straightEnt = scene.CreateEntity("StraightRiver");
+        const std::string straightSpline =
+            "spline-native-v2 8.0 4.0 0 0 1 0 0.05 4.0 - 0 0 h:5761746572 0.0 0 2 0 "
+            "0 10 0 0 0 0 0 0 0 8.0 0.0 0 0 "
+            "40 10 0 0 0 0 0 0 0 8.0 0.0 0 0";
+        const std::string ribbonPayload =
+            "waterribbon-native-v1 0 8 2 2.0 1000 1.2 1 0 - h:5761746572 1 1";
+        if (!Check(scene.DeserializeExtension(
+                straightEnt, MakePluginSectionName("kite.spline/Spline"),
+                MakePluginSectionLines(2u, true, false, straightSpline)) &&
+                   scene.DeserializeExtension(
+                straightEnt, MakePluginSectionName("kite.spline/WaterRibbon"),
+                MakePluginSectionLines(1u, true, true, ribbonPayload)),
+                "Attach straight river spline failed")) return false;
+
+        auto curvedEnt = scene.CreateEntity("CurvedRiver");
+        const std::string curvedSpline =
+            "spline-native-v2 8.0 4.0 1 0 1 0 0.05 4.0 - 0 0 h:5761746572 0.0 0 3 0 "
+            "0 10 60 0 0 0 0 0 0 8.0 0.0 0 0 "
+            "20 10 85 0 0 0 0 0 0 8.0 0.0 0 0 "
+            "40 10 60 0 0 0 0 0 0 8.0 0.0 0 0";
+        if (!Check(scene.DeserializeExtension(
+                curvedEnt, MakePluginSectionName("kite.spline/Spline"),
+                MakePluginSectionLines(2u, true, false, curvedSpline)) &&
+                   scene.DeserializeExtension(
+                curvedEnt, MakePluginSectionName("kite.spline/WaterRibbon"),
+                MakePluginSectionLines(1u, true, true, ribbonPayload)),
+                "Attach curved river spline failed")) return false;
+
+        scene.UpdateWorldTransforms();
+        scene.OnRuntimeStart(&physicsScene);
+        sceneGuard.RuntimeStarted = true;
+        scene.StepSimulation(0.016f, &physicsScene);
+
+        const auto centerTerrain = Kite::WorldQueryRegistry::SampleTerrainSurfaceD(sceneId, 64.0, 64.0);
+        const auto rimTerrain = Kite::WorldQueryRegistry::SampleTerrainSurfaceD(sceneId, 6.0, 6.0);
+        if (!Check(centerTerrain.Valid && centerTerrain.Height < 0.0f,
+                   "Lake basin carve must depress terrain heightmap below water level at center")) return false;
+        if (!Check(rimTerrain.Valid && std::abs(rimTerrain.Height - 4.0f) < 0.25f,
+                   "Terrain far outside lake carve margin must remain unharmed")) return false;
+
+        const std::uint64_t sOwner = splineRuntime.Plugin.GetHostApi()->owner_id;
+        void* straightPtr = KiteRuntimeHost_GetV1()->GetComponent(
+            KiteRuntimeHost_GetV1()->User, sOwner, {sceneId, static_cast<std::uint64_t>(straightEnt.GetUUID())},
+            "kite.spline/WaterRibbon");
+        void* curvedPtr = KiteRuntimeHost_GetV1()->GetComponent(
+            KiteRuntimeHost_GetV1()->User, sOwner, {sceneId, static_cast<std::uint64_t>(curvedEnt.GetUUID())},
+            "kite.spline/WaterRibbon");
+        if (straightPtr) fnWaterRebuild(straightPtr);
+        if (curvedPtr) fnWaterRebuild(curvedPtr);
+        const std::uint32_t straightVerts = straightPtr ? fnWaterVerts(straightPtr) : 0u;
+        const std::uint32_t curvedVerts = curvedPtr ? fnWaterVerts(curvedPtr) : 0u;
+        if (!Check(straightVerts >= 10u && curvedVerts > straightVerts,
+                   "Curved Catmull-Rom river ribbon must subdivide bends denser than straight spline")) return false;
+
+        scene.OnRuntimeStop(&physicsScene);
+        sceneGuard.RuntimeStarted = false;
+        scene.Clear();
+    }
+
+    waterRuntime.Unload();
+    splineRuntime.Unload();
+    terrainRuntime.Unload();
+    session.Stop();
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -543,6 +743,9 @@ int main() {
     bool ok = TestDiscoveryAndCodecs();
     if (ok) {
         ok = TestQueriesLwcPriorityZeroAllocAndBuoyancy();
+    }
+    if (ok) {
+        ok = TestWaterGeometryAndBasinCarve();
     }
 
     Kite::EngineSubsystemRegistry::Get().ShutdownAll();

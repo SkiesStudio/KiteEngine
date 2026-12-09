@@ -26,6 +26,13 @@ const Kite::SDK::Contracts::TerrainFlowmapInterfaceV1 g_TerrainFlowmapInterface{
     &PluginBusSampleFlowmap
 };
 
+const Kite::SDK::Contracts::TerrainBasinCarveInterfaceV1 g_TerrainBasinCarveInterface{
+    sizeof(Kite::SDK::Contracts::TerrainBasinCarveInterfaceV1),
+    Kite::SDK::Version,
+    nullptr,
+    &PluginBusCarveLakeBasin
+};
+
 void EncodeTransform10(const Kite::SDK::Transform& xf, std::array<float, 10>& out) noexcept {
     out[0] = xf.Position[0]; out[1] = xf.Position[1]; out[2] = xf.Position[2];
     out[3] = xf.Rotation[0]; out[4] = xf.Rotation[1]; out[5] = xf.Rotation[2]; out[6] = xf.Rotation[3];
@@ -760,6 +767,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             st.BusService->RegisterPluginInterface(
                 st.BusService->User, st.Owner, Kite::SDK::Contracts::kTerrainFlowmapInterfaceV1,
                 &g_TerrainFlowmapInterface, sizeof(g_TerrainFlowmapInterface));
+            st.BusService->RegisterPluginInterface(
+                st.BusService->User, st.Owner, Kite::SDK::Contracts::kTerrainBasinCarveInterfaceV1,
+                &g_TerrainBasinCarveInterface, sizeof(g_TerrainBasinCarveInterface));
         }
         if (st.BusService && st.BusService->SubscribePluginEvent) {
             (void)st.BusService->SubscribePluginEvent(
@@ -780,6 +790,7 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         st.SplineModifiedSubId = 0u;
     }
     if (st.BusService && st.BusService->UnregisterPluginInterface && st.Owner != 0u) {
+        st.BusService->UnregisterPluginInterface(st.BusService->User, st.Owner, Kite::SDK::Contracts::kTerrainBasinCarveInterfaceV1);
         st.BusService->UnregisterPluginInterface(st.BusService->User, st.Owner, Kite::SDK::Contracts::kTerrainFlowmapInterfaceV1);
         st.BusService->UnregisterPluginInterface(st.BusService->User, st.Owner, Kite::SDK::Contracts::kTerrainSurfaceInterfaceV1);
     }

@@ -14,6 +14,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/TerrainQuery.cpp
         Runtime/src/TerrainPhysics.cpp
         Runtime/src/TerrainSplineCarver.cpp
+        Runtime/src/TerrainBasinCarver.cpp
         Runtime/src/TerrainJunctionCarver.cpp
         Runtime/src/TerrainStreamPager.cpp
         Runtime/src/TerrainWorldGrid.cpp

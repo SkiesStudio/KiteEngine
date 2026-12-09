@@ -143,8 +143,50 @@ bool SplineWaterRibbonBuilder::Build(const NativeWaterRibbon& ribbon,
     if (totalLen <= 1e-4f) return false;
 
     const float segStep = std::clamp(sourceSpline.Step > 0.1f ? sourceSpline.Step : 1.0f, 0.5f, 4.0f);
-    const std::uint32_t rows = std::clamp(
-        static_cast<std::uint32_t>(std::ceil(totalLen / segStep)) + 1u, 2u, 2048u);
+    const std::uint32_t baseRows = std::clamp(
+        static_cast<std::uint32_t>(std::ceil(totalLen / segStep)) + 1u, 2u, 1024u);
+
+    // M48-B1.1: Build curvature-adaptive longitudinal station distances so river bends get smooth subdivision.
+    std::vector<float> stationDistances;
+    stationDistances.reserve(static_cast<std::size_t>(baseRows) * 2u);
+    auto sampleTangentXZ = [&](float d) noexcept -> std::array<float, 2> {
+        const float queryD = (sourceSpline.ClosedLoop && d >= totalLen - 1e-4f) ? 0.0f : std::clamp(d, 0.0f, totalLen);
+        const SplineFrameSample sp = worldTable.SampleAtDistance(queryD);
+        const float len = std::hypot(sp.Tangent[0], sp.Tangent[2]);
+        return (len > 1e-5f) ? std::array<float, 2>{sp.Tangent[0] / len, sp.Tangent[2] / len}
+                             : std::array<float, 2>{0.0f, 1.0f};
+    };
+
+    auto appendAdaptive = [&](auto& self, float d0, float d1, std::uint32_t depth) -> void {
+        if (depth >= 4u || (d1 - d0) <= 0.35f || stationDistances.size() >= 2046u) {
+            stationDistances.push_back(d1);
+            return;
+        }
+        const float mid = 0.5f * (d0 + d1);
+        const auto t0 = sampleTangentXZ(d0);
+        const auto tm = sampleTangentXZ(mid);
+        const auto t1 = sampleTangentXZ(d1);
+        const float dot0m = std::clamp(t0[0] * tm[0] + t0[1] * tm[1], -1.0f, 1.0f);
+        const float dotm1 = std::clamp(tm[0] * t1[0] + tm[1] * t1[1], -1.0f, 1.0f);
+        const float turn = std::acos(dot0m) + std::acos(dotm1);
+        if (turn > 0.035f) { // > ~2 degrees horizontal bend triggers refinement
+            ++outMesh.CurvatureSubdividedCount;
+            self(self, d0, mid, depth + 1u);
+            self(self, mid, d1, depth + 1u);
+            return;
+        }
+        stationDistances.push_back(d1);
+    };
+
+    stationDistances.push_back(0.0f);
+    for (std::uint32_t r = 0u; r + 1u < baseRows; ++r) {
+        const float d0 = (static_cast<float>(r) / static_cast<float>(baseRows - 1u)) * totalLen;
+        const float d1 = (r + 2u == baseRows)
+            ? totalLen
+            : (static_cast<float>(r + 1u) / static_cast<float>(baseRows - 1u)) * totalLen;
+        appendAdaptive(appendAdaptive, d0, d1, 0u);
+    }
+    const std::uint32_t rows = static_cast<std::uint32_t>(stationDistances.size());
     constexpr std::uint32_t cols = 5u; // Across ribbon: left bank, left mid, center, right mid, right bank
 
     const float rawVTile = std::max(1.0f, (ribbon.Width > 0.05f) ? ribbon.Width : sourceSpline.Width);
@@ -162,9 +204,7 @@ bool SplineWaterRibbonBuilder::Build(const NativeWaterRibbon& ribbon,
     std::vector<std::array<float, 3>> leftTopLocal(rows), rightTopLocal(rows), leftBotLocal(rows), rightBotLocal(rows);
 
     for (std::uint32_t r = 0u; r < rows; ++r) {
-        const float dist = (r + 1u == rows)
-            ? totalLen
-            : (static_cast<float>(r) / static_cast<float>(rows - 1u)) * totalLen;
+        const float dist = stationDistances[r];
         const float sampleDist = (sourceSpline.ClosedLoop && r + 1u == rows) ? 0.0f : dist;
         const SplineFrameSample s = worldTable.SampleAtDistance(sampleDist);
         const float w = (ribbon.Width > 0.05f) ? ribbon.Width : std::max(1.0f, s.Width);
