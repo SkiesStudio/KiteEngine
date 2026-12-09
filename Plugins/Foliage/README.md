@@ -22,7 +22,7 @@ Pure SDK-isolated plugin providing layered non-destructive foliage persistence, 
   - 9 modes: `Paint`, `Erase`, `DensityScale` (target density thin/fill & scale multiplier), `ReSeed` (tilt-preserving), `SpeciesFilter`, `SinglePlace`, `Lasso`, `Select`, and `Reapply`.
   - `O(1)` spatial occupancy grid, terrain slope/height/8-splat/hole/spline filtering, static mesh placement (`kFoliageInstanceFlagMeshSurface`), ray picking + gizmo move across cells, and synchronized Undo/Redo deltas covering both `Cells` and `Overrides`.
 - **Species Studio UI (`FoliagePluginEditor.cpp`, `FoliageSpeciesPalettePanel.cpp`)**:
-  - Viewport mode (`kite.foliage/PaintMode`) + RightDock `kite.foliage/SpeciesStudio` utility panel + Inspector with full palette CRUD, `.kitefoliagespecies` asset loading, `.kitefoliage` binary export, scatter region trigger, and snapshot Undo/Redo.
+  - Viewport mode (`kite.foliage/PaintMode`) + RightDock `kite.foliage/SpeciesStudio` utility panel + Inspector with full palette CRUD, `FoliageSpecies` `.kiteasset` loading, `.kitefoliage` binary export, scatter region trigger, and snapshot Undo/Redo.
 
 ## Engine GPU Rendering & Cooking Pipeline (Stage 2)
 - **Instancing & Decoupled Attributes (`Engine/SceneRendering`, `Engine/Renderer`)**:

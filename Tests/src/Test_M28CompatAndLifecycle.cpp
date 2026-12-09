@@ -220,7 +220,7 @@ namespace {
         auto& decal = decalEnt.AddComponent<DecalVolumeComponent>();
         decal.Enabled = true;
         decal.MaterialHandle = UUID(0x1122334455667788ull);
-        decal.MaterialPath = "Assets/Materials/m28_roundtrip_decal.kitemat";
+        decal.MaterialPath = "Assets/Materials/m28_roundtrip_decal.kiteasset";
         decal.BoxExtents = { 2.5f, 1.25f, 3.0f };
         decal.Priority = 7;
         decal.SortOrder = 3;
@@ -285,7 +285,7 @@ namespace {
         }
 
         // 2. PrefabSerializer round-trip
-        const std::filesystem::path prefabPath = scratchDir / "m28_compat_roundtrip.kiteprefab";
+        const std::filesystem::path prefabPath = scratchDir / "m28_compat_roundtrip.kiteasset";
         std::string prefabErr;
         ok &= Check(PrefabSerializer::Serialize(prefabPath, receiver, nullptr, nullptr, &prefabErr),
                     "C28-08.1 PrefabSerializer::Serialize: " + prefabErr);
@@ -311,12 +311,12 @@ namespace {
             ok &= Check(foundDecal && foundProbe, "C28-08.1 Prefab instantiated decal and probe children");
         }
 
-        // 3. MaterialGraph .kitemat round-trip
+        // 3. MaterialGraph .kiteasset round-trip
         MaterialGraphDocument gDoc = MakeOpaqueGraph("M28_Compat_Mat", 88081ull, { 0.45f, 0.55f, 0.65f });
         MaterialGraphIR ir1{}, ir2{};
         MaterialGraphDiagnostic diag{};
         ok &= Check(MaterialGraph::Validate(gDoc, ir1, &diag), "C28-08.1 MaterialGraph::Validate(orig)");
-        const std::filesystem::path matPath = scratchDir / "m28_roundtrip_graph.kitemat";
+        const std::filesystem::path matPath = scratchDir / "m28_roundtrip_graph.kiteasset";
         ok &= Check(MaterialGraph::Save(matPath, gDoc, &diag), "C28-08.1 MaterialGraph::Save");
         MaterialGraphDocument gLoaded{};
         ok &= Check(MaterialGraph::Load(matPath, gLoaded, &diag), "C28-08.1 MaterialGraph::Load");
@@ -353,14 +353,14 @@ namespace {
             }
         }
 
-        const std::filesystem::path decalMatPath = scratchDir / (std::string(tag) + "_compat_decal.kitemat");
+        const std::filesystem::path decalMatPath = scratchDir / (std::string(tag) + "_compat_decal.kiteasset");
         WriteTextFile(decalMatPath,
             "MaterialAsset:\n"
             "  AlbedoColor: [0.90, 0.25, 0.15, 1.0]\n"
             "  Roughness: 0.28\n"
             "  Metallic: 0.85\n");
 
-        const std::string mgName = std::string(tag) + "_compat_surface.kitemat";
+        const std::string mgName = std::string(tag) + "_compat_surface.kiteasset";
         svc.PublishMaterialGraph(mgName, MakeOpaqueGraph("M28CompatSurf", 88082ull, { 0.50f, 0.55f, 0.60f }));
 
         auto cube = RHI::RHIMesh::CreateCube(1.0f);
@@ -587,14 +587,14 @@ namespace {
             return Check(false, std::string(tag) + ": C28-08.2 initial ConfigureColorDepthView failed.");
         }
 
-        const std::filesystem::path hotDecalPath = scratchDir / (std::string(tag) + "_hot_decal.kitemat");
+        const std::filesystem::path hotDecalPath = scratchDir / (std::string(tag) + "_hot_decal.kiteasset");
         WriteTextFile(hotDecalPath,
             "MaterialAsset:\n"
             "  AlbedoColor: [0.92, 0.12, 0.08, 1.0]\n"
             "  Roughness: 0.30\n"
             "  Metallic: 0.05\n");
 
-        const std::string mgName = std::string(tag) + "_lifecycle_surface.kitemat";
+        const std::string mgName = std::string(tag) + "_lifecycle_surface.kiteasset";
         svc.PublishMaterialGraph(mgName, MakeOpaqueGraph("M28LifecycleSurf", 88083ull, { 0.55f, 0.55f, 0.55f }));
 
         auto cube = RHI::RHIMesh::CreateCube(1.0f);
@@ -751,7 +751,7 @@ namespace {
                       ReflectionProbeStorageMode::Cubemap,
                       EffectiveGeometryRoute::VisibilityIndexedIndirect, EffectiveDecalRoute::NativeDBuffer);
 
-        // 2. Live .kitemat hot-reload (valid update + invalid/ineligible retention + missing inputs + >0->0 removal)
+        // 2. Live Material .kiteasset hot-reload (valid update + invalid/ineligible retention + missing inputs + >0->0 removal)
         {
             const uint32_t gen1 = renderer.GetDecalCachedMaterialGenerationForTest(hotDecalPath.string());
             std::vector<uint32_t> redPx;
@@ -801,7 +801,7 @@ namespace {
                             std::to_string(heldPsnr) + " dB)");
 
             // Missing decal material + missing probe cubemap fallback
-            world.Decals.front().MaterialPath = (scratchDir / "missing_decal.kitemat").string();
+            world.Decals.front().MaterialPath = (scratchDir / "missing_decal.kiteasset").string();
             world.ReflectionProbes.front().CubemapPath = (scratchDir / "missing_probe.hdr").string();
             req.ProfilerFrameIndex += 1u;
             RenderResult missRes = svc.RenderView(world, req);
@@ -1014,7 +1014,7 @@ namespace {
             ok &= Check(ConfigureColorDepthView(256u, 256u, resetCol, resetDep, resetVT, 1u),
                         std::string(tag) + " C28-08.2 Epoch2 target configure");
 
-            const std::filesystem::path decalMatPath = scratchDir / (std::string(tag) + "_epoch2_decal.kitemat");
+            const std::filesystem::path decalMatPath = scratchDir / (std::string(tag) + "_epoch2_decal.kiteasset");
             WriteTextFile(decalMatPath,
                 "MaterialAsset:\n"
                 "  AlbedoColor: [0.25, 0.55, 0.92, 1.0]\n"

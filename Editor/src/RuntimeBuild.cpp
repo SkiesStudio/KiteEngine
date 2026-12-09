@@ -295,7 +295,7 @@ bool ValidateRuntimeBuildDocuments(const RuntimeBuildRequest& request,
         if (!VirtualWithin(file.Destination, "project/assets")) continue;
         auto extension = PathToUtf8(file.Destination.extension());
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
-        if (extension != ".kitescene" && extension != ".kite" && extension != ".kiteasset") continue;
+        if (extension != ".kitescene" && extension != ".kiteasset") continue;
         if (file.Bytes.find("KitePlugin_") == std::string::npos) continue;
         if (!validator) { error = "Required plugin data needs a composition-aware document preflight"; return false; }
         if (!validator(file.Original, error)) return false;

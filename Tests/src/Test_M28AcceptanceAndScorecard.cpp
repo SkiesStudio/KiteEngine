@@ -522,8 +522,8 @@ namespace {
         // Fixture 2: M28_LayeredDecalsAndMasks (Vis vs Forward + Tile Cull + <= 0.50ms)
         // =========================================================================
         {
-            const std::filesystem::path dRedPath = scratchDir / (std::string(tag) + "_accept_dred.kitemat");
-            const std::filesystem::path dBluePath = scratchDir / (std::string(tag) + "_accept_dblue.kitemat");
+            const std::filesystem::path dRedPath = scratchDir / (std::string(tag) + "_accept_dred.kiteasset");
+            const std::filesystem::path dBluePath = scratchDir / (std::string(tag) + "_accept_dblue.kiteasset");
             WriteTextFile(dRedPath,
                 "MaterialAsset:\n"
                 "  AlbedoColor: [0.92, 0.14, 0.08, 1.0]\n"
@@ -750,7 +750,7 @@ namespace {
         // Fixture 3: M28_IntegratedSceneUnification + Steady-State Soak
         // =========================================================================
         {
-            const std::filesystem::path intDecalPath = scratchDir / (std::string(tag) + "_accept_int_decal.kitemat");
+            const std::filesystem::path intDecalPath = scratchDir / (std::string(tag) + "_accept_int_decal.kiteasset");
             WriteTextFile(intDecalPath,
                 "MaterialAsset:\n"
                 "  AlbedoColor: [0.90, 0.28, 0.12, 1.0]\n"
@@ -776,11 +776,11 @@ namespace {
             SetPin(gSSS, "SubsurfaceRadius", MaterialValueType::Float, { 0.6f });
             MaterialGraphDocument gWPO = BuildWPOGraph(99005ull);
 
-            const std::string nOpaque = std::string(tag) + "_int_opaque.kitemat";
-            const std::string nCoat = std::string(tag) + "_int_coat.kitemat";
-            const std::string nCut = std::string(tag) + "_int_cut.kitemat";
-            const std::string nSSS = std::string(tag) + "_int_sss.kitemat";
-            const std::string nWPO = std::string(tag) + "_int_wpo.kitemat";
+            const std::string nOpaque = std::string(tag) + "_int_opaque.kiteasset";
+            const std::string nCoat = std::string(tag) + "_int_coat.kiteasset";
+            const std::string nCut = std::string(tag) + "_int_cut.kiteasset";
+            const std::string nSSS = std::string(tag) + "_int_sss.kiteasset";
+            const std::string nWPO = std::string(tag) + "_int_wpo.kiteasset";
             svc.PublishMaterialGraph(nOpaque, gOpaque);
             svc.PublishMaterialGraph(nCoat, gClearcoat);
             svc.PublishMaterialGraph(nCut, gCutout);

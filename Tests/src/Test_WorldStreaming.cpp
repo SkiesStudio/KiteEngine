@@ -531,14 +531,14 @@ bool Test_AssetLinterW001W002W003AndStreamingRingsDefaultOff(
     ok &= Check(Kite::FileSystem::WriteBinaryFileAtomically(ktdcDisk, validKtdcBytes.data(), validKtdcBytes.size()),
                 "Write clean Terrain/world.kiteterrain");
 
-    const std::filesystem::path badMatDisk = assetsRoot / "Materials" / "NoWindWater.kitematerial";
+    const std::filesystem::path badMatDisk = assetsRoot / "Materials" / "NoWindWater.kiteasset";
     {
         Kite::MaterialGraphDocument gDoc = Kite::MaterialGraph::Create("NoWindWater");
         gDoc.SurfaceType = "Transparent";
         std::string gSrc;
         ok &= Check(Kite::MaterialGraph::Serialize(gDoc, gSrc) &&
                     Kite::FileSystem::WriteTextFileAtomically(badMatDisk, gSrc),
-                    "Write NoWindWater.kitematerial without Wind nodes");
+                    "Write NoWindWater.kiteasset without Wind nodes");
     }
 
     const std::filesystem::path scenePath = assetsRoot / "Scenes" / "Main.kitescene";
@@ -619,7 +619,7 @@ bool Test_AssetLinterW001W002W003AndStreamingRingsDefaultOff(
 
     // 2. W002: WaterRibbon material lacking Wind / WaterRibbonSurface
     {
-        ok &= Check(writeScene(terrPayload, "Materials/NoWindWater.kitematerial"), "Write W002 test scene");
+        ok &= Check(writeScene(terrPayload, "Materials/NoWindWater.kiteasset"), "Write W002 test scene");
         const auto rep = Kite::AssetLinter::LintProject(projPath, shipOpts);
         ok &= Check(hasCode(rep, "W002"), "WaterRibbon referencing material without EngineWind must emit W002 Error");
     }

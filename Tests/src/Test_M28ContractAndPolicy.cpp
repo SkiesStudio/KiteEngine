@@ -156,7 +156,7 @@ namespace {
 
         auto e = srcScene.CreateEntity("DecalTest");
         auto& d = e.AddComponent<DecalVolumeComponent>();
-        d.MaterialPath = "materials/decal_test.kitemat";
+        d.MaterialPath = "materials/decal_test.kiteasset";
         d.Priority = 12;
         d.SortOrder = -3;
         d.ChannelMask = DecalChannelMask::Roughness | DecalChannelMask::Metallic;

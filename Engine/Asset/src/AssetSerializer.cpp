@@ -48,123 +48,57 @@ namespace Kite {
     }
 
     bool AssetSerializer::SaveToKiteText(const std::filesystem::path& path, const KiteMeshSource& mesh) {
-        std::string ext = PathToUtf8(path.extension());
-        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (ext == ".kiteasset") {
-            std::ostringstream file;
-            file << "Mesh {\n";
-            file << "    name: \"" << (mesh.Name.empty() ? path.stem().string() : mesh.Name) << "\"\n";
-            file << "    bounds: [" << std::fixed << std::setprecision(3) << mesh.BoundingSize.x << ", " << mesh.BoundingSize.y << ", " << mesh.BoundingSize.z << "]\n";
-            file << "    patternMode: " << mesh.PatternMode << "\n";
-            file << "    tileScale: " << std::fixed << std::setprecision(2) << mesh.TileScale << "\n";
-            file << "    colorPrimary: \"" << AssetDSL::FormatHexColor(mesh.ColorPrimary) << "\"\n";
-            file << "    colorSecondary: \"" << AssetDSL::FormatHexColor(mesh.ColorSecondary) << "\"\n\n";
-
-            file << "    vertices: [\n";
-            for (size_t i = 0; i < mesh.Vertices.size(); ++i) {
-                const auto& v = mesh.Vertices[i];
-                file << "        [" << std::setprecision(4) << v.x << ", " << v.y << ", " << v.z << "]"
-                     << (i + 1 < mesh.Vertices.size() ? "," : "") << "\n";
-            }
-            file << "    ]\n\n";
-
-            if (mesh.Normals.size()==mesh.Vertices.size()) {
-                file << "    normals: [\n";
-                for (size_t i=0;i<mesh.Normals.size();++i) {
-                    auto n=mesh.Normals[i];
-                    file << "        [" << std::setprecision(9) << n.x << ", " << n.y << ", " << n.z << "]" << (i+1<mesh.Normals.size()?",":"") << "\n";
-                }
-                file << "    ]\n";
-            }
-            if (mesh.UVs.size()==mesh.Vertices.size()) {
-                file << "    texcoords: [\n";
-                for (size_t i=0;i<mesh.UVs.size();++i) {
-                    auto uv=mesh.UVs[i];
-                    file << "        [" << std::setprecision(9) << uv.x << ", " << uv.y << ", 0]" << (i+1<mesh.UVs.size()?",":"") << "\n";
-                }
-                file << "    ]\n";
-            }
-            file << "    indices: [\n";
-            for (size_t i = 0; i + 2 < mesh.Indices.size(); i += 3) {
-                file << "        [" << mesh.Indices[i] << ", " << mesh.Indices[i+1] << ", " << mesh.Indices[i+2] << "]"
-                     << (i + 3 < mesh.Indices.size() ? "," : "") << "\n";
-            }
-            file << "    ]\n";
-            file << "}\n";
-
-            if (!FileSystem::WriteIdentifiedTextFile(path, file.str())) return false;
-
-            // Automatically bake to binary cache
-            std::filesystem::path cachePath = GetCachePathFor(path);
-            SaveToKiteBinary(cachePath, mesh);
-            return true;
-        }
-
         std::ostringstream file;
+        file << "Mesh {\n";
+        file << "    name: \"" << (mesh.Name.empty() ? path.stem().string() : mesh.Name) << "\"\n";
+        file << "    bounds: [" << std::fixed << std::setprecision(3) << mesh.BoundingSize.x << ", " << mesh.BoundingSize.y << ", " << mesh.BoundingSize.z << "]\n";
+        file << "    patternMode: " << mesh.PatternMode << "\n";
+        file << "    tileScale: " << std::fixed << std::setprecision(2) << mesh.TileScale << "\n";
+        file << "    colorPrimary: \"" << AssetDSL::FormatHexColor(mesh.ColorPrimary) << "\"\n";
+        file << "    colorSecondary: \"" << AssetDSL::FormatHexColor(mesh.ColorSecondary) << "\"\n\n";
 
-        file << "# Kite Engine 3D Mesh Asset\n";
-        file << "# AI-Friendly & Human-Readable Structured Text Format\n";
-        file << "AssetType: Mesh\n";
-        file << "Version: 1\n";
-        file << "Name: " << mesh.Name << "\n\n";
-
-        file << "Material:\n";
-        file << "  PatternMode: " << mesh.PatternMode << "\n";
-        file << "  TileScale: " << std::fixed << std::setprecision(2) << mesh.TileScale << "\n";
-        file << "  ColorPrimary: ["
-             << mesh.ColorPrimary.r << ", " << mesh.ColorPrimary.g << ", "
-             << mesh.ColorPrimary.b << ", " << mesh.ColorPrimary.a << "]\n";
-        file << "  ColorSecondary: ["
-             << mesh.ColorSecondary.r << ", " << mesh.ColorSecondary.g << ", "
-             << mesh.ColorSecondary.b << ", " << mesh.ColorSecondary.a << "]\n\n";
-
-        file << "Bounds:\n";
-        file << "  Size: ["
-             << std::setprecision(3) << mesh.BoundingSize.x << ", "
-             << mesh.BoundingSize.y << ", " << mesh.BoundingSize.z << "]\n";
-        file << "  HalfExtent: ["
-             << mesh.HalfExtent.x << ", "
-             << mesh.HalfExtent.y << ", " << mesh.HalfExtent.z << "]\n\n";
-
-        file << "# Vertex positions centered at origin [X, Y, Z]\n";
-        file << "Vertices:\n";
-        for (const auto& v : mesh.Vertices) {
-            file << "  - ["
-                 << std::setprecision(4) << v.x << ", "
-                 << v.y << ", " << v.z << "]\n";
+        file << "    vertices: [\n";
+        for (size_t i = 0; i < mesh.Vertices.size(); ++i) {
+            const auto& v = mesh.Vertices[i];
+            file << "        [" << std::setprecision(4) << v.x << ", " << v.y << ", " << v.z << "]"
+                 << (i + 1 < mesh.Vertices.size() ? "," : "") << "\n";
         }
-        file << "\n";
+        file << "    ]\n\n";
 
         if (mesh.Normals.size()==mesh.Vertices.size()) {
-            file << "Normals:\n";
-            for (auto n:mesh.Normals) file << "  - [" << std::setprecision(9) << n.x << ", " << n.y << ", " << n.z << "]\n";
+            file << "    normals: [\n";
+            for (size_t i=0;i<mesh.Normals.size();++i) {
+                auto n=mesh.Normals[i];
+                file << "        [" << std::setprecision(9) << n.x << ", " << n.y << ", " << n.z << "]" << (i+1<mesh.Normals.size()?",":"") << "\n";
+            }
+            file << "    ]\n";
         }
         if (mesh.UVs.size()==mesh.Vertices.size()) {
-            file << "UVs:\n";
-            for (auto uv:mesh.UVs) file << "  - [" << std::setprecision(9) << uv.x << ", " << uv.y << "]\n";
+            file << "    texcoords: [\n";
+            for (size_t i=0;i<mesh.UVs.size();++i) {
+                auto uv=mesh.UVs[i];
+                file << "        [" << std::setprecision(9) << uv.x << ", " << uv.y << ", 0]" << (i+1<mesh.UVs.size()?",":"") << "\n";
+            }
+            file << "    ]\n";
         }
-        file << "# Triangle indices (0-based) [v0, v1, v2]\n";
-        file << "Triangles:\n";
+        file << "    indices: [\n";
         for (size_t i = 0; i + 2 < mesh.Indices.size(); i += 3) {
-            file << "  - ["
-                 << mesh.Indices[i] << ", "
-                 << mesh.Indices[i + 1] << ", "
-                 << mesh.Indices[i + 2] << "]\n";
+            file << "        [" << mesh.Indices[i] << ", " << mesh.Indices[i+1] << ", " << mesh.Indices[i+2] << "]"
+                 << (i + 3 < mesh.Indices.size() ? "," : "") << "\n";
         }
+        file << "    ]\n";
+        file << "}\n";
 
-        KITE_INFO("AssetSerializer: Saved .kite text asset '{0}' ({1} vertices, {2} triangles)",
-            path.filename().string(), mesh.Vertices.size(), mesh.Indices.size() / 3);
+        if (!FileSystem::WriteIdentifiedTextFile(path, file.str())) return false;
 
-        return FileSystem::WriteIdentifiedTextFile(path, file.str());
+        // Automatically bake to binary cache
+        std::filesystem::path cachePath = GetCachePathFor(path);
+        SaveToKiteBinary(cachePath, mesh);
+        return true;
     }
 
     bool AssetSerializer::LoadFromKiteText(const std::filesystem::path& path, KiteMeshSource& outMesh) {
-        std::filesystem::path actualPath = path;
-        if (!FileSystem::Exists(actualPath)) {
-            if (actualPath.extension() == ".kitemesh" || actualPath.extension() == ".kite") {
-                actualPath.replace_extension(".kiteasset");
-            }
-        }
+        const std::filesystem::path& actualPath = path;
 
         std::string content = FileSystem::ReadTextFile(actualPath);
         if (content.empty()) {
@@ -321,7 +255,7 @@ namespace Kite {
         }
 
         if (outMesh.Vertices.empty() || outMesh.Indices.empty()) {
-            KITE_WARN("AssetSerializer: .kite file '{0}' contains no vertices/indices", path.string());
+            KITE_WARN("AssetSerializer: mesh text file '{0}' contains no vertices/indices", path.string());
             return false;
         }
 
@@ -337,7 +271,7 @@ namespace Kite {
             outMesh.HalfExtent = glm::max(outMesh.BoundingSize * 0.5f, glm::vec3(0.05f));
         }
 
-        KITE_INFO("AssetSerializer: Parsed .kite text '{0}' ({1} vertices, {2} triangles)",
+        KITE_INFO("AssetSerializer: Parsed mesh text '{0}' ({1} vertices, {2} triangles)",
             path.filename().string(), outMesh.Vertices.size(), outMesh.Indices.size() / 3);
 
         return true;
@@ -929,7 +863,7 @@ namespace Kite {
         result.Success = true;
 
         KITE_INFO("AssetSerializer: Ready '{0}' via {1} ({2} vertices, {3} indices)",
-            result.SourceData.Name, result.LoadedFromCache ? "BINARY CACHE (.kitebin)" : "TEXT RE-BAKE (.kite)",
+            result.SourceData.Name, result.LoadedFromCache ? "BINARY CACHE (.kitebin)" : "TEXT RE-BAKE (.kiteasset)",
             result.SourceData.Vertices.size(), result.SourceData.Indices.size());
 
         return result;
@@ -1155,7 +1089,7 @@ namespace Kite {
         if (normals.size()==vertices.size()) source.Normals=normals;
         if (uvs.size()==vertices.size()) source.UVs=uvs;
 
-        // Save text .kite
+        // Save text .kiteasset
         if (!SaveToKiteText(kiteTextPath, source)) {
             return false;
         }
@@ -1917,8 +1851,7 @@ namespace Kite {
             auto ext = path.extension().string();
             std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
-            if (ext == ".kite" || ext == ".kitemesh" ||
-                (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::Mesh)) {
+            if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::Mesh) {
                 // Check if package manifest
                 std::ifstream testFile(path);
                 const std::string header((std::istreambuf_iterator<char>(testFile)), {});
@@ -2010,7 +1943,7 @@ namespace Kite {
         } else {
             pkg = LoadPackage(kitePath);
             if (!pkg.Success || pkg.Parts.empty()) {
-                KITE_ERROR("AssetSerializer: Failed to load .kite package or mesh '{0}'", kitePath.string());
+                KITE_ERROR("AssetSerializer: Failed to load mesh package or mesh '{0}'", kitePath.string());
                 return false;
             }
         }
@@ -2367,7 +2300,7 @@ namespace Kite {
             return true;
         }
 
-        // Fallback for legacy indentation-based .physmat assets (no braces).
+        // Fallback for legacy indentation-based PhysicsMaterial syntax (no braces).
         std::istringstream fin{ std::string(source) };
         std::string line;
         bool sawHeader = false;
@@ -2419,18 +2352,14 @@ namespace Kite {
     bool AssetSerializer::LoadPhysicsMaterial(const std::filesystem::path& path,
                                               KitePhysicsMaterialAsset& outMaterial,
                                               std::string* outError) {
-        std::filesystem::path actualPath = path;
-        if (!FileSystem::Exists(actualPath) && actualPath.extension() == ".physmat") {
-            actualPath.replace_extension(".kiteasset");
-        }
-        const std::string content = FileSystem::ReadTextFile(actualPath);
+        const std::string content = FileSystem::ReadTextFile(path);
         if (content.empty()) {
             if (outError) {
-                *outError = "PhysicsMaterial file not found or empty: " + PathToUtf8(actualPath);
+                *outError = "PhysicsMaterial file not found or empty: " + PathToUtf8(path);
             }
             return false;
         }
-        outMaterial.Name = PathToUtf8(actualPath.stem());
+        outMaterial.Name = PathToUtf8(path.stem());
         return DeserializePhysicsMaterial(content, outMaterial, outError);
     }
 

@@ -208,9 +208,9 @@ bool Test_FoliageMetaLayoutAndClusterPurity() {
 bool Test_InstancedBatchResourceResolutionCPU() {
     bool ok = true;
     ScopedTempFile tmp{};
-    tmp.Path = CreateTempFoliageTriKite("kite_m45_c22_cpu_tri.kite");
+    tmp.Path = CreateTempFoliageTriKite("kite_m45_c22_cpu_tri.kiteasset");
     ok &= Check(!tmp.Path.empty() && std::filesystem::exists(tmp.Path),
-                "CreateTempFoliageTriKite writes valid temp .kite mesh");
+                "CreateTempFoliageTriKite writes valid temp .kiteasset mesh");
 
     RenderWorld world{};
     RenderInstancedBatch batch{};
@@ -220,14 +220,14 @@ bool Test_InstancedBatchResourceResolutionCPU() {
     batch.LODCount = 2u;
     batch.MeshPaths[0] = tmp.Path.string();
     batch.MeshPaths[1] = tmp.Path.string();
-    batch.MaterialPath = "Assets/Materials/TestNonExistent_M45.kitemat";
+    batch.MaterialPath = "Assets/Materials/TestNonExistent_M45.kiteasset";
     auto insts = std::make_shared<std::vector<RenderFoliageInstancePOD>>(1);
     batch.Instances = insts;
     world.InstancedBatches.push_back(std::move(batch));
 
     ok &= Check(ResolveRenderWorldResources(world),
                 "ResolveRenderWorldResources succeeds gracefully when native RHI is offline");
-    ok &= Check(world.InstancedBatches[0].Material.MaterialPath == "Assets/Materials/TestNonExistent_M45.kitemat",
+    ok &= Check(world.InstancedBatches[0].Material.MaterialPath == "Assets/Materials/TestNonExistent_M45.kiteasset",
                 "ResolveRenderWorldResources propagates Batch.MaterialPath to Material snapshot");
     return ok;
 }
@@ -586,8 +586,8 @@ bool RunGPUBackendSuite(RHI::RHIType backend) {
         // 2. Live ResolveRenderWorldResources + GPUIndirectCuller + RHISceneRenderer ForwardOpaquePass
         ScopedTempFile tmpMesh{};
         tmpMesh.Path = CreateTempFoliageTriKite(
-            backend == RHIType::Vulkan ? "kite_m45_c22_vk_tri.kite" : "kite_m45_c22_dx_tri.kite");
-        ok &= Check(!tmpMesh.Path.empty(), std::string(tag) + ": temp .kite mesh created");
+            backend == RHIType::Vulkan ? "kite_m45_c22_vk_tri.kiteasset" : "kite_m45_c22_dx_tri.kiteasset");
+        ok &= Check(!tmpMesh.Path.empty(), std::string(tag) + ": temp .kiteasset mesh created");
 
         RenderWorld world{};
         RenderDirectionalLight sun{};

@@ -808,7 +808,7 @@ using namespace Kite::MaterialGraphStudioInternal;
                     const auto nextMesh = static_cast<PreviewMeshType>(meshIdx);
                     if (nextMesh == PreviewMeshType::Custom && m_CustomMeshPath.empty()) {
                         const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-                        const std::string picked = FileDialogs::OpenFile("3D Mesh (*.kiteasset;*.kitemesh;*.kite;*.obj;*.glb;*.gltf)\0*.kiteasset;*.kitemesh;*.kite;*.obj;*.glb;*.gltf\0", root.c_str());
+                        const std::string picked = FileDialogs::OpenFile("3D Mesh (*.kiteasset;*.obj;*.glb;*.gltf)\0*.kiteasset;*.obj;*.glb;*.gltf\0", root.c_str());
                         if (!picked.empty()) {
                             LoadCustomPreviewMesh(PathFromUtf8(picked));
                         }
@@ -819,7 +819,7 @@ using namespace Kite::MaterialGraphStudioInternal;
                 ImGui::SameLine();
                 if (ImGui::Button("...##MGPvMeshPick", ImVec2(24.0f, 0.0f))) {
                     const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-                    const std::string picked = FileDialogs::OpenFile("3D Mesh (*.kiteasset;*.kitemesh;*.kite;*.obj;*.glb;*.gltf)\0*.kiteasset;*.kitemesh;*.kite;*.obj;*.glb;*.gltf\0", root.c_str());
+                    const std::string picked = FileDialogs::OpenFile("3D Mesh (*.kiteasset;*.obj;*.glb;*.gltf)\0*.kiteasset;*.obj;*.glb;*.gltf\0", root.c_str());
                     if (!picked.empty()) {
                         LoadCustomPreviewMesh(PathFromUtf8(picked));
                     }

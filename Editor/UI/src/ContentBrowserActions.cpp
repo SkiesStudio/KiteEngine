@@ -123,7 +123,7 @@ namespace Kite {
 
     bool ContentBrowserPanel::OpenAssetPath(const std::filesystem::path& path) {
         const std::string ext = LowerExt(path);
-        if ((ext == ".kitescene" || ext == ".scene") && m_OnOpenSceneCallback) {
+        if (ext == ".kitescene" && m_OnOpenSceneCallback) {
             m_OnOpenSceneCallback(path);
             SetStatusNotification("Loaded scene: " + PathToUtf8(path.filename()));
             return true;
@@ -512,7 +512,7 @@ namespace Kite {
         auto* previewPanel = ContentBrowserAccess::PreviewPanel(panel);
         if (previewPanel && !isDir) {
             const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) : AssetKind::Unknown;
-            if (ext == ".kite" || ext == ".kitemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
+            if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
                 (ext == ".kiteasset" && (dslKind == AssetKind::Prefab || dslKind == AssetKind::Mesh || dslKind == AssetKind::Material || PrefabSerializer::IsPrefabFile(path)))) {
                 previewPanel->SetAsset(path);
             }
@@ -529,7 +529,7 @@ namespace Kite {
             if (auto& fn = ContentBrowserAccess::OnOpenHLSLStudio(panel)) fn(path);
         }
 
-        if (ext == ".kitescene" || ext == ".scene") {
+        if (ext == ".kitescene") {
             if (ImGui::MenuItem("Open Scene in Viewport")) {
                 if (auto& fn = ContentBrowserAccess::OnOpenScene(panel)) {
                     fn(path);
@@ -627,7 +627,7 @@ namespace Kite {
         }
 
         const bool isExportableMesh =
-            (ext == ".kitemesh" || ext == ".kite" || ext == ".kitebin" ||
+            (ext == ".kitebin" ||
              (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::Mesh));
         if (isExportableMesh) {
             if (ImGui::MenuItem("Convert to Wavefront OBJ (.obj)")) {

@@ -8,8 +8,7 @@ namespace Kite {
     bool AssetMetadataSerializer::IsNativeAsset(const std::filesystem::path& path) {
         auto ext = path.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
-        static constexpr std::array extensions = {".kiteasset", ".kite", ".kitescene", ".scene", ".kitemat", ".amat", ".mat",
-            ".physmat", ".kiteterrain", ".kitemesh"};
+        static constexpr std::array extensions = {".kiteasset", ".kitescene", ".kiteterrain"};
         return std::find(extensions.begin(), extensions.end(), ext) != extensions.end();
     }
 

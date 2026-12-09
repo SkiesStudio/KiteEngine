@@ -150,7 +150,7 @@ namespace {
             }
             const CookSnapshotFile& file = snapshot.Files[idxIt->second];
             const std::string extLower = LowerAscii(PathToUtf8(PathFromUtf8(file.RelativePath).extension()));
-            if (extLower != ".kitebin" && extLower != ".kitemesh") {
+            if (extLower != ".kitebin") {
                 continue;
             }
 

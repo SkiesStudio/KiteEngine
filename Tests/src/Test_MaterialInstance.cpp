@@ -330,14 +330,14 @@ namespace {
         } dirGuard{ tempRoot };
 
         const MaterialGraphDocument master = BuildMasterMaterialWithSwitchAndTexture("textures/default.tga", "textures/detail_green.tga");
-        const auto masterPath = tempRoot / "M_Master.kitemat";
+        const auto masterPath = tempRoot / "M_Master.kiteasset";
         MaterialGraphDiagnostic saveDiag{};
         const bool savedMasterCpu = MaterialGraph::Save(masterPath, master, &saveDiag);
         ok &= Check(savedMasterCpu,
-                    "Save master .kitemat must succeed: " + saveDiag.Code + " " + saveDiag.Message + " node=" + std::to_string(saveDiag.NodeID) + " field=" + saveDiag.Field);
+                    "Save master .kiteasset must succeed: " + saveDiag.Code + " " + saveDiag.Message + " node=" + std::to_string(saveDiag.NodeID) + " field=" + saveDiag.Field);
 
         // 1. DSL Codec round-trip + Save/Load
-        MaterialInstanceDocument d0 = MaterialInstanceCodec::Create("MI_Base", "M_Master.kitemat", master.Identity);
+        MaterialInstanceDocument d0 = MaterialInstanceCodec::Create("MI_Base", "M_Master.kiteasset", master.Identity);
         d0.Identity = 9001ull;
         d0.ScalarOverrides["RoughnessVal"] = MakeVal(MaterialValueType::Float, { 0.25f });
         d0.ScalarOverrides["TintColor"] = MakeVal(MaterialValueType::Float3, { 0.8f, 0.2f, 0.1f });
@@ -351,24 +351,24 @@ namespace {
                     "MaterialInstanceCodec::Parse round-trip must succeed: " + diag.Message);
         ok &= Check(parsed == d0, "Parsed MaterialInstanceDocument must match original");
 
-        const auto miBasePath = tempRoot / "MI_Base.kitematinst";
-        ok &= Check(MaterialInstanceCodec::Save(miBasePath, d0), "Save MI_Base.kitematinst must succeed");
+        const auto miBasePath = tempRoot / "MI_Base.kiteasset";
+        ok &= Check(MaterialInstanceCodec::Save(miBasePath, d0), "Save MI_Base.kiteasset must succeed");
         MaterialInstanceDocument loaded{};
         ok &= Check(MaterialInstanceCodec::Load(miBasePath, loaded, &diag) && loaded == d0,
-                    "Load MI_Base.kitematinst must match original");
+                    "Load MI_Base.kiteasset must match original");
 
         // 2. 3-level hierarchy: Master -> MI_Base -> MI_Child -> MI_Leaf
-        MaterialInstanceDocument child = MaterialInstanceCodec::Create("MI_Child", "MI_Base.kitematinst", 9001ull);
+        MaterialInstanceDocument child = MaterialInstanceCodec::Create("MI_Child", "MI_Base.kiteasset", 9001ull);
         child.Identity = 9002ull;
         child.ScalarOverrides["MetallicVal"] = MakeVal(MaterialValueType::Float, { 0.9f });
         child.StaticSwitchOverrides["UseAltColor"] = true;
-        ok &= Check(MaterialInstanceCodec::Save(tempRoot / "MI_Child.kitematinst", child), "Save MI_Child");
+        ok &= Check(MaterialInstanceCodec::Save(tempRoot / "MI_Child.kiteasset", child), "Save MI_Child");
 
-        MaterialInstanceDocument leaf = MaterialInstanceCodec::Create("MI_Leaf", "MI_Child.kitematinst", 9002ull);
+        MaterialInstanceDocument leaf = MaterialInstanceCodec::Create("MI_Leaf", "MI_Child.kiteasset", 9002ull);
         leaf.Identity = 9003ull;
         leaf.ScalarOverrides["RoughnessVal"] = MakeVal(MaterialValueType::Float, { 0.12f }); // overrides MI_Base's 0.25
         leaf.TextureOverrides["DetailMap"] = "textures/leaf_detail.tga"; // keeps AlbedoMap=red from MI_Base
-        ok &= Check(MaterialInstanceCodec::Save(tempRoot / "MI_Leaf.kitematinst", leaf), "Save MI_Leaf");
+        ok &= Check(MaterialInstanceCodec::Save(tempRoot / "MI_Leaf.kiteasset", leaf), "Save MI_Leaf");
 
         std::unordered_map<std::string, MaterialInstanceLoadedAsset> memRegistry;
         auto makeGraphEntry = [&](const std::string& p, uint64_t uuid, const MaterialGraphDocument& g) {
@@ -387,10 +387,10 @@ namespace {
             a.Instance = inst;
             memRegistry[p] = std::move(a);
         };
-        makeGraphEntry("M_Master.kitemat", master.Identity, master);
-        makeInstEntry("MI_Base.kitematinst", d0);
-        makeInstEntry("MI_Child.kitematinst", child);
-        makeInstEntry("MI_Leaf.kitematinst", leaf);
+        makeGraphEntry("M_Master.kiteasset", master.Identity, master);
+        makeInstEntry("MI_Base.kiteasset", d0);
+        makeInstEntry("MI_Child.kiteasset", child);
+        makeInstEntry("MI_Leaf.kiteasset", leaf);
 
         auto lookup = [&](std::string_view assetPath, UUID assetUUID) -> MaterialInstanceLoadedAsset {
             auto it = memRegistry.find(std::string(assetPath));
@@ -404,9 +404,9 @@ namespace {
         };
 
         ResolvedMaterialInstance resolved{};
-        ok &= Check(MaterialInstanceResolver::Resolve(leaf, "MI_Leaf.kitematinst", lookup, resolved, &diag),
+        ok &= Check(MaterialInstanceResolver::Resolve(leaf, "MI_Leaf.kiteasset", lookup, resolved, &diag),
                     "3-level MaterialInstance inheritance must resolve: " + diag.Message);
-        ok &= Check(resolved.RootMasterPath == "M_Master.kitemat" && resolved.ParentChainPaths.size() == 4u,
+        ok &= Check(resolved.RootMasterPath == "M_Master.kiteasset" && resolved.ParentChainPaths.size() == 4u,
                     "Resolved chain must end at Master with length 4 (Leaf -> Child -> Base -> Master)");
         ok &= Check(std::abs(resolved.EffectiveScalarOverrides["RoughnessVal"].Components[0] - 0.12f) < 1e-5f,
                     "Leaf scalar override must win over parent");
@@ -420,55 +420,55 @@ namespace {
                     "Child StaticSwitch override must propagate and yield canonical PermutationKey");
 
         // Setting StaticSwitch back to master default must normalize PermutationKey to empty
-        MaterialInstanceDocument resetSwitch = MaterialInstanceCodec::Create("MI_ResetSwitch", "MI_Child.kitematinst", 9002ull);
+        MaterialInstanceDocument resetSwitch = MaterialInstanceCodec::Create("MI_ResetSwitch", "MI_Child.kiteasset", 9002ull);
         resetSwitch.StaticSwitchOverrides["UseAltColor"] = false;
         ResolvedMaterialInstance resolvedReset{};
-        ok &= Check(MaterialInstanceResolver::Resolve(resetSwitch, "MI_ResetSwitch.kitematinst", lookup, resolvedReset, &diag),
+        ok &= Check(MaterialInstanceResolver::Resolve(resetSwitch, "MI_ResetSwitch.kiteasset", lookup, resolvedReset, &diag),
                     "Reset switch child must resolve");
         ok &= Check(resolvedReset.PermutationKey.empty(),
                     "StaticSwitch reset to master default must normalize PermutationKey to empty string");
 
         // 3. Cycle detection -> MG_INSTANCE_CYCLE
-        MaterialInstanceDocument cycA = MaterialInstanceCodec::Create("MI_CycA", "MI_CycB.kitematinst");
-        MaterialInstanceDocument cycB = MaterialInstanceCodec::Create("MI_CycB", "MI_CycA.kitematinst");
-        makeInstEntry("MI_CycA.kitematinst", cycA);
-        makeInstEntry("MI_CycB.kitematinst", cycB);
-        ok &= Check(!MaterialInstanceResolver::Resolve(cycA, "MI_CycA.kitematinst", lookup, resolved, &diag) &&
+        MaterialInstanceDocument cycA = MaterialInstanceCodec::Create("MI_CycA", "MI_CycB.kiteasset");
+        MaterialInstanceDocument cycB = MaterialInstanceCodec::Create("MI_CycB", "MI_CycA.kiteasset");
+        makeInstEntry("MI_CycA.kiteasset", cycA);
+        makeInstEntry("MI_CycB.kiteasset", cycB);
+        ok &= Check(!MaterialInstanceResolver::Resolve(cycA, "MI_CycA.kiteasset", lookup, resolved, &diag) &&
                     diag.Code == "MG_INSTANCE_CYCLE",
                     "Cyclic MaterialInstance chain must fail with MG_INSTANCE_CYCLE");
 
         // 4. Depth limit (> 16) -> MG_INSTANCE_DEPTH_EXCEEDED
         for (int i = 0; i < 18; ++i) {
-            std::string parent = (i == 0) ? "M_Master.kitemat" : ("MI_Deep_" + std::to_string(i - 1) + ".kitematinst");
+            std::string parent = (i == 0) ? "M_Master.kiteasset" : ("MI_Deep_" + std::to_string(i - 1) + ".kiteasset");
             auto d = MaterialInstanceCodec::Create("MI_Deep_" + std::to_string(i), parent);
-            makeInstEntry("MI_Deep_" + std::to_string(i) + ".kitematinst", d);
+            makeInstEntry("MI_Deep_" + std::to_string(i) + ".kiteasset", d);
         }
-        const auto& deepLeaf = memRegistry["MI_Deep_17.kitematinst"].Instance;
-        ok &= Check(!MaterialInstanceResolver::Resolve(deepLeaf, "MI_Deep_17.kitematinst", lookup, resolved, &diag) &&
+        const auto& deepLeaf = memRegistry["MI_Deep_17.kiteasset"].Instance;
+        ok &= Check(!MaterialInstanceResolver::Resolve(deepLeaf, "MI_Deep_17.kiteasset", lookup, resolved, &diag) &&
                     diag.Code == "MG_INSTANCE_DEPTH_EXCEEDED",
                     "Depth > 16 inheritance chain must fail with MG_INSTANCE_DEPTH_EXCEEDED");
 
         // 5. Missing parent -> MG_INSTANCE_MISSING_PARENT
-        MaterialInstanceDocument orphan = MaterialInstanceCodec::Create("MI_Orphan", "NonExistentParent.kitemat");
-        ok &= Check(!MaterialInstanceResolver::Resolve(orphan, "MI_Orphan.kitematinst", lookup, resolved, &diag) &&
+        MaterialInstanceDocument orphan = MaterialInstanceCodec::Create("MI_Orphan", "NonExistentParent.kiteasset");
+        ok &= Check(!MaterialInstanceResolver::Resolve(orphan, "MI_Orphan.kiteasset", lookup, resolved, &diag) &&
                     diag.Code == "MG_INSTANCE_MISSING_PARENT",
                     "Missing parent must fail with MG_INSTANCE_MISSING_PARENT");
 
         // 6. Invalid parent -> MG_INSTANCE_INVALID_PARENT
         MaterialInstanceLoadedAsset badParent{};
         badParent.AssetKind = MaterialInstanceLoadedAsset::Kind::Invalid;
-        badParent.CanonicalPath = "Corrupt.kitemat";
+        badParent.CanonicalPath = "Corrupt.kiteasset";
         badParent.ErrorMessage = "Corrupt asset";
-        memRegistry["Corrupt.kitemat"] = badParent;
-        MaterialInstanceDocument badRef = MaterialInstanceCodec::Create("MI_BadRef", "Corrupt.kitemat");
-        ok &= Check(!MaterialInstanceResolver::Resolve(badRef, "MI_BadRef.kitematinst", lookup, resolved, &diag) &&
+        memRegistry["Corrupt.kiteasset"] = badParent;
+        MaterialInstanceDocument badRef = MaterialInstanceCodec::Create("MI_BadRef", "Corrupt.kiteasset");
+        ok &= Check(!MaterialInstanceResolver::Resolve(badRef, "MI_BadRef.kiteasset", lookup, resolved, &diag) &&
                     diag.Code == "MG_INSTANCE_INVALID_PARENT",
                     "Invalid parent must fail with MG_INSTANCE_INVALID_PARENT");
 
         // 7. Scalar type mismatch -> MG_INSTANCE_TYPE_MISMATCH
-        MaterialInstanceDocument mismatch = MaterialInstanceCodec::Create("MI_TypeMismatch", "M_Master.kitemat");
+        MaterialInstanceDocument mismatch = MaterialInstanceCodec::Create("MI_TypeMismatch", "M_Master.kiteasset");
         mismatch.ScalarOverrides["RoughnessVal"] = MakeVal(MaterialValueType::Float3, { 1.0f, 0.0f, 0.0f });
-        ok &= Check(!MaterialInstanceResolver::Resolve(mismatch, "MI_TypeMismatch.kitematinst", lookup, resolved, &diag) &&
+        ok &= Check(!MaterialInstanceResolver::Resolve(mismatch, "MI_TypeMismatch.kiteasset", lookup, resolved, &diag) &&
                     diag.Code == "MG_INSTANCE_TYPE_MISMATCH",
                     "Scalar override type mismatch must fail with MG_INSTANCE_TYPE_MISMATCH");
 
@@ -477,7 +477,7 @@ namespace {
         {
             MaterialInstanceEditorPanel panel;
             ok &= Check(panel.OpenFile(miBasePath) && panel.IsLoaded() && panel.IsResolvedValid(),
-                        "MaterialInstanceEditorPanel::OpenFile must load and resolve MI_Base.kitematinst");
+                        "MaterialInstanceEditorPanel::OpenFile must load and resolve MI_Base.kiteasset");
             ok &= Check(!panel.IsDirty() && !panel.CanUndo() && !panel.CanRedo(),
                         "Freshly opened panel must be clean with empty Undo/Redo stacks");
 
@@ -580,11 +580,11 @@ namespace {
 
         const MaterialGraphDocument masterDoc =
             BuildMasterMaterialWithSwitchAndTexture("textures/default_gray.tga", "textures/detail_green.tga");
-        const std::string masterRelPath = "materials/M_InstanceMaster.kitemat";
+        const std::string masterRelPath = "materials/M_InstanceMaster.kiteasset";
         MaterialGraphDiagnostic saveMasterDiag{};
         const bool savedMasterGpu = MaterialGraph::Save(tempRoot / masterRelPath, masterDoc, &saveMasterDiag);
         ok &= Check(savedMasterGpu,
-                    "Save M_InstanceMaster.kitemat: " + saveMasterDiag.Code + " " + saveMasterDiag.Message + " node=" + std::to_string(saveMasterDiag.NodeID) + " field=" + saveMasterDiag.Field);
+                    "Save M_InstanceMaster.kiteasset: " + saveMasterDiag.Code + " " + saveMasterDiag.Message + " node=" + std::to_string(saveMasterDiag.NodeID) + " field=" + saveMasterDiag.Field);
 
         // Create 50 distinct MaterialInstance files referencing the single Master
         constexpr uint32_t kInstanceCount = 50u;
@@ -598,7 +598,7 @@ namespace {
             const float tintScale = 0.55f + 0.45f * (static_cast<float>(i % 10u) / 9.0f);
             inst.ScalarOverrides["TintColor"] = MakeVal(MaterialValueType::Float3, { tintScale, tintScale, tintScale });
             inst.ScalarOverrides["RoughnessVal"] = MakeVal(MaterialValueType::Float, { 0.3f + 0.01f * static_cast<float>(i) });
-            const std::filesystem::path instPath = tempRoot / ("materials/MI_Variant_" + std::to_string(i) + ".kitematinst");
+            const std::filesystem::path instPath = tempRoot / ("materials/MI_Variant_" + std::to_string(i) + ".kiteasset");
             ok &= Check(MaterialInstanceCodec::Save(instPath, inst), "Save MI_Variant");
             MaterialGraphDiagnostic diag{};
             ok &= Check(MaterialInstanceResolver::ResolveFromPath(instPath, resolved50[i], &diag),
@@ -772,8 +772,8 @@ namespace {
         {
             MaterialInstanceDocument altInst = MaterialInstanceCodec::Create("MI_AltGreen", masterRelPath, masterDoc.Identity);
             altInst.StaticSwitchOverrides["UseAltColor"] = true;
-            const auto altPath = tempRoot / "materials/MI_AltGreen.kitematinst";
-            ok &= Check(MaterialInstanceCodec::Save(altPath, altInst), "Save MI_AltGreen.kitematinst");
+            const auto altPath = tempRoot / "materials/MI_AltGreen.kiteasset";
+            ok &= Check(MaterialInstanceCodec::Save(altPath, altInst), "Save MI_AltGreen.kiteasset");
             ResolvedMaterialInstance resAlt{};
             MaterialGraphDiagnostic diag{};
             ok &= Check(MaterialInstanceResolver::ResolveFromPath(altPath, resAlt, &diag), "Resolve MI_AltGreen");
@@ -812,13 +812,13 @@ namespace {
         {
             MaterialInstanceDocument missingTexInst = MaterialInstanceCodec::Create("MI_MissingTex", masterRelPath, masterDoc.Identity);
             missingTexInst.TextureOverrides["AlbedoMap"] = "textures/nonexistent_override.tga";
-            const auto missingTexPath = tempRoot / "materials/MI_MissingTex.kitematinst";
+            const auto missingTexPath = tempRoot / "materials/MI_MissingTex.kiteasset";
             ok &= Check(MaterialInstanceCodec::Save(missingTexPath, missingTexInst), "Save MI_MissingTex");
 
-            MaterialInstanceDocument brokenA = MaterialInstanceCodec::Create("MI_BrokenA", "materials/MI_BrokenB.kitematinst");
-            MaterialInstanceDocument brokenB = MaterialInstanceCodec::Create("MI_BrokenB", "materials/MI_BrokenA.kitematinst");
-            ok &= Check(MaterialInstanceCodec::Save(tempRoot / "materials/MI_BrokenA.kitematinst", brokenA), "Save MI_BrokenA");
-            ok &= Check(MaterialInstanceCodec::Save(tempRoot / "materials/MI_BrokenB.kitematinst", brokenB), "Save MI_BrokenB");
+            MaterialInstanceDocument brokenA = MaterialInstanceCodec::Create("MI_BrokenA", "materials/MI_BrokenB.kiteasset");
+            MaterialInstanceDocument brokenB = MaterialInstanceCodec::Create("MI_BrokenB", "materials/MI_BrokenA.kiteasset");
+            ok &= Check(MaterialInstanceCodec::Save(tempRoot / "materials/MI_BrokenA.kiteasset", brokenA), "Save MI_BrokenA");
+            ok &= Check(MaterialInstanceCodec::Save(tempRoot / "materials/MI_BrokenB.kiteasset", brokenB), "Save MI_BrokenB");
 
             Scene scene;
             {
@@ -828,7 +828,7 @@ namespace {
                 auto& mr1 = e1.AddComponent<MeshInstance3D>();
                 mr1.RHIMeshAsset = cube;
                 auto& mc1 = e1.AddComponent<MaterialComponent>();
-                mc1.AssetPath = "materials/MI_MissingTex.kitematinst";
+                mc1.AssetPath = "materials/MI_MissingTex.kiteasset";
                 mc1.UseMaterialGraph = true;
             }
             {
@@ -838,7 +838,7 @@ namespace {
                 auto& mr2 = e2.AddComponent<MeshInstance3D>();
                 mr2.RHIMeshAsset = cube;
                 auto& mc2 = e2.AddComponent<MaterialComponent>();
-                mc2.AssetPath = "materials/MI_BrokenA.kitematinst";
+                mc2.AssetPath = "materials/MI_BrokenA.kiteasset";
                 mc2.UseMaterialGraph = true;
             }
 

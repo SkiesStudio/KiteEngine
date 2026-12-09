@@ -311,9 +311,9 @@ namespace {
             badMesh.Indices.push_back(0u);
             badMesh.Indices.push_back(2u);
             badMesh.Indices.push_back(6u);
-            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/nonmanifold.kite", badMesh),
-                        "Saving nonmanifold.kite");
-            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "nonmanifold.kite" }),
+            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/nonmanifold.kiteasset", badMesh),
+                        "Saving nonmanifold.kiteasset");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "nonmanifold.kiteasset" }),
                         "Saving nonmanifold scene");
 
             const AssetLintReport report = AssetLinter::LintProject(projPath);
@@ -337,9 +337,9 @@ namespace {
             degMesh.Name = "ZeroArea";
             degMesh.Vertices = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 2.0f, 0.0f, 0.0f } };
             degMesh.Indices = { 0u, 1u, 2u };
-            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/zeroarea.kite", degMesh),
-                        "Saving zeroarea.kite");
-            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "zeroarea.kite" }),
+            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/zeroarea.kiteasset", degMesh),
+                        "Saving zeroarea.kiteasset");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "zeroarea.kiteasset" }),
                         "Saving zeroarea scene");
 
             const AssetLintReport report = AssetLinter::LintProject(projPath);
@@ -419,16 +419,16 @@ namespace {
                         "G002 warning must fail lint when WarningsAsErrors=true");
         }
 
-        // 2b. Oversized .kite source mesh with GenerateVirtualGeometryPages=false in CookProfile triggers Warning G002
+        // 2b. Oversized .kiteasset source mesh with GenerateVirtualGeometryPages=false in CookProfile triggers Warning G002
         {
             ScopedTempDir tmp("G002_ProfileDisabled");
             const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
             ok &= Check(WriteProjectFile(projPath, false, 256u), "G002_ProfileDisabled project write");
 
             const KiteMeshSource medGrid = MakeDenseGridMesh(20u, "Grid20"); // 800 triangles
-            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/grid20.kite", medGrid),
-                        "Save grid20.kite");
-            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "grid20.kite" }),
+            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/grid20.kiteasset", medGrid),
+                        "Save grid20.kiteasset");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "grid20.kiteasset" }),
                         "Write grid20 scene");
 
             AssetLintOptions opts{};
@@ -450,9 +450,9 @@ namespace {
             ScopedTempDir tmp("G003_Invalid_" + std::to_string(badBudget));
             const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
             ok &= Check(WriteProjectFile(projPath, true, badBudget), "Write bad budget project");
-            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/octa.kite", MakeClosedOctahedronMesh()),
-                        "Save octa.kite");
-            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "octa.kite" }),
+            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/octa.kiteasset", MakeClosedOctahedronMesh()),
+                        "Save octa.kiteasset");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "octa.kiteasset" }),
                         "Write scene");
 
             const AssetLintReport report = AssetLinter::LintProject(projPath);
@@ -508,8 +508,8 @@ namespace {
         ScopedTempDir tmp("G004_Materials");
         const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
         ok &= Check(WriteProjectFile(projPath, true, 256u), "G004 project write");
-        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/octa.kite", MakeClosedOctahedronMesh()),
-                    "Save octa.kite");
+        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/octa.kiteasset", MakeClosedOctahedronMesh()),
+                    "Save octa.kiteasset");
 
         // 4a. Subsurface Opaque MaterialGraph -> Warning G004 (MG_VIS_SUBSURFACE)
         {
@@ -606,7 +606,7 @@ namespace {
         {
             std::ostringstream scene;
             scene << "Scene: G004Scene\nEntities:\n"
-                  << "  - Entity: 1\n    MeshInstance3D:\n      AssetPath: \"octa.kite\"\n"
+                  << "  - Entity: 1\n    MeshInstance3D:\n      AssetPath: \"octa.kiteasset\"\n"
                   << "    MaterialComponent:\n      AssetPath: \"mat_subsurface.kiteasset\"\n"
                   << "  - Entity: 2\n    MaterialComponent:\n      AssetPath: \"mat_duallobe.kiteasset\"\n"
                   << "  - Entity: 3\n    MaterialComponent:\n      AssetPath: \"mat_particle_mesh.kiteasset\"\n"
@@ -778,8 +778,8 @@ namespace {
         const std::filesystem::path projPath = tmp.Root / "LintFixture.kiteproj";
         const std::filesystem::path scenePath = tmp.Root / "assets/Start.kitescene";
 
-        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/floor.kite", MakeClosedOctahedronMesh("Floor")),
-                    "Save floor.kite for G005/G006 test");
+        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/floor.kiteasset", MakeClosedOctahedronMesh("Floor")),
+                    "Save floor.kiteasset for G005/G006 test");
         ok &= Check(WriteProceduralSkeletalAssetPair(tmp.Root / "assets", "rig_sclu", 16u, 12u, true, 71001ull),
                     "Bake rig_sclu with SCLU section");
         ok &= Check(WriteProceduralSkeletalAssetPair(tmp.Root / "assets", "rig_nosclu", 16u, 12u, false, 72001ull),
@@ -792,7 +792,7 @@ namespace {
             oss << "Scene: LintScene\nEntities:\n"
                 << "  - Entity: 100\n"
                 << "    TagComponent:\n      Tag: Floor\n"
-                << "    MeshInstance3D:\n      AssetPath: \"floor.kite\"\n";
+                << "    MeshInstance3D:\n      AssetPath: \"floor.kiteasset\"\n";
             uint64_t nextID = 200ull;
             for (size_t i = 0; i < rigs.size(); ++i) {
                 oss << "  - Entity: " << (nextID++) << "\n"
@@ -895,8 +895,8 @@ namespace {
         const std::filesystem::path projPath = tmp.Root / "atmo.kiteproj";
         const std::filesystem::path scenePath = tmp.Root / "assets/AtmoTest.kitescene";
 
-        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/floor.kite", MakeClosedOctahedronMesh("Floor")),
-                    "Save floor.kite for L005/L006 test");
+        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/floor.kiteasset", MakeClosedOctahedronMesh("Floor")),
+                    "Save floor.kiteasset for L005/L006 test");
 
         auto writeProject = [&]() -> bool {
             auto project = std::make_shared<Project>();
@@ -926,7 +926,7 @@ namespace {
         // 1. Clean PhysicalAtmosphere + AtmosphereSunLight=true scene passes L005/L006
         ok &= Check(writeScene(
             "Scene: AtmoClean\nEntities:\n"
-            "  - Entity: 1\n    TagComponent:\n      Tag: Floor\n    MeshInstance3D:\n      AssetPath: \"floor.kite\"\n"
+            "  - Entity: 1\n    TagComponent:\n      Tag: Floor\n    MeshInstance3D:\n      AssetPath: \"floor.kiteasset\"\n"
             "  - Entity: 2\n    TagComponent:\n      Tag: Sky\n    SkyboxComponent:\n"
             "      Enabled: true\n      SkyboxType: 2\n      SyncWithSun: true\n"
             "      PlanetRadiusKm: 6360.0\n      AtmosphereHeightKm: 60.0\n"

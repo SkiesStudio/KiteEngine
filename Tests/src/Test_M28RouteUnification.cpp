@@ -281,21 +281,21 @@ namespace {
         struct CacheGuard {
             CustomProgramCache& C;
             ~CacheGuard() {
-                C.ClearPublishedMaterialGraph("m28_r_opaque.kitemat");
-                C.ClearPublishedMaterialGraph("m28_r_cutout.kitemat");
-                C.ClearPublishedMaterialGraph("m28_r_wpo.kitemat");
-                C.ClearPublishedMaterialGraph("m28_r_coat.kitemat");
-                C.ClearPublishedMaterialGraph("m28_r_sss.kitemat");
-                C.ClearPublishedMaterialGraph("m28_r_refract.kitemat");
+                C.ClearPublishedMaterialGraph("m28_r_opaque.kiteasset");
+                C.ClearPublishedMaterialGraph("m28_r_cutout.kiteasset");
+                C.ClearPublishedMaterialGraph("m28_r_wpo.kiteasset");
+                C.ClearPublishedMaterialGraph("m28_r_coat.kiteasset");
+                C.ClearPublishedMaterialGraph("m28_r_sss.kiteasset");
+                C.ClearPublishedMaterialGraph("m28_r_refract.kiteasset");
             }
         } cGuard{ renderer.GetCustomProgramCache() };
 
-        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_opaque.kitemat", gOpaque);
-        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_cutout.kitemat", gCutout);
-        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_wpo.kitemat", gWpo);
-        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_coat.kitemat", gCoat);
-        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_sss.kitemat", gSSS);
-        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_refract.kitemat", gRefract);
+        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_opaque.kiteasset", gOpaque);
+        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_cutout.kiteasset", gCutout);
+        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_wpo.kiteasset", gWpo);
+        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_coat.kiteasset", gCoat);
+        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_sss.kiteasset", gSSS);
+        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_r_refract.kiteasset", gRefract);
 
         auto cube = RHI::RHIMesh::CreateCube(0.8f);
         auto sphere = RHI::RHIMesh::CreateSphere(0.55f, 24u, 16u);
@@ -331,9 +331,9 @@ namespace {
                 world.EmplaceMeshInstance(inst, meshRec, matRec);
             };
 
-            addInst(101u, sphere, sphereView, { -1.35f,  0.4f, -3.5f }, "m28_r_opaque.kitemat");
-            addInst(103u, cube,   cubeView,   {  1.35f,  0.4f, -3.5f }, "m28_r_wpo.kitemat", 0.5f);
-            addInst(104u, sphere, sphereView, { -0.70f, -0.7f, -3.5f }, "m28_r_coat.kitemat");
+            addInst(101u, sphere, sphereView, { -1.35f,  0.4f, -3.5f }, "m28_r_opaque.kiteasset");
+            addInst(103u, cube,   cubeView,   {  1.35f,  0.4f, -3.5f }, "m28_r_wpo.kiteasset", 0.5f);
+            addInst(104u, sphere, sphereView, { -0.70f, -0.7f, -3.5f }, "m28_r_coat.kiteasset");
         }
 
         PerspectiveCamera cam;
@@ -389,7 +389,7 @@ namespace {
             cutInst.PrevWorldTransform = cutInst.WorldTransform;
             RenderMaterialRecord cutMatRec{};
             cutMatRec.UseMaterialGraph = true;
-            cutMatRec.MaterialPath = "m28_r_cutout.kitemat";
+            cutMatRec.MaterialPath = "m28_r_cutout.kiteasset";
             world.EmplaceMeshInstance(cutInst, cubeRec, cutMatRec);
 
             RenderMeshInstance sssInst{};
@@ -399,7 +399,7 @@ namespace {
             sssInst.PrevWorldTransform = sssInst.WorldTransform;
             RenderMaterialRecord sssMatRec{};
             sssMatRec.UseMaterialGraph = true;
-            sssMatRec.MaterialPath = "m28_r_sss.kitemat";
+            sssMatRec.MaterialPath = "m28_r_sss.kiteasset";
             sssMatRec.SubsurfaceEnabled = true;
             sssMatRec.SubsurfaceColor = { 0.90f, 0.25f, 0.15f };
             sssMatRec.SubsurfaceRadius = 1.25f;
@@ -412,7 +412,7 @@ namespace {
             refInst.PrevWorldTransform = refInst.WorldTransform;
             RenderMaterialRecord refMatRec{};
             refMatRec.UseMaterialGraph = true;
-            refMatRec.MaterialPath = "m28_r_refract.kitemat";
+            refMatRec.MaterialPath = "m28_r_refract.kiteasset";
             world.EmplaceMeshInstance(refInst, sphereRec, refMatRec);
         }
 
@@ -496,7 +496,7 @@ namespace {
             }
         }
 
-        const std::filesystem::path decalMatPath = scratchDir / "route_decal.kitemat";
+        const std::filesystem::path decalMatPath = scratchDir / "route_decal.kiteasset";
         WriteTextFile(decalMatPath,
             "MaterialAsset:\n"
             "  AlbedoColor: [0.95, 0.30, 0.10, 1.0]\n"
@@ -509,7 +509,7 @@ namespace {
         auto sphereView = sphere->CaptureView();
         auto cubeView = cube->CaptureView();
 
-        svc.PublishMaterialGraph("m28_preview_mat.kitemat", gOpaque);
+        svc.PublishMaterialGraph("m28_preview_mat.kiteasset", gOpaque);
 
         RenderWorld world{};
         {
@@ -528,7 +528,7 @@ namespace {
             sphereRec.NativeView = sphereView;
             RenderMaterialRecord previewMatRec{};
             previewMatRec.UseMaterialGraph = true;
-            previewMatRec.MaterialPath = "m28_preview_mat.kitemat";
+            previewMatRec.MaterialPath = "m28_preview_mat.kiteasset";
 
             RenderMeshInstance floor{};
             floor.EntityID = 201u;
@@ -718,7 +718,7 @@ namespace {
         ok &= Check(mainAfterPsnr >= 45.0,
                     std::string(tag) + ": Main view rendering after sub-captures must stay uncorrupted");
 
-        renderer.GetCustomProgramCache().ClearPublishedMaterialGraph("m28_preview_mat.kitemat");
+        renderer.GetCustomProgramCache().ClearPublishedMaterialGraph("m28_preview_mat.kiteasset");
         ok &= Check(!device.GetFirstError().has_value(),
                     std::string(tag) + ": C28-07.2 zero RHI validation errors allowed");
         return ok;

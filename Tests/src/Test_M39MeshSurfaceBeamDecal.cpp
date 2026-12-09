@@ -291,7 +291,7 @@ namespace {
             effDef.Emitters[1].OutputKind = VFXOutputKind::Decal;
             effDef.Emitters[1].RequestedRoute = VFXExecutionRoute::GPU;
             effDef.Emitters[1].Config.MaxParticles = 128u;
-            effDef.Emitters[1].Config.Decal.MaterialPath = "Materials/ScorchDecal.kitemat";
+            effDef.Emitters[1].Config.Decal.MaterialPath = "Materials/ScorchDecal.kiteasset";
             effDef.Emitters[1].Config.Decal.BoxExtents = glm::vec3(1.5f, 1.5f, 1.0f);
             effDef.Emitters[1].Config.Decal.MaxDecalsPerEmitter = 80u;
             effDef.Emitters[1].Config.Decal.Opacity = 0.85f;
@@ -308,7 +308,7 @@ namespace {
             for (const auto& d : deps) {
                 if (d.Kind == VFXDependencyKind::Material &&
                     d.Role == VFXDependencyRole::RequiredForRuntime &&
-                    d.Path == "Materials/ScorchDecal.kitemat") {
+                    d.Path == "Materials/ScorchDecal.kiteasset") {
                     foundDecalMatDep = true;
                 }
             }
@@ -398,7 +398,7 @@ namespace {
                 cleanDef.Emitters[0].Config.VectorField.VectorFieldPath = "vfx/good.fga";
                 cleanDef.Emitters[0].Config.ParticleLight.Enabled = true;
                 cleanDef.Emitters[0].Config.ParticleLight.MaxLightsPerEmitter = 4u;
-                const auto report = runLintOnEffect("vfx/clean.kitevfx", cleanDef, { { "vfx/good.fga", BuildValidFGA() } });
+                const auto report = runLintOnEffect("vfx/clean.kiteasset", cleanDef, { { "vfx/good.fga", BuildValidFGA() } });
                 bool sawVRule = false;
                 for (const auto& d : report.Diagnostics) {
                     if (d.Code == "V001" || d.Code == "V002" || d.Code == "V003" || d.Code == "V004") {
@@ -427,7 +427,7 @@ namespace {
                 badDef.Emitters[0].Config.VectorField.VectorFieldPath = "vfx/corrupt.fga"; // V003 corrupt fga
                 badDef.Emitters[0].Config.Modules.Shape = true;
                 badDef.Emitters[0].Config.Shape.Type = ParticleEmitterShapeType::MeshSurface;
-                badDef.Emitters[0].Config.Shape.MeshPath = "meshes/missing_surface.kitemesh"; // V003 missing mesh
+                badDef.Emitters[0].Config.Shape.MeshPath = "meshes/missing_surface.kiteasset"; // V003 missing mesh
                 badDef.Emitters[0].Config.ParticleLight.Enabled = true;
                 badDef.Emitters[0].Config.ParticleLight.MaxLightsPerEmitter = 40u; // V004 (> 16)
 
@@ -446,7 +446,7 @@ namespace {
                 badDef.Emitters[1].Config.SubEmitters.clear();
                 badDef.Emitters[1].VisualGraph.Nodes.clear();
 
-                const auto report = runLintOnEffect("vfx/bad.kitevfx", badDef, { { "vfx/corrupt.fga", "not_a_fga" } });
+                const auto report = runLintOnEffect("vfx/bad.kiteasset", badDef, { { "vfx/corrupt.fga", "not_a_fga" } });
                 bool hasV001 = false, hasV002 = false, hasV003 = false, hasV004 = false;
                 for (const auto& d : report.Diagnostics) {
                     if (d.Code == "V001") hasV001 = true;
@@ -934,7 +934,7 @@ namespace {
                 ScopedTempDir matDir(std::string("KiteM39_DecalMat_") + tag);
                 ScopedVFSGuard vfsGuard;
                 FileSystem::SetAssetDirectory(matDir.Path);
-                WriteTextFile(matDir.Path / "red_scorch.kitemat",
+                WriteTextFile(matDir.Path / "red_scorch.kiteasset",
                     "MaterialAsset:\n"
                     "  AlbedoColor: [0.95, 0.08, 0.05, 1.0]\n"
                     "  Roughness: 0.35\n"
@@ -988,7 +988,7 @@ namespace {
                 dem.Config.EndSize = { 1.0f, 1.0f };
                 dem.Config.Lifetime = { 5.0f, 5.0f };
                 dem.Config.StartColor = glm::vec4(1.0f);
-                dem.Config.Decal.MaterialPath = "red_scorch.kitemat";
+                dem.Config.Decal.MaterialPath = "red_scorch.kiteasset";
                 dem.Config.Decal.BoxExtents = glm::vec3(1.6f, 1.6f, 1.2f);
                 dem.Config.Decal.Opacity = 1.0f;
                 dem.Config.Bursts.push_back(ParticleBurst{ 0.0f, 1u, 1u, 1u, 0.0f });

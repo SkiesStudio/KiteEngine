@@ -23,8 +23,7 @@ namespace Kite {
         }
 
         bool IsModelAssetExtension(const std::string& ext) {
-            return ext == ".kitemesh" || ext == ".kite" ||
-                   ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx";
+            return ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx";
         }
     } // namespace
 
@@ -72,7 +71,7 @@ namespace Kite {
 
         result.Handled = true;
         std::filesystem::path resolvedMeshPath = assetPath;
-        if (!isNativeAssetMesh && ext != ".kitemesh" && ext != ".kite") {
+        if (!isNativeAssetMesh) {
             std::filesystem::path kitePath = assetPath.parent_path() / (PathToUtf8(assetPath.stem()) + ".kiteasset");
             std::error_code ec;
             if (!std::filesystem::exists(kitePath, ec)) {

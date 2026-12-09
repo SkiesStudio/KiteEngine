@@ -269,7 +269,7 @@ bool Test_IndependentManifestAndSerialization(const std::filesystem::path& tempD
     Kite::TerrainAsset asset{};
     asset.Name = "HighlandTerrain";
     asset.DataPath = "terrain/highland.kiteterrain";
-    asset.MaterialPath = "materials/TerrainMat.kitemat";
+    asset.MaterialPath = "materials/TerrainMat.kiteasset";
     asset.ResolutionX = 65u;
     asset.ResolutionZ = 65u;
     asset.ChunkSize = 33u;
@@ -304,7 +304,7 @@ bool Test_IndependentManifestAndSerialization(const std::filesystem::path& tempD
                     std::abs(migrated.Heights[4] - 4.0f) < 1e-4f,
                 "Migrated v1 terrain must preserve dimensions and heights");
     migrated.DataPath = "terrain/migrated.kiteterrain";
-    migrated.MaterialPath = "materials/DefaultTerrain.kitemat";
+    migrated.MaterialPath = "materials/DefaultTerrain.kiteasset";
     const std::string v2Text = migrated.Write();
     ok &= Check(v2Text.rfind("terrain-native-v2", 0) == 0 && v2Text.size() < 2048u,
                 "Serialized terrain-native-v2 component payload must stay < 2 KB");
@@ -441,7 +441,7 @@ bool Test_FullTerrainDllLifecycle(Kite::PluginServiceSession& session,
         src.Elevation = 1.5f;
         src.MinHeight = -20.0f;
         src.MaxHeight = 80.0f;
-        src.MaterialPath = "materials/TerrainTest.kitemat";
+        src.MaterialPath = "materials/TerrainTest.kiteasset";
 
         KiteTerrain::TerrainLayerInfo grass{};
         grass.Name = "Grass";
@@ -578,7 +578,7 @@ bool Test_FullTerrainDllLifecycle(Kite::PluginServiceSession& session,
         initMeta.Spacing = 2.0f;
         initMeta.Elevation = 1.5f;
         initMeta.DataPath = "terrain/test_ground.kiteterrain";
-        initMeta.MaterialPath = "materials/TerrainTest.kitemat";
+        initMeta.MaterialPath = "materials/TerrainTest.kiteasset";
         initMeta.EnsureRuntimeStorage(true);
 
         ok &= Check(scene.DeserializeExtension(
@@ -1151,7 +1151,7 @@ bool Test_SplineToTerrainCarving(Kite::PluginServiceSession& session,
     flatTerrain.Elevation = 1.5f;
     flatTerrain.MinHeight = -20.0f;
     flatTerrain.MaxHeight = 80.0f;
-    flatTerrain.MaterialPath = "materials/TerrainCarve.kitemat";
+    flatTerrain.MaterialPath = "materials/TerrainCarve.kiteasset";
     flatTerrain.Layers = {
         KiteTerrain::TerrainLayerInfo{"Grass", {}, {}, {}, "Grass", 0.25f, 1.0f, 0.0f, {0.2f, 0.7f, 0.2f}},
         KiteTerrain::TerrainLayerInfo{"Road",  {}, {}, {}, "Road",  0.25f, 0.9f, 0.0f, {0.4f, 0.35f, 0.3f}}
@@ -1369,8 +1369,8 @@ bool Test_HeadlessCookerLinterAndStrictVfs(Kite::PluginServiceSession& session,
             "  roughness: 0.85\n"
             "}\n";
         ok &= Check(Kite::FileSystem::WriteBinaryFileAtomically(
-                        assetsRoot / "materials" / "TerrainCookMat.kitemat", matSrc.data(), matSrc.size()),
-                    "Write valid .kitemat file for T002 check");
+                        assetsRoot / "materials" / "TerrainCookMat.kiteasset", matSrc.data(), matSrc.size()),
+                    "Write valid Material .kiteasset file for T002 check");
     }
 
     KiteTerrain::NativeTerrain ktdcTerr{};
@@ -1382,7 +1382,7 @@ bool Test_HeadlessCookerLinterAndStrictVfs(Kite::PluginServiceSession& session,
     ktdcTerr.Elevation = 3.0f;
     ktdcTerr.MinHeight = -10.0f;
     ktdcTerr.MaxHeight = 60.0f;
-    ktdcTerr.MaterialPath = "materials/TerrainCookMat.kitemat";
+    ktdcTerr.MaterialPath = "materials/TerrainCookMat.kiteasset";
     ktdcTerr.Layers = {
         KiteTerrain::TerrainLayerInfo{"Grass", "textures/grass.png", {}, {}, "Grass"},
         KiteTerrain::TerrainLayerInfo{"Rock",  "textures/rock.png",  {}, {}, "Rock"}

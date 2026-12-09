@@ -48,7 +48,7 @@ namespace Kite {
         // Retrieve or generate procedural terrain
         KITE_API std::shared_ptr<RHI::RHIMesh> GetProceduralTerrain();
 
-        // Retrieve or load mesh from file path (.kitemesh)
+        // Retrieve or load mesh from file path (.kiteasset / .kitebin)
         KITE_API std::shared_ptr<RHI::RHIMesh> GetOrCreateMesh(const std::string& assetPath);
 
         // Resolve or build packed Nanite ClusterDAG / Meshlet payloads for a static mesh.

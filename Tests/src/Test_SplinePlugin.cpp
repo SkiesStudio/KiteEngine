@@ -396,14 +396,14 @@ bool Test_CurveMathAndParallelTransport() {
                 "spline-native-v3 must roundtrip all authored fields including spaces in paths");
 
     const std::string explicitV2 =
-        "spline-native-v2 8 1 2 1 1 0 0.05 4 h:4173736574732f526f6164204d61742e6b697465 1 1 - 0 77 2 0 "
+        "spline-native-v2 8 1 2 1 1 0 0.05 4 h:4173736574732f526f6164204d61742e6b6974656173736574 1 1 - 0 77 2 0 "
         "0 0 0 -2 0 0 2 0 0 8 0 0 77 "
         "10 0 0 -2 0 0 2 0 0 8 15 0 77";
     KiteSpline::NativeSpline decodedExplicitV2;
     ok &= Check(decodedExplicitV2.Read(explicitV2) &&
                 decodedExplicitV2.Mode == KiteSpline::SplineInterpolationMode::CubicBezier &&
                 decodedExplicitV2.ClosedLoop &&
-                decodedExplicitV2.MaterialPath == "Assets/Road Mat.kite" &&
+                decodedExplicitV2.MaterialPath == "Assets/Road Mat.kiteasset" &&
                 decodedExplicitV2.DefaultSurfaceTagId == 77u &&
                 decodedExplicitV2.ControlPoints.size() == 2u &&
                 std::abs(decodedExplicitV2.ControlPoints[1].RollDeg - 15.0f) < 1e-3f &&
@@ -557,7 +557,7 @@ bool Test_FullSplineDllLifecycle(Kite::PluginServiceSession& session,
                         "All 4 SplineProfileKind presets must build 3-LOD meshes cleanly");
         }
 
-        // 2. Write a real .kite source mesh into tempAssetDir & verify SplineMeshDeformer via AssetIOServiceId = 11
+        // 2. Write a real .kiteasset source mesh into tempAssetDir & verify SplineMeshDeformer via AssetIOServiceId = 11
         std::filesystem::create_directories(tempAssetDir / "Meshes");
         Kite::KiteMeshSource railMesh;
         railMesh.Vertices = {
@@ -581,13 +581,13 @@ bool Test_FullSplineDllLifecycle(Kite::PluginServiceSession& session,
         railMesh.Indices = {0u, 2u, 1u, 0u, 3u, 2u};
         railMesh.BoundingSize = {2.0f, 0.5f, 2.0f};
         railMesh.HalfExtent = {1.0f, 0.25f, 1.0f};
-        ok &= Check(Kite::AssetSerializer::SaveToKiteText(tempAssetDir / "Meshes" / "GuardRail.kite", railMesh),
-                    "Save temporary GuardRail.kite source mesh");
+        ok &= Check(Kite::AssetSerializer::SaveToKiteText(tempAssetDir / "Meshes" / "GuardRail.kiteasset", railMesh),
+                    "Save temporary GuardRail.kiteasset source mesh");
 
         const std::filesystem::path prevAssetDir = Kite::FileSystem::GetAssetDirectory();
         Kite::FileSystem::SetAssetDirectory(tempAssetDir);
 
-        fnSetDeformer(rawSpline, "Meshes/GuardRail.kite");
+        fnSetDeformer(rawSpline, "Meshes/GuardRail.kiteasset");
         fnRebuildNow(rawSpline);
         auto deformerMeshes = scene.ExtractExtensionProceduralMeshes();
         ok &= Check(deformerMeshes.size() == 2u && deformerMeshes[1].LODs[0].Indices &&

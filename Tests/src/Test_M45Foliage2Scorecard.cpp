@@ -288,7 +288,7 @@ namespace {
             mesh.Indices = { 0, 2, 4, 4, 2, 1, 1, 2, 5, 5, 2, 0, 4, 3, 0, 1, 3, 4, 5, 3, 1, 0, 3, 5 };
             mesh.BoundingSize = { 2.0f, 2.0f, 2.0f };
             mesh.HalfExtent = { 1.0f, 1.0f, 1.0f };
-            ok &= Check(AssetSerializer::SaveToKiteText(tmpRoot / "assets/meshes/oak.kite", mesh),
+            ok &= Check(AssetSerializer::SaveToKiteText(tmpRoot / "assets/meshes/oak.kiteasset", mesh),
                         "Save test mesh for F007");
         }
         {
@@ -329,7 +329,7 @@ namespace {
         }
 
         // Case A: partial impostor path + missing .kitetex -> F007 Warning
-        const std::filesystem::path spPath = tmpRoot / "assets/foliage/oak_impostor.kitefoliagespecies";
+        const std::filesystem::path spPath = tmpRoot / "assets/foliage/oak_impostor.kiteasset";
         FoliageSpeciesAsset sp{};
         sp.SpeciesId = "OakF007";
         sp.Name = "OakF007";
@@ -338,7 +338,7 @@ namespace {
         sp.LODDistances = { 25.0f, 75.0f, 140.0f, 300.0f };
         sp.CullDistance = 300.0f;
         sp.ScaleToZeroStart = 260.0f;
-        sp.MeshPaths = { "meshes/oak.kite", "meshes/oak.kite", "meshes/oak.kite", "" };
+        sp.MeshPaths = { "meshes/oak.kiteasset", "meshes/oak.kiteasset", "meshes/oak.kiteasset", "" };
         sp.ImpostorAlbedoPath = "foliage/oak_alb.kitetex";
         sp.SplatLayerWeights[0] = 1.0f;
         ok &= Check(FoliageSpeciesAsset::Save(spPath, sp), "Save partial-impostor species");
@@ -377,7 +377,7 @@ namespace {
         FoliageSpeciesRuntimeDesc grass{};
         grass.SpeciesId = "M45ScoreGrass";
         grass.MaterialPath = "materials/grass.kiteasset";
-        grass.MeshPaths[0] = "meshes/grass_clump32.kite";
+        grass.MeshPaths[0] = "meshes/grass_clump32.kiteasset";
         grass.LODCount = 1u;
         grass.CullDistance = 95.0f;
         grass.ScaleToZeroStart = 65.0f;
@@ -1157,7 +1157,7 @@ namespace {
 
         // Check B: Live PersistentGrassBendMap on Nanite VisBuffer MaterialGraph (FoliageWindBend)
         {
-            const std::filesystem::path bendMatPath = workDir / (std::string(tag) + "_m45_nanite_bend.kitemat");
+            const std::filesystem::path bendMatPath = workDir / (std::string(tag) + "_m45_nanite_bend.kiteasset");
             const MaterialGraphDocument bendDoc = BuildNaniteFoliageBendGraph("M45NaniteBend");
             MaterialGraphDiagnostic saveDiag{};
             ok &= Check(MaterialGraph::Save(bendMatPath, bendDoc, &saveDiag),
@@ -1366,8 +1366,8 @@ namespace {
                                                     uint32_t timedFrames,
                                                     const std::filesystem::path& exportJsonPath) {
         bool ok = true;
-        const std::filesystem::path grassMeshPath = workDir / "m45_grass_clump32.kite";
-        const std::filesystem::path treeMeshPath = workDir / "m45_oak_tree.kite";
+        const std::filesystem::path grassMeshPath = workDir / "m45_grass_clump32.kiteasset";
+        const std::filesystem::path treeMeshPath = workDir / "m45_oak_tree.kiteasset";
         if (!std::filesystem::exists(grassMeshPath)) {
             ok &= Check(ExportGrassClump32Mesh(grassMeshPath), std::string(tag) + ": failed exporting grass clump mesh");
         }

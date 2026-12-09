@@ -370,7 +370,7 @@ namespace Kite {
         const auto path = PathFromUtf8(vfsPath);
         const std::string ext = LowerExt(path);
         if (ext == ".obj") {
-            m_LastError = "Raw .obj meshes are unsupported in VFS/Data.kitepak; use native .kiteasset/.kitemesh/.kitebin or .skelgeom v3";
+            m_LastError = "Raw .obj meshes are unsupported in VFS/Data.kitepak; use native .kiteasset/.kitebin or .skelgeom v3";
             return false;
         }
 
@@ -462,10 +462,6 @@ namespace Kite {
             }
             m_LastError = "Mesh .kiteasset missing geometryRef/meshRef";
             return false;
-        }
-
-        if (ext == ".kitemesh" || ext == ".kite") {
-            return tryLoadCachedOrResolvedMesh("native .kitemesh/.kite");
         }
 
         m_LastError = "Unsupported VFS mesh extension for ParticleMeshSampler: " + ext;

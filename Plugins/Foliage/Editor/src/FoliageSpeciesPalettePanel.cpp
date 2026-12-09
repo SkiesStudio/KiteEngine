@@ -146,7 +146,7 @@ void DrawSelectedSpeciesEditor(KiteFoliage::NativeFoliageVolume& vol,
 
     if (!ps->SectionHeader || ps->SectionHeader(ps->User, owner, "Identity & Rendering", true)) {
         changed |= EditStringField(ps, owner, "Species Id", sp.SpeciesId, 128u);
-        changed |= EditAssetPathField(ps, owner, "Material", sp.MaterialPath, ".kiteasset,.kitemat,.kitematerial");
+        changed |= EditAssetPathField(ps, owner, "Material", sp.MaterialPath, ".kiteasset");
         if (ps->Combo) {
             static constexpr const char* kShadowPolicies[3] = {"Full", "NearOnly", "None"};
             std::int32_t sh = static_cast<std::int32_t>(sp.ShadowPolicy);
@@ -168,7 +168,7 @@ void DrawSelectedSpeciesEditor(KiteFoliage::NativeFoliageVolume& vol,
             char distLabel[32]{};
             std::snprintf(meshLabel, sizeof(meshLabel), "LOD%u Mesh", l);
             std::snprintf(distLabel, sizeof(distLabel), "LOD%u Dist (m)", l);
-            changed |= EditAssetPathField(ps, owner, meshLabel, sp.MeshPaths[l], ".kiteasset,.kitemesh,.kite");
+            changed |= EditAssetPathField(ps, owner, meshLabel, sp.MeshPaths[l], ".kiteasset");
             if (ps->DragFloat) {
                 changed |= ps->DragFloat(ps->User, owner, distLabel, &sp.LODDistances[l], 1.0f);
             }
@@ -242,7 +242,7 @@ void DrawSelectedSpeciesEditor(KiteFoliage::NativeFoliageVolume& vol,
             sp.Destructible = (destr != 0u);
             changed = true;
         }
-        changed |= EditAssetPathField(ps, owner, "Felling Prefab", sp.DynamicFellingPrefabPath, ".kiteasset,.kiteprefab");
+        changed |= EditAssetPathField(ps, owner, "Felling Prefab", sp.DynamicFellingPrefabPath, ".kiteasset");
     }
 
     if (!ps->SectionHeader || ps->SectionHeader(ps->User, owner, "Nanite Virtualized Geometry", false)) {
@@ -284,7 +284,7 @@ void DrawSpeciesTab(KiteFoliage::NativeFoliageVolume& vol,
     if (ps->AssetDropPicker &&
         ps->AssetDropPicker(ps->User, owner, "Species Asset",
                             st.SpeciesAssetPathBuf, static_cast<std::uint32_t>(sizeof(st.SpeciesAssetPathBuf)),
-                            ".kiteasset,.kitefoliagespecies")) {
+                            ".kiteasset")) {
     }
     if (ps->Button && ps->Button(ps->User, owner, "Load Species (.kiteasset)")) {
         const auto before = CaptureVolumeSnapshot(vol, false);

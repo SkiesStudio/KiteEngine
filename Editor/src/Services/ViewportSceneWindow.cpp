@@ -226,7 +226,7 @@ void EditorLayer::RenderSceneViewportWindow() {
             std::string ext = Kite::PathToUtf8(assetPath.extension());
             std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
-            if (ext == ".kitescene" || ext == ".scene") {
+            if (ext == ".kitescene") {
                 OpenScene(assetPath);
             } else if (Kite::IsSpawnableSceneAsset(assetPath)) {
                 glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);

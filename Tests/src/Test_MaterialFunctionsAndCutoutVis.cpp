@@ -378,12 +378,12 @@ namespace {
                 { { 2u, "result" }, { 3u, "value" } }
             };
         }
-        const auto fnInnerPath = tempRoot / "functions/MF_InnerScale.kitematfunc";
-        ok &= Check(MaterialFunctionCodec::Save(fnInnerPath, fnInner), "Save MF_InnerScale.kitematfunc");
+        const auto fnInnerPath = tempRoot / "functions/MF_InnerScale.kiteasset";
+        ok &= Check(MaterialFunctionCodec::Save(fnInnerPath, fnInner), "Save MF_InnerScale.kiteasset");
         MaterialFunctionDocument fnInnerLoaded{};
         MaterialGraphDiagnostic fnLoadDiag{};
         ok &= Check(MaterialFunctionCodec::Load(fnInnerPath, fnInnerLoaded, &fnLoadDiag),
-                    "Load MF_InnerScale.kitematfunc: " + fnLoadDiag.Message);
+                    "Load MF_InnerScale.kiteasset: " + fnLoadDiag.Message);
         ok &= Check(fnInnerLoaded.Identity == fnInner.Identity && fnInnerLoaded.Nodes.size() == 3u,
                     "MaterialFunctionCodec round-trip mismatch");
 
@@ -401,7 +401,7 @@ namespace {
             MaterialGraphNode callN{};
             callN.ID = 2u;
             callN.Type = "MaterialFunctionCall";
-            callN.Properties.push_back({ "functionPath", std::string("functions/MF_InnerScale.kitematfunc") });
+            callN.Properties.push_back({ "functionPath", std::string("functions/MF_InnerScale.kiteasset") });
             callN.Inputs = { MakePin("Color", MaterialValueType::Float3, { 1.0f, 1.0f, 1.0f }) };
             callN.Outputs = { MakePin("OutColor", MaterialValueType::Float3) };
             MaterialGraphNode outN{};
@@ -415,7 +415,7 @@ namespace {
                 { { 2u, "OutColor" }, { 3u, "value" } }
             };
         }
-        ok &= Check(MaterialFunctionCodec::Save(tempRoot / "functions/MF_OuterWrap.kitematfunc", fnOuter), "Save MF_OuterWrap");
+        ok &= Check(MaterialFunctionCodec::Save(tempRoot / "functions/MF_OuterWrap.kiteasset", fnOuter), "Save MF_OuterWrap");
 
         // Compile graph using nested MaterialFunctionCall + builtin MF_WetnessPuddle + MaterialLayerBlend
         {
@@ -439,7 +439,7 @@ namespace {
                 MaterialGraphNode callOuter{};
                 callOuter.ID = 2u;
                 callOuter.Type = "MaterialFunctionCall";
-                callOuter.Properties.push_back({ "functionPath", std::string("functions/MF_OuterWrap.kitematfunc") });
+                callOuter.Properties.push_back({ "functionPath", std::string("functions/MF_OuterWrap.kiteasset") });
                 callOuter.Inputs = { MakePin("Base", MaterialValueType::Float3, { 0.8f, 0.4f, 0.2f }) };
                 callOuter.Outputs = { MakePin("Result", MaterialValueType::Float3) };
                 g.Nodes.push_back(std::move(callOuter));
@@ -517,7 +517,7 @@ namespace {
             cycB.Outputs = { { "Out", MaterialValueType::Float } };
             MaterialGraphNode callB{};
             callB.ID = 1u; callB.Type = "MaterialFunctionCall";
-            callB.Properties.push_back({ "functionPath", std::string("functions/MF_CycB.kitematfunc") });
+            callB.Properties.push_back({ "functionPath", std::string("functions/MF_CycB.kiteasset") });
             callB.Outputs = { MakePin("Out", MaterialValueType::Float) };
             MaterialGraphNode outA{};
             outA.ID = 2u; outA.Type = "FunctionOutput";
@@ -528,18 +528,18 @@ namespace {
 
             MaterialGraphNode callA{};
             callA.ID = 1u; callA.Type = "MaterialFunctionCall";
-            callA.Properties.push_back({ "functionPath", std::string("functions/MF_CycA.kitematfunc") });
+            callA.Properties.push_back({ "functionPath", std::string("functions/MF_CycA.kiteasset") });
             callA.Outputs = { MakePin("Out", MaterialValueType::Float) };
             cycB.Nodes = { callA, outA };
             cycB.Connections = { { { 1u, "Out" }, { 2u, "value" } } };
 
-            ok &= Check(MaterialFunctionCodec::Save(tempRoot / "functions/MF_CycA.kitematfunc", cycA), "Save cycA");
-            ok &= Check(MaterialFunctionCodec::Save(tempRoot / "functions/MF_CycB.kitematfunc", cycB), "Save cycB");
+            ok &= Check(MaterialFunctionCodec::Save(tempRoot / "functions/MF_CycA.kiteasset", cycA), "Save cycA");
+            ok &= Check(MaterialFunctionCodec::Save(tempRoot / "functions/MF_CycB.kiteasset", cycB), "Save cycB");
 
             MaterialGraphDocument cg = MaterialGraph::Create("M_CycHost");
             MaterialGraphNode hostCall{};
             hostCall.ID = 10u; hostCall.Type = "MaterialFunctionCall";
-            hostCall.Properties.push_back({ "functionPath", std::string("functions/MF_CycA.kitematfunc") });
+            hostCall.Properties.push_back({ "functionPath", std::string("functions/MF_CycA.kiteasset") });
             hostCall.Outputs = { MakePin("Out", MaterialValueType::Float) };
             cg.Nodes.push_back(hostCall);
             cg.Connections = { { { 10u, "Out" }, { cg.Nodes[0].ID, "Roughness" } } };
@@ -558,7 +558,7 @@ namespace {
                 if (d < 9) {
                     MaterialGraphNode callNext{};
                     callNext.ID = 1u; callNext.Type = "MaterialFunctionCall";
-                    callNext.Properties.push_back({ "functionPath", "functions/MF_Chain_" + std::to_string(d + 1) + ".kitematfunc" });
+                    callNext.Properties.push_back({ "functionPath", "functions/MF_Chain_" + std::to_string(d + 1) + ".kiteasset" });
                     callNext.Outputs = { MakePin("Out", MaterialValueType::Float) };
                     MaterialGraphNode outD{};
                     outD.ID = 2u; outD.Type = "FunctionOutput";
@@ -573,13 +573,13 @@ namespace {
                     outD.Inputs = { MakePin("value", MaterialValueType::Float, { 0.3f }) };
                     fnD.Nodes = { outD };
                 }
-                ok &= Check(MaterialFunctionCodec::Save(tempRoot / ("functions/MF_Chain_" + std::to_string(d) + ".kitematfunc"), fnD),
+                ok &= Check(MaterialFunctionCodec::Save(tempRoot / ("functions/MF_Chain_" + std::to_string(d) + ".kiteasset"), fnD),
                             "Save chain function");
             }
             MaterialGraphDocument dg = MaterialGraph::Create("M_DepthHost");
             MaterialGraphNode call0{};
             call0.ID = 10u; call0.Type = "MaterialFunctionCall";
-            call0.Properties.push_back({ "functionPath", std::string("functions/MF_Chain_0.kitematfunc") });
+            call0.Properties.push_back({ "functionPath", std::string("functions/MF_Chain_0.kiteasset") });
             call0.Outputs = { MakePin("Out", MaterialValueType::Float) };
             dg.Nodes.push_back(call0);
             dg.Connections = { { { 10u, "Out" }, { dg.Nodes[0].ID, "Roughness" } } };
@@ -595,7 +595,7 @@ namespace {
             MaterialGraphDocument mg = MaterialGraph::Create("M_MissingHost");
             MaterialGraphNode callMiss{};
             callMiss.ID = 10u; callMiss.Type = "MaterialFunctionCall";
-            callMiss.Properties.push_back({ "functionPath", std::string("functions/DoesNotExist.kitematfunc") });
+            callMiss.Properties.push_back({ "functionPath", std::string("functions/DoesNotExist.kiteasset") });
             callMiss.Outputs = { MakePin("Out", MaterialValueType::Float) };
             mg.Nodes.push_back(callMiss);
             mg.Connections = { { { 10u, "Out" }, { mg.Nodes[0].ID, "Roughness" } } };
@@ -769,8 +769,8 @@ namespace {
                         std::string(tag) + ": M_TimeWPOCaster Validate failed: " + valDiag.Code + " " + valDiag.Message);
         }
 
-        ok &= Check(MaterialGraph::Save(tempRoot / "materials/M_CutoutParity.kitemat", cutoutDoc), "Save M_CutoutParity");
-        ok &= Check(MaterialGraph::Save(tempRoot / "materials/M_TimeWPOCaster.kitemat", timeWpoDoc), "Save M_TimeWPOCaster");
+        ok &= Check(MaterialGraph::Save(tempRoot / "materials/M_CutoutParity.kiteasset", cutoutDoc), "Save M_CutoutParity");
+        ok &= Check(MaterialGraph::Save(tempRoot / "materials/M_TimeWPOCaster.kiteasset", timeWpoDoc), "Save M_TimeWPOCaster");
 
         {
             RHISceneRenderer renderer;
@@ -856,7 +856,7 @@ namespace {
                 frontRec.NativeView = cubeView;
                 RenderMaterialRecord cutMat{};
                 cutMat.UseMaterialGraph = true;
-                cutMat.MaterialPath = "materials/M_CutoutParity.kitemat";
+                cutMat.MaterialPath = "materials/M_CutoutParity.kiteasset";
                 cutWorld.EmplaceMeshInstance(frontInst, frontRec, cutMat);
             }
 
@@ -943,7 +943,7 @@ namespace {
 
                 RenderMaterialRecord wpoMat{};
                 wpoMat.UseMaterialGraph = true;
-                wpoMat.MaterialPath = "materials/M_TimeWPOCaster.kitemat";
+                wpoMat.MaterialPath = "materials/M_TimeWPOCaster.kiteasset";
 
                 RenderMeshInstance caster{};
                 caster.EntityID = 202u; caster.StableUUID = 202ull;

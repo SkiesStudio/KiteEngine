@@ -748,7 +748,7 @@ namespace Kite {
                         if (meshFile) {
                             const std::string mExt = ToLowerAscii(PathToUtf8(meshFile->AbsolutePath.extension()));
                             const bool isLintableMesh =
-                                (mExt == ".kite" || mExt == ".kitemesh" || mExt == ".kitebin" ||
+                                (mExt == ".kitebin" ||
                                  (mExt == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(meshFile->AbsolutePath)) == AssetKind::Mesh));
                             if (isLintableMesh) {
                                 KiteMeshSource meshSrc;
@@ -1459,8 +1459,7 @@ namespace Kite {
                 }
 
                 const bool isStaticMeshFile =
-                    (extLower == ".kite" || extLower == ".kitemesh" ||
-                     (extLower == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(file.AbsolutePath)) == AssetKind::Mesh));
+                    (extLower == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(file.AbsolutePath)) == AssetKind::Mesh);
                 if (isStaticMeshFile) {
                     ++reachableStaticMeshCount;
                     KiteMeshSource singleMesh;
@@ -2886,12 +2885,11 @@ namespace Kite {
                 }
             }
 
-            // Validate .kitefoliage / .kitefoliagespecies descriptors (F001-F006)
+            // Validate FoliageSpecies (.kiteasset) descriptors (F001-F006)
             for (const auto& spFile : snapshot.Files) {
                 const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(spFile.RelativePath).extension()));
                 const bool isSpeciesFile =
-                    (extLower == ".kitefoliage" || extLower == ".kitefoliagespecies" ||
-                     (extLower == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(spFile.AbsolutePath)) == AssetKind::FoliageSpecies));
+                    (extLower == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(spFile.AbsolutePath)) == AssetKind::FoliageSpecies);
                 if (!isSpeciesFile) continue;
 
                 const std::vector<std::string> spFallbackProv = { spFile.RelativePath };
@@ -2905,7 +2903,7 @@ namespace Kite {
                         spFile.RelativePath,
                         "FoliageSpeciesAsset",
                         spFile.RelativePath,
-                        "Failed to parse .kitefoliage species descriptor",
+                        "Failed to parse FoliageSpecies descriptor",
                         spProv
                     });
                     continue;
@@ -3080,7 +3078,7 @@ namespace Kite {
                 return ToLowerAscii(PathToUtf8(PathFromUtf8(f.RelativePath).extension()));
             };
             auto isMaterialAssetExt = [](std::string_view ext) -> bool {
-                return ext == ".kiteasset" || ext == ".kitemat" || ext == ".kitematinst" || ext == ".kitematfunc";
+                return ext == ".kiteasset";
             };
 
             auto findSnapshotFileByRef = [&](std::string_view rawRef,

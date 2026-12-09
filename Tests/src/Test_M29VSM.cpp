@@ -239,7 +239,7 @@ namespace {
                 return count > 0 ? (lumaSum / static_cast<float>(count)) : -1.0f;
             };
 
-            const std::filesystem::path decalMatPath = scratchDir / "vsm_decal_red.kitemat";
+            const std::filesystem::path decalMatPath = scratchDir / "vsm_decal_red.kiteasset";
             WriteTextFile(decalMatPath,
                 "MaterialAsset:\n"
                 "  AlbedoColor: [0.90, 0.15, 0.10, 1.0]\n"

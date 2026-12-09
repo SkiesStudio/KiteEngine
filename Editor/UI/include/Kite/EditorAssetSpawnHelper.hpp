@@ -18,7 +18,7 @@ namespace Kite {
     };
 
     /**
-     * @brief Returns true if the asset path is a spawnable Prefab or 3D Model (.kiteasset/.kitemesh/.kite/.obj/.gltf/.glb/.fbx).
+     * @brief Returns true if the asset path is a spawnable Prefab or 3D Model (.kiteasset/.obj/.gltf/.glb/.fbx).
      */
     bool IsSpawnableSceneAsset(const std::filesystem::path& path);
 

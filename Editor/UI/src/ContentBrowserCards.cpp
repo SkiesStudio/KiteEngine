@@ -29,9 +29,6 @@ namespace Kite {
             return static_cast<char>(std::tolower(c));
         });
 
-        if (ext == ".kitemesh" || ext == ".kite") {
-            return { CBAssetKind::Model3D, EditorIconId::Mesh, "3D Mesh", "MESH", EditorTheme::ToU32(EditorTheme::CatMesh) };
-        }
         if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
             return { CBAssetKind::Model3D, EditorIconId::Mesh, "3D Mesh", "3D", EditorTheme::ToU32(EditorTheme::CatMesh) };
         }
@@ -41,14 +38,11 @@ namespace Kite {
         if (ext == ".hlsl" || ext == ".vert" || ext == ".frag" || ext == ".glsl" || ext == ".comp") {
             return { CBAssetKind::Shader, EditorIconId::Sparkles, "Shader", "SHADER", EditorTheme::ToU32(EditorTheme::CatShader) };
         }
-        if (ext == ".kitescene" || ext == ".scene") {
+        if (ext == ".kitescene") {
             return { CBAssetKind::Scene, EditorIconId::Globe, "Kite Scene", "SCENE", EditorTheme::ToU32(EditorTheme::CatScene) };
         }
         if (ext == ".kiteproj") {
             return { CBAssetKind::Project, EditorIconId::Layout, "Kite Project", "PROJECT", EditorTheme::ToU32(EditorTheme::AccentPrimary) };
-        }
-        if (ext == ".physmat") {
-            return { CBAssetKind::PhysicsMaterial, EditorIconId::SphereCollider, "Physics Material", "PHYSMAT", EditorTheme::ToU32(EditorTheme::CatAnimation) };
         }
         if (ext == ".cpp" || ext == ".h" || ext == ".hpp" || ext == ".lua" || ext == ".py") {
             return { CBAssetKind::Script, EditorIconId::Script, "Source Code", "SCRIPT", EditorTheme::ToU32(EditorTheme::CatScript) };
@@ -56,7 +50,7 @@ namespace Kite {
         if (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") {
             return { CBAssetKind::Audio, EditorIconId::Audio, "Audio Clip", "AUDIO", EditorTheme::ToU32(EditorTheme::CatAudio) };
         }
-        if (ext == ".fga" || ext == ".kitevfield") {
+        if (ext == ".fga") {
             return { CBAssetKind::Other, EditorIconId::VFX, "Vector Field", "VFLD", EditorTheme::ToU32(EditorTheme::CatVFX) };
         }
         if (ext == ".kiteasset") {

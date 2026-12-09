@@ -121,9 +121,9 @@ namespace Kite {
                         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                         const bool isNativeAssetMesh =
                             (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(p)) == AssetKind::Mesh);
-                        if (isNativeAssetMesh || ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                        if (isNativeAssetMesh || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
                             mc.AssetPath = p.string();
-                            if (isNativeAssetMesh || ext == ".kitemesh" || ext == ".kite") {
+                            if (isNativeAssetMesh) {
                                 auto loaded = AssetSerializer::LoadMesh(p);
                                 if (loaded.Success) {
                                     mc.Source = std::make_shared<KiteMeshSource>(loaded.SourceData);
@@ -438,7 +438,7 @@ namespace Kite {
                 if (ImGui::IsItemDeactivatedAfterEdit()) assignMaterialPath(PathFromUtf8(matPathBuf));
                 ImGui::SameLine();
                 if (ImGui::Button("...##BrowseDecalMat")) {
-                    const std::string selected = FileDialogs::OpenFile("Kite Material Asset (*.kiteasset;*.kitemat)\0*.kiteasset;*.kitemat\0All Files (*.*)\0*.*\0");
+                    const std::string selected = FileDialogs::OpenFile("Kite Material Asset (*.kiteasset)\0*.kiteasset\0All Files (*.*)\0*.*\0");
                     if (!selected.empty()) assignMaterialPath(PathFromUtf8(selected));
                 }
                 ImGui::SameLine();

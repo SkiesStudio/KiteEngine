@@ -783,14 +783,14 @@ namespace {
             meshEnt.AddComponent<TransformComponent>();
             meshEnt.AddComponent<MeshComponent>();
             auto& mc = meshEnt.AddComponent<MaterialComponent>();
-            mc.AssetPath = "materials/bad_vsplat.kitemat";
+            mc.AssetPath = "materials/bad_vsplat.kiteasset";
             mc.UseMaterialGraph = true;
 
             Entity terrEnt = lintScene.CreateEntity("BadTerrain");
             terrEnt.AddComponent<TransformComponent>();
             const std::string badTerrainPayload =
                 "terrain-native-v2 33 33 33 32 0.01 0 -20 40 0.85 0.05 h:5465727261696e - "
-                "h:7465727261696e5f6261642e6b6974657465727261696e h:" + HexEncodeStr("materials/bad_vsplat.kitemat") +
+                "h:7465727261696e5f6261642e6b6974657465727261696e h:" + HexEncodeStr("materials/bad_vsplat.kiteasset") +
                 " 1 h:4c6179657230 - - - h:5465727261696e 0.25 1.0 0.0 0.4 0.5 0.3 0 90 -1000 1000";
             lintScene.StorePassiveSection(
                 terrEnt,
@@ -813,9 +813,9 @@ namespace {
         }
         MaterialGraphDiagnostic matSaveDiag{};
         const bool savedMat = MaterialGraph::Save(
-            lintAssetDir / "materials" / "bad_vsplat.kitemat",
+            lintAssetDir / "materials" / "bad_vsplat.kiteasset",
             BuildVirtualSplatMaterialGraph(true), &matSaveDiag);
-        ok &= Check(savedMat, "MaterialGraph::Save bad_vsplat.kitemat failed: " + matSaveDiag.Message);
+        ok &= Check(savedMat, "MaterialGraph::Save bad_vsplat.kiteasset failed: " + matSaveDiag.Message);
         const AssetLintReport lintRep = AssetLinter::LintProject(lintProjDir / "TestM44.kiteproj");
         bool sawG007 = false, sawG008 = false;
         for (const auto& d : lintRep.Diagnostics) {
@@ -991,7 +991,7 @@ namespace {
         auto& renderer = scoped.Ren;
 
         const MaterialGraphDocument doc = BuildVirtualSplatMaterialGraph(false);
-        static constexpr const char* kMatUri = "materials/m44_virtual_splat_parity.kitemat";
+        static constexpr const char* kMatUri = "materials/m44_virtual_splat_parity.kiteasset";
         struct MatCleanup {
             CustomProgramCache& Cache;
             ~MatCleanup() { Cache.ClearPublishedMaterialGraph(kMatUri); }

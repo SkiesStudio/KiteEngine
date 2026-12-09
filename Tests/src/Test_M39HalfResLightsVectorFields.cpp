@@ -1073,8 +1073,8 @@ namespace {
                 ScopedTempDir vfDir(std::string("KiteM39_GpuVFTest_") + tag);
                 const std::filesystem::path vfPathA = vfDir.Path / "vf_a.fga";
                 const std::filesystem::path vfPathB = vfDir.Path / "vf_b.fga";
-                const std::filesystem::path vfKtdcA = vfDir.Path / "vf_a.kitevfield";
-                const std::filesystem::path vfKtdcB = vfDir.Path / "vf_b.kitevfield";
+                const std::filesystem::path vfKtdcA = vfDir.Path / "vf_a.vfld";
+                const std::filesystem::path vfKtdcB = vfDir.Path / "vf_b.vfld";
 
                 const std::string fgaA = BuildSyntheticFGA(4u, 4u, 4u, glm::vec3(-4.0f), glm::vec3(4.0f), true);
                 const std::string fgaB = BuildSyntheticFGA(4u, 4u, 4u, glm::vec3(-4.0f), glm::vec3(4.0f), false);

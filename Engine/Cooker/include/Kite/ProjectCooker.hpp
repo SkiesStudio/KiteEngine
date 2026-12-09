@@ -24,7 +24,7 @@ namespace Kite {
         std::filesystem::path AssetDirectory;              // Path to assets root (if empty, auto-detected via FileSystem)
         std::filesystem::path OutputDirectory = "Export";  // Target export directory
         std::string PackageName = "Data.kitepak";          // Name of monolithic package archive
-        bool BakeMeshesToBinary = true;                    // Pre-compile text .kite to fast binary .kitebin
+        bool BakeMeshesToBinary = true;                    // Pre-compile text .kiteasset meshes to fast binary .kitebin
         bool CookTextures = true;                          // Compress/cook textures into .kitetex + CookManifest
         bool CookPhysicsShapes = true;                     // Cook Mesh/ConvexHull colliders into derived/phys/*.kitephys + CookManifest
         bool CookNavMeshes = true;                         // Cook NavMeshVolumes into *.kitenav via DerivedCacheStore into Data.kitepak

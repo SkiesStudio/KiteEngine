@@ -528,7 +528,7 @@ bool Test_LruSplatPoolAndStreamingUpload(Kite::PluginServiceSession& session,
     terrain.ChunkSize = 33u; // 4x4 = 16 chunks
     terrain.SplatResolutionPerChunk = 16u;
     terrain.Spacing = 2.0f;
-    terrain.MaterialPath = "materials/TestTerrainMat.kitemat";
+    terrain.MaterialPath = "materials/TestTerrainMat.kiteasset";
     terrain.EnsureRuntimeStorage(true);
     for (std::uint32_t ci = 0u; ci < terrain.ChunkCount(); ++ci) {
         std::fill(terrain.Chunks[ci].Splat0RGBA.begin(), terrain.Chunks[ci].Splat0RGBA.end(), static_cast<std::uint8_t>((ci * 17u) & 0xFFu));
@@ -717,7 +717,7 @@ bool Test_HlodPerChildMaskingAndMaterialBinding() {
     t.ChunkSize = 33u; // 4x4 chunks = 1 HLOD superchunk
     t.SplatResolutionPerChunk = 16u;
     t.Spacing = 2.0f;
-    t.MaterialPath = "materials/HlodTestMat.kitemat";
+    t.MaterialPath = "materials/HlodTestMat.kiteasset";
     t.Layers = {
         KiteTerrain::TerrainLayerInfo{"Grass", {}, {}, {}, "Grass", 0.5f, 1.0f, 0.0f, {0.2f, 0.8f, 0.3f}}
     };
@@ -758,7 +758,7 @@ bool Test_HlodPerChildMaskingAndMaterialBinding() {
 
     // Bind check on uploaded HLOD proxy
     const std::uint64_t hlodProxyId = hlod.GetSuperChunks()[0].RenderProxyId;
-    ok &= Check(hlodProxyId != 0u && mockProc.Proxies[hlodProxyId].MaterialPath == "materials/HlodTestMat.kitemat" &&
+    ok &= Check(hlodProxyId != 0u && mockProc.Proxies[hlodProxyId].MaterialPath == "materials/HlodTestMat.kiteasset" &&
                     mockProc.Proxies[hlodProxyId].TexOverrides.count("AlbedoArray") > 0u,
                 "HLOD proxy must receive Terrain material path and Texture2DArray bindings");
 

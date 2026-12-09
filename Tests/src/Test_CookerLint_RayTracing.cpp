@@ -166,11 +166,11 @@ bool RunM47CookerAndLintTests() {
                         false, nullptr, false, nullptr, true, nullptr),
                     "Cook dense mesh without RTPR: " + cookErr);
         std::string ioErr;
-        ok &= Check(FileSystem::WriteBinaryFileAtomically(tmp.Root / "assets/dense_no_rtpr.kitemesh",
+        ok &= Check(FileSystem::WriteBinaryFileAtomically(tmp.Root / "assets/dense_no_rtpr.kitebin",
                                                           noRtprBytes.data(), noRtprBytes.size(), &ioErr),
-                    "Write dense_no_rtpr.kitemesh");
+                    "Write dense_no_rtpr.kitebin");
         ok &= Check(writeProj(true), "Write RT-enabled project");
-        ok &= Check(WriteRTScene(tmp.Root / "assets/Start.kitescene", "dense_no_rtpr.kitemesh"), "Write R001 scene");
+        ok &= Check(WriteRTScene(tmp.Root / "assets/Start.kitescene", "dense_no_rtpr.kitebin"), "Write R001 scene");
 
         AssetLintOptions opts{};
         opts.ProfileName = "Shipping";
@@ -189,9 +189,9 @@ bool RunM47CookerAndLintTests() {
                         gridA, SHA256Digest{}, rtprCookReq, true, validWithRtpr, cookErr, nullptr,
                         false, nullptr, false, nullptr, true, nullptr),
                     "Cook dense mesh with valid RTPR: " + cookErr);
-        ok &= Check(FileSystem::WriteBinaryFileAtomically(tmp.Root / "assets/dense_no_rtpr.kitemesh",
+        ok &= Check(FileSystem::WriteBinaryFileAtomically(tmp.Root / "assets/dense_no_rtpr.kitebin",
                                                           validWithRtpr.data(), validWithRtpr.size(), &ioErr),
-                    "Overwrite dense_no_rtpr.kitemesh with valid RTPR");
+                    "Overwrite dense_no_rtpr.kitebin with valid RTPR");
         {
             const AssetLintReport rep = AssetLinter::LintProject(projPath, opts);
             ok &= Check(!HasDiag(rep, CookGraphDiagnosticSeverity::Error, "R001") &&
@@ -224,9 +224,9 @@ bool RunM47CookerAndLintTests() {
         std::vector<uint8_t> staleBytes;
         ok &= Check(SectionedBinaryWriter::Serialize("MESH", SHA256Digest{}, sections, staleBytes, 0u, &cookErr),
                     "Serialize stale RTPR container");
-        ok &= Check(FileSystem::WriteBinaryFileAtomically(tmp.Root / "assets/dense_no_rtpr.kitemesh",
+        ok &= Check(FileSystem::WriteBinaryFileAtomically(tmp.Root / "assets/dense_no_rtpr.kitebin",
                                                           staleBytes.data(), staleBytes.size(), &ioErr),
-                    "Overwrite dense_no_rtpr.kitemesh with stale RTPR");
+                    "Overwrite dense_no_rtpr.kitebin with stale RTPR");
         {
             const AssetLintReport rep = AssetLinter::LintProject(projPath, opts);
             ok &= Check(!rep.Passed() && HasDiag(rep, CookGraphDiagnosticSeverity::Error, "R001"),

@@ -345,10 +345,10 @@ namespace {
         }
 
         MaterialGraphDiagnostic saveDiag{};
-        ok &= Check(MaterialGraph::Save(assetsDir / "materials/bad_disp.kitemat", MakeDisplacementGraph(false, 0.4f), &saveDiag),
-                    "Save bad_disp.kitemat failed: " + saveDiag.Message);
-        ok &= Check(MaterialGraph::Save(assetsDir / "materials/large_disp.kitemat", MakeDisplacementGraph(true, 3.5f), &saveDiag),
-                    "Save large_disp.kitemat failed: " + saveDiag.Message);
+        ok &= Check(MaterialGraph::Save(assetsDir / "materials/bad_disp.kiteasset", MakeDisplacementGraph(false, 0.4f), &saveDiag),
+                    "Save bad_disp.kiteasset failed: " + saveDiag.Message);
+        ok &= Check(MaterialGraph::Save(assetsDir / "materials/large_disp.kiteasset", MakeDisplacementGraph(true, 3.5f), &saveDiag),
+                    "Save large_disp.kiteasset failed: " + saveDiag.Message);
 
         CookedScorecardAsset cleanAsset{}, badRtprAsset{};
         ok &= CookScorecardAsset(MakeWavyGridSource(16u, 4.0f, 0.25f, "LintCleanMesh"), true, true, 128u,
@@ -373,10 +373,10 @@ namespace {
             scn << "Scene: LintM44D\nEntities:\n"
                 << "  - Entity: 1001\n    TagComponent:\n      Tag: BadDispAndBadRTPR\n"
                 << "    MeshInstance3D:\n      AssetPath: \"meshes/bad_rtpr.kitebin\"\n"
-                << "    MaterialComponent:\n      AssetPath: \"materials/bad_disp.kitemat\"\n"
+                << "    MaterialComponent:\n      AssetPath: \"materials/bad_disp.kiteasset\"\n"
                 << "  - Entity: 1002\n    TagComponent:\n      Tag: LargeDispAndCleanMesh\n"
                 << "    MeshInstance3D:\n      AssetPath: \"meshes/clean_vpag_rtpr.kitebin\"\n"
-                << "    MaterialComponent:\n      AssetPath: \"materials/large_disp.kitemat\"\n";
+                << "    MaterialComponent:\n      AssetPath: \"materials/large_disp.kiteasset\"\n";
             std::string writeErr;
             ok &= Check(FileSystem::WriteTextFileAtomically(assetsDir / "Start.kitescene", scn.str(), &writeErr),
                         "Write Start.kitescene failed: " + writeErr);
@@ -386,11 +386,11 @@ namespace {
         bool sawG009Error = false, sawG009Warn = false, sawG010Error = false, sawCleanError = false;
         for (const auto& d : rep.Diagnostics) {
             if (d.Code == "G009" && d.Severity == CookGraphDiagnosticSeverity::Error &&
-                d.SourcePath.find("bad_disp.kitemat") != std::string::npos) {
+                d.SourcePath.find("bad_disp.kiteasset") != std::string::npos) {
                 sawG009Error = true;
             }
             if (d.Code == "G009" && d.Severity == CookGraphDiagnosticSeverity::Warning &&
-                d.SourcePath.find("large_disp.kitemat") != std::string::npos) {
+                d.SourcePath.find("large_disp.kiteasset") != std::string::npos) {
                 sawG009Warn = true;
             }
             if (d.Code == "G010" && d.Severity == CookGraphDiagnosticSeverity::Error &&

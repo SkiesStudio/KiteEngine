@@ -113,7 +113,7 @@ bool FoliageSpeciesAsset::Deserialize(std::string_view source, FoliageSpeciesAss
     AssetDocument doc;
     std::string err;
     if (!AssetDSL::ParseSource(source, doc, &err) || !doc.IsValid() || !doc.Root) {
-        KITE_ERROR("FoliageSpeciesAsset: Failed to parse .kitefoliage: {0}", err);
+        KITE_ERROR("FoliageSpeciesAsset: Failed to parse FoliageSpecies .kiteasset: {0}", err);
         return false;
     }
     if (doc.Kind != AssetKind::FoliageSpecies && doc.Root->Type != "FoliageSpecies") {

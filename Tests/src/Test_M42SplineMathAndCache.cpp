@@ -390,10 +390,10 @@ bool Test_SchemaV3AndCookerParity() {
     s.DeformerVerticalOffset = -0.5f;
     s.DeformerRangeStart = 0.1f;
     s.DeformerRangeEnd = 0.9f;
-    s.DeformerMaterialPath = "Assets/Mats/Rail.kitemat";
-    s.DeformerStartCapMeshPath = "Assets/Meshes/CapStart.kitemesh";
-    s.DeformerEndCapMeshPath = "Assets/Meshes/CapEnd.kitemesh";
-    s.MaterialSlots = {"Assets/Mats/Asphalt.kitemat", "Assets/Mats/Curb.kitemat"};
+    s.DeformerMaterialPath = "Assets/Mats/Rail.kiteasset";
+    s.DeformerStartCapMeshPath = "Assets/Meshes/CapStart.kiteasset";
+    s.DeformerEndCapMeshPath = "Assets/Meshes/CapEnd.kiteasset";
+    s.MaterialSlots = {"Assets/Mats/Asphalt.kiteasset", "Assets/Mats/Curb.kiteasset"};
     s.AttributeNames[0] = "TrafficSpeed";
     s.AttributeNames[3] = "Wetness";
     s.ControlPoints[0].TangentMode = KiteSpline::SplineKnotTangentMode::Aligned;
@@ -412,7 +412,7 @@ bool Test_SchemaV3AndCookerParity() {
                 r.StartCap && r.EndCap &&
                 r.DeformerAxis == KiteSpline::SplineDeformAxis::NegX &&
                 r.DeformerScaleToWidth &&
-                r.MaterialSlots.size() == 2u && r.MaterialSlots[1] == "Assets/Mats/Curb.kitemat" &&
+                r.MaterialSlots.size() == 2u && r.MaterialSlots[1] == "Assets/Mats/Curb.kiteasset" &&
                 r.AttributeNames[0] == "TrafficSpeed" && r.AttributeNames[3] == "Wetness" &&
                 r.ControlPoints[0].TangentMode == KiteSpline::SplineKnotTangentMode::Aligned &&
                 std::abs(r.ControlPoints[0].HeightScale - 1.75f) < 1e-4f &&
@@ -607,7 +607,7 @@ bool Test_BVHAndRuntimeCaches() {
     meshSrc.Indices = {0, 3, 2, 0, 2, 1};
     meshSrc.BoundingSize = {2, 0.1f, 2};
     meshSrc.HalfExtent = {1, 0.05f, 1};
-    Kite::AssetSerializer::SaveToKiteText(tempDir / "Meshes" / "Guard.kite", meshSrc);
+    Kite::AssetSerializer::SaveToKiteText(tempDir / "Meshes" / "Guard.kiteasset", meshSrc);
     const std::filesystem::path prevAssetDir = Kite::FileSystem::GetAssetDirectory();
     Kite::FileSystem::SetAssetDirectory(tempDir);
 
@@ -639,7 +639,7 @@ bool Test_BVHAndRuntimeCaches() {
         ok &= Check(rawSpline != nullptr, "Resolve CachedSpline raw pointer");
 
         // Deformer mesh RAM cache check
-        fnSetDeformer(rawSpline, "Meshes/Guard.kite");
+        fnSetDeformer(rawSpline, "Meshes/Guard.kiteasset");
         fnRebuildNow(rawSpline);
         fnRebuildNow(rawSpline);
         fnRebuildNow(rawSpline);

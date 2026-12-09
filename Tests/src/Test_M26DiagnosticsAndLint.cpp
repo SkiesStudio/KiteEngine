@@ -798,7 +798,7 @@ namespace {
             { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }
         };
         nmMesh.Indices = { 0, 1, 2,  0, 1, 3,  0, 1, 4 }; // edge (0,1) incident to 3 triangles
-        bool ok = Check(AssetSerializer::SaveToKiteText(root / "assets/nm.kite", nmMesh), "Save nm.kite");
+        bool ok = Check(AssetSerializer::SaveToKiteText(root / "assets/nm.kiteasset", nmMesh), "Save nm.kiteasset");
 
         KiteMeshSource bigGrid;
         bigGrid.Name = "Grid";
@@ -810,7 +810,7 @@ namespace {
                 uint32_t i00 = z * 9 + x;
                 bigGrid.Indices.insert(bigGrid.Indices.end(), { i00, i00 + 9, i00 + 1, i00 + 1, i00 + 9, i00 + 10 });
             }
-        ok &= Check(AssetSerializer::SaveToKiteText(root / "assets/grid.kite", bigGrid), "Save grid.kite");
+        ok &= Check(AssetSerializer::SaveToKiteText(root / "assets/grid.kiteasset", bigGrid), "Save grid.kiteasset");
 
         MaterialGraphDocument mat = MaterialGraph::Create("SubsurfaceSmoke");
         mat.Identity = 92001ull;
@@ -834,9 +834,9 @@ namespace {
         {
             std::string s =
                 "Scene: SmokeScene\nEntities:\n"
-                "  - Entity: 1\n    MeshInstance3D:\n      AssetPath: \"nm.kite\"\n"
+                "  - Entity: 1\n    MeshInstance3D:\n      AssetPath: \"nm.kiteasset\"\n"
                 "    MaterialComponent:\n      AssetPath: \"subsurf.kiteasset\"\n"
-                "  - Entity: 2\n    MeshInstance3D:\n      AssetPath: \"grid.kite\"\n";
+                "  - Entity: 2\n    MeshInstance3D:\n      AssetPath: \"grid.kiteasset\"\n";
             ok &= Check(FileSystem::WriteTextFileAtomically(root / "assets/Start.kitescene", s, &ioErr),
                         "Write smoke scene");
         }

@@ -49,7 +49,7 @@ namespace Kite {
         // Build directly from a list of triangles
         KITE_API bool BuildFromTriangles(const std::vector<ParticleMeshTriangle>& triangles);
 
-        // VFS-resolved mesh loader supporting .kitemesh/.kite/.kitebin, .kiteasset (Mesh/SkeletalMesh), and .skelgeom v3
+        // VFS-resolved mesh loader supporting .kitebin, .kiteasset (Mesh/SkeletalMesh), and .skelgeom v3
         KITE_API bool LoadFromVFS(const std::string& vfsPath);
 
         // In-memory binary codecs for .kitebin (v1/v2) and .skelgeom (v3)

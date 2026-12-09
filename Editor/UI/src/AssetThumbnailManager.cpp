@@ -204,7 +204,7 @@ namespace Kite {
 
         // Check if path is supported 3D format
         const auto kind=ext==".kiteasset"?AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)):AssetKind::Unknown;
-        bool isSupported = ((ext == ".kiteasset" && (kind==AssetKind::Material||kind==AssetKind::Mesh)) || ext == ".kitemesh" || ext == ".kite" || ext == ".kitebin" ||
+        bool isSupported = ((ext == ".kiteasset" && (kind == AssetKind::Material || kind == AssetKind::Mesh)) || ext == ".kitebin" ||
                             ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         if (!isSupported) {
             return 0;

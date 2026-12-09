@@ -176,7 +176,7 @@ namespace Kite {
         static constexpr uint32_t KITEBIN_BASE_SCHEMA_VERSION = 3;
         static constexpr uint32_t KITEBIN_M23_OPTIONAL_SCHEMA_VERSION = 1;
 
-        // Structured text format (.kite) - AI & Human Editable
+        // Structured text format (.kiteasset Mesh DSL) - AI & Human Editable
         KITE_API static bool SaveToKiteText(const std::filesystem::path& path, const KiteMeshSource& mesh);
         KITE_API static bool LoadFromKiteText(const std::filesystem::path& path, KiteMeshSource& outMesh);
 
@@ -223,7 +223,7 @@ namespace Kite {
         // High-level smart loader with automatic cache validation & re-baking
         KITE_API static KiteLoadedMesh LoadMesh(const std::filesystem::path& kiteTextPath);
 
-        // Save multi-part package manifest (.kite)
+        // Save multi-part package manifest (.kiteasset)
         KITE_API static bool SavePackageManifest(const std::filesystem::path& manifestPath,
                                         const std::string& packageName,
                                         const std::vector<KitePackagePart>& parts,
@@ -233,7 +233,7 @@ namespace Kite {
         // Smart loader supporting both single mesh and multi-part package
         KITE_API static KiteLoadedPackage LoadPackage(const std::filesystem::path& kitePath);
 
-        // Export mesh data to .kite text file & binary cache
+        // Export mesh data to .kiteasset text file & binary cache
         KITE_API static bool ExportMeshToKite(const std::filesystem::path& kiteTextPath,
                                      const std::string& name,
                                      const std::vector<glm::vec3>& vertices,
@@ -248,7 +248,7 @@ namespace Kite {
         // Helper to locate or create cache path in .cache/ subfolder
         KITE_API static std::filesystem::path GetCachePathFor(const std::filesystem::path& kiteTextPath);
 
-        // Convert an OBJ model into .kite structured text + auto-baked .kitebin cache
+        // Convert an OBJ model into .kiteasset structured text + auto-baked .kitebin cache
         KITE_API static bool ConvertOBJToKite(const std::filesystem::path& objPath,
                                      const std::filesystem::path& outKitePath,
                                      bool splitSubmeshes = true,
@@ -257,7 +257,7 @@ namespace Kite {
                                      const glm::vec4& color1 = glm::vec4(0.85f, 0.88f, 0.92f, 1.0f),
                                      const glm::vec4& color2 = glm::vec4(0.65f, 0.70f, 0.76f, 1.0f));
 
-        // Convert glTF 2.0 (.gltf / .glb) into .kite structured text + auto-baked .kitebin cache
+        // Convert glTF 2.0 (.gltf / .glb) into .kiteasset structured text + auto-baked .kitebin cache
         KITE_API static bool ConvertGLTFToKite(const std::filesystem::path& gltfPath,
                                       const std::filesystem::path& outKitePath,
                                       bool splitSubmeshes = true,
@@ -266,7 +266,7 @@ namespace Kite {
                                       const glm::vec4& color1 = glm::vec4(0.85f, 0.88f, 0.92f, 1.0f),
                                       const glm::vec4& color2 = glm::vec4(0.65f, 0.70f, 0.76f, 1.0f));
 
-        // Convert FBX model (.fbx) into .kite structured text + auto-baked .kitebin cache
+        // Convert FBX model (.fbx) into .kiteasset structured text + auto-baked .kitebin cache
         KITE_API static bool ConvertFBXToKite(const std::filesystem::path& fbxPath,
                                      const std::filesystem::path& outKitePath,
                                      bool splitSubmeshes = true,
@@ -290,10 +290,10 @@ namespace Kite {
             size_t FailedCount = 0;
         };
 
-        // Recursively inspect and re-bake modified .kite assets in a directory
+        // Recursively inspect and re-bake modified .kiteasset mesh assets in a directory
         KITE_API static AssetCompileResult CompileAssetDirectory(const std::filesystem::path& assetDirectory, bool forceRebakeAll = false);
 
-        // Reverse Mesh Export: Export .kite / .kitebin meshes back into Wavefront .obj format
+        // Reverse Mesh Export: Export .kiteasset / .kitebin meshes back into Wavefront .obj format
         KITE_API static bool ConvertKiteToOBJ(const std::filesystem::path& kitePath,
                                      const std::filesystem::path& outObjPath = {});
 

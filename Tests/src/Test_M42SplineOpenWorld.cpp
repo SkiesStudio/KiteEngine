@@ -635,7 +635,7 @@ bool Test_LiveRuntimeWave2() {
         sc.TargetSplineEntityUUID = chunkUuid;
         sc.DistributionMode = static_cast<std::uint32_t>(KiteSpline::SplineScatterMode::AlongCurve);
         sc.Spacing = 10.0f;
-        sc.MeshPath = "Meshes/Post.kite";
+        sc.MeshPath = "Meshes/Post.kiteasset";
         Kite::Entity scEnt = scene.CreateEntity("GuardPosts");
         scEnt.AddComponent<Kite::TransformComponent>(glm::vec3{0.0f});
         const std::uint64_t scUuid = static_cast<std::uint64_t>(scEnt.GetUUID());

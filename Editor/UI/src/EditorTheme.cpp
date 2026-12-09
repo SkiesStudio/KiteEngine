@@ -162,7 +162,7 @@ namespace Kite::EditorTheme {
 
         if (k.find("folder") != std::string::npos || k == "dir" || k == "directory")
             return CatFolder;
-        if (k.find("material") != std::string::npos || k == ".kitemat" || k == "mat")
+        if (k.find("material") != std::string::npos || k == "mat")
             return CatMaterial;
         if (k.find("shader") != std::string::npos || k == ".hlsl" || k == ".kiteshader")
             return CatShader;
@@ -170,19 +170,18 @@ namespace Kite::EditorTheme {
             k == ".png" || k == ".jpg" || k == ".jpeg" || k == ".tga" || k == ".dds" || k == ".hdr" || k == ".exr")
             return CatTexture;
         if (k.find("mesh") != std::string::npos || k.find("model") != std::string::npos ||
-            k == ".obj" || k == ".fbx" || k == ".gltf" || k == ".glb" || k == ".kitemesh")
+            k == ".obj" || k == ".fbx" || k == ".gltf" || k == ".glb")
             return CatMesh;
-        if (k.find("scene") != std::string::npos || k == ".kitescene" || k == ".scene")
+        if (k.find("scene") != std::string::npos || k == ".kitescene")
             return CatScene;
         if (k.find("audio") != std::string::npos || k.find("sound") != std::string::npos ||
             k == ".wav" || k == ".ogg" || k == ".mp3")
             return CatAudio;
-        if (k.find("anim") != std::string::npos || k == ".kiteanim")
+        if (k.find("anim") != std::string::npos)
             return CatAnimation;
         if (k.find("vfx") != std::string::npos || k.find("particle") != std::string::npos)
             return CatVFX;
-        if (k.find("prefab") != std::string::npos || k.find("assembly") != std::string::npos ||
-            k == ".kiteprefab" || k == ".kiteasm")
+        if (k.find("prefab") != std::string::npos || k.find("assembly") != std::string::npos)
             return CatPrefab;
         if (k.find("ui") != std::string::npos || k.find("canvas") != std::string::npos)
             return CatUI;

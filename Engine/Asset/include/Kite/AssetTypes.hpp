@@ -100,8 +100,7 @@ namespace Kite {
         std::string ext = path.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
 
-        if (ext == ".kitescene" || ext == ".scene") return AssetType::Scene;
-        if (ext == ".kitefoliage") return AssetType::FoliageSpecies;
+        if (ext == ".kitescene") return AssetType::Scene;
         if (ext == ".kiteasset") {
             AssetKind kind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(path));
             switch (kind) {
@@ -128,11 +127,7 @@ namespace Kite {
                 default:                         return AssetType::None;
             }
         }
-        if (ext == ".kitemat" || ext == ".amat" || ext == ".mat") return AssetType::Material;
-        if (ext == ".kitematinst") return AssetType::MaterialInstance;
-        if (ext == ".kitematfunc") return AssetType::MaterialFunction;
-        if (ext == ".physmat") return AssetType::PhysicsMaterial;
-        if (ext == ".kite" || ext == ".kitemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") return AssetType::Mesh;
+        if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") return AssetType::Mesh;
         if (ext == ".kiteterrain") return AssetType::Terrain;
         if (ext == ".kitenav") return AssetType::NavMesh;
         if (ext == ".hpp" || ext == ".cpp" || ext == ".cs" || ext == ".lua") return AssetType::Script;

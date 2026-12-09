@@ -196,7 +196,7 @@ KiteFoliage::FoliageSpeciesRuntimeDesc MakeProceduralGrassSpecies(const char* id
     KiteFoliage::FoliageSpeciesRuntimeDesc sp{};
     sp.SpeciesId = id;
     sp.MaterialPath = "materials/grass.kiteasset";
-    sp.MeshPaths[0] = "meshes/grass.kite";
+    sp.MeshPaths[0] = "meshes/grass.kiteasset";
     sp.LODCount = 1u;
     sp.LODDistances = {25.0f, 50.0f, 100.0f, 150.0f};
     sp.CullDistance = 40.0f;
@@ -515,7 +515,7 @@ bool Test_AsyncVfsStreamingLwcZeroIdleUploadAndRamReclaim() {
                     KiteFoliage::FoliageSpeciesRuntimeDesc treeSp{};
                     treeSp.SpeciesId = "LwcPine";
                     treeSp.MaterialPath = "materials/pine.kiteasset";
-                    treeSp.MeshPaths[0] = "meshes/pine.kite";
+                    treeSp.MeshPaths[0] = "meshes/pine.kiteasset";
                     treeSp.LODCount = 1u;
                     treeSp.CullDistance = 250.0f;
                     saveVol->SpeciesPalette = {treeSp};
@@ -674,7 +674,7 @@ bool Test_PhysicsColliderPool400TiltedTrees() {
                 KiteFoliage::FoliageSpeciesRuntimeDesc tiltedPine{};
                 tiltedPine.SpeciesId = "TiltedPine";
                 tiltedPine.MaterialPath = "materials/pine.kiteasset";
-                tiltedPine.MeshPaths[0] = "meshes/pine.kite";
+                tiltedPine.MeshPaths[0] = "meshes/pine.kiteasset";
                 tiltedPine.EnableTrunkCollider = true;
                 tiltedPine.TrunkColliderRadius = 0.45f;
                 tiltedPine.TrunkColliderHeight = 6.0f;
@@ -802,7 +802,7 @@ bool Test_AssetLinterF005AndF006() {
         mesh.Indices = {0, 2, 4, 4, 2, 1, 1, 2, 5, 5, 2, 0, 4, 3, 0, 1, 3, 4, 5, 3, 1, 0, 3, 5};
         mesh.BoundingSize = {2.0f, 2.0f, 2.0f};
         mesh.HalfExtent = {1.0f, 1.0f, 1.0f};
-        ok &= Check(AssetSerializer::SaveToKiteText(tmpRoot / "assets/meshes/oak.kite", mesh),
+        ok &= Check(AssetSerializer::SaveToKiteText(tmpRoot / "assets/meshes/oak.kiteasset", mesh),
                     "Save test mesh for AssetLinter");
     }
     {
@@ -843,40 +843,40 @@ bool Test_AssetLinterF005AndF006() {
                     "Write Start.kitescene");
     }
 
-    // Bad F005 (.kitefoliagespecies): excessive ProceduralRingRadius (>160m) & DensityPerSqM (>64/sqm)
+    // Bad F005 (FoliageSpecies .kiteasset): excessive ProceduralRingRadius (>160m) & DensityPerSqM (>64/sqm)
     {
         FoliageSpeciesAsset sp5{};
         sp5.SpeciesId = "BadF005Grass";
         sp5.Name = "BadF005Grass";
         sp5.MaterialPath = "materials/oak.kiteasset";
-        sp5.MeshPaths[0] = "meshes/oak.kite";
+        sp5.MeshPaths[0] = "meshes/oak.kiteasset";
         sp5.IsProceduralOnly = true;
         sp5.ProceduralRingRadius = 250.0f;
         sp5.DensityPerSqM = 80.0f;
         sp5.SplatLayerWeights[0] = 1.0f;
-        ok &= Check(FoliageSpeciesAsset::Save(tmpRoot / "assets/foliage/bad_f005.kitefoliagespecies", sp5),
-                    "Save bad_f005.kitefoliagespecies");
+        ok &= Check(FoliageSpeciesAsset::Save(tmpRoot / "assets/foliage/bad_f005.kiteasset", sp5),
+                    "Save bad_f005.kiteasset");
     }
 
-    // Bad F006 (.kitefoliagespecies): inverted scale bounds + zero splat weights
+    // Bad F006 (FoliageSpecies .kiteasset): inverted scale bounds + zero splat weights
     {
         FoliageSpeciesAsset sp6{};
         sp6.SpeciesId = "BadF006Tree";
         sp6.Name = "BadF006Tree";
         sp6.MaterialPath = "materials/oak.kiteasset";
-        sp6.MeshPaths[0] = "meshes/oak.kite";
+        sp6.MeshPaths[0] = "meshes/oak.kiteasset";
         sp6.MinScale = 2.5f;
         sp6.MaxScale = 1.0f;
         sp6.SplatLayerWeights.fill(0.0f);
-        ok &= Check(FoliageSpeciesAsset::Save(tmpRoot / "assets/foliage/bad_f006.kitefoliagespecies", sp6),
-                    "Save bad_f006.kitefoliagespecies");
+        ok &= Check(FoliageSpeciesAsset::Save(tmpRoot / "assets/foliage/bad_f006.kiteasset", sp6),
+                    "Save bad_f006.kiteasset");
     }
 
     const AssetLintReport report = AssetLinter::LintProject(projPath);
     ok &= Check(!report.Passed() &&
                     HasLintCode(report, CookGraphDiagnosticSeverity::Warning, "F005") &&
                     HasLintCode(report, CookGraphDiagnosticSeverity::Error, "F006"),
-                ("AssetLinter emits F005 (Warning) and F006 (Error) for .kitefoliagespecies:\n" + report.FormatText()).c_str());
+                ("AssetLinter emits F005 (Warning) and F006 (Error) for FoliageSpecies .kiteasset:\n" + report.FormatText()).c_str());
 
     std::filesystem::remove_all(tmpRoot, ec);
     return ok;

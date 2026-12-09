@@ -688,7 +688,7 @@ namespace {
             auto floorMat = MakeMat("M29SkelFloor", { 0.70f, 0.70f, 0.70f, 1.0f }, 0.50f, 0.0f);
             auto rigMat = MakeMat("M29SkelBody", { 0.75f, 0.75f, 0.75f, 1.0f }, 0.45f, 0.0f);
 
-            const std::filesystem::path decalMatPath = scratchDir / "m29_skel_decal_red.kitemat";
+            const std::filesystem::path decalMatPath = scratchDir / "m29_skel_decal_red.kiteasset";
             WriteTextFile(decalMatPath,
                 "MaterialAsset:\n"
                 "  AlbedoColor: [0.95, 0.10, 0.08, 1.0]\n"

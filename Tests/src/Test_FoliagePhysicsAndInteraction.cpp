@@ -238,7 +238,7 @@ bool Test_ProximityPhysicsColliderPoolNavAndFelling() {
     KiteFoliage::FoliageSpeciesRuntimeDesc pineDesc{};
     pineDesc.SpeciesId = "PineTrunk";
     pineDesc.MaterialPath = "materials/pine.kiteasset";
-    pineDesc.MeshPaths[0] = "meshes/pine.kite";
+    pineDesc.MeshPaths[0] = "meshes/pine.kiteasset";
     pineDesc.EnableTrunkCollider = true;
     pineDesc.TrunkColliderRadius = 0.5f;
     pineDesc.TrunkColliderHeight = 4.0f;
@@ -428,9 +428,9 @@ bool Test_HeadlessFoliageCookerLinterAndProjectPack() {
     std::filesystem::create_directories(tmpRoot / "assets/meshes", ec);
     std::filesystem::create_directories(tmpRoot / "assets/materials", ec);
 
-    // 1. Write valid .kite mesh & MaterialGraph .kiteasset
-    ok &= Check(AssetSerializer::SaveToKiteText(tmpRoot / "assets/meshes/oak.kite", MakeClosedOctahedronMesh("OakLod0")),
-                "Save valid manifold .kite mesh");
+    // 1. Write valid .kiteasset mesh & MaterialGraph .kiteasset
+    ok &= Check(AssetSerializer::SaveToKiteText(tmpRoot / "assets/meshes/oak.kiteasset", MakeClosedOctahedronMesh("OakLod0")),
+                "Save valid manifold .kiteasset mesh");
     {
         MaterialGraphDocument mat = MaterialGraph::Create("OakFoliageMat");
         mat.Identity = 951001ull;
@@ -451,7 +451,7 @@ bool Test_HeadlessFoliageCookerLinterAndProjectPack() {
         KiteFoliage::FoliageCellSpeciesGroup g{};
         g.SpeciesId = "OakTree";
         g.MaterialPath = "materials/oak.kiteasset";
-        g.MeshPaths[0] = "meshes/oak.kite";
+        g.MeshPaths[0] = "meshes/oak.kiteasset";
         g.LODCount = 1u;
         g.LODDistances = {30.0f, 75.0f, 150.0f, 250.0f};
         g.CullDistance = 250.0f;
@@ -516,13 +516,13 @@ bool Test_HeadlessFoliageCookerLinterAndProjectPack() {
         validSp.SpeciesId = "OakTree";
         validSp.Name = "OakTree";
         validSp.MaterialPath = "materials/oak.kiteasset";
-        validSp.MeshPaths[0] = "meshes/oak.kite";
+        validSp.MeshPaths[0] = "meshes/oak.kiteasset";
         validSp.LODCount = 1u;
         validSp.LODDistances = {30.0f, 75.0f, 150.0f, 250.0f};
         validSp.CullDistance = 250.0f;
         validSp.DensityPerSqM = 0.05f;
-        ok &= Check(FoliageSpeciesAsset::Save(tmpRoot / "assets/foliage/oak.kitefoliage", validSp),
-                    "Save clean .kitefoliage species descriptor");
+        ok &= Check(FoliageSpeciesAsset::Save(tmpRoot / "assets/foliage/oak.kiteasset", validSp),
+                    "Save clean FoliageSpecies .kiteasset descriptor");
     }
 
     {
@@ -559,21 +559,21 @@ bool Test_HeadlessFoliageCookerLinterAndProjectPack() {
     }
 
     // 4. Trigger AssetLinter F001-F004 with invalid species fixtures
-    const std::filesystem::path bad1 = tmpRoot / "assets/foliage/bad_f001.kitefoliage";
-    const std::filesystem::path bad2 = tmpRoot / "assets/foliage/bad_f002.kitefoliage";
-    const std::filesystem::path bad3 = tmpRoot / "assets/foliage/bad_f003.kitefoliage";
-    const std::filesystem::path bad4 = tmpRoot / "assets/foliage/bad_f004.kitefoliage";
+    const std::filesystem::path bad1 = tmpRoot / "assets/foliage/bad_f001.kiteasset";
+    const std::filesystem::path bad2 = tmpRoot / "assets/foliage/bad_f002.kiteasset";
+    const std::filesystem::path bad3 = tmpRoot / "assets/foliage/bad_f003.kiteasset";
+    const std::filesystem::path bad4 = tmpRoot / "assets/foliage/bad_f004.kiteasset";
     {
         FoliageSpeciesAsset sp1{};
         sp1.SpeciesId = "Bad1"; sp1.Name = "Bad1";
         sp1.MaterialPath = "materials/missing_mat.kiteasset";
-        sp1.MeshPaths[0] = "meshes/missing_mesh.kite";
+        sp1.MeshPaths[0] = "meshes/missing_mesh.kiteasset";
         FoliageSpeciesAsset::Save(bad1, sp1);
 
         FoliageSpeciesAsset sp2{};
         sp2.SpeciesId = "Bad2"; sp2.Name = "Bad2";
         sp2.MaterialPath = "materials/oak.kiteasset";
-        sp2.MeshPaths[0] = "meshes/oak.kite";
+        sp2.MeshPaths[0] = "meshes/oak.kiteasset";
         sp2.LODCount = 2u;
         sp2.LODDistances = {80.0f, 30.0f, 150.0f, 250.0f};
         sp2.CullDistance = -1.0f;
@@ -582,7 +582,7 @@ bool Test_HeadlessFoliageCookerLinterAndProjectPack() {
         FoliageSpeciesAsset sp3{};
         sp3.SpeciesId = "Bad3"; sp3.Name = "Bad3";
         sp3.MaterialPath = "materials/oak.kiteasset";
-        sp3.MeshPaths[0] = "meshes/oak.kite";
+        sp3.MeshPaths[0] = "meshes/oak.kiteasset";
         sp3.DensityPerSqM = 4.0f;
         sp3.ShadowPolicy = FoliageSpeciesShadowPolicy::Full;
         sp3.EnableTrunkCollider = true;
@@ -591,7 +591,7 @@ bool Test_HeadlessFoliageCookerLinterAndProjectPack() {
         FoliageSpeciesAsset sp4{};
         sp4.SpeciesId = "Bad4"; sp4.Name = "Bad4";
         sp4.MaterialPath = "materials/oak.kiteasset";
-        sp4.MeshPaths[0] = "meshes/oak.kite";
+        sp4.MeshPaths[0] = "meshes/oak.kiteasset";
         sp4.Destructible = true;
         sp4.DynamicFellingPrefabPath = "";
         sp4.LODCount = 3u;

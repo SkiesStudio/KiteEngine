@@ -164,7 +164,7 @@ struct FoliageContainer {
                                          std::uint64_t owner,
                                          NativeFoliageVolume& inOutVolume);
 
-    // M45-A0.1: SDK-pure .kitefoliagespecies DSL helpers & non-destructive layer merge
+    // M45-A0.1: SDK-pure FoliageSpecies (.kiteasset) DSL helpers & non-destructive layer merge
     static std::uint64_t ComputeSpeciesSpecHash(const FoliageSpeciesRuntimeDesc& species);
     static std::string SerializeSpeciesAssetDSL(const FoliageSpeciesRuntimeDesc& species);
     static bool ParseSpeciesAssetDSL(const char* text,

@@ -1184,13 +1184,13 @@ namespace {
             struct CacheCleanup {
                 CustomProgramCache& Cache;
                 ~CacheCleanup() {
-                    Cache.ClearPublishedMaterialGraph("m26_graph_a.kitemat");
-                    Cache.ClearPublishedMaterialGraph("m26_graph_b.kitemat");
+                    Cache.ClearPublishedMaterialGraph("m26_graph_a.kiteasset");
+                    Cache.ClearPublishedMaterialGraph("m26_graph_b.kiteasset");
                 }
             } cacheCleanup{ renderer.GetCustomProgramCache() };
 
-            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_graph_a.kitemat", graphA);
-            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_graph_b.kitemat", graphB);
+            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_graph_a.kiteasset", graphA);
+            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_graph_b.kiteasset", graphB);
 
             constexpr uint32_t kW = 256u;
             constexpr uint32_t kH = 256u;
@@ -1235,7 +1235,7 @@ namespace {
                     inst.PrevWorldTransform = inst.WorldTransform;
                     RenderMaterialRecord matRec{};
                     matRec.UseMaterialGraph = true;
-                    matRec.MaterialPath = "m26_graph_a.kitemat";
+                    matRec.MaterialPath = "m26_graph_a.kiteasset";
                     matRec.GraphOverrides.push_back({ "TintColor", RenderGraphOverrideType::Float3, { 0.85f, 0.25f, 0.15f, 0.0f } });
                     matRec.GraphOverrides.push_back({ "RoughnessVal", RenderGraphOverrideType::Float, { 0.25f, 0.0f, 0.0f, 0.0f } });
                     matRec.GraphOverrides.push_back({ "MetallicVal", RenderGraphOverrideType::Float, { 0.85f, 0.0f, 0.0f, 0.0f } });
@@ -1250,7 +1250,7 @@ namespace {
                     inst.PrevWorldTransform = inst.WorldTransform;
                     RenderMaterialRecord matRec{};
                     matRec.UseMaterialGraph = true;
-                    matRec.MaterialPath = "m26_graph_a.kitemat";
+                    matRec.MaterialPath = "m26_graph_a.kiteasset";
                     matRec.GraphOverrides.push_back({ "TintColor", RenderGraphOverrideType::Float3, { 0.15f, 0.75f, 0.85f, 0.0f } });
                     matRec.GraphOverrides.push_back({ "RoughnessVal", RenderGraphOverrideType::Float, { 0.65f, 0.0f, 0.0f, 0.0f } });
                     matRec.GraphOverrides.push_back({ "MetallicVal", RenderGraphOverrideType::Float, { 0.10f, 0.0f, 0.0f, 0.0f } });
@@ -1265,7 +1265,7 @@ namespace {
                     inst.PrevWorldTransform = inst.WorldTransform;
                     RenderMaterialRecord matRec{};
                     matRec.UseMaterialGraph = true;
-                    matRec.MaterialPath = "m26_graph_b.kitemat";
+                    matRec.MaterialPath = "m26_graph_b.kiteasset";
                     world.EmplaceMeshInstance(inst, cubeRec, matRec);
                 }
                 // Cube 4: Built-in Solid PBR coexisting alongside MaterialGraphs
@@ -1591,10 +1591,10 @@ namespace {
         struct CacheCleanup {
             CustomProgramCache& Cache;
             ~CacheCleanup() {
-                Cache.ClearPublishedMaterialGraph("m26_wpo_animated.kitemat");
+                Cache.ClearPublishedMaterialGraph("m26_wpo_animated.kiteasset");
             }
         } cacheCleanup{ renderer.GetCustomProgramCache() };
-        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_wpo_animated.kitemat", wpoDoc);
+        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_wpo_animated.kiteasset", wpoDoc);
 
         constexpr uint32_t kW = 256u;
         constexpr uint32_t kH = 256u;
@@ -1633,7 +1633,7 @@ namespace {
             meshRec.NativeView = cubeView;
             RenderMaterialRecord matRec{};
             matRec.UseMaterialGraph = true;
-            matRec.MaterialPath = "m26_wpo_animated.kitemat";
+            matRec.MaterialPath = "m26_wpo_animated.kiteasset";
             matRec.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
             world.EmplaceMeshInstance(inst, meshRec, matRec);
         }
@@ -1743,7 +1743,7 @@ namespace {
             meshRec.NativeView = cubeView;
             RenderMaterialRecord matRec{};
             matRec.UseMaterialGraph = true;
-            matRec.MaterialPath = "m26_wpo_animated.kitemat";
+            matRec.MaterialPath = "m26_wpo_animated.kiteasset";
             matRec.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { -1.35f, 0.0f, 0.0f, 0.0f } });
             world.EmplaceMeshInstance(popInst, meshRec, matRec);
         }
@@ -1807,10 +1807,10 @@ namespace {
             struct TexCacheCleanup {
                 CustomProgramCache& Cache;
                 ~TexCacheCleanup() {
-                    Cache.ClearPublishedMaterialGraph("m26_wpo_textured.kitemat");
+                    Cache.ClearPublishedMaterialGraph("m26_wpo_textured.kiteasset");
                 }
             } texCleanup{ renderer.GetCustomProgramCache() };
-            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_wpo_textured.kitemat", texWpoDoc);
+            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_wpo_textured.kiteasset", texWpoDoc);
 
             world.Meshes.clear();
             {
@@ -1825,7 +1825,7 @@ namespace {
                 meshRec.NativeView = cubeView;
                 RenderMaterialRecord matRec{};
                 matRec.UseMaterialGraph = true;
-                matRec.MaterialPath = "m26_wpo_textured.kitemat";
+                matRec.MaterialPath = "m26_wpo_textured.kiteasset";
                 matRec.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
                 world.EmplaceMeshInstance(inst, meshRec, matRec);
             }
@@ -1914,7 +1914,7 @@ namespace {
                     meshRec.NativeView = cubeView;
                     RenderMaterialRecord matRec{};
                     matRec.UseMaterialGraph = true;
-                    matRec.MaterialPath = "m26_wpo_animated.kitemat";
+                    matRec.MaterialPath = "m26_wpo_animated.kiteasset";
                     matRec.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
                     world.EmplaceMeshInstance(inst, meshRec, matRec);
                 }

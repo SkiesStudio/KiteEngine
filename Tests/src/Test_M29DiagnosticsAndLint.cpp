@@ -214,8 +214,8 @@ namespace {
         ScopedTempDir tmp("Smoke");
         const std::filesystem::path projPath = tmp.Root / "LintFixture.kiteproj";
         const std::filesystem::path scenePath = tmp.Root / "assets/Start.kitescene";
-        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/floor.kite", MakeClosedOctahedronMesh("Floor")),
-                    "Save floor.kite");
+        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/floor.kiteasset", MakeClosedOctahedronMesh("Floor")),
+                    "Save floor.kiteasset");
         ok &= Check(WriteProceduralSkeletalAssets(tmp.Root / "assets", "rig_sclu", 16u, 12u, true, 81001ull),
                     "Bake rig_sclu");
         ok &= Check(WriteProceduralSkeletalAssets(tmp.Root / "assets", "rig_nosclu", 16u, 12u, false, 82001ull),
@@ -243,7 +243,7 @@ namespace {
         auto writeScene = [&](const std::string& meshAsset, bool optIn, size_t count) {
             std::ostringstream oss;
             oss << "Scene: Smoke\nEntities:\n"
-                << "  - Entity: 100\n    MeshInstance3D:\n      AssetPath: \"floor.kite\"\n";
+                << "  - Entity: 100\n    MeshInstance3D:\n      AssetPath: \"floor.kiteasset\"\n";
             for (size_t i = 0; i < count; ++i) {
                 oss << "  - Entity: " << (200ull + i) << "\n"
                     << "    SkeletalMeshComponent:\n"

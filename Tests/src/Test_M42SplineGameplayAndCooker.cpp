@@ -340,11 +340,11 @@ bool Test_SplineCookerParityBridgeAndPassivePayloads() {
 
     const std::string scatterPayload =
         "spline-scatter-v1 42 0 10.0 0.0 1 100 1.0 1.0 0.0 0.0 0.0 0.0 0.0 1 0 1 2.0 h:" +
-        HexEncode("Meshes/GuardPost.kite") + " h:" + HexEncode("Materials/Steel.kmat");
+        HexEncode("Meshes/GuardPost.kiteasset") + " h:" + HexEncode("Materials/Steel.kiteasset");
     Kite::ParsedPassiveScatter parsedScatter{};
     ok &= Check(Kite::SplineCooker::ParsePassiveScatterPayload(scatterPayload, parsedScatter) &&
-                    parsedScatter.MeshPath == "Meshes/GuardPost.kite" &&
-                    parsedScatter.MaterialPath == "Materials/Steel.kmat" &&
+                    parsedScatter.MeshPath == "Meshes/GuardPost.kiteasset" &&
+                    parsedScatter.MaterialPath == "Materials/Steel.kiteasset" &&
                     parsedScatter.Visible,
                 "Test 2: ParsePassiveScatterPayload must extract MeshPath and MaterialPath");
 

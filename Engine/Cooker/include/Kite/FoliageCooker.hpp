@@ -51,7 +51,7 @@ namespace Kite {
     };
 
     // Pure headless cooker and validator for passive kite.foliage/FoliageVolume components,
-    // KTDC FOLI cell containers (.kitefoliagecells), and .kitefoliage species descriptors.
+    // KTDC FOLI cell containers (.kitefoliagecells), and FoliageSpecies .kiteasset descriptors.
     class FoliageCooker {
     public:
         static constexpr uint32_t ProducerSchemaVersion = 1u;

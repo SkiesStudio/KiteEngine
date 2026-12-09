@@ -359,8 +359,8 @@ namespace {
             }
         }
 
-        const std::filesystem::path redMatPath = scratchDir / "decal_red_rough.kitemat";
-        const std::filesystem::path blueMetalMatPath = scratchDir / "decal_blue_metal.kitemat";
+        const std::filesystem::path redMatPath = scratchDir / "decal_red_rough.kiteasset";
+        const std::filesystem::path blueMetalMatPath = scratchDir / "decal_blue_metal.kiteasset";
         WriteTextFile(redMatPath,
             "MaterialAsset:\n"
             "  AlbedoColor: [0.95, 0.08, 0.05, 1.0]\n"
@@ -610,7 +610,7 @@ namespace {
         // 6. Stage 1 WPO Displaced Nanite Decal (`VisBufferStage1ExtractWPO`) + MotionVectorsVisComposite + Correspondence invalidation
         {
             const MaterialGraphDocument wpoDoc = BuildDisplacedPlaneWPOGraph();
-            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_decal_wpo.kitemat", wpoDoc);
+            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_decal_wpo.kiteasset", wpoDoc);
 
             world.Meshes.clear();
             world.MeshTable.clear();
@@ -628,7 +628,7 @@ namespace {
             wpoMeshRec.NativeView = cubeView;
             RenderMaterialRecord wpoMatRec{};
             wpoMatRec.UseMaterialGraph = true;
-            wpoMatRec.MaterialPath = "m28_decal_wpo.kitemat";
+            wpoMatRec.MaterialPath = "m28_decal_wpo.kiteasset";
             world.EmplaceMeshInstance(wpoInst, wpoMeshRec, wpoMatRec);
 
             RenderDecalVolume wpoDecal = dRoughOnly;
@@ -676,7 +676,7 @@ namespace {
             renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, viewTargets, false);
             ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
                         std::string(tag) + ": Zero-decal correspondence invalidation frame must succeed");
-            renderer.GetCustomProgramCache().ClearPublishedMaterialGraph("m28_decal_wpo.kitemat");
+            renderer.GetCustomProgramCache().ClearPublishedMaterialGraph("m28_decal_wpo.kiteasset");
         }
 
         ok &= Check(!device.GetFirstError().has_value(),

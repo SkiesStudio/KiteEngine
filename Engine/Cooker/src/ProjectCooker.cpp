@@ -397,7 +397,7 @@ namespace Kite {
                     if (!entry.is_regular_file()) continue;
                     auto extension = PathToUtf8(entry.path().extension());
                     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (extension != ".kitescene" && extension != ".kite" && extension != ".kiteasset") continue;
+                    if (extension != ".kitescene" && extension != ".kiteasset") continue;
                     const auto text = FileSystem::ReadTextFile(entry.path());
                     if (text.find("KitePlugin_") == std::string::npos) continue;
                     if (!settings.ValidatePluginDocument) {
@@ -764,7 +764,7 @@ namespace Kite {
                     }
                 }
 
-                // M45-E1.1: Collect Nanite PreserveArea hints from .kitefoliage/.kitefoliagespecies and .kitefoliagecells
+                // M45-E1.1: Collect Nanite PreserveArea hints from FoliageSpecies (.kiteasset) and .kitefoliagecells
                 struct FoliageNaniteHint {
                     bool PreserveArea = true;
                     float PreserveAreaScale = 1.0f;
@@ -774,7 +774,7 @@ namespace Kite {
                 for (const auto& candFile : assetFiles) {
                     std::string fExt = PathToUtf8(candFile.extension());
                     std::transform(fExt.begin(), fExt.end(), fExt.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (fExt == ".kitefoliage" || fExt == ".kitefoliagespecies") {
+                    if (fExt == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(candFile) == AssetKind::FoliageSpecies) {
                         FoliageSpeciesAsset sp{};
                         if (FoliageSpeciesAsset::Load(candFile, sp)) {
                             const float areaScale = std::clamp(sp.NanitePreserveAreaScale, 0.5f, 2.0f);
@@ -842,8 +842,7 @@ namespace Kite {
                     }
 
                     const bool isStaticMeshFile =
-                        (ext == ".kite" || ext == ".kitemesh" ||
-                         (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::Mesh));
+                        (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::Mesh);
                     if (isStaticMeshFile && settings.BakeMeshesToBinary) {
                         const auto cacheRel = relPath.parent_path() / ".cache" / (relPath.stem().wstring() + L".kitebin");
                         bool hashOk = false;
@@ -1057,7 +1056,7 @@ namespace Kite {
                             progressCb(virtPath, p);
                         }
                         continue;
-                    } else if (ext == ".fga" || ext == ".kitevfield" ||
+                    } else if (ext == ".fga" ||
                                (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::VectorField)) {
                         bool hashOk = false;
                         const SHA256Digest srcHash = SHA256Hasher::ComputeFile(path, &hashOk);
@@ -1742,7 +1741,7 @@ namespace Kite {
                         }
                     }
 
-                    // M45-D1.1: Auto-bake octahedral impostors for multi-LOD (.kitefoliage / .kitefoliagespecies) assets missing impostor atlases
+                    // M45-D1.1: Auto-bake octahedral impostors for multi-LOD FoliageSpecies (.kiteasset) missing impostor atlases
                     std::unordered_set<std::string> emittedDerivedImpostorPaths;
                     for (const auto& fileDisk : assetFiles) {
                         if (IsCancelled(settings)) {
@@ -1755,8 +1754,7 @@ namespace Kite {
                             return static_cast<char>(std::tolower(c));
                         });
                         const bool isSpeciesFile =
-                            (fExt == ".kitefoliage" || fExt == ".kitefoliagespecies" ||
-                             (fExt == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(fileDisk) == AssetKind::FoliageSpecies));
+                            (fExt == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(fileDisk) == AssetKind::FoliageSpecies);
                         if (!isSpeciesFile) continue;
 
                         FoliageSpeciesAsset sp{};

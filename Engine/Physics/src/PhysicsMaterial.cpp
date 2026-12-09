@@ -177,34 +177,13 @@ namespace Kite {
     }
 
     bool PhysicsMaterial::Save(const std::filesystem::path& path, const PhysicsMaterial& mat) {
-        if (path.extension() == ".kiteasset") {
-            return FileSystem::WriteTextFile(path, Serialize(mat));
-        }
-        std::ofstream fout(path);
-        if (!fout.is_open()) return false;
-        const std::string safeTag = mat.SurfaceTag.empty() ? "Default" : mat.SurfaceTag;
-        fout << "# Kite Physics Material Asset\n";
-        fout << "PhysicsMaterial:\n";
-        fout << "  Friction: " << mat.Friction << "\n";
-        fout << "  Restitution: " << mat.Restitution << "\n";
-        fout << "  Density: " << mat.Density << "\n";
-        fout << "  SurfaceTag: " << safeTag << "\n";
-        fout << "  FrictionCombine: " << CombineModeToString(mat.FrictionCombine) << "\n";
-        fout << "  RestitutionCombine: " << CombineModeToString(mat.RestitutionCombine) << "\n";
-        fout.close();
-        return true;
+        return FileSystem::WriteTextFile(path, Serialize(mat));
     }
 
     bool PhysicsMaterial::Load(const std::filesystem::path& path, PhysicsMaterial& outMat) {
-        std::filesystem::path actualPath = path;
-        if (!FileSystem::Exists(actualPath)) {
-            if (actualPath.extension() == ".physmat") {
-                actualPath.replace_extension(".kiteasset");
-            }
-        }
-        const std::string content = FileSystem::ReadTextFile(actualPath);
+        const std::string content = FileSystem::ReadTextFile(path);
         if (content.empty()) return false;
-        outMat.Name = actualPath.stem().string();
+        outMat.Name = path.stem().string();
         return Deserialize(content, outMat);
     }
 

@@ -76,7 +76,7 @@ struct FoliageEditorState {
     float TargetDensitySlider = 0.4f;
 
     char SavePathBuf[256]{"Content/Foliage/DefaultVolume.kitefoliage"};
-    char SpeciesAssetPathBuf[256]{"Content/Foliage/Oak.kitefoliagespecies"};
+    char SpeciesAssetPathBuf[256]{"Content/Foliage/Oak.kiteasset"};
     std::int32_t ScatterMinX = -1;
     std::int32_t ScatterMinZ = -1;
     std::int32_t ScatterMaxX = 1;

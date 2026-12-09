@@ -120,8 +120,8 @@ namespace Kite {
                                  dslKind == AssetKind::AnimationClip || dslKind == AssetKind::AnimatorController ||
                                  dslKind == AssetKind::AnimationRetargetProfile || dslKind == AssetKind::PoseSearchDatabase);
         bool isVFXAsset = (dslKind == AssetKind::ParticleEmitter);
-        bool isVectorFieldAsset = (dslKind == AssetKind::VectorField || ext == ".fga" || ext == ".kitevfield");
-        bool isMesh = (dslKind == AssetKind::Mesh || ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
+        bool isVectorFieldAsset = (dslKind == AssetKind::VectorField || ext == ".fga");
+        bool isMesh = (dslKind == AssetKind::Mesh || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         bool isTexture = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr");
 
         // Top Asset Header Card (UE5 Category Icon + Bold Name + Category Badge + File Info)
@@ -129,7 +129,7 @@ namespace Kite {
             ? EditorTheme::CatAnimation
             : ((isVFXAsset || isVectorFieldAsset) ? EditorTheme::CatVFX
                           : (isPrefab ? EditorTheme::CatPrefab
-                                      : EditorTheme::GetAssetCategoryColor(isMaterial ? ".kitemat" : (isMesh ? ".kitemesh" : ext))));
+                                      : EditorTheme::GetAssetCategoryColor(isMaterial ? "material" : (isMesh ? "mesh" : ext))));
         const char* badgeLabel = "ASSET";
         if (isPrefab) badgeLabel = "PREFAB";
         else if (isVFXAsset) badgeLabel = "VFX EFFECT";
@@ -146,8 +146,8 @@ namespace Kite {
         else if (dslKind == AssetKind::PoseSearchDatabase) badgeLabel = "POSE DB";
         else if (isMesh) badgeLabel = "3D MESH";
         else if (isTexture) badgeLabel = "TEXTURE";
-        else if (ext == ".kitescene" || ext == ".scene") badgeLabel = "SCENE";
-        else if (ext == ".physmat" || dslKind == AssetKind::PhysicsMaterial) badgeLabel = "PHYSMAT";
+        else if (ext == ".kitescene") badgeLabel = "SCENE";
+        else if (dslKind == AssetKind::PhysicsMaterial) badgeLabel = "PHYSMAT";
 
         ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgElevated);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
@@ -163,11 +163,11 @@ namespace Kite {
             else if (isAnimationAsset) assetIcon = EditorIconId::Animation;
             else if (isMesh) assetIcon = EditorIconId::Mesh;
             else if (isTexture) assetIcon = EditorIconId::Material;
-            else if (ext == ".kitescene" || ext == ".scene") assetIcon = EditorIconId::Globe;
+            else if (ext == ".kitescene") assetIcon = EditorIconId::Globe;
             else if (ext == ".hlsl") assetIcon = EditorIconId::Sparkles;
             else if (ext == ".wav" || ext == ".mp3" || ext == ".ogg") assetIcon = EditorIconId::Audio;
             else if (ext == ".hpp" || ext == ".h" || ext == ".cpp" || ext == ".lua") assetIcon = EditorIconId::Script;
-            else if (ext == ".physmat" || dslKind == AssetKind::PhysicsMaterial) assetIcon = EditorIconId::SphereCollider;
+            else if (dslKind == AssetKind::PhysicsMaterial) assetIcon = EditorIconId::SphereCollider;
             EditorIconAtlas::Get().Draw(ImGui::GetWindowDrawList(), iconPos, 20.0f, assetIcon,
                                         EditorTheme::ToU32(GetEditorIconSemanticColor(assetIcon)));
 
@@ -275,8 +275,8 @@ namespace Kite {
             return;
         }
 
-        // 3. Physics Material: Interactive surface controls (.kiteasset AssetKind::PhysicsMaterial or .physmat)
-        if (ext == ".physmat" || dslKind == AssetKind::PhysicsMaterial) {
+        // 3. Physics Material: Interactive surface controls (.kiteasset AssetKind::PhysicsMaterial)
+        if (dslKind == AssetKind::PhysicsMaterial) {
             PhysicsMaterial physMat;
             if (PhysicsMaterial::Load(path, physMat)) {
                 bool changed = false;

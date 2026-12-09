@@ -206,14 +206,13 @@ namespace Kite {
             const std::filesystem::path p = PathFromUtf8(relPath);
             const std::string ext = ToLowerAscii(PathToUtf8(p.extension()));
             if (ext == ".kitescene") return CookTargetKind::Scene;
-            if (ext == ".kite" || ext == ".kitemesh" || ext == ".kitebin") return CookTargetKind::Mesh;
-            if (ext == ".physmat") return CookTargetKind::PhysicsMaterial;
+            if (ext == ".kitebin") return CookTargetKind::Mesh;
             if (ext == ".kitephys") return CookTargetKind::CookedPhysicsShape;
             if (ext == ".kitenav") return CookTargetKind::NavMesh;
             if (ext == ".skelgeom") return CookTargetKind::SkeletalGeometry;
             if (ext == ".hlsl" || ext == ".hlsli") return CookTargetKind::Shader;
             if (ext == ".ttf" || ext == ".otf") return CookTargetKind::Font;
-            if (ext == ".fga" || ext == ".kitevfield") return CookTargetKind::VectorField;
+            if (ext == ".fga") return CookTargetKind::VectorField;
             if (IsRawDCCExtension(ext)) return CookTargetKind::RawImportSource;
             if (IsAudioExtension(ext)) return CookTargetKind::Audio;
             if (IsImageExtension(ext) || ext == ".ies" || ext == ".cube") return CookTargetKind::Texture;
@@ -2327,57 +2326,57 @@ namespace Kite {
                     InspectSceneFile(*file);
                     return;
                 }
-                if (ext == ".kitefoliage") {
-                    FoliageSpeciesAsset sp{};
-                    if (FoliageSpeciesAsset::Load(file->AbsolutePath, sp)) {
-                        const std::filesystem::path dirRel = PathFromUtf8(file->RelativePath).parent_path();
-                        if (!sp.MaterialPath.empty()) {
-                            EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
-                                              "FoliageSpecies.MaterialPath", sp.MaterialPath,
-                                              CookTargetKind::Material, AssetEdgeRequirement::RequiredRuntime);
-                        }
-                        const uint32_t lodCount = (std::min)(sp.LODCount, 4u);
-                        for (uint32_t li = 0u; li < lodCount; ++li) {
-                            if (!sp.MeshPaths[li].empty()) {
-                                EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
-                                                  "FoliageSpecies.MeshPaths[" + std::to_string(li) + "]",
-                                                  sp.MeshPaths[li], CookTargetKind::Mesh,
-                                                  li == 0u ? AssetEdgeRequirement::RequiredRuntime
-                                                           : AssetEdgeRequirement::OptionalWithFallback);
-                            }
-                        }
-                        if (!sp.ImpostorAlbedoPath.empty()) {
-                            EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
-                                              "FoliageSpecies.ImpostorAlbedoPath", sp.ImpostorAlbedoPath,
-                                              CookTargetKind::Texture, AssetEdgeRequirement::OptionalWithFallback,
-                                              TextureUsageTag::Color_sRGB);
-                        }
-                        if (!sp.ImpostorNormalPath.empty()) {
-                            EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
-                                              "FoliageSpecies.ImpostorNormalPath", sp.ImpostorNormalPath,
-                                              CookTargetKind::Texture, AssetEdgeRequirement::OptionalWithFallback,
-                                              TextureUsageTag::NormalMap);
-                        }
-                        if (!sp.ImpostorDepthPath.empty()) {
-                            EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
-                                              "FoliageSpecies.ImpostorDepthPath", sp.ImpostorDepthPath,
-                                              CookTargetKind::Texture, AssetEdgeRequirement::OptionalWithFallback,
-                                              TextureUsageTag::Data_Linear);
-                        }
-                        if (!sp.DynamicFellingPrefabPath.empty()) {
-                            EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
-                                              "FoliageSpecies.DynamicFellingPrefabPath", sp.DynamicFellingPrefabPath,
-                                              CookTargetKind::Prefab, AssetEdgeRequirement::OptionalWithFallback);
-                        }
-                    }
-                    return;
-                }
                 if (ext != ".kiteasset") {
                     return;
                 }
 
                 const AssetKind kind = AssetDSL::PeekAssetKindFromFile(file->AbsolutePath);
                 switch (kind) {
+                    case AssetKind::FoliageSpecies: {
+                        FoliageSpeciesAsset sp{};
+                        if (FoliageSpeciesAsset::Load(file->AbsolutePath, sp)) {
+                            const std::filesystem::path dirRel = PathFromUtf8(file->RelativePath).parent_path();
+                            if (!sp.MaterialPath.empty()) {
+                                EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
+                                                  "FoliageSpecies.MaterialPath", sp.MaterialPath,
+                                                  CookTargetKind::Material, AssetEdgeRequirement::RequiredRuntime);
+                            }
+                            const uint32_t lodCount = (std::min)(sp.LODCount, 4u);
+                            for (uint32_t li = 0u; li < lodCount; ++li) {
+                                if (!sp.MeshPaths[li].empty()) {
+                                    EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
+                                                      "FoliageSpecies.MeshPaths[" + std::to_string(li) + "]",
+                                                      sp.MeshPaths[li], CookTargetKind::Mesh,
+                                                      li == 0u ? AssetEdgeRequirement::RequiredRuntime
+                                                               : AssetEdgeRequirement::OptionalWithFallback);
+                                }
+                            }
+                            if (!sp.ImpostorAlbedoPath.empty()) {
+                                EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
+                                                  "FoliageSpecies.ImpostorAlbedoPath", sp.ImpostorAlbedoPath,
+                                                  CookTargetKind::Texture, AssetEdgeRequirement::OptionalWithFallback,
+                                                  TextureUsageTag::Color_sRGB);
+                            }
+                            if (!sp.ImpostorNormalPath.empty()) {
+                                EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
+                                                  "FoliageSpecies.ImpostorNormalPath", sp.ImpostorNormalPath,
+                                                  CookTargetKind::Texture, AssetEdgeRequirement::OptionalWithFallback,
+                                                  TextureUsageTag::NormalMap);
+                            }
+                            if (!sp.ImpostorDepthPath.empty()) {
+                                EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
+                                                  "FoliageSpecies.ImpostorDepthPath", sp.ImpostorDepthPath,
+                                                  CookTargetKind::Texture, AssetEdgeRequirement::OptionalWithFallback,
+                                                  TextureUsageTag::Data_Linear);
+                            }
+                            if (!sp.DynamicFellingPrefabPath.empty()) {
+                                EmitReferenceEdge(file->EmbeddedUUID, file->RelativePath, dirRel,
+                                                  "FoliageSpecies.DynamicFellingPrefabPath", sp.DynamicFellingPrefabPath,
+                                                  CookTargetKind::Prefab, AssetEdgeRequirement::OptionalWithFallback);
+                            }
+                        }
+                        break;
+                    }
                     case AssetKind::Prefab:
                         InspectPrefabFile(*file);
                         break;

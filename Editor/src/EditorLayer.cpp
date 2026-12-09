@@ -624,19 +624,18 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
         std::string stem = Kite::PathToUtf8(srcPath.stem());
 
-        if (ext == ".kitescene" || ext == ".scene") {
+        if (ext == ".kitescene") {
             OpenScene(srcPath);
         } else if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
             // Queue 3D asset for conversion confirmation modal
             m_PendingImportQueue.push_back(srcPath);
-        } else if (ext == ".kitemesh" || ext == ".kite" ||
-                   (ext == ".kiteasset" && Kite::AssetDSL::PeekAssetKindFromFile(filepathStr) == Kite::AssetKind::Mesh)) {
+        } else if (ext == ".kiteasset" && Kite::AssetDSL::PeekAssetKindFromFile(filepathStr) == Kite::AssetKind::Mesh) {
             std::filesystem::path destKitePath = destFolder / srcPath.filename();
             if (srcPath != destKitePath) {
                 std::filesystem::copy_file(srcPath, destKitePath, std::filesystem::copy_options::overwrite_existing, ec);
             }
             auto loaded = Kite::AssetSerializer::LoadMesh(destKitePath);
-            KITE_INFO("Asset Pipeline: Ingested .kite asset '{0}' (Cache: {1})",
+            KITE_INFO("Asset Pipeline: Ingested .kiteasset mesh '{0}' (Cache: {1})",
                 Kite::PathToUtf8(destKitePath.filename()), loaded.LoadedFromCache ? "HIT" : "MISS");
 
             if (m_ViewportHovered && loaded.Success) {

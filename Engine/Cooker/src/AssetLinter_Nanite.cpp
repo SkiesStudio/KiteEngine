@@ -1,4 +1,5 @@
 #include <Kite/AssetLinter.hpp>
+#include <Kite/AssetDSL.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/MaterialGraph.hpp>
@@ -265,7 +266,8 @@ void ValidateNaniteLandscapeAndSplatAssets(
                     prov
                 });
             }
-        } else if (extLower == ".kitemat") {
+        } else if (extLower == ".kiteasset" &&
+                   AssetDSL::PeekAssetKindFromFile(PathToUtf8(file.AbsolutePath)) == AssetKind::Material) {
             const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
             MaterialGraphDocument doc;
             MaterialGraphDiagnostic parseDiag;

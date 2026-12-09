@@ -353,13 +353,13 @@ namespace {
         req.VPAGProfile.MaxPageBytes = 32u * 1024u;
 
         const SHA256Digest key1 = GeometryCooker::ComputeStaticMeshProductKey(
-            1001ull, "meshes/wavegrid8k.kite", srcHash, profileHash,
+            1001ull, "meshes/wavegrid8k.kiteasset", srcHash, profileHash,
             req.LODProfile, true, req.MeshletProfile, true, req.ClusterDAGProfile, true, req.VPAGProfile, true);
 
         VirtualGeometryPageProfile altVpag = req.VPAGProfile;
         altVpag.TargetPageBytes = 20u * 1024u;
         const SHA256Digest key2 = GeometryCooker::ComputeStaticMeshProductKey(
-            1001ull, "meshes/wavegrid8k.kite", srcHash, profileHash,
+            1001ull, "meshes/wavegrid8k.kiteasset", srcHash, profileHash,
             req.LODProfile, true, req.MeshletProfile, true, req.ClusterDAGProfile, true, altVpag, true);
         ok &= Check(key1 != key2, "Changing VPAG profile must invalidate DerivedCache ProductKey");
 

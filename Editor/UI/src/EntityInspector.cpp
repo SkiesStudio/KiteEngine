@@ -362,7 +362,7 @@ namespace Kite {
                     std::filesystem::path p(static_cast<const char*>(payload->Data));
                     std::string ext = p.extension().string();
                     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
+                    if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
                         (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(p)) == AssetKind::Mesh)) {
                         auto loaded = AssetSerializer::LoadMesh(p);
                         auto& mc = entity.AddComponent<MeshInstance3D>(

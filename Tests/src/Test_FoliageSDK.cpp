@@ -204,7 +204,7 @@ bool Test_PODLayoutAndSpeciesAsset() {
     src.SpeciesId = "NordicSpruce";
     src.Name = "Nordic Spruce Tree";
     src.LODCount = 3u;
-    src.MeshPaths = {"meshes/spruce_lod0.kite", "meshes/spruce_lod1.kite", "meshes/spruce_lod2.kite", ""};
+    src.MeshPaths = {"meshes/spruce_lod0.kiteasset", "meshes/spruce_lod1.kiteasset", "meshes/spruce_lod2.kiteasset", ""};
     src.LODDistances = {30.0f, 90.0f, 220.0f, 400.0f};
     src.MaterialPath = "materials/spruce_bark_leaves.kiteasset";
     src.ImpostorAlbedoPath = "impostors/spruce_albedo.kitetex";
@@ -221,13 +221,13 @@ bool Test_PODLayoutAndSpeciesAsset() {
     src.Destructible = true;
     src.DynamicFellingPrefabPath = "prefabs/spruce_log_dynamic.kiteasset";
 
-    const auto filePath = dir / "NordicSpruce.kitefoliage";
-    ok &= Check(FoliageSpeciesAsset::Save(filePath, src), "Save .kitefoliage");
+    const auto filePath = dir / "NordicSpruce.kiteasset";
+    ok &= Check(FoliageSpeciesAsset::Save(filePath, src), "Save FoliageSpecies .kiteasset");
     ok &= Check(GetAssetTypeFromPath(filePath) == AssetType::FoliageSpecies,
-                "GetAssetTypeFromPath resolves .kitefoliage as AssetType::FoliageSpecies");
+                "GetAssetTypeFromPath resolves FoliageSpecies .kiteasset as AssetType::FoliageSpecies");
 
     FoliageSpeciesAsset loaded{};
-    ok &= Check(FoliageSpeciesAsset::Load(filePath, loaded), "Load .kitefoliage");
+    ok &= Check(FoliageSpeciesAsset::Load(filePath, loaded), "Load FoliageSpecies .kiteasset");
     ok &= Check(loaded.SpeciesId == src.SpeciesId &&
                 loaded.LODCount == 3u &&
                 loaded.ShadowPolicy == FoliageSpeciesShadowPolicy::Full &&
@@ -235,7 +235,7 @@ bool Test_PODLayoutAndSpeciesAsset() {
                 loaded.EnableTrunkCollider &&
                 loaded.Destructible &&
                 loaded.DynamicFellingPrefabPath == src.DynamicFellingPrefabPath,
-                ".kitefoliage roundtrip preserves all species parameters");
+                "FoliageSpecies .kiteasset roundtrip preserves all species parameters");
     ok &= Check(loaded.ComputeSpecHash() == src.ComputeSpecHash(),
                 "Spec hash is deterministic across save/load roundtrip");
 

@@ -302,7 +302,7 @@ namespace Kite {
             }
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-            ImGui::SetTooltip("Compile modified .kite models into GPU binary cache (.kitebin) and hot-reload active scene entities (F9)");
+            ImGui::SetTooltip("Compile modified .kiteasset models into GPU binary cache (.kitebin) and hot-reload active scene entities (F9)");
         }
     }
 

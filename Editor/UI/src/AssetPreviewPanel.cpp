@@ -155,7 +155,7 @@ namespace Kite {
         const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(assetPath)) : AssetKind::Unknown;
         bool isMaterial = (dslKind == AssetKind::Material);
         bool isPrefab = (dslKind == AssetKind::Prefab);
-        bool is3D = (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
+        bool is3D = (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
             isMaterial || isPrefab || (dslKind == AssetKind::Mesh));
         if (!is3D) {
             m_HasAsset = false;
@@ -1037,7 +1037,7 @@ namespace Kite {
                 std::filesystem::path droppedPath(pathStr);
                 std::string ext = PathToUtf8(droppedPath.extension());
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".glb" || ext == ".gltf" ||
+                if (ext == ".obj" || ext == ".glb" || ext == ".gltf" ||
                     (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(droppedPath)) == AssetKind::Mesh)) {
                     LoadCustomPreviewMesh(droppedPath);
                 }
@@ -1259,7 +1259,7 @@ namespace Kite {
             ImGui::Spacing();
             ImGui::TextColored(ImVec4(0.45f, 0.70f, 0.95f, 1.0f), "  No 3D Asset Selected");
             ImGui::Spacing();
-            ImGui::TextDisabled("  Click any 3D model asset (.kite, .glb, .obj)\n  in the Content Browser to inspect it in 3D.");
+            ImGui::TextDisabled("  Click any 3D model asset (.kiteasset, .glb, .obj)\n  in the Content Browser to inspect it in 3D.");
             ImGui::End();
             return;
         }

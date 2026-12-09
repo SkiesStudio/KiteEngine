@@ -209,12 +209,12 @@ std::vector<std::string> MakePluginSectionLines(std::uint32_t schema,
 KiteFoliage::FoliageSpeciesRuntimeDesc MakeRichOakSpecies() {
     KiteFoliage::FoliageSpeciesRuntimeDesc sp{};
     sp.SpeciesId = "OakTree";
-    sp.SpeciesAssetPath = "Content/Foliage/OakTree.kitefoliagespecies";
-    sp.MaterialPath = "Content/Materials/OakBarkAndLeaves.kitemat";
+    sp.SpeciesAssetPath = "Content/Foliage/OakTree.kiteasset";
+    sp.MaterialPath = "Content/Materials/OakBarkAndLeaves.kiteasset";
     sp.MeshPaths = {
-        "Content/Meshes/Oak_LOD0.kitemesh",
-        "Content/Meshes/Oak_LOD1.kitemesh",
-        "Content/Meshes/Oak_LOD2.kitemesh",
+        "Content/Meshes/Oak_LOD0.kiteasset",
+        "Content/Meshes/Oak_LOD1.kiteasset",
+        "Content/Meshes/Oak_LOD2.kiteasset",
         ""
     };
     sp.LODDistances = {30.0f, 90.0f, 180.0f, 260.0f};
@@ -245,7 +245,7 @@ KiteFoliage::FoliageSpeciesRuntimeDesc MakeRichOakSpecies() {
     sp.TrunkColliderHeight = 5.2f;
     sp.EnableNavObstacle = true;
     sp.Destructible = true;
-    sp.DynamicFellingPrefabPath = "Content/Prefabs/FelledOakLog.kiteprefab";
+    sp.DynamicFellingPrefabPath = "Content/Prefabs/FelledOakLog.kiteasset";
     sp.SpecHash = KiteFoliage::FoliageContainer::ComputeSpeciesSpecHash(sp);
     return sp;
 }
@@ -783,12 +783,12 @@ bool Test_LiveDllCAbiSmoke() {
 
     FoliageSpeciesAsset pine{};
     pine.SpeciesId = "SilverPine";
-    pine.MaterialPath = "Content/Materials/Pine.kitemat";
-    pine.MeshPaths[0] = "Content/Meshes/Pine.kitemesh";
+    pine.MaterialPath = "Content/Materials/Pine.kiteasset";
+    pine.MeshPaths[0] = "Content/Meshes/Pine.kiteasset";
     pine.LODCount = 1u;
     pine.SplatLayerWeights = {0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 0.2f, 0.0f, 0.9f};
-    ok &= Check(FoliageSpeciesAsset::Save(tempRoot / "Content" / "Foliage" / "SilverPine.kitefoliagespecies", pine),
-                "Save .kitefoliagespecies fixture on disk");
+    ok &= Check(FoliageSpeciesAsset::Save(tempRoot / "Content" / "Foliage" / "SilverPine.kiteasset", pine),
+                "Save FoliageSpecies .kiteasset fixture on disk");
 
     PluginRuntime::RegistrationRegistry registry;
     PluginServiceSession session(registry);
@@ -872,7 +872,7 @@ bool Test_LiveDllCAbiSmoke() {
             fnMarkDirty(volPtr);
             ok &= Check(vol->ContentRevision > rev0, "kite_foliage_mark_content_dirty bumps ContentRevision");
 
-            ok &= Check(fnLoadSp(volPtr, "Content/Foliage/SilverPine.kitefoliagespecies") &&
+            ok &= Check(fnLoadSp(volPtr, "Content/Foliage/SilverPine.kiteasset") &&
                             vol->SpeciesPalette.size() == 1u &&
                             vol->SpeciesPalette[0].SpeciesId == "SilverPine",
                         "kite_foliage_load_species_asset appends SilverPine to runtime palette");

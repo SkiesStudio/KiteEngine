@@ -156,28 +156,25 @@ void ValidateM39VFXAssets(const CookSnapshot& snapshot,
         const std::vector<std::string> prov = findProv(normKey, file.RelativePath);
         const std::filesystem::path ownerDirRel = PathFromUtf8(file.RelativePath).parent_path();
 
-        if (extLower == ".fga" || extLower == ".kitevfield") {
+        if (extLower == ".fga") {
             (void)validateVectorFieldFile(file, file.RelativePath, "VectorField", prov);
             continue;
         }
 
-        const bool isExplicitVfxExt = (extLower == ".vfx" || extLower == ".kitevfx");
-        if (!isExplicitVfxExt && extLower != ".kiteasset") {
+        if (extLower != ".kiteasset") {
             continue;
         }
 
         const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
         if (text.empty()) continue;
 
-        if (!isExplicitVfxExt) {
-            const AssetKind kind = AssetDSL::PeekAssetKind(text);
-            if (kind == AssetKind::VectorField) {
-                (void)validateVectorFieldFile(file, file.RelativePath, "VectorField", prov);
-                continue;
-            }
-            if (kind != AssetKind::ParticleEmitter) {
-                continue;
-            }
+        const AssetKind kind = AssetDSL::PeekAssetKind(text);
+        if (kind == AssetKind::VectorField) {
+            (void)validateVectorFieldFile(file, file.RelativePath, "VectorField", prov);
+            continue;
+        }
+        if (kind != AssetKind::ParticleEmitter) {
+            continue;
         }
 
         ParticleEffectDefinition def;
