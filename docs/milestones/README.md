@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the milestone plans and technical architecture specifications from **M24 through M47** (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M47`). Earlier completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history. All milestones `M01`–`M47` are now completed; see [`ROADMAP.md`](../../ROADMAP.md) and [`docs/reviews/`](../reviews/M47_CLOSURE_REPORT.md) for status and closure ledgers.
+This directory organizes the milestone plans and technical architecture specifications from **M24 through M48** (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M48`). Earlier completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history. Milestones `M01`–`M47` are completed (see [`ROADMAP.md`](../../ROADMAP.md) and [`docs/reviews/`](../reviews/M47_CLOSURE_REPORT.md) for status and closure ledgers); `M48` is proposed.
 
 Each milestone directory owns two canonical planning documents:
 
@@ -9,7 +9,7 @@ Each milestone directory owns two canonical planning documents:
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Tracked Milestone Specifications (`M24`–`M47`)
+## Tracked Milestone Specifications (`M24`–`M48`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
@@ -42,6 +42,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M45 Foliage 2.0: Persistence, Authoring Brushes, Procedural Grass Rings, GPU Instancing & Octahedral Impostors *(Stage 1 Parallel-Safe Post-`M42`/`M43`; Stage 2 Post-`M36..M37B` w/ `M44`)* | 74 | [Plan](MILESTONE_45_FOLIAGE_2_0/PLAN.md) | [Architecture](MILESTONE_45_FOLIAGE_2_0/ARCHITECTURE.md) |
 | M46 Sunlight & SkyAtmosphere 2.0: Physical Photometrics, D3D12 Parity Fixes, Sun-Sky Coupling, Open-World Aerial Perspective & Authoring UX *(Post-`M37`/`M37B`/`M40`/`M43`–`M45`)* | 75 | [Plan](MILESTONE_46_SUNLIGHT_AND_SKY_ATMOSPHERE_2_0/PLAN.md) | [Architecture](MILESTONE_46_SUNLIGHT_AND_SKY_ATMOSPHERE_2_0/ARCHITECTURE.md) |
 | M47 Hardware Ray Tracing 2.0: NRI `RayQuery` RHI, `"RTPR"` BLAS/LWC TLAS, RT Shadows/Reflections/`RT-DDGI` & SVGF *(Reopens deferred M16 `RT-01`..`RT-09` post-`M46`)* | 76 | [Plan](MILESTONE_47_HARDWARE_RAY_TRACING/PLAN.md) | [Architecture](MILESTONE_47_HARDWARE_RAY_TRACING/ARCHITECTURE.md) |
+| M48 Physical Water System & `Plugins/Water`: Hydrodynamics, Shallow-Water Ripples, Optical Shading & Underwater *(Proposed post-`M42`/`M43`/`M46`/`M47`)* | 77 | [Plan](MILESTONE_48_PHYSICAL_WATER_SYSTEM/PLAN.md) | [Architecture](MILESTONE_48_PHYSICAL_WATER_SYSTEM/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 
