@@ -109,7 +109,9 @@ namespace Kite {
             request.ColorTarget = m_RHIViewport->GetColorTexture();
             request.DepthTarget = m_RHIViewport->GetDepthTexture();
             request.ViewTargets = m_RHIViewport->GetTargets();
-            auto renderFn = [&] { RenderService::Get().RenderView(*m_PreviewScene, request); };
+            RenderWorld previewWorld;
+            RenderService::ExtractViewWorld(*m_PreviewScene, request, previewWorld);
+            auto renderFn = [&] { RenderService::Get().RenderView(std::move(previewWorld), request); };
             if (m_ImGuiLayer) m_ImGuiLayer->ExecuteOnOwnerThread(renderFn);
             else ImGuiLayer::ExecuteOnActiveOwnerThread(renderFn);
         }

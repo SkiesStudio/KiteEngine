@@ -744,9 +744,12 @@ using namespace Kite::MaterialGraphStudioInternal;
             return false;
         }
 
+        RenderWorld previewWorld;
+        RenderService::ExtractViewWorld(*m_PreviewScene, request, previewWorld);
+
         m_LastPreviewResult = {};
         auto renderFn = [&] {
-            m_LastPreviewResult = RenderService::Get().RenderView(*m_PreviewScene, request, m_ActivePreviewGeneration);
+            m_LastPreviewResult = RenderService::Get().RenderView(std::move(previewWorld), request, m_ActivePreviewGeneration);
         };
         if (m_ImGuiLayer) {
             if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderFn)) {

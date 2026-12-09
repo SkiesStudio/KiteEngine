@@ -91,8 +91,14 @@ namespace Kite {
         KITE_API RenderProductRollout GetProductRollout() const;
 
         // Primary rendering entry points
+        KITE_API static SceneExtractionOptions BuildViewExtractionOptions(const ViewRequest& request,
+                                                                          bool resolveResources = false);
+        KITE_API static bool ExtractViewWorld(Scene& scene, const ViewRequest& request, RenderWorld& outWorld,
+                                              bool resolveResources = false);
         KITE_API RenderResult RenderView(const RenderWorld& world, const ViewRequest& request);
         KITE_API RenderResult RenderView(RenderWorld&& world, const ViewRequest& request);
+        KITE_API RenderResult RenderView(RenderWorld&& world, const ViewRequest& request,
+                                         const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration);
         KITE_API RenderResult RenderView(Scene& scene, const ViewRequest& request);
         KITE_API RenderResult RenderView(Scene& scene, const ViewRequest& request,
                                 const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration);
@@ -137,6 +143,8 @@ namespace Kite {
     private:
         KITE_API RenderResult RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request,
                                         const std::shared_ptr<const void>& materialGraphOverride = {});
+        RenderResult RenderViewSceneInternal(Scene& scene, const ViewRequest& request,
+                                             const std::shared_ptr<const void>& materialGraphOverride);
         KITE_API static uint64_t PackState(RenderServiceState state, uint64_t epoch);
         KITE_API static RenderStateSnapshot UnpackState(uint64_t packed);
         KITE_API void SetState(RenderServiceState state);

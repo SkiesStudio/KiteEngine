@@ -418,6 +418,7 @@ namespace {
 
         {
             Scene scene;
+            Scene previewScene;
             (void)M30Bench::BuildCanonicalCoreScene(scene, 4u, 6u);
             SceneExtractionOptions extractOpts{};
             extractOpts.ResolveResources = false;
@@ -606,6 +607,92 @@ namespace {
                             std::to_string(snapshotChecksPassed.load()) + "/6, released=" +
                             std::to_string(deferredReleasesFired.load()) + "/6)");
 #endif
+            }
+
+            // Editor AssetPreviewPanel / Studio preview regression check:
+            // Main thread constructs/mutates previewScene and extracts RenderWorld via RenderService::ExtractViewWorld,
+            // then marshals RenderService::RenderView(RenderWorld&&, ...) to the RenderWorker owner thread.
+            if (ok) {
+                {
+                    Entity sphere = previewScene.CreateEntity("PreviewGlassSphere");
+                    auto& mc = sphere.AddComponent<MeshInstance3D>();
+                    mc.AssetPath = "builtin://sphere";
+                    auto& mat = sphere.AddComponent<MaterialComponent>();
+                    mat.SurfaceType = SurfaceType::Transparent;
+                    mat.RefractionEnabled = true;
+                    mat.RefractionIOR = 1.45f;
+                    mat.Roughness = 0.08f;
+                    mat.AlbedoColor = { 0.35f, 0.75f, 0.85f, 0.18f };
+                    mat.SyncToRHI();
+
+                    Entity backdrop = previewScene.CreateEntity("PreviewBackdropCube");
+                    auto& bmc = backdrop.AddComponent<MeshInstance3D>();
+                    bmc.AssetPath = "builtin://cube";
+                    auto& btr = backdrop.GetComponent<TransformComponent>();
+                    btr.Translation = { 0.0f, 0.0f, -1.6f };
+                    btr.Scale = { 2.4f, 2.4f, 0.25f };
+                    previewScene.MarkTransformDirty(static_cast<entt::entity>(backdrop));
+                    auto& bmat = backdrop.AddComponent<MaterialComponent>();
+                    bmat.AlbedoColor = { 0.82f, 0.52f, 0.24f, 1.0f };
+                    bmat.SyncToRHI();
+
+                    Entity keyLight = previewScene.CreateEntity("PreviewKeyLight");
+                    auto& dl = keyLight.AddComponent<DirectionalLightComponent>();
+                    dl.Color = { 1.0f, 0.98f, 0.95f };
+                    dl.Intensity = 3.2f;
+                    keyLight.GetComponent<TransformComponent>().Rotation =
+                        glm::quat(glm::radians(glm::vec3{ -35.0f, 30.0f, 0.0f }));
+                    previewScene.MarkTransformDirty(static_cast<entt::entity>(keyLight));
+                }
+
+                PerspectiveCamera previewCam(45.0f, static_cast<float>(AuxW) / AuxH, 0.1f, 50.0f);
+                previewCam.SetViewMatrix(
+                    glm::lookAt(glm::vec3(0.0f, 0.35f, 2.8f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                    glm::vec3(0.0f, 0.35f, 2.8f));
+
+                ViewRequest previewReq{};
+                previewReq.Kind = RenderViewKind::AssetPreview;
+                previewReq.Width = AuxW;
+                previewReq.Height = AuxH;
+                previewReq.Camera = previewCam;
+                previewReq.ColorTarget = &auxCol;
+                previewReq.DepthTarget = &auxDep;
+                previewReq.CameraCut = true;
+                previewReq.ViewInstanceKey = 0x37B2003ull;
+                previewReq.Settings.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
+                previewReq.Settings.EnableToneMapping = true;
+                previewReq.Settings.EnableSkybox = false;
+                previewReq.Settings.MSAASamples = 1u;
+
+                RenderWorld previewWorld;
+                ok &= Check(RenderService::ExtractViewWorld(previewScene, previewReq, previewWorld) &&
+                                previewWorld.ErrorMessage.empty(),
+                            std::string(label) + " Subtest2: ExtractViewWorld on Main thread failed: " +
+                                previewWorld.ErrorMessage);
+
+                RenderResult workerPreviewRes{};
+                std::vector<uint8_t> workerPreviewPx;
+                bool workerPreviewReadbackOk = false;
+                const bool workerPreviewMarshaled = worker.MarshalToOwnerThread([&] {
+                    workerPreviewRes = svc.RenderView(std::move(previewWorld), previewReq);
+                    if (workerPreviewRes.Success) {
+                        workerPreviewReadbackOk = M30Bench::ReadbackTextureRGBA8(
+                            device, auxCol, RHI::RHIResourceLayout::ShaderResource, AuxW, AuxH, workerPreviewPx);
+                    }
+                });
+                ok &= Check(workerPreviewMarshaled && workerPreviewRes.Success && workerPreviewRes.ErrorMessage.empty(),
+                            std::string(label) + " Subtest2: RenderView(RenderWorld&&) preview on RenderWorker failed: " +
+                                workerPreviewRes.ErrorMessage);
+                ok &= Check(workerPreviewReadbackOk && M30Bench::HasNonBlackPixels(workerPreviewPx),
+                            std::string(label) + " Subtest2: marshaled transparent preview output was blank or readback failed");
+
+                RenderResult directSceneWorkerRes{};
+                ok &= Check(worker.MarshalToOwnerThread([&] {
+                    directSceneWorkerRes = svc.RenderView(previewScene, previewReq);
+                }), std::string(label) + " Subtest2: marshal for owner-boundary regression guard failed");
+                ok &= Check(!directSceneWorkerRes.Success &&
+                                directSceneWorkerRes.ErrorMessage.find("owner boundary") != std::string::npos,
+                            std::string(label) + " Subtest2: expected owner-boundary rejection on direct worker Scene extraction");
             }
 
             // Always ensure ownership returns cleanly before toggling / leaving scope.

@@ -878,8 +878,11 @@ using namespace Kite::AnimationStudioInternal;
             return false;
         }
 
+        RenderWorld previewWorld;
+        RenderService::ExtractViewWorld(*m_PreviewScene, request, previewWorld);
+
         m_LastPreviewResult = {};
-        auto renderFn = [&] { m_LastPreviewResult = RenderService::Get().RenderView(*m_PreviewScene, request); };
+        auto renderFn = [&] { m_LastPreviewResult = RenderService::Get().RenderView(std::move(previewWorld), request); };
         if (m_ImGuiLayer) {
             if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderFn)) {
                 m_PreviewDiagnostic = "Animation preview owner-thread marshal failed";
@@ -945,8 +948,11 @@ using namespace Kite::AnimationStudioInternal;
             return false;
         }
 
+        RenderWorld sourcePreviewWorld;
+        RenderService::ExtractViewWorld(*m_SourcePreviewScene, request, sourcePreviewWorld);
+
         m_LastSourcePreviewResult = {};
-        auto renderSourceFn = [&] { m_LastSourcePreviewResult = RenderService::Get().RenderView(*m_SourcePreviewScene, request); };
+        auto renderSourceFn = [&] { m_LastSourcePreviewResult = RenderService::Get().RenderView(std::move(sourcePreviewWorld), request); };
         if (m_ImGuiLayer) {
             if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderSourceFn)) return false;
         } else {

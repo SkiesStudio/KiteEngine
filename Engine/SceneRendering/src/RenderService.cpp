@@ -493,6 +493,38 @@ namespace Kite {
         }
         return finish(fail("Native RHI renderer is unavailable"));
     }
+    SceneExtractionOptions RenderService::BuildViewExtractionOptions(const ViewRequest& request,
+                                                                     bool resolveResources) {
+        const ViewPixelRect pixelRect = ResolveViewportPixelRect(request.ViewportRect, request.Width, request.Height);
+        SceneExtractionOptions options;
+        options.CameraOverride = &request.Camera;
+        options.UpdateTransforms = !request.TransformsCurrent;
+        options.FallbackAspectRatio = (pixelRect.Height > 0)
+            ? (static_cast<float>(pixelRect.Width) / static_cast<float>(pixelRect.Height))
+            : (request.Height > 0 ? static_cast<float>(request.Width) / static_cast<float>(request.Height) : (16.0f / 9.0f));
+        options.CullingMask = request.CullingMask;
+        options.IsGameplayViewOverride = request.IsGameplayView ? std::optional<bool>(true) : std::nullopt;
+        options.SkipTargetTextureId = request.SkipTargetTextureId;
+        options.ResolveResources = resolveResources;
+        if (request.Kind == RenderViewKind::Main) {
+            options.DebugDraw = request.Settings.DebugDraw;
+            if (request.Settings.ShowPhysicsDebug) {
+                options.DebugDraw.Enabled = true;
+                options.DebugDraw.ShowPhysicsDebug = true;
+            }
+        } else {
+            options.DebugDraw = ViewportDebugDrawSettings::Disabled();
+        }
+        return options;
+    }
+
+    bool RenderService::ExtractViewWorld(Scene& scene, const ViewRequest& request, RenderWorld& outWorld,
+                                         bool resolveResources) {
+        const SceneExtractionOptions options = BuildViewExtractionOptions(request, resolveResources);
+        ExtractRenderWorldInto(scene, outWorld, options);
+        return outWorld.ErrorMessage.empty();
+    }
+
     RenderResult RenderService::RenderView(const RenderWorld& world, const ViewRequest& request) {
         return RenderViewInternal(&world, nullptr, request);
     }
@@ -501,26 +533,15 @@ namespace Kite {
         return RenderViewInternal(nullptr, &world, request);
     }
 
-    RenderResult RenderService::RenderView(Scene& scene, const ViewRequest& request) {
-        const ViewPixelRect pixelRect = ResolveViewportPixelRect(request.ViewportRect, request.Width, request.Height);
-        SceneExtractionOptions options;
-        options.CameraOverride = &request.Camera;
-        options.UpdateTransforms = !request.TransformsCurrent;
-        options.FallbackAspectRatio = (pixelRect.Height > 0)
-            ? (static_cast<float>(pixelRect.Width) / static_cast<float>(pixelRect.Height))
-            : (request.Height > 0 ? static_cast<float>(request.Width) / static_cast<float>(request.Height) : (16.0f / 9.0f));
-        options.CullingMask = request.CullingMask;
-        options.IsGameplayViewOverride = request.IsGameplayView ? std::optional<bool>(true) : std::nullopt;
-        options.SkipTargetTextureId = request.SkipTargetTextureId;
-        if (request.Kind == RenderViewKind::Main) {
-            options.DebugDraw = request.Settings.DebugDraw;
-            if (request.Settings.ShowPhysicsDebug) {
-                options.DebugDraw.Enabled = true;
-                options.DebugDraw.ShowPhysicsDebug = true;
-            }
-        } else {
-            options.DebugDraw = ViewportDebugDrawSettings::Disabled();
-        }
+    RenderResult RenderService::RenderView(RenderWorld&& world, const ViewRequest& request,
+                                           const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration) {
+        return RenderViewInternal(nullptr, &world, request,
+                                  std::static_pointer_cast<const void>(studioPreviewGeneration));
+    }
+
+    RenderResult RenderService::RenderViewSceneInternal(Scene& scene, const ViewRequest& request,
+                                                        const std::shared_ptr<const void>& materialGraphOverride) {
+        const SceneExtractionOptions options = BuildViewExtractionOptions(request, false);
         std::optional<RenderWorld> fallbackWorld;
         RenderWorld* targetWorld = &m_ScratchWorld;
         bool usingScratch = false;
@@ -540,55 +561,19 @@ namespace Kite {
         } scratchGuard{ m_ScratchWorldInUse, usingScratch };
 
         ExtractRenderWorldInto(scene, *targetWorld, options);
-        auto result = RenderViewInternal(nullptr, targetWorld, request);
+        auto result = RenderViewInternal(nullptr, targetWorld, request, materialGraphOverride);
         if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, *targetWorld);
         return result;
     }
 
+    RenderResult RenderService::RenderView(Scene& scene, const ViewRequest& request) {
+        return RenderViewSceneInternal(scene, request, {});
+    }
+
     RenderResult RenderService::RenderView(Scene& scene, const ViewRequest& request,
                                            const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration) {
-        const ViewPixelRect pixelRect = ResolveViewportPixelRect(request.ViewportRect, request.Width, request.Height);
-        SceneExtractionOptions options;
-        options.CameraOverride = &request.Camera;
-        options.UpdateTransforms = !request.TransformsCurrent;
-        options.FallbackAspectRatio = (pixelRect.Height > 0)
-            ? (static_cast<float>(pixelRect.Width) / static_cast<float>(pixelRect.Height))
-            : (request.Height > 0 ? static_cast<float>(request.Width) / static_cast<float>(request.Height) : (16.0f / 9.0f));
-        options.CullingMask = request.CullingMask;
-        options.IsGameplayViewOverride = request.IsGameplayView ? std::optional<bool>(true) : std::nullopt;
-        options.SkipTargetTextureId = request.SkipTargetTextureId;
-        if (request.Kind == RenderViewKind::Main) {
-            options.DebugDraw = request.Settings.DebugDraw;
-            if (request.Settings.ShowPhysicsDebug) {
-                options.DebugDraw.Enabled = true;
-                options.DebugDraw.ShowPhysicsDebug = true;
-            }
-        } else {
-            options.DebugDraw = ViewportDebugDrawSettings::Disabled();
-        }
-        std::optional<RenderWorld> fallbackWorld;
-        RenderWorld* targetWorld = &m_ScratchWorld;
-        bool usingScratch = false;
-        if (IsOwnerThread() && !m_ScratchWorldInUse) {
-            m_ScratchWorldInUse = true;
-            usingScratch = true;
-        } else {
-            fallbackWorld.emplace();
-            targetWorld = &*fallbackWorld;
-        }
-        struct ScratchGuard {
-            bool& Flag;
-            bool Active;
-            ~ScratchGuard() {
-                if (Active) Flag = false;
-            }
-        } scratchGuard{ m_ScratchWorldInUse, usingScratch };
-
-        ExtractRenderWorldInto(scene, *targetWorld, options);
-        auto result = RenderViewInternal(nullptr, targetWorld, request,
-                                         std::static_pointer_cast<const void>(studioPreviewGeneration));
-        if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, *targetWorld);
-        return result;
+        return RenderViewSceneInternal(scene, request,
+                                       std::static_pointer_cast<const void>(studioPreviewGeneration));
     }
 
     void RenderService::PublishMaterialGraph(const std::filesystem::path& assetPath, const MaterialGraphDocument& document) {

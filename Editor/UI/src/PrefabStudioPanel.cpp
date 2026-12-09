@@ -864,14 +864,13 @@ namespace Kite {
             selectedEntities.insert(it->second);
         }
 
-        SceneExtractionOptions options;
+        SceneExtractionOptions options = RenderService::BuildViewExtractionOptions(request, false);
         options.SelectedEntities = &selectedEntities;
-        options.ResolveResources = true;
+        RenderWorld world = ExtractRenderWorld(*m_PreviewScene, options);
 
         RenderResult result{};
         auto renderFn = [&] {
-            RenderWorld world = ExtractRenderWorld(*m_PreviewScene, options);
-            result = RenderService::Get().RenderView(world, request);
+            result = RenderService::Get().RenderView(std::move(world), request);
         };
         if (m_ImGuiLayer) {
             if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderFn)) {

@@ -789,7 +789,7 @@ namespace Kite {
                 case PreviewMeshType::Custom:
                     if (!m_CustomMeshPath.empty()) {
                         mc.AssetPath = PathToUtf8(m_CustomMeshPath);
-                        mc.RHIMeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(PathToUtf8(m_CustomMeshPath));
+                        mc.RHIMeshAsset.reset();
                     }
                     break;
             }
@@ -941,9 +941,12 @@ namespace Kite {
             return;
         }
 
+        RenderWorld previewWorld;
+        RenderService::ExtractViewWorld(*m_PreviewScene, request, previewWorld);
+
         RenderResult result{};
         auto renderFn = [&] {
-            result = RenderService::Get().RenderView(*m_PreviewScene, request);
+            result = RenderService::Get().RenderView(std::move(previewWorld), request);
         };
         if (m_ImGuiLayer) {
             if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderFn)) {
