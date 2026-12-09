@@ -12,6 +12,7 @@
 #include "Passes/WaterRenderPass.hpp"
 #include "Passes/WaterSimulationPass.hpp"
 #include "Passes/UnderwaterPass.hpp"
+#include "Passes/TerrainDeformationPass.hpp"
 #include "Passes/TerrainHeightfieldPass.hpp"
 #include "Passes/TerrainShadowPass.hpp"
 #include "Passes/GTAOPass.hpp"
@@ -255,6 +256,7 @@ namespace Kite {
         if (m_WaterReflectionPass) m_WaterReflectionPass->StampCompletion(frameCompletion);
         if (m_WaterRenderPass) m_WaterRenderPass->StampCompletion(frameCompletion);
         if (m_UnderwaterPass) m_UnderwaterPass->StampCompletion(frameCompletion);
+        if (m_TerrainDeformationPass) m_TerrainDeformationPass->StampCompletion(frameCompletion);
         if (m_TerrainHeightfieldPass) m_TerrainHeightfieldPass->StampCompletion(frameCompletion);
         if (m_TerrainShadowPass) m_TerrainShadowPass->StampCompletion(frameCompletion);
         if (m_DDGIPass) m_DDGIPass->StampCompletion(frameCompletion);

@@ -33,6 +33,7 @@ struct WaterRuntimeHostContext {
     const Kite::SDK::WorldQueryService* WorldQuery = nullptr;
     const Kite::SDK::SimulationScaleService* SimScale = nullptr;
     std::uint64_t OwnerId = 0ull;
+    std::uint64_t TerrainDeformSubId = 0ull;
     double AccumulatedTimeSeconds = 0.0;
 };
 

@@ -10,6 +10,7 @@
 #include "Passes/WaterRenderPass.hpp"
 #include "Passes/WaterSimulationPass.hpp"
 #include "Passes/UnderwaterPass.hpp"
+#include "Passes/TerrainDeformationPass.hpp"
 #include "Passes/TerrainHeightfieldPass.hpp"
 #include "Passes/TerrainShadowPass.hpp"
 #include "Passes/GTAOPass.hpp"
@@ -526,6 +527,9 @@ namespace Kite {
             float minBaseCell = 0.5f;
             bool anyShadowCaster = false;
             bool anyRTProxy = false;
+            bool anyAsyncDeform = false;
+            uint32_t deformRes = 1024u;
+            float deformMeters = 128.0f;
             for (const auto& tc : world.TerrainClipmaps) {
                 if ((tc.Flags & RenderTerrainClipmapFlagVisible) == 0u ||
                     !tc.HeightmapAtlasTex || !tc.HeightmapAtlasTex->IsValid()) {
@@ -534,9 +538,13 @@ namespace Kite {
                 if (visClipmaps == 0u) {
                     maxRings = tc.ClipmapRings;
                     minBaseCell = tc.BaseCellMeters;
+                    deformRes = (tc.DeformResolution > 0u) ? tc.DeformResolution : 1024u;
+                    deformMeters = (tc.DeformGridMeters > 0.0f) ? tc.DeformGridMeters : 128.0f;
                 } else {
                     maxRings = (std::max)(maxRings, tc.ClipmapRings);
                     minBaseCell = (std::min)(minBaseCell, tc.BaseCellMeters);
+                    deformRes = (std::max)(deformRes, tc.DeformResolution);
+                    deformMeters = (std::max)(deformMeters, tc.DeformGridMeters);
                 }
                 if ((tc.Flags & RenderTerrainClipmapFlagCastsShadows) != 0u) {
                     anyShadowCaster = true;
@@ -544,7 +552,13 @@ namespace Kite {
                 if ((tc.Flags & RenderTerrainClipmapFlagEnableRTProxy) != 0u && tc.RTProxyRadiusMeters > 0.0f) {
                     anyRTProxy = true;
                 }
+                if ((tc.Flags & RenderTerrainClipmapFlagEnableAsyncDeform) != 0u) {
+                    anyAsyncDeform = true;
+                }
                 ++visClipmaps;
+            }
+            if (!world.TerrainDeformStamps.empty() && visClipmaps > 0u) {
+                anyAsyncDeform = true;
             }
             terrain.UseTerrainClipmap = (visClipmaps > 0u) &&
                 !base.PlanarActive &&
@@ -553,6 +567,12 @@ namespace Kite {
                 terrain.ClipmapCount = visClipmaps;
                 terrain.ClipmapRings = maxRings;
                 terrain.BaseCellMeters = minBaseCell;
+                terrain.UseAsyncDeform = anyAsyncDeform &&
+                    m_TerrainDeformationPass && m_TerrainDeformationPass->IsInitialized();
+                terrain.ActiveAsyncCompute = terrain.UseAsyncDeform &&
+                    settings.EnableAsyncCompute && m_Device && m_Device->HasHardwareComputeQueue();
+                terrain.DeformResolution = deformRes;
+                terrain.DeformGridMeters = deformMeters;
                 terrain.UpdateVSMShadows = anyShadowCaster &&
                     m_TerrainShadowPass && m_TerrainShadowPass->IsInitialized();
                 terrain.EnableRTProxy = anyRTProxy &&

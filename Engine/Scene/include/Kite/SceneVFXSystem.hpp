@@ -281,6 +281,13 @@ namespace Kite {
         KITE_API bool ResetInstanceParameter(VFXInstanceHandle handle, const std::string& paramId);
         KITE_API bool GetEffectiveParameter(VFXInstanceHandle handle, const std::string& paramId, VFXTypedValue& outValue) const;
 
+        KITE_API uint32_t TriggerTerrainDeformDebrisBurst(
+            const glm::vec3& worldPos,
+            float radiusMeters,
+            float depthMagnitude,
+            float scorchOrMudFactor = 0.8f,
+            PhysicsScene* physicsScene = nullptr);
+
         // Helper for intra-effect sub-emitter routing
         KITE_API static void DispatchEffectEvents(std::vector<VFXRuntimeEmitterStack>& stacks,
                                          uint32_t maxEventsPerTick = 500,
@@ -329,6 +336,7 @@ namespace Kite {
         std::vector<uint32_t> m_FreeSlots;
         std::vector<VFXRuntimeInstance> m_TransientInstances;
         VFXInstancePool m_TransientPool;
+        VFXInstanceHandle m_TerrainDebrisPoolHandle;
         uint32_t m_NextGeneration = 1;
         uint32_t m_MaxSceneCollisionQueriesPerTick = 2048;
         uint64_t m_DroppedCollisionQueries = 0;

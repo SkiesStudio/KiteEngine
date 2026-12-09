@@ -80,6 +80,7 @@ namespace Kite {
         class WaterRenderPass;
         class WaterSimulationPass;
         class UnderwaterPass;
+        class TerrainDeformationPass;
         class TerrainHeightfieldPass;
         class TerrainShadowPass;
     }
@@ -178,6 +179,7 @@ namespace Kite {
         Passes::WaterReflectionPass* WaterReflectionPass = nullptr;
         Passes::WaterRenderPass* WaterRenderPass = nullptr;
         Passes::UnderwaterPass* UnderwaterPass = nullptr;
+        Passes::TerrainDeformationPass* TerrainDeformationPass = nullptr;
         Passes::TerrainHeightfieldPass* TerrainHeightfieldPass = nullptr;
         Passes::TerrainShadowPass* TerrainShadowPass = nullptr;
         uint32_t RegisteredPassCount = 0u;

@@ -1464,6 +1464,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHeightfieldAtlas.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainDeformCoupling.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainNaniteBridge.cpp
     )
@@ -3706,3 +3707,54 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM49TerrainClipmapRenderingTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m49;validation" TIMEOUT 600)
+
+add_executable(KiteM49TerrainRealtimeDeformTests
+    src/Test_M49TerrainRealtimeDeform.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterPersistence.cpp
+)
+add_dependencies(KiteM49TerrainRealtimeDeformTests
+    KiteTestTerrainRuntimeDll
+    KiteTestWaterRuntimeDll
+    KiteTestFoliageRuntimeDll
+    KiteRuntimeHost
+)
+target_include_directories(KiteM49TerrainRealtimeDeformTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    "${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/include"
+)
+target_link_libraries(KiteM49TerrainRealtimeDeformTests PRIVATE
+    Kite::Engine
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteM49TerrainRealtimeDeformTests PRIVATE
+    KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+    KITE_TEST_WATER_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestWaterRuntimeDll>"
+    KITE_TEST_FOLIAGE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestFoliageRuntimeDll>"
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM49TerrainRealtimeDeformTests)
+endif()
+add_custom_command(TARGET KiteM49TerrainRealtimeDeformTests POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:KiteRuntimeHost>"
+        "$<TARGET_FILE_DIR:KiteM49TerrainRealtimeDeformTests>"
+    VERBATIM
+)
+if(MSVC)
+    target_compile_options(KiteM49TerrainRealtimeDeformTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM49TerrainRealtimeDeformTests
+    COMMAND KiteM49TerrainRealtimeDeformTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM49TerrainRealtimeDeformTests PROPERTIES LABELS "plugins;terrain;cpu;m49" TIMEOUT 120)
+add_test(
+    NAME KiteM49TerrainRealtimeDeformTests_GPU
+    COMMAND KiteM49TerrainRealtimeDeformTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM49TerrainRealtimeDeformTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m49;validation" TIMEOUT 600)

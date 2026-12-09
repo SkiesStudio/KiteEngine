@@ -3,6 +3,7 @@
 #include "RHISceneRendererFrameState.hpp"
 
 #include "Passes/SceneFrameState.hpp"
+#include "Passes/TerrainDeformationPass.hpp"
 #include "Passes/TerrainHeightfieldPass.hpp"
 #include "Passes/TerrainShadowPass.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
@@ -40,13 +41,57 @@ namespace Kite {
                 const auto* base = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardBaseTargets>() : nullptr;
                 const auto* vis = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
                 const auto* water = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardWater>() : nullptr;
-                const auto* terrain = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardTerrainClipmap>() : nullptr;
+                auto* terrain = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardTerrainClipmap>() : nullptr;
                 if (!bs || !base || !vis || !terrain || !ctx.View || !ctx.World || !bs->TerrainHeightfieldPass) {
                     return;
                 }
 
                 auto* fs = bs->SceneFrame;
                 const auto& view = ctx.View->GetInput();
+                uint32_t dummyDispatch = 0u;
+                uint32_t* dispatchPtr = fs ? &fs->DispatchCount : &dummyDispatch;
+
+                if (terrain->UseAsyncDeform && ctx.Graph &&
+                    bs->TerrainDeformationPass && bs->TerrainDeformationPass->IsInitialized()) {
+                    const glm::dvec3 viewOriginD = ctx.World->HasViewOrigin ? ctx.World->ViewOriginD : glm::dvec3(0.0);
+                    const glm::vec3 camRelPos = ctx.World->HasViewOrigin
+                        ? view.Camera.MakeRelativeToOrigin(viewOriginD).GetPosition()
+                        : view.Camera.GetPosition();
+                    const auto dfOut = bs->TerrainDeformationPass->EnsureAndPrepareViewTargets(
+                        base->ViewKey, terrain->DeformResolution, viewOriginD, camRelPos,
+                        static_cast<double>(terrain->DeformGridMeters), view.CameraCut);
+                    if (dfOut.DeformWriteTex && dfOut.DeformWriteTex->IsValid()) {
+                        terrain->HasDeformGridTex = true;
+                        terrain->DeformGridTex = dfOut.DeformWriteTex;
+                        terrain->DeformOriginXZ = dfOut.GridOriginRelXZ;
+                        terrain->PrevDeformOriginXZ = dfOut.PrevGridOriginRelXZ;
+                        terrain->DeformGridWriteRes = ctx.Graph->Import(
+                            "TerrainDeformCurr", dfOut.DeformWriteTex->GetNative(), false);
+                        terrain->DeformGridReadRes = terrain->DeformGridWriteRes;
+
+                        Passes::TerrainDeformationBinding dfBind{};
+                        dfBind.Enabled = true;
+                        dfBind.AllowAsyncCompute = terrain->ActiveAsyncCompute;
+                        dfBind.CameraCut = view.CameraCut;
+                        dfBind.ViewKey = base->ViewKey;
+                        dfBind.Resolution = dfOut.Resolution;
+                        dfBind.GridWorldSpan = dfOut.GridWorldSpan;
+                        dfBind.GridOriginRelXZ = dfOut.GridOriginRelXZ;
+                        dfBind.ScrollDeltaTexelsX = dfOut.ScrollDeltaTexelsX;
+                        dfBind.ScrollDeltaTexelsZ = dfOut.ScrollDeltaTexelsZ;
+                        dfBind.ResetGrid = dfOut.ResetGrid;
+                        dfBind.ActiveStampCountOut = &terrain->ActiveStampCount;
+                        if (dfOut.HasPrevGrid && dfOut.DeformPrevReadTex && dfOut.DeformPrevReadTex->IsValid()) {
+                            dfBind.DeformReadRes = ctx.Graph->Import(
+                                "TerrainDeformPrev", dfOut.DeformPrevReadTex->GetNative(), true);
+                        }
+                        dfBind.DeformWriteRes = terrain->DeformGridWriteRes;
+                        dfBind.PreparedTargets = dfOut;
+                        dfBind.World = ctx.World;
+                        dfBind.DispatchCount = dispatchPtr;
+                        bs->TerrainDeformationPass->SetFrameInputs(std::move(dfBind));
+                    }
+                }
 
                 Passes::TerrainHeightfieldBinding thBind{};
                 thBind.Enabled = terrain->UseTerrainClipmap;
@@ -172,6 +217,11 @@ namespace Kite {
                 }
 
                 switch (phase) {
+                    case RenderFrameSchedulePhase::WaterSimulation:
+                        if (terrain->UseAsyncDeform && bs->TerrainDeformationPass && bs->TerrainDeformationPass->IsInitialized()) {
+                            AddPass(scheduler, *bs, *bs->TerrainDeformationPass);
+                        }
+                        break;
                     case RenderFrameSchedulePhase::VisibilityAndSkinning:
                         if (terrain->EnableRTProxy && bs->TerrainShadowPass && bs->TerrainShadowPass->IsInitialized()) {
                             AddPass(scheduler, *bs, bs->TerrainShadowPass->RTProxyStage());

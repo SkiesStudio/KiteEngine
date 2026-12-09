@@ -3,6 +3,7 @@
 #include <Kite/Contracts/WorldPluginContracts.hpp>
 #include <KiteTerrain/NativeTerrain.hpp>
 #include <KiteTerrain/TerrainContainer.hpp>
+#include <KiteTerrain/TerrainDeformCoupling.hpp>
 #include <KiteTerrain/TerrainErosion.hpp>
 #include <KiteTerrain/TerrainHeightfieldAtlas.hpp>
 #include <KiteTerrain/TerrainHeightmapIO.hpp>
@@ -48,11 +49,13 @@ struct TerrainRuntimeState {
     const Kite::SDK::SimulationScaleService* SimScaleService = nullptr;
     std::uint64_t Owner = 0u;
     std::uint64_t SplineModifiedSubId = 0u;
+    std::uint64_t TerrainDeformSubId = 0u;
     std::mutex InstancesMutex;
     std::vector<TrackedTerrain> TrackedInstances;
     std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainStreamPager>> StreamPagers;
     std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainWorldGrid>> WorldGrids;
     std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainHeightfieldAtlas>> HeightfieldAtlases;
+    KiteTerrain::TerrainDeformCouplingManager DeformCoupling;
     std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainErosionUndoPair>> PendingErosionUndo;
     std::unordered_map<std::uint64_t, SplineRefreshTrack> SplineRefreshTracks;
     float SplineRefreshDebounceSec = 0.05f;
@@ -115,6 +118,7 @@ void TerrainComponentUpdateBatch(void*, void* const* instances, const Kite::SDK:
                                  std::uint32_t count, Kite::SDK::Phase phase, float);
 
 void OnSplineModifiedEvent(void*, std::uint64_t sceneId, const char*, const void* payload, std::uint32_t payloadSize);
+void OnTerrainDeformEvent(void*, std::uint64_t sceneId, const char*, const void* payload, std::uint32_t payloadSize);
 void OnErosionCompletedMainThread(std::uint64_t sceneId, std::uint64_t entityId, const KiteTerrain::TerrainErosionOutput& output);
 
 // Spatial, WorldQuery, PluginBus & NavMesh walkable queries

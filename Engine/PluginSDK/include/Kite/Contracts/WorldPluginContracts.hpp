@@ -13,6 +13,7 @@ inline constexpr const char* kSplineJunctionInterfaceV1 = "kite.spline.junction/
 inline constexpr const char* kWaterSurfaceInterfaceV1 = "kite.water.surface/v1";
 inline constexpr const char* kTerrainBasinCarveInterfaceV1 = "kite.terrain.basin_carve/v1";
 inline constexpr const char* kTerrainModifiedEventTopic = "world.terrain.modified";
+inline constexpr const char* kTerrainDeformEventTopic = "world.terrain.deform";
 inline constexpr const char* kSplineModifiedEventTopic = "world.spline.modified";
 inline constexpr const char* kWaterModifiedEventTopic = "world.water.modified";
 inline constexpr const char* kSplineFollowerEventTopic = "world.spline.follower.event";
@@ -109,6 +110,22 @@ struct TerrainModifiedEventV1 {
 };
 static_assert(std::is_standard_layout_v<TerrainModifiedEventV1> &&
               std::is_trivially_copyable_v<TerrainModifiedEventV1>);
+
+struct TerrainDeformEventV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint64_t SceneId;
+    double WorldPositionD[3];
+    double PrevWorldPositionD[3];
+    float RadiusMeters;
+    float DepthDeltaMeters;
+    float RimHeightMeters;
+    float ScorchOrMudFactor;
+    std::uint32_t Kind;  // 0 = Crater, 1 = WheelTrack, 2 = MudSink, 3 = Flatten
+    std::uint32_t Flags; // TerrainDeformStampFlagsPOD bitmask
+};
+static_assert(std::is_standard_layout_v<TerrainDeformEventV1> &&
+              std::is_trivially_copyable_v<TerrainDeformEventV1>);
 
 struct SplineModifiedEventV1 {
     std::uint32_t StructSize;

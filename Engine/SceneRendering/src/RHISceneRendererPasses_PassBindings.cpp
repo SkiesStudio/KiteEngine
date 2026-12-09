@@ -4,6 +4,7 @@
 #include "Passes/VSMClusterCull.hpp"
 #include "Passes/VSMRenderPass.hpp"
 #include "Passes/VSMShadowRaster.hpp"
+#include "Passes/TerrainDeformationPass.hpp"
 #include "Passes/TerrainHeightfieldPass.hpp"
 #include "Passes/TerrainShadowPass.hpp"
 
@@ -305,6 +306,7 @@ namespace Kite {
         s.vsmScopeGuard.Pass = m_VSMRenderPass.get();
         s.vsmScopeGuard.CullPass = m_VSMClusterCull.get();
         s.vsmScopeGuard.RasterPass = m_VSMShadowRaster.get();
+        s.terrainScopeGuard.DeformationPass = m_TerrainDeformationPass.get();
         s.terrainScopeGuard.HeightfieldPass = m_TerrainHeightfieldPass.get();
         s.terrainScopeGuard.ShadowPass = m_TerrainShadowPass.get();
         return true;

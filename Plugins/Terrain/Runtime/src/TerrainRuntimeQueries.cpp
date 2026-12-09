@@ -61,6 +61,7 @@ bool SampleSceneTerrainSurfaceD(std::uint64_t sceneId,
         Kite::SDK::Contracts::TerrainSurfaceSampleV1 sample{};
         if (KiteTerrain::SampleTerrainSurfaceAtWorldXZWithFallback(
                 *c.Instance, xf, originForEnt, worldX, worldZ, c.Pager, c.Grid, sample)) {
+            sample.Height += st.DeformCoupling.SampleDeformDeltaAtD(sceneId, worldX, worldZ);
             outSample = sample;
             return true;
         }

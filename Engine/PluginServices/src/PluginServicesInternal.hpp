@@ -26,6 +26,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <memory>
 #include <shared_mutex>
@@ -340,6 +341,8 @@ struct OwnerProceduralBucket {
     std::vector<StoredWaterWakeStamp> WaterWakeStamps;
     std::unordered_map<std::uint64_t, StoredTerrainClipmap> TerrainClipmaps;
     std::vector<StoredTerrainDeformStamp> TerrainDeformStamps;
+    std::unordered_set<std::uint64_t> TriggeredDebrisHashes;
+    std::deque<std::uint64_t> TriggeredDebrisOrder;
     std::uint64_t NextStagingSliceHandle = 1;
     std::unordered_map<std::uint64_t, PendingTextureStagingSlice> ActiveStagingSlices;
     std::vector<std::shared_ptr<std::vector<std::uint8_t>>> StagingRecyclePool;

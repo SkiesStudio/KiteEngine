@@ -1,6 +1,8 @@
 #include "PluginServicesInternal.hpp"
 #include <Kite/MemoryTelemetry.hpp>
+#include <Kite/SceneVFXSystem.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace Kite::PluginServicesDetail {
@@ -862,6 +864,45 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
             next.push_back(std::move(dst));
         }
         bucket->TerrainDeformStamps = std::move(next);
+
+        if (Scene* rtScene = scene->Scene.GetRuntimeScene()) {
+            auto& vfx = rtScene->GetVFXSystem();
+            constexpr std::size_t kMaxDebrisHashCache = 2048u;
+            for (const auto& dst : bucket->TerrainDeformStamps) {
+                if (dst.Kind != ExtensionTerrainDeformKind::Crater ||
+                    (dst.Flags & static_cast<std::uint32_t>(SDK::TerrainDeformFlagSpawnDebris)) == 0u) {
+                    continue;
+                }
+                const auto qmm = [](double v) -> std::uint64_t {
+                    return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::llround(v * 20.0)));
+                };
+                std::uint64_t h = 14695981039346656037ull;
+                auto mix = [&](std::uint64_t v) {
+                    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+                };
+                mix(qmm(dst.WorldPositionD[0]));
+                mix(qmm(dst.WorldPositionD[1]));
+                mix(qmm(dst.WorldPositionD[2]));
+                mix(qmm(dst.RadiusMeters));
+                mix(qmm(dst.DepthDeltaMeters));
+                if (!bucket->TriggeredDebrisHashes.insert(h).second) {
+                    continue;
+                }
+                bucket->TriggeredDebrisOrder.push_back(h);
+                if (bucket->TriggeredDebrisOrder.size() > kMaxDebrisHashCache) {
+                    const std::uint64_t evict = bucket->TriggeredDebrisOrder.front();
+                    bucket->TriggeredDebrisOrder.pop_front();
+                    bucket->TriggeredDebrisHashes.erase(evict);
+                }
+                const glm::vec3 worldPos(
+                    static_cast<float>(dst.WorldPositionD[0]),
+                    static_cast<float>(dst.WorldPositionD[1]),
+                    static_cast<float>(dst.WorldPositionD[2]));
+                (void)vfx.TriggerTerrainDeformDebrisBurst(
+                    worldPos, dst.RadiusMeters, std::abs(dst.DepthDeltaMeters),
+                    dst.ScorchOrMudFactor, rtScene->GetPhysicsScene());
+            }
+        }
         return SDK::ProceduralGeometryStatus::Ok;
     };
 }

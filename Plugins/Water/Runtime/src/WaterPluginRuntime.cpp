@@ -4,12 +4,39 @@
 #include <KiteWater/WaterInternal.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 
 namespace {
 
 constexpr std::uint64_t kWaterSpatialProviderId = 0x57415452504C4731ull;
+
+void OnTerrainDeformEvent(void*,
+                          std::uint64_t sceneId,
+                          const char*,
+                          const void* payloadBytes,
+                          std::uint32_t byteSize) {
+    if (!payloadBytes || byteSize < sizeof(Kite::SDK::Contracts::TerrainDeformEventV1)) return;
+    Kite::SDK::Contracts::TerrainDeformEventV1 evt{};
+    std::memcpy(&evt, payloadBytes, sizeof(evt));
+    const std::uint64_t sid = (evt.SceneId != 0ull) ? evt.SceneId : sceneId;
+    if (sid == 0ull || !std::isfinite(evt.RadiusMeters) || evt.RadiusMeters <= 0.0f) return;
+
+    Kite::SDK::WorldWaterSamplePOD ws{};
+    ws.StructSize = sizeof(ws);
+    ws.Version = Kite::SDK::Version;
+    if (!KiteWater::EvaluateLocalWaterSpatialSurfaceD(sid, evt.WorldPositionD[0], evt.WorldPositionD[2], &ws) ||
+        ws.Valid == 0u) {
+        return;
+    }
+    const double lowestGroundY = evt.WorldPositionD[1] + static_cast<double>(evt.DepthDeltaMeters);
+    const double highestSplashY = evt.WorldPositionD[1] + static_cast<double>(evt.RadiusMeters);
+    if (lowestGroundY <= ws.SurfaceHeightD + 0.5 &&
+        highestSplashY >= ws.SurfaceHeightD - static_cast<double>(std::max(ws.WaterDepth, 2.0f))) {
+        KiteWater::SyncOceanAndLakeBodiesToRenderer(sid);
+    }
+}
 
 bool QueryWaterSurfaceD(void*,
                         std::uint64_t sceneId,
@@ -317,6 +344,12 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
                 Kite::SDK::Contracts::kWaterSurfaceInterfaceV1,
                 &g_WaterBusInterface, sizeof(g_WaterBusInterface));
         }
+        if (ctx.Bus && ctx.Bus->SubscribePluginEvent) {
+            (void)ctx.Bus->SubscribePluginEvent(
+                ctx.Bus->User, ctx.OwnerId,
+                Kite::SDK::Contracts::kTerrainDeformEventTopic,
+                &OnTerrainDeformEvent, nullptr, &ctx.TerrainDeformSubId);
+        }
 
         return RegisterWaterComponentType<KiteWater::NativeOceanWater>("kite.water/Ocean", false, &UpdateWaterSurfaceBatch) &&
                RegisterWaterComponentType<KiteWater::NativeLakeWater>("kite.water/Lake", false, &UpdateWaterSurfaceBatch) &&
@@ -330,6 +363,10 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     auto& ctx = KiteWater::GetWaterHostContext();
+    if (ctx.Bus && ctx.Bus->UnsubscribePluginEvent && ctx.TerrainDeformSubId != 0ull && ctx.OwnerId != 0ull) {
+        (void)ctx.Bus->UnsubscribePluginEvent(ctx.Bus->User, ctx.OwnerId, ctx.TerrainDeformSubId);
+        ctx.TerrainDeformSubId = 0ull;
+    }
     if (ctx.Bus && ctx.Bus->UnregisterPluginInterface && ctx.OwnerId != 0ull) {
         (void)ctx.Bus->UnregisterPluginInterface(
             ctx.Bus->User, ctx.OwnerId, Kite::SDK::Contracts::kWaterSurfaceInterfaceV1);

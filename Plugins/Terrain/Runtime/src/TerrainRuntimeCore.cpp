@@ -662,6 +662,9 @@ void TerrainComponentUpdateBatch(void*, void* const* instances, const Kite::SDK:
                 atlas->MarkAllDirty();
             }
             (void)atlas->Sync(st.Services, st.ProcGeoService, st.AssetIOService, st.Owner, *data, FindWorldGrid(data), t, obsD, false);
+            const double obsXZ[2]{ obsD[0], obsD[2] };
+            st.DeformCoupling.FlushSceneFrame(
+                st.ProcGeoService, st.Owner, sceneId, obsXZ, data->ClipmapConfig.DeformGridMeters);
             for (auto& c : data->Chunks) c.DirtyFlags &= ~0x7u;
             if (!data->Heights.empty()) {
                 KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(st.Services, st.PhysicsService, st.Owner, *data, false);
@@ -757,6 +760,39 @@ void OnSplineModifiedEvent(void*, std::uint64_t sceneId, const char*, const void
 
     track.Pending = true;
     ++st.SplineRefreshCoalescedCount;
+}
+
+void OnTerrainDeformEvent(void*, std::uint64_t sceneId, const char*, const void* payload, std::uint32_t payloadSize) {
+    auto& st = RuntimeState();
+    if (!payload || payloadSize < sizeof(Kite::SDK::Contracts::TerrainDeformEventV1)) return;
+    Kite::SDK::Contracts::TerrainDeformEventV1 ev{};
+    std::memcpy(&ev, payload, sizeof(ev));
+    const std::uint64_t sid = (ev.SceneId != 0ull) ? ev.SceneId : sceneId;
+    if (sid == 0ull) return;
+    Data* terrain = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(st.InstancesMutex);
+        for (const auto& entry : st.TrackedInstances) {
+            if (entry.Entity.Scene == sid && entry.Instance && entry.Instance->Valid()) {
+                terrain = entry.Instance;
+                break;
+            }
+        }
+    }
+    Kite::SDK::TerrainDeformStampPOD pod{};
+    pod.StructSize = sizeof(pod);
+    pod.Version = Kite::SDK::Version;
+    std::copy_n(ev.WorldPositionD, 3, pod.WorldPositionD);
+    std::copy_n(ev.PrevWorldPositionD, 3, pod.PrevWorldPositionD);
+    pod.RadiusMeters = ev.RadiusMeters;
+    pod.DepthDeltaMeters = ev.DepthDeltaMeters;
+    pod.RimHeightMeters = ev.RimHeightMeters;
+    pod.ScorchOrMudFactor = ev.ScorchOrMudFactor;
+    pod.Kind = static_cast<Kite::SDK::TerrainDeformStampKindPOD>(ev.Kind);
+    pod.Flags = ev.Flags;
+    st.DeformCoupling.EnqueueStamp(
+        st.Services, st.ProcGeoService, st.BusService, st.Owner, sid,
+        terrain, FindWorldGrid(terrain), pod, true);
 }
 
 void OnErosionCompletedMainThread(std::uint64_t sceneId, std::uint64_t entityId, const KiteTerrain::TerrainErosionOutput& output) {
@@ -883,6 +919,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             (void)st.BusService->SubscribePluginEvent(
                 st.BusService->User, st.Owner, Kite::SDK::Contracts::kSplineModifiedEventTopic,
                 &OnSplineModifiedEvent, nullptr, &st.SplineModifiedSubId);
+            (void)st.BusService->SubscribePluginEvent(
+                st.BusService->User, st.Owner, Kite::SDK::Contracts::kTerrainDeformEventTopic,
+                &OnTerrainDeformEvent, nullptr, &st.TerrainDeformSubId);
         }
         return true;
     } catch (...) {
@@ -896,6 +935,10 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     if (st.BusService && st.BusService->UnsubscribePluginEvent && st.SplineModifiedSubId != 0u && st.Owner != 0u) {
         st.BusService->UnsubscribePluginEvent(st.BusService->User, st.Owner, st.SplineModifiedSubId);
         st.SplineModifiedSubId = 0u;
+    }
+    if (st.BusService && st.BusService->UnsubscribePluginEvent && st.TerrainDeformSubId != 0u && st.Owner != 0u) {
+        st.BusService->UnsubscribePluginEvent(st.BusService->User, st.Owner, st.TerrainDeformSubId);
+        st.TerrainDeformSubId = 0u;
     }
     if (st.BusService && st.BusService->UnregisterPluginInterface && st.Owner != 0u) {
         st.BusService->UnregisterPluginInterface(st.BusService->User, st.Owner, Kite::SDK::Contracts::kTerrainBasinCarveInterfaceV1);
@@ -920,6 +963,7 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         }
     }
     st.HeightfieldAtlases.clear();
+    st.DeformCoupling.ClearAll();
     st.WorldGrids.clear();
     st.DebugOverlayChannelMask = 0u;
     st.PendingErosionUndo.clear();

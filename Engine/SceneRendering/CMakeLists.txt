@@ -143,6 +143,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/UnderwaterPass.cpp
     src/RenderFeature_Water.cpp
     src/Passes/ClipmapRingMesh.cpp
+    src/Passes/TerrainDeformationPass.cpp
     src/Passes/TerrainHeightfieldPass.cpp
     src/Passes/TerrainShadowPass.cpp
     src/RenderFeature_TerrainClipmap.cpp

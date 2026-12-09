@@ -18,6 +18,7 @@
 #include "Passes/WaterRenderPass.hpp"
 #include "Passes/WaterSimulationPass.hpp"
 #include "Passes/UnderwaterPass.hpp"
+#include "Passes/TerrainDeformationPass.hpp"
 #include "Passes/TerrainHeightfieldPass.hpp"
 #include "Passes/TerrainShadowPass.hpp"
 #include "Passes/GTAOPass.hpp"
@@ -373,6 +374,10 @@ namespace Kite {
         if (!m_UnderwaterPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: UnderwaterPass GPU resources are unavailable");
         }
+        m_TerrainDeformationPass = std::make_unique<Passes::TerrainDeformationPass>();
+        if (!m_TerrainDeformationPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: TerrainDeformationPass GPU resources are unavailable");
+        }
         m_TerrainHeightfieldPass = std::make_unique<Passes::TerrainHeightfieldPass>();
         if (!m_TerrainHeightfieldPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: TerrainHeightfieldPass GPU resources are unavailable");
@@ -567,6 +572,10 @@ namespace Kite {
             m_TerrainHeightfieldPass->Shutdown();
             m_TerrainHeightfieldPass.reset();
         }
+        if (m_TerrainDeformationPass) {
+            m_TerrainDeformationPass->Shutdown();
+            m_TerrainDeformationPass.reset();
+        }
         if (m_UnderwaterPass) {
             m_UnderwaterPass->Shutdown();
             m_UnderwaterPass.reset();
@@ -743,6 +752,9 @@ namespace Kite {
         if (m_WaterSimulationPass) {
             m_WaterSimulationPass->RetireView(viewKey);
         }
+        if (m_TerrainDeformationPass) {
+            m_TerrainDeformationPass->RetireView(viewKey);
+        }
         if (auto it = m_KeyedViewContexts.find(viewKey); it != m_KeyedViewContexts.end()) {
             if (it->second) {
                 const uint64_t ctxPtrKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(it->second.get()));
@@ -761,6 +773,9 @@ namespace Kite {
                 }
                 if (m_WaterSimulationPass) {
                     m_WaterSimulationPass->RetireView(ctxPtrKey);
+                }
+                if (m_TerrainDeformationPass) {
+                    m_TerrainDeformationPass->RetireView(ctxPtrKey);
                 }
                 it->second->Shutdown();
             }
@@ -982,6 +997,7 @@ namespace Kite {
             if (m_UnderwaterPass) (void)m_UnderwaterPass->ReloadShaders(*m_Device);
         }
         if (flags.TerrainClipmap) {
+            if (m_TerrainDeformationPass) (void)m_TerrainDeformationPass->ReloadShaders(*m_Device);
             if (m_TerrainHeightfieldPass) (void)m_TerrainHeightfieldPass->ReloadShaders(*m_Device);
             if (m_TerrainShadowPass) (void)m_TerrainShadowPass->ReloadShaders(*m_Device);
         }

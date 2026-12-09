@@ -770,5 +770,65 @@ namespace Kite {
         return true;
     }
 
+    uint32_t SceneVFXSystem::TriggerTerrainDeformDebrisBurst(
+        const glm::vec3& worldPos,
+        float radiusMeters,
+        float depthMagnitude,
+        float scorchOrMudFactor,
+        PhysicsScene* physicsScene) {
+        auto* inst = GetInstance(m_TerrainDebrisPoolHandle);
+        if (!inst || inst->Emitters.empty()) {
+            ParticleEffectDefinition def;
+            def.Name = "M49_TerrainDebrisPool";
+            def.SchemaVersion = 3u;
+            def.Looping = true;
+            def.Duration = 60.0f;
+            def.SignificancePolicy = VFXSignificancePolicy::Cosmetic;
+            def.OffscreenPolicy = VFXOffscreenPolicy::SleepAfterDrain;
+
+            EmitterDefinition em;
+            em.Id = GenerateUniqueEmitterId("terrain_debris");
+            em.Name = "TerrainDebrisDirt";
+            em.Enabled = true;
+            em.TriggerOnly = false;
+            em.RequestedRoute = VFXExecutionRoute::CPU;
+            em.Config = ParticleEmitterConfig::CreateDustTrail();
+            em.Config.Name = "TerrainDebrisDirt";
+            em.Config.EmissionRate = 0.0f;
+            em.Config.BurstCount = 0u;
+            em.Config.BurstInterval = 0.0f;
+            em.Config.MaxParticles = 1024u;
+            em.Config.Looping = true;
+            em.Config.PlayOnAwake = true;
+            em.Config.Lifetime = { 0.55f, 1.35f };
+            em.Config.InitialSpeed = { 3.5f + radiusMeters * 0.6f, 10.5f + radiusMeters * 1.4f };
+            em.Config.GravityModifier = 1.0f;
+            em.Config.Drag = 0.45f;
+            em.Config.StartSize = { 0.10f, std::clamp(0.20f + radiusMeters * 0.04f, 0.20f, 0.55f) };
+            em.Config.EndSize = { 0.25f, 0.70f };
+            em.Config.StartColor = glm::mix(glm::vec4(0.24f, 0.17f, 0.11f, 1.0f),
+                                            glm::vec4(0.10f, 0.08f, 0.07f, 1.0f),
+                                            std::clamp(scorchOrMudFactor, 0.0f, 1.0f));
+            em.Config.SimulationSpace = ParticleSimulationSpace::World;
+            em.Config.Shape.Type = ParticleEmitterShapeType::Hemisphere;
+            em.Config.Shape.Radius = std::clamp(radiusMeters * 0.5f, 0.25f, 8.0f);
+            def.Emitters.push_back(std::move(em));
+
+            m_TerrainDebrisPoolHandle = SpawnTransientEffect(
+                def, nullptr, worldPos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f),
+                10, 1337u, physicsScene, 0ull);
+            inst = GetInstance(m_TerrainDebrisPoolHandle);
+            if (!inst || inst->Emitters.empty()) {
+                return 0u;
+            }
+        }
+
+        inst->LastWorldPosition = worldPos;
+        const float energy = std::clamp(radiusMeters, 0.5f, 16.0f) * 6.0f + std::clamp(depthMagnitude, 0.0f, 6.0f) * 16.0f;
+        const uint32_t burstCount = std::clamp(static_cast<uint32_t>(std::lround(energy)), 12u, 96u);
+        EmitBurst(m_TerrainDebrisPoolHandle, burstCount, worldPos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        UpdateInstanceWorldBounds(*inst);
+        return burstCount;
+    }
 
 } // namespace Kite

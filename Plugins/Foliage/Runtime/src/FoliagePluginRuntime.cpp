@@ -37,6 +37,7 @@ std::uint64_t g_TerrainModSubId = 0ull;
 std::uint64_t g_SplineModSubId = 0ull;
 std::uint64_t g_ExclusionCorridorSubId = 0ull;
 std::uint64_t g_RebakeImpostorSubId = 0ull;
+std::uint64_t g_TerrainDeformSubId = 0ull;
 
 std::mutex g_CorridorsMutex;
 std::unordered_map<std::uint64_t, std::unordered_map<std::uint64_t, Kite::SDK::Contracts::FoliageExclusionCorridorV1>> g_SceneExclusionCorridors;
@@ -414,6 +415,22 @@ void OnFoliageExclusionCorridorEvent(void*,
         }
     }
     MarkOverlappingCellsDirty(sid, evt.BoundsMin, evt.BoundsMax);
+}
+
+void OnTerrainDeformEvent(void*, std::uint64_t sceneId, const char*, const void* payloadBytes, std::uint32_t byteSize) {
+    if (!payloadBytes || byteSize < sizeof(Kite::SDK::Contracts::TerrainDeformEventV1)) return;
+    Kite::SDK::Contracts::TerrainDeformEventV1 evt{};
+    std::memcpy(&evt, payloadBytes, sizeof(evt));
+    const std::uint64_t sid = (evt.SceneId != 0ull) ? evt.SceneId : sceneId;
+    if (sid == 0ull || (evt.Flags & Kite::SDK::TerrainDeformFlagFlattenFoliage) == 0u) return;
+    const float r = std::max(0.5f, evt.RadiusMeters);
+    const float bMin[3]{ static_cast<float>(evt.WorldPositionD[0]) - r,
+                         static_cast<float>(evt.WorldPositionD[1]) - std::abs(evt.DepthDeltaMeters) - 1.0f,
+                         static_cast<float>(evt.WorldPositionD[2]) - r };
+    const float bMax[3]{ static_cast<float>(evt.WorldPositionD[0]) + r,
+                         static_cast<float>(evt.WorldPositionD[1]) + std::max(1.0f, evt.RimHeightMeters) + 1.0f,
+                         static_cast<float>(evt.WorldPositionD[2]) + r };
+    MarkOverlappingCellsDirty(sid, bMin, bMax);
 }
 
 KiteFoliage::ScatterEnvironmentContext BuildScatterEnv(std::uint64_t sceneId) {
@@ -894,18 +911,11 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
                               sizeof(Kite::SDK::SimulationScaleService)));
 
         if (busService && busService->SubscribePluginEvent) {
-            (void)busService->SubscribePluginEvent(
-                busService->User, g_Owner, Kite::SDK::Contracts::kTerrainModifiedEventTopic,
-                &OnTerrainModifiedEvent, nullptr, &g_TerrainModSubId);
-            (void)busService->SubscribePluginEvent(
-                busService->User, g_Owner, Kite::SDK::Contracts::kSplineModifiedEventTopic,
-                &OnSplineModifiedEvent, nullptr, &g_SplineModSubId);
-            (void)busService->SubscribePluginEvent(
-                busService->User, g_Owner, Kite::SDK::Contracts::kFoliageExclusionCorridorTopic,
-                &OnFoliageExclusionCorridorEvent, nullptr, &g_ExclusionCorridorSubId);
-            (void)busService->SubscribePluginEvent(
-                busService->User, g_Owner, "foliage.editor.rebake_impostor",
-                &OnRebakeImpostorEvent, nullptr, &g_RebakeImpostorSubId);
+            (void)busService->SubscribePluginEvent(busService->User, g_Owner, Kite::SDK::Contracts::kTerrainModifiedEventTopic, &OnTerrainModifiedEvent, nullptr, &g_TerrainModSubId);
+            (void)busService->SubscribePluginEvent(busService->User, g_Owner, Kite::SDK::Contracts::kSplineModifiedEventTopic, &OnSplineModifiedEvent, nullptr, &g_SplineModSubId);
+            (void)busService->SubscribePluginEvent(busService->User, g_Owner, Kite::SDK::Contracts::kFoliageExclusionCorridorTopic, &OnFoliageExclusionCorridorEvent, nullptr, &g_ExclusionCorridorSubId);
+            (void)busService->SubscribePluginEvent(busService->User, g_Owner, Kite::SDK::Contracts::kTerrainDeformEventTopic, &OnTerrainDeformEvent, nullptr, &g_TerrainDeformSubId);
+            (void)busService->SubscribePluginEvent(busService->User, g_Owner, "foliage.editor.rebake_impostor", &OnRebakeImpostorEvent, nullptr, &g_RebakeImpostorSubId);
         }
         if (navService && navService->RegisterWalkableGeometryProvider) {
             (void)navService->RegisterWalkableGeometryProvider(
@@ -949,22 +959,11 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         navService->UnregisterWalkableGeometryProvider(navService->User, g_Owner, kFoliageNavProviderId);
     }
     if (busService && busService->UnsubscribePluginEvent && g_Owner != 0ull) {
-        if (g_TerrainModSubId != 0ull) {
-            busService->UnsubscribePluginEvent(busService->User, g_Owner, g_TerrainModSubId);
-            g_TerrainModSubId = 0ull;
-        }
-        if (g_SplineModSubId != 0ull) {
-            busService->UnsubscribePluginEvent(busService->User, g_Owner, g_SplineModSubId);
-            g_SplineModSubId = 0ull;
-        }
-        if (g_ExclusionCorridorSubId != 0ull) {
-            busService->UnsubscribePluginEvent(busService->User, g_Owner, g_ExclusionCorridorSubId);
-            g_ExclusionCorridorSubId = 0ull;
-        }
-        if (g_RebakeImpostorSubId != 0ull) {
-            busService->UnsubscribePluginEvent(busService->User, g_Owner, g_RebakeImpostorSubId);
-            g_RebakeImpostorSubId = 0ull;
-        }
+        if (g_TerrainModSubId != 0ull) { busService->UnsubscribePluginEvent(busService->User, g_Owner, g_TerrainModSubId); g_TerrainModSubId = 0ull; }
+        if (g_SplineModSubId != 0ull) { busService->UnsubscribePluginEvent(busService->User, g_Owner, g_SplineModSubId); g_SplineModSubId = 0ull; }
+        if (g_ExclusionCorridorSubId != 0ull) { busService->UnsubscribePluginEvent(busService->User, g_Owner, g_ExclusionCorridorSubId); g_ExclusionCorridorSubId = 0ull; }
+        if (g_TerrainDeformSubId != 0ull) { busService->UnsubscribePluginEvent(busService->User, g_Owner, g_TerrainDeformSubId); g_TerrainDeformSubId = 0ull; }
+        if (g_RebakeImpostorSubId != 0ull) { busService->UnsubscribePluginEvent(busService->User, g_Owner, g_RebakeImpostorSubId); g_RebakeImpostorSubId = 0ull; }
     }
     {
         std::lock_guard<std::mutex> lock(g_CorridorsMutex);

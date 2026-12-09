@@ -599,6 +599,9 @@ namespace Kite {
                         if (m_InstanceStream) {
                             m_InstanceStream->RetireView(k);
                         }
+                        if (m_TerrainDeformationPass) {
+                            m_TerrainDeformationPass->RetireView(k);
+                        }
                         if (ctx) {
                             const uint64_t ctxPtrKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ctx.get()));
                             std::erase_if(m_DecalViewHistories, [ctxPtrKey](const auto& kv) {
@@ -609,6 +612,9 @@ namespace Kite {
                             }
                             if (m_InstanceStream) {
                                 m_InstanceStream->RetireView(ctxPtrKey);
+                            }
+                            if (m_TerrainDeformationPass) {
+                                m_TerrainDeformationPass->RetireView(ctxPtrKey);
                             }
                             ctx->Shutdown();
                         }

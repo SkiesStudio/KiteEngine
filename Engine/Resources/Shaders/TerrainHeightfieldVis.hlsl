@@ -375,13 +375,17 @@ void EvaluateTerrainSurfaceData(
     outNormalWS = normalize(mul(blendedNrmTS, float3x3(T, B, geomN)));
 
     // 6. Apply real-time deformation disturbance (crater scorch / extruded vehicle mud tracks)
-    float3 mudScorchCol = (def.x < -0.05) ? float3(0.09, 0.08, 0.07) : float3(0.16, 0.12, 0.08);
-    outAlbedo    = lerp(blendedAlbedo, mudScorchCol, mudScorch * 0.78);
-    outRoughness = lerp(clamp(blendedRough, 0.04, 1.0), 0.42, mudScorch * 0.7);
+    float isDepressed = saturate(-def.x * 3.0);
+    float3 scorchCol = lerp(float3(0.14, 0.11, 0.075), float3(0.055, 0.052, 0.048), isDepressed);
+    float3 mudCol = float3(0.10, 0.078, 0.055);
+    float3 deformAlbedo = lerp(scorchCol, mudCol, saturate(1.0 - isDepressed * 0.5));
+    outAlbedo    = lerp(blendedAlbedo, deformAlbedo, mudScorch * 0.78);
+    float targetDeformRough = lerp(0.86, 0.24, isDepressed * 0.65);
+    outRoughness = lerp(clamp(blendedRough, 0.04, 1.0), targetDeformRough, mudScorch * 0.72);
     outMetallic  = saturate(blendedMetal);
-    outAO        = saturate(blendedAO * (1.0 - mudScorch * 0.25));
+    outAO        = saturate(blendedAO * (1.0 - mudScorch * 0.28));
 
-    // 7. MF_WetnessPuddle + ForwardPBR shoreline & submerged wetness parity
+    // 7. MF_WetnessPuddle + ForwardPBR shoreline & below-waterline crater pooling parity
     if ((flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_WETNESS) != 0u && u_Terrain.WetnessAndMeta.x > 0.001) {
         float waterY = u_Terrain.PrevOriginShiftAndWaterY.w;
         float wetBand = max(u_Terrain.WetnessAndMeta.x, 0.05);
@@ -390,10 +394,13 @@ void EvaluateTerrainSurfaceData(
         float wetBandTop = waterY + wetBand + runupWave;
         if (worldY <= wetBandTop) {
             float heightAbove = max(0.0, worldY - waterY);
-            float wetMask = 1.0 - smoothstep(0.0, wetBand, heightAbove);
+            float craterPoolBoost = (def.x < -0.15 && worldY <= waterY)
+                ? smoothstep(-0.15, -0.45, def.x) : 0.0;
+            float wetMask = max(1.0 - smoothstep(0.0, wetBand, heightAbove), craterPoolBoost);
             outAlbedo *= lerp(1.0, 0.45, wetMask * saturate(1.0 - outMetallic));
-            outRoughness = lerp(outRoughness, min(outRoughness, 0.06), wetMask * 0.90);
-            outNormalWS = normalize(lerp(outNormalWS, geomN, wetMask * 0.45));
+            float poolRough = (craterPoolBoost > 0.25) ? 0.035 : 0.06;
+            outRoughness = lerp(outRoughness, min(outRoughness, poolRough), wetMask * 0.92);
+            outNormalWS = normalize(lerp(outNormalWS, geomN, max(wetMask * 0.45, craterPoolBoost * 0.75)));
         }
     }
 

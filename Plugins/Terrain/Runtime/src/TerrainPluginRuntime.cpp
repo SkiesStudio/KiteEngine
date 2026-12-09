@@ -841,3 +841,69 @@ KITE_PLUGIN_EXPORT void kite_terrain_set_debug_overlay_mask(std::uint32_t mask) 
 KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_get_debug_overlay_mask() noexcept {
     return RuntimeState().DebugOverlayChannelMask;
 }
+
+KITE_PLUGIN_EXPORT bool kite_terrain_push_deform_stamp(void* value,
+                                                     double worldX,
+                                                     double worldY,
+                                                     double worldZ,
+                                                     double prevWorldX,
+                                                     double prevWorldY,
+                                                     double prevWorldZ,
+                                                     float radiusMeters,
+                                                     float depthDeltaMeters,
+                                                     float rimHeightMeters,
+                                                     float scorchOrMudFactor,
+                                                     std::uint32_t kind,
+                                                     std::uint32_t flags,
+                                                     bool flushImmediately) noexcept {
+    if (!value || !std::isfinite(radiusMeters) || radiusMeters <= 0.0f) return false;
+    auto& st = RuntimeState();
+    auto& data = *static_cast<Data*>(value);
+    if (data.SceneId == 0u) return false;
+    Kite::SDK::TerrainDeformStampPOD stamp{};
+    stamp.StructSize = sizeof(stamp);
+    stamp.Version = Kite::SDK::Version;
+    stamp.WorldPositionD[0] = worldX;
+    stamp.WorldPositionD[1] = worldY;
+    stamp.WorldPositionD[2] = worldZ;
+    stamp.PrevWorldPositionD[0] = prevWorldX;
+    stamp.PrevWorldPositionD[1] = prevWorldY;
+    stamp.PrevWorldPositionD[2] = prevWorldZ;
+    stamp.RadiusMeters = radiusMeters;
+    stamp.DepthDeltaMeters = depthDeltaMeters;
+    stamp.RimHeightMeters = rimHeightMeters;
+    stamp.ScorchOrMudFactor = scorchOrMudFactor;
+    stamp.Kind = static_cast<Kite::SDK::TerrainDeformStampKindPOD>(kind);
+    stamp.Flags = flags;
+    st.DeformCoupling.EnqueueStamp(
+        st.Services, st.ProcGeoService, st.BusService, st.Owner, data.SceneId,
+        &data, FindWorldGrid(&data), stamp, false);
+    if (flushImmediately) {
+        const double obsXZ[2]{ worldX, worldZ };
+        st.DeformCoupling.FlushSceneFrame(
+            st.ProcGeoService, st.Owner, data.SceneId, obsXZ, data.ClipmapConfig.DeformGridMeters);
+    }
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_clear_deform_stamps(void* value) noexcept {
+    if (!value) return false;
+    auto& st = RuntimeState();
+    auto& data = *static_cast<Data*>(value);
+    if (data.SceneId == 0u) return false;
+    st.DeformCoupling.ClearScene(st.ProcGeoService, st.Owner, data.SceneId);
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_get_deform_stats(const void* value,
+                                                      std::uint32_t* outPersistentCount,
+                                                      std::uint32_t* outPendingCount,
+                                                      std::uint32_t* outCoupledFoliageCount,
+                                                      std::uint32_t* outCoupledWaterCount) noexcept {
+    if (!value) return false;
+    const auto& data = *static_cast<const Data*>(value);
+    if (data.SceneId == 0u) return false;
+    RuntimeState().DeformCoupling.GetStats(
+        data.SceneId, outPersistentCount, outPendingCount, outCoupledFoliageCount, outCoupledWaterCount);
+    return true;
+}
