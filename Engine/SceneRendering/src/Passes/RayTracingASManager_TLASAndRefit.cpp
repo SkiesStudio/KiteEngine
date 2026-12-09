@@ -182,6 +182,8 @@ namespace Kite {
         m_DeformedWrittenInGraph = deformedWrittenInGraph;
         m_StaticBLASBuildsThisFrame.clear();
         m_DynamicSkinBuildsThisFrame.clear();
+        m_TerrainProxyActiveThisFrame = false;
+        m_TerrainProxyBLASUpdateOnly = false;
         m_PlannedInstances.clear();
         m_NeedCompactionReadbackInPass = false;
 
@@ -453,6 +455,73 @@ namespace Kite {
         }
         m_Telemetry.OmittedVertexSkinnedCount = omittedVS;
 
+        // 3.5. M49 Coarse Near-Field GPU Terrain RT Proxy BLAS
+        if (m_ExternalTerrainProxy.Valid &&
+            m_ExternalTerrainProxy.VertexBuffer && m_ExternalTerrainProxy.IndexBuffer &&
+            m_ExternalTerrainProxy.VertexBuffer->IsValid() && m_ExternalTerrainProxy.IndexBuffer->IsValid() &&
+            m_ExternalTerrainProxy.VertexCount >= 4u && m_ExternalTerrainProxy.IndexCount >= 6u &&
+            m_PlannedInstances.size() < maxInstances) {
+            RHI::RHIBottomLevelGeometryDesc geom{};
+            geom.Flags = RHI::RHIBottomLevelGeometryFlags::Opaque;
+            geom.Type = nri::BottomLevelGeometryType::TRIANGLES;
+            geom.Triangles.VertexBuffer = m_ExternalTerrainProxy.VertexBuffer->GetNative();
+            geom.Triangles.VertexOffset = 0ull;
+            geom.Triangles.VertexCount = m_ExternalTerrainProxy.VertexCount;
+            geom.Triangles.VertexStride = static_cast<uint16_t>(sizeof(glm::vec3));
+            geom.Triangles.VertexFormat = nri::Format::RGB32_SFLOAT;
+            geom.Triangles.IndexBuffer = m_ExternalTerrainProxy.IndexBuffer->GetNative();
+            geom.Triangles.IndexOffset = 0ull;
+            geom.Triangles.IndexCount = m_ExternalTerrainProxy.IndexCount;
+            geom.Triangles.IndexType = nri::IndexType::UINT32;
+
+            const bool topologyMatches =
+                m_TerrainProxyBLASBuilt && m_TerrainProxyBLAS.IsValid() &&
+                m_TerrainProxyGeomDesc.Triangles.VertexBuffer == geom.Triangles.VertexBuffer &&
+                m_TerrainProxyGeomDesc.Triangles.VertexCount == geom.Triangles.VertexCount &&
+                m_TerrainProxyGeomDesc.Triangles.IndexBuffer == geom.Triangles.IndexBuffer &&
+                m_TerrainProxyGeomDesc.Triangles.IndexCount == geom.Triangles.IndexCount;
+
+            if (!topologyMatches) {
+                if (m_TerrainProxyBLAS.IsValid() && static_cast<bool>(previousFrameToken)) {
+                    m_ASRetireQueue.Retire(std::move(m_TerrainProxyBLAS), previousFrameToken);
+                } else {
+                    m_TerrainProxyBLAS.Shutdown();
+                }
+                const auto desc = RHI::RHIAccelerationStructureDesc::BottomLevel(
+                    { geom },
+                    RHI::RHIAccelerationStructureFlags::AllowUpdate | RHI::RHIAccelerationStructureFlags::PreferFastBuild,
+                    "RT_TerrainProxyBLAS");
+                if (m_TerrainProxyBLAS.Init(desc)) {
+                    m_TerrainProxyBLASBuilt = false;
+                }
+            }
+
+            if (m_TerrainProxyBLAS.IsValid()) {
+                m_TerrainProxyGeomDesc = geom;
+                m_TerrainProxyBLASUpdateOnly = topologyMatches;
+                m_TerrainProxyActiveThisFrame = true;
+
+                PlannedInstance pi{};
+                pi.TLASDesc.Transform = glm::mat4(1.0f);
+                pi.TLASDesc.InstanceID = static_cast<uint32_t>(m_PlannedInstances.size());
+                pi.TLASDesc.Mask = static_cast<uint8_t>(
+                    kRTMaskPrimaryDebug | kRTMaskGIContributor | kRTMaskShadowCaster | kRTMaskReflectionVisible);
+                pi.TLASDesc.SBTOffset = 0u;
+                pi.TLASDesc.Flags = nri::TopLevelInstanceBits::FORCE_OPAQUE;
+                pi.TLASDesc.BLASDeviceAddress = m_TerrainProxyBLAS.GetDeviceAddress();
+
+                pi.Meta.MaterialIndex = 0u;
+                pi.Meta.InstanceFlags = 0u;
+                pi.Meta.AlphaCutoff = 0.5f;
+                pi.Meta.EntityID = 0u;
+                pi.Meta.TriVertexOffset = 0u;
+                pi.Meta.TriIndexOffset = 0u;
+                pi.Meta.VertexCount = 0u;
+                pi.Meta.TriangleCount = 0u;
+                m_PlannedInstances.push_back(pi);
+            }
+        }
+
         // 4. Flush space9 material heap & geometry attr buffers & allocate TLAS slot buffers
         auto& reg = RHI::RHIBindlessRegistry::Get();
         if (reg.IsInitialized()) {
@@ -484,6 +553,11 @@ namespace Kite {
                                                             : it->second.BLAS.GetBuildScratchSize();
                 requiredBuildScratch = std::max(requiredBuildScratch, need);
             }
+        }
+        if (m_TerrainProxyActiveThisFrame && m_TerrainProxyBLAS.IsValid()) {
+            const uint64_t need = m_TerrainProxyBLASUpdateOnly ? m_TerrainProxyBLAS.GetUpdateScratchSize()
+                                                               : m_TerrainProxyBLAS.GetBuildScratchSize();
+            requiredBuildScratch = std::max(requiredBuildScratch, need);
         }
         if (requiredBuildScratch > 0ull && !EnsureSharedBuildScratch(requiredBuildScratch)) {
             m_Diagnostic = "Failed to resize shared RT BLAS scratch buffer";
@@ -527,6 +601,7 @@ namespace Kite {
         uint64_t totalBLASBytes = 0ull;
         for (const auto& [k, b] : m_StaticBLASCache) totalBLASBytes += b.BLAS.GetAllocatedBytes();
         for (const auto& [k, b] : m_DynamicSkinBLASCache) totalBLASBytes += b.BLAS.GetAllocatedBytes();
+        if (m_TerrainProxyBLAS.IsValid()) totalBLASBytes += m_TerrainProxyBLAS.GetAllocatedBytes();
         m_Telemetry.CachedStaticBLASCount = static_cast<uint32_t>(m_StaticBLASCache.size());
         m_Telemetry.PendingCompactionCount = static_cast<uint32_t>(m_PendingCompactions.size());
         m_Telemetry.TLASInstanceCount = instCount;
@@ -556,7 +631,7 @@ namespace Kite {
         }
 
         if (m_SharedBuildScratch.IsValid() &&
-            (!m_StaticBLASBuildsThisFrame.empty() || !m_DynamicSkinBuildsThisFrame.empty())) {
+            (!m_StaticBLASBuildsThisFrame.empty() || !m_DynamicSkinBuildsThisFrame.empty() || m_TerrainProxyActiveThisFrame)) {
             if (!graph.DeclareBuffer(passName, m_SharedBuildScratch.AcquireLease(),
                                      RHI::RHIAccess::Scratch, RenderGraph::Access::Write, false, "RT_BLASScratch")) {
                 return false;
@@ -636,6 +711,22 @@ namespace Kite {
             }
         }
 
+        if (m_TerrainProxyActiveThisFrame && m_TerrainProxyBLAS.IsValid() &&
+            m_ExternalTerrainProxy.VertexBuffer && m_ExternalTerrainProxy.IndexBuffer) {
+            const RHI::RHIPipelineStage asBuildInputStage = RHI::RHIPipelineStage::AllCommands;
+            if (!graph.DeclareAccelerationStructure(passName, m_TerrainProxyBLAS.AcquireLease(),
+                                                    RHI::RHIAccess::AccelerationStructure,
+                                                    RenderGraph::Access::Write, m_TerrainProxyBLASUpdateOnly, "RT_TerrainProxyBLAS") ||
+                !graph.DeclareBuffer(passName, m_ExternalTerrainProxy.VertexBuffer->AcquireLease(),
+                                     RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read,
+                                     !m_ExternalTerrainProxy.BuildInputWrittenInGraph, "RT_TerrainProxyVB", asBuildInputStage) ||
+                !graph.DeclareBuffer(passName, m_ExternalTerrainProxy.IndexBuffer->AcquireLease(),
+                                     RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read,
+                                     true, "RT_TerrainProxyIB", asBuildInputStage)) {
+                return false;
+            }
+        }
+
         // Do not call graph.MarkAccelerationStructureHandleOutput() here:
         // RHISceneRenderer never enables dead-pass culling via MarkOutput(),
         // and adding a single output handle would cull unrelated scene passes.
@@ -667,6 +758,17 @@ namespace Kite {
             dyn.Built = true;
         }
 
+        // 2.5. M49 Coarse Near-Field Terrain RT Proxy BLAS build/refit
+        if (m_TerrainProxyActiveThisFrame && m_TerrainProxyBLAS.IsValid()) {
+            const RHI::RHIAccelerationStructure* srcRefit = m_TerrainProxyBLASUpdateOnly ? &m_TerrainProxyBLAS : nullptr;
+            if (!cmd.BuildBottomLevelAccelerationStructure(m_TerrainProxyBLAS, { &m_TerrainProxyGeomDesc, 1u },
+                                                           m_SharedBuildScratch, 0ull, srcRefit)) {
+                m_Diagnostic = "Terrain RT proxy BLAS build/refit failed";
+                return false;
+            }
+            m_TerrainProxyBLASBuilt = true;
+        }
+
         // Transition freshly built/refitted BLASes to AccelerationStructureRead before TLAS build reads them.
         RHI::RHIBarrierGroup blasToTlasBarriers;
         for (const uint64_t staticKey : m_StaticBLASBuildsThisFrame) {
@@ -685,6 +787,11 @@ namespace Kite {
                                              RHI::RHIPipelineStage::None, RHI::RHIPipelineStage::AccelerationStructure);
             }
         }
+        if (m_TerrainProxyActiveThisFrame && m_TerrainProxyBLAS.IsValid()) {
+            blasToTlasBarriers.AddBuffer(m_TerrainProxyBLAS.GetBackingBuffer(), RHI::RHIAccess::None,
+                                         RHI::RHIAccess::AccelerationStructureRead,
+                                         RHI::RHIPipelineStage::None, RHI::RHIPipelineStage::AccelerationStructure);
+        }
         if (!blasToTlasBarriers.IsEmpty()) {
             cmd.PipelineBarrier(blasToTlasBarriers);
         }
@@ -702,6 +809,7 @@ namespace Kite {
         m_Telemetry.BLASMemoryBytes = 0ull;
         for (const auto& [k, b] : m_StaticBLASCache) m_Telemetry.BLASMemoryBytes += b.BLAS.GetAllocatedBytes();
         for (const auto& [k, b] : m_DynamicSkinBLASCache) m_Telemetry.BLASMemoryBytes += b.BLAS.GetAllocatedBytes();
+        if (m_TerrainProxyBLAS.IsValid()) m_Telemetry.BLASMemoryBytes += m_TerrainProxyBLAS.GetAllocatedBytes();
         m_Telemetry.TLASMemoryBytes = slot.TLAS.GetAllocatedBytes();
         return true;
     }

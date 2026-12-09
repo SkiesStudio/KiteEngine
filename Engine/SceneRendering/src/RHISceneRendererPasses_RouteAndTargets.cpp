@@ -10,6 +10,8 @@
 #include "Passes/WaterRenderPass.hpp"
 #include "Passes/WaterSimulationPass.hpp"
 #include "Passes/UnderwaterPass.hpp"
+#include "Passes/TerrainHeightfieldPass.hpp"
+#include "Passes/TerrainShadowPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include <Kite/LightingComponents.hpp>
 #include "Passes/GeometrySurfacePass.hpp"
@@ -272,6 +274,15 @@ namespace Kite {
                 earlyHasAdmittedMeshlets = true;
             }
         }
+        if (!earlyHasAdmittedMeshlets) {
+            for (const auto& tc : world.TerrainClipmaps) {
+                if ((tc.Flags & RenderTerrainClipmapFlagVisible) != 0u &&
+                    tc.HeightmapAtlasTex && tc.HeightmapAtlasTex->IsValid()) {
+                    earlyHasAdmittedMeshlets = true;
+                    break;
+                }
+            }
+        }
         bool hasLightProfilesOrCookies = false;
         if (world.DirectionalLight && (!world.DirectionalLight->CookieTexturePath.empty() || world.DirectionalLight->CookieBindlessIndex != 0u)) {
             hasLightProfilesOrCookies = true;
@@ -503,6 +514,51 @@ namespace Kite {
                 water.HasSkyViewLUT = s.atmosphere.UsePhysicalAtmosphere &&
                     s.atmosphere.SkyViewLUT && s.atmosphere.SkyViewLUT->IsValid() &&
                     s.atmosphere.TransmittanceLUT && s.atmosphere.TransmittanceLUT->IsValid();
+            }
+        }
+
+        // GPU Heightfield Terrain Clipmap routing (M49-B1)
+        {
+            auto& terrain = s.terrain;
+            terrain = {};
+            uint32_t visClipmaps = 0u;
+            uint32_t maxRings = 8u;
+            float minBaseCell = 0.5f;
+            bool anyShadowCaster = false;
+            bool anyRTProxy = false;
+            for (const auto& tc : world.TerrainClipmaps) {
+                if ((tc.Flags & RenderTerrainClipmapFlagVisible) == 0u ||
+                    !tc.HeightmapAtlasTex || !tc.HeightmapAtlasTex->IsValid()) {
+                    continue;
+                }
+                if (visClipmaps == 0u) {
+                    maxRings = tc.ClipmapRings;
+                    minBaseCell = tc.BaseCellMeters;
+                } else {
+                    maxRings = (std::max)(maxRings, tc.ClipmapRings);
+                    minBaseCell = (std::min)(minBaseCell, tc.BaseCellMeters);
+                }
+                if ((tc.Flags & RenderTerrainClipmapFlagCastsShadows) != 0u) {
+                    anyShadowCaster = true;
+                }
+                if ((tc.Flags & RenderTerrainClipmapFlagEnableRTProxy) != 0u && tc.RTProxyRadiusMeters > 0.0f) {
+                    anyRTProxy = true;
+                }
+                ++visClipmaps;
+            }
+            terrain.UseTerrainClipmap = (visClipmaps > 0u) &&
+                !base.PlanarActive &&
+                m_TerrainHeightfieldPass && m_TerrainHeightfieldPass->IsInitialized();
+            if (terrain.UseTerrainClipmap) {
+                terrain.ClipmapCount = visClipmaps;
+                terrain.ClipmapRings = maxRings;
+                terrain.BaseCellMeters = minBaseCell;
+                terrain.UpdateVSMShadows = anyShadowCaster &&
+                    m_TerrainShadowPass && m_TerrainShadowPass->IsInitialized();
+                terrain.EnableRTProxy = anyRTProxy &&
+                    !base.CaptureActive && !base.PlanarActive &&
+                    (s.earlyRoute.RayTracingMode == RayTracingIntegrationMode::ActiveM16RT) &&
+                    m_TerrainShadowPass && m_TerrainShadowPass->IsInitialized();
             }
         }
 

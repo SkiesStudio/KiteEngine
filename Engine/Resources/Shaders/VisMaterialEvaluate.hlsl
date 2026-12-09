@@ -568,6 +568,10 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         WriteEmptyOrSkippedPixel(px, writeReceivers);
         return;
     }
+    // Preserve GPU heightfield terrain pixels evaluated cleanly by TerrainMaterialEvaluate.
+    if ((packedVisID & 0x80000000u) != 0u) {
+        return;
+    }
 
     uint drawIdx = visDrawPlus1 - 1u;
     uint primID = visPrimID;

@@ -154,6 +154,19 @@ namespace Kite {
         const RayTracingASTelemetry& GetTelemetry() const { return m_Telemetry; }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
 
+        struct ExternalTerrainProxyDesc {
+            bool Valid = false;
+            const RHI::RHIBuffer* VertexBuffer = nullptr;
+            const RHI::RHIBuffer* IndexBuffer = nullptr;
+            uint32_t VertexCount = 0u;
+            uint32_t IndexCount = 0u;
+            bool BuildInputWrittenInGraph = true;
+        };
+
+        void SetExternalTerrainProxy(const ExternalTerrainProxyDesc* proxy) noexcept {
+            m_ExternalTerrainProxy = proxy ? *proxy : ExternalTerrainProxyDesc{};
+        }
+
         static uint64_t ComputeStaticBLASKey(const RenderMeshRecord& rec, bool isCutout, bool preferRTPR);
         static glm::mat4 ComputeLWCRelativeTransform(const glm::mat4& worldTransform, const glm::dvec3& viewOriginD);
 
@@ -233,6 +246,12 @@ namespace Kite {
 
         std::vector<uint64_t> m_StaticBLASBuildsThisFrame;
         std::vector<uint64_t> m_DynamicSkinBuildsThisFrame;
+        ExternalTerrainProxyDesc m_ExternalTerrainProxy{};
+        RHI::RHIAccelerationStructure m_TerrainProxyBLAS;
+        RHI::RHIBottomLevelGeometryDesc m_TerrainProxyGeomDesc{};
+        bool m_TerrainProxyBLASBuilt = false;
+        bool m_TerrainProxyBLASUpdateOnly = false;
+        bool m_TerrainProxyActiveThisFrame = false;
         std::vector<PlannedInstance> m_PlannedInstances;
         RHI::RHIBuffer m_SharedBuildScratch;
         uint64_t m_SharedBuildScratchBytes = 0ull;

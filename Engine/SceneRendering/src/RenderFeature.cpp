@@ -14,6 +14,7 @@
 #include "Passes/VSMClusterCull.hpp"
 #include "Passes/VSMRenderPass.hpp"
 #include "Passes/VSMShadowRaster.hpp"
+#include "Passes/TerrainHeightfieldPass.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
 
 #include <Kite/GeometryVisibilityPolicy.hpp>
@@ -47,6 +48,7 @@ namespace Kite {
                 const auto* base = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardBaseTargets>() : nullptr;
                 const auto* vis = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
                 const auto* sh = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardShadow>() : nullptr;
+                const auto* terrain = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardTerrainClipmap>() : nullptr;
                 if (!bs || !base || !vis || !sh || !ctx.Settings) return;
 
                 auto* fs = bs->SceneFrame;
@@ -67,10 +69,17 @@ namespace Kite {
                         vsmBind.Height = base->Height;
                         vsmBind.DispatchCount = fs ? &fs->DispatchCount : nullptr;
                         if (vis->UseVisibilityBuffer) {
-                            vsmBind.AfterPasses.emplace_back(
-                                (bs->VisBinding && bs->VisBinding->EnableSWRasterAndDepthExport && bs->SceneDepthDSV != nullptr)
-                                    ? "VisBufferDepthExport"
-                                    : "VisBufferRaster");
+                            const bool hasTerrainVis =
+                                (terrain && terrain->UseTerrainClipmap && bs->TerrainHeightfieldPass != nullptr &&
+                                 bs->TerrainHeightfieldPass->IsInitialized());
+                            if (hasTerrainVis) {
+                                vsmBind.AfterPasses.emplace_back("TerrainHeightfieldVis");
+                            } else {
+                                vsmBind.AfterPasses.emplace_back(
+                                    (bs->VisBinding && bs->VisBinding->EnableSWRasterAndDepthExport && bs->SceneDepthDSV != nullptr)
+                                        ? "VisBufferDepthExport"
+                                        : "VisBufferRaster");
+                            }
                         }
                         if (vis->UseDecals) {
                             vsmBind.AfterPasses.emplace_back("DecalProject");
@@ -549,6 +558,7 @@ namespace Kite {
     void RegisterBuiltInRenderFeatures(RenderFeatureRegistry& registry) {
         registry.Clear();
         registry.Register(Detail::CreateVirtualShadowFeature());
+        registry.Register(Detail::CreateTerrainClipmapFeature());
         registry.Register(Detail::CreateRayTracingFeature());
         registry.Register(Detail::CreateVisibilityGeometryFeature());
         registry.Register(Detail::CreateForwardOpaqueFeature());

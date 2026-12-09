@@ -111,6 +111,9 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
         uint visDrawPlus1 = packedVisID >> 7u;
         if (visDrawPlus1 == 0u) {
             isEmptyPixel = true;
+        } else if ((packedVisID & 0x80000000u) != 0u) {
+            InterlockedAdd(gs_FgCount, 1u);
+            InterlockedOr(gs_FamilyMask, (1u << KITE_VIS_MAT_FAMILY_GENERIC));
         } else {
             uint drawIdx = visDrawPlus1 - 1u;
             if (drawIdx >= u_Bin.DrawRecordCount) {

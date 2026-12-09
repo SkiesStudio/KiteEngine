@@ -18,6 +18,8 @@
 #include "Passes/WaterRenderPass.hpp"
 #include "Passes/WaterSimulationPass.hpp"
 #include "Passes/UnderwaterPass.hpp"
+#include "Passes/TerrainHeightfieldPass.hpp"
+#include "Passes/TerrainShadowPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
@@ -371,6 +373,14 @@ namespace Kite {
         if (!m_UnderwaterPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: UnderwaterPass GPU resources are unavailable");
         }
+        m_TerrainHeightfieldPass = std::make_unique<Passes::TerrainHeightfieldPass>();
+        if (!m_TerrainHeightfieldPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: TerrainHeightfieldPass GPU resources are unavailable");
+        }
+        m_TerrainShadowPass = std::make_unique<Passes::TerrainShadowPass>();
+        if (!m_TerrainShadowPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: TerrainShadowPass GPU resources are unavailable");
+        }
         if (!m_FroxelFogPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: Froxel fog GPU resources are unavailable");
         }
@@ -549,6 +559,14 @@ namespace Kite {
             m_VFXSimulationPass.reset();
         }
 
+        if (m_TerrainShadowPass) {
+            m_TerrainShadowPass->Shutdown();
+            m_TerrainShadowPass.reset();
+        }
+        if (m_TerrainHeightfieldPass) {
+            m_TerrainHeightfieldPass->Shutdown();
+            m_TerrainHeightfieldPass.reset();
+        }
         if (m_UnderwaterPass) {
             m_UnderwaterPass->Shutdown();
             m_UnderwaterPass.reset();
@@ -780,6 +798,7 @@ namespace Kite {
             bool PhysicalAtmosphere = false;
             bool VolumetricClouds = false;
             bool Water = false;
+            bool TerrainClipmap = false;
             bool DDGI = false;
             bool Subsurface = false;
             bool PostProcess = false;
@@ -829,6 +848,7 @@ namespace Kite {
             matchIf(contains("physicalatmosphere") || contains("skybox"), flags.PhysicalAtmosphere);
             matchIf(contains("volumetriccloud") || contains("cloud"), flags.VolumetricClouds);
             matchIf(contains("water"), flags.Water);
+            matchIf(contains("terrain"), flags.TerrainClipmap);
             matchIf(contains("shadow"), flags.Shadow);
             matchIf(contains("forwardpbr") || contains("materialsurface"), flags.ForwardOpaque);
             if (contains("materialsurface")) {
@@ -960,6 +980,10 @@ namespace Kite {
             if (m_WaterReflectionPass) (void)m_WaterReflectionPass->ReloadShaders(*m_Device);
             if (m_WaterRenderPass) (void)m_WaterRenderPass->ReloadShaders(*m_Device);
             if (m_UnderwaterPass) (void)m_UnderwaterPass->ReloadShaders(*m_Device);
+        }
+        if (flags.TerrainClipmap) {
+            if (m_TerrainHeightfieldPass) (void)m_TerrainHeightfieldPass->ReloadShaders(*m_Device);
+            if (m_TerrainShadowPass) (void)m_TerrainShadowPass->ReloadShaders(*m_Device);
         }
         if (flags.DDGI && m_DDGIPass) {
             m_DDGIPass->Shutdown();

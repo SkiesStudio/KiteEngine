@@ -205,6 +205,7 @@ namespace Kite {
         m_VirtualPageTableBuffer.Shutdown();
         m_PhysicalPagePool.Shutdown();
         m_PageCache.Reset();
+        m_PrevTerrainVSMStates.clear();
         m_LastInvalidation = {};
         m_Views.clear();
         m_ViewPriorities.clear();
@@ -520,7 +521,32 @@ namespace Kite {
             m_PrevLocalViewLayout = std::move(currLocalLayout);
         }
 
-        // 1. Diff Edit+Play shadow caster bounds & VPAG upgrades -> dirty overlapping cached tiles
+        // 1. Diff Edit+Play shadow caster bounds, VPAG upgrades, & M49 terrain clipmap / deform dirty rects
+        for (const auto& tc : world.TerrainClipmaps) {
+            if ((tc.Flags & RenderTerrainClipmapFlagVisible) == 0u ||
+                (tc.Flags & RenderTerrainClipmapFlagCastsShadows) == 0u) {
+                continue;
+            }
+            auto it = m_PrevTerrainVSMStates.find(tc.ClipmapId);
+            const bool originChanged = (it == m_PrevTerrainVSMStates.end()) ||
+                (glm::length(it->second.OriginD - tc.AbsOriginD) > 0.5);
+            const bool revChanged = (it == m_PrevTerrainVSMStates.end()) ||
+                (it->second.ContentRevision != tc.ContentRevision);
+            if (originChanged || revChanged) {
+                const glm::vec3 wMin = tc.Position + tc.BoundsMin;
+                const glm::vec3 wMax = tc.Position + tc.BoundsMax;
+                m_PageCache.QueueVPAGUpgradeInvalidation(wMin, wMax);
+                m_PrevTerrainVSMStates[tc.ClipmapId] = { tc.ContentRevision, tc.AbsOriginD };
+            }
+        }
+        for (const auto& td : world.TerrainDeformStamps) {
+            const float pad = std::max(1.0f, td.RadiusMeters + 1.0f);
+            const float dyDown = std::abs(td.DepthDeltaMeters) + 2.0f;
+            const float dyUp = std::abs(td.RimHeightMeters) + 2.0f;
+            const glm::vec3 sMin(td.Position.x - pad, td.Position.y - dyDown, td.Position.z - pad);
+            const glm::vec3 sMax(td.Position.x + pad, td.Position.y + dyUp, td.Position.z + pad);
+            m_PageCache.QueueVPAGUpgradeInvalidation(sMin, sMax);
+        }
         m_LastInvalidation = m_PageCache.DiffAndInvalidate(world, m_Views, m_PageTable);
 
         // 2. Merge latest GPU SceneDepth requests with Frame-0 / full-invalidation / local-relayout bootstrap requests

@@ -3,6 +3,7 @@
 #include "RHISceneRendererFrameState.hpp"
 #include "Passes/SceneFrameState.hpp"
 #include "Passes/RayTracedShadowPass.hpp"
+#include "Passes/TerrainShadowPass.hpp"
 
 #include <Kite/ComputeSkinningArena.hpp>
 #include <Kite/RayTracingASManager.hpp>
@@ -51,6 +52,22 @@ namespace Kite {
                 cfg.PreferRTPRProxy = ctx.Settings->RayTracingPreferProxy;
                 cfg.IncludeSkeletalRefit = true;
                 cfg.IncludeFoliageInstances = true;
+
+                RayTracingASManager::ExternalTerrainProxyDesc terrainProxy{};
+                const auto* terrain = ctx.Blackboard->Find<BlackboardTerrainClipmap>();
+                if (terrain && terrain->UseTerrainClipmap && terrain->EnableRTProxy &&
+                    bs->TerrainShadowPass && bs->TerrainShadowPass->IsInitialized()) {
+                    const auto info = bs->TerrainShadowPass->GetRTProxyInfo();
+                    if (info.Valid && info.VertexBuffer && info.IndexBuffer) {
+                        terrainProxy.Valid = true;
+                        terrainProxy.VertexBuffer = info.VertexBuffer;
+                        terrainProxy.IndexBuffer = info.IndexBuffer;
+                        terrainProxy.VertexCount = info.VertexCount;
+                        terrainProxy.IndexCount = info.IndexCount;
+                        terrainProxy.BuildInputWrittenInGraph = true;
+                    }
+                }
+                bs->RayTracingASManagerPtr->SetExternalTerrainProxy(terrainProxy.Valid ? &terrainProxy : nullptr);
 
                 const bool deformedWritten =
                     (bs->ComputeSkinningArenaPtr && bs->ComputeSkinningArenaPtr->HasActiveDispatches());

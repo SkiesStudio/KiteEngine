@@ -127,6 +127,11 @@ namespace Kite {
         m_ASRetireQueue.Flush();
         m_StaticBLASCache.clear();
         m_DynamicSkinBLASCache.clear();
+        m_TerrainProxyBLAS.Shutdown();
+        m_ExternalTerrainProxy = {};
+        m_TerrainProxyBLASBuilt = false;
+        m_TerrainProxyBLASUpdateOnly = false;
+        m_TerrainProxyActiveThisFrame = false;
         m_MaterialCache.clear();
         m_CurrSkinSlice = {};
         m_DeformedWrittenInGraph = false;

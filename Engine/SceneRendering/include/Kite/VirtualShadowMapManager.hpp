@@ -225,6 +225,11 @@ namespace Kite {
         bool m_ExhaustionM23FallbackRecommended = false;
 
         VSMPageCache m_PageCache;
+        struct TerrainClipmapVSMState {
+            uint64_t ContentRevision = 0ull;
+            glm::dvec3 OriginD{ 0.0 };
+        };
+        std::unordered_map<uint64_t, TerrainClipmapVSMState> m_PrevTerrainVSMStates;
         VSMInvalidationSummary m_LastInvalidation{};
         std::vector<VSMViewDesc> m_Views;
         std::vector<VSMPagePriorityTier> m_ViewPriorities;

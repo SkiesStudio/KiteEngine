@@ -4,6 +4,8 @@
 #include "Passes/VSMClusterCull.hpp"
 #include "Passes/VSMRenderPass.hpp"
 #include "Passes/VSMShadowRaster.hpp"
+#include "Passes/TerrainHeightfieldPass.hpp"
+#include "Passes/TerrainShadowPass.hpp"
 
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
@@ -103,6 +105,9 @@ namespace Kite {
         fs.UseVSM = sh.UseVSM;
         fs.ActiveVSMManager = activeVSMManager;
         fs.UseForwardDepthPrepass = vis.UseForwardDepthPrepass;
+        s.terrain.UpdateVSMShadows = s.terrain.UpdateVSMShadows && sh.UseVSM;
+        s.terrain.EnableRTProxy = s.terrain.EnableRTProxy &&
+            (m_LastEffectiveViewRoute.RayTracingMode == RayTracingIntegrationMode::ActiveM16RT);
 
         if (!vis.UseDecals && m_LastEffectiveViewRoute.DecalRoute == EffectiveDecalRoute::NativeDBuffer) {
             m_LastEffectiveViewRoute.DecalRoute = EffectiveDecalRoute::FallbackBaseSurface;
@@ -300,6 +305,8 @@ namespace Kite {
         s.vsmScopeGuard.Pass = m_VSMRenderPass.get();
         s.vsmScopeGuard.CullPass = m_VSMClusterCull.get();
         s.vsmScopeGuard.RasterPass = m_VSMShadowRaster.get();
+        s.terrainScopeGuard.HeightfieldPass = m_TerrainHeightfieldPass.get();
+        s.terrainScopeGuard.ShadowPass = m_TerrainShadowPass.get();
         return true;
     }
 

@@ -79,6 +79,8 @@ namespace Kite {
         class WaterRenderPass;
         class WaterSimulationPass;
         class UnderwaterPass;
+        class TerrainHeightfieldPass;
+        class TerrainShadowPass;
         class PostProcessPass;
         class ReflectionCapturePass;
         class DDGIPass;
@@ -770,6 +772,8 @@ namespace Kite {
         std::unique_ptr<Passes::WaterReflectionPass> m_WaterReflectionPass;
         std::unique_ptr<Passes::WaterRenderPass> m_WaterRenderPass;
         std::unique_ptr<Passes::UnderwaterPass> m_UnderwaterPass;
+        std::unique_ptr<Passes::TerrainHeightfieldPass> m_TerrainHeightfieldPass;
+        std::unique_ptr<Passes::TerrainShadowPass> m_TerrainShadowPass;
         std::unique_ptr<Passes::DDGIPass> m_DDGIPass;
         std::unique_ptr<Passes::PostProcessPass> m_PostProcessPass;
         std::unique_ptr<Passes::ShadowPass> m_ShadowPass;

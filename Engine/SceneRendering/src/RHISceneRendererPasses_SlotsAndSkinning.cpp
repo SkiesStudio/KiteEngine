@@ -1153,6 +1153,15 @@ namespace Kite {
                 }
             }
         }
+        if (!vis.WorldHasAdmittedMeshlets) {
+            for (const auto& tc : world.TerrainClipmaps) {
+                if ((tc.Flags & RenderTerrainClipmapFlagVisible) != 0u &&
+                    tc.HeightmapAtlasTex && tc.HeightmapAtlasTex->IsValid()) {
+                    vis.WorldHasAdmittedMeshlets = true;
+                    break;
+                }
+            }
+        }
 
         if (m_Device && !m_SimulateBindlessTierZeroForTest &&
             (settings.EnableBindlessMaterials ||

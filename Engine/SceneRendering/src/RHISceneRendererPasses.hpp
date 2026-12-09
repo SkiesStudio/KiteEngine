@@ -6,6 +6,8 @@
 #include "Passes/DecalBufferPass.hpp"
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
+#include "Passes/TerrainHeightfieldPass.hpp"
+#include "Passes/TerrainShadowPass.hpp"
 #include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/SceneFrameState.hpp"
 #include "Passes/VSMClusterCull.hpp"
@@ -144,6 +146,15 @@ namespace Kite {
             }
         };
 
+        struct TerrainScopeGuard {
+            Passes::TerrainHeightfieldPass* HeightfieldPass = nullptr;
+            Passes::TerrainShadowPass* ShadowPass = nullptr;
+            ~TerrainScopeGuard() {
+                if (HeightfieldPass) HeightfieldPass->ClearFrameInputs();
+                if (ShadowPass) ShadowPass->ClearFrameInputs();
+            }
+        };
+
         FrameRecordState(const FramePassInputs& inInputs,
                          ViewContext& inViewCtx,
                          std::shared_ptr<RHI::RHIViewTargets> inViewTargets,
@@ -163,6 +174,7 @@ namespace Kite {
               post(blackboard.Emplace<BlackboardPostProcess>()),
               atmosphere(blackboard.Emplace<BlackboardAtmosphere>()),
               water(blackboard.Emplace<BlackboardWater>()),
+              terrain(blackboard.Emplace<BlackboardTerrainClipmap>()),
               transient(blackboard.Emplace<BlackboardTransientPlan>()),
               scene(blackboard.Emplace<BlackboardSceneBindings>()) {}
 
@@ -180,6 +192,7 @@ namespace Kite {
         BlackboardPostProcess& post;
         BlackboardAtmosphere& atmosphere;
         BlackboardWater& water;
+        BlackboardTerrainClipmap& terrain;
         BlackboardTransientPlan& transient;
         BlackboardSceneBindings& scene;
 
@@ -211,6 +224,7 @@ namespace Kite {
         VisSceneScopeGuard visSceneGuard{};
         DecalScopeGuard decalScopeGuard{};
         VSMScopeGuard vsmScopeGuard{};
+        TerrainScopeGuard terrainScopeGuard{};
     };
 
 }

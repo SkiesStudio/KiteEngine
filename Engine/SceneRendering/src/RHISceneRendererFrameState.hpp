@@ -80,6 +80,8 @@ namespace Kite {
         class WaterRenderPass;
         class WaterSimulationPass;
         class UnderwaterPass;
+        class TerrainHeightfieldPass;
+        class TerrainShadowPass;
     }
 
     struct BlackboardSceneBindings {
@@ -176,6 +178,8 @@ namespace Kite {
         Passes::WaterReflectionPass* WaterReflectionPass = nullptr;
         Passes::WaterRenderPass* WaterRenderPass = nullptr;
         Passes::UnderwaterPass* UnderwaterPass = nullptr;
+        Passes::TerrainHeightfieldPass* TerrainHeightfieldPass = nullptr;
+        Passes::TerrainShadowPass* TerrainShadowPass = nullptr;
         uint32_t RegisteredPassCount = 0u;
     };
 

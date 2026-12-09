@@ -142,6 +142,10 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/WaterSimulationPass.cpp
     src/Passes/UnderwaterPass.cpp
     src/RenderFeature_Water.cpp
+    src/Passes/ClipmapRingMesh.cpp
+    src/Passes/TerrainHeightfieldPass.cpp
+    src/Passes/TerrainShadowPass.cpp
+    src/RenderFeature_TerrainClipmap.cpp
     src/ComputeSkinningArena.cpp
     src/GPUSplineClusterDeformer.cpp
     src/VFXMaterialBinding.cpp

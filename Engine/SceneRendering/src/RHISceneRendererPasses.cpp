@@ -23,6 +23,8 @@
 #include "Passes/ShadowPass.hpp"
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
+#include "Passes/TerrainHeightfieldPass.hpp"
+#include "Passes/TerrainShadowPass.hpp"
 #include "Passes/TransparentAndRefractionPass.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
 #include "Passes/VFXSimulationPass.hpp"
@@ -220,6 +222,8 @@ namespace Kite {
         bs.WaterReflectionPass = m_WaterReflectionPass.get();
         bs.WaterRenderPass = m_WaterRenderPass.get();
         bs.UnderwaterPass = m_UnderwaterPass.get();
+        bs.TerrainHeightfieldPass = m_TerrainHeightfieldPass.get();
+        bs.TerrainShadowPass = m_TerrainShadowPass.get();
     }
 
     void RHISceneRenderer::BindPostProcessAndFeatures(FrameRecordState& s) {

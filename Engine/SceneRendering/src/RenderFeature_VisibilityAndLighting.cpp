@@ -18,6 +18,7 @@
 #include "Passes/SceneFrameState.hpp"
 #include "Passes/ScreenSpaceReflectionPass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
+#include "Passes/TerrainHeightfieldPass.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
 
 #include <Kite/ComputeSkinningArena.hpp>
@@ -204,6 +205,7 @@ namespace Kite {
                 auto* bs = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardSceneBindings>() : nullptr;
                 const auto* vis = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardVisibility>() : nullptr;
                 const auto* lt = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardLighting>() : nullptr;
+                const auto* terrain = ctx.Blackboard ? ctx.Blackboard->Find<BlackboardTerrainClipmap>() : nullptr;
                 if (!bs || !vis) return;
 
                 if (phase == RenderFrameSchedulePhase::VisibilityAndSkinning) {
@@ -222,6 +224,10 @@ namespace Kite {
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->Phase2RasterStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->SWRasterStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->DepthExportStage());
+                        if (terrain && terrain->UseTerrainClipmap &&
+                            bs->TerrainHeightfieldPass && bs->TerrainHeightfieldPass->IsInitialized()) {
+                            AddPass(scheduler, *bs, bs->TerrainHeightfieldPass->VisRasterStage());
+                        }
                         if (vis->UseDecals) {
                             AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->Stage1ExtractStage());
                         }
@@ -245,6 +251,10 @@ namespace Kite {
                     if (vis->UseVisibilityBuffer && bs->VisibilityBufferScenePass) {
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->BinClassifyStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->MaterialEvaluateStage());
+                        if (terrain && terrain->UseTerrainClipmap &&
+                            bs->TerrainHeightfieldPass && bs->TerrainHeightfieldPass->IsInitialized()) {
+                            AddPass(scheduler, *bs, bs->TerrainHeightfieldPass->MatEvalStage());
+                        }
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->DeferredTileClassifyStage());
                         if (lt && lt->UseRTShadows && bs->RayTracedShadowPass) {
                             AddPass(scheduler, *bs, *bs->RayTracedShadowPass);

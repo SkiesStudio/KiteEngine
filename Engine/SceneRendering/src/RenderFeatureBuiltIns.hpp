@@ -6,6 +6,7 @@
 namespace Kite::Detail {
 
     std::unique_ptr<IRenderFeature> CreateVirtualShadowFeature();
+    std::unique_ptr<IRenderFeature> CreateTerrainClipmapFeature();
     std::unique_ptr<IRenderFeature> CreateVisibilityGeometryFeature();
     std::unique_ptr<IRenderFeature> CreateRayTracingFeature();
     std::unique_ptr<IRenderFeature> CreateForwardOpaqueFeature();
