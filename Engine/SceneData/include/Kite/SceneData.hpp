@@ -158,6 +158,8 @@ namespace Kite {
         KITE_API std::vector<ExtensionVirtualSplatPage> ExtractExtensionVirtualSplatPages() const;
         KITE_API std::vector<ExtensionWaterBody> ExtractExtensionWaterBodies() const;
         KITE_API std::vector<ExtensionWaterWakeStamp> ExtractExtensionWaterWakeStamps() const;
+        KITE_API std::vector<ExtensionTerrainClipmap> ExtractExtensionTerrainClipmaps() const;
+        KITE_API std::vector<ExtensionTerrainDeformStamp> ExtractExtensionTerrainDeformStamps() const;
         class ExtensionTransaction {
         public:
             explicit ExtensionTransaction(SceneData& scene) : Scene(scene) { scene.BeginExtensionTransaction(); }

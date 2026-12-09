@@ -115,6 +115,8 @@ namespace Kite {
                 AddBuiltin(MemoryDomain::RHIAccelerationStructures, "RHIAccelerationStructures", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::WaterSimulation, "WaterSimulation", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::WaterClipmap, "WaterClipmap", MemoryDomainKind::LogicalBreakdown);
+                AddBuiltin(MemoryDomain::TerrainClipmap, "TerrainClipmap", MemoryDomainKind::LogicalBreakdown);
+                AddBuiltin(MemoryDomain::TerrainDeformGrid, "TerrainDeformGrid", MemoryDomainKind::LogicalBreakdown);
             }
         };
 

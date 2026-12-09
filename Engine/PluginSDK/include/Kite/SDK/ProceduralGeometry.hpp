@@ -301,6 +301,81 @@ struct WaterWakeStampPOD {
 static_assert(std::is_standard_layout_v<WaterWakeStampPOD> &&
               std::is_trivially_copyable_v<WaterWakeStampPOD>);
 
+enum class TerrainDeformStampKindPOD : std::uint32_t {
+    Crater = 0,
+    WheelTrack = 1,
+    MudSink = 2,
+    Flatten = 3
+};
+
+enum TerrainDeformStampFlagsPOD : std::uint32_t {
+    TerrainDeformFlagAffectsPhysics = 1u << 0,
+    TerrainDeformFlagPersistDelta = 1u << 1,
+    TerrainDeformFlagFlattenFoliage = 1u << 2,
+    TerrainDeformFlagSpawnDebris = 1u << 3
+};
+
+enum TerrainClipmapFlagsPOD : std::uint32_t {
+    TerrainClipmapFlagVisible = 1u << 0,
+    TerrainClipmapFlagCastsShadows = 1u << 1,
+    TerrainClipmapFlagEnableRTProxy = 1u << 2,
+    TerrainClipmapFlagEnableAsyncDeform = 1u << 3
+};
+
+struct TerrainClipmapDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint64_t EntityHandle;
+    std::uint64_t ContentRevision;
+    std::uint32_t Flags;
+    std::uint32_t ClipmapRings;
+    std::uint64_t HeightmapAtlasTexId;
+    std::uint64_t Splat0AtlasTexId;
+    std::uint64_t Splat1AtlasTexId;
+    std::uint64_t HoleMaskTexId;
+    std::uint64_t AlbedoArrayTexId;
+    std::uint64_t NormalArrayTexId;
+    std::uint64_t ORMArrayTexId;
+    double WorldOriginD[3];
+    float BoundsMin[3];
+    float BoundsMax[3];
+    float SpacingMeters;
+    float BaseCellMeters;
+    float ClipmapRadiusMeters;
+    float ElevationMeters;
+    float MinHeightMeters;
+    float MaxHeightMeters;
+    std::uint32_t TileVertsPerSide;
+    std::uint32_t AtlasGridTilesX;
+    std::uint32_t AtlasGridTilesZ;
+    std::uint32_t AtlasTexWidth;
+    std::uint32_t AtlasTexHeight;
+    float DeformGridMeters;
+    std::uint32_t DeformResolution;
+    float CollisionDeformThreshold;
+    float RTProxyRadiusMeters;
+    std::uint32_t LayerCount;
+    std::uint32_t Reserved;
+    const char* MaterialPath;
+};
+static_assert(std::is_standard_layout_v<TerrainClipmapDescPOD> &&
+              std::is_trivially_copyable_v<TerrainClipmapDescPOD>);
+
+struct TerrainDeformStampPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    double WorldPositionD[3];
+    double PrevWorldPositionD[3];
+    float RadiusMeters;
+    float DepthDeltaMeters;
+    float RimHeightMeters;
+    float ScorchOrMudFactor;
+    TerrainDeformStampKindPOD Kind;
+    std::uint32_t Flags;
+};
+static_assert(std::is_standard_layout_v<TerrainDeformStampPOD> &&
+              std::is_trivially_copyable_v<TerrainDeformStampPOD>);
+
 struct ProceduralGeometryService {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -355,6 +430,12 @@ struct ProceduralGeometryService {
         std::uint64_t waterId);
     ProceduralGeometryStatus (*SetWaterWakeStamps)(void* user, std::uint64_t owner, std::uint64_t sceneId,
         const WaterWakeStampPOD* stamps, std::uint32_t stampCount);
+    ProceduralGeometryStatus (*SetTerrainClipmap)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t clipmapId, const TerrainClipmapDescPOD* desc, std::uint64_t* outClipmapId);
+    ProceduralGeometryStatus (*DestroyTerrainClipmap)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t clipmapId);
+    ProceduralGeometryStatus (*PushTerrainDeformStamps)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        const TerrainDeformStampPOD* stamps, std::uint32_t stampCount);
 };
 static_assert(std::is_standard_layout_v<ProceduralGeometryService> &&
               std::is_trivially_copyable_v<ProceduralGeometryService>);

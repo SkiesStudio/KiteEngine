@@ -717,6 +717,129 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         bucket->WaterWakeStamps = std::move(next);
         return SDK::ProceduralGeometryStatus::Ok;
     };
+
+    state.ProceduralApi.SetTerrainClipmap = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                               std::uint64_t clipmapId, const SDK::TerrainClipmapDescPOD* desc,
+                                               std::uint64_t* outClipmapId) -> SDK::ProceduralGeometryStatus {
+        PluginServiceSession::State* st = nullptr;
+        PluginScene* scene = nullptr;
+        if (const auto s = ValidateProceduralScene(user, owner, sceneId, st, scene); s != SDK::ProceduralGeometryStatus::Ok)
+            return s;
+        if (!desc || desc->StructSize != sizeof(SDK::TerrainClipmapDescPOD))
+            return SDK::ProceduralGeometryStatus::InvalidArgument;
+        if (desc->Version != SDK::Version) return SDK::ProceduralGeometryStatus::UnsupportedVersion;
+        if (!std::isfinite(desc->WorldOriginD[0]) || !std::isfinite(desc->WorldOriginD[1]) ||
+            !std::isfinite(desc->WorldOriginD[2]) || !IsFiniteFloat3(desc->BoundsMin) ||
+            !IsFiniteFloat3(desc->BoundsMax) || !std::isfinite(desc->SpacingMeters) ||
+            desc->SpacingMeters <= 0.0f || !std::isfinite(desc->BaseCellMeters) ||
+            desc->BaseCellMeters <= 0.0f || !std::isfinite(desc->ClipmapRadiusMeters) ||
+            desc->ClipmapRadiusMeters <= 0.0f || !std::isfinite(desc->ElevationMeters) ||
+            !std::isfinite(desc->MinHeightMeters) || !std::isfinite(desc->MaxHeightMeters) ||
+            !std::isfinite(desc->DeformGridMeters) || desc->DeformGridMeters <= 0.0f ||
+            !std::isfinite(desc->CollisionDeformThreshold) || !std::isfinite(desc->RTProxyRadiusMeters)) {
+            return SDK::ProceduralGeometryStatus::InvalidArgument;
+        }
+        auto* bucket = EnsureOwnerProceduralBucket(*st, *scene, owner);
+        if (!bucket) return SDK::ProceduralGeometryStatus::InactiveScope;
+
+        const std::uint64_t resolvedId = (clipmapId != 0ull) ? clipmapId : scene->NextTerrainClipmapId++;
+        StoredTerrainClipmap dst;
+        dst.ClipmapId = resolvedId;
+        dst.EntityHandle = desc->EntityHandle;
+        if (desc->ContentRevision != 0ull) {
+            dst.ContentRevision = desc->ContentRevision;
+        } else if (const auto prev = bucket->TerrainClipmaps.find(resolvedId); prev != bucket->TerrainClipmaps.end()) {
+            dst.ContentRevision = prev->second.ContentRevision + 1ull;
+        }
+        dst.Flags = desc->Flags;
+        dst.ClipmapRings = std::clamp(desc->ClipmapRings, 1u, 16u);
+        dst.HeightmapAtlasTexId = desc->HeightmapAtlasTexId;
+        dst.Splat0AtlasTexId = desc->Splat0AtlasTexId;
+        dst.Splat1AtlasTexId = desc->Splat1AtlasTexId;
+        dst.HoleMaskTexId = desc->HoleMaskTexId;
+        dst.AlbedoArrayTexId = desc->AlbedoArrayTexId;
+        dst.NormalArrayTexId = desc->NormalArrayTexId;
+        dst.ORMArrayTexId = desc->ORMArrayTexId;
+        std::copy_n(desc->WorldOriginD, 3, dst.WorldOriginD.begin());
+        std::copy_n(desc->BoundsMin, 3, dst.BoundsMin.begin());
+        std::copy_n(desc->BoundsMax, 3, dst.BoundsMax.begin());
+        dst.SpacingMeters = desc->SpacingMeters;
+        dst.BaseCellMeters = desc->BaseCellMeters;
+        dst.ClipmapRadiusMeters = desc->ClipmapRadiusMeters;
+        dst.ElevationMeters = desc->ElevationMeters;
+        dst.MinHeightMeters = desc->MinHeightMeters;
+        dst.MaxHeightMeters = desc->MaxHeightMeters;
+        dst.TileVertsPerSide = (desc->TileVertsPerSide > 0u) ? desc->TileVertsPerSide : 129u;
+        dst.AtlasGridTilesX = (desc->AtlasGridTilesX > 0u) ? desc->AtlasGridTilesX : 1u;
+        dst.AtlasGridTilesZ = (desc->AtlasGridTilesZ > 0u) ? desc->AtlasGridTilesZ : 1u;
+        dst.AtlasTexWidth = (desc->AtlasTexWidth > 0u) ? desc->AtlasTexWidth : 1u;
+        dst.AtlasTexHeight = (desc->AtlasTexHeight > 0u) ? desc->AtlasTexHeight : 1u;
+        dst.DeformGridMeters = desc->DeformGridMeters;
+        dst.DeformResolution = (desc->DeformResolution > 0u) ? desc->DeformResolution : 1024u;
+        dst.CollisionDeformThreshold = desc->CollisionDeformThreshold;
+        dst.RTProxyRadiusMeters = desc->RTProxyRadiusMeters;
+        dst.LayerCount = (desc->LayerCount > 0u) ? desc->LayerCount : 1u;
+        dst.MaterialPath = desc->MaterialPath ? desc->MaterialPath : "";
+
+        bucket->TerrainClipmaps[resolvedId] = std::move(dst);
+        if (outClipmapId) *outClipmapId = resolvedId;
+        return SDK::ProceduralGeometryStatus::Ok;
+    };
+
+    state.ProceduralApi.DestroyTerrainClipmap = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                   std::uint64_t clipmapId) -> SDK::ProceduralGeometryStatus {
+        PluginServiceSession::State* st = nullptr;
+        PluginScene* scene = nullptr;
+        if (const auto s = ValidateProceduralScene(user, owner, sceneId, st, scene); s != SDK::ProceduralGeometryStatus::Ok)
+            return s;
+        const auto bIt = scene->ProceduralBuckets.find(owner);
+        if (bIt == scene->ProceduralBuckets.end()) return SDK::ProceduralGeometryStatus::NotFound;
+        if (bIt->second.TerrainClipmaps.erase(clipmapId) == 0u) return SDK::ProceduralGeometryStatus::NotFound;
+        return SDK::ProceduralGeometryStatus::Ok;
+    };
+
+    state.ProceduralApi.PushTerrainDeformStamps = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                     const SDK::TerrainDeformStampPOD* stamps,
+                                                     std::uint32_t stampCount) -> SDK::ProceduralGeometryStatus {
+        PluginServiceSession::State* st = nullptr;
+        PluginScene* scene = nullptr;
+        if (const auto s = ValidateProceduralScene(user, owner, sceneId, st, scene); s != SDK::ProceduralGeometryStatus::Ok)
+            return s;
+        if (stampCount > 0u && !stamps) return SDK::ProceduralGeometryStatus::InvalidArgument;
+        auto* bucket = EnsureOwnerProceduralBucket(*st, *scene, owner);
+        if (!bucket) return SDK::ProceduralGeometryStatus::InactiveScope;
+
+        std::vector<StoredTerrainDeformStamp> next;
+        next.reserve(stampCount);
+        for (std::uint32_t i = 0; i < stampCount; ++i) {
+            const auto& td = stamps[i];
+            if (td.StructSize != sizeof(SDK::TerrainDeformStampPOD))
+                return SDK::ProceduralGeometryStatus::InvalidArgument;
+            if (td.Version != SDK::Version)
+                return SDK::ProceduralGeometryStatus::UnsupportedVersion;
+            if (!std::isfinite(td.WorldPositionD[0]) || !std::isfinite(td.WorldPositionD[1]) ||
+                !std::isfinite(td.WorldPositionD[2]) || !std::isfinite(td.PrevWorldPositionD[0]) ||
+                !std::isfinite(td.PrevWorldPositionD[1]) || !std::isfinite(td.PrevWorldPositionD[2]) ||
+                !std::isfinite(td.RadiusMeters) || td.RadiusMeters <= 0.0f ||
+                !std::isfinite(td.DepthDeltaMeters) || !std::isfinite(td.RimHeightMeters) ||
+                !std::isfinite(td.ScorchOrMudFactor)) {
+                return SDK::ProceduralGeometryStatus::InvalidArgument;
+            }
+            StoredTerrainDeformStamp dst;
+            dst.StampId = i + 1u;
+            std::copy_n(td.WorldPositionD, 3, dst.WorldPositionD.begin());
+            std::copy_n(td.PrevWorldPositionD, 3, dst.PrevWorldPositionD.begin());
+            dst.RadiusMeters = td.RadiusMeters;
+            dst.DepthDeltaMeters = td.DepthDeltaMeters;
+            dst.RimHeightMeters = td.RimHeightMeters;
+            dst.ScorchOrMudFactor = td.ScorchOrMudFactor;
+            dst.Kind = static_cast<ExtensionTerrainDeformKind>(static_cast<std::uint8_t>(td.Kind));
+            dst.Flags = td.Flags;
+            next.push_back(std::move(dst));
+        }
+        bucket->TerrainDeformStamps = std::move(next);
+        return SDK::ProceduralGeometryStatus::Ok;
+    };
 }
 
 } // namespace Kite::PluginServicesDetail

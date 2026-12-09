@@ -626,6 +626,30 @@ namespace Kite {
     static_assert(std::is_trivially_destructible_v<BlackboardWater>,
                   "BlackboardWater must remain trivially destructible");
 
+    struct BlackboardTerrainClipmap {
+        bool UseTerrainClipmap = false;
+        bool UseAsyncDeform = false;
+        bool ActiveAsyncCompute = false;
+        bool UpdateVSMShadows = false;
+        bool EnableRTProxy = false;
+        bool HasDeformGridTex = false;
+
+        uint32_t ClipmapCount = 0u;
+        uint32_t ClipmapRings = 8u;
+        uint32_t DeformResolution = 1024u;
+        uint32_t ActiveStampCount = 0u;
+        float DeformGridMeters = 128.0f;
+        float BaseCellMeters = 0.5f;
+        glm::vec2 DeformOriginXZ{ -64.0f, -64.0f };
+        glm::vec2 PrevDeformOriginXZ{ -64.0f, -64.0f };
+
+        RHI::RHITexture* DeformGridTex = nullptr;
+        RenderGraph::Resource DeformGridReadRes = UINT32_MAX;
+        RenderGraph::Resource DeformGridWriteRes = UINT32_MAX;
+    };
+    static_assert(std::is_trivially_destructible_v<BlackboardTerrainClipmap>,
+                  "BlackboardTerrainClipmap must remain trivially destructible");
+
     struct BlackboardTransientPlan {
         static RHI::RHITextureUsage AliasedHDRUsage() noexcept {
             return RHI::RHITextureUsage::ShaderResource |

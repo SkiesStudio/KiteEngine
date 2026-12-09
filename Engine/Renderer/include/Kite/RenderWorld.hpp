@@ -770,6 +770,77 @@ namespace Kite {
         uint32_t Flags = 0u;
     };
 
+    enum class RenderTerrainDeformKind : uint8_t {
+        Crater = 0,
+        WheelTrack = 1,
+        MudSink = 2,
+        Flatten = 3
+    };
+
+    enum RenderTerrainDeformFlags : uint32_t {
+        RenderTerrainDeformFlagAffectsPhysics = 1u << 0,
+        RenderTerrainDeformFlagPersistDelta = 1u << 1,
+        RenderTerrainDeformFlagFlattenFoliage = 1u << 2,
+        RenderTerrainDeformFlagSpawnDebris = 1u << 3
+    };
+
+    enum RenderTerrainClipmapFlags : uint32_t {
+        RenderTerrainClipmapFlagVisible = 1u << 0,
+        RenderTerrainClipmapFlagCastsShadows = 1u << 1,
+        RenderTerrainClipmapFlagEnableRTProxy = 1u << 2,
+        RenderTerrainClipmapFlagEnableAsyncDeform = 1u << 3
+    };
+
+    struct RenderTerrainClipmap {
+        uint64_t OwnerId = 0;
+        uint64_t ClipmapId = 0;
+        uint64_t EntityHandle = 0;
+        uint64_t ContentRevision = 1;
+        uint32_t Flags = 0u;
+        uint32_t ClipmapRings = 8u;
+        glm::dvec3 AbsOriginD{ 0.0 };
+        glm::vec3 Position{ 0.0f }; // LWC rebased relative to ViewOriginD
+        glm::vec3 BoundsMin{ 0.0f };
+        glm::vec3 BoundsMax{ 0.0f };
+        float SpacingMeters = 2.0f;
+        float BaseCellMeters = 0.5f;
+        float ClipmapRadiusMeters = 16384.0f;
+        float ElevationMeters = 0.0f;
+        float MinHeightMeters = -500.0f;
+        float MaxHeightMeters = 2000.0f;
+        uint32_t TileVertsPerSide = 129u;
+        uint32_t AtlasGridTilesX = 1u;
+        uint32_t AtlasGridTilesZ = 1u;
+        uint32_t AtlasTexWidth = 1u;
+        uint32_t AtlasTexHeight = 1u;
+        float DeformGridMeters = 128.0f;
+        uint32_t DeformResolution = 1024u;
+        float CollisionDeformThreshold = 0.15f;
+        float RTProxyRadiusMeters = 192.0f;
+        uint32_t LayerCount = 1u;
+        std::string MaterialPath;
+        std::shared_ptr<const RHI::RHITexture> HeightmapAtlasTex;
+        std::shared_ptr<const RHI::RHITexture> Splat0AtlasTex;
+        std::shared_ptr<const RHI::RHITexture> Splat1AtlasTex;
+        std::shared_ptr<const RHI::RHITexture> HoleMaskTex;
+        std::shared_ptr<const RHI::RHITexture> AlbedoArrayTex;
+        std::shared_ptr<const RHI::RHITexture> NormalArrayTex;
+        std::shared_ptr<const RHI::RHITexture> ORMArrayTex;
+    };
+
+    struct RenderTerrainDeformStamp {
+        uint64_t OwnerId = 0;
+        uint64_t StampId = 0;
+        glm::vec3 Position{ 0.0f };     // LWC rebased relative to ViewOriginD
+        glm::vec3 PrevPosition{ 0.0f }; // LWC rebased relative to ViewOriginD
+        float RadiusMeters = 2.0f;
+        float DepthDeltaMeters = -0.8f;
+        float RimHeightMeters = 0.2f;
+        float ScorchOrMudFactor = 0.8f;
+        RenderTerrainDeformKind Kind = RenderTerrainDeformKind::Crater;
+        uint32_t Flags = 0u;
+    };
+
     struct RenderDebugLine {
         std::shared_ptr<void> OwnerLease;
         glm::vec3 From{0}, To{0};
@@ -801,6 +872,8 @@ namespace Kite {
             VirtualSplatPages.clear();
             WaterBodies.clear();
             WaterWakeStamps.clear();
+            TerrainClipmaps.clear();
+            TerrainDeformStamps.clear();
             GrassBendMap = RenderGrassBendMapState{};
             VFX.Clear();
             DebugLines.clear();
@@ -925,7 +998,7 @@ namespace Kite {
             return inst.SubmeshMaterialCount;
         }
 
-        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && InstancedBatches.empty() && WaterBodies.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && !(VolumetricClouds.Authored && VolumetricClouds.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
+        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && InstancedBatches.empty() && WaterBodies.empty() && TerrainClipmaps.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && !(VolumetricClouds.Authored && VolumetricClouds.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
         size_t GetMeshCount() const { return Meshes.size(); }
         size_t GetPointLightCount() const { return PointLights.size(); }
         size_t GetSpotLightCount() const { return SpotLights.size(); }
@@ -950,6 +1023,8 @@ namespace Kite {
         std::vector<RenderVirtualSplatPage> VirtualSplatPages;
         std::vector<RenderWaterBody> WaterBodies;
         std::vector<RenderWaterWakeStamp> WaterWakeStamps;
+        std::vector<RenderTerrainClipmap> TerrainClipmaps;
+        std::vector<RenderTerrainDeformStamp> TerrainDeformStamps;
         RenderGrassBendMapState GrassBendMap;
         RenderVFXSnapshot VFX;
         std::vector<RenderDebugLine> DebugLines;

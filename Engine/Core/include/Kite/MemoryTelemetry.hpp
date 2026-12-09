@@ -42,6 +42,8 @@ namespace Kite {
         RHIAccelerationStructures,
         WaterSimulation,
         WaterClipmap,
+        TerrainClipmap,
+        TerrainDeformGrid,
 
         BuiltinCount
     };

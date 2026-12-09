@@ -257,6 +257,64 @@ struct ExtensionWaterWakeStamp {
     std::uint32_t Flags = 0u;
 };
 
+enum class ExtensionTerrainDeformKind : std::uint8_t {
+    Crater = 0,
+    WheelTrack = 1,
+    MudSink = 2,
+    Flatten = 3
+};
+
+struct ExtensionTerrainClipmap {
+    std::uint64_t OwnerId = 0;
+    std::uint64_t ClipmapId = 0;
+    std::uint64_t EntityHandle = 0;
+    std::uint64_t ContentRevision = 1;
+    std::shared_ptr<void> CodeLease;
+    std::uint32_t Flags = 0u;
+    std::uint32_t ClipmapRings = 8u;
+    std::uint64_t HeightmapAtlasTexId = 0u;
+    std::uint64_t Splat0AtlasTexId = 0u;
+    std::uint64_t Splat1AtlasTexId = 0u;
+    std::uint64_t HoleMaskTexId = 0u;
+    std::uint64_t AlbedoArrayTexId = 0u;
+    std::uint64_t NormalArrayTexId = 0u;
+    std::uint64_t ORMArrayTexId = 0u;
+    std::array<double, 3> WorldOriginD{0.0, 0.0, 0.0};
+    std::array<float, 3> BoundsMin{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> BoundsMax{0.0f, 0.0f, 0.0f};
+    float SpacingMeters = 2.0f;
+    float BaseCellMeters = 0.5f;
+    float ClipmapRadiusMeters = 16384.0f;
+    float ElevationMeters = 0.0f;
+    float MinHeightMeters = -500.0f;
+    float MaxHeightMeters = 2000.0f;
+    std::uint32_t TileVertsPerSide = 129u;
+    std::uint32_t AtlasGridTilesX = 1u;
+    std::uint32_t AtlasGridTilesZ = 1u;
+    std::uint32_t AtlasTexWidth = 1u;
+    std::uint32_t AtlasTexHeight = 1u;
+    float DeformGridMeters = 128.0f;
+    std::uint32_t DeformResolution = 1024u;
+    float CollisionDeformThreshold = 0.15f;
+    float RTProxyRadiusMeters = 192.0f;
+    std::uint32_t LayerCount = 1u;
+    std::string MaterialPath;
+};
+
+struct ExtensionTerrainDeformStamp {
+    std::uint64_t OwnerId = 0;
+    std::uint64_t StampId = 0;
+    std::shared_ptr<void> CodeLease;
+    std::array<double, 3> WorldPositionD{0.0, 0.0, 0.0};
+    std::array<double, 3> PrevWorldPositionD{0.0, 0.0, 0.0};
+    float RadiusMeters = 2.0f;
+    float DepthDeltaMeters = -0.8f;
+    float RimHeightMeters = 0.2f;
+    float ScorchOrMudFactor = 0.8f;
+    ExtensionTerrainDeformKind Kind = ExtensionTerrainDeformKind::Crater;
+    std::uint32_t Flags = 0u;
+};
+
 // Host-owned implementations isolate optional systems from the data/simulation
 // layers. Extension objects retain any executable code required by their data.
 class SceneExtension {
@@ -282,6 +340,8 @@ public:
     virtual void ExtractVirtualSplatPages(std::vector<ExtensionVirtualSplatPage>&) const {}
     virtual void ExtractWaterBodies(std::vector<ExtensionWaterBody>&) const {}
     virtual void ExtractWaterWakeStamps(std::vector<ExtensionWaterWakeStamp>&) const {}
+    virtual void ExtractTerrainClipmaps(std::vector<ExtensionTerrainClipmap>&) const {}
+    virtual void ExtractTerrainDeformStamps(std::vector<ExtensionTerrainDeformStamp>&) const {}
     virtual void BeginTransaction() {}
     virtual bool EndTransaction(bool) { return true; }
 };

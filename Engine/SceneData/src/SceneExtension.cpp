@@ -143,6 +143,16 @@ std::vector<ExtensionWaterWakeStamp> SceneData::ExtractExtensionWaterWakeStamps(
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractWaterWakeStamps(stamps);
     return stamps;
 }
+std::vector<ExtensionTerrainClipmap> SceneData::ExtractExtensionTerrainClipmaps() const {
+    std::vector<ExtensionTerrainClipmap> clipmaps;
+    for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractTerrainClipmaps(clipmaps);
+    return clipmaps;
+}
+std::vector<ExtensionTerrainDeformStamp> SceneData::ExtractExtensionTerrainDeformStamps() const {
+    std::vector<ExtensionTerrainDeformStamp> stamps;
+    for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractTerrainDeformStamps(stamps);
+    return stamps;
+}
 void SceneData::BeginExtensionTransaction() {
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->BeginTransaction();
 }

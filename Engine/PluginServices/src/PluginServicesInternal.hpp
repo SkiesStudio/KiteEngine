@@ -264,6 +264,53 @@ struct StoredWaterWakeStamp {
     std::uint32_t Flags = 0u;
 };
 
+struct StoredTerrainClipmap {
+    std::uint64_t ClipmapId = 0;
+    std::uint64_t EntityHandle = 0;
+    std::uint64_t ContentRevision = 1;
+    std::uint32_t Flags = 0u;
+    std::uint32_t ClipmapRings = 8u;
+    std::uint64_t HeightmapAtlasTexId = 0u;
+    std::uint64_t Splat0AtlasTexId = 0u;
+    std::uint64_t Splat1AtlasTexId = 0u;
+    std::uint64_t HoleMaskTexId = 0u;
+    std::uint64_t AlbedoArrayTexId = 0u;
+    std::uint64_t NormalArrayTexId = 0u;
+    std::uint64_t ORMArrayTexId = 0u;
+    std::array<double, 3> WorldOriginD{0.0, 0.0, 0.0};
+    std::array<float, 3> BoundsMin{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> BoundsMax{0.0f, 0.0f, 0.0f};
+    float SpacingMeters = 2.0f;
+    float BaseCellMeters = 0.5f;
+    float ClipmapRadiusMeters = 16384.0f;
+    float ElevationMeters = 0.0f;
+    float MinHeightMeters = -500.0f;
+    float MaxHeightMeters = 2000.0f;
+    std::uint32_t TileVertsPerSide = 129u;
+    std::uint32_t AtlasGridTilesX = 1u;
+    std::uint32_t AtlasGridTilesZ = 1u;
+    std::uint32_t AtlasTexWidth = 1u;
+    std::uint32_t AtlasTexHeight = 1u;
+    float DeformGridMeters = 128.0f;
+    std::uint32_t DeformResolution = 1024u;
+    float CollisionDeformThreshold = 0.15f;
+    float RTProxyRadiusMeters = 192.0f;
+    std::uint32_t LayerCount = 1u;
+    std::string MaterialPath;
+};
+
+struct StoredTerrainDeformStamp {
+    std::uint64_t StampId = 0;
+    std::array<double, 3> WorldPositionD{0.0, 0.0, 0.0};
+    std::array<double, 3> PrevWorldPositionD{0.0, 0.0, 0.0};
+    float RadiusMeters = 2.0f;
+    float DepthDeltaMeters = -0.8f;
+    float RimHeightMeters = 0.2f;
+    float ScorchOrMudFactor = 0.8f;
+    ExtensionTerrainDeformKind Kind = ExtensionTerrainDeformKind::Crater;
+    std::uint32_t Flags = 0u;
+};
+
 struct OwnerProceduralBucket {
     std::shared_ptr<void> CodeLease;
     std::unordered_map<std::uint64_t, StoredProceduralProxy> Proxies;
@@ -274,6 +321,8 @@ struct OwnerProceduralBucket {
     std::unordered_map<std::uint64_t, StoredVirtualSplatPage> VirtualSplatPages;
     std::unordered_map<std::uint64_t, StoredWaterBody> WaterBodies;
     std::vector<StoredWaterWakeStamp> WaterWakeStamps;
+    std::unordered_map<std::uint64_t, StoredTerrainClipmap> TerrainClipmaps;
+    std::vector<StoredTerrainDeformStamp> TerrainDeformStamps;
 };
 
 // EnTT owns one host-compiled wrapper pool storing non-owning TypeBucket*
@@ -587,6 +636,7 @@ public:
     std::uint64_t NextProceduralTextureId = 1;
     std::uint64_t NextInstancedBatchId = 1;
     std::uint64_t NextWaterBodyId = 1;
+    std::uint64_t NextTerrainClipmapId = 1;
     bool Running = false, Faulted = false;
     unsigned Transactions = 0;
 
@@ -1252,6 +1302,72 @@ public:
                 out.VelocityXZ = st.VelocityXZ;
                 out.Strength = st.Strength;
                 out.TurbidityDeposit = st.TurbidityDeposit;
+                out.Flags = st.Flags;
+                output.push_back(std::move(out));
+            }
+        }
+    }
+
+    void ExtractTerrainClipmaps(std::vector<ExtensionTerrainClipmap>& output) const override {
+        for (const auto& [owner, bucket] : ProceduralBuckets) {
+            if (!State->Access(owner) || !bucket.CodeLease) continue;
+            for (const auto& [clipId, tc] : bucket.TerrainClipmaps) {
+                (void)clipId;
+                ExtensionTerrainClipmap out;
+                out.OwnerId = owner;
+                out.ClipmapId = tc.ClipmapId;
+                out.EntityHandle = tc.EntityHandle;
+                out.ContentRevision = tc.ContentRevision;
+                out.CodeLease = bucket.CodeLease;
+                out.Flags = tc.Flags;
+                out.ClipmapRings = tc.ClipmapRings;
+                out.HeightmapAtlasTexId = tc.HeightmapAtlasTexId;
+                out.Splat0AtlasTexId = tc.Splat0AtlasTexId;
+                out.Splat1AtlasTexId = tc.Splat1AtlasTexId;
+                out.HoleMaskTexId = tc.HoleMaskTexId;
+                out.AlbedoArrayTexId = tc.AlbedoArrayTexId;
+                out.NormalArrayTexId = tc.NormalArrayTexId;
+                out.ORMArrayTexId = tc.ORMArrayTexId;
+                out.WorldOriginD = tc.WorldOriginD;
+                out.BoundsMin = tc.BoundsMin;
+                out.BoundsMax = tc.BoundsMax;
+                out.SpacingMeters = tc.SpacingMeters;
+                out.BaseCellMeters = tc.BaseCellMeters;
+                out.ClipmapRadiusMeters = tc.ClipmapRadiusMeters;
+                out.ElevationMeters = tc.ElevationMeters;
+                out.MinHeightMeters = tc.MinHeightMeters;
+                out.MaxHeightMeters = tc.MaxHeightMeters;
+                out.TileVertsPerSide = tc.TileVertsPerSide;
+                out.AtlasGridTilesX = tc.AtlasGridTilesX;
+                out.AtlasGridTilesZ = tc.AtlasGridTilesZ;
+                out.AtlasTexWidth = tc.AtlasTexWidth;
+                out.AtlasTexHeight = tc.AtlasTexHeight;
+                out.DeformGridMeters = tc.DeformGridMeters;
+                out.DeformResolution = tc.DeformResolution;
+                out.CollisionDeformThreshold = tc.CollisionDeformThreshold;
+                out.RTProxyRadiusMeters = tc.RTProxyRadiusMeters;
+                out.LayerCount = tc.LayerCount;
+                out.MaterialPath = tc.MaterialPath;
+                output.push_back(std::move(out));
+            }
+        }
+    }
+
+    void ExtractTerrainDeformStamps(std::vector<ExtensionTerrainDeformStamp>& output) const override {
+        for (const auto& [owner, bucket] : ProceduralBuckets) {
+            if (!State->Access(owner) || !bucket.CodeLease) continue;
+            for (const auto& st : bucket.TerrainDeformStamps) {
+                ExtensionTerrainDeformStamp out;
+                out.OwnerId = owner;
+                out.StampId = st.StampId;
+                out.CodeLease = bucket.CodeLease;
+                out.WorldPositionD = st.WorldPositionD;
+                out.PrevWorldPositionD = st.PrevWorldPositionD;
+                out.RadiusMeters = st.RadiusMeters;
+                out.DepthDeltaMeters = st.DepthDeltaMeters;
+                out.RimHeightMeters = st.RimHeightMeters;
+                out.ScorchOrMudFactor = st.ScorchOrMudFactor;
+                out.Kind = st.Kind;
                 out.Flags = st.Flags;
                 output.push_back(std::move(out));
             }

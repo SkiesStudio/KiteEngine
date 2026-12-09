@@ -660,6 +660,75 @@ namespace Kite::Detail::SceneExtract {
                 dst.Flags = ws.Flags;
                 world.WaterWakeStamps.push_back(dst);
             }
+
+            // 6e. GPU Heightfield Terrain clipmaps & real-time deform stamps (M49-A0.1)
+            const auto extTerrainClipmaps = scene.ExtractExtensionTerrainClipmaps();
+            if (!extTerrainClipmaps.empty()) {
+                world.TerrainClipmaps.reserve(extTerrainClipmaps.size());
+                auto resolveTex = [&](uint64_t ownerId, uint64_t texId) -> std::shared_ptr<const RHI::RHITexture> {
+                    if (texId == 0ull) return nullptr;
+                    const ProceduralTextureCacheKey key{ ownerId, texId };
+                    const auto it = resolvedProcTextures.find(key);
+                    return (it != resolvedProcTextures.end()) ? it->second.first : nullptr;
+                };
+                for (const auto& tc : extTerrainClipmaps) {
+                    RenderTerrainClipmap dst;
+                    dst.OwnerId = tc.OwnerId;
+                    dst.ClipmapId = tc.ClipmapId;
+                    dst.EntityHandle = tc.EntityHandle;
+                    dst.ContentRevision = tc.ContentRevision;
+                    dst.Flags = tc.Flags;
+                    dst.ClipmapRings = tc.ClipmapRings;
+                    dst.AbsOriginD = glm::dvec3(tc.WorldOriginD[0], tc.WorldOriginD[1], tc.WorldOriginD[2]);
+                    dst.Position = glm::vec3(dst.AbsOriginD - originD);
+                    dst.BoundsMin = glm::vec3(tc.BoundsMin[0], tc.BoundsMin[1], tc.BoundsMin[2]);
+                    dst.BoundsMax = glm::vec3(tc.BoundsMax[0], tc.BoundsMax[1], tc.BoundsMax[2]);
+                    dst.SpacingMeters = tc.SpacingMeters;
+                    dst.BaseCellMeters = tc.BaseCellMeters;
+                    dst.ClipmapRadiusMeters = tc.ClipmapRadiusMeters;
+                    dst.ElevationMeters = tc.ElevationMeters;
+                    dst.MinHeightMeters = tc.MinHeightMeters;
+                    dst.MaxHeightMeters = tc.MaxHeightMeters;
+                    dst.TileVertsPerSide = tc.TileVertsPerSide;
+                    dst.AtlasGridTilesX = tc.AtlasGridTilesX;
+                    dst.AtlasGridTilesZ = tc.AtlasGridTilesZ;
+                    dst.AtlasTexWidth = tc.AtlasTexWidth;
+                    dst.AtlasTexHeight = tc.AtlasTexHeight;
+                    dst.DeformGridMeters = tc.DeformGridMeters;
+                    dst.DeformResolution = tc.DeformResolution;
+                    dst.CollisionDeformThreshold = tc.CollisionDeformThreshold;
+                    dst.RTProxyRadiusMeters = tc.RTProxyRadiusMeters;
+                    dst.LayerCount = tc.LayerCount;
+                    dst.MaterialPath = tc.MaterialPath;
+                    dst.HeightmapAtlasTex = resolveTex(tc.OwnerId, tc.HeightmapAtlasTexId);
+                    dst.Splat0AtlasTex = resolveTex(tc.OwnerId, tc.Splat0AtlasTexId);
+                    dst.Splat1AtlasTex = resolveTex(tc.OwnerId, tc.Splat1AtlasTexId);
+                    dst.HoleMaskTex = resolveTex(tc.OwnerId, tc.HoleMaskTexId);
+                    dst.AlbedoArrayTex = resolveTex(tc.OwnerId, tc.AlbedoArrayTexId);
+                    dst.NormalArrayTex = resolveTex(tc.OwnerId, tc.NormalArrayTexId);
+                    dst.ORMArrayTex = resolveTex(tc.OwnerId, tc.ORMArrayTexId);
+                    world.TerrainClipmaps.push_back(std::move(dst));
+                }
+            }
+
+            const auto extTerrainDeforms = scene.ExtractExtensionTerrainDeformStamps();
+            if (!extTerrainDeforms.empty()) {
+                world.TerrainDeformStamps.reserve(extTerrainDeforms.size());
+                for (const auto& td : extTerrainDeforms) {
+                    RenderTerrainDeformStamp dst;
+                    dst.OwnerId = td.OwnerId;
+                    dst.StampId = td.StampId;
+                    dst.Position = glm::vec3(glm::dvec3(td.WorldPositionD[0], td.WorldPositionD[1], td.WorldPositionD[2]) - originD);
+                    dst.PrevPosition = glm::vec3(glm::dvec3(td.PrevWorldPositionD[0], td.PrevWorldPositionD[1], td.PrevWorldPositionD[2]) - originD);
+                    dst.RadiusMeters = td.RadiusMeters;
+                    dst.DepthDeltaMeters = td.DepthDeltaMeters;
+                    dst.RimHeightMeters = td.RimHeightMeters;
+                    dst.ScorchOrMudFactor = td.ScorchOrMudFactor;
+                    dst.Kind = static_cast<RenderTerrainDeformKind>(static_cast<uint8_t>(td.Kind));
+                    dst.Flags = td.Flags;
+                    world.TerrainDeformStamps.push_back(dst);
+                }
+            }
         }
     }
 
