@@ -59,6 +59,7 @@ struct NativeOceanWater {
     bool GeometryDirty = true;
     std::uint64_t ContentRevision = 1ull;
     std::uint64_t ClipmapProxyId = 0ull;
+    std::uint64_t RendererWaterId = 0ull;
 
     bool Valid() const noexcept;
     bool Read(const std::string& text);
@@ -103,6 +104,7 @@ struct NativeLakeWater {
     bool GeometryDirty = true;
     std::uint64_t ContentRevision = 1ull;
     std::uint64_t RenderProxyId = 0ull;
+    std::uint64_t RendererWaterId = 0ull;
     std::uint64_t BakedBasinCarveRevision = 0ull;
     double WorldElevationY = 0.0;
     std::array<double, 2> WorldCenterXZ{0.0, 0.0};
@@ -132,6 +134,7 @@ struct NativeWaterVolume {
     std::uint64_t EntityId = 0ull;
     bool Running = false;
     std::uint64_t ContentRevision = 1ull;
+    std::uint64_t RendererWaterId = 0ull;
     std::array<double, 3> WorldCenterD{0.0, 0.0, 0.0};
     std::array<float, 4> WorldRotation{1.0f, 0.0f, 0.0f, 0.0f};
 
@@ -171,6 +174,7 @@ struct NativeBuoyancyComponent {
     std::uint64_t EntityId = 0ull;
     bool Running = false;
     std::uint64_t ContentRevision = 1ull;
+    std::uint64_t RendererWaterId = 0ull;
     float LastSubmergedFraction = 0.0f;
     std::uint32_t LastSubmergedPontoonCount = 0u;
     double LastWaterHeight = 0.0;
@@ -199,6 +203,7 @@ struct NativeWakeEmitterComponent {
     std::uint64_t EntityId = 0ull;
     bool Running = false;
     std::uint64_t ContentRevision = 1ull;
+    std::uint64_t RendererWaterId = 0ull;
     float AccumulatorSeconds = 0.0f;
     bool WasSubmerged = false;
     bool HasLastPosition = false;

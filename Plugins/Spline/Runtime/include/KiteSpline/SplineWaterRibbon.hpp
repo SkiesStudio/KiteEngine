@@ -36,6 +36,7 @@ struct NativeWaterRibbon {
     std::uint64_t SceneId = 0u;
     std::uint64_t EntityId = 0u;
     std::uint64_t RenderProxyId = 0u;
+    std::uint64_t RendererWaterId = 0u;
     std::uint64_t SensorBodyId = 0u;
     std::uint32_t CachedVertexCount = 0u;
     std::uint32_t CachedIndexCount = 0u;

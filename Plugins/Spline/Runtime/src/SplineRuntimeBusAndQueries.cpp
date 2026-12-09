@@ -173,6 +173,114 @@ bool BusGetJunctionFootprint(void*,
     return true;
 }
 
+bool SampleRiverWaterSurfaceAtXZ(std::uint64_t sceneId,
+                                 const double sceneOriginD[3],
+                                 double worldX,
+                                 double worldZ,
+                                 Kite::SDK::WorldWaterSamplePOD* outSample) noexcept {
+    if (!outSample) return false;
+    const std::uint32_t savedSize = outSample->StructSize;
+    *outSample = {};
+    outSample->StructSize = savedSize ? savedSize : sizeof(*outSample);
+    outSample->Version = Kite::SDK::Version;
+    outSample->Normal[1] = 1.0f;
+
+    const double rx = worldX - sceneOriginD[0];
+    const double rz = worldZ - sceneOriginD[2];
+    bool found = false;
+    float bestEdgeClearance = -1.0f;
+
+    for (const auto& [key, ribbon] : SceneWaterRibbons) {
+        if (key.SceneId != sceneId || !ribbon || !ribbon->Valid() || ribbon->CachedSegments.empty()) continue;
+        const auto& segs = ribbon->CachedSegments;
+        const std::size_t n = segs.size();
+        for (std::size_t i = 0u; i < n; ++i) {
+            const auto& a = segs[i];
+            const auto& b = (i + 1u < n) ? segs[i + 1u] : segs[i];
+            const double ax = a.WorldCenter[0], az = a.WorldCenter[2];
+            const double bx = b.WorldCenter[0], bz = b.WorldCenter[2];
+            const double abx = bx - ax, abz = bz - az;
+            const double abLenSq = abx * abx + abz * abz;
+            double t = 0.0;
+            if (abLenSq > 1e-8) {
+                t = std::clamp(((rx - ax) * abx + (rz - az) * abz) / abLenSq, 0.0, 1.0);
+            }
+            const double px = ax + abx * t;
+            const double pz = az + abz * t;
+            const double py = static_cast<double>(a.WorldCenter[1]) +
+                              (static_cast<double>(b.WorldCenter[1]) - static_cast<double>(a.WorldCenter[1])) * t;
+            const float halfW = a.HalfWidth + (b.HalfWidth - a.HalfWidth) * static_cast<float>(t);
+            const float depth = a.Depth + (b.Depth - a.Depth) * static_cast<float>(t);
+            const float dist = static_cast<float>(std::hypot(rx - px, rz - pz));
+            if (dist <= halfW) {
+                const float clearance = halfW - dist;
+                if (!found || clearance > bestEdgeClearance) {
+                    float tx = a.TangentXZ[0] + (b.TangentXZ[0] - a.TangentXZ[0]) * static_cast<float>(t);
+                    float tz = a.TangentXZ[1] + (b.TangentXZ[1] - a.TangentXZ[1]) * static_cast<float>(t);
+                    const float tLen = std::hypot(tx, tz);
+                    if (tLen > 1e-5f) { tx /= tLen; tz /= tLen; } else { tx = 0.0f; tz = 1.0f; }
+
+                    found = true;
+                    bestEdgeClearance = clearance;
+                    outSample->Valid = 1u;
+                    outSample->BodyKind = 2u; // River (River > Lake > Ocean priority)
+                    outSample->SurfaceHeightD = sceneOriginD[1] + py;
+                    outSample->WaterDepth = depth;
+                    outSample->FluidDensity = ribbon->BuoyancyDensity;
+                    outSample->Turbidity = 0.28f;
+                    outSample->ShoreDistanceMeters = clearance;
+                    outSample->Normal[0] = 0.0f;
+                    outSample->Normal[1] = 1.0f;
+                    outSample->Normal[2] = 0.0f;
+                    outSample->FlowVelocity[0] = tx * ribbon->FlowSpeed;
+                    outSample->FlowVelocity[1] = 0.0f;
+                    outSample->FlowVelocity[2] = tz * ribbon->FlowSpeed;
+                    outSample->WaterEntityUUID = ribbon->EntityId;
+                }
+            }
+        }
+    }
+    return found;
+}
+
+bool WorldQueryWaterSurfaceD(void*,
+                             std::uint64_t sceneId,
+                             double worldX,
+                             double worldZ,
+                             Kite::SDK::WorldWaterSamplePOD* outSample) {
+    if (!outSample || !std::isfinite(worldX) || !std::isfinite(worldZ)) return false;
+    double originD[3]{0.0, 0.0, 0.0};
+    if (WorldQueryService && WorldQueryService->StructSize >= Kite::SDK::kWorldQueryServiceV4Size &&
+        WorldQueryService->GetWorldOriginD && sceneId != 0u) {
+        (void)WorldQueryService->GetWorldOriginD(WorldQueryService->User, Owner, sceneId, originD);
+    }
+    return SampleRiverWaterSurfaceAtXZ(sceneId, originD, worldX, worldZ, outSample);
+}
+
+std::uint32_t WorldBatchQueryWaterSurfaceD(void*,
+                                           std::uint64_t sceneId,
+                                           const double* worldXZ2,
+                                           std::uint32_t count,
+                                           Kite::SDK::WorldWaterSamplePOD* outSamples) {
+    if (!worldXZ2 || !outSamples || count == 0u) return 0u;
+    double originD[3]{0.0, 0.0, 0.0};
+    if (WorldQueryService && WorldQueryService->StructSize >= Kite::SDK::kWorldQueryServiceV4Size &&
+        WorldQueryService->GetWorldOriginD && sceneId != 0u) {
+        (void)WorldQueryService->GetWorldOriginD(WorldQueryService->User, Owner, sceneId, originD);
+    }
+    std::uint32_t hits = 0u;
+    for (std::uint32_t i = 0u; i < count; ++i) {
+        if (SampleRiverWaterSurfaceAtXZ(
+                sceneId, originD,
+                worldXZ2[static_cast<std::size_t>(i) * 2u + 0u],
+                worldXZ2[static_cast<std::size_t>(i) * 2u + 1u],
+                &outSamples[i])) {
+            ++hits;
+        }
+    }
+    return hits;
+}
+
 Kite::SDK::Contracts::SplineJunctionInterfaceV1 g_JunctionBusVTable{
     sizeof(Kite::SDK::Contracts::SplineJunctionInterfaceV1),
     Kite::SDK::Version,
@@ -481,6 +589,12 @@ void RegisterBusAndQueryProviders() {
         WorldQueryService->RegisterSplineExtendedProvider(
             WorldQueryService->User, Owner, kWorldQueryProviderId, &ext);
     }
+    if (WorldQueryService && WorldQueryService->StructSize >= Kite::SDK::kWorldQueryServiceV4Size &&
+        WorldQueryService->RegisterWaterSurfaceProviderD) {
+        WorldQueryService->RegisterWaterSurfaceProviderD(
+            WorldQueryService->User, Owner, kWorldQueryProviderId,
+            &WorldQueryWaterSurfaceD, &WorldBatchQueryWaterSurfaceD, nullptr);
+    }
     if (NavService && NavService->RegisterWalkableGeometryProvider) {
         NavService->RegisterWalkableGeometryProvider(
             NavService->User, Owner, kNavProviderId, &NavWalkableSplineProvider, nullptr);
@@ -490,6 +604,11 @@ void RegisterBusAndQueryProviders() {
 void UnregisterBusAndQueryProviders() {
     if (NavService && NavService->UnregisterWalkableGeometryProvider && Owner != 0u) {
         NavService->UnregisterWalkableGeometryProvider(NavService->User, Owner, kNavProviderId);
+    }
+    if (WorldQueryService && WorldQueryService->StructSize >= Kite::SDK::kWorldQueryServiceV4Size &&
+        WorldQueryService->UnregisterWaterSurfaceProvider && Owner != 0u) {
+        WorldQueryService->UnregisterWaterSurfaceProvider(
+            WorldQueryService->User, Owner, kWorldQueryProviderId);
     }
     if (WorldQueryService && WorldQueryService->UnregisterSplineExtendedProvider && Owner != 0u) {
         WorldQueryService->UnregisterSplineExtendedProvider(WorldQueryService->User, Owner, kWorldQueryProviderId);

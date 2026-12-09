@@ -1,6 +1,8 @@
 if(COMMAND kite_add_plugin_module)
     kite_add_plugin_module(WaterRuntime runtime
         Runtime/src/WaterPersistence.cpp
+        Runtime/src/WaterSpatialIndex.cpp
+        Runtime/src/WaterBuoyancySystem.cpp
         Runtime/src/WaterPluginRuntime.cpp
     )
     if(TARGET WaterRuntime)

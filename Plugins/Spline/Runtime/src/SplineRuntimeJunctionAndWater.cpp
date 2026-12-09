@@ -172,6 +172,7 @@ void* WaterRibbonClone(void*,
         copy->SceneId = destination.Scene;
         copy->EntityId = destination.Entity;
         copy->RenderProxyId = 0u;
+        copy->RendererWaterId = 0u;
         copy->SensorBodyId = 0u;
         copy->GeometryDirty = true;
         copy->RemapEntities(remaps, remapCount);
@@ -228,6 +229,11 @@ void WaterRibbonUpdate(void*, void* value, Kite::SDK::EntityRef entity, Kite::SD
             for (std::uint32_t h = 0u; h < n; ++h) {
                 const Kite::SDK::EntityRef& target = hits[h];
                 if (target.Entity == 0u || target.Entity == entity.Entity) continue;
+                // Entities carrying kite.water/Buoyancy are driven by multi-pontoon Wave+Current buoyancy.
+                if (Services->GetComponent &&
+                    Services->GetComponent(Services->User, Owner, target, "kite.water/Buoyancy") != nullptr) {
+                    continue;
+                }
                 if (std::find(g_WaterBoostedEntities.begin(), g_WaterBoostedEntities.end(), target.Entity) !=
                     g_WaterBoostedEntities.end()) {
                     continue;
@@ -555,6 +561,10 @@ bool SnapConnectedArmsToJunctionImpl(JunctionData& junction) {
 }
 
 void DestroyWaterRibbonRuntimeHandles(WaterRibbonData& ribbon) {
+    if (ProcGeoService && ProcGeoService->DestroyWaterBody && ribbon.SceneId != 0u && ribbon.RendererWaterId != 0u) {
+        ProcGeoService->DestroyWaterBody(ProcGeoService->User, Owner, ribbon.SceneId, ribbon.RendererWaterId);
+        ribbon.RendererWaterId = 0u;
+    }
     if (ProcGeoService && ProcGeoService->DestroyMeshProxy && ribbon.SceneId != 0u && ribbon.RenderProxyId != 0u) {
         ProcGeoService->DestroyMeshProxy(ProcGeoService->User, Owner, ribbon.SceneId, ribbon.RenderProxyId);
         ribbon.RenderProxyId = 0u;
@@ -631,6 +641,57 @@ void RebuildWaterRibbonPresentation(WaterRibbonData& ribbon) {
             }
             ProcGeoService->SetProxyVisibility(
                 ProcGeoService->User, Owner, ribbon.SceneId, ribbon.RenderProxyId, true, false);
+        }
+        if (ProcGeoService->StructSize >= offsetof(Kite::SDK::ProceduralGeometryService, SetWaterWakeStamps) +
+                                              sizeof(ProcGeoService->SetWaterWakeStamps) &&
+            ProcGeoService->UpsertWaterBody) {
+            double sceneOriginD[3]{0.0, 0.0, 0.0};
+            if (WorldQueryService && WorldQueryService->StructSize >= Kite::SDK::kWorldQueryServiceV4Size &&
+                WorldQueryService->GetWorldOriginD) {
+                (void)WorldQueryService->GetWorldOriginD(WorldQueryService->User, Owner, ribbon.SceneId, sceneOriginD);
+            }
+            Kite::SDK::WaterBodyDescPOD wb{};
+            wb.StructSize = sizeof(wb);
+            wb.Version = Kite::SDK::Version;
+            wb.Kind = Kite::SDK::WaterBodyKindPOD::River;
+            wb.Flags = Kite::SDK::WaterBodyFlagActive | Kite::SDK::WaterBodyFlagVisible |
+                       Kite::SDK::WaterBodyFlagEnableReflections | Kite::SDK::WaterBodyFlagEnableCaustics |
+                       Kite::SDK::WaterBodyFlagAffectsCameraUnderwater;
+            wb.EntityHandle = ribbon.EntityId;
+            wb.MeshProxyId = ribbon.RenderProxyId;
+            wb.WorldOriginD[0] = sceneOriginD[0] + ribbonXf.Position[0];
+            wb.WorldOriginD[1] = sceneOriginD[1] + ribbonXf.Position[1] + ribbon.SurfaceOffsetY;
+            wb.WorldOriginD[2] = sceneOriginD[2] + ribbonXf.Position[2];
+            std::memcpy(wb.BoundsMin, built.LocalBoundsMin, sizeof(wb.BoundsMin));
+            std::memcpy(wb.BoundsMax, built.LocalBoundsMax, sizeof(wb.BoundsMax));
+            wb.SwellAmplitude = 0.08f;
+            wb.SwellWavelength = 4.0f;
+            wb.SwellSteepness = 0.25f;
+            wb.Choppiness = 0.25f;
+            wb.WaveOctaves = 3u;
+            wb.DepthMeters = ribbon.Depth;
+            wb.ShorelineWidth = ribbon.ShorelineBlendWidth;
+            wb.FlowSpeed = ribbon.FlowSpeed;
+            wb.FluidDensity = ribbon.BuoyancyDensity;
+            wb.AbsorptionRGB[0] = 0.35f; wb.AbsorptionRGB[1] = 0.14f; wb.AbsorptionRGB[2] = 0.08f;
+            wb.ScatterRGB[0] = 0.04f; wb.ScatterRGB[1] = 0.16f; wb.ScatterRGB[2] = 0.14f;
+            wb.Turbidity = 0.28f;
+            wb.SubsurfaceStrength = 0.55f;
+            wb.IndexOfRefraction = 1.333f;
+            wb.RefractionDistortion = 0.3f;
+            wb.NormalStrength = 1.0f;
+            wb.Roughness = 0.05f;
+            wb.FoamDepthFadeMeters = 1.0f;
+            wb.FoamCrestThreshold = 0.6f;
+            wb.CausticsIntensity = 0.9f;
+            wb.ShorelineWetnessHeight = 0.35f;
+            wb.MaterialPath = ribbon.MaterialPath.empty() ? nullptr : ribbon.MaterialPath.c_str();
+            std::uint64_t outId = ribbon.RendererWaterId;
+            if (ProcGeoService->UpsertWaterBody(
+                    ProcGeoService->User, Owner, ribbon.SceneId, ribbon.RendererWaterId, &wb, &outId) ==
+                Kite::SDK::ProceduralGeometryStatus::Ok) {
+                ribbon.RendererWaterId = outId;
+            }
         }
     }
 

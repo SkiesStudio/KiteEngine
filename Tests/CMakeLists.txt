@@ -1562,6 +1562,100 @@ if(KITE_BUILD_EDITOR)
         target_compile_options(KiteTestFoliageEditorDll PRIVATE /FS)
     endif()
 
+    add_library(KiteTestWaterRuntimeDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterPersistence.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterSpatialIndex.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterBuoyancySystem.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterPluginRuntime.cpp
+    )
+    target_include_directories(KiteTestWaterRuntimeDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/include"
+    )
+    target_link_libraries(KiteTestWaterRuntimeDll PRIVATE
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteTestWaterRuntimeDll PRIVATE
+        KITE_PLUGIN_ID="kite.water"
+        KITE_PLUGIN_MODULE_NAME="WaterRuntime"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestWaterRuntimeDll PRIVATE /FS)
+    endif()
+
+    add_library(KiteTestWaterEditorDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Editor/src/WaterPluginEditor.cpp
+    )
+    target_include_directories(KiteTestWaterEditorDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/include"
+        "${CMAKE_SOURCE_DIR}/Plugins/Water/Editor/include"
+    )
+    target_link_libraries(KiteTestWaterEditorDll PRIVATE
+        Kite::EditorHost
+        KiteTestWaterRuntimeDll
+    )
+    target_compile_definitions(KiteTestWaterEditorDll PRIVATE
+        KITE_PLUGIN_ID="kite.water"
+        KITE_PLUGIN_MODULE_NAME="WaterEditor"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestWaterEditorDll PRIVATE /FS)
+    endif()
+
+    add_executable(KiteM48WaterFoundationAndBuoyancyTests
+        src/Test_M48WaterFoundationAndBuoyancy.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/src/WaterPersistence.cpp
+    )
+    add_dependencies(KiteM48WaterFoundationAndBuoyancyTests
+        KiteTestWaterRuntimeDll
+        KiteTestWaterEditorDll
+        KiteTestSplineRuntimeDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteM48WaterFoundationAndBuoyancyTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Water/Runtime/include"
+    )
+    target_link_libraries(KiteM48WaterFoundationAndBuoyancyTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteM48WaterFoundationAndBuoyancyTests PRIVATE
+        KITE_TEST_WATER_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestWaterRuntimeDll>"
+        KITE_TEST_WATER_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestWaterEditorDll>"
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM48WaterFoundationAndBuoyancyTests)
+    endif()
+    add_custom_command(TARGET KiteM48WaterFoundationAndBuoyancyTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM48WaterFoundationAndBuoyancyTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteM48WaterFoundationAndBuoyancyTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM48WaterFoundationAndBuoyancyTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME KiteM48WaterFoundationAndBuoyancyTests
+        COMMAND KiteM48WaterFoundationAndBuoyancyTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(KiteM48WaterFoundationAndBuoyancyTests PROPERTIES LABELS "plugins;water;cpu;m48" TIMEOUT 120)
+
     add_executable(KiteTerrainPluginTests
         src/Test_TerrainPlugin.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
