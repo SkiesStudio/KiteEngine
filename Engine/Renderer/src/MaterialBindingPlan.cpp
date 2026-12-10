@@ -8,7 +8,7 @@ namespace Kite {
     std::optional<RHI::RHISamplerDesc> MaterialSamplerDescription(ShaderSamplerPolicy policy) {
         using namespace RHI;
         switch(policy) {
-            case ShaderSamplerPolicy::LinearRepeat:return RHISamplerDesc::Trilinear(RHIAddressMode::Repeat);
+            case ShaderSamplerPolicy::LinearRepeat:return RHISamplerDesc::Anisotropic16x(RHIAddressMode::Repeat);
             case ShaderSamplerPolicy::LinearClamp:return RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge);
             case ShaderSamplerPolicy::PointRepeat:return RHISamplerDesc::Point(RHIAddressMode::Repeat);
             case ShaderSamplerPolicy::PointClamp:return RHISamplerDesc::Point(RHIAddressMode::ClampToEdge);
