@@ -382,7 +382,6 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_material(void* value,
                                                       float tiling,
                                                       float roughness,
                                                       float metallic) noexcept {
-    auto& st = RuntimeState();
     if (!value || layerIdx >= 8u) return false;
     auto& data = *static_cast<Data*>(value);
     data.EnsureRuntimeStorage(false);
@@ -398,14 +397,14 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_material(void* value,
     if (std::isfinite(roughness)) l.RoughnessScale = std::clamp(roughness, 0.0f, 2.0f);
     if (std::isfinite(metallic)) l.MetallicScale = std::clamp(metallic, 0.0f, 1.0f);
     data.MaterialArraysDirty = true;
+    data.HeightfieldAtlasDirty = true;
     data.MarkAllChunksDirty(0x4u);
-    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
-        st.Services, st.ProcGeoService, st.Owner, data, false, st.AssetIOService);
+    SyncTerrainVisualRepresentation(
+        data, (data.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap || data.ClipmapConfig.Enabled));
     return true;
 }
 
 KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_count(void* value, std::uint32_t count) noexcept {
-    auto& st = RuntimeState();
     if (!value) return false;
     auto& data = *static_cast<Data*>(value);
     const std::uint32_t clamped = std::clamp(count, 1u, 8u);
@@ -415,9 +414,10 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_count(void* value, std::uint32_t 
         data.Layers[i].Name = "Layer " + std::to_string(i);
     }
     data.MaterialArraysDirty = true;
+    data.HeightfieldAtlasDirty = true;
     data.MarkAllChunksDirty(0x4u);
-    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
-        st.Services, st.ProcGeoService, st.Owner, data, false, st.AssetIOService);
+    SyncTerrainVisualRepresentation(
+        data, (data.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap || data.ClipmapConfig.Enabled));
     return true;
 }
 

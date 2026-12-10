@@ -272,6 +272,114 @@ namespace Kite {
             }
         }
 
+        bool IsRGBA8Format(CookedPixelFormat fmt) {
+            return fmt == CookedPixelFormat::RGBA8_UNORM || fmt == CookedPixelFormat::RGBA8_SRGB;
+        }
+
+        std::shared_ptr<const DecodedImage> ResampleRGBA8SliceWithMips(
+            const DecodedImage& src,
+            uint32_t dstWidth,
+            uint32_t dstHeight,
+            CookedPixelFormat dstFmt,
+            const ImageDecodeOptions& opt) {
+            if (src.Mips.empty() || dstWidth == 0u || dstHeight == 0u) return nullptr;
+
+            // Use the smallest existing source mip >= target size so downsampling avoids aliasing.
+            size_t srcMipIdx = 0;
+            for (size_t m = 0; m < src.Mips.size(); ++m) {
+                const auto& cand = src.Mips[m];
+                if (cand.Width >= dstWidth && cand.Height >= dstHeight &&
+                    cand.Pixels.size() >= static_cast<size_t>(cand.Width) * cand.Height * 4u) {
+                    srcMipIdx = m;
+                } else {
+                    break;
+                }
+            }
+            const auto& srcMip = src.Mips[srcMipIdx];
+            if (srcMip.Width == 0u || srcMip.Height == 0u ||
+                srcMip.Pixels.size() < static_cast<size_t>(srcMip.Width) * srcMip.Height * 4u) {
+                return nullptr;
+            }
+
+            auto out = std::make_shared<DecodedImage>();
+            out->HDR = false;
+            out->Format = dstFmt;
+            out->SourceChannels = 4u;
+            out->Options = opt;
+
+            ImageMipData mip0{};
+            mip0.Width = dstWidth;
+            mip0.Height = dstHeight;
+            mip0.Depth = 1u;
+            mip0.Pixels.resize(static_cast<size_t>(dstWidth) * dstHeight * 4u);
+
+            if (srcMip.Width == dstWidth && srcMip.Height == dstHeight) {
+                std::memcpy(mip0.Pixels.data(), srcMip.Pixels.data(), mip0.Pixels.size());
+            } else {
+                const float scaleX = static_cast<float>(srcMip.Width) / static_cast<float>(dstWidth);
+                const float scaleY = static_cast<float>(srcMip.Height) / static_cast<float>(dstHeight);
+                const uint32_t maxSX = srcMip.Width - 1u;
+                const uint32_t maxSY = srcMip.Height - 1u;
+                for (uint32_t y = 0; y < dstHeight; ++y) {
+                    const float fy = std::clamp((static_cast<float>(y) + 0.5f) * scaleY - 0.5f, 0.0f, static_cast<float>(maxSY));
+                    const uint32_t y0 = static_cast<uint32_t>(fy);
+                    const uint32_t y1 = std::min(y0 + 1u, maxSY);
+                    const float wy = fy - static_cast<float>(y0);
+                    const uint8_t* row0 = srcMip.Pixels.data() + static_cast<size_t>(y0) * srcMip.Width * 4u;
+                    const uint8_t* row1 = srcMip.Pixels.data() + static_cast<size_t>(y1) * srcMip.Width * 4u;
+                    uint8_t* dstRow = mip0.Pixels.data() + static_cast<size_t>(y) * dstWidth * 4u;
+                    for (uint32_t x = 0; x < dstWidth; ++x) {
+                        const float fx = std::clamp((static_cast<float>(x) + 0.5f) * scaleX - 0.5f, 0.0f, static_cast<float>(maxSX));
+                        const uint32_t x0 = static_cast<uint32_t>(fx);
+                        const uint32_t x1 = std::min(x0 + 1u, maxSX);
+                        const float wx = fx - static_cast<float>(x0);
+                        const float w00 = (1.0f - wx) * (1.0f - wy);
+                        const float w10 = wx * (1.0f - wy);
+                        const float w01 = (1.0f - wx) * wy;
+                        const float w11 = wx * wy;
+                        const uint8_t* p00 = row0 + static_cast<size_t>(x0) * 4u;
+                        const uint8_t* p10 = row0 + static_cast<size_t>(x1) * 4u;
+                        const uint8_t* p01 = row1 + static_cast<size_t>(x0) * 4u;
+                        const uint8_t* p11 = row1 + static_cast<size_t>(x1) * 4u;
+                        uint8_t* d = dstRow + static_cast<size_t>(x) * 4u;
+                        for (uint32_t c = 0; c < 4u; ++c) {
+                            const float val = w00 * p00[c] + w10 * p10[c] + w01 * p01[c] + w11 * p11[c];
+                            d[c] = static_cast<uint8_t>(std::clamp(val + 0.5f, 0.0f, 255.0f));
+                        }
+                    }
+                }
+            }
+            out->Mips.push_back(std::move(mip0));
+
+            while (out->Mips.back().Width > 1u || out->Mips.back().Height > 1u) {
+                const auto& prev = out->Mips.back();
+                ImageMipData next{};
+                next.Width = std::max(1u, prev.Width / 2u);
+                next.Height = std::max(1u, prev.Height / 2u);
+                next.Depth = 1u;
+                next.Pixels.resize(static_cast<size_t>(next.Width) * next.Height * 4u);
+                for (uint32_t y = 0; y < next.Height; ++y) {
+                    const uint32_t sy0 = std::min(y * 2u, prev.Height - 1u);
+                    const uint32_t sy1 = std::min(y * 2u + 1u, prev.Height - 1u);
+                    for (uint32_t x = 0; x < next.Width; ++x) {
+                        const uint32_t sx0 = std::min(x * 2u, prev.Width - 1u);
+                        const uint32_t sx1 = std::min(x * 2u + 1u, prev.Width - 1u);
+                        const uint8_t* p00 = prev.Pixels.data() + (static_cast<size_t>(sy0) * prev.Width + sx0) * 4u;
+                        const uint8_t* p10 = prev.Pixels.data() + (static_cast<size_t>(sy0) * prev.Width + sx1) * 4u;
+                        const uint8_t* p01 = prev.Pixels.data() + (static_cast<size_t>(sy1) * prev.Width + sx0) * 4u;
+                        const uint8_t* p11 = prev.Pixels.data() + (static_cast<size_t>(sy1) * prev.Width + sx1) * 4u;
+                        uint8_t* d = next.Pixels.data() + (static_cast<size_t>(y) * next.Width + x) * 4u;
+                        for (uint32_t c = 0; c < 4u; ++c) {
+                            const uint32_t sum = static_cast<uint32_t>(p00[c]) + p10[c] + p01[c] + p11[c] + 2u;
+                            d[c] = static_cast<uint8_t>(sum >> 2u);
+                        }
+                    }
+                }
+                out->Mips.push_back(std::move(next));
+            }
+            return out;
+        }
+
         std::shared_ptr<const RHI::RHITexture> BuildProceduralRHITexture(const ExtensionProceduralTexture& desc,
                                                                          uint64_t& outBytes) {
             outBytes = 0;
@@ -282,18 +390,15 @@ namespace Kite {
             };
 
             if (desc.FromAssets && !desc.AssetPaths.empty()) {
-                std::vector<ImageSourceData> slices;
-                slices.reserve(desc.AssetPaths.size());
+                std::vector<ImageSourceData> loadedSlices;
+                loadedSlices.reserve(desc.AssetPaths.size());
                 ImageDecodeOptions opt{};
                 opt.FlipVertically = false;
                 opt.SRGB = desc.SRGB;
                 opt.GenerateMips = true;
                 opt.UsageHint = desc.SRGB ? ImageUsageHint::Color_sRGB : ImageUsageHint::Data_Linear;
 
-                uint32_t width = 0;
-                uint32_t height = 0;
-                uint32_t commonMips = std::numeric_limits<uint32_t>::max();
-                CookedPixelFormat fmt = CookedPixelFormat::RGBA8_UNORM;
+                bool allRGBA8 = true;
                 for (size_t i = 0; i < desc.AssetPaths.size(); ++i) {
                     ImageSourceData src = LoadImageSource(PathFromUtf8(desc.AssetPaths[i]), opt);
                     if (!src.Image || src.Image->Mips.empty()) {
@@ -301,20 +406,49 @@ namespace Kite {
                         return fallback();
                     }
                     const auto& mip0 = src.Image->Mips[0];
-                    const CookedPixelFormat sliceFmt = src.Image->EffectiveFormat();
                     if (mip0.Width == 0 || mip0.Height == 0) {
                         return fallback();
                     }
-                    if (i == 0) {
-                        width = mip0.Width;
-                        height = mip0.Height;
-                        fmt = sliceFmt;
-                    } else if (mip0.Width != width || mip0.Height != height || sliceFmt != fmt) {
-                        Log::LogFormatted(true, LogLevel::Warn, "ProceduralTextureArray: slice '{}' dimensions/format mismatch; falling back to 1x1x1", desc.AssetPaths[i]);
-                        return fallback();
+                    allRGBA8 = allRGBA8 && IsRGBA8Format(src.Image->EffectiveFormat());
+                    loadedSlices.push_back(std::move(src));
+                }
+
+                uint32_t width = loadedSlices[0].Image->Mips[0].Width;
+                uint32_t height = loadedSlices[0].Image->Mips[0].Height;
+                const CookedPixelFormat fmt = loadedSlices[0].Image->EffectiveFormat();
+                if (allRGBA8) {
+                    uint64_t maxArea = static_cast<uint64_t>(width) * height;
+                    for (size_t i = 1; i < loadedSlices.size(); ++i) {
+                        const auto& mip0 = loadedSlices[i].Image->Mips[0];
+                        const uint64_t area = static_cast<uint64_t>(mip0.Width) * mip0.Height;
+                        if (area > maxArea) {
+                            maxArea = area;
+                            width = mip0.Width;
+                            height = mip0.Height;
+                        }
                     }
-                    commonMips = std::min(commonMips, static_cast<uint32_t>(src.Image->Mips.size()));
-                    slices.push_back(std::move(src));
+                }
+
+                std::vector<std::shared_ptr<const DecodedImage>> slices;
+                slices.reserve(loadedSlices.size());
+                uint32_t commonMips = std::numeric_limits<uint32_t>::max();
+                for (size_t i = 0; i < loadedSlices.size(); ++i) {
+                    const auto& img = loadedSlices[i].Image;
+                    const auto& mip0 = img->Mips[0];
+                    const CookedPixelFormat sliceFmt = img->EffectiveFormat();
+                    std::shared_ptr<const DecodedImage> resolved = img;
+                    if (mip0.Width != width || mip0.Height != height || sliceFmt != fmt) {
+                        if (!allRGBA8) {
+                            Log::LogFormatted(true, LogLevel::Warn, "ProceduralTextureArray: slice '{}' dimensions/format mismatch; falling back to 1x1x1", desc.AssetPaths[i]);
+                            return fallback();
+                        }
+                        resolved = ResampleRGBA8SliceWithMips(*img, width, height, fmt, opt);
+                        if (!resolved || resolved->Mips.empty()) {
+                            return fallback();
+                        }
+                    }
+                    commonMips = std::min(commonMips, static_cast<uint32_t>(resolved->Mips.size()));
+                    slices.push_back(std::move(resolved));
                 }
                 if (commonMips == 0 || commonMips == std::numeric_limits<uint32_t>::max()) {
                     return fallback();
@@ -334,7 +468,7 @@ namespace Kite {
                 subresources.reserve(static_cast<size_t>(layers) * commonMips);
                 uint64_t totalBytes = 0;
                 for (uint32_t layer = 0; layer < layers; ++layer) {
-                    const auto& mips = slices[layer].Image->Mips;
+                    const auto& mips = slices[layer]->Mips;
                     for (uint32_t mip = 0; mip < commonMips; ++mip) {
                         const auto& mipData = mips[mip];
                         const uint32_t rowPitch = ComputeRowPitchBytes(fmt, mipData.Width);

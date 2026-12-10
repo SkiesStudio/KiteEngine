@@ -24,16 +24,25 @@ namespace {
         return n;
     }
 
-    MaterialGraphNode MakePBRMasterNode(size_t signatureIndex) {
+    MaterialGraphNode MakeBuiltinNode(uint64_t id, const std::string& type, size_t signatureIndex = 0u) {
         MaterialGraphNode out{};
-        out.ID = 1u;
-        out.Type = "PBRMasterOutput";
-        const auto* def = MaterialNodeRegistry::Builtins().Find("PBRMasterOutput");
-        const auto& sig = def->Signatures.at(signatureIndex);
-        for (const auto& pin : sig.Inputs) {
-            out.Inputs.push_back({ pin.Name, *pin.Type, pin.Default, {} });
+        out.ID = id;
+        out.Type = type;
+        if (const auto* def = MaterialNodeRegistry::Builtins().Find(type);
+            def && signatureIndex < def->Signatures.size()) {
+            const auto& sig = def->Signatures[signatureIndex];
+            for (const auto& pin : sig.Inputs) {
+                out.Inputs.push_back({ pin.Name, pin.Type.value_or(MaterialValueType::Float), pin.Default, {} });
+            }
+            for (const auto& pin : sig.Outputs) {
+                out.Outputs.push_back({ pin.Name, pin.Type.value_or(MaterialValueType::Float), pin.Default, {} });
+            }
         }
         return out;
+    }
+
+    MaterialGraphNode MakePBRMasterNode(size_t signatureIndex) {
+        return MakeBuiltinNode(1u, "PBRMasterOutput", signatureIndex);
     }
 
     void AppendCorePBRNetwork(MaterialGraphDocument& doc) {
@@ -149,6 +158,41 @@ namespace {
         return doc;
     }
 
+    MaterialGraphDocument BuildM_TerrainSplat() {
+        using T = MaterialValueType;
+        MaterialGraphDocument doc{};
+        doc.Identity = 360305ull;
+        doc.SchemaVersion = 1u;
+        doc.Name = "M_TerrainSplat";
+        doc.ShadingModel = "DefaultLit";
+        doc.SurfaceType = "Opaque";
+        doc.CullMode = "Back";
+        doc.DepthWrite = true;
+
+        doc.Parameters.push_back({ "ChunkSliceIndex", MakeVal(T::Float, { 0.0f }) });
+        doc.Parameters.push_back({ "LayerCount", MakeVal(T::Float, { 1.0f }) });
+        doc.Parameters.push_back({ "TilingScale", MakeVal(T::Float, { 0.25f }) });
+
+        doc.Nodes.push_back(MakePBRMasterNode(0u));
+        doc.Nodes.push_back(MakeBuiltinNode(2u, "InputUV", 0u));
+        doc.Nodes.push_back(MakeParamRef(3u, "ChunkSliceIndex", T::Float));
+        doc.Nodes.push_back(MakeParamRef(4u, "LayerCount", T::Float));
+        doc.Nodes.push_back(MakeParamRef(5u, "TilingScale", T::Float));
+        doc.Nodes.push_back(MakeBuiltinNode(6u, "TerrainSplatBlend", 0u));
+
+        doc.Connections.push_back({ { 2u, "uv" }, { 6u, "uv" } });
+        doc.Connections.push_back({ { 3u, "value" }, { 6u, "chunkSlice" } });
+        doc.Connections.push_back({ { 4u, "value" }, { 6u, "layerCount" } });
+        doc.Connections.push_back({ { 5u, "value" }, { 6u, "tilingScale" } });
+
+        doc.Connections.push_back({ { 6u, "baseColor" }, { 1u, "BaseColor" } });
+        doc.Connections.push_back({ { 6u, "metallic" }, { 1u, "Metallic" } });
+        doc.Connections.push_back({ { 6u, "roughness" }, { 1u, "Roughness" } });
+        doc.Connections.push_back({ { 6u, "normal" }, { 1u, "Normal" } });
+        doc.Connections.push_back({ { 6u, "ao" }, { 1u, "AO" } });
+        return doc;
+    }
+
     const std::unordered_map<std::string, MaterialGraphDocument>& BuiltinMasterMap() {
         static const std::unordered_map<std::string, MaterialGraphDocument> map = [] {
             std::unordered_map<std::string, MaterialGraphDocument> m;
@@ -164,10 +208,14 @@ namespace {
 } // namespace
 
     bool BuiltinMasterMaterials::IsBuiltinPath(std::string_view path) {
-        return path.rfind(kBuiltinPrefix, 0) == 0;
+        return path.rfind(kBuiltinPrefix, 0) == 0 || path == kTerrainSplat;
     }
 
     const MaterialGraphDocument* BuiltinMasterMaterials::FindBuiltin(std::string_view path) {
+        if (path == kTerrainSplat) {
+            static const MaterialGraphDocument kTerrainDoc = BuildM_TerrainSplat();
+            return &kTerrainDoc;
+        }
         const auto& m = BuiltinMasterMap();
         auto it = m.find(std::string(path));
         return (it != m.end()) ? &it->second : nullptr;

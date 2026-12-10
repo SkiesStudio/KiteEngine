@@ -397,6 +397,10 @@ bool Test_TerrainAtlasClipmapAndCleanFrameFix(LoadedTestDll& terrainRt, Kite::Pl
     auto fnSyncNow = terrainRt.Resolve<bool (*)(void*, double, double, double) noexcept>("kite_terrain_sync_clipmap_now");
     auto fnMarkDirty = terrainRt.Resolve<bool (*)(void*, double, double, double, double) noexcept>("kite_terrain_mark_clipmap_dirty_rect");
     auto fnGetStats = terrainRt.Resolve<bool (*)(const void*, KiteTerrain::TerrainHeightfieldAtlasStats*) noexcept>("kite_terrain_get_clipmap_atlas_stats");
+    auto fnSetLayerMat = terrainRt.Resolve<bool (*)(
+        void*, std::uint32_t, const char*, const char*, const char*, const char*, const char*, const float*,
+        float, float, float) noexcept>("kite_terrain_set_layer_material");
+    auto fnSetLayerCount = terrainRt.Resolve<bool (*)(void*, std::uint32_t) noexcept>("kite_terrain_set_layer_count");
     auto fnSetDbg = terrainRt.Resolve<void (*)(std::uint32_t) noexcept>("kite_terrain_set_debug_overlay_mask");
     auto fnGetDbg = terrainRt.Resolve<std::uint32_t (*)() noexcept>("kite_terrain_get_debug_overlay_mask");
     auto fnSetH = terrainRt.Resolve<bool (*)(void*, std::uint32_t, std::uint32_t, float) noexcept>("kite_terrain_set_height");
@@ -405,6 +409,7 @@ bool Test_TerrainAtlasClipmapAndCleanFrameFix(LoadedTestDll& terrainRt, Kite::Pl
                                                  float, float, bool, bool, std::uint64_t, float, float) noexcept>("kite_terrain_recreate_grid");
 
     ok &= Check(fnSetMode && fnGetMode && fnCfgClip && fnSyncNow && fnMarkDirty && fnGetStats &&
+                    fnSetLayerMat && fnSetLayerCount &&
                     fnSetDbg && fnGetDbg && fnSetH && fnCommit && fnRecreate,
                 "Resolve M49 clipmap & debug-gate exports from KiteTestTerrainRuntimeDll");
     if (!ok) return false;
@@ -460,8 +465,46 @@ bool Test_TerrainAtlasClipmapAndCleanFrameFix(LoadedTestDll& terrainRt, Kite::Pl
                 "Enable procedural TerrainWorldGrid backing on 32km clipmap terrain");
 
     // Verify RenderWorld clipmaps & mesh counts: legacy has meshes (2x2=4 chunks), clipmap emits RenderTerrainClipmap and 0 chunk meshes
-    ok &= Check(scene.ExtractExtensionProceduralMeshes().size() == 4u,
+    const auto initialMeshes = scene.ExtractExtensionProceduralMeshes();
+    ok &= Check(initialMeshes.size() == 4u,
                 "Legacy terrain created 4 chunk meshes while GPU clipmap created 0 CPU chunk meshes");
+    if (!initialMeshes.empty()) {
+        bool hasChecker = false;
+        for (const auto& s : initialMeshes[0].ScalarOverrides) {
+            if (s.Name == "ProceduralWorldChecker") hasChecker = true;
+        }
+        ok &= Check(initialMeshes[0].MaterialPath.empty() && hasChecker,
+                    "Untextured terrain chunks default to empty MaterialPath + ProceduralWorldChecker");
+    }
+    const float mossRgb[3]{0.42f, 0.54f, 0.28f};
+    ok &= Check(fnSetLayerCount(legacyComp, 2u) &&
+                    fnSetLayerMat(legacyComp, 0u, "Mossy_Ground", "Terrain",
+                                  "textures/Mossy_Ground/T_umilae2n_2K_B.png", nullptr, nullptr,
+                                  mossRgb, 0.35f, 1.0f, 0.0f),
+                "Assign textured Layer 0 on MeshLODOrNanite terrain");
+    const auto texturedMeshes = scene.ExtractExtensionProceduralMeshes();
+    ok &= Check(texturedMeshes.size() == 4u,
+                "Textured legacy terrain keeps 4 active chunk proxies");
+    for (const auto& m : texturedMeshes) {
+        bool hasTiling = false;
+        bool hasChecker = false;
+        float tilingVal = 0.0f;
+        float layerCountVal = 0.0f;
+        for (const auto& s : m.ScalarOverrides) {
+            if (s.Name == "TilingScale") {
+                hasTiling = true;
+                tilingVal = s.Value[0];
+            } else if (s.Name == "LayerCount") {
+                layerCountVal = s.Value[0];
+            } else if (s.Name == "ProceduralWorldChecker") {
+                hasChecker = true;
+            }
+        }
+        ok &= Check(m.MaterialPath == "builtin://terrain/M_TerrainSplat" &&
+                        hasTiling && std::abs(tilingVal - 0.35f) < 1e-4f &&
+                        std::abs(layerCountVal - 2.0f) < 1e-4f && !hasChecker,
+                    "Textured terrain chunk proxies bind builtin://terrain/M_TerrainSplat and TilingScale");
+    }
     ok &= Check(scene.ExtractExtensionTerrainClipmaps().size() == 1u,
                 "GPUHeightfieldClipmap published 1 ExtensionTerrainClipmap");
 

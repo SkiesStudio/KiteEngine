@@ -1,3 +1,4 @@
+#include <Kite/BuiltinMasterMaterials.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MaterialGraph.hpp>
@@ -108,17 +109,10 @@ Kite::MaterialGraphDocument BuildTerrainSplatGraph() {
     return doc;
 }
 
-bool Test_TerrainSplatBlendCompileAndGPUResolve() {
+bool VerifySplatDocumentLoweringAndCompile(const Kite::MaterialGraphDocument& doc, const char* label) {
     using namespace Kite;
     using namespace Kite::RHI;
     bool ok = true;
-
-    if (!RHIShaderCompiler::Get().IsInitialized() && !RHIShaderCompiler::Get().Init()) {
-        std::cerr << "[FAIL] RHIShaderCompiler::Init failed\n";
-        return false;
-    }
-
-    const MaterialGraphDocument doc = BuildTerrainSplatGraph();
 
     MaterialGraphBindlessEligibility elig{};
     MaterialGraphDiagnostic diag{};
@@ -127,7 +121,6 @@ bool Test_TerrainSplatBlendCompileAndGPUResolve() {
                     elig.Reason.find("MG_BINDLESS_TEXTURE2DARRAY") != std::string::npos,
                 "TerrainSplatBlend MaterialGraph must opt out of space9 bindless with MG_BINDLESS_TEXTURE2DARRAY");
 
-    // Compile to both DXIL and SPIR-V and inspect CompiledMaterialGraphProgram::Reflection directly
     for (RHIShaderFormat fmt : {RHIShaderFormat::DXIL, RHIShaderFormat::SPIRV}) {
         CompiledMaterialGraphProgram compiled{};
         MaterialGraphDiagnostic cdiag{};
@@ -137,7 +130,7 @@ bool Test_TerrainSplatBlendCompileAndGPUResolve() {
                         ? "Compile TerrainSplatBlend MaterialGraph to DXIL must succeed"
                         : "Compile TerrainSplatBlend MaterialGraph to SPIR-V must succeed");
         if (!compiledOk) {
-            std::cerr << "  [DIAG] " << cdiag.Code << ": " << cdiag.Message << "\n";
+            std::cerr << "  [DIAG:" << label << "] " << cdiag.Code << ": " << cdiag.Message << "\n";
             continue;
         }
 
@@ -154,6 +147,82 @@ bool Test_TerrainSplatBlendCompileAndGPUResolve() {
         ok &= Check(compiled.BindingPlan.Textures.size() == 5u &&
                         compiled.BindingPlan.Samplers.size() == 5u,
                     "MaterialBindingPlan must track all 5 Texture2DArray textures and samplers");
+    }
+    return ok;
+}
+
+bool VerifySplatDocumentRuntimeResolve(const Kite::MaterialGraphDocument& doc,
+                                      Kite::RHI::RHIDevice& device,
+                                      const std::vector<Kite::RenderProceduralTextureOverride>& overrides,
+                                      bool includeTilingOverride) {
+    using namespace Kite;
+    using namespace Kite::RHI;
+    bool ok = true;
+    MaterialGraphTarget gpuTarget{};
+    gpuTarget.Format = RHIShaderFormat::DXIL;
+    gpuTarget.Native = true;
+    gpuTarget.Backend = device.GetBackend();
+    MaterialGraphRuntime runtime(doc.Identity, gpuTarget);
+    const bool reloaded = runtime.Reload(doc);
+    if (!reloaded) {
+        std::cerr << "  [RELOAD_DIAG] " << runtime.Diagnostic().Code
+                  << " (" << runtime.Diagnostic().Stage << "): "
+                  << runtime.Diagnostic().Message << "\n";
+    }
+    ok &= Check(reloaded && runtime.Ready() != nullptr && runtime.Ready()->Native != nullptr,
+                "MaterialGraphRuntime::Reload(TerrainSplatBlend) must succeed with 1x1x1 fallback SRVs");
+
+    if (runtime.Ready() && runtime.Ready()->Native) {
+        ok &= Check(runtime.Ready()->Native->LayoutDescription.DescriptorSets.size() <= 7u,
+                    "TerrainSplatBlend pipeline layout must stay <= 7 descriptor sets");
+    }
+
+    MaterialGraphInstance inst{};
+    inst.Overrides["ChunkSliceIndex"] = MaterialValue{MaterialValueType::Float, {1.0f}};
+    inst.Overrides["LayerCount"] = MaterialValue{MaterialValueType::Float, {2.0f}};
+    if (includeTilingOverride) {
+        inst.Overrides["TilingScale"] = MaterialValue{MaterialValueType::Float, {0.35f}};
+    }
+
+    ResolvedSurface baseSurface{};
+    if (runtime.Ready()) {
+        const ShaderSurfaceResult resolved = MaterialGraphRuntime::ResolveSurface(
+            *runtime.Ready(), baseSurface, inst, {}, overrides);
+        ok &= Check(std::holds_alternative<ResolvedShaderSurface>(resolved),
+                    "MaterialGraphRuntime::ResolveSurface with 5 live Texture2DArray overrides must succeed");
+        if (const auto* surf = std::get_if<ResolvedShaderSurface>(&resolved)) {
+            ok &= Check(surf->Textures.size() == 5u && runtime.Ready()->Samplers.size() == 5u,
+                        "ResolvedShaderSurface must bind all 5 Texture2DArray textures and samplers");
+        }
+    }
+
+    runtime.Clear();
+    return ok;
+}
+
+bool Test_TerrainSplatBlendCompileAndGPUResolve() {
+    using namespace Kite;
+    using namespace Kite::RHI;
+    bool ok = true;
+
+    if (!RHIShaderCompiler::Get().IsInitialized() && !RHIShaderCompiler::Get().Init()) {
+        std::cerr << "[FAIL] RHIShaderCompiler::Init failed\n";
+        return false;
+    }
+
+    const MaterialGraphDocument doc = BuildTerrainSplatGraph();
+    ok &= VerifySplatDocumentLoweringAndCompile(doc, "CustomTerrainGraph");
+
+    ok &= Check(BuiltinMasterMaterials::ListBuiltinPaths().size() == 4u,
+                "Public BuiltinMasterMaterials catalog must remain 4 paths");
+    ok &= Check(BuiltinMasterMaterials::IsBuiltinPath(BuiltinMasterMaterials::kTerrainSplat),
+                "BuiltinMasterMaterials::IsBuiltinPath must recognize builtin://terrain/M_TerrainSplat");
+    const MaterialGraphDocument* builtinTerrainDoc =
+        BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kTerrainSplat);
+    ok &= Check(builtinTerrainDoc != nullptr,
+                "BuiltinMasterMaterials::FindBuiltin(kTerrainSplat) must return built-in graph");
+    if (builtinTerrainDoc) {
+        ok &= VerifySplatDocumentLoweringAndCompile(*builtinTerrainDoc, "BuiltinTerrainSplat");
     }
 
     // Live D3D12 GPU verification: MaterialGraphRuntime::Reload + 5 real Texture2DArray overrides
@@ -183,25 +252,6 @@ bool Test_TerrainSplatBlendCompileAndGPUResolve() {
             Log::Shutdown();
         }
     } guard;
-
-    MaterialGraphTarget gpuTarget{};
-    gpuTarget.Format = RHIShaderFormat::DXIL;
-    gpuTarget.Native = true;
-    gpuTarget.Backend = device.GetBackend();
-    MaterialGraphRuntime runtime(doc.Identity, gpuTarget);
-    const bool reloaded = runtime.Reload(doc);
-    if (!reloaded) {
-        std::cerr << "  [RELOAD_DIAG] " << runtime.Diagnostic().Code
-                  << " (" << runtime.Diagnostic().Stage << "): "
-                  << runtime.Diagnostic().Message << "\n";
-    }
-    ok &= Check(reloaded && runtime.Ready() != nullptr && runtime.Ready()->Native != nullptr,
-                "MaterialGraphRuntime::Reload(TerrainSplatBlend) must succeed with 1x1x1 fallback SRVs");
-
-    if (runtime.Ready() && runtime.Ready()->Native) {
-        ok &= Check(runtime.Ready()->Native->LayoutDescription.DescriptorSets.size() <= 7u,
-                    "TerrainSplatBlend pipeline layout must stay <= 7 descriptor sets");
-    }
 
     // Build 5 real 4x4x4 Texture2DArray GPU textures and inject as procedural overrides
     const std::array<const char*, 5> slotNames = {
@@ -234,23 +284,10 @@ bool Test_TerrainSplatBlendCompileAndGPUResolve() {
         overrides.push_back({slotNames[i], tex});
     }
 
-    MaterialGraphInstance inst{};
-    inst.Overrides["ChunkSliceIndex"] = MaterialValue{MaterialValueType::Float, {1.0f}};
-    inst.Overrides["LayerCount"] = MaterialValue{MaterialValueType::Float, {2.0f}};
-
-    ResolvedSurface baseSurface{};
-    if (runtime.Ready()) {
-        const ShaderSurfaceResult resolved = MaterialGraphRuntime::ResolveSurface(
-            *runtime.Ready(), baseSurface, inst, {}, overrides);
-        ok &= Check(std::holds_alternative<ResolvedShaderSurface>(resolved),
-                    "MaterialGraphRuntime::ResolveSurface with 5 live Texture2DArray overrides must succeed");
-        if (const auto* surf = std::get_if<ResolvedShaderSurface>(&resolved)) {
-            ok &= Check(surf->Textures.size() == 5u && runtime.Ready()->Samplers.size() == 5u,
-                        "ResolvedShaderSurface must bind all 5 Texture2DArray textures and samplers");
-        }
+    ok &= VerifySplatDocumentRuntimeResolve(doc, device, overrides, false);
+    if (builtinTerrainDoc) {
+        ok &= VerifySplatDocumentRuntimeResolve(*builtinTerrainDoc, device, overrides, true);
     }
-
-    runtime.Clear();
     return ok;
 }
 
