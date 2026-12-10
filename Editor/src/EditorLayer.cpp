@@ -24,6 +24,7 @@
 #include <Kite/ScriptRegistry.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/AssetSerializer.hpp>
+#include <Kite/MediaImporter.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/MaterialCache.hpp>
@@ -227,10 +228,16 @@ void EditorLayer::OnAttach() {
         OpenAnimationDocument(path);
     });
     m_ContentBrowserPanel.SetImportModelCallback([this](const std::filesystem::path& path) {
-        m_PendingImportQueue.push_back(path);
-        if (!m_ShowImportModal) {
-            SetupNextImportModal();
-        }
+        QueueAssetImport(path, -1);
+    });
+    m_ContentBrowserPanel.SetImportMaterialPackCallback([this](const std::filesystem::path& path) {
+        QueueAssetImport(path, 3);
+    });
+    m_ContentBrowserPanel.SetImportAnimationCallback([this](const std::filesystem::path& path) {
+        QueueAssetImport(path, 1);
+    });
+    m_ContentBrowserPanel.SetImportMediaCallback([this](const std::filesystem::path& path) {
+        ImportMediaAssetViaImporter(path, m_ContentBrowserPanel.GetCurrentPath());
     });
 
     // Setup Serializer Context for scripts
@@ -624,11 +631,13 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
         std::string stem = Kite::PathToUtf8(srcPath.stem());
 
-        if (ext == ".kitescene") {
+        if (std::filesystem::is_directory(srcPath, ec)) {
+            m_PendingImportQueue.push_back({ srcPath, -1 });
+        } else if (ext == ".kitescene") {
             OpenScene(srcPath);
         } else if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
-            // Queue 3D asset for conversion confirmation modal
-            m_PendingImportQueue.push_back(srcPath);
+            // Queue 3D/animation asset for conversion confirmation modal
+            m_PendingImportQueue.push_back({ srcPath, -1 });
         } else if (ext == ".kiteasset" && Kite::AssetDSL::PeekAssetKindFromFile(filepathStr) == Kite::AssetKind::Mesh) {
             std::filesystem::path destKitePath = destFolder / srcPath.filename();
             if (srcPath != destKitePath) {
@@ -680,38 +689,13 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
 
                 m_SceneHierarchyPanel.SetSelectedEntity(entity);
             }
-        } else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") {
-            std::filesystem::path texDestFolder;
-            if (m_ContentBrowserPanel.IsWindowHovered()) {
-                texDestFolder = m_ContentBrowserPanel.GetCurrentPath();
-            } else {
-                texDestFolder = Kite::FileSystem::ResolveAssetPath("textures");
-            }
-            if (!std::filesystem::exists(texDestFolder, ec)) {
-                std::filesystem::create_directories(texDestFolder, ec);
-            }
-            std::filesystem::path destImgPath = texDestFolder / srcPath.filename();
-            if (srcPath != destImgPath) {
-                std::filesystem::copy_file(srcPath, destImgPath, std::filesystem::copy_options::overwrite_existing, ec);
-            }
-            KITE_INFO("Asset Pipeline: Ingested texture '{0}' into '{1}' (Zero-companion raw media)",
-                Kite::PathToUtf8(destImgPath.filename()), Kite::PathToUtf8(texDestFolder));
-        } else if (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") {
-            std::filesystem::path audioDestFolder;
-            if (m_ContentBrowserPanel.IsWindowHovered()) {
-                audioDestFolder = m_ContentBrowserPanel.GetCurrentPath();
-            } else {
-                audioDestFolder = Kite::FileSystem::ResolveAssetPath("audio");
-            }
-            if (!std::filesystem::exists(audioDestFolder, ec)) {
-                std::filesystem::create_directories(audioDestFolder, ec);
-            }
-            std::filesystem::path destAudioPath = audioDestFolder / srcPath.filename();
-            if (srcPath != destAudioPath) {
-                std::filesystem::copy_file(srcPath, destAudioPath, std::filesystem::copy_options::overwrite_existing, ec);
-            }
-            KITE_INFO("Asset Pipeline: Ingested audio '{0}' into '{1}' (Zero-companion raw media)",
-                Kite::PathToUtf8(destAudioPath.filename()), Kite::PathToUtf8(audioDestFolder));
+        } else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" ||
+                   ext == ".webp" || ext == ".hdr" || ext == ".exr" || ext == ".ies" || ext == ".cube" || ext == ".fga" ||
+                   ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") {
+            const std::filesystem::path explicitFolder = m_ContentBrowserPanel.IsWindowHovered()
+                ? m_ContentBrowserPanel.GetCurrentPath()
+                : std::filesystem::path{};
+            ImportMediaAssetViaImporter(srcPath, explicitFolder);
         } else if (ext == ".mp4" || ext == ".mkv" || ext == ".avi" || ext == ".webm") {
             std::filesystem::path videoDestFolder;
             if (m_ContentBrowserPanel.IsWindowHovered()) {

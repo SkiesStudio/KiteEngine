@@ -18,6 +18,7 @@
 #include <Kite/ParticleEffectSerializer.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsMaterial.hpp>
+#include <Kite/PlatformUtils.hpp>
 #include <Kite/PrefabComposer.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/TerrainAsset.hpp>
@@ -691,6 +692,37 @@ namespace Kite {
     void DrawContentBrowserBlankContextMenu(ContentBrowserPanel& panel) {
         if (ImGui::BeginMenu("Create")) {
             DrawContentBrowserCreateMenuItems(panel, true, true, true);
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Import External Asset")) {
+            if (ImGui::MenuItem("3D Model (.fbx / .glb / .gltf / .obj)...")) {
+                const std::string picked = FileDialogs::OpenFile(
+                    "3D Models (*.fbx;*.glb;*.gltf;*.obj)\0*.fbx;*.glb;*.gltf;*.obj\0All Files (*.*)\0*.*\0");
+                if (!picked.empty() && ContentBrowserAccess::OnImportModel(panel)) {
+                    ContentBrowserAccess::OnImportModel(panel)(PathFromUtf8(picked));
+                }
+            }
+            if (ImGui::MenuItem("PBR Material Pack (Folder)...")) {
+                const std::string pickedDir = FileDialogs::OpenFolder();
+                if (!pickedDir.empty() && ContentBrowserAccess::OnImportMaterialPack(panel)) {
+                    ContentBrowserAccess::OnImportMaterialPack(panel)(PathFromUtf8(pickedDir));
+                }
+            }
+            if (ImGui::MenuItem("Character / Animation (.fbx / .glb / .gltf)...")) {
+                const std::string picked = FileDialogs::OpenFile(
+                    "Animation Assets (*.fbx;*.glb;*.gltf)\0*.fbx;*.glb;*.gltf\0All Files (*.*)\0*.*\0");
+                if (!picked.empty() && ContentBrowserAccess::OnImportAnimation(panel)) {
+                    ContentBrowserAccess::OnImportAnimation(panel)(PathFromUtf8(picked));
+                }
+            }
+            if (ImGui::MenuItem("Media (Audio / Texture / HDRI / IES / LUT / .fga)...")) {
+                const std::string picked = FileDialogs::OpenFile(
+                    "Media Files (*.wav;*.mp3;*.ogg;*.flac;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.exr;*.ies;*.cube;*.fga)\0"
+                    "*.wav;*.mp3;*.ogg;*.flac;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.exr;*.ies;*.cube;*.fga\0All Files (*.*)\0*.*\0");
+                if (!picked.empty() && ContentBrowserAccess::OnImportMedia(panel)) {
+                    ContentBrowserAccess::OnImportMedia(panel)(PathFromUtf8(picked));
+                }
+            }
             ImGui::EndMenu();
         }
         ImGui::Separator();

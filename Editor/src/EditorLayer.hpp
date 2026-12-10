@@ -42,6 +42,7 @@
 #include <mutex>
 #include <optional>
 #include <Kite/AssetLinter.hpp>
+#include <Kite/AssetImportCommon.hpp>
 #include <Kite/ProjectCooker.hpp>
 #include "RuntimeBuild.hpp"
 #include "PluginsPanel.hpp"
@@ -593,7 +594,7 @@ private:
     };
     std::unordered_map<Kite::u32, InitialBodyState> m_InitialDynamicStates;
 
-    // 3D Model Asset Ingestion & Conversion Modal
+    // Unified Asset Ingestion & Conversion Modal
     struct ModelImportModalData {
         std::filesystem::path SourcePath;
         std::filesystem::path TargetFolder;
@@ -603,7 +604,7 @@ private:
         float TileScale = 8.0f;
         glm::vec4 ColorPrimary{ 0.85f, 0.88f, 0.92f, 1.0f };
         glm::vec4 ColorSecondary{ 0.65f, 0.70f, 0.76f, 1.0f };
-        int ImportKind = 0; // 0 = Static 3D Mesh, 1 = Skinned Character, 2 = Meshless Motion
+        int ImportKind = 0; // 0 = Static 3D Mesh, 1 = Skinned Character, 2 = Meshless Motion, 3 = PBR Material
         Kite::SkeletalSourceProbe Probe{};
         bool ImportClips = true;
         bool CreateStarterController = true;
@@ -611,14 +612,27 @@ private:
         std::filesystem::path TargetSkeletonPath;
         std::vector<std::filesystem::path> AvailableSkeletons;
         bool OpenInAnimationStudio = true;
+        bool MaterialDownscale2K = true;
+        glm::vec2 MaterialUVTiling{ 1.0f, 1.0f };
+        int MaterialSurfaceIndex = 0; // 0 = Opaque, 1 = Cutout, 2 = Transparent
+        std::string MaterialPreviewMode;
+        std::vector<Kite::ImportedTextureSlot> MaterialPreviewSlots;
         std::string ErrorMessage;
+    };
+
+    struct PendingImportEntry {
+        std::filesystem::path Path;
+        int PreferredKind = -1; // -1 = Auto, 0 = Mesh, 1 = Animation/Character, 3 = Material Pack
     };
 
     bool m_ShowImportModal = false;
     bool m_OpenImportModalPopup = false;
     ModelImportModalData m_ImportModalData;
-    std::vector<std::filesystem::path> m_PendingImportQueue;
+    std::vector<PendingImportEntry> m_PendingImportQueue;
 
+    void QueueAssetImport(const std::filesystem::path& path, int preferredKind = -1);
+    void ImportMediaAssetViaImporter(const std::filesystem::path& path, const std::filesystem::path& destFolder = {});
+    void RefreshMaterialImportPreview();
     void SetupNextImportModal();
     void RenderImportModal();
 

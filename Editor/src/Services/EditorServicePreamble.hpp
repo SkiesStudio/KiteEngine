@@ -32,6 +32,11 @@
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/ProjectCooker.hpp>
 #include <Kite/AssetDSL.hpp>
+#include <Kite/AssetLinter.hpp>
+#include <Kite/MaterialImporter.hpp>
+#include <Kite/MediaImporter.hpp>
+#include <Kite/ModelImporter.hpp>
+#include <Kite/AnimationImporter.hpp>
 #include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/AnimationResources.hpp>
 #include <Kite/PlatformUtils.hpp>

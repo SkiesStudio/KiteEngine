@@ -1,5 +1,67 @@
 #include "EditorServicePreamble.hpp"
 
+void EditorLayer::QueueAssetImport(const std::filesystem::path& path, int preferredKind) {
+    if (path.empty()) return;
+    m_PendingImportQueue.push_back({ path, preferredKind });
+    if (!m_ShowImportModal) {
+        SetupNextImportModal();
+    }
+}
+
+void EditorLayer::ImportMediaAssetViaImporter(const std::filesystem::path& path, const std::filesystem::path& destFolder) {
+    if (path.empty()) return;
+    if (m_CurrentProjectPath.empty()) {
+        KITE_ERROR("Media Import: Open or save a .kiteproj before importing external media assets.");
+        return;
+    }
+
+    Kite::MediaImportRequest req{};
+    req.ProjectPath = m_CurrentProjectPath;
+    req.SourcePath = path;
+    req.RunLint = false;
+
+    const auto assetDir = Kite::FileSystem::GetAssetDirectory();
+    if (!destFolder.empty() && !assetDir.empty()) {
+        std::error_code relEc;
+        const auto rel = std::filesystem::relative(destFolder, assetDir, relEc);
+        const std::string relStr = Kite::PathToUtf8(rel);
+        if (!relEc && !relStr.empty() && relStr.rfind("..", 0) != 0) {
+            const std::filesystem::path subDir = (relStr == ".") ? std::filesystem::path{} : rel;
+            req.OutputRelativePath = subDir / path.filename();
+        }
+    }
+
+    const Kite::MediaImportResult res = Kite::MediaImporter::Import(req);
+    if (!res.Success) {
+        KITE_ERROR("Media Import FAIL '{0}': {1}", Kite::PathToUtf8(path.filename()), res.ErrorMessage);
+        m_ContentBrowserPanel.SetStatusNotification("Media import failed: " + res.ErrorMessage);
+        return;
+    }
+
+    m_ContentBrowserPanel.RefreshThumbnails();
+    m_ContentBrowserPanel.SetStatusNotification("Imported " + res.ResolvedKind + ": " + res.DestinationVfs);
+    KITE_INFO("Media Import PASS [{0}] -> {1}", res.ResolvedKind, res.DestinationVfs);
+}
+
+void EditorLayer::RefreshMaterialImportPreview() {
+    m_ImportModalData.MaterialPreviewSlots.clear();
+    m_ImportModalData.MaterialPreviewMode.clear();
+    if (m_CurrentProjectPath.empty() || m_ImportModalData.SourcePath.empty()) return;
+
+    Kite::MaterialImportRequest dryReq{};
+    dryReq.ProjectPath = m_CurrentProjectPath;
+    dryReq.SourcePath = m_ImportModalData.SourcePath;
+    dryReq.AssetName = m_ImportModalData.OutputFileName;
+    dryReq.MaxTextureResolution = m_ImportModalData.MaterialDownscale2K ? 2048u : 0u;
+    dryReq.RunLint = false;
+    dryReq.DryRun = true;
+    const auto res = Kite::MaterialImporter::Import(dryReq);
+    if (res.Success) {
+        m_ImportModalData.MaterialPreviewMode = res.TextureMode;
+        m_ImportModalData.MaterialPreviewSlots = res.Textures;
+    }
+}
+
 void EditorLayer::SetupNextImportModal() {
     if (m_PendingImportQueue.empty()) {
         m_ShowImportModal = false;
@@ -7,17 +69,16 @@ void EditorLayer::SetupNextImportModal() {
     }
 
     m_ImportModalData = {};
-    m_ImportModalData.SourcePath = m_PendingImportQueue.front();
+    const PendingImportEntry entry = m_PendingImportQueue.front();
+    m_ImportModalData.SourcePath = entry.Path;
     m_PendingImportQueue.erase(m_PendingImportQueue.begin());
 
-    if (m_ContentBrowserPanel.IsWindowHovered()) {
-        m_ImportModalData.TargetFolder = m_ContentBrowserPanel.GetCurrentPath();
-    } else {
-        m_ImportModalData.TargetFolder = Kite::FileSystem::ResolveAssetPath("models");
-    }
-
-    std::string stem = Kite::PathToUtf8(m_ImportModalData.SourcePath.stem());
-    std::string ext = Kite::PathToUtf8(m_ImportModalData.SourcePath.extension());
+    std::error_code ec;
+    const bool isDir = std::filesystem::is_directory(m_ImportModalData.SourcePath, ec);
+    const std::string stem = isDir
+        ? Kite::AssetImportCommon::SanitizeIdentifier(Kite::PathToUtf8(m_ImportModalData.SourcePath.filename()))
+        : Kite::PathToUtf8(m_ImportModalData.SourcePath.stem());
+    std::string ext = isDir ? std::string() : Kite::PathToUtf8(m_ImportModalData.SourcePath.extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
     if (ext == ".fbx" || ext == ".gltf" || ext == ".glb") {
@@ -26,27 +87,52 @@ void EditorLayer::SetupNextImportModal() {
         m_ImportModalData.Probe = {};
     }
 
-    if (m_ImportModalData.Probe.Valid && m_ImportModalData.Probe.HasSkinnedMesh) {
-        m_ImportModalData.ImportKind = 1; // Skinned Character
-        std::strncpy(m_ImportModalData.OutputFileName, stem.c_str(), sizeof(m_ImportModalData.OutputFileName) - 1);
-    } else if (m_ImportModalData.Probe.Valid && !m_ImportModalData.Probe.HasSkinnedMesh && m_ImportModalData.Probe.HasClips) {
-        m_ImportModalData.ImportKind = 2; // Meshless Motion
-        std::strncpy(m_ImportModalData.OutputFileName, stem.c_str(), sizeof(m_ImportModalData.OutputFileName) - 1);
+    m_ImportModalData.MaterialDownscale2K = true;
+    m_ImportModalData.MaterialUVTiling = { 1.0f, 1.0f };
+    m_ImportModalData.MaterialSurfaceIndex = 0;
+
+    if (entry.PreferredKind == 3 || isDir) {
+        m_ImportModalData.ImportKind = 3;
+        strncpy_s(m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName), stem.c_str(), _TRUNCATE);
+        if (m_ContentBrowserPanel.IsWindowHovered()) {
+            m_ImportModalData.TargetFolder = m_ContentBrowserPanel.GetCurrentPath();
+        } else {
+            m_ImportModalData.TargetFolder = Kite::FileSystem::ResolveAssetPath("materials");
+        }
+        RefreshMaterialImportPreview();
+        if (isDir && entry.PreferredKind < 0 && m_ImportModalData.MaterialPreviewSlots.empty()) {
+            m_ImportModalData.ImportKind = 0; // Fallback to static 3D model if directory has no PBR maps
+            m_ImportModalData.TargetFolder = Kite::FileSystem::ResolveAssetPath("models");
+        }
     } else {
-        m_ImportModalData.ImportKind = 0; // Static 3D Mesh
-        std::string outName = stem + ".kiteasset";
-        strncpy_s(m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName), outName.c_str(), _TRUNCATE);
+        if (m_ContentBrowserPanel.IsWindowHovered()) {
+            m_ImportModalData.TargetFolder = m_ContentBrowserPanel.GetCurrentPath();
+        } else {
+            m_ImportModalData.TargetFolder = Kite::FileSystem::ResolveAssetPath("models");
+        }
+
+        if ((entry.PreferredKind == 1 && m_ImportModalData.Probe.Valid && m_ImportModalData.Probe.HasClips && !m_ImportModalData.Probe.HasSkinnedMesh) ||
+            (m_ImportModalData.Probe.Valid && !m_ImportModalData.Probe.HasSkinnedMesh && m_ImportModalData.Probe.HasClips)) {
+            m_ImportModalData.ImportKind = 2; // Meshless Motion
+            strncpy_s(m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName), stem.c_str(), _TRUNCATE);
+        } else if (entry.PreferredKind == 1 || (m_ImportModalData.Probe.Valid && m_ImportModalData.Probe.HasSkinnedMesh)) {
+            m_ImportModalData.ImportKind = 1; // Skinned Character
+            strncpy_s(m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName), stem.c_str(), _TRUNCATE);
+        } else {
+            m_ImportModalData.ImportKind = 0; // Static 3D Mesh
+            const std::string outName = stem + ".kiteasset";
+            strncpy_s(m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName), outName.c_str(), _TRUNCATE);
+        }
     }
 
     // Collect existing Skeleton .kiteasset files for optional meshless motion attachment
     const auto assetRoot = Kite::FileSystem::GetAssetDirectory();
-    std::error_code ec;
     if (!assetRoot.empty() && std::filesystem::exists(assetRoot, ec)) {
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(assetRoot, std::filesystem::directory_options::skip_permission_denied, ec)) {
-            if (ec || !entry.is_regular_file(ec)) continue;
-            if (entry.path().extension() == ".kiteasset" &&
-                Kite::AssetDSL::PeekAssetKindFromFile(Kite::PathToUtf8(entry.path())) == Kite::AssetKind::Skeleton) {
-                m_ImportModalData.AvailableSkeletons.push_back(entry.path());
+        for (const auto& skelEntry : std::filesystem::recursive_directory_iterator(assetRoot, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (ec || !skelEntry.is_regular_file(ec)) continue;
+            if (skelEntry.path().extension() == ".kiteasset" &&
+                Kite::AssetDSL::PeekAssetKindFromFile(Kite::PathToUtf8(skelEntry.path())) == Kite::AssetKind::Skeleton) {
+                m_ImportModalData.AvailableSkeletons.push_back(skelEntry.path());
             }
         }
         std::sort(m_ImportModalData.AvailableSkeletons.begin(), m_ImportModalData.AvailableSkeletons.end());
@@ -86,7 +172,12 @@ void EditorLayer::RenderImportModal() {
 
         const char* formatName = "3D Asset";
         ImVec4 badgeColor = Kite::EditorTheme::AccentPrimaryHover;
-        if (ext == ".obj") {
+        std::error_code srcEc{};
+        const bool sourceIsDir = std::filesystem::is_directory(m_ImportModalData.SourcePath, srcEc);
+        if (sourceIsDir) {
+            formatName = "Asset Pack Folder";
+            badgeColor = Kite::EditorTheme::CatMaterial;
+        } else if (ext == ".obj") {
             formatName = "Wavefront OBJ (.obj)";
             badgeColor = Kite::EditorTheme::CatVFX;
         } else if (ext == ".gltf") {
@@ -102,7 +193,7 @@ void EditorLayer::RenderImportModal() {
 
         ImGui::TextColored(badgeColor, "[ %s ]", formatName);
         ImGui::SameLine();
-        ImGui::TextDisabled("Model & Animation Ingestion Pipeline");
+        ImGui::TextDisabled("Modular Asset Ingestion Pipeline");
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -162,17 +253,23 @@ void EditorLayer::RenderImportModal() {
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (ext == ".fbx" || ext == ".gltf" || ext == ".glb") {
+        if (sourceIsDir || ext == ".fbx" || ext == ".gltf" || ext == ".glb") {
             ImGui::TextUnformatted("Import Pipeline:");
             if (ImGui::RadioButton("Static 3D Mesh (.kiteasset)", m_ImportModalData.ImportKind == 0)) {
                 m_ImportModalData.ImportKind = 0;
             }
-            ImGui::SameLine();
-            if (ImGui::RadioButton("Skinned Character (.kiteasset + .skelgeom)", m_ImportModalData.ImportKind == 1)) {
-                m_ImportModalData.ImportKind = 1;
+            if (ImGui::RadioButton("PBR Material (.kiteasset)", m_ImportModalData.ImportKind == 3)) {
+                m_ImportModalData.ImportKind = 3;
+                RefreshMaterialImportPreview();
             }
-            if (ImGui::RadioButton("Meshless Motion (.kiteasset Clips)", m_ImportModalData.ImportKind == 2)) {
-                m_ImportModalData.ImportKind = 2;
+            if (!sourceIsDir) {
+                ImGui::SameLine();
+                if (ImGui::RadioButton("Skinned Character (.kiteasset + .skelgeom)", m_ImportModalData.ImportKind == 1)) {
+                    m_ImportModalData.ImportKind = 1;
+                }
+                if (ImGui::RadioButton("Meshless Motion (.kiteasset Clips)", m_ImportModalData.ImportKind == 2)) {
+                    m_ImportModalData.ImportKind = 2;
+                }
             }
             ImGui::Spacing();
             ImGui::Separator();
@@ -246,6 +343,28 @@ void EditorLayer::RenderImportModal() {
             ImGui::PushStyleColor(ImGuiCol_Text, Kite::EditorTheme::TextSecondary);
             ImGui::TextWrapped("Publishes canonical AF-01 Skeleton, SkeletalMesh, .skelgeom v3 (96-byte vertices + per-joint AABBs), and AnimationClip .kiteasset products.");
             ImGui::PopStyleColor();
+        } else if (m_ImportModalData.ImportKind == 3) {
+            ImGui::TextUnformatted("Material Asset Name:");
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputText("##OutputFileName", m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName));
+
+            if (ImGui::Checkbox("Downscale Oversized Textures (<= 2048px PNG)", &m_ImportModalData.MaterialDownscale2K)) {
+                RefreshMaterialImportPreview();
+            }
+            ImGui::DragFloat2("UV Tiling", glm::value_ptr(m_ImportModalData.MaterialUVTiling), 0.1f, 0.01f, 64.0f, "%.2f");
+            const char* surfTypes[] = { "Opaque", "Cutout", "Transparent" };
+            ImGui::Combo("Surface Type", &m_ImportModalData.MaterialSurfaceIndex, surfTypes, IM_ARRAYSIZE(surfTypes));
+
+            ImGui::Spacing();
+            if (!m_ImportModalData.MaterialPreviewSlots.empty()) {
+                ImGui::TextColored(Kite::EditorTheme::CatMaterial, "Detected Mode: %s (%zu texture slots)",
+                    m_ImportModalData.MaterialPreviewMode.c_str(), m_ImportModalData.MaterialPreviewSlots.size());
+                for (const auto& s : m_ImportModalData.MaterialPreviewSlots) {
+                    ImGui::BulletText("%s -> %s", s.Slot.c_str(), s.VfsReference.c_str());
+                }
+            } else {
+                ImGui::TextDisabled("Open a project or pick a PBR texture folder to preview mapped slots.");
+            }
         } else {
             ImGui::TextUnformatted("Base Motion Name:");
             ImGui::SetNextItemWidth(-1.0f);
@@ -336,6 +455,42 @@ void EditorLayer::RenderImportModal() {
                     studioOpenPath = !res.MeshPath.empty() ? res.MeshPath : res.SkeletonPath;
                     KITE_INFO("Animation Import: Published skinned character '{0}' ({1} joints, {2} clips)",
                         Kite::PathToUtf8(res.MeshPath.filename()), res.BoneCount, res.ClipCount);
+                }
+            } else if (m_ImportModalData.ImportKind == 3) {
+                if (m_CurrentProjectPath.empty()) {
+                    errDiag = "No active .kiteproj loaded! Open a project before importing a Material Pack.";
+                } else {
+                    const char* surfTypes[] = { "Opaque", "Cutout", "Transparent" };
+                    Kite::MaterialImportRequest matReq{};
+                    matReq.ProjectPath = m_CurrentProjectPath;
+                    matReq.SourcePath = m_ImportModalData.SourcePath;
+                    matReq.AssetName = m_ImportModalData.OutputFileName;
+                    matReq.MaxTextureResolution = m_ImportModalData.MaterialDownscale2K ? 2048u : 0u;
+                    matReq.UVTiling = m_ImportModalData.MaterialUVTiling;
+                    matReq.SurfaceType = surfTypes[std::clamp(m_ImportModalData.MaterialSurfaceIndex, 0, 2)];
+                    matReq.RunLint = false;
+
+                    const auto assetRoot = Kite::FileSystem::GetAssetDirectory();
+                    if (!assetRoot.empty() && !m_ImportModalData.TargetFolder.empty()) {
+                        std::error_code relEc;
+                        const auto relDir = std::filesystem::relative(m_ImportModalData.TargetFolder, assetRoot, relEc);
+                        const std::string relStr = Kite::PathToUtf8(relDir);
+                        if (!relEc && !relStr.empty() && relStr != "." && relStr.rfind("..", 0) != 0) {
+                            const std::string cleanName = Kite::AssetImportCommon::SanitizeIdentifier(m_ImportModalData.OutputFileName);
+                            matReq.MaterialRelativePath = relDir / (cleanName + ".kiteasset");
+                        }
+                    }
+
+                    const auto matRes = Kite::MaterialImporter::Import(matReq);
+                    success = matRes.Success;
+                    if (!success) {
+                        errDiag = matRes.ErrorMessage;
+                    } else {
+                        m_SceneHierarchyPanel.SetSelectedAsset(matRes.MaterialDestinationPath);
+                        m_ContentBrowserPanel.SetStatusNotification("Imported Material: " + matRes.MaterialVfsReference);
+                        KITE_INFO("Material Import PASS [{0}] ({1}, {2} textures) -> {3}",
+                            matRes.ResolvedName, matRes.TextureMode, matRes.Textures.size(), matRes.MaterialVfsReference);
+                    }
                 }
             } else {
                 Kite::MotionImportOptions opts;

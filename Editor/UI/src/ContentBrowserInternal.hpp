@@ -55,6 +55,9 @@ namespace Kite {
         static auto& OnOpenFlatMaterialInStudio(ContentBrowserPanel& p) { return p.m_OnOpenFlatMaterialInStudioCallback; }
         static auto& OnOpenAnimationStudio(ContentBrowserPanel& p) { return p.m_OnOpenAnimationStudioCallback; }
         static auto& OnImportModel(ContentBrowserPanel& p) { return p.m_OnImportModelCallback; }
+        static auto& OnImportMaterialPack(ContentBrowserPanel& p) { return p.m_OnImportMaterialPackCallback; }
+        static auto& OnImportAnimation(ContentBrowserPanel& p) { return p.m_OnImportAnimationCallback; }
+        static auto& OnImportMedia(ContentBrowserPanel& p) { return p.m_OnImportMediaCallback; }
     };
 
     bool CaseInsensitiveFindCB(const std::string& str, const std::string& query);

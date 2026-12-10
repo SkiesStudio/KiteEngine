@@ -98,6 +98,9 @@ namespace Kite {
         std::function<void(const std::filesystem::path&)> m_OnOpenFlatMaterialInStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenAnimationStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnImportModelCallback;
+        std::function<void(const std::filesystem::path&)> m_OnImportMaterialPackCallback;
+        std::function<void(const std::filesystem::path&)> m_OnImportAnimationCallback;
+        std::function<void(const std::filesystem::path&)> m_OnImportMediaCallback;
     public:
         bool OpenAssetPath(const std::filesystem::path& path);
         void SetOpenUICanvasCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenUICanvasCallback = callback; }
@@ -108,6 +111,9 @@ namespace Kite {
         void SetOpenFlatMaterialInStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenFlatMaterialInStudioCallback = callback; }
         void SetOpenAnimationStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenAnimationStudioCallback = callback; }
         void SetImportModelCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnImportModelCallback = callback; }
+        void SetImportMaterialPackCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnImportMaterialPackCallback = callback; }
+        void SetImportAnimationCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnImportAnimationCallback = callback; }
+        void SetImportMediaCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnImportMediaCallback = callback; }
     };
 
 }
