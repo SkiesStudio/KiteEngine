@@ -1491,6 +1491,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainPluginEditor.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainEditorViewport.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainCreationWizard.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainMaterialAssetImport.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainMaterialEditorPanel.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainSplineCarvePanel.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainBrushes.cpp

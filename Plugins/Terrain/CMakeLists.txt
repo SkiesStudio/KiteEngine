@@ -30,6 +30,7 @@ if(COMMAND kite_add_plugin_module)
         Editor/src/TerrainPluginEditor.cpp
         Editor/src/TerrainEditorViewport.cpp
         Editor/src/TerrainCreationWizard.cpp
+        Editor/src/TerrainMaterialAssetImport.cpp
         Editor/src/TerrainMaterialEditorPanel.cpp
         Editor/src/TerrainSplineCarvePanel.cpp
         Editor/src/TerrainBrushes.cpp

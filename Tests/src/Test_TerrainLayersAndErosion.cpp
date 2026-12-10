@@ -732,6 +732,241 @@ bool Test_AsyncErosionDeterminismAndFlowAutoSplat(Kite::PluginServiceSession& se
     return ok;
 }
 
+bool Test_ApplyMaterialAssetsAndPackSeparateOrm(Kite::PluginServiceSession& session,
+                                                Kite::PluginRuntime::RegistrationRegistry& registry,
+                                                const std::filesystem::path& tempDir) {
+    bool ok = true;
+    auto editorServices = MakeDummyEditorServices();
+    KiteEditorHost_BindV1(&editorServices);
+    session.SetEditorServices(KiteEditorHost_GetV1(), nullptr);
+
+    Kite::PluginRuntime::NativePlugin helperPlugin;
+    ok &= Check(LoadHelperPlugin(session, registry, helperPlugin), "Load helper plugin for material drop test");
+
+    LoadedTestDll terrainRuntimeDll, terrainEditorDll;
+    ok &= Check(terrainRuntimeDll.Load<0>(KITE_TEST_TERRAIN_RUNTIME_DLL_PATH, "kite.terrain", "TerrainRuntime",
+                                          KiteRuntimeHost_SdkFingerprint(), session, registry),
+                "Load TerrainRuntime for material drop test");
+    ok &= Check(terrainEditorDll.Load<1>(KITE_TEST_TERRAIN_EDITOR_DLL_PATH, "kite.terrain", "TerrainEditor",
+                                         KiteEditorHost_SdkFingerprint(), session, registry),
+                "Load TerrainEditor for material drop test");
+    if (!ok) {
+        session.SetEditorServices(nullptr, nullptr);
+        KiteEditorHost_UnbindV1(&editorServices);
+        return false;
+    }
+
+    using FnGetLayerMat = bool (*)(const void*, std::uint32_t, char*, std::uint32_t, char*, std::uint32_t,
+                                   char*, std::uint32_t, char*, std::uint32_t, char*, std::uint32_t,
+                                   float*, float*, float*, float*) noexcept;
+    using FnApplyMat = bool (*)(std::uint64_t, std::uint64_t, std::uint32_t, const char*) noexcept;
+    auto fnGetLayerMat = terrainRuntimeDll.ResolveSymbol<FnGetLayerMat>("kite_terrain_get_layer_material");
+    auto fnApplyMat = terrainEditorDll.ResolveSymbol<FnApplyMat>("kite_terrain_editor_apply_layer_material_asset");
+    ok &= Check(fnGetLayerMat && fnApplyMat, "Resolve layer material & apply-material C-ABI symbols");
+
+    const std::filesystem::path assetRoot = tempDir / "mat_drop_assets";
+    std::error_code ec;
+    std::filesystem::create_directories(assetRoot / "materials", ec);
+    std::filesystem::create_directories(assetRoot / "textures/Grass_Wild", ec);
+    std::filesystem::create_directories(assetRoot / "meshes", ec);
+
+    const std::filesystem::path prevAssetDir = Kite::FileSystem::GetAssetDirectory();
+    Kite::FileSystem::SetAssetDirectory(assetRoot);
+    const auto* assetIO = MockHelperPlugin::s_AssetIO;
+    const std::uint64_t helperOwner = MockHelperPlugin::s_Owner;
+
+    auto writeConstantPng = [&](const char* relPath, std::uint32_t w, std::uint32_t h, std::uint16_t val) {
+        std::vector<std::uint16_t> px(static_cast<std::size_t>(w) * h * 3u, val);
+        std::vector<std::uint8_t> png;
+        const auto encSt = assetIO->EncodePng16(
+            assetIO->User, helperOwner, w, h, 3u, px.data(),
+            [](void* u, const void* ptr, std::uint64_t sz) -> bool {
+                auto* dst = static_cast<std::vector<std::uint8_t>*>(u);
+                const auto* b = static_cast<const std::uint8_t*>(ptr);
+                if (b && sz > 0u) dst->assign(b, b + sz);
+                return true;
+            },
+            &png);
+        if (encSt != Kite::SDK::AssetIOStatus::Ok || png.empty()) return false;
+        return assetIO->WriteProjectBinary(
+                   assetIO->User, helperOwner, relPath, png.data(), png.size()) == Kite::SDK::AssetIOStatus::Ok;
+    };
+
+    const std::uint16_t aoVal = 46260u;  // ~180/255
+    const std::uint16_t rghVal = 52428u; // ~204/255
+    ok &= Check(writeConstantPng("textures/Grass_Wild/AO.png", 4u, 4u, aoVal), "Write test AO.png");
+    ok &= Check(writeConstantPng("textures/Grass_Wild/Roughness.png", 8u, 8u, rghVal), "Write test Roughness.png");
+
+    auto writeTextAsset = [&](const char* relPath, const std::string& body) {
+        return assetIO->WriteProjectBinary(
+                   assetIO->User, helperOwner, relPath, body.data(), body.size()) == Kite::SDK::AssetIOStatus::Ok;
+    };
+
+    ok &= Check(writeTextAsset("materials/Mossy_Ground.kiteasset",
+        "# KiteFileIdentity: 1 111111\nMaterial {\n"
+        "    name: \"Mossy_Ground\"\n"
+        "    textureMode: \"PackedORM\"\n"
+        "    albedoMap: \"textures/Mossy_Ground/B.png\"\n"
+        "    normalMap: \"textures/Mossy_Ground/N.png\"\n"
+        "    ormMap: \"textures/Mossy_Ground/ORM.png\"\n"
+        "    albedoColor: [ 0.9 , 0.95 , 0.85 , 1 ]\n"
+        "    metallic: 1\n"
+        "    roughness: 0.9\n"
+        "    uvTiling: [ 2 , 2 ]\n"
+        "    useORMMap: true\n"
+        "    useAlbedoMap: true\n"
+        "    useNormalMap: true\n"
+        "}\n"), "Write PackedORM Material fixture");
+
+    ok &= Check(writeTextAsset("materials/Grass_Wild.kiteasset",
+        "# KiteFileIdentity: 1 222222\nMaterial {\n"
+        "    name: \"Grass_Wild\"\n"
+        "    textureMode: \"SeparateMaps\"\n"
+        "    albedoMap: \"textures/Grass_Wild/BaseColor.png\"\n"
+        "    normalMap: \"textures/Grass_Wild/Normal.png\"\n"
+        "    roughnessMap: \"textures/Grass_Wild/Roughness.png\"\n"
+        "    occlusionMap: \"textures/Grass_Wild/AO.png\"\n"
+        "    metallic: 0\n"
+        "    roughness: 1\n"
+        "    uvTiling: [ 1 , 1 ]\n"
+        "    useRoughnessMap: true\n"
+        "    useAOMap: true\n"
+        "}\n"), "Write SeparateMaps Material fixture");
+
+    ok &= Check(writeTextAsset("materials/Grass_Variant.kiteasset",
+        "# KiteFileIdentity: 1 333333\nMaterialInstance {\n"
+        "    name: \"Grass_Variant\"\n"
+        "    parentMaterialPath: \"materials/Mossy_Ground.kiteasset\"\n"
+        "    ScalarOverrides {\n"
+        "        UVTiling: [4, 4]\n"
+        "        Roughness: 0.75\n"
+        "    }\n"
+        "    TextureOverrides {\n"
+        "        Albedo: \"textures/Mossy_Ground/AltB.png\"\n"
+        "    }\n"
+        "}\n"), "Write MaterialInstance fixture");
+
+    ok &= Check(writeTextAsset("meshes/Rock.kiteasset", "Mesh {\n    name: \"Rock\"\n}\n"), "Write Mesh fixture");
+
+    {
+        Kite::Scene scene;
+        Kite::Entity terrEnt = scene.CreateEntity("TerrainMatTest");
+        terrEnt.AddComponent<Kite::TransformComponent>(glm::vec3{0.0f});
+        const std::uint64_t terrUuid = static_cast<std::uint64_t>(terrEnt.GetUUID());
+        KiteTerrain::NativeTerrain terrain{};
+        terrain.Width = 33u;
+        terrain.Depth = 33u;
+        terrain.ChunkSize = 33u;
+        terrain.EnsureRuntimeStorage(true);
+        ok &= Check(scene.DeserializeExtension(
+                        terrEnt, MakePluginSectionName("kite.terrain/Terrain"),
+                        MakePluginSectionLines(2u, true, false, terrain.Write())),
+                    "Deserialize test terrain entity");
+
+        const std::uint64_t tOwner = terrainRuntimeDll.Plugin.GetHostApi()->owner_id;
+        void* comp = KiteRuntimeHost_GetV1()->GetComponent(
+            KiteRuntimeHost_GetV1()->User, tOwner, {scene.GetInstanceId(), terrUuid}, "kite.terrain/Terrain");
+        ok &= Check(comp != nullptr, "Resolve terrain component");
+
+        const std::string absMossy = (assetRoot / "materials/Mossy_Ground.kiteasset").generic_string();
+        ok &= Check(fnApplyMat(scene.GetInstanceId(), terrUuid, 0u, absMossy.c_str()),
+                    "Apply PackedORM Material via ContentBrowser-style absolute path");
+
+        char n[128]{}, t[64]{}, a[260]{}, nr[260]{}, o[260]{};
+        float rgb[3]{}, tile = 0.0f, rgh = 0.0f, met = 1.0f;
+        ok &= Check(fnGetLayerMat(comp, 0u, n, sizeof(n), t, sizeof(t), a, sizeof(a), nr, sizeof(nr), o, sizeof(o),
+                                  rgb, &tile, &rgh, &met),
+                    "Read Layer 0 after PackedORM drop");
+        ok &= Check(std::string(n) == "Mossy_Ground" &&
+                        std::string(a) == "textures/Mossy_Ground/B.png" &&
+                        std::string(nr) == "textures/Mossy_Ground/N.png" &&
+                        std::string(o) == "textures/Mossy_Ground/ORM.png" &&
+                        std::abs(tile - 0.5f) < 1e-4f &&
+                        std::abs(rgh - 0.9f) < 1e-4f &&
+                        std::abs(met - 0.0f) < 1e-4f,
+                    "Layer 0 populated PackedORM fields cleanly with zeroed MetallicScale");
+
+        ok &= Check(fnApplyMat(scene.GetInstanceId(), terrUuid, 1u, "materials/Grass_Wild.kiteasset"),
+                    "Apply SeparateMaps Material and auto-pack ORM.png");
+        ok &= Check(fnGetLayerMat(comp, 1u, n, sizeof(n), t, sizeof(t), a, sizeof(a), nr, sizeof(nr), o, sizeof(o),
+                                  rgb, &tile, &rgh, &met),
+                    "Read Layer 1 after SeparateMaps drop");
+        ok &= Check(std::string(n) == "Grass_Wild" &&
+                        std::string(a) == "textures/Grass_Wild/BaseColor.png" &&
+                        std::string(nr) == "textures/Grass_Wild/Normal.png" &&
+                        std::string(o) == "textures/Grass_Wild/Grass_Wild_ORM.png" &&
+                        std::abs(tile - 0.25f) < 1e-4f &&
+                        std::abs(rgh - 1.0f) < 1e-4f &&
+                        std::abs(met - 0.0f) < 1e-4f,
+                    "Layer 1 generated packed ORM and mapped SeparateMaps cleanly");
+
+        // Verify packed ORM pixel channels (R=AO, G=Roughness, B=0).
+        std::vector<std::uint8_t> packedBytes;
+        ok &= Check(assetIO->ReadVfsBinary(
+                        assetIO->User, helperOwner, "textures/Grass_Wild/Grass_Wild_ORM.png",
+                        [](void* u, const void* ptr, std::uint64_t sz) -> bool {
+                            auto* dst = static_cast<std::vector<std::uint8_t>*>(u);
+                            const auto* b = static_cast<const std::uint8_t*>(ptr);
+                            if (b && sz > 0u) dst->assign(b, b + sz);
+                            return true;
+                        },
+                        &packedBytes) == Kite::SDK::AssetIOStatus::Ok && !packedBytes.empty(),
+                    "Read generated Grass_Wild_ORM.png");
+        struct DecodedCheck { std::uint32_t W = 0u, H = 0u; std::uint16_t R = 0u, G = 0u, B = 0u; } dec{};
+        ok &= Check(assetIO->DecodeImage16(
+                        assetIO->User, helperOwner, packedBytes.data(), packedBytes.size(), 4u,
+                        [](void* u, std::uint32_t w, std::uint32_t h, std::uint32_t ch,
+                           const std::uint16_t* px, std::uint64_t) -> bool {
+                            auto* out = static_cast<DecodedCheck*>(u);
+                            out->W = w;
+                            out->H = h;
+                            if (px && w > 0u && h > 0u && ch >= 3u) {
+                                out->R = px[0];
+                                out->G = px[1];
+                                out->B = px[2];
+                            }
+                            return true;
+                        },
+                        &dec) == Kite::SDK::AssetIOStatus::Ok,
+                    "Decode generated Grass_Wild_ORM.png");
+        ok &= Check(dec.W == 8u && dec.H == 8u &&
+                        std::abs(static_cast<int>(dec.R) - static_cast<int>(aoVal)) <= 257 &&
+                        std::abs(static_cast<int>(dec.G) - static_cast<int>(rghVal)) <= 257 &&
+                        dec.B == 0u,
+                    "Generated ORM PNG encodes AO in R, Roughness in G, and Metallic=0 in B at max(8x8) size");
+
+        ok &= Check(fnApplyMat(scene.GetInstanceId(), terrUuid, 2u, "materials/Grass_Variant.kiteasset"),
+                    "Apply MaterialInstance inheriting parent Material");
+        ok &= Check(fnGetLayerMat(comp, 2u, n, sizeof(n), t, sizeof(t), a, sizeof(a), nr, sizeof(nr), o, sizeof(o),
+                                  rgb, &tile, &rgh, &met),
+                    "Read Layer 2 after MaterialInstance drop");
+        ok &= Check(std::string(n) == "Grass_Variant" &&
+                        std::string(a) == "textures/Mossy_Ground/AltB.png" &&
+                        std::string(nr) == "textures/Mossy_Ground/N.png" &&
+                        std::string(o) == "textures/Mossy_Ground/ORM.png" &&
+                        std::abs(tile - 1.0f) < 1e-4f &&
+                        std::abs(rgh - 0.75f) < 1e-4f,
+                    "Layer 2 resolved parent + MaterialInstance overrides");
+
+        ok &= Check(!fnApplyMat(scene.GetInstanceId(), terrUuid, 0u, "meshes/Rock.kiteasset"),
+                    "Reject non-Material Mesh .kiteasset cleanly");
+        ok &= Check(fnGetLayerMat(comp, 0u, n, sizeof(n), t, sizeof(t), a, sizeof(a), nr, sizeof(nr), o, sizeof(o),
+                                  rgb, &tile, &rgh, &met) &&
+                        std::string(n) == "Mossy_Ground",
+                    "Layer 0 remains unchanged after rejected Mesh drop");
+
+        scene.Clear();
+    }
+
+    Kite::FileSystem::SetAssetDirectory(prevAssetDir);
+    terrainEditorDll.Unload();
+    terrainRuntimeDll.Unload();
+    helperPlugin.Stop();
+    session.SetEditorServices(nullptr, nullptr);
+    KiteEditorHost_UnbindV1(&editorServices);
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -765,6 +1000,7 @@ int main() {
     ok &= Test_KtdcV2LayrRoundTripAndV1Compat(session, registry);
     ok &= Test_NonDestructiveSplineMoveAndDelete(session, registry, tempRoot);
     ok &= Test_AsyncErosionDeterminismAndFlowAutoSplat(session, registry, tempRoot);
+    ok &= Test_ApplyMaterialAssetsAndPackSeparateOrm(session, registry, tempRoot);
 
     std::filesystem::remove_all(tempRoot, ec);
     session.Stop();

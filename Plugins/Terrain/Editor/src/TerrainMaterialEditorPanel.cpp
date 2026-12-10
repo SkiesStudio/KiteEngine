@@ -1,11 +1,36 @@
 #include "TerrainEditorInternal.hpp"
+#include <KiteTerrainEditor/TerrainMaterialAssetImport.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace KiteTerrainEditor::detail {
 
 namespace {
+
+bool EndsWithKiteAssetInsensitive(const char* text) noexcept {
+    if (!text) return false;
+    const std::size_t len = std::strlen(text);
+    constexpr const char* kSuffix = ".kiteasset";
+    constexpr std::size_t kSuffixLen = 10u;
+    if (len < kSuffixLen) return false;
+    for (std::size_t i = 0u; i < kSuffixLen; ++i) {
+        if (std::tolower(static_cast<unsigned char>(text[len - kSuffixLen + i])) !=
+            static_cast<unsigned char>(kSuffix[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void CopyCStringTrunc(char* dst, std::size_t cap, const std::string& src) noexcept {
+    if (!dst || cap == 0u) return;
+    const std::size_t n = std::min(cap - 1u, src.size());
+    if (n > 0u) std::memcpy(dst, src.data(), n);
+    dst[n] = '\0';
+}
 
 void SyncMaterialBuffersFromRuntime(TerrainEditorState& st, const void* terrainComp, std::uint32_t layerIdx) noexcept {
     if (!terrainComp) return;
@@ -25,8 +50,63 @@ void SyncMaterialBuffersFromRuntime(TerrainEditorState& st, const void* terrainC
     }
     (void)kite_terrain_get_layer_rules(
         terrainComp, layerIdx, &st.MatSlopeMin, &st.MatSlopeMax, &st.MatHeightMin, &st.MatHeightMax);
+    if (st.LoadedMatComp != terrainComp || st.LoadedMatLayer != static_cast<std::int32_t>(layerIdx)) {
+        st.MatAssetBuf[0] = '\0';
+        st.MatStatusMsg.clear();
+        st.MatStatusIsError = false;
+    }
     st.LoadedMatLayer = static_cast<std::int32_t>(layerIdx);
     st.LoadedMatComp = terrainComp;
+}
+
+bool ApplyMaterialAssetToLayerInternal(TerrainEditorState& st,
+                                       void* terrainComp,
+                                       std::uint32_t layerIdx,
+                                       const char* materialAssetPath,
+                                       std::string& outStatus,
+                                       bool& outIsError) {
+    outStatus.clear();
+    outIsError = false;
+    if (!terrainComp || layerIdx >= 8u) {
+        outStatus = "Invalid terrain target or layer index";
+        outIsError = true;
+        return false;
+    }
+
+    KiteTerrainEditor::TerrainLayerMaterialResolution resolved{};
+    std::string err;
+    if (!KiteTerrainEditor::ResolveMaterialAssetForTerrainLayer(
+            st.AssetIO, st.Owner, materialAssetPath, resolved, err)) {
+        outStatus = err.empty() ? "Failed resolving Material .kiteasset" : err;
+        outIsError = true;
+        return false;
+    }
+
+    char tagBuf[64]{"Terrain"};
+    (void)kite_terrain_get_layer_material(
+        terrainComp, layerIdx,
+        nullptr, 0u,
+        tagBuf, sizeof(tagBuf),
+        nullptr, 0u,
+        nullptr, 0u,
+        nullptr, 0u,
+        nullptr, nullptr, nullptr, nullptr);
+    if (tagBuf[0] == '\0') {
+        CopyCStringTrunc(tagBuf, sizeof(tagBuf), "Terrain");
+    }
+
+    if (!kite_terrain_set_layer_material(
+            terrainComp, layerIdx,
+            resolved.Name.c_str(), tagBuf,
+            resolved.AlbedoPath.c_str(), resolved.NormalPath.c_str(), resolved.OrmPath.c_str(),
+            resolved.AlbedoRgb, resolved.TilingScale, resolved.RoughnessScale, resolved.MetallicScale)) {
+        outStatus = "Failed applying resolved material to terrain layer";
+        outIsError = true;
+        return false;
+    }
+
+    outStatus = resolved.StatusMessage;
+    return true;
 }
 
 } // namespace
@@ -74,7 +154,36 @@ void DrawTerrainMaterialEditorPopover(const Kite::SDK::EditorPanelService* panel
         SyncMaterialBuffersFromRuntime(st, terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer));
     }
 
+    if (panels->AssetDropPicker) {
+        const bool matPicked = panels->AssetDropPicker(
+            panels->User, owner, "Material (.kiteasset)", st.MatAssetBuf, sizeof(st.MatAssetBuf), ".kiteasset");
+        if (panels->Tooltip) {
+            panels->Tooltip(
+                panels->User, owner,
+                "Drop Material / MaterialInstance (.kiteasset) to auto-fill Albedo, Normal, ORM, Tiling (0.25*uvTiling), Roughness & Metallic. SeparateMaps AO/Roughness auto-pack to _ORM.png.");
+        }
+        if (matPicked) {
+            if (st.MatAssetBuf[0] == '\0') {
+                st.MatStatusMsg.clear();
+                st.MatStatusIsError = false;
+            } else if (EndsWithKiteAssetInsensitive(st.MatAssetBuf)) {
+                if (ApplyMaterialAssetToLayerInternal(
+                        st, terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer),
+                        st.MatAssetBuf, st.MatStatusMsg, st.MatStatusIsError)) {
+                    SyncMaterialBuffersFromRuntime(st, terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer));
+                }
+            }
+        }
+        if (!st.MatStatusMsg.empty() && panels->TextColored) {
+            const auto tone = st.MatStatusIsError
+                ? Kite::SDK::EditorPanelTone::Error
+                : Kite::SDK::EditorPanelTone::Success;
+            panels->TextColored(panels->User, owner, tone, st.MatStatusMsg.c_str());
+        }
+    }
+
     bool changed = false;
+    bool appliedMaterialViaAlbedoDrop = false;
     if (panels->InputText) {
         changed |= panels->InputText(panels->User, owner, "Layer Name", st.MatNameBuf, sizeof(st.MatNameBuf));
         changed |= panels->InputText(panels->User, owner, "SurfaceTag", st.MatTagBuf, sizeof(st.MatTagBuf));
@@ -83,7 +192,22 @@ void DrawTerrainMaterialEditorPopover(const Kite::SDK::EditorPanelService* panel
         changed |= panels->ColorEdit4(panels->User, owner, "Fallback Albedo", st.MatColorRgba4);
     }
     if (panels->AssetDropPicker) {
-        changed |= panels->AssetDropPicker(panels->User, owner, "Albedo Tex", st.MatAlbedoBuf, sizeof(st.MatAlbedoBuf), ".png;.jpg;.tga;.kitetex");
+        const bool albChanged = panels->AssetDropPicker(
+            panels->User, owner, "Albedo Tex", st.MatAlbedoBuf, sizeof(st.MatAlbedoBuf), ".png;.jpg;.tga;.kitetex;.kiteasset");
+        if (albChanged && EndsWithKiteAssetInsensitive(st.MatAlbedoBuf)) {
+            CopyCStringTrunc(st.MatAssetBuf, sizeof(st.MatAssetBuf), st.MatAlbedoBuf);
+            if (ApplyMaterialAssetToLayerInternal(
+                    st, terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer),
+                    st.MatAssetBuf, st.MatStatusMsg, st.MatStatusIsError)) {
+                SyncMaterialBuffersFromRuntime(st, terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer));
+            } else {
+                // Restore previous texture buffer on invalid/non-material drop instead of storing .kiteasset as Albedo.
+                SyncMaterialBuffersFromRuntime(st, terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer));
+            }
+            appliedMaterialViaAlbedoDrop = true;
+        } else {
+            changed |= albChanged;
+        }
         changed |= panels->AssetDropPicker(panels->User, owner, "Normal Tex", st.MatNormalBuf, sizeof(st.MatNormalBuf), ".png;.jpg;.tga;.kitetex");
         changed |= panels->AssetDropPicker(panels->User, owner, "ORM Tex", st.MatOrmBuf, sizeof(st.MatOrmBuf), ".png;.jpg;.tga;.kitetex");
     }
@@ -92,7 +216,7 @@ void DrawTerrainMaterialEditorPopover(const Kite::SDK::EditorPanelService* panel
         changed |= panels->DragFloat(panels->User, owner, "Roughness Scale", &st.MatRoughness, 0.02f);
         changed |= panels->DragFloat(panels->User, owner, "Metallic Scale", &st.MatMetallic, 0.02f);
     }
-    if (changed) {
+    if (changed && !appliedMaterialViaAlbedoDrop) {
         (void)kite_terrain_set_layer_material(
             terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer),
             st.MatNameBuf, st.MatTagBuf, st.MatAlbedoBuf, st.MatNormalBuf, st.MatOrmBuf,
@@ -204,3 +328,28 @@ void DrawTerrainIoAndErosionSection(const Kite::SDK::EditorPanelService* panels,
 }
 
 } // namespace KiteTerrainEditor::detail
+
+KITE_PLUGIN_EXPORT bool kite_terrain_editor_apply_layer_material_asset(std::uint64_t sceneId,
+                                                                       std::uint64_t entityId,
+                                                                       std::uint32_t layerIdx,
+                                                                       const char* materialAssetPath) noexcept {
+    try {
+        auto& st = KiteTerrainEditor::detail::EdState();
+        void* comp = KiteTerrainEditor::detail::LookupTerrainComp(sceneId, entityId);
+        if (!comp) return false;
+        std::string status;
+        bool isError = false;
+        const bool ok = KiteTerrainEditor::detail::ApplyMaterialAssetToLayerInternal(
+            st, comp, layerIdx, materialAssetPath, status, isError);
+        if (ok && st.LoadedMatComp == comp && st.LoadedMatLayer == static_cast<std::int32_t>(layerIdx)) {
+            KiteTerrainEditor::detail::CopyCStringTrunc(
+                st.MatAssetBuf, sizeof(st.MatAssetBuf), materialAssetPath ? materialAssetPath : "");
+            st.MatStatusMsg = std::move(status);
+            st.MatStatusIsError = isError;
+            KiteTerrainEditor::detail::SyncMaterialBuffersFromRuntime(st, comp, layerIdx);
+        }
+        return ok;
+    } catch (...) {
+        return false;
+    }
+}

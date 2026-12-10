@@ -129,11 +129,14 @@ struct TerrainEditorState {
     std::int32_t SelectedMatLayer = 0;
     std::int32_t LoadedMatLayer = -1;
     const void* LoadedMatComp = nullptr;
+    char MatAssetBuf[512]{};
     char MatNameBuf[128]{"Grass"};
     char MatTagBuf[64]{"Terrain"};
-    char MatAlbedoBuf[260]{};
-    char MatNormalBuf[260]{};
-    char MatOrmBuf[260]{};
+    char MatAlbedoBuf[512]{};
+    char MatNormalBuf[512]{};
+    char MatOrmBuf[512]{};
+    std::string MatStatusMsg;
+    bool MatStatusIsError = false;
     float MatColorRgba4[4]{0.38f, 0.52f, 0.28f, 1.0f};
     float MatTiling = 0.25f;
     float MatRoughness = 1.0f;
