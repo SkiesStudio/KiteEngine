@@ -1,5 +1,7 @@
 add_library(KiteCookerLib STATIC
     src/AnimationClipCooker.cpp
+    src/AnimationImporter.cpp
+    src/AssetImportCommon.cpp
     src/AssetImporter.cpp
     src/AssetLinter.cpp
     src/AssetLinter_Animation.cpp
@@ -14,6 +16,9 @@ add_library(KiteCookerLib STATIC
     src/FoliageCooker.cpp
     src/FoliageImpostorBaker.cpp
     src/GeometryCooker.cpp
+    src/MaterialImporter.cpp
+    src/MediaImporter.cpp
+    src/ModelImporter.cpp
     src/NavigationCooker.cpp
     src/NavigationGeometryAdapter.cpp
     src/PhysicsShapeCooker.cpp

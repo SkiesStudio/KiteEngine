@@ -360,6 +360,7 @@ set_tests_properties(KiteM26DiagnosticsAndLintTests PROPERTIES LABELS "m26;nanit
 
 add_executable(KiteCookerLintTests
     src/Test_CookerLint.cpp
+    src/Test_CookerLint_ModularImporters.cpp
     src/Test_CookerLint_RayTracing.cpp
     src/Test_CookerLint_Terrain.cpp
     src/Test_CookerLint_Water.cpp

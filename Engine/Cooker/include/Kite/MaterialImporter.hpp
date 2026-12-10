@@ -1,0 +1,89 @@
+#pragma once
+
+#include <Kite/AssetImportCommon.hpp>
+
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace Kite {
+
+    struct MaterialImportRequest {
+        std::filesystem::path ProjectPath;            // Required path to .kiteproj
+        std::filesystem::path SourcePath;             // Pack directory or texture file (optional if ExplicitTextures set)
+        std::string AssetName;                        // Clean base name (defaults to folder/file stem)
+        std::string PreferredResolution = "2k";       // Auto-pick priority when multiple resolutions exist
+        uint32_t MaxTextureResolution = 0;            // 0 = preserve original; >0 downscales oversized PBR maps (e.g. 2048)
+        std::filesystem::path MaterialRelativePath;   // Default: materials/<Name>.kiteasset
+        std::filesystem::path TextureRelativeDir;     // Default: textures/<Name>
+
+        bool CopyAllTextures = false;                 // Copy unmapped extra maps (excluding thumbnails/previews)
+        bool SkipExisting = false;                    // Reuse existing textures on disk if present
+        bool CreateTextureDescriptors = false;        // Also generate TextureDescriptor .kiteasset per texture
+
+        glm::vec4 AlbedoColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+        glm::vec2 UVTiling{ 1.0f, 1.0f };
+        glm::vec2 UVOffset{ 0.0f, 0.0f };
+        std::string SurfaceType = "Opaque";           // Opaque | Cutout | Transparent | Additive
+        std::string CullMode = "Back";                // Back | Front | None (TwoSided)
+        float AlphaCutoff = 0.5f;
+        float NormalStrength = 1.0f;
+        std::optional<float> MetallicOverride;
+        std::optional<float> RoughnessOverride;
+
+        // Optional Master Graph/Instance inheritance (writes MaterialInstance instead of flat Material)
+        std::filesystem::path ParentMaterialPath;
+
+        // Optional scene entity material assignment
+        std::filesystem::path ScenePath;
+        std::string TargetEntityTag;
+
+        bool RunLint = true;
+        bool DryRun = false;
+        std::filesystem::path EnginePluginRoot;
+
+        PBRTextureSetInput ExplicitTextures;
+    };
+
+    struct MaterialImportResult {
+        bool Success = false;
+        bool DryRun = false;
+        bool IsMaterialInstance = false;
+        std::string ErrorMessage;
+
+        std::filesystem::path ProjectPath;
+        std::filesystem::path AssetDirectory;
+        std::string ResolvedName;
+        std::string TextureMode = "SeparateMaps";
+
+        std::filesystem::path MaterialDestinationPath;
+        std::string MaterialVfsReference;
+        uint64_t MaterialUUID = 0;
+
+        std::vector<ImportedTextureSlot> Textures;
+        std::vector<std::filesystem::path> IgnoredTextures;
+        std::vector<std::string> TextureDescriptorVfs;
+
+        std::filesystem::path ScenePath;
+        uint64_t AssignedEntityUUID = 0;
+        std::string AssignedEntityTag;
+
+        bool LintExecuted = false;
+        bool LintPassed = true;
+        size_t LintErrorCount = 0;
+        size_t LintWarningCount = 0;
+        AssetLintReport LintReport;
+
+        std::string FormatText() const;
+        std::string FormatJsonV1() const;
+    };
+
+    class MaterialImporter {
+    public:
+        static MaterialImportResult Import(const MaterialImportRequest& request);
+    };
+
+} // namespace Kite

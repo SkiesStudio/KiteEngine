@@ -1,6 +1,10 @@
+#include <Kite/AnimationImporter.hpp>
 #include <Kite/AssetImporter.hpp>
 #include <Kite/AssetLinter.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/MaterialImporter.hpp>
+#include <Kite/MediaImporter.hpp>
+#include <Kite/ModelImporter.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/Project.hpp>
 #include <Kite/ProjectCooker.hpp>
@@ -11,6 +15,7 @@
 #include <cctype>
 #include <csignal>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <string>
@@ -43,13 +48,16 @@ namespace {
 
     void PrintUsage() {
         std::cout
-            << "KiteCooker 0.1.0 (M21 Headless Asset & Project Cooker CLI)\n"
+            << "KiteCooker 0.2.0 (Modular Headless Asset & Project Cooker CLI)\n"
             << "Usage:\n"
             << "  KiteCooker --help | -h | help\n"
             << "  KiteCooker --version\n"
             << "  KiteCooker pack --project <path.kiteproj> [options]\n"
             << "  KiteCooker lint --project <path.kiteproj> [options]\n"
-            << "  KiteCooker import --project <path.kiteproj> --source <file_or_dir> [options]\n\n"
+            << "  KiteCooker import-model --project <path.kiteproj> --source <file_or_dir> [options]     (alias: import)\n"
+            << "  KiteCooker import-material --project <path.kiteproj> --source <dir_or_tex> [options]\n"
+            << "  KiteCooker import-animation --project <path.kiteproj> --source <fbx_or_gltf> [options]\n"
+            << "  KiteCooker import-media --project <path.kiteproj> [--source <file> | --kind physics-material] [options]\n\n"
             << "Pack Options:\n"
             << "  --project <path>            Required path to .kiteproj file\n"
             << "  --output <dir>              Output directory (default: <projectDir>/Export)\n"
@@ -72,38 +80,58 @@ namespace {
             << "  --format <text|json>        Diagnostic output format (default: text)\n"
             << "  --engine-plugins <dir>      Optional Engine/Plugins root for overlay discovery\n"
             << "  --warnings-as-errors        Treat warnings as failures (exit 1)\n\n"
-            << "Import Options:\n"
+            << "Model Import Options (import-model | import):\n"
             << "  --project <path>            Required path to .kiteproj file\n"
             << "  --source <path>             Required source model (.fbx/.gltf/.glb/.obj/.kiteasset) or pack folder\n"
             << "  --model <filter>            Optional filename/path substring selector in pack folder\n"
             << "  --name <name>               Override clean asset base name\n"
             << "  --prefer-res <res>          Preferred resolution token for PBR maps (default: 2k)\n"
+            << "  --max-res <px>              Optional max texture dimension cap (downscales oversized maps to PNG)\n"
             << "  --mesh <relPath>            Override output mesh .kiteasset relative to AssetDir\n"
             << "  --texture-dir <relDir>      Override copied texture dir relative to AssetDir\n"
-            << "  --albedo <file>             Explicit Albedo/BaseColor texture override\n"
-            << "  --normal <file>             Explicit Normal texture override\n"
-            << "  --roughness <file>          Explicit Roughness texture override\n"
-            << "  --metallic <file>           Explicit Metallic texture override\n"
-            << "  --ao <file>                 Explicit Ambient Occlusion texture override\n"
-            << "  --emissive <file>           Explicit Emissive texture override\n"
-            << "  --orm <file>                Explicit Packed ORM texture override\n"
-            << "  --no-textures               Skip auto texture discovery and copy\n"
-            << "  --copy-all-textures         Copy unmapped extra textures too (excluding thumbnails)\n"
-            << "  --no-split-submeshes        Convert multi-submesh models into a single Mesh\n"
-            << "  --skip-existing             Reuse existing destination mesh/textures if present\n"
+            << "  --albedo/--normal/--roughness/--metallic/--ao/--emissive/--orm <file>\n"
+            << "  --no-textures / --copy-all-textures / --no-split-submeshes / --skip-existing\n"
             << "  --prefab [relPath]          Create reusable Prefab .kiteasset (default: prefabs/<Name>.kiteasset)\n"
-            << "  --create-prefab             Same as --prefab with default path\n"
             << "  --scene <path.kitescene>    Instantiate imported asset/prefab into target scene\n"
-            << "  --create-scene              Create target scene if it does not exist\n"
-            << "  --replace                   Replace existing root entity matching --tag in target scene\n"
-            << "  --tag <name>                Override entity tag in scene\n"
-            << "  --pos <x,y,z>               Scene translation (default: 0,0,0)\n"
-            << "  --rot <rx,ry,rz>            Scene Euler rotation in degrees (default: 0,0,0)\n"
-            << "  --scale <s|sx,sy,sz>        Scene uniform or XYZ scale (default: 1,1,1)\n"
-            << "  --engine-plugins <dir>      Optional Engine/Plugins root for post-import lint\n"
-            << "  --no-lint                   Skip post-import AssetLinter check\n"
-            << "  --dry-run                   Discover and validate without modifying disk\n"
-            << "  --format <text|json>        Output format (default: text)\n";
+            << "  --create-scene / --replace / --tag <name> / --pos x,y,z / --rot rx,ry,rz / --scale s|sx,sy,sz\n"
+            << "  --engine-plugins <dir> / --no-lint / --dry-run / --format <text|json>\n\n"
+            << "Material Import Options (import-material):\n"
+            << "  --project <path>            Required path to .kiteproj file\n"
+            << "  --source <dir_or_file>      Texture pack folder or texture file (optional if slots set explicitly)\n"
+            << "  --name <name>               Override Material name (default: folder/file stem)\n"
+            << "  --prefer-res <res>          Preferred resolution token (default: 2k)\n"
+            << "  --max-res <px>              Optional max texture dimension cap (e.g. 2048 for clean Dev lint)\n"
+            << "  --material <relPath>        Override output .kiteasset relative to AssetDir (default: materials/<Name>.kiteasset)\n"
+            << "  --texture-dir <relDir>      Override copied texture dir (default: textures/<Name>)\n"
+            << "  --albedo/--normal/--roughness/--metallic/--ao/--emissive/--orm <file>\n"
+            << "  --parent <mat.kiteasset>    Create MaterialInstance inheriting Parent Master/Instance\n"
+            << "  --uv-tiling <u,v>           Texture UV tiling (default: 1,1)\n"
+            << "  --uv-offset <u,v>           Texture UV offset (default: 0,0)\n"
+            << "  --surface <Opaque|Cutout|Transparent|Additive>  Surface shading mode (default: Opaque)\n"
+            << "  --cull <Back|Front|None>    Face culling mode (default: Back)\n"
+            << "  --alpha-cutoff <0..1>       Cutout alpha threshold (default: 0.5)\n"
+            << "  --roughness-val <f> / --metallic-val <f> / --normal-strength <f> / --albedo-color r,g,b,a\n"
+            << "  --descriptors               Also emit TextureDescriptor .kiteasset files next to textures\n"
+            << "  --scene <path.kitescene> --entity <Tag>  Assign imported material onto a scene entity\n"
+            << "  --copy-all-textures / --skip-existing / --engine-plugins <dir> / --no-lint / --dry-run / --format <text|json>\n\n"
+            << "Animation Import Options (import-animation):\n"
+            << "  --project <path>            Required path to .kiteproj file\n"
+            << "  --source <path>             Required .fbx/.gltf/.glb file or pack folder\n"
+            << "  --selector <filter>         Optional filename/path substring selector in pack folder\n"
+            << "  --name <name>               Override character/motion base name\n"
+            << "  --mode <auto|character|motion>  Force Skinned Character or Meshless Motion pipeline\n"
+            << "  --output-dir <relDir>       Override output directory relative to AssetDir\n"
+            << "  --skeleton <skel.kiteasset> Attach motion clips onto an existing Skeleton (motion mode)\n"
+            << "  --no-clips / --starter-controller / --no-lods  Character import toggles\n"
+            << "  --engine-plugins <dir> / --no-lint / --dry-run / --format <text|json>\n\n"
+            << "Media Import Options (import-media):\n"
+            << "  --project <path>            Required path to .kiteproj file\n"
+            << "  --source <file>             Source audio/texture/hdri/ies/lut/vectorfield file\n"
+            << "  --kind <auto|audio|texture|hdri|ies|lut|vectorfield|physics-material>\n"
+            << "  --name <name> / --output <relPath> / --skip-existing\n"
+            << "  --descriptor / --tex-type <Color|NormalMap|Data|CubemapHDR> / --max-res <px>\n"
+            << "  --friction <f> / --restitution <f> / --density <f> / --surface-tag <tag>  (physics-material)\n"
+            << "  --engine-plugins <dir> / --no-lint / --dry-run / --format <text|json>\n";
     }
 
     std::string ToLowerAscii(std::string s) {
@@ -379,7 +407,8 @@ namespace {
         return static_cast<int>(report.ExitCode);
     }
 
-    bool ParseVec3Arg(const std::string& raw, glm::vec3& outVec, bool allowScalar = false) {
+    template <size_t N>
+    bool ParseFloatTupleArg(const std::string& raw, float (&outVals)[N], bool allowScalar = false) {
         std::vector<float> vals;
         std::string token;
         std::istringstream iss(raw);
@@ -395,18 +424,99 @@ namespace {
             }
         }
         if (allowScalar && vals.size() == 1u) {
-            outVec = glm::vec3(vals[0]);
+            for (size_t k = 0; k < N; ++k) outVals[k] = vals[0];
             return true;
         }
-        if (vals.size() == 3u) {
-            outVec = glm::vec3(vals[0], vals[1], vals[2]);
+        if (vals.size() == N) {
+            for (size_t k = 0; k < N; ++k) outVals[k] = vals[k];
             return true;
         }
         return false;
     }
 
-    int HandleImport(const std::vector<std::string>& args) {
-        Kite::AssetImportRequest req;
+    bool ParseVec2Arg(const std::string& raw, glm::vec2& outVec) {
+        float v[2]{};
+        if (!ParseFloatTupleArg(raw, v, true)) return false;
+        outVec = glm::vec2(v[0], v[1]);
+        return true;
+    }
+
+    bool ParseVec3Arg(const std::string& raw, glm::vec3& outVec, bool allowScalar = false) {
+        float v[3]{};
+        if (!ParseFloatTupleArg(raw, v, allowScalar)) return false;
+        outVec = glm::vec3(v[0], v[1], v[2]);
+        return true;
+    }
+
+    bool ParseVec4Arg(const std::string& raw, glm::vec4& outVec) {
+        float v[4]{};
+        if (!ParseFloatTupleArg(raw, v, false)) return false;
+        outVec = glm::vec4(v[0], v[1], v[2], v[3]);
+        return true;
+    }
+
+    bool ParseFloatScalar(const std::string& raw, float& outVal) {
+        try {
+            size_t idx = 0;
+            const float v = std::stof(raw, &idx);
+            if (idx != raw.size()) return false;
+            outVal = v;
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    bool ParseUintScalar(const std::string& raw, uint32_t& outVal) {
+        try {
+            size_t idx = 0;
+            const unsigned long v = std::stoul(raw, &idx);
+            if (idx != raw.size()) return false;
+            outVal = static_cast<uint32_t>(v);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    bool TryParsePbrTextureFlag(const std::string& arg,
+                                const std::function<bool(const std::string&, std::string&)>& needValue,
+                                Kite::PBRTextureSetInput& textures,
+                                int& outErrorCode) {
+        std::filesystem::path* target = nullptr;
+        if (arg == "--albedo") target = &textures.Albedo;
+        else if (arg == "--normal") target = &textures.Normal;
+        else if (arg == "--roughness") target = &textures.Roughness;
+        else if (arg == "--metallic") target = &textures.Metallic;
+        else if (arg == "--ao") target = &textures.AO;
+        else if (arg == "--emissive") target = &textures.Emissive;
+        else if (arg == "--orm") target = &textures.ORM;
+        else return false;
+
+        std::string val;
+        if (!needValue(arg, val)) {
+            outErrorCode = 2;
+            return true;
+        }
+        *target = Kite::PathFromUtf8(val);
+        outErrorCode = 0;
+        return true;
+    }
+
+    template <typename TResult>
+    int EmitImportResult(const TResult& res, const std::string& format) {
+        if (format == "json") {
+            std::cout << res.FormatJsonV1() << "\n";
+        } else if (res.Success) {
+            std::cout << res.FormatText();
+        } else {
+            std::cerr << res.FormatText();
+        }
+        return res.Success ? 0 : 1;
+    }
+
+    int HandleImportModel(const std::vector<std::string>& args) {
+        Kite::ModelImportRequest req;
         std::string format = "text";
 
         for (size_t i = 0; i < args.size(); ++i) {
@@ -419,6 +529,12 @@ namespace {
                 outVal = args[++i];
                 return true;
             };
+
+            int texErr = 0;
+            if (TryParsePbrTextureFlag(arg, needValue, req.ExplicitTextures, texErr)) {
+                if (texErr != 0) return texErr;
+                continue;
+            }
 
             if (arg == "--project") {
                 std::string val;
@@ -434,6 +550,13 @@ namespace {
                 if (!needValue(arg, req.AssetName)) return 2;
             } else if (arg == "--prefer-res") {
                 if (!needValue(arg, req.PreferredResolution)) return 2;
+            } else if (arg == "--max-res") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseUintScalar(val, req.MaxTextureResolution)) {
+                    std::cerr << "KiteCooker error: Invalid --max-res '" << val << "'\n";
+                    return 2;
+                }
             } else if (arg == "--mesh") {
                 std::string val;
                 if (!needValue(arg, val)) return 2;
@@ -442,34 +565,6 @@ namespace {
                 std::string val;
                 if (!needValue(arg, val)) return 2;
                 req.TextureRelativeDir = Kite::PathFromUtf8(val);
-            } else if (arg == "--albedo") {
-                std::string val;
-                if (!needValue(arg, val)) return 2;
-                req.ExplicitTextures.Albedo = Kite::PathFromUtf8(val);
-            } else if (arg == "--normal") {
-                std::string val;
-                if (!needValue(arg, val)) return 2;
-                req.ExplicitTextures.Normal = Kite::PathFromUtf8(val);
-            } else if (arg == "--roughness") {
-                std::string val;
-                if (!needValue(arg, val)) return 2;
-                req.ExplicitTextures.Roughness = Kite::PathFromUtf8(val);
-            } else if (arg == "--metallic") {
-                std::string val;
-                if (!needValue(arg, val)) return 2;
-                req.ExplicitTextures.Metallic = Kite::PathFromUtf8(val);
-            } else if (arg == "--ao") {
-                std::string val;
-                if (!needValue(arg, val)) return 2;
-                req.ExplicitTextures.AO = Kite::PathFromUtf8(val);
-            } else if (arg == "--emissive") {
-                std::string val;
-                if (!needValue(arg, val)) return 2;
-                req.ExplicitTextures.Emissive = Kite::PathFromUtf8(val);
-            } else if (arg == "--orm") {
-                std::string val;
-                if (!needValue(arg, val)) return 2;
-                req.ExplicitTextures.ORM = Kite::PathFromUtf8(val);
             } else if (arg == "--no-textures") {
                 req.ImportTextures = false;
             } else if (arg == "--copy-all-textures") {
@@ -539,30 +634,343 @@ namespace {
                 PrintUsage();
                 return 0;
             } else {
-                std::cerr << "KiteCooker error: Unknown import option '" << arg << "'\n";
+                std::cerr << "KiteCooker error: Unknown import-model option '" << arg << "'\n";
                 return 2;
             }
         }
 
         if (req.ProjectPath.empty() || req.SourcePath.empty()) {
-            std::cerr << "KiteCooker error: 'import' requires --project <path.kiteproj> and --source <file_or_dir>\n";
+            std::cerr << "KiteCooker error: 'import-model' requires --project <path.kiteproj> and --source <file_or_dir>\n";
             return 2;
         }
-
         if (format == "json") {
             Kite::Log::SetCoreLevel(Kite::LogLevel::Off);
             Kite::Log::SetClientLevel(Kite::LogLevel::Off);
         }
+        return EmitImportResult(Kite::ModelImporter::Import(req), format);
+    }
 
-        const Kite::AssetImportResult res = Kite::AssetImporter::Import(req);
-        if (format == "json") {
-            std::cout << res.FormatJsonV1() << "\n";
-        } else if (res.Success) {
-            std::cout << res.FormatText();
-        } else {
-            std::cerr << res.FormatText();
+    int HandleImportMaterial(const std::vector<std::string>& args) {
+        Kite::MaterialImportRequest req;
+        std::string format = "text";
+
+        for (size_t i = 0; i < args.size(); ++i) {
+            const std::string& arg = args[i];
+            const auto needValue = [&](const std::string& flag, std::string& outVal) -> bool {
+                if (i + 1 >= args.size()) {
+                    std::cerr << "KiteCooker error: Missing value for argument '" << flag << "'\n";
+                    return false;
+                }
+                outVal = args[++i];
+                return true;
+            };
+
+            int texErr = 0;
+            if (TryParsePbrTextureFlag(arg, needValue, req.ExplicitTextures, texErr)) {
+                if (texErr != 0) return texErr;
+                continue;
+            }
+
+            if (arg == "--project") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.ProjectPath = Kite::PathFromUtf8(val);
+            } else if (arg == "--source") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.SourcePath = Kite::PathFromUtf8(val);
+            } else if (arg == "--name") {
+                if (!needValue(arg, req.AssetName)) return 2;
+            } else if (arg == "--prefer-res") {
+                if (!needValue(arg, req.PreferredResolution)) return 2;
+            } else if (arg == "--max-res") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseUintScalar(val, req.MaxTextureResolution)) {
+                    std::cerr << "KiteCooker error: Invalid --max-res '" << val << "'\n";
+                    return 2;
+                }
+            } else if (arg == "--material") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.MaterialRelativePath = Kite::PathFromUtf8(val);
+            } else if (arg == "--texture-dir") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.TextureRelativeDir = Kite::PathFromUtf8(val);
+            } else if (arg == "--parent") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.ParentMaterialPath = Kite::PathFromUtf8(val);
+            } else if (arg == "--uv-tiling") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseVec2Arg(val, req.UVTiling)) return 2;
+            } else if (arg == "--uv-offset") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseVec2Arg(val, req.UVOffset)) return 2;
+            } else if (arg == "--surface") {
+                if (!needValue(arg, req.SurfaceType)) return 2;
+            } else if (arg == "--cull") {
+                if (!needValue(arg, req.CullMode)) return 2;
+            } else if (arg == "--alpha-cutoff") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseFloatScalar(val, req.AlphaCutoff)) return 2;
+            } else if (arg == "--normal-strength") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseFloatScalar(val, req.NormalStrength)) return 2;
+            } else if (arg == "--roughness-val") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                float v = 0.5f;
+                if (!ParseFloatScalar(val, v)) return 2;
+                req.RoughnessOverride = v;
+            } else if (arg == "--metallic-val") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                float v = 0.0f;
+                if (!ParseFloatScalar(val, v)) return 2;
+                req.MetallicOverride = v;
+            } else if (arg == "--albedo-color") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseVec4Arg(val, req.AlbedoColor)) return 2;
+            } else if (arg == "--descriptors") {
+                req.CreateTextureDescriptors = true;
+            } else if (arg == "--copy-all-textures") {
+                req.CopyAllTextures = true;
+            } else if (arg == "--skip-existing") {
+                req.SkipExisting = true;
+            } else if (arg == "--scene") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.ScenePath = Kite::PathFromUtf8(val);
+            } else if (arg == "--entity") {
+                if (!needValue(arg, req.TargetEntityTag)) return 2;
+            } else if (arg == "--engine-plugins") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.EnginePluginRoot = Kite::PathFromUtf8(val);
+            } else if (arg == "--no-lint") {
+                req.RunLint = false;
+            } else if (arg == "--dry-run") {
+                req.DryRun = true;
+            } else if (arg == "--format") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                const std::string lower = ToLowerAscii(val);
+                if (lower != "text" && lower != "json") return 2;
+                format = lower;
+            } else if (arg == "--help" || arg == "-h") {
+                PrintUsage();
+                return 0;
+            } else {
+                std::cerr << "KiteCooker error: Unknown import-material option '" << arg << "'\n";
+                return 2;
+            }
         }
-        return res.Success ? 0 : 1;
+
+        if (req.ProjectPath.empty()) {
+            std::cerr << "KiteCooker error: 'import-material' requires --project <path.kiteproj>\n";
+            return 2;
+        }
+        if (format == "json") {
+            Kite::Log::SetCoreLevel(Kite::LogLevel::Off);
+            Kite::Log::SetClientLevel(Kite::LogLevel::Off);
+        }
+        return EmitImportResult(Kite::MaterialImporter::Import(req), format);
+    }
+
+    int HandleImportAnimation(const std::vector<std::string>& args) {
+        Kite::AnimationImportRequest req;
+        std::string format = "text";
+
+        for (size_t i = 0; i < args.size(); ++i) {
+            const std::string& arg = args[i];
+            const auto needValue = [&](const std::string& flag, std::string& outVal) -> bool {
+                if (i + 1 >= args.size()) {
+                    std::cerr << "KiteCooker error: Missing value for argument '" << flag << "'\n";
+                    return false;
+                }
+                outVal = args[++i];
+                return true;
+            };
+
+            if (arg == "--project") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.ProjectPath = Kite::PathFromUtf8(val);
+            } else if (arg == "--source") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.SourcePath = Kite::PathFromUtf8(val);
+            } else if (arg == "--selector" || arg == "--model") {
+                if (!needValue(arg, req.Selector)) return 2;
+            } else if (arg == "--name") {
+                if (!needValue(arg, req.AssetName)) return 2;
+            } else if (arg == "--mode") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                const std::string lower = ToLowerAscii(val);
+                if (lower == "auto") req.Mode = Kite::AnimationImportMode::Auto;
+                else if (lower == "character") req.Mode = Kite::AnimationImportMode::Character;
+                else if (lower == "motion") req.Mode = Kite::AnimationImportMode::Motion;
+                else {
+                    std::cerr << "KiteCooker error: Invalid --mode '" << val << "' (expected auto|character|motion)\n";
+                    return 2;
+                }
+            } else if (arg == "--output-dir") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.OutputRelativeDir = Kite::PathFromUtf8(val);
+            } else if (arg == "--skeleton") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.TargetSkeletonPath = Kite::PathFromUtf8(val);
+            } else if (arg == "--no-clips") {
+                req.ImportClips = false;
+            } else if (arg == "--starter-controller") {
+                req.CreateStarterController = true;
+            } else if (arg == "--no-lods") {
+                req.GenerateLODs = false;
+            } else if (arg == "--engine-plugins") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.EnginePluginRoot = Kite::PathFromUtf8(val);
+            } else if (arg == "--no-lint") {
+                req.RunLint = false;
+            } else if (arg == "--dry-run") {
+                req.DryRun = true;
+            } else if (arg == "--format") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                const std::string lower = ToLowerAscii(val);
+                if (lower != "text" && lower != "json") return 2;
+                format = lower;
+            } else if (arg == "--help" || arg == "-h") {
+                PrintUsage();
+                return 0;
+            } else {
+                std::cerr << "KiteCooker error: Unknown import-animation option '" << arg << "'\n";
+                return 2;
+            }
+        }
+
+        if (req.ProjectPath.empty() || req.SourcePath.empty()) {
+            std::cerr << "KiteCooker error: 'import-animation' requires --project <path.kiteproj> and --source <file_or_dir>\n";
+            return 2;
+        }
+        if (format == "json") {
+            Kite::Log::SetCoreLevel(Kite::LogLevel::Off);
+            Kite::Log::SetClientLevel(Kite::LogLevel::Off);
+        }
+        return EmitImportResult(Kite::AnimationImporter::Import(req), format);
+    }
+
+    int HandleImportMedia(const std::vector<std::string>& args) {
+        Kite::MediaImportRequest req;
+        std::string format = "text";
+
+        for (size_t i = 0; i < args.size(); ++i) {
+            const std::string& arg = args[i];
+            const auto needValue = [&](const std::string& flag, std::string& outVal) -> bool {
+                if (i + 1 >= args.size()) {
+                    std::cerr << "KiteCooker error: Missing value for argument '" << flag << "'\n";
+                    return false;
+                }
+                outVal = args[++i];
+                return true;
+            };
+
+            if (arg == "--project") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.ProjectPath = Kite::PathFromUtf8(val);
+            } else if (arg == "--source") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.SourcePath = Kite::PathFromUtf8(val);
+            } else if (arg == "--kind") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                const std::string lower = ToLowerAscii(val);
+                if (lower == "auto") req.Kind = Kite::MediaAssetKind::Auto;
+                else if (lower == "audio") req.Kind = Kite::MediaAssetKind::Audio;
+                else if (lower == "texture") req.Kind = Kite::MediaAssetKind::Texture;
+                else if (lower == "hdri") req.Kind = Kite::MediaAssetKind::HDRI;
+                else if (lower == "ies") req.Kind = Kite::MediaAssetKind::IES;
+                else if (lower == "lut") req.Kind = Kite::MediaAssetKind::ColorLUT;
+                else if (lower == "vectorfield") req.Kind = Kite::MediaAssetKind::VectorField;
+                else if (lower == "physics-material") req.Kind = Kite::MediaAssetKind::PhysicsMaterial;
+                else {
+                    std::cerr << "KiteCooker error: Invalid --kind '" << val << "'\n";
+                    return 2;
+                }
+            } else if (arg == "--name") {
+                if (!needValue(arg, req.AssetName)) return 2;
+            } else if (arg == "--output") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.OutputRelativePath = Kite::PathFromUtf8(val);
+            } else if (arg == "--descriptor") {
+                req.CreateTextureDescriptor = true;
+            } else if (arg == "--tex-type") {
+                if (!needValue(arg, req.TextureType)) return 2;
+            } else if (arg == "--max-res") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseUintScalar(val, req.MaxTextureResolution)) return 2;
+            } else if (arg == "--friction") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseFloatScalar(val, req.Friction)) return 2;
+            } else if (arg == "--restitution") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseFloatScalar(val, req.Restitution)) return 2;
+            } else if (arg == "--density") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseFloatScalar(val, req.Density)) return 2;
+            } else if (arg == "--surface-tag") {
+                if (!needValue(arg, req.SurfaceTag)) return 2;
+            } else if (arg == "--skip-existing") {
+                req.SkipExisting = true;
+            } else if (arg == "--engine-plugins") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.EnginePluginRoot = Kite::PathFromUtf8(val);
+            } else if (arg == "--no-lint") {
+                req.RunLint = false;
+            } else if (arg == "--dry-run") {
+                req.DryRun = true;
+            } else if (arg == "--format") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                const std::string lower = ToLowerAscii(val);
+                if (lower != "text" && lower != "json") return 2;
+                format = lower;
+            } else if (arg == "--help" || arg == "-h") {
+                PrintUsage();
+                return 0;
+            } else {
+                std::cerr << "KiteCooker error: Unknown import-media option '" << arg << "'\n";
+                return 2;
+            }
+        }
+
+        if (req.ProjectPath.empty()) {
+            std::cerr << "KiteCooker error: 'import-media' requires --project <path.kiteproj>\n";
+            return 2;
+        }
+        if (format == "json") {
+            Kite::Log::SetCoreLevel(Kite::LogLevel::Off);
+            Kite::Log::SetClientLevel(Kite::LogLevel::Off);
+        }
+        return EmitImportResult(Kite::MediaImporter::Import(req), format);
     }
 
 } // namespace
@@ -582,7 +990,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (cmd == "--version") {
-            std::cout << "KiteCooker 0.1.0 (M21)\n";
+            std::cout << "KiteCooker 0.2.0 (Modular Asset Importers)\n";
             return 0;
         }
 
@@ -597,8 +1005,17 @@ int main(int argc, char** argv) {
         if (cmd == "lint") {
             return HandleLint(subArgs);
         }
-        if (cmd == "import") {
-            return HandleImport(subArgs);
+        if (cmd == "import" || cmd == "import-model") {
+            return HandleImportModel(subArgs);
+        }
+        if (cmd == "import-material") {
+            return HandleImportMaterial(subArgs);
+        }
+        if (cmd == "import-animation") {
+            return HandleImportAnimation(subArgs);
+        }
+        if (cmd == "import-media") {
+            return HandleImportMedia(subArgs);
         }
 
         std::cerr << "KiteCooker error: Unknown command '" << cmd << "'\n";
