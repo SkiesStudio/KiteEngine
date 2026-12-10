@@ -1,4 +1,5 @@
 #include "PluginEditorServices.hpp"
+#include "Services/PluginPanelAssetWidgets.hpp"
 #include <Kite/EditorIconAtlas.hpp>
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorWidgets.hpp>
@@ -40,38 +41,6 @@ struct Inspector {
     bool Active = true;
 };
 
-std::string ToLowerAscii(std::string_view text) {
-    std::string out;
-    out.reserve(text.size());
-    for (unsigned char c : text) {
-        out.push_back(static_cast<char>(std::tolower(c)));
-    }
-    return out;
-}
-
-bool MatchesExtensionFilter(const std::filesystem::path& path, const char* extensionFilter) {
-    if (!extensionFilter || extensionFilter[0] == '\0') return true;
-    const std::string ext = ToLowerAscii(path.extension().string());
-    if (ext.empty()) return false;
-
-    std::string_view filter(extensionFilter);
-    std::size_t start = 0;
-    while (start < filter.size()) {
-        std::size_t sep = filter.find_first_of(";,", start);
-        if (sep == std::string_view::npos) sep = filter.size();
-        std::string_view token = filter.substr(start, sep - start);
-        while (!token.empty() && (token.front() == ' ' || token.front() == '*')) token.remove_prefix(1);
-        while (!token.empty() && token.back() == ' ') token.remove_suffix(1);
-        if (!token.empty()) {
-            const std::string lowerTok = ToLowerAscii(token);
-            if (lowerTok == ".*" || lowerTok == ext) return true;
-            if (lowerTok.front() != '.' && ("." + lowerTok) == ext) return true;
-        }
-        start = sep + 1;
-    }
-    return false;
-}
-
 ImVec4 ToneToColor(SDK::EditorPanelTone tone) {
     switch (tone) {
         case SDK::EditorPanelTone::Muted:   return EditorTheme::TextMuted;
@@ -96,7 +65,8 @@ struct PluginEditorServices::State : std::enable_shared_from_this<State> {
     std::uint64_t DrawingOwner = 0;
     ImVec2 LastPopoverAnchor{0.0f, 0.0f};
     bool HasPopoverAnchor = false;
-    bool ActivePopoverPushedStyle = false;
+    ToolPopoverHostState ToolPopoverHost{};
+    AssetPickerPopupState AssetPickerPopup{};
     float ViewportView[16]{};
     float ViewportProj[16]{};
     float ViewportRect[4]{};
@@ -279,22 +249,8 @@ bool PluginEditorServices::Bind(std::string& error) {
     toolHost.AssetPicker = [](void* user, const char* label, char* pathBuffer, std::uint32_t bufferBytes, const char* extensionFilter) -> bool {
         return Checked([&] {
             auto* state = static_cast<State*>(user);
-            if (!state || !state->CanDraw() || !label || !pathBuffer || bufferBytes == 0u) return false;
-            bool changed = ImGui::InputText(label, pathBuffer, static_cast<std::size_t>(bufferBytes));
-            if (ImGui::BeginDragDropTarget()) {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
-                    const char* rawPath = static_cast<const char*>(payload->Data);
-                    if (rawPath && MatchesExtensionFilter(std::filesystem::path(rawPath), extensionFilter)) {
-                        std::strncpy(pathBuffer, rawPath, static_cast<std::size_t>(bufferBytes) - 1u);
-                        pathBuffer[bufferBytes - 1u] = '\0';
-                        changed = true;
-                    }
-                }
-                ImGui::EndDragDropTarget();
-            }
-            if (extensionFilter && extensionFilter[0] != '\0' && ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Drop asset from Content Browser (%s)", extensionFilter);
-            }
+            if (!state || !state->CanDraw()) return false;
+            const bool changed = DrawHostAssetDropPicker(state->AssetPickerPopup, label, pathBuffer, bufferBytes, extensionFilter);
             state->Changed |= changed;
             return changed;
         });
@@ -656,36 +612,8 @@ bool PluginEditorServices::Bind(std::string& error) {
                                    const char* extensionFilter) -> bool {
         return Checked([&] {
             auto* state = static_cast<State*>(user);
-            if (!state || !state->CanDraw() || !label || !pathBuffer || bufferBytes == 0u) return false;
-            ImGui::PushID(label);
-            const float avail = std::max(80.0f, ImGui::GetContentRegionAvail().x);
-            const float clearW = (pathBuffer[0] != '\0') ? 24.0f : 0.0f;
-            ImGui::SetNextItemWidth(std::max(60.0f, avail - clearW - (clearW > 0.0f ? 4.0f : 0.0f)));
-            ImGui::PushStyleColor(ImGuiCol_FrameBg, EditorTheme::BgInput);
-            bool changed = ImGui::InputText(label, pathBuffer, static_cast<std::size_t>(bufferBytes));
-            ImGui::PopStyleColor();
-            if (ImGui::BeginDragDropTarget()) {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
-                    const char* rawPath = static_cast<const char*>(payload->Data);
-                    if (rawPath && MatchesExtensionFilter(std::filesystem::path(rawPath), extensionFilter)) {
-                        std::strncpy(pathBuffer, rawPath, static_cast<std::size_t>(bufferBytes) - 1u);
-                        pathBuffer[bufferBytes - 1u] = '\0';
-                        changed = true;
-                    }
-                }
-                ImGui::EndDragDropTarget();
-            }
-            if (extensionFilter && extensionFilter[0] != '\0' && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-                ImGui::SetTooltip("Drop asset from Content Browser (%s)", extensionFilter);
-            }
-            if (clearW > 0.0f) {
-                ImGui::SameLine(0.0f, 4.0f);
-                if (ImGui::Button("X##ClearAsset", ImVec2(clearW, 0.0f))) {
-                    pathBuffer[0] = '\0';
-                    changed = true;
-                }
-            }
-            ImGui::PopID();
+            if (!state || !state->CanDraw()) return false;
+            const bool changed = DrawHostAssetDropPicker(state->AssetPickerPopup, label, pathBuffer, bufferBytes, extensionFilter);
             state->Changed |= changed;
             return changed;
         });
@@ -757,7 +685,7 @@ bool PluginEditorServices::Bind(std::string& error) {
         Checked([&] {
             auto* state = static_cast<State*>(user);
             if (!state || !state->CanDraw() || !id) return false;
-            ImGui::OpenPopup(id);
+            HandleOpenToolPopover(state->ToolPopoverHost, state->LastPopoverAnchor, state->HasPopoverAnchor, id);
             return true;
         });
     };
@@ -765,35 +693,14 @@ bool PluginEditorServices::Bind(std::string& error) {
         return Checked([&] {
             auto* state = static_cast<State*>(user);
             if (!state || !state->CanDraw() || !id) return false;
-            if (state->HasPopoverAnchor) {
-                ImGui::SetNextWindowPos(state->LastPopoverAnchor, ImGuiCond_Appearing);
-            }
-            ImGui::SetNextWindowSizeConstraints(ImVec2(270.0f, 80.0f), ImVec2(340.0f, 520.0f));
-            ImGui::PushStyleColor(ImGuiCol_PopupBg, EditorTheme::BgElevated);
-            ImGui::PushStyleColor(ImGuiCol_Border, EditorTheme::BorderStrong);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
-            const bool open = ImGui::BeginPopup(id, ImGuiWindowFlags_AlwaysAutoResize);
-            if (!open) {
-                ImGui::PopStyleVar(2);
-                ImGui::PopStyleColor(2);
-                state->ActivePopoverPushedStyle = false;
-                return false;
-            }
-            state->ActivePopoverPushedStyle = true;
-            return true;
+            return HandleBeginToolPopover(state->ToolPopoverHost, id);
         });
     };
     panelHost.EndToolPopover = [](void* user) {
         Checked([&] {
             auto* state = static_cast<State*>(user);
             if (!state || !state->CanDraw()) return false;
-            ImGui::EndPopup();
-            if (state->ActivePopoverPushedStyle) {
-                ImGui::PopStyleVar(2);
-                ImGui::PopStyleColor(2);
-                state->ActivePopoverPushedStyle = false;
-            }
+            HandleEndToolPopover(state->ToolPopoverHost);
             return true;
         });
     };
