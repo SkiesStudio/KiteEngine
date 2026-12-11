@@ -19,6 +19,30 @@
 
 namespace Kite {
     namespace {
+        MaterialInspectorControls::GenerateHeightFromNormalFn g_GenerateHeightFromNormalHook = nullptr;
+
+        std::filesystem::path DeriveSynthesizedHeightPath(const std::filesystem::path& normalPath) {
+            const std::string stem = normalPath.stem().generic_string();
+            std::string lowerStem = stem;
+            std::transform(lowerStem.begin(), lowerStem.end(), lowerStem.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            std::string baseStem = stem;
+            for (std::string_view suffix : {"_normal", "_nrm", "_n"}) {
+                if (lowerStem.size() > suffix.size() &&
+                    std::string_view(lowerStem).ends_with(suffix)) {
+                    baseStem = stem.substr(0, stem.size() - suffix.size());
+                    break;
+                }
+            }
+            return normalPath.parent_path() / (baseStem + "_H.png");
+        }
+    } // namespace
+
+    void MaterialInspectorControls::SetGenerateHeightFromNormalHook(GenerateHeightFromNormalFn fn) {
+        g_GenerateHeightFromNormalHook = fn;
+    }
+
+    namespace {
         std::string Lower(std::string value) {
             std::transform(value.begin(),value.end(),value.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
             return value;
@@ -110,6 +134,17 @@ namespace Kite {
             m.EmissionIntensity = temp.GetEmissionIntensity();
             m.UVScale = temp.GetUVScale();
             m.UVOffset = temp.GetUVOffset();
+            m.HeightPath = temp.GetHeightPath();
+            m.UseHeightMap = temp.IsHeightMapEnabled();
+            m.ReliefMode = temp.GetReliefMode();
+            m.HeightScale = temp.GetHeightScale();
+            m.ParallaxMinSteps = temp.GetParallaxMinSteps();
+            m.ParallaxMaxSteps = temp.GetParallaxMaxSteps();
+            m.ParallaxReferencePlane = temp.GetParallaxReferencePlane();
+            m.POMSelfShadowStrength = temp.GetPOMSelfShadowStrength();
+            m.DisplacementMagnitude = temp.GetDisplacementMagnitude();
+            m.DisplacementCenter = temp.GetDisplacementCenter();
+            m.PackORMHeightInAlpha = temp.GetPackORMHeightInAlpha();
         }
     }
 
@@ -552,6 +587,151 @@ namespace Kite {
             Tooltip("Detail normal texture UV translation offset.");
             EndGroup();
         }
+        if (BeginGroup("Height, POM & Displacement")) {
+            const char* reliefModes[] = {
+                "None (Flat Normal)",
+                "Parallax Occlusion (POM)",
+                "Nanite Tessellation",
+                "Auto (Tessellate or POM)"
+            };
+            int reliefIdx = static_cast<int>(m.ReliefMode);
+            if (reliefIdx < 0 || reliefIdx > 3) reliefIdx = 0;
+            Row("Relief Mode");
+            if (ImGui::Combo("##ReliefMode", &reliefIdx, reliefModes, 4)) {
+                m.ReliefMode = static_cast<MaterialReliefMode>(reliefIdx);
+                changed = true;
+            }
+            Tooltip("Surface depth relief technique: flat normal only, ray-marched POM, Nanite tessellation, or Auto.");
+
+            Row("Height Map (R)");
+            changed |= TextureSlot("Height", m.HeightPath, m.UseHeightMap, [&](const auto& p) {
+                AssignTexture(m.HeightPath, m.UseHeightMap, p);
+            });
+            Tooltip("Linear height / displacement map (single-channel float R, or packed in ORM.A [0..250]).");
+
+            Row("Pack ORM.A Height");
+            changed |= ImGui::Checkbox("##PackORMHeight", &m.PackORMHeightInAlpha);
+            Tooltip("Pack or sample linear height from ORM alpha channel [0..250] when ORM map is bound.");
+
+            if (g_GenerateHeightFromNormalHook) {
+                Row("Height Synthesis");
+                const bool canSynthesize = m.UseNormalMap && !m.NormalPath.empty();
+                ImGui::BeginDisabled(!canSynthesize);
+                if (ImGui::Button("Generate Height from Normal")) {
+                    const std::filesystem::path resolvedNormal = FileSystem::ResolveAssetPath(m.NormalPath);
+                    std::filesystem::path optionalOrm;
+                    if (m.TextureMode == TextureMode::PackedORM && m.UseORMMap && !m.ORMPath.empty()) {
+                        optionalOrm = FileSystem::ResolveAssetPath(m.ORMPath);
+                    } else if (m.UseAOMap && !m.AOPath.empty()) {
+                        optionalOrm = FileSystem::ResolveAssetPath(m.AOPath);
+                    }
+                    const std::filesystem::path outHeightPath = DeriveSynthesizedHeightPath(resolvedNormal);
+                    std::string synthErr;
+                    if (g_GenerateHeightFromNormalHook(resolvedNormal, optionalOrm, outHeightPath, synthErr)) {
+                        AssignTexture(m.HeightPath, m.UseHeightMap, RelativePath(outHeightPath));
+                        if (m.ReliefMode == MaterialReliefMode::None) {
+                            m.ReliefMode = MaterialReliefMode::ParallaxOcclusion;
+                        }
+                        m_Error.clear();
+                        changed = true;
+                    } else {
+                        m_Error = synthErr.empty() ? "Height synthesis from normal failed." : synthErr;
+                    }
+                }
+                ImGui::EndDisabled();
+                Tooltip(canSynthesize
+                    ? "Synthesize a periodic Poisson-integrated *_H.png height map from the assigned Normal (+ optional AO/ORM)."
+                    : "Assign and enable a Normal Map first to synthesize a height map.");
+            }
+
+            const bool reliefInactive = (m.ReliefMode == MaterialReliefMode::None);
+            ImGui::BeginDisabled(reliefInactive);
+            Row("Height Scale");
+            if (ImGui::SliderFloat("##HeightScale", &m.HeightScale,
+                                   MaterialParameterBounds::MinHeightScale,
+                                   MaterialParameterBounds::MaxHeightScale, "%.3f")) {
+                m.HeightScale = MaterialParameterBounds::ClampFinite(
+                    m.HeightScale, MaterialParameterBounds::MinHeightScale,
+                    MaterialParameterBounds::MaxHeightScale, MaterialParameterBounds::DefaultHeightScale);
+                changed = true;
+            }
+            Tooltip("Parallax Occlusion depth scale in UV-surface units.");
+
+            Row("Parallax Min Steps");
+            if (ImGui::SliderInt("##ParallaxMinSteps", &m.ParallaxMinSteps,
+                                 MaterialParameterBounds::MinParallaxSteps,
+                                 MaterialParameterBounds::MaxParallaxSteps)) {
+                m.ParallaxMinSteps = std::clamp(
+                    m.ParallaxMinSteps, MaterialParameterBounds::MinParallaxSteps,
+                    MaterialParameterBounds::MaxParallaxSteps);
+                m.ParallaxMaxSteps = std::clamp(
+                    std::max(m.ParallaxMaxSteps, m.ParallaxMinSteps),
+                    m.ParallaxMinSteps, MaterialParameterBounds::MaxParallaxSteps);
+                changed = true;
+            }
+            Tooltip("Minimum ray-march steps for front-facing surfaces.");
+
+            Row("Parallax Max Steps");
+            if (ImGui::SliderInt("##ParallaxMaxSteps", &m.ParallaxMaxSteps,
+                                 m.ParallaxMinSteps, MaterialParameterBounds::MaxParallaxSteps)) {
+                m.ParallaxMaxSteps = std::clamp(
+                    m.ParallaxMaxSteps, m.ParallaxMinSteps,
+                    MaterialParameterBounds::MaxParallaxSteps);
+                changed = true;
+            }
+            Tooltip("Maximum ray-march steps for grazing-angle POM silhouettes.");
+
+            Row("Reference Plane");
+            if (ImGui::SliderFloat("##ParallaxRefPlane", &m.ParallaxReferencePlane,
+                                   MaterialParameterBounds::MinParallaxReferencePlane,
+                                   MaterialParameterBounds::MaxParallaxReferencePlane, "%.2f")) {
+                m.ParallaxReferencePlane = MaterialParameterBounds::ClampFinite(
+                    m.ParallaxReferencePlane, MaterialParameterBounds::MinParallaxReferencePlane,
+                    MaterialParameterBounds::MaxParallaxReferencePlane,
+                    MaterialParameterBounds::DefaultParallaxReferencePlane);
+                changed = true;
+            }
+            Tooltip("Zero-parallax reference height [0=extrude out, 0.5=centered, 1=push in].");
+
+            Row("POM Self-Shadow");
+            if (ImGui::SliderFloat("##POMSelfShadow", &m.POMSelfShadowStrength,
+                                   MaterialParameterBounds::MinPOMSelfShadowStrength,
+                                   MaterialParameterBounds::MaxPOMSelfShadowStrength, "%.2f")) {
+                m.POMSelfShadowStrength = MaterialParameterBounds::ClampFinite(
+                    m.POMSelfShadowStrength, MaterialParameterBounds::MinPOMSelfShadowStrength,
+                    MaterialParameterBounds::MaxPOMSelfShadowStrength,
+                    MaterialParameterBounds::DefaultPOMSelfShadowStrength);
+                changed = true;
+            }
+            Tooltip("Horizon self-shadowing intensity cast along the directional sun light inside relief valleys.");
+
+            Row("Displace Mag (m)");
+            if (ImGui::SliderFloat("##DisplaceMag", &m.DisplacementMagnitude,
+                                   MaterialParameterBounds::MinDisplacementMagnitude,
+                                   MaterialParameterBounds::MaxDisplacementMagnitude, "%.3f")) {
+                m.DisplacementMagnitude = MaterialParameterBounds::ClampFinite(
+                    m.DisplacementMagnitude, MaterialParameterBounds::MinDisplacementMagnitude,
+                    MaterialParameterBounds::MaxDisplacementMagnitude,
+                    MaterialParameterBounds::DefaultDisplacementMagnitude);
+                changed = true;
+            }
+            Tooltip("Geometric world-space displacement amplitude (meters) used by Nanite Tessellation and Auto mode.");
+
+            Row("Displace Center");
+            if (ImGui::SliderFloat("##DisplaceCenter", &m.DisplacementCenter,
+                                   MaterialParameterBounds::MinDisplacementCenter,
+                                   MaterialParameterBounds::MaxDisplacementCenter, "%.2f")) {
+                m.DisplacementCenter = MaterialParameterBounds::ClampFinite(
+                    m.DisplacementCenter, MaterialParameterBounds::MinDisplacementCenter,
+                    MaterialParameterBounds::MaxDisplacementCenter,
+                    MaterialParameterBounds::DefaultDisplacementCenter);
+                changed = true;
+            }
+            Tooltip("Neutral height value [0..1] mapped to zero geometric displacement offset.");
+            ImGui::EndDisabled();
+
+            EndGroup();
+        }
         if (BeginGroup("UV")) {
             Row("Tiling");
             if (ImGui::DragFloat2("##Tiling",glm::value_ptr(m.UVScale),0.05f,-1000,1000)) {
@@ -622,6 +802,7 @@ namespace Kite {
                 AssignTexture(m.DetailMaskPath,m.UseDetailMaskMap,"");
                 AssignTexture(m.ClearcoatPath,m.UseClearcoatMap,"");
                 AssignTexture(m.AnisotropyFlowPath,m.UseAnisotropyFlowMap,"");
+                AssignTexture(m.HeightPath,m.UseHeightMap,"");
                 changed=true;
             }
             EndGroup();

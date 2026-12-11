@@ -322,6 +322,15 @@ bool PluginEditorServices::Bind(std::string& error) {
             return state->SceneHostCallbacks.CreateEntityWithComponent(owner, sceneId, displayName, typeId, outEntityUUID);
         });
     };
+    panelHost.SelectAsset = [](void* user, const char* assetPath) -> bool {
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->Access() || !state->SceneHostCallbacks.SelectAsset || !assetPath || assetPath[0] == '\0') {
+                return false;
+            }
+            return state->SceneHostCallbacks.SelectAsset(assetPath);
+        });
+    };
     panelHost.SectionHeader = [](void* user, const char* label, bool defaultOpen) -> bool {
         return Checked([&] {
             auto* state = static_cast<State*>(user);

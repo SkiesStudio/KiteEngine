@@ -29,6 +29,8 @@
 #include <Kite/AssetManager.hpp>
 #include <Kite/MaterialCache.hpp>
 #include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MaterialInspectorControls.hpp>
+#include <Kite/HeightFromNormalSolver.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/VFXAssetCodec.hpp>
 #include <Kite/SceneExtraction.hpp>
@@ -344,6 +346,14 @@ void EditorLayer::OnAttach() {
     m_SceneHierarchyPanel.SetOpenAnimationStudioCallback([this](const std::filesystem::path& path) {
         OpenAnimationDocument(path);
     });
+    Kite::MaterialInspectorControls::SetGenerateHeightFromNormalHook(
+        [](const std::filesystem::path& normalPath,
+           const std::filesystem::path& optionalOrmPath,
+           const std::filesystem::path& outHeightPath,
+           std::string& outError) -> bool {
+            return Kite::HeightSynthesis::SynthesizeHeightPngFromNormalFile(
+                normalPath, optionalOrmPath, outHeightPath, 2048u, outError);
+        });
 
     // Register Plugin Component Drawers (Dispatched via PluginSession / EditorServices)
     m_SceneHierarchyPanel.SetCustomComponentDrawer([this](Kite::Entity entity) {
@@ -444,6 +454,10 @@ void EditorLayer::OnAttach() {
             if (outUUID) *outUUID = uuid;
             UpdateWindowTitle();
             return true;
+        },
+        [this](const char* assetPath) -> bool {
+            if (!assetPath || assetPath[0] == '\0') return false;
+            return SelectAssetByPath(Kite::PathFromUtf8(assetPath));
         }
     });
     if (!Kite::Application::IsExternalShutdownRequested()) {

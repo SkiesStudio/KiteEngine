@@ -6,6 +6,7 @@ add_library(KiteCookerLib STATIC
     src/AssetLinter.cpp
     src/AssetLinter_Animation.cpp
     src/AssetLinter_Atmosphere.cpp
+    src/AssetLinter_M51.cpp
     src/AssetLinter_Nanite.cpp
     src/AssetLinter_RayTracing.cpp
     src/AssetLinter_Terrain.cpp
@@ -26,6 +27,7 @@ add_library(KiteCookerLib STATIC
     src/PoseSearchCooker.cpp
     src/ProjectCooker.cpp
     src/ShaderPrewarmer.cpp
+    src/ShaderPrewarmer_M51.cpp
     src/ShaderPrewarmer_RayTracing.cpp
     src/ShaderPrewarmer_Terrain.cpp
     src/ShaderPrewarmer_Water.cpp

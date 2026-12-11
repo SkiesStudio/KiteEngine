@@ -136,6 +136,7 @@ struct MockHostState {
     int UnregisterIconCalls = 0;
     std::string LastRegisteredIcon;
     std::string LastUnregisteredIcon;
+    std::string LastSelectedAsset;
 };
 
 } // namespace
@@ -263,6 +264,12 @@ int main() {
         host.CompactSliderInt = [](void* u, const char*, std::int32_t*, std::int32_t, std::int32_t, float) -> bool {
             ++static_cast<MockHostState*>(u)->CompactIntCalls;
             return true;
+        };
+        host.SelectAsset = [](void* u, const char* path) -> bool {
+            if (!path || path[0] == '\0') return false;
+            auto* h = static_cast<MockHostState*>(u);
+            h->LastSelectedAsset = path;
+            return std::string_view(path) != "missing.kiteasset";
         };
         session.SetEditorPanelHost(&host, {});
 
@@ -572,6 +579,12 @@ int main() {
             ok &= Check(svc->SelectEntity(svc->User, owner, sceneId, ent2) == Kite::SDK::EditorPanelStatus::Ok &&
                             hostState.LastSelectedUUID == ent2,
                         "SelectEntity must forward to Editor host");
+
+            ok &= Check(svc->SelectAsset(svc->User, owner, "materials/Stone.kiteasset") == Kite::SDK::EditorPanelStatus::Ok &&
+                            hostState.LastSelectedAsset == "materials/Stone.kiteasset" &&
+                            svc->SelectAsset(svc->User, owner, "missing.kiteasset") == Kite::SDK::EditorPanelStatus::NotFound &&
+                            svc->SelectAsset(svc->User, owner, "") == Kite::SDK::EditorPanelStatus::InvalidArgument,
+                        "SelectAsset must forward valid paths and enforce NotFound / InvalidArgument status");
 
             // Unload/stop plugin and verify automatic cleanup
             plugin.Stop();

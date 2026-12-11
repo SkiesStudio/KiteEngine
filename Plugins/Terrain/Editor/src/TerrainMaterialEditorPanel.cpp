@@ -1,5 +1,4 @@
 #include "TerrainEditorInternal.hpp"
-#include <KiteTerrainEditor/TerrainMaterialAssetImport.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -50,8 +49,17 @@ void SyncMaterialBuffersFromRuntime(TerrainEditorState& st, const void* terrainC
     }
     (void)kite_terrain_get_layer_rules(
         terrainComp, layerIdx, &st.MatSlopeMin, &st.MatSlopeMax, &st.MatHeightMin, &st.MatHeightMax);
-    if (st.LoadedMatComp != terrainComp || st.LoadedMatLayer != static_cast<std::int32_t>(layerIdx)) {
+    char linkedAsset[512]{};
+    bool syncFromAsset = false;
+    if (kite_terrain_get_layer_material_asset(
+            terrainComp, layerIdx, linkedAsset, sizeof(linkedAsset), &syncFromAsset)) {
+        CopyCStringTrunc(st.MatAssetBuf, sizeof(st.MatAssetBuf), linkedAsset);
+        st.MatLinkSyncEnabled = syncFromAsset && linkedAsset[0] != '\0';
+    } else {
         st.MatAssetBuf[0] = '\0';
+        st.MatLinkSyncEnabled = false;
+    }
+    if (st.LoadedMatComp != terrainComp || st.LoadedMatLayer != static_cast<std::int32_t>(layerIdx)) {
         st.MatStatusMsg.clear();
         st.MatStatusIsError = false;
     }
@@ -65,48 +73,15 @@ bool ApplyMaterialAssetToLayerInternal(TerrainEditorState& st,
                                        const char* materialAssetPath,
                                        std::string& outStatus,
                                        bool& outIsError) {
+    (void)st;
     outStatus.clear();
     outIsError = false;
-    if (!terrainComp || layerIdx >= 8u) {
-        outStatus = "Invalid terrain target or layer index";
-        outIsError = true;
-        return false;
-    }
-
-    KiteTerrainEditor::TerrainLayerMaterialResolution resolved{};
-    std::string err;
-    if (!KiteTerrainEditor::ResolveMaterialAssetForTerrainLayer(
-            st.AssetIO, st.Owner, materialAssetPath, resolved, err)) {
-        outStatus = err.empty() ? "Failed resolving Material .kiteasset" : err;
-        outIsError = true;
-        return false;
-    }
-
-    char tagBuf[64]{"Terrain"};
-    (void)kite_terrain_get_layer_material(
-        terrainComp, layerIdx,
-        nullptr, 0u,
-        tagBuf, sizeof(tagBuf),
-        nullptr, 0u,
-        nullptr, 0u,
-        nullptr, 0u,
-        nullptr, nullptr, nullptr, nullptr);
-    if (tagBuf[0] == '\0') {
-        CopyCStringTrunc(tagBuf, sizeof(tagBuf), "Terrain");
-    }
-
-    if (!kite_terrain_set_layer_material(
-            terrainComp, layerIdx,
-            resolved.Name.c_str(), tagBuf,
-            resolved.AlbedoPath.c_str(), resolved.NormalPath.c_str(), resolved.OrmPath.c_str(),
-            resolved.AlbedoRgb, resolved.TilingScale, resolved.RoughnessScale, resolved.MetallicScale)) {
-        outStatus = "Failed applying resolved material to terrain layer";
-        outIsError = true;
-        return false;
-    }
-
-    outStatus = resolved.StatusMessage;
-    return true;
+    char statusBuf[512]{};
+    const bool ok = kite_terrain_apply_material_asset_to_layer(
+        terrainComp, layerIdx, materialAssetPath, true, statusBuf, sizeof(statusBuf));
+    outStatus = statusBuf;
+    outIsError = !ok;
+    return ok;
 }
 
 } // namespace
@@ -164,6 +139,9 @@ void DrawTerrainMaterialEditorPopover(const Kite::SDK::EditorPanelService* panel
         }
         if (matPicked) {
             if (st.MatAssetBuf[0] == '\0') {
+                (void)kite_terrain_set_layer_material_asset(
+                    terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer), "", false);
+                st.MatLinkSyncEnabled = false;
                 st.MatStatusMsg.clear();
                 st.MatStatusIsError = false;
             } else if (EndsWithKiteAssetInsensitive(st.MatAssetBuf)) {
@@ -171,6 +149,59 @@ void DrawTerrainMaterialEditorPopover(const Kite::SDK::EditorPanelService* panel
                         st, terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer),
                         st.MatAssetBuf, st.MatStatusMsg, st.MatStatusIsError)) {
                     SyncMaterialBuffersFromRuntime(st, terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer));
+                }
+            }
+        }
+        const std::uint32_t activeLayerIdx = static_cast<std::uint32_t>(st.SelectedMatLayer);
+        if (panels->TextColored) {
+            if (st.MatAssetBuf[0] != '\0') {
+                const char* slash = std::strrchr(st.MatAssetBuf, '/');
+                const char* bslash = std::strrchr(st.MatAssetBuf, '\\');
+                const char* base = (slash && bslash) ? (slash > bslash ? slash + 1 : bslash + 1)
+                                   : (slash ? slash + 1 : (bslash ? bslash + 1 : st.MatAssetBuf));
+                char badge[600]{};
+                std::snprintf(badge, sizeof(badge), "%s: %s",
+                              st.MatLinkSyncEnabled ? "Linked" : "Local Override", base);
+                panels->TextColored(
+                    panels->User, owner,
+                    st.MatLinkSyncEnabled ? Kite::SDK::EditorPanelTone::Accent : Kite::SDK::EditorPanelTone::Warning,
+                    badge);
+            } else {
+                panels->TextColored(panels->User, owner, Kite::SDK::EditorPanelTone::Muted, "Local Override (unlinked)");
+            }
+        }
+        if (st.MatAssetBuf[0] != '\0' && panels->Button) {
+            if (panels->BeginDisabled) panels->BeginDisabled(panels->User, owner, panels->SelectAsset == nullptr);
+            if (panels->Button(panels->User, owner, "Open Material Asset")) {
+                if (panels->SelectAsset &&
+                    panels->SelectAsset(panels->User, owner, st.MatAssetBuf) != Kite::SDK::EditorPanelStatus::Ok) {
+                    st.MatStatusMsg = "Could not locate Material asset in project browser";
+                    st.MatStatusIsError = true;
+                }
+            }
+            if (panels->EndDisabled) panels->EndDisabled(panels->User, owner);
+            if (panels->SameLine) panels->SameLine(panels->User, owner, 6.0f);
+            if (panels->Button(panels->User, owner, "Sync Now")) {
+                std::string syncStatus;
+                bool syncErr = false;
+                if (ApplyMaterialAssetToLayerInternal(
+                        st, terrainComp, activeLayerIdx, st.MatAssetBuf, syncStatus, syncErr)) {
+                    SyncMaterialBuffersFromRuntime(st, terrainComp, activeLayerIdx);
+                    st.MatStatusMsg = syncStatus.empty() ? "Synced linked Material asset into layer" : syncStatus;
+                    st.MatStatusIsError = syncErr;
+                } else {
+                    st.MatStatusMsg = syncStatus.empty() ? "Failed syncing linked Material asset" : syncStatus;
+                    st.MatStatusIsError = true;
+                }
+            }
+            if (st.MatLinkSyncEnabled) {
+                if (panels->SameLine) panels->SameLine(panels->User, owner, 6.0f);
+                if (panels->Button(panels->User, owner, "Override Locally")) {
+                    if (kite_terrain_set_layer_material_asset(terrainComp, activeLayerIdx, st.MatAssetBuf, false)) {
+                        st.MatLinkSyncEnabled = false;
+                        st.MatStatusMsg = "Switched layer to Local Override";
+                        st.MatStatusIsError = false;
+                    }
                 }
             }
         }
@@ -217,6 +248,11 @@ void DrawTerrainMaterialEditorPopover(const Kite::SDK::EditorPanelService* panel
         changed |= panels->DragFloat(panels->User, owner, "Metallic Scale", &st.MatMetallic, 0.02f);
     }
     if (changed && !appliedMaterialViaAlbedoDrop) {
+        if (st.MatLinkSyncEnabled) {
+            (void)kite_terrain_set_layer_material_asset(
+                terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer), st.MatAssetBuf, false);
+            st.MatLinkSyncEnabled = false;
+        }
         (void)kite_terrain_set_layer_material(
             terrainComp, static_cast<std::uint32_t>(st.SelectedMatLayer),
             st.MatNameBuf, st.MatTagBuf, st.MatAlbedoBuf, st.MatNormalBuf, st.MatOrmBuf,

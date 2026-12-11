@@ -68,12 +68,14 @@ namespace Kite {
         m_Cylinder = RHIMesh::CreateCylinder(BuiltinMeshes[2].Radius, BuiltinMeshes[2].Height, BuiltinMeshes[2].Segments);
         m_Cone = RHIMesh::CreateCone(BuiltinMeshes[3].Radius, BuiltinMeshes[3].Height, BuiltinMeshes[3].Segments);
         m_Plane = RHIMesh::CreatePlane(BuiltinMeshes[4].Size, BuiltinMeshes[4].Size, 1, 1);
+        m_SubdividedPlane = RHIMesh::CreatePlane(BuiltinMeshes[4].Size, BuiltinMeshes[4].Size, 32u, 32u);
 
         if (m_Cube) m_MeshCache["builtin://cube"] = m_Cube;
         if (m_Sphere) m_MeshCache["builtin://sphere"] = m_Sphere;
         if (m_Cylinder) m_MeshCache["builtin://cylinder"] = m_Cylinder;
         if (m_Cone) m_MeshCache["builtin://cone"] = m_Cone;
         if (m_Plane) m_MeshCache["builtin://plane"] = m_Plane;
+        if (m_SubdividedPlane) m_MeshCache["builtin://subdivided_plane"] = m_SubdividedPlane;
 
         if (!m_Cube || !m_Sphere || !m_Cylinder || !m_Cone || !m_Plane) {
             Shutdown();
@@ -90,6 +92,7 @@ namespace Kite {
         m_Cylinder.reset();
         m_Cone.reset();
         m_Plane.reset();
+        m_SubdividedPlane.reset();
         m_Initialized = false;
     }
 
@@ -116,6 +119,11 @@ namespace Kite {
     std::shared_ptr<RHIMesh> RHIMeshRegistry::GetPlane() {
         if ((!m_Plane || !m_Plane->IsValid()) && !Init()) return nullptr;
         return m_Plane;
+    }
+
+    std::shared_ptr<RHIMesh> RHIMeshRegistry::GetSubdividedPlane() {
+        if ((!m_SubdividedPlane || !m_SubdividedPlane->IsValid()) && !Init()) return nullptr;
+        return m_SubdividedPlane;
     }
 
     std::shared_ptr<RHIMesh> RHIMeshRegistry::GetMesh(const std::string& key) const {
@@ -161,6 +169,11 @@ namespace Kite {
         }
 
         // Built-in standard primitive aliases
+        if (assetPath == "builtin://subdivided_plane") {
+            auto subPlane = GetSubdividedPlane();
+            if (subPlane) m_MeshCache[assetPath] = subPlane;
+            return subPlane;
+        }
         if (ParseBuiltinMesh(assetPath) == BuiltinMeshId::Plane) {
             auto plane = GetPlane();
             if (plane) m_MeshCache[assetPath] = plane;

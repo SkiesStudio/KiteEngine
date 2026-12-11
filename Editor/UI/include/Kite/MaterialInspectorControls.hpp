@@ -9,6 +9,14 @@ namespace Kite {
     struct SceneRenderSettings;
     class MaterialInspectorControls {
     public:
+        using GenerateHeightFromNormalFn = bool (*)(
+            const std::filesystem::path& normalPath,
+            const std::filesystem::path& optionalOrmPath,
+            const std::filesystem::path& outHeightPath,
+            std::string& outError);
+
+        static void SetGenerateHeightFromNormalHook(GenerateHeightFromNormalFn fn);
+
         bool Draw(MaterialComponent& material, const SceneRenderSettings* activeViewSettings = nullptr);
         static std::vector<std::filesystem::path> FindTextures(const std::filesystem::path& root);
         bool TextureSlot(const char* id, std::string& path, bool& enabled,

@@ -32,6 +32,16 @@ namespace Kite {
         float SlopeMaxDeg = 90.0f;
         float HeightMin = -10000.0f;
         float HeightMax = 10000.0f;
+        // M51 Material 3.0 layer metadata (optional M51L KTDC section)
+        std::string MaterialPath;
+        std::string HeightPath;
+        std::string DetailNormalPath;
+        bool SyncFromMaterialAsset = false;
+        float NormalStrength = 1.0f;
+        float HeightScale = 0.04f;
+        float DisplacementMagnitude = 0.0f;
+        float DisplacementCenter = 0.5f;
+        uint32_t ReliefMode = 0u;
     };
 
     struct ParsedPassiveTerrainV2 {

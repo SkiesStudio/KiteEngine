@@ -37,6 +37,7 @@ MODULE_IMPORT bool kite_terrain_set_layer_material(void*, std::uint32_t, const c
 MODULE_IMPORT bool kite_terrain_get_layer_material_asset(const void*, std::uint32_t, char*, std::uint32_t, bool*) noexcept;
 MODULE_IMPORT bool kite_terrain_set_layer_material_asset(void*, std::uint32_t, const char*, bool) noexcept;
 MODULE_IMPORT bool kite_terrain_sync_linked_materials(void*, bool) noexcept;
+MODULE_IMPORT bool kite_terrain_apply_material_asset_to_layer(void*, std::uint32_t, const char*, bool, char*, std::uint32_t) noexcept;
 MODULE_IMPORT bool kite_terrain_set_layer_count(void*, std::uint32_t) noexcept;
 MODULE_IMPORT bool kite_terrain_get_layer_rules(const void*, std::uint32_t, float*, float*, float*, float*) noexcept;
 MODULE_IMPORT bool kite_terrain_set_layer_rules(void*, std::uint32_t, float, float, float, float) noexcept;
@@ -140,6 +141,7 @@ struct TerrainEditorState {
     char MatOrmBuf[512]{};
     std::string MatStatusMsg;
     bool MatStatusIsError = false;
+    bool MatLinkSyncEnabled = false;
     float MatColorRgba4[4]{0.38f, 0.52f, 0.28f, 1.0f};
     float MatTiling = 0.25f;
     float MatRoughness = 1.0f;

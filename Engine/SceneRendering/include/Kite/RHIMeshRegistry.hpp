@@ -41,6 +41,7 @@ namespace Kite {
         KITE_API std::shared_ptr<RHI::RHIMesh> GetCylinder();
         KITE_API std::shared_ptr<RHI::RHIMesh> GetCone();
         KITE_API std::shared_ptr<RHI::RHIMesh> GetPlane();
+        KITE_API std::shared_ptr<RHI::RHIMesh> GetSubdividedPlane();
 
         // Retrieve cached mesh by key
         KITE_API std::shared_ptr<RHI::RHIMesh> GetMesh(const std::string& key) const;
@@ -79,6 +80,7 @@ namespace Kite {
         std::shared_ptr<RHI::RHIMesh> m_Cylinder;
         std::shared_ptr<RHI::RHIMesh> m_Cone;
         std::shared_ptr<RHI::RHIMesh> m_Plane;
+        std::shared_ptr<RHI::RHIMesh> m_SubdividedPlane;
 
         std::unordered_map<std::string, std::shared_ptr<RHI::RHIMesh>> m_MeshCache;
         std::unordered_map<std::string, uint64_t> m_FileRevisions;

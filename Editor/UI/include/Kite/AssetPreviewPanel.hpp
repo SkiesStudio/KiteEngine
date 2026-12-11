@@ -23,7 +23,8 @@ namespace Kite {
         Cube = 1,
         Cylinder = 2,
         Plane = 3,
-        Custom = 4
+        Custom = 4,
+        SubdividedPlane = 5
     };
 
     enum class PreviewEnvironmentMode {

@@ -955,6 +955,19 @@ bool CompactSliderIntImpl(void* user,
     });
 }
 
+SDK::EditorPanelStatus SelectAssetImpl(void* user,
+                                       std::uint64_t owner,
+                                       const char* assetPath) {
+    SDK::EditorPanelStatus status = SDK::EditorPanelStatus::Ok;
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidatePanelAccess(user, owner, state, status)) return status;
+    if (!assetPath || assetPath[0] == '\0') return SDK::EditorPanelStatus::InvalidArgument;
+    if (!state->EditorPanelHost.SelectAsset) return SDK::EditorPanelStatus::NotAvailable;
+    return Checked([&] {
+        return state->EditorPanelHost.SelectAsset(state->EditorPanelHost.User, assetPath);
+    }) ? SDK::EditorPanelStatus::Ok : SDK::EditorPanelStatus::NotFound;
+}
+
 } // namespace
 
 std::uint64_t ResolveEditorPanelTargetEntity(const PluginServiceSession::State& state,
@@ -1044,6 +1057,7 @@ void InitEditorPanelService(PluginServiceSession::State& state) {
     state.EditorPanelApi.EndToolPopover = &EndToolPopoverImpl;
     state.EditorPanelApi.CompactSliderFloat = &CompactSliderFloatImpl;
     state.EditorPanelApi.CompactSliderInt = &CompactSliderIntImpl;
+    state.EditorPanelApi.SelectAsset = &SelectAssetImpl;
 }
 
 void ClearOwnerEditorPanels(PluginServiceSession::State& state, std::uint64_t owner) {

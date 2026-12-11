@@ -7,6 +7,7 @@
 namespace KiteTerrain {
 
 struct NativeTerrain;
+struct TerrainLayerInfo;
 
 struct ResolvedTerrainMaterialAsset {
     std::string Name;
@@ -48,6 +49,9 @@ bool ComputeMaterialAssetChainHash(const Kite::SDK::AssetIOService* assetIO,
                                    std::uint64_t owner,
                                    const std::string& materialAssetPath,
                                    std::uint64_t& outHash);
+
+void ApplyResolvedMaterialAssetToLayer(TerrainLayerInfo& layer,
+                                         const ResolvedTerrainMaterialAsset& resolved);
 
 // Refreshes any TerrainLayerInfo whose MaterialPath is non-empty and SyncFromMaterialAsset == true.
 // Returns true if one or more layers updated from modified .kiteasset sources.

@@ -455,6 +455,42 @@ KITE_PLUGIN_EXPORT bool kite_terrain_sync_linked_materials(void* value, bool for
     return updated;
 }
 
+KITE_PLUGIN_EXPORT bool kite_terrain_apply_material_asset_to_layer(void* value,
+                                                                   std::uint32_t layerIdx,
+                                                                   const char* materialAssetPath,
+                                                                   bool writePackedOrmPng,
+                                                                   char* outStatus,
+                                                                   std::uint32_t statusCap) noexcept {
+    CopyStringSafe("", outStatus, statusCap);
+    if (!value || layerIdx >= 8u) {
+        CopyStringSafe("Invalid terrain target or layer index", outStatus, statusCap);
+        return false;
+    }
+    auto& st = RuntimeState();
+    KiteTerrain::ResolvedTerrainMaterialAsset resolved{};
+    std::string err;
+    if (!KiteTerrain::ResolveMaterialAssetForTerrainLayer(
+            st.AssetIOService, st.Owner, materialAssetPath, writePackedOrmPng, resolved, err)) {
+        CopyStringSafe(err.empty() ? "Failed resolving Material .kiteasset" : err, outStatus, statusCap);
+        return false;
+    }
+    auto& data = *static_cast<Data*>(value);
+    data.EnsureRuntimeStorage(false);
+    if (layerIdx >= data.Layers.size()) data.Layers.resize(layerIdx + 1u);
+    auto& l = data.Layers[layerIdx];
+    if (l.SurfaceTag.empty()) l.SurfaceTag = "Terrain";
+    KiteTerrain::ApplyResolvedMaterialAssetToLayer(l, resolved);
+    l.MaterialPath = materialAssetPath ? materialAssetPath : "";
+    l.SyncFromMaterialAsset = true;
+    data.MaterialArraysDirty = true;
+    data.HeightfieldAtlasDirty = true;
+    data.MarkAllChunksDirty(0x4u);
+    SyncTerrainVisualRepresentation(
+        data, (data.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap || data.ClipmapConfig.Enabled));
+    CopyStringSafe(resolved.StatusMessage, outStatus, statusCap);
+    return true;
+}
+
 KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_count(void* value, std::uint32_t count) noexcept {
     if (!value) return false;
     auto& data = *static_cast<Data*>(value);

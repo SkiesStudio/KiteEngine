@@ -194,6 +194,11 @@ namespace Kite {
                         m_TotalVertices = 4;
                         m_TotalTriangles = 2;
                         break;
+                    case PreviewMeshType::SubdividedPlane:
+                        previewPart.Name = "MaterialSubdivPlane";
+                        m_TotalVertices = 33 * 33;
+                        m_TotalTriangles = 32 * 32 * 2;
+                        break;
                     case PreviewMeshType::Sphere:
                     default:
                         previewPart.Name = "MaterialSphere";
@@ -357,8 +362,11 @@ namespace Kite {
         glm::vec3 cameraRight(std::cos(cameraYaw), 0.0f, -std::sin(cameraYaw));
         glm::quat rotation = glm::angleAxis(glm::radians(m_ObjectPitch), cameraRight)
              * glm::angleAxis(glm::radians(m_ObjectYaw), glm::vec3(0.0f, 1.0f, 0.0f));
-        // The built-in plane lies on XZ; face it toward the fixed material camera.
-        if (IsMaterialPreview() && m_PreviewMeshType == PreviewMeshType::Plane)
+        // The built-in planes lie on XZ; face them toward the fixed material camera.
+        const bool isFlatPlane =
+            m_PreviewMeshType == PreviewMeshType::Plane ||
+            m_PreviewMeshType == PreviewMeshType::SubdividedPlane;
+        if (IsMaterialPreview() && isFlatPlane)
             rotation *= glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
         return rotation;
     }
@@ -447,8 +455,9 @@ namespace Kite {
         m_PreviewMeshType = type;
         m_SceneNeedsRebuild = true;
         if (IsMaterialPreview()) {
-            m_ObjectYaw = type == PreviewMeshType::Plane ? 0.0f : 30.0f;
-            m_ObjectPitch = type == PreviewMeshType::Plane ? 0.0f : -15.0f;
+            const bool isFlatPlane = (type == PreviewMeshType::Plane || type == PreviewMeshType::SubdividedPlane);
+            m_ObjectYaw = isFlatPlane ? 0.0f : 30.0f;
+            m_ObjectPitch = isFlatPlane ? 0.0f : -15.0f;
             m_Zoom = 1.0f;
             m_PanOffset = glm::vec3(0.0f);
         }
@@ -785,6 +794,10 @@ namespace Kite {
                 case PreviewMeshType::Plane:
                     mc.AssetPath = "builtin://plane";
                     mc.RHIMeshAsset = RHIMeshRegistry::Get().GetPlane();
+                    break;
+                case PreviewMeshType::SubdividedPlane:
+                    mc.AssetPath = "builtin://subdivided_plane";
+                    mc.RHIMeshAsset = RHIMeshRegistry::Get().GetSubdividedPlane();
                     break;
                 case PreviewMeshType::Custom:
                     if (!m_CustomMeshPath.empty()) {
@@ -1128,6 +1141,7 @@ namespace Kite {
                 if (ImGui::MenuItem("Sphere")) SetPreviewMeshType(PreviewMeshType::Sphere);
                 if (ImGui::MenuItem("Cube")) SetPreviewMeshType(PreviewMeshType::Cube);
                 if (ImGui::MenuItem("Quad")) SetPreviewMeshType(PreviewMeshType::Plane);
+                if (ImGui::MenuItem("Subdivided Plane")) SetPreviewMeshType(PreviewMeshType::SubdividedPlane);
                 if (ImGui::MenuItem("Cylinder")) SetPreviewMeshType(PreviewMeshType::Cylinder);
                 ImGui::EndMenu();
             }
@@ -1146,10 +1160,13 @@ namespace Kite {
                 ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Reset preview")) {
+                const bool isFlatPlane =
+                    m_PreviewMeshType == PreviewMeshType::Plane ||
+                    m_PreviewMeshType == PreviewMeshType::SubdividedPlane;
                 m_Pitch = isMaterial ? 0.0f : 20.0f;
                 m_Yaw = isMaterial ? 0.0f : 35.0f;
-                m_ObjectPitch = isMaterial && m_PreviewMeshType != PreviewMeshType::Plane ? -15.0f : 0.0f;
-                m_ObjectYaw = isMaterial && m_PreviewMeshType != PreviewMeshType::Plane ? 30.0f : 0.0f;
+                m_ObjectPitch = isMaterial && !isFlatPlane ? -15.0f : 0.0f;
+                m_ObjectYaw = isMaterial && !isFlatPlane ? 30.0f : 0.0f;
                 m_Zoom = 1.0f;
                 m_PanOffset = glm::vec3(0.0f);
                 m_SunAzimuth = 45.0f;

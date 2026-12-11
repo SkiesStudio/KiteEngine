@@ -360,6 +360,7 @@ set_tests_properties(KiteM26DiagnosticsAndLintTests PROPERTIES LABELS "m26;nanit
 
 add_executable(KiteCookerLintTests
     src/Test_CookerLint.cpp
+    src/Test_CookerLint_M51.cpp
     src/Test_CookerLint_ModularImporters.cpp
     src/Test_CookerLint_RayTracing.cpp
     src/Test_CookerLint_Terrain.cpp
@@ -1492,7 +1493,6 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainPluginEditor.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainEditorViewport.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainCreationWizard.cpp
-        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainMaterialAssetImport.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainMaterialEditorPanel.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainSplineCarvePanel.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainBrushes.cpp
@@ -3912,3 +3912,35 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM51TessellationAndTerrainSyncTests_GPU PROPERTIES LABELS "plugins;terrain;material;gpu;m51;validation" TIMEOUT 360)
+
+add_executable(KiteM51MaterialScorecardTests
+    src/Test_M51MaterialScorecard.cpp
+)
+target_include_directories(KiteM51MaterialScorecardTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/ThirdParty/glfw/deps"
+)
+target_link_libraries(KiteM51MaterialScorecardTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM51MaterialScorecardTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM51MaterialScorecardTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM51MaterialScorecardTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM51MaterialScorecardTests
+    COMMAND KiteM51MaterialScorecardTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM51MaterialScorecardTests PROPERTIES LABELS "material;cooker;cpu;m51" TIMEOUT 180)
+add_test(
+    NAME KiteM51MaterialScorecardTests_GPU
+    COMMAND KiteM51MaterialScorecardTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM51MaterialScorecardTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 600)

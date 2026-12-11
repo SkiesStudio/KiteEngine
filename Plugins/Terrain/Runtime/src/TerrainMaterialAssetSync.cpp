@@ -784,6 +784,30 @@ bool ResolveMaterialAssetForTerrainLayer(const Kite::SDK::AssetIOService* assetI
     return true;
 }
 
+void ApplyResolvedMaterialAssetToLayer(TerrainLayerInfo& layer,
+                                         const ResolvedTerrainMaterialAsset& resolved) {
+    layer.Name = resolved.Name;
+    layer.AlbedoPath = resolved.AlbedoPath;
+    layer.NormalPath = resolved.NormalPath;
+    layer.ORMPath = resolved.OrmPath;
+    layer.HeightPath = resolved.HeightPath;
+    layer.DetailNormalPath = resolved.DetailNormalPath;
+    layer.SeparateRoughnessPath = resolved.RoughnessPath;
+    layer.SeparateMetallicPath = resolved.MetallicPath;
+    layer.SeparateAOPath = resolved.AoPath;
+    layer.HasSeparateMaps = resolved.IsPackedOrm && resolved.OrmPath.empty();
+    layer.GroundAlbedoRGB = resolved.AlbedoRgb;
+    layer.TilingScale = resolved.TilingScale;
+    layer.RoughnessScale = resolved.RoughnessScale;
+    layer.MetallicScale = resolved.MetallicScale;
+    layer.NormalStrength = resolved.NormalStrength;
+    layer.HeightScale = resolved.HeightScale;
+    layer.DisplacementMagnitude = resolved.DisplacementMagnitude;
+    layer.DisplacementCenter = resolved.DisplacementCenter;
+    layer.ReliefMode = resolved.ReliefMode;
+    layer.SyncedContentHash = resolved.ContentHash;
+}
+
 bool SyncLinkedMaterialAssets(const Kite::SDK::AssetIOService* assetIO,
                               std::uint64_t owner,
                               NativeTerrain& terrain,
@@ -804,25 +828,7 @@ bool SyncLinkedMaterialAssets(const Kite::SDK::AssetIOService* assetIO,
         if (!ResolveMaterialAssetForTerrainLayer(assetIO, owner, layer.MaterialPath.c_str(), false, resolved, err)) {
             continue;
         }
-        layer.Name = resolved.Name;
-        layer.AlbedoPath = resolved.AlbedoPath;
-        layer.NormalPath = resolved.NormalPath;
-        layer.ORMPath = resolved.OrmPath;
-        layer.HeightPath = resolved.HeightPath;
-        layer.DetailNormalPath = resolved.DetailNormalPath;
-        layer.SeparateRoughnessPath = resolved.RoughnessPath;
-        layer.SeparateMetallicPath = resolved.MetallicPath;
-        layer.SeparateAOPath = resolved.AoPath;
-        layer.HasSeparateMaps = resolved.IsPackedOrm && resolved.OrmPath.empty();
-        layer.GroundAlbedoRGB = resolved.AlbedoRgb;
-        layer.TilingScale = resolved.TilingScale;
-        layer.RoughnessScale = resolved.RoughnessScale;
-        layer.MetallicScale = resolved.MetallicScale;
-        layer.NormalStrength = resolved.NormalStrength;
-        layer.HeightScale = resolved.HeightScale;
-        layer.DisplacementMagnitude = resolved.DisplacementMagnitude;
-        layer.DisplacementCenter = resolved.DisplacementCenter;
-        layer.ReliefMode = resolved.ReliefMode;
+        ApplyResolvedMaterialAssetToLayer(layer, resolved);
         layer.SyncedContentHash = liveHash;
         anyUpdated = true;
     }

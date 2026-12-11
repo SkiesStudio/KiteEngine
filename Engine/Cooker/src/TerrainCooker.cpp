@@ -617,6 +617,43 @@ namespace Kite {
                 out.RTProxyRadiusMeters = ch.RTProxyRadiusMeters;
             }
         }
+
+        // M51 Linked Material & Relief metadata ('M51L', optional fallback)
+        {
+            std::span<const uint8_t> secM51;
+            const auto m51Status = reader.ReadSection("M51L", 1u, secM51, nullptr);
+            if (m51Status == SectionedBinaryReader::SectionReadStatus::CorruptChecksum ||
+                m51Status == SectionedBinaryReader::SectionReadStatus::VersionMismatch ||
+                m51Status == SectionedBinaryReader::SectionReadStatus::OutOfBounds) {
+                if (outError) *outError = "KTDC TERR M51L section invalid or corrupt";
+                return false;
+            }
+            if (m51Status == SectionedBinaryReader::SectionReadStatus::Ok && secM51.size() >= sizeof(uint32_t)) {
+                const uint8_t* mCur = secM51.data();
+                const uint8_t* mEnd = mCur + secM51.size();
+                uint32_t lc = 0u;
+                if (ReadPod(mCur, mEnd, &lc, sizeof(lc))) {
+                    const uint32_t readN = (std::min)(lc, static_cast<uint32_t>(out.Layers.size()));
+                    for (uint32_t i = 0u; i < readN; ++i) {
+                        auto& l = out.Layers[i];
+                        uint8_t syncByte = 1u;
+                        if (!ReadStr(mCur, mEnd, l.MaterialPath) ||
+                            !ReadStr(mCur, mEnd, l.HeightPath) ||
+                            !ReadStr(mCur, mEnd, l.DetailNormalPath) ||
+                            !ReadPod(mCur, mEnd, &syncByte, sizeof(syncByte)) ||
+                            !ReadPod(mCur, mEnd, &l.NormalStrength, sizeof(l.NormalStrength)) ||
+                            !ReadPod(mCur, mEnd, &l.HeightScale, sizeof(l.HeightScale)) ||
+                            !ReadPod(mCur, mEnd, &l.DisplacementMagnitude, sizeof(l.DisplacementMagnitude)) ||
+                            !ReadPod(mCur, mEnd, &l.DisplacementCenter, sizeof(l.DisplacementCenter)) ||
+                            !ReadPod(mCur, mEnd, &l.ReliefMode, sizeof(l.ReliefMode))) {
+                            if (outError) *outError = "Truncated KTDC TERR M51L layer record";
+                            return false;
+                        }
+                        l.SyncFromMaterialAsset = (syncByte != 0u);
+                    }
+                }
+            }
+        }
         return true;
     }
 

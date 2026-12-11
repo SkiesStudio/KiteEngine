@@ -855,26 +855,41 @@ namespace Kite {
                                 nodePrefix + ".MaterialPath", parsed.MaterialPath,
                                 CookTargetKind::Material, terrainReq);
                         }
-                        auto emitLayerEdges = [&](const std::vector<CookedTerrainLayerInfo>& layers,
-                                                  const std::filesystem::path& ownerDir) {
+                        auto emitLayerEdges = [&](uint64_t ownerUUID,
+                                                  const std::string& ownerPath,
+                                                  const std::filesystem::path& ownerDir,
+                                                  const std::vector<CookedTerrainLayerInfo>& layers,
+                                                  const std::string& fieldBase) {
                             for (size_t li = 0; li < layers.size(); ++li) {
                                 const auto& l = layers[li];
-                                const std::string lp = nodePrefix + ".Layers[" + std::to_string(li) + "]";
+                                const std::string lp = fieldBase + ".Layers[" + std::to_string(li) + "]";
+                                if (!l.MaterialPath.empty()) {
+                                    EmitReferenceEdge(ownerUUID, ownerPath, ownerDir, lp + ".MaterialPath",
+                                                      l.MaterialPath, CookTargetKind::Material, terrainReq);
+                                }
                                 if (!l.AlbedoPath.empty()) {
-                                    EmitReferenceEdge(sourceUUID, sourcePath, ownerDir, lp + ".AlbedoPath",
+                                    EmitReferenceEdge(ownerUUID, ownerPath, ownerDir, lp + ".AlbedoPath",
                                                       l.AlbedoPath, CookTargetKind::Texture, terrainReq, TextureUsageTag::Color_sRGB);
                                 }
                                 if (!l.NormalPath.empty()) {
-                                    EmitReferenceEdge(sourceUUID, sourcePath, ownerDir, lp + ".NormalPath",
+                                    EmitReferenceEdge(ownerUUID, ownerPath, ownerDir, lp + ".NormalPath",
                                                       l.NormalPath, CookTargetKind::Texture, terrainReq, TextureUsageTag::NormalMap);
                                 }
                                 if (!l.ORMPath.empty()) {
-                                    EmitReferenceEdge(sourceUUID, sourcePath, ownerDir, lp + ".ORMPath",
+                                    EmitReferenceEdge(ownerUUID, ownerPath, ownerDir, lp + ".ORMPath",
                                                       l.ORMPath, CookTargetKind::Texture, terrainReq, TextureUsageTag::Data_Linear);
+                                }
+                                if (!l.HeightPath.empty()) {
+                                    EmitReferenceEdge(ownerUUID, ownerPath, ownerDir, lp + ".HeightPath",
+                                                      l.HeightPath, CookTargetKind::Texture, terrainReq, TextureUsageTag::Data_Linear);
+                                }
+                                if (!l.DetailNormalPath.empty()) {
+                                    EmitReferenceEdge(ownerUUID, ownerPath, ownerDir, lp + ".DetailNormalPath",
+                                                      l.DetailNormalPath, CookTargetKind::Texture, terrainReq, TextureUsageTag::NormalMap);
                                 }
                             }
                         };
-                        emitLayerEdges(parsed.Layers, sourceDirRel);
+                        emitLayerEdges(sourceUUID, sourcePath, sourceDirRel, parsed.Layers, nodePrefix);
                         if (!dataNormKey.empty()) {
                             if (const auto* ktdcFile = FindSnapshotFile(dataNormKey)) {
                                 const auto bytes = FileSystem::ReadBinaryFile(ktdcFile->AbsolutePath);
@@ -887,7 +902,10 @@ namespace Kite {
                                             "TerrainKTDC.MaterialPath", ktdc.MaterialPath,
                                             CookTargetKind::Material, terrainReq);
                                     }
-                                    emitLayerEdges(ktdc.Layers, PathFromUtf8(ktdcFile->RelativePath).parent_path());
+                                    emitLayerEdges(
+                                        ktdcFile->EmbeddedUUID, ktdcFile->RelativePath,
+                                        PathFromUtf8(ktdcFile->RelativePath).parent_path(),
+                                        ktdc.Layers, "TerrainKTDC");
                                 }
                             }
                         }
@@ -1974,6 +1992,7 @@ namespace Kite {
                                    keyLower == "metallicmap" || keyLower == "metallicpath" ||
                                    keyLower == "aomap" || keyLower == "aopath" ||
                                    keyLower == "ormmap" || keyLower == "ormpath" ||
+                                   keyLower == "heightmap" || keyLower == "heightpath" ||
                                    keyLower == "clearcoatpath" || keyLower == "anisotropyflowpath" ||
                                    keyLower == "detailmaskpath") {
                             EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel, prop.Key, val,

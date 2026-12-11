@@ -1369,6 +1369,8 @@ int main() {
     ok &= RunM48CookerAndLintTests();
     extern bool RunM49CookerAndLintTests();
     ok &= RunM49CookerAndLintTests();
+    extern bool RunM51CookerAndLintTests();
+    ok &= RunM51CookerAndLintTests();
     extern bool RunModularImporterTests();
     ok &= RunModularImporterTests();
 

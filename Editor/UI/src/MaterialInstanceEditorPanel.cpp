@@ -5,14 +5,51 @@
 #include <Kite/FileSystem.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/Path.hpp>
+#include <Kite/RHI/RHIMaterialConstants.hpp>
+#include <Kite/Types.hpp>
 
 #include <imgui.h>
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
+#include <string_view>
 
 namespace Kite {
+    namespace {
+        struct ReliefScalarSpec {
+            std::string_view Name;
+            float MinValue;
+            float MaxValue;
+            bool IsInteger;
+            const char* Format;
+        };
+
+        constexpr std::array<ReliefScalarSpec, 7> kReliefScalarSpecs{{
+            {"HeightScale",            MaterialParameterBounds::MinHeightScale,            MaterialParameterBounds::MaxHeightScale,            false, "%.3f"},
+            {"ParallaxMinSteps",       float(MaterialParameterBounds::MinParallaxSteps), float(MaterialParameterBounds::MaxParallaxSteps), true,  "%.0f"},
+            {"ParallaxMaxSteps",       float(MaterialParameterBounds::MinParallaxSteps), float(MaterialParameterBounds::MaxParallaxSteps), true,  "%.0f"},
+            {"ParallaxReferencePlane", MaterialParameterBounds::MinParallaxReferencePlane, MaterialParameterBounds::MaxParallaxReferencePlane, false, "%.2f"},
+            {"POMSelfShadowStrength",  MaterialParameterBounds::MinPOMSelfShadowStrength,  MaterialParameterBounds::MaxPOMSelfShadowStrength,  false, "%.2f"},
+            {"DisplacementMagnitude",  MaterialParameterBounds::MinDisplacementMagnitude,  MaterialParameterBounds::MaxDisplacementMagnitude,  false, "%.3f"},
+            {"DisplacementCenter",     MaterialParameterBounds::MinDisplacementCenter,     MaterialParameterBounds::MaxDisplacementCenter,     false, "%.2f"},
+        }};
+
+        const ReliefScalarSpec* FindReliefScalarSpec(std::string_view name) noexcept {
+            for (const auto& spec : kReliefScalarSpecs) {
+                if (spec.Name == name) return &spec;
+            }
+            return nullptr;
+        }
+
+        bool IsReliefTextureOrSwitchName(std::string_view name) noexcept {
+            return name == "HeightMap" || name == "Height" ||
+                   name == "EnableParallaxOcclusion" || name == "EnableHeightParallax" ||
+                   name == "EnablePOM" || name == "EnableDisplacement";
+        }
+    } // namespace
 
     bool MaterialInstanceEditorPanel::OpenFile(const std::filesystem::path& path) {
         MaterialInstanceDocument loaded;
@@ -265,56 +302,136 @@ namespace Kite {
             return;
         }
 
-        // Scalar / Vector Parameters
-        if (ImGui::CollapsingHeader("Scalar & Vector Parameters", ImGuiTreeNodeFlags_DefaultOpen)) {
-            if (m_Resolved.EffectiveMasterGraph.Parameters.empty()) {
-                ImGui::TextDisabled("Master MaterialGraph exposes no scalar parameters.");
-            }
-            for (const auto& param : m_Resolved.EffectiveMasterGraph.Parameters) {
-                ImGui::PushID(param.Name.c_str());
-                const bool isOverridden = m_Document.ScalarOverrides.contains(param.Name);
-                bool checked = isOverridden;
-                if (ImGui::Checkbox("##OverrideScalar", &checked)) {
-                    if (checked) {
-                        auto effIt = m_Resolved.EffectiveScalarOverrides.find(param.Name);
-                        MaterialValue initVal = (effIt != m_Resolved.EffectiveScalarOverrides.end()) ? effIt->second : param.Default;
-                        SetScalarOverride(param.Name, initVal, "Enable Override: " + param.Name);
-                    } else {
-                        ClearScalarOverride(param.Name);
-                    }
-                }
-                ImGui::SameLine();
-                ImGui::Text("%s", param.Name.c_str());
-                ImGui::SameLine(200.0f);
-
-                auto effIt = m_Resolved.EffectiveScalarOverrides.find(param.Name);
-                MaterialValue cur = (effIt != m_Resolved.EffectiveScalarOverrides.end()) ? effIt->second : param.Default;
-                const size_t width = static_cast<size_t>(param.Default.Type) + 1u;
-                cur.Components.resize(width, 0.0f);
-                cur.Type = param.Default.Type;
-
-                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 55.0f);
-                bool edited = false;
-                if (param.Default.Type == MaterialValueType::Float) {
-                    edited = ImGui::DragFloat("##Val", &cur.Components[0], 0.01f);
-                } else if (param.Default.Type == MaterialValueType::Float2) {
-                    edited = ImGui::DragFloat2("##Val", cur.Components.data(), 0.01f);
-                } else if (param.Default.Type == MaterialValueType::Float3) {
-                    edited = ImGui::ColorEdit3("##Val", cur.Components.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+        auto drawScalarOverrideRow = [&](const MaterialGraphParameter& param, const ReliefScalarSpec* reliefSpec) {
+            ImGui::PushID(param.Name.c_str());
+            const bool isOverridden = m_Document.ScalarOverrides.contains(param.Name);
+            bool checked = isOverridden;
+            if (ImGui::Checkbox("##OverrideScalar", &checked)) {
+                if (checked) {
+                    auto effIt = m_Resolved.EffectiveScalarOverrides.find(param.Name);
+                    MaterialValue initVal = (effIt != m_Resolved.EffectiveScalarOverrides.end()) ? effIt->second : param.Default;
+                    SetScalarOverride(param.Name, initVal, "Enable Override: " + param.Name);
                 } else {
-                    edited = ImGui::ColorEdit4("##Val", cur.Components.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
-                }
-                if (edited) {
-                    SetScalarOverride(param.Name, cur);
-                }
-
-                ImGui::SameLine();
-                ImGui::BeginDisabled(!isOverridden);
-                if (ImGui::Button("Reset", ImVec2(48.0f, 0.0f))) {
                     ClearScalarOverride(param.Name);
                 }
-                ImGui::EndDisabled();
+            }
+            ImGui::SameLine();
+            ImGui::Text("%s", param.Name.c_str());
+            ImGui::SameLine(200.0f);
+
+            auto effIt = m_Resolved.EffectiveScalarOverrides.find(param.Name);
+            MaterialValue cur = (effIt != m_Resolved.EffectiveScalarOverrides.end()) ? effIt->second : param.Default;
+            const size_t width = static_cast<size_t>(param.Default.Type) + 1u;
+            cur.Components.resize(width, 0.0f);
+            cur.Type = param.Default.Type;
+
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 55.0f);
+            bool edited = false;
+            if (param.Default.Type == MaterialValueType::Float) {
+                if (reliefSpec) {
+                    if (reliefSpec->IsInteger) {
+                        int iv = std::clamp(static_cast<int>(std::lround(cur.Components[0])),
+                                            static_cast<int>(reliefSpec->MinValue),
+                                            static_cast<int>(reliefSpec->MaxValue));
+                        edited = ImGui::SliderInt("##Val", &iv,
+                                                  static_cast<int>(reliefSpec->MinValue),
+                                                  static_cast<int>(reliefSpec->MaxValue));
+                        if (edited) {
+                            cur.Components[0] = static_cast<float>(iv);
+                        }
+                    } else {
+                        float fv = std::clamp(cur.Components[0], reliefSpec->MinValue, reliefSpec->MaxValue);
+                        edited = ImGui::SliderFloat("##Val", &fv, reliefSpec->MinValue, reliefSpec->MaxValue, reliefSpec->Format);
+                        if (edited) {
+                            cur.Components[0] = std::clamp(fv, reliefSpec->MinValue, reliefSpec->MaxValue);
+                        }
+                    }
+                } else {
+                    edited = ImGui::DragFloat("##Val", &cur.Components[0], 0.01f);
+                }
+            } else if (param.Default.Type == MaterialValueType::Float2) {
+                edited = ImGui::DragFloat2("##Val", cur.Components.data(), 0.01f);
+            } else if (param.Default.Type == MaterialValueType::Float3) {
+                edited = ImGui::ColorEdit3("##Val", cur.Components.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+            } else {
+                edited = ImGui::ColorEdit4("##Val", cur.Components.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+            }
+            if (edited) {
+                SetScalarOverride(param.Name, cur);
+            }
+
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!isOverridden);
+            if (ImGui::Button("Reset", ImVec2(48.0f, 0.0f))) {
+                ClearScalarOverride(param.Name);
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        };
+
+        // Surface Relief & Displacement inspection + bounded relief parameter overrides
+        {
+            const auto& masterGraph = m_Resolved.EffectiveMasterGraph;
+            bool hasPomNode = false;
+            uint64_t outputNodeId = 0;
+            for (const auto& node : masterGraph.Nodes) {
+                if (node.Type == "ParallaxOcclusionMapping" || node.Type == "ParallaxOcclusion") hasPomNode = true;
+                if (node.Type == "PBRMasterOutput") outputNodeId = node.ID;
+            }
+            bool hasDisplacementLink = false;
+            if (outputNodeId != 0) {
+                for (const auto& conn : masterGraph.Connections) {
+                    if (conn.To.NodeID == outputNodeId && conn.To.Pin == "Displacement") {
+                        hasDisplacementLink = true;
+                        break;
+                    }
+                }
+            }
+            int reliefParamCount = 0;
+            for (const auto& param : masterGraph.Parameters) {
+                if (FindReliefScalarSpec(param.Name)) ++reliefParamCount;
+            }
+            for (const auto& node : masterGraph.Nodes) {
+                if (node.Type == "TextureParameter2D" || node.Type == "StaticSwitch") {
+                    for (const auto& prop : node.Properties) {
+                        if (prop.Name == "name") {
+                            if (const auto* s = std::get_if<std::string>(&prop.Value);
+                                s && IsReliefTextureOrSwitchName(*s)) {
+                                ++reliefParamCount;
+                            }
+                        }
+                    }
+                }
+            }
+            const bool showReliefSection = hasPomNode || hasDisplacementLink || reliefParamCount > 0;
+            if (showReliefSection &&
+                ImGui::CollapsingHeader("Surface Relief & Displacement", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::TextDisabled("Graph Relief: POM Node=%s | Output.Displacement=%s",
+                                    hasPomNode ? "Yes" : "No",
+                                    hasDisplacementLink ? "Connected" : "Unlinked");
+                ImGui::PushID("SurfaceReliefSection");
+                for (const auto& param : masterGraph.Parameters) {
+                    if (const auto* spec = FindReliefScalarSpec(param.Name)) {
+                        drawScalarOverrideRow(param, spec);
+                    }
+                }
                 ImGui::PopID();
+                ImGui::TextDisabled("Relief texture/switch overrides (HeightMap, EnableParallaxOcclusion) are listed below.");
+            }
+        }
+
+        // Scalar / Vector Parameters
+        if (ImGui::CollapsingHeader("Scalar & Vector Parameters", ImGuiTreeNodeFlags_DefaultOpen)) {
+            int nonReliefCount = 0;
+            for (const auto& param : m_Resolved.EffectiveMasterGraph.Parameters) {
+                if (FindReliefScalarSpec(param.Name)) continue;
+                ++nonReliefCount;
+                drawScalarOverrideRow(param, nullptr);
+            }
+            if (nonReliefCount == 0) {
+                ImGui::TextDisabled(m_Resolved.EffectiveMasterGraph.Parameters.empty()
+                    ? "Master MaterialGraph exposes no scalar parameters."
+                    : "All exposed scalar parameters are grouped under Surface Relief & Displacement above.");
             }
         }
 

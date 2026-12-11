@@ -5,9 +5,10 @@ using namespace Kite::MaterialGraphStudioInternal;
 
     void MaterialGraphStudioPanel::SetPreviewMeshType(PreviewMeshType type) {
         if (m_PreviewMeshType != type) {
+            const bool isFlatPlane = (type == PreviewMeshType::Plane || type == PreviewMeshType::SubdividedPlane);
             m_PreviewMeshType = type;
-            m_PreviewObjectYaw = (type == PreviewMeshType::Plane) ? 0.0f : 30.0f;
-            m_PreviewObjectPitch = (type == PreviewMeshType::Plane) ? 0.0f : -15.0f;
+            m_PreviewObjectYaw = isFlatPlane ? 0.0f : 30.0f;
+            m_PreviewObjectPitch = isFlatPlane ? 0.0f : -15.0f;
             m_PreviewZoom = 1.0f;
             m_PreviewPanOffset = glm::vec3(0.0f);
             if (type != PreviewMeshType::Custom) {
@@ -114,8 +115,11 @@ using namespace Kite::MaterialGraphStudioInternal;
     void MaterialGraphStudioPanel::ResetPreviewCamera() {
         m_PreviewPitch = 0.0f;
         m_PreviewYaw = 0.0f;
-        m_PreviewObjectPitch = (m_PreviewMeshType == PreviewMeshType::Plane) ? 0.0f : -15.0f;
-        m_PreviewObjectYaw = (m_PreviewMeshType == PreviewMeshType::Plane) ? 0.0f : 30.0f;
+        const bool isFlatPlane =
+            m_PreviewMeshType == PreviewMeshType::Plane ||
+            m_PreviewMeshType == PreviewMeshType::SubdividedPlane;
+        m_PreviewObjectPitch = isFlatPlane ? 0.0f : -15.0f;
+        m_PreviewObjectYaw = isFlatPlane ? 0.0f : 30.0f;
         m_PreviewZoom = 1.0f;
         m_PreviewPanOffset = glm::vec3(0.0f);
         m_PreviewHistoryReset = true;
@@ -171,7 +175,7 @@ using namespace Kite::MaterialGraphStudioInternal;
         const glm::vec3 cameraRight(std::cos(cameraYaw), 0.0f, -std::sin(cameraYaw));
         glm::quat rotation = glm::angleAxis(glm::radians(m_PreviewObjectPitch), cameraRight)
                            * glm::angleAxis(glm::radians(m_PreviewObjectYaw), glm::vec3(0.0f, 1.0f, 0.0f));
-        if (m_PreviewMeshType == PreviewMeshType::Plane) {
+        if (m_PreviewMeshType == PreviewMeshType::Plane || m_PreviewMeshType == PreviewMeshType::SubdividedPlane) {
             rotation *= glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
         }
         const float meshScale = (m_PreviewMeshType == PreviewMeshType::Cube) ? (2.0f / 3.0f) : 1.0f;
@@ -519,6 +523,11 @@ using namespace Kite::MaterialGraphStudioInternal;
         if (!needsSingleSample && m_MatchSceneRenderPolicy && m_HasSceneRenderSettings) {
             settings.MSAASamples = m_SceneRenderSettings.MSAASamples;
         }
+        if (m_PreviewEnableTessellation) {
+            settings.EnableNaniteTessellation = true;
+            settings.NaniteTessellationMaxSubdiv = std::max(settings.NaniteTessellationMaxSubdiv, 4u);
+            settings.NaniteTessellationTargetEdgePx = std::min(settings.NaniteTessellationTargetEdgePx, 2.0f);
+        }
         return settings;
     }
 
@@ -551,6 +560,10 @@ using namespace Kite::MaterialGraphStudioInternal;
                 case PreviewMeshType::Plane:
                     mc.AssetPath = "builtin://plane";
                     mc.RHIMeshAsset = RHIMeshRegistry::Get().GetPlane();
+                    break;
+                case PreviewMeshType::SubdividedPlane:
+                    mc.AssetPath = "builtin://subdivided_plane";
+                    mc.RHIMeshAsset = RHIMeshRegistry::Get().GetSubdividedPlane();
                     break;
                 case PreviewMeshType::Custom:
                     if (!m_CustomMeshPath.empty()) {
@@ -804,10 +817,10 @@ using namespace Kite::MaterialGraphStudioInternal;
             }
 
             if (!m_PreviewCollapsed) {
-                const char* meshNames[] = {"Sphere", "Cube", "Cylinder", "Plane", "Custom"};
+                const char* meshNames[] = {"Sphere", "Cube", "Cylinder", "Plane", "Custom", "Subdiv Plane"};
                 int meshIdx = static_cast<int>(m_PreviewMeshType);
                 ImGui::SetNextItemWidth(92.0f);
-                if (ImGui::Combo("##MGPvMesh", &meshIdx, meshNames, 5)) {
+                if (ImGui::Combo("##MGPvMesh", &meshIdx, meshNames, IM_ARRAYSIZE(meshNames))) {
                     const auto nextMesh = static_cast<PreviewMeshType>(meshIdx);
                     if (nextMesh == PreviewMeshType::Custom && m_CustomMeshPath.empty()) {
                         const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
@@ -866,6 +879,11 @@ using namespace Kite::MaterialGraphStudioInternal;
                 }
                 ImGui::SameLine();
                 ImGui::Checkbox("Auto##MGPvAuto", &m_PreviewTurntable);
+                ImGui::SameLine();
+                ImGui::Checkbox("Tess##MGPvTess", &m_PreviewEnableTessellation);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Enable Nanite micropolygon tessellation for Displacement preview (use Subdiv Plane or Sphere).");
+                }
 
                 if (m_PreviewTurntable && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
                     m_PreviewObjectYaw += ImGui::GetIO().DeltaTime * 30.0f;
@@ -942,7 +960,7 @@ using namespace Kite::MaterialGraphStudioInternal;
                 } else {
                     const auto& er = m_LastPreviewResult.EffectiveRoute;
                     ImGui::TextDisabled("%s | %s%s%s",
-                                        meshNames[std::clamp(static_cast<int>(m_PreviewMeshType), 0, 4)],
+                                        meshNames[std::clamp(static_cast<int>(m_PreviewMeshType), 0, 5)],
                                         envNames[envIdx],
                                         backdrop ? " | Backdrop" : "",
                                         er.EffectiveGeometryRoute.empty() ? "" : (" | " + er.EffectiveGeometryRoute).c_str());

@@ -76,6 +76,7 @@ struct EditorPanelHostCallbacks {
                                float width, const char* format) = nullptr;
     bool (*CompactSliderInt)(void* user, const char* label, std::int32_t* value,
                              std::int32_t minVal, std::int32_t maxVal, float width) = nullptr;
+    bool (*SelectAsset)(void* user, const char* assetPath) = nullptr;
 };
 
 struct RegisteredEditorPanelInfo {

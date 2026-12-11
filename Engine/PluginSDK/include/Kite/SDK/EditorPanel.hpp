@@ -162,6 +162,9 @@ struct EditorPanelService {
                                float minVal, float maxVal, float width, const char* format) = nullptr;
     bool (*CompactSliderInt)(void* user, std::uint64_t owner, const char* label, std::int32_t* value,
                              std::int32_t minVal, std::int32_t maxVal, float width) = nullptr;
+
+    // Asset Browser & Inspector Navigation
+    EditorPanelStatus (*SelectAsset)(void* user, std::uint64_t owner, const char* assetPath) = nullptr;
 };
 static_assert(std::is_standard_layout_v<EditorPanelService> &&
               std::is_trivially_copyable_v<EditorPanelService>);

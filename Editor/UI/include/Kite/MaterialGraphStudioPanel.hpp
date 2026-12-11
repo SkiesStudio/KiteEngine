@@ -275,6 +275,7 @@ namespace Kite {
         float m_PreviewSunAzimuth = 45.0f;
         float m_PreviewSunElevation = 35.264f;
         bool m_PreviewTurntable = false;
+        bool m_PreviewEnableTessellation = true;
         bool m_PreviewHistoryReset = true;
         RenderResult m_LastPreviewResult{};
         std::string m_PreviewDiagnostic;
