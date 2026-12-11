@@ -377,80 +377,226 @@ void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path,
     const std::string baseName = !path.empty() ? Kite::PathToUtf8(path.stem()) : "EntityMaterial";
     const std::string graphName = baseName + "_Graph";
 
-    auto cullStr = [](Kite::CullMode cm) -> std::string {
-        switch (cm) {
-            case Kite::CullMode::Front: return "Front";
-            case Kite::CullMode::None:  return "None";
-            case Kite::CullMode::Back:
-            default:                    return "Back";
-        }
-    };
-
     Kite::MaterialGraphSession seeder;
     seeder.NewDocument(graphName);
     seeder.SetDocumentSettings({
         graphName,
         "DefaultLit",
-        "Opaque",
-        cullStr(resolvedMat.CullMode),
+        Kite::SurfaceTypeToString(resolvedMat.SurfaceType),
+        Kite::CullModeToString(resolvedMat.CullMode),
         resolvedMat.DepthWrite
     });
 
-    float nextY = 80.0f;
-    constexpr float kNodeX = 180.0f;
-    constexpr float kStepY = 125.0f;
+    if (resolvedMat.SurfaceType != Kite::SurfaceType::Opaque) {
+        if (const auto* masterDef = seeder.Registry().Find("PBRMasterOutput")) {
+            size_t bestSig = 0;
+            size_t bestPinCount = SIZE_MAX;
+            for (size_t i = 0; i < masterDef->Signatures.size(); ++i) {
+                const auto& sig = masterDef->Signatures[i];
+                const bool hasOpacity = std::any_of(sig.Inputs.begin(), sig.Inputs.end(),
+                    [](const auto& pin) { return pin.Name == "Opacity"; });
+                if (hasOpacity && sig.Inputs.size() < bestPinCount) {
+                    bestPinCount = sig.Inputs.size();
+                    bestSig = i;
+                }
+            }
+            if (bestPinCount != SIZE_MAX) {
+                seeder.SetNodeSignature(1, bestSig);
+            }
+        }
+    }
 
-    if (resolvedMat.UseAlbedoMap && !resolvedMat.AlbedoPath.empty()) {
-        const uint64_t texID = seeder.AddNode("SampleTexture2D", {kNodeX, nextY});
-        seeder.SetNodeProperty(texID, "texturePath", resolvedMat.AlbedoPath);
-        seeder.SetNodeProperty(texID, "colorSpace", std::string("sRGB"));
-        seeder.SetNodeProperty(texID, "sampler", std::string("LinearRepeat"));
-        seeder.ConnectPins({texID, "rgb"}, {1, "BaseColor"});
+    const bool usesORM =
+        (resolvedMat.TextureMode == Kite::TextureMode::PackedORM || resolvedMat.UseORMMap) &&
+        !resolvedMat.ORMPath.empty();
+    const bool usesAlbedoMap = resolvedMat.UseAlbedoMap && !resolvedMat.AlbedoPath.empty();
+    const bool usesNormalMap = resolvedMat.UseNormalMap && !resolvedMat.NormalPath.empty();
+    const bool usesMetallicMap = !usesORM && resolvedMat.UseMetallicMap && !resolvedMat.MetallicPath.empty();
+    const bool usesRoughnessMap = !usesORM && resolvedMat.UseRoughnessMap && !resolvedMat.RoughnessPath.empty();
+    const bool usesAOMap = !usesORM && resolvedMat.UseAOMap && !resolvedMat.AOPath.empty();
+    const bool hasEmission =
+        resolvedMat.EmissionIntensity > 0.001f &&
+        (resolvedMat.EmissionColor.r > 0.001f ||
+         resolvedMat.EmissionColor.g > 0.001f ||
+         resolvedMat.EmissionColor.b > 0.001f);
+    const bool usesEmissiveMap = hasEmission && resolvedMat.UseEmissiveMap && !resolvedMat.EmissivePath.empty();
+    const bool anyTexture =
+        usesAlbedoMap || usesORM || usesMetallicMap || usesRoughnessMap || usesNormalMap || usesAOMap || usesEmissiveMap;
+
+    constexpr float kSourceX = 160.0f;
+    constexpr float kHelperX = 440.0f;
+    constexpr float kPostHelperX = 650.0f;
+    constexpr float kTextureStepY = 140.0f;
+    constexpr float kConstStepY = 90.0f;
+
+    std::optional<Kite::MaterialGraphEndpoint> uvSourcePin;
+    if (anyTexture) {
+        const bool customUV =
+            std::abs(resolvedMat.UVScale.x - 1.0f) > 1e-4f ||
+            std::abs(resolvedMat.UVScale.y - 1.0f) > 1e-4f ||
+            std::abs(resolvedMat.UVOffset.x) > 1e-4f ||
+            std::abs(resolvedMat.UVOffset.y) > 1e-4f;
+        const uint64_t uvNodeID = seeder.AddNode("InputUV", {customUV ? -280.0f : -60.0f, 200.0f});
+        uvSourcePin = Kite::MaterialGraphEndpoint{uvNodeID, "uv"};
+        if (customUV) {
+            const uint64_t tilingID = seeder.AddNode("TilingAndOffset", {-80.0f, 200.0f});
+            seeder.SetPinDefault(tilingID, "tiling", Kite::MaterialValue{
+                Kite::MaterialValueType::Float2, {resolvedMat.UVScale.x, resolvedMat.UVScale.y}});
+            seeder.SetPinDefault(tilingID, "offset", Kite::MaterialValue{
+                Kite::MaterialValueType::Float2, {resolvedMat.UVOffset.x, resolvedMat.UVOffset.y}});
+            seeder.ConnectPins(*uvSourcePin, {tilingID, "uv"});
+            uvSourcePin = Kite::MaterialGraphEndpoint{tilingID, "uv"};
+        }
+    }
+
+    bool usedPostHelperColumn = false;
+    auto addFloatConst = [&](float val, float x, float y) -> uint64_t {
+        const uint64_t id = seeder.AddNode("Constant", {x, y});
+        seeder.SetNodeProperty(id, "value", Kite::MaterialValue{Kite::MaterialValueType::Float, {val}});
+        return id;
+    };
+    auto addVec3Const = [&](const glm::vec3& val, float x, float y) -> uint64_t {
+        const uint64_t id = seeder.AddNode("Constant", {x, y});
+        seeder.SetNodeProperty(id, "value", Kite::MaterialValue{
+            Kite::MaterialValueType::Float3, {val.x, val.y, val.z}});
+        return id;
+    };
+    auto addTexture = [&](const std::string& texPath, const char* colorSpace, float y) -> uint64_t {
+        const uint64_t id = seeder.AddNode("SampleTexture2D", {kSourceX, y});
+        seeder.SetNodeProperty(id, "texturePath", texPath);
+        seeder.SetNodeProperty(id, "colorSpace", std::string(colorSpace));
+        seeder.SetNodeProperty(id, "sampler", std::string("LinearRepeat"));
+        if (uvSourcePin) {
+            seeder.ConnectPins(*uvSourcePin, {id, "uv"});
+        }
+        return id;
+    };
+    auto addGrayscaleTexture = [&](const std::string& texPath, float y) -> Kite::MaterialGraphEndpoint {
+        const uint64_t texID = addTexture(texPath, "Linear", y);
+        const uint64_t splitID = seeder.AddNode("Split", {kHelperX, y});
+        seeder.ConnectPins({texID, "rgb"}, {splitID, "in"});
+        return Kite::MaterialGraphEndpoint{splitID, "r"};
+    };
+    auto wireWeightedScalar = [&](const Kite::MaterialGraphEndpoint& srcPin, float weight, float helperX, float y,
+                                  const char* masterPin) {
+        if (std::abs(weight - 1.0f) <= 1e-3f) {
+            seeder.ConnectPins(srcPin, {1, masterPin});
+            return;
+        }
+        if (helperX >= kPostHelperX) usedPostHelperColumn = true;
+        const uint64_t mulID = seeder.AddNode("Multiply", {helperX, y});
+        seeder.ConnectPins(srcPin, {mulID, "a"});
+        seeder.SetPinDefault(mulID, "b", Kite::MaterialValue{Kite::MaterialValueType::Float, {weight}});
+        seeder.ConnectPins({mulID, "result"}, {1, masterPin});
+    };
+    auto wireWeightedAO = [&](const Kite::MaterialGraphEndpoint& srcPin, float aoStrength, float helperX, float y) {
+        if (aoStrength >= 0.999f) {
+            seeder.ConnectPins(srcPin, {1, "AO"});
+            return;
+        }
+        if (helperX >= kPostHelperX) usedPostHelperColumn = true;
+        const uint64_t lerpID = seeder.AddNode("Lerp", {helperX, y});
+        seeder.SetPinDefault(lerpID, "a", Kite::MaterialValue{Kite::MaterialValueType::Float, {1.0f}});
+        seeder.ConnectPins(srcPin, {lerpID, "b"});
+        seeder.SetPinDefault(lerpID, "alpha", Kite::MaterialValue{Kite::MaterialValueType::Float, {aoStrength}});
+        seeder.ConnectPins({lerpID, "result"}, {1, "AO"});
+    };
+    auto wireWeightedTint = [&](const Kite::MaterialGraphEndpoint& srcRgbPin, const glm::vec3& tint, float& y,
+                                const char* masterPin) {
+        if (std::abs(tint.r - 1.0f) <= 1e-3f &&
+            std::abs(tint.g - 1.0f) <= 1e-3f &&
+            std::abs(tint.b - 1.0f) <= 1e-3f) {
+            seeder.ConnectPins(srcRgbPin, {1, masterPin});
+            return;
+        }
+        const uint64_t mulID = seeder.AddNode("Multiply", {kHelperX, y});
+        const uint64_t tintID = addVec3Const(tint, kSourceX, y + kConstStepY);
+        seeder.ConnectPins(srcRgbPin, {mulID, "a"});
+        seeder.ConnectPins({tintID, "value"}, {mulID, "b"});
+        seeder.ConnectPins({mulID, "result"}, {1, masterPin});
+        y += kConstStepY;
+    };
+
+    float nextY = 60.0f;
+
+    if (usesAlbedoMap) {
+        const uint64_t texID = addTexture(resolvedMat.AlbedoPath, "sRGB", nextY);
+        wireWeightedTint({texID, "rgb"}, glm::vec3(resolvedMat.AlbedoColor), nextY, "BaseColor");
+        if (resolvedMat.SurfaceType != Kite::SurfaceType::Opaque) {
+            wireWeightedScalar({texID, "a"}, resolvedMat.AlbedoColor.a, kHelperX, nextY + 70.0f, "Opacity");
+        }
+        nextY += kTextureStepY;
     } else {
-        const uint64_t albedoID = seeder.AddNode("Constant", {kNodeX, nextY});
-        seeder.SetNodeProperty(albedoID, "value", Kite::MaterialValue{
-            Kite::MaterialValueType::Float3,
-            {resolvedMat.AlbedoColor.r, resolvedMat.AlbedoColor.g, resolvedMat.AlbedoColor.b}});
+        const uint64_t albedoID = addVec3Const(glm::vec3(resolvedMat.AlbedoColor), kSourceX, nextY);
         seeder.ConnectPins({albedoID, "value"}, {1, "BaseColor"});
-    }
-    nextY += kStepY;
-
-    const uint64_t metallicID = seeder.AddNode("Constant", {kNodeX, nextY});
-    seeder.SetNodeProperty(metallicID, "value", Kite::MaterialValue{Kite::MaterialValueType::Float, {resolvedMat.Metallic}});
-    seeder.ConnectPins({metallicID, "value"}, {1, "Metallic"});
-    nextY += kStepY;
-
-    const uint64_t roughnessID = seeder.AddNode("Constant", {kNodeX, nextY});
-    seeder.SetNodeProperty(roughnessID, "value", Kite::MaterialValue{Kite::MaterialValueType::Float, {resolvedMat.Roughness}});
-    seeder.ConnectPins({roughnessID, "value"}, {1, "Roughness"});
-    nextY += kStepY;
-
-    if (resolvedMat.UseNormalMap && !resolvedMat.NormalPath.empty()) {
-        const uint64_t normalID = seeder.AddNode("SampleTexture2D", {kNodeX, nextY});
-        seeder.SetNodeProperty(normalID, "texturePath", resolvedMat.NormalPath);
-        seeder.SetNodeProperty(normalID, "colorSpace", std::string("Linear"));
-        seeder.SetNodeProperty(normalID, "sampler", std::string("LinearRepeat"));
-        seeder.ConnectPins({normalID, "rgb"}, {1, "Normal"});
-        nextY += kStepY;
+        nextY += kConstStepY;
+        if (resolvedMat.SurfaceType != Kite::SurfaceType::Opaque && resolvedMat.AlbedoColor.a < 0.999f) {
+            const uint64_t opacityID = addFloatConst(resolvedMat.AlbedoColor.a, kSourceX, nextY);
+            seeder.ConnectPins({opacityID, "value"}, {1, "Opacity"});
+            nextY += kConstStepY;
+        }
     }
 
-    if (resolvedMat.AOStrength < 0.999f) {
-        const uint64_t aoID = seeder.AddNode("Constant", {kNodeX, nextY});
-        seeder.SetNodeProperty(aoID, "value", Kite::MaterialValue{Kite::MaterialValueType::Float, {resolvedMat.AOStrength}});
-        seeder.ConnectPins({aoID, "value"}, {1, "AO"});
-        nextY += kStepY;
+    if (usesORM) {
+        const uint64_t ormTexID = addTexture(resolvedMat.ORMPath, "Linear", nextY);
+        const uint64_t splitID = seeder.AddNode("Split", {kHelperX, nextY});
+        seeder.ConnectPins({ormTexID, "rgb"}, {splitID, "in"});
+        wireWeightedScalar({splitID, "b"}, resolvedMat.Metallic, kPostHelperX, nextY - 20.0f, "Metallic");
+        wireWeightedScalar({splitID, "g"}, resolvedMat.Roughness, kPostHelperX, nextY + 60.0f, "Roughness");
+        wireWeightedAO({splitID, "r"}, resolvedMat.AOStrength, kPostHelperX, nextY + 140.0f);
+        nextY += kTextureStepY + (usedPostHelperColumn ? 80.0f : 0.0f);
+    } else {
+        if (usesMetallicMap) {
+            const auto metallicPin = addGrayscaleTexture(resolvedMat.MetallicPath, nextY);
+            wireWeightedScalar(metallicPin, resolvedMat.Metallic, kPostHelperX, nextY, "Metallic");
+            nextY += kTextureStepY;
+        } else {
+            const uint64_t metallicID = addFloatConst(resolvedMat.Metallic, kSourceX, nextY);
+            seeder.ConnectPins({metallicID, "value"}, {1, "Metallic"});
+            nextY += kConstStepY;
+        }
+
+        if (usesRoughnessMap) {
+            const auto roughnessPin = addGrayscaleTexture(resolvedMat.RoughnessPath, nextY);
+            wireWeightedScalar(roughnessPin, resolvedMat.Roughness, kPostHelperX, nextY, "Roughness");
+            nextY += kTextureStepY;
+        } else {
+            const uint64_t roughnessID = addFloatConst(resolvedMat.Roughness, kSourceX, nextY);
+            seeder.ConnectPins({roughnessID, "value"}, {1, "Roughness"});
+            nextY += kConstStepY;
+        }
+
+        if (usesAOMap) {
+            const auto aoPin = addGrayscaleTexture(resolvedMat.AOPath, nextY);
+            wireWeightedAO(aoPin, resolvedMat.AOStrength, kPostHelperX, nextY);
+            nextY += kTextureStepY;
+        } else if (resolvedMat.AOStrength < 0.999f) {
+            const uint64_t aoID = addFloatConst(resolvedMat.AOStrength, kSourceX, nextY);
+            seeder.ConnectPins({aoID, "value"}, {1, "AO"});
+            nextY += kConstStepY;
+        }
     }
 
-    if (resolvedMat.EmissionIntensity > 0.001f &&
-        (resolvedMat.EmissionColor.r > 0.001f || resolvedMat.EmissionColor.g > 0.001f || resolvedMat.EmissionColor.b > 0.001f)) {
-        const uint64_t emissiveID = seeder.AddNode("Constant", {kNodeX, nextY});
-        seeder.SetNodeProperty(emissiveID, "value", Kite::MaterialValue{
-            Kite::MaterialValueType::Float3,
-            {resolvedMat.EmissionColor.r * resolvedMat.EmissionIntensity,
-             resolvedMat.EmissionColor.g * resolvedMat.EmissionIntensity,
-             resolvedMat.EmissionColor.b * resolvedMat.EmissionIntensity}});
-        seeder.ConnectPins({emissiveID, "value"}, {1, "Emission"});
+    if (usesNormalMap) {
+        const uint64_t normalTexID = addTexture(resolvedMat.NormalPath, "Linear", nextY);
+        const uint64_t unpackID = seeder.AddNode("UnpackNormal", {kHelperX, nextY});
+        seeder.ConnectPins({normalTexID, "rgb"}, {unpackID, "rgb"});
+        seeder.ConnectPins({unpackID, "normal"}, {1, "Normal"});
+        nextY += kTextureStepY;
     }
+
+    if (hasEmission) {
+        const glm::vec3 emissionRgb = resolvedMat.EmissionColor * resolvedMat.EmissionIntensity;
+        if (usesEmissiveMap) {
+            const uint64_t emissiveTexID = addTexture(resolvedMat.EmissivePath, "sRGB", nextY);
+            wireWeightedTint({emissiveTexID, "rgb"}, emissionRgb, nextY, "Emission");
+        } else {
+            const uint64_t emissiveID = addVec3Const(emissionRgb, kSourceX, nextY);
+            seeder.ConnectPins({emissiveID, "value"}, {1, "Emission"});
+        }
+    }
+
+    seeder.SetNodePosition(1, {usedPostHelperColumn ? 880.0f : 700.0f, 160.0f});
 
     WorkspaceTab& targetTab = AcquireTargetMaterialGraphTab();
     targetTab.MaterialPanel->OpenSeededDocument(

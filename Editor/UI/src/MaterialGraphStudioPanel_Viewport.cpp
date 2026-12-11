@@ -807,6 +807,9 @@ using namespace Kite::MaterialGraphStudioInternal;
             } else if (m_ActivePreviewGeneration) {
                 ImGui::TextColored(m_LastFailedRevision ? EditorTheme::WarningAmber : EditorTheme::PlayGreen,
                                    "[Rev %llu]", static_cast<unsigned long long>(m_ActivePreviewRevision));
+            } else if (m_LastFailedRevision) {
+                ImGui::TextColored(EditorTheme::ErrorRed, "[Failed rev %llu]",
+                                   static_cast<unsigned long long>(*m_LastFailedRevision));
             } else {
                 ImGui::TextDisabled("[Idle]");
             }

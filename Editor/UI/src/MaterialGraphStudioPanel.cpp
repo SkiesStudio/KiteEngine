@@ -157,18 +157,68 @@ using namespace Kite::MaterialGraphStudioInternal;
         m_PreviewHistoryReset = true;
     }
 
+    namespace {
+        bool ExecuteOnRHIOwnerThread(const ImGuiLayer* imguiLayer, std::function<void()> task) {
+            if (!task) return true;
+            auto& device = RHI::RHIDevice::Get();
+            if (!device.IsNativeReady() || device.IsOwnerThread()) {
+                task();
+                return true;
+            }
+            bool ranOnOwnerThread = false;
+            auto wrapped = [&]() {
+                if (!RHI::RHIDevice::Get().IsNativeReady() || RHI::RHIDevice::Get().IsOwnerThread()) {
+                    task();
+                    ranOnOwnerThread = true;
+                }
+            };
+            const bool dispatched = imguiLayer
+                ? imguiLayer->ExecuteOnOwnerThread(wrapped)
+                : ImGuiLayer::ExecuteOnActiveOwnerThread(wrapped);
+            return dispatched && ranOnOwnerThread;
+        }
+
+        bool FinalizeCompiledGeneration(const ImGuiLayer* imguiLayer,
+                                        const MaterialGraphDocument& document,
+                                        const MaterialGraphCompileResult& compileResult,
+                                        const MaterialGraphReadyGeneration* previous,
+                                        std::shared_ptr<const MaterialGraphReadyGeneration>& outGeneration,
+                                        MaterialGraphDiagnostic* outError) {
+            if (!compileResult.Target.Native) {
+                return MaterialGraphCompileQueue::FinalizeGeneration(
+                    document, compileResult, previous, outGeneration, outError);
+            }
+            bool ok = false;
+            if (!ExecuteOnRHIOwnerThread(imguiLayer, [&]() {
+                    ok = MaterialGraphCompileQueue::FinalizeGeneration(
+                        document, compileResult, previous, outGeneration, outError);
+                })) {
+                if (outError) {
+                    outError->Code = "MG_RELOAD_DEVICE";
+                    outError->Message = "Native material target requires RHI owner-thread finalization.";
+                }
+                return false;
+            }
+            return ok;
+        }
+    } // namespace
+
     void MaterialGraphStudioPanel::Shutdown() {
         m_CompileQueue.Shutdown();
         m_IsCompiling = false;
         m_PendingJobID = 0;
         m_PendingCompileRevision = 0;
-        m_ActivePreviewGeneration.reset();
         m_ActivePreviewRevision = 0;
         ShutdownPreviewScene();
-        if (!m_DeferredRetirements.empty()) {
-            if (RHI::RHIDevice::Get().IsNativeReady() && RHI::RHIDevice::Get().IsOwnerThread()) {
-                RHI::RHIDevice::Get().WaitIdle();
-            }
+        if (m_ActivePreviewGeneration || !m_DeferredRetirements.empty()) {
+            ExecuteOnRHIOwnerThread(m_ImGuiLayer, [&]() {
+                if (RHI::RHIDevice::Get().IsNativeReady() && RHI::RHIDevice::Get().IsOwnerThread()) {
+                    RHI::RHIDevice::Get().WaitIdle();
+                }
+                m_ActivePreviewGeneration.reset();
+                m_DeferredRetirements.clear();
+            });
+            m_ActivePreviewGeneration.reset();
             m_DeferredRetirements.clear();
         }
     }
@@ -248,16 +298,23 @@ using namespace Kite::MaterialGraphStudioInternal;
             m_DeferredRetirements.clear();
             return;
         }
-        device.PollCompletedSubmissions();
-        const uint64_t currentEpoch = device.GetEpoch();
-        m_DeferredRetirements.erase(
-            std::remove_if(m_DeferredRetirements.begin(), m_DeferredRetirements.end(),
-                [&](const DeferredPreviewRetirement& entry) {
-                    if (!entry.Generation || !entry.Generation->Native) return true;
-                    if (entry.Generation->DeviceEpoch != currentEpoch) return true;
-                    return device.IsCompleted(entry.Token);
-                }),
-            m_DeferredRetirements.end());
+        ExecuteOnRHIOwnerThread(m_ImGuiLayer, [&]() {
+            auto& ownerDevice = RHI::RHIDevice::Get();
+            if (!ownerDevice.IsNativeReady()) {
+                m_DeferredRetirements.clear();
+                return;
+            }
+            ownerDevice.PollCompletedSubmissions();
+            const uint64_t currentEpoch = ownerDevice.GetEpoch();
+            m_DeferredRetirements.erase(
+                std::remove_if(m_DeferredRetirements.begin(), m_DeferredRetirements.end(),
+                    [&](const DeferredPreviewRetirement& entry) {
+                        if (!entry.Generation || !entry.Generation->Native) return true;
+                        if (entry.Generation->DeviceEpoch != currentEpoch) return true;
+                        return ownerDevice.IsCompleted(entry.Token);
+                    }),
+                m_DeferredRetirements.end());
+        });
     }
 
     void MaterialGraphStudioPanel::RetireActivePreviewGeneration() {
@@ -268,13 +325,22 @@ using namespace Kite::MaterialGraphStudioInternal;
             if (m_LastPreviewToken.Epoch == token.Epoch && m_LastPreviewToken.Value > token.Value) {
                 token = m_LastPreviewToken;
             }
-            const auto latest = device.GetLastSubmittedToken();
-            if (latest.Epoch == token.Epoch && latest.Value > token.Value) {
-                token = latest;
-            }
+            ExecuteOnRHIOwnerThread(m_ImGuiLayer, [&]() {
+                auto& ownerDevice = RHI::RHIDevice::Get();
+                if (!ownerDevice.IsNativeReady()) return;
+                const auto latest = ownerDevice.GetLastSubmittedToken();
+                if (latest.Epoch == token.Epoch && latest.Value > token.Value) {
+                    token = latest;
+                }
+            });
             m_DeferredRetirements.push_back({token, std::move(m_ActivePreviewGeneration)});
         }
-        m_ActivePreviewGeneration.reset();
+        if (m_ActivePreviewGeneration) {
+            ExecuteOnRHIOwnerThread(m_ImGuiLayer, [&]() {
+                m_ActivePreviewGeneration.reset();
+            });
+            m_ActivePreviewGeneration.reset();
+        }
         m_ActivePreviewRevision = 0;
         PruneRetiredGenerations();
     }
@@ -441,8 +507,8 @@ using namespace Kite::MaterialGraphStudioInternal;
 
             std::shared_ptr<const MaterialGraphReadyGeneration> nextGen;
             MaterialGraphDiagnostic finErr;
-            if (!MaterialGraphCompileQueue::FinalizeGeneration(
-                    m_Session.Document(), res, m_ActivePreviewGeneration.get(), nextGen, &finErr)) {
+            if (!FinalizeCompiledGeneration(
+                    m_ImGuiLayer, m_Session.Document(), res, m_ActivePreviewGeneration.get(), nextGen, &finErr)) {
                 m_LastFailedRevision = res.WorkingRevision;
                 m_Diagnostics.clear();
                 const std::string stage = ClassifyStage(finErr);
@@ -804,8 +870,8 @@ using namespace Kite::MaterialGraphStudioInternal;
         syncResult.Success = true;
 
         std::shared_ptr<const MaterialGraphReadyGeneration> nextGen;
-        if (!MaterialGraphCompileQueue::FinalizeGeneration(
-                m_Session.Document(), syncResult, m_ActivePreviewGeneration.get(), nextGen, &diag)) {
+        if (!FinalizeCompiledGeneration(
+                m_ImGuiLayer, m_Session.Document(), syncResult, m_ActivePreviewGeneration.get(), nextGen, &diag)) {
             m_LastFailedRevision = rev;
             const std::string stage = ClassifyStage(diag);
             m_Diagnostics.push_back({"Error", stage, rev, diag.Code, diag.Message, diag.NodeID, diag.Field});
