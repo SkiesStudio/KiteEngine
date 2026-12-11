@@ -163,6 +163,16 @@ namespace Kite {
         const float clampedDispMag = std::max(0.0f, inputs.DisplacementMagnitude);
         const float clampedEdgePx = std::max(0.5f, inputs.TargetEdgePixels);
         const uint32_t clampedSubdiv = std::clamp(inputs.MaxSubdiv, 1u, 8u);
+        uint32_t packedFade = 0u;
+        if (inputs.FadeEnd <= 0.0f) {
+            packedFade = 0xFFFF0000u; // Explicitly disabled distance fade
+        } else {
+            const float fsClamped = std::clamp(inputs.FadeStart, 0.0f, 4095.0f);
+            const float feClamped = std::clamp(std::max(fsClamped, inputs.FadeEnd), 0.0f, 4095.0f);
+            const uint32_t lo = std::min<uint32_t>(0xFFFEu, static_cast<uint32_t>(std::lround(fsClamped * 16.0f)));
+            const uint32_t hi = std::min<uint32_t>(0xFFFEu, static_cast<uint32_t>(std::lround(feClamped * 16.0f)));
+            packedFade = lo | (hi << 16u);
+        }
 
         VisBufferSWRasterConstants tessC{};
         tessC.ViewProjection = base.ViewProjection;
@@ -179,6 +189,7 @@ namespace Kite {
             (static_cast<uint32_t>(base.ExplicitCull) & 3u) |
             (base.ExplicitReverseWinding ? 4u : 0u);
         tessC.TilesX = ComputeVisBuffer64TileCountX(base.Target.Width);
+        tessC.Reserved0 = packedFade;
         tessC.CameraPosAndNear = glm::vec4(base.CameraPosition, base.NearClip);
         tessC.Reserved1 = glm::uvec4(
             std::bit_cast<uint32_t>(clampedDispMag),

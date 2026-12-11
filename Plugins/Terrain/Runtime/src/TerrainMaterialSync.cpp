@@ -1,4 +1,5 @@
 #include <KiteTerrain/TerrainMeshBuilder.hpp>
+#include <KiteTerrain/TerrainMaterialAssetSync.hpp>
 #include <KiteTerrain/TerrainProxyMaterialBinding.hpp>
 #include <algorithm>
 #include <array>
@@ -272,6 +273,63 @@ void SyncSplatTextureArrays(const Kite::SDK::ProceduralGeometryService* procGeo,
         }
     }
     terrain.SplatsDirty = false;
+
+    bool wantsTess2D = (terrain.Splat0Atlas2DTexId != 0u);
+    if (!wantsTess2D) {
+        for (const auto& layer : terrain.Layers) {
+            if ((layer.ReliefMode == 2u || layer.ReliefMode == 3u) && layer.DisplacementMagnitude > 1e-5f) {
+                wantsTess2D = true;
+                break;
+            }
+        }
+    }
+    if (wantsTess2D && procGeo->UpsertProceduralTexture && terrain.ChunksX() > 0u && terrain.ChunksZ() > 0u) {
+        const std::uint32_t cxCount = terrain.ChunksX();
+        const std::uint32_t czCount = terrain.ChunksZ();
+        const std::uint32_t atlasW = cxCount * res;
+        const std::uint32_t atlasH = czCount * res;
+        std::vector<std::uint8_t> sp0Atlas(static_cast<std::size_t>(atlasW) * atlasH * 4u, 0u);
+        std::vector<std::uint8_t> sp1Atlas(static_cast<std::size_t>(atlasW) * atlasH * 4u, 0u);
+        for (std::uint32_t cz = 0u; cz < czCount; ++cz) {
+            for (std::uint32_t cx = 0u; cx < cxCount; ++cx) {
+                const std::uint32_t ci = cz * cxCount + cx;
+                if (ci >= terrain.Chunks.size()) continue;
+                const auto& ch = terrain.Chunks[ci];
+                for (std::uint32_t sy = 0u; sy < res; ++sy) {
+                    const std::uint32_t dy = cz * res + sy;
+                    const std::uint32_t dx = cx * res;
+                    const std::size_t dstOff = (static_cast<std::size_t>(dy) * atlasW + dx) * 4u;
+                    const std::size_t srcOff = static_cast<std::size_t>(sy) * res * 4u;
+                    if (ch.Splat0RGBA.size() == sliceBytes) {
+                        std::memcpy(sp0Atlas.data() + dstOff, ch.Splat0RGBA.data() + srcOff, static_cast<std::size_t>(res) * 4u);
+                    } else {
+                        for (std::uint32_t sx = 0u; sx < res; ++sx) {
+                            sp0Atlas[dstOff + sx * 4u + 0u] = 255u;
+                        }
+                    }
+                    if (ch.Splat1RGBA.size() == sliceBytes) {
+                        std::memcpy(sp1Atlas.data() + dstOff, ch.Splat1RGBA.data() + srcOff, static_cast<std::size_t>(res) * 4u);
+                    }
+                }
+            }
+        }
+        auto upload2DSplatAtlas = [&](std::uint64_t& texId, const std::vector<std::uint8_t>& px) {
+            Kite::SDK::ProceduralTextureDescPOD desc{};
+            desc.StructSize = sizeof(desc);
+            desc.Version = Kite::SDK::Version;
+            desc.Width = atlasW;
+            desc.Height = atlasH;
+            desc.ArrayLayers = 1u;
+            desc.Format = Kite::SDK::ProceduralTextureFormat::RGBA8_UNORM;
+            desc.IsTextureArray = 0u;
+            desc.SRGB = 0u;
+            desc.PixelData = px.data();
+            desc.ByteSize = px.size();
+            (void)procGeo->UpsertProceduralTexture(procGeo->User, owner, terrain.SceneId, texId, &desc, &texId);
+        };
+        upload2DSplatAtlas(terrain.Splat0Atlas2DTexId, sp0Atlas);
+        upload2DSplatAtlas(terrain.Splat1Atlas2DTexId, sp1Atlas);
+    }
 }
 
 
@@ -307,6 +365,9 @@ void TerrainMeshBuilder::EnsureMaterialArrays(const Kite::SDK::ProceduralGeometr
                                               NativeTerrain& terrain,
                                               const Kite::SDK::AssetIOService* assetIO) {
     if (!procGeo || terrain.SceneId == 0u || terrain.Layers.empty()) return;
+    if (assetIO) {
+        (void)SyncLinkedMaterialAssets(assetIO, owner, terrain, false);
+    }
     if (!terrain.MaterialArraysDirty &&
         terrain.AlbedoArrayTexId != 0u &&
         terrain.NormalArrayTexId != 0u &&
@@ -316,11 +377,19 @@ void TerrainMeshBuilder::EnsureMaterialArrays(const Kite::SDK::ProceduralGeometr
     const std::size_t layerCount = terrain.Layers.size();
     std::vector<std::string> albPaths(layerCount), nrmPaths(layerCount), ormPaths(layerCount);
     std::vector<std::array<std::uint8_t, 4>> albFallback(layerCount), nrmFallback(layerCount), ormFallback(layerCount);
+    bool anySpecialOrmOrHeight = false;
+    bool anyTessHeight = false;
     for (std::size_t i = 0u; i < layerCount; ++i) {
         const auto& layer = terrain.Layers[i];
         albPaths[i] = layer.AlbedoPath;
         nrmPaths[i] = layer.NormalPath;
         ormPaths[i] = layer.ORMPath;
+        if (!layer.HeightPath.empty() || layer.HasSeparateMaps) {
+            anySpecialOrmOrHeight = true;
+        }
+        if ((layer.ReliefMode == 2u || layer.ReliefMode == 3u) && layer.DisplacementMagnitude > 1e-5f) {
+            anyTessHeight = true;
+        }
         albFallback[i] = {FloatToByte(layer.GroundAlbedoRGB[0]), FloatToByte(layer.GroundAlbedoRGB[1]),
                           FloatToByte(layer.GroundAlbedoRGB[2]), 255u};
         nrmFallback[i] = {128u, 128u, 255u, 255u};
@@ -328,7 +397,138 @@ void TerrainMeshBuilder::EnsureMaterialArrays(const Kite::SDK::ProceduralGeometr
     }
     (void)TryCreateOrFallbackMaterialArray(procGeo, assetIO, owner, terrain.SceneId, terrain.AlbedoArrayTexId, albPaths, true, albFallback);
     (void)TryCreateOrFallbackMaterialArray(procGeo, assetIO, owner, terrain.SceneId, terrain.NormalArrayTexId, nrmPaths, false, nrmFallback);
-    (void)TryCreateOrFallbackMaterialArray(procGeo, assetIO, owner, terrain.SceneId, terrain.ORMArrayTexId, ormPaths, false, ormFallback);
+
+    std::uint32_t builtOrmW = 1u;
+    std::uint32_t builtOrmH = 1u;
+    std::vector<std::uint8_t> builtOrmPacked;
+    if (!anySpecialOrmOrHeight && !anyTessHeight) {
+        (void)TryCreateOrFallbackMaterialArray(procGeo, assetIO, owner, terrain.SceneId, terrain.ORMArrayTexId, ormPaths, false, ormFallback);
+    } else if (procGeo->UpsertProceduralTexture) {
+        std::vector<DecodedLayerRgba8> decodedOrm(layerCount), decodedAo(layerCount), decodedRgh(layerCount),
+            decodedMet(layerCount), decodedHgt(layerCount);
+        std::uint32_t targetW = 0u, targetH = 0u;
+        auto probeSize = [&](const DecodedLayerRgba8& img) {
+            if (targetW == 0u && img.Width > 0u && img.Height > 0u) {
+                targetW = std::clamp(img.Width, 1u, 1024u);
+                targetH = std::clamp(img.Height, 1u, 1024u);
+            }
+        };
+        for (std::size_t i = 0u; i < layerCount; ++i) {
+            const auto& l = terrain.Layers[i];
+            if (!l.ORMPath.empty() && TryDecodeVfsLayerImage(assetIO, owner, l.ORMPath, decodedOrm[i])) probeSize(decodedOrm[i]);
+            if (l.ORMPath.empty() && l.HasSeparateMaps) {
+                if (!l.SeparateAOPath.empty() && TryDecodeVfsLayerImage(assetIO, owner, l.SeparateAOPath, decodedAo[i])) probeSize(decodedAo[i]);
+                if (!l.SeparateRoughnessPath.empty() && TryDecodeVfsLayerImage(assetIO, owner, l.SeparateRoughnessPath, decodedRgh[i])) probeSize(decodedRgh[i]);
+                if (!l.SeparateMetallicPath.empty() && TryDecodeVfsLayerImage(assetIO, owner, l.SeparateMetallicPath, decodedMet[i])) probeSize(decodedMet[i]);
+            }
+            if (!l.HeightPath.empty() && TryDecodeVfsLayerImage(assetIO, owner, l.HeightPath, decodedHgt[i])) probeSize(decodedHgt[i]);
+        }
+        builtOrmW = (targetW > 0u) ? targetW : 1u;
+        builtOrmH = (targetH > 0u) ? targetH : 1u;
+        const std::size_t sliceBytes = static_cast<std::size_t>(builtOrmW) * builtOrmH * 4u;
+        builtOrmPacked.assign(sliceBytes * layerCount, 255u);
+        std::vector<std::uint8_t> tmpBuf(sliceBytes, 0u);
+
+        for (std::size_t i = 0u; i < layerCount; ++i) {
+            std::uint8_t* dst = builtOrmPacked.data() + i * sliceBytes;
+            const auto& fb = ormFallback[i];
+            if (!decodedOrm[i].Pixels.empty()) {
+                ResampleRgba8Bilinear(decodedOrm[i], builtOrmW, builtOrmH, dst);
+            } else {
+                for (std::size_t p = 0u; p < sliceBytes; p += 4u) {
+                    dst[p + 0u] = fb[0];
+                    dst[p + 1u] = fb[1];
+                    dst[p + 2u] = fb[2];
+                    dst[p + 3u] = 255u;
+                }
+                if (!decodedAo[i].Pixels.empty()) {
+                    ResampleRgba8Bilinear(decodedAo[i], builtOrmW, builtOrmH, tmpBuf.data());
+                    for (std::size_t p = 0u; p < sliceBytes; p += 4u) dst[p + 0u] = tmpBuf[p];
+                }
+                if (!decodedRgh[i].Pixels.empty()) {
+                    ResampleRgba8Bilinear(decodedRgh[i], builtOrmW, builtOrmH, tmpBuf.data());
+                    for (std::size_t p = 0u; p < sliceBytes; p += 4u) dst[p + 1u] = tmpBuf[p];
+                }
+                if (!decodedMet[i].Pixels.empty()) {
+                    ResampleRgba8Bilinear(decodedMet[i], builtOrmW, builtOrmH, tmpBuf.data());
+                    for (std::size_t p = 0u; p < sliceBytes; p += 4u) dst[p + 2u] = tmpBuf[p];
+                }
+            }
+            if (!decodedHgt[i].Pixels.empty()) {
+                ResampleRgba8Bilinear(decodedHgt[i], builtOrmW, builtOrmH, tmpBuf.data());
+                for (std::size_t p = 0u; p < sliceBytes; p += 4u) {
+                    const float hn = static_cast<float>(tmpBuf[p]) / 255.0f;
+                    dst[p + 3u] = static_cast<std::uint8_t>(std::clamp(std::lround(hn * 250.0f), 0l, 250l));
+                }
+            }
+        }
+        Kite::SDK::ProceduralTextureDescPOD desc{};
+        desc.StructSize = sizeof(desc);
+        desc.Version = Kite::SDK::Version;
+        desc.Width = builtOrmW;
+        desc.Height = builtOrmH;
+        desc.ArrayLayers = static_cast<std::uint32_t>(layerCount);
+        desc.Format = Kite::SDK::ProceduralTextureFormat::RGBA8_UNORM;
+        desc.IsTextureArray = 1u;
+        desc.SRGB = 0u;
+        desc.PixelData = builtOrmPacked.data();
+        desc.ByteSize = builtOrmPacked.size();
+        (void)procGeo->UpsertProceduralTexture(
+            procGeo->User, owner, terrain.SceneId, terrain.ORMArrayTexId, &desc, &terrain.ORMArrayTexId);
+    }
+
+    if (anyTessHeight && procGeo->UpsertProceduralTexture) {
+        // Pack all layers [0..7] height channels into a 4x2 2D atlas for compute tessellation.
+        const std::uint32_t cellW = std::clamp(builtOrmW, 16u, 256u);
+        const std::uint32_t cellH = std::clamp(builtOrmH, 16u, 256u);
+        const std::uint32_t atlasW = cellW * 4u;
+        const std::uint32_t atlasH = cellH * 2u;
+        std::vector<std::uint8_t> hAtlas(static_cast<std::size_t>(atlasW) * atlasH * 4u, 128u);
+        for (std::size_t p = 0u; p < hAtlas.size(); p += 4u) hAtlas[p + 3u] = 255u;
+
+        const std::size_t ormSliceBytes = static_cast<std::size_t>(builtOrmW) * builtOrmH * 4u;
+        for (std::size_t li = 0u; li < std::min<std::size_t>(layerCount, 8u); ++li) {
+            const std::uint32_t gx = static_cast<std::uint32_t>(li & 3u);
+            const std::uint32_t gz = static_cast<std::uint32_t>(li >> 2u);
+            const std::uint8_t* srcSlice = (builtOrmPacked.size() >= (li + 1u) * ormSliceBytes)
+                ? (builtOrmPacked.data() + li * ormSliceBytes)
+                : nullptr;
+            for (std::uint32_t y = 0u; y < cellH; ++y) {
+                const std::uint32_t sy = std::min(builtOrmH - 1u, (y * builtOrmH) / cellH);
+                for (std::uint32_t x = 0u; x < cellW; ++x) {
+                    const std::uint32_t sx = std::min(builtOrmW - 1u, (x * builtOrmW) / cellW);
+                    std::uint8_t hByte = 128u;
+                    if (srcSlice) {
+                        const std::uint8_t aByte = srcSlice[(static_cast<std::size_t>(sy) * builtOrmW + sx) * 4u + 3u];
+                        if (aByte < 253u) {
+                            const float h = std::clamp(static_cast<float>(aByte) / 250.0f, 0.0f, 1.0f);
+                            hByte = FloatToByte(h);
+                        }
+                    }
+                    const std::size_t dstOff =
+                        (static_cast<std::size_t>(gz * cellH + y) * atlasW + (gx * cellW + x)) * 4u;
+                    hAtlas[dstOff + 0u] = hByte;
+                    hAtlas[dstOff + 1u] = hByte;
+                    hAtlas[dstOff + 2u] = hByte;
+                    hAtlas[dstOff + 3u] = 255u;
+                }
+            }
+        }
+        Kite::SDK::ProceduralTextureDescPOD desc{};
+        desc.StructSize = sizeof(desc);
+        desc.Version = Kite::SDK::Version;
+        desc.Width = atlasW;
+        desc.Height = atlasH;
+        desc.ArrayLayers = 1u;
+        desc.Format = Kite::SDK::ProceduralTextureFormat::RGBA8_UNORM;
+        desc.IsTextureArray = 0u;
+        desc.SRGB = 0u;
+        desc.PixelData = hAtlas.data();
+        desc.ByteSize = hAtlas.size();
+        (void)procGeo->UpsertProceduralTexture(
+            procGeo->User, owner, terrain.SceneId, terrain.TessHeightAtlasTexId, &desc, &terrain.TessHeightAtlasTexId);
+    }
+
     terrain.MaterialArraysDirty = false;
 }
 
@@ -409,7 +609,7 @@ std::uint64_t TerrainMeshBuilder::UploadSingleChunkProxy(const Kite::SDK::Proced
 
     if (proxyId != 0u) {
         UploadChunkLodChain(procGeo, owner, terrain.SceneId, proxyId, built);
-        UploadProxyMaterialOverrides(procGeo, owner, terrain, proxyId, sliceIdx);
+        UploadProxyMaterialOverrides(procGeo, owner, terrain, proxyId, sliceIdx, built.ChunkIndex);
     }
     return proxyId;
 }
@@ -502,7 +702,7 @@ void TerrainMeshBuilder::SyncChunkMeshesAndMaterials(const Kite::SDK::RuntimeSer
 
             if (chunkState.RenderProxyId != 0u) {
                 const std::uint32_t sliceIdx = terrain.SplatPool.AcquireSlice(idx);
-                UploadProxyMaterialOverrides(procGeo, owner, terrain, chunkState.RenderProxyId, sliceIdx);
+                UploadProxyMaterialOverrides(procGeo, owner, terrain, chunkState.RenderProxyId, sliceIdx, idx);
             }
             chunkState.DirtyFlags &= ~0x7u;
         }
@@ -520,6 +720,9 @@ void TerrainMeshBuilder::DestroyRenderHandles(const Kite::SDK::ProceduralGeometr
         terrain.ORMArrayTexId = 0u;
         terrain.Splat0ArrayTexId = 0u;
         terrain.Splat1ArrayTexId = 0u;
+        terrain.TessHeightAtlasTexId = 0u;
+        terrain.Splat0Atlas2DTexId = 0u;
+        terrain.Splat1Atlas2DTexId = 0u;
         return;
     }
 
@@ -543,6 +746,9 @@ void TerrainMeshBuilder::DestroyRenderHandles(const Kite::SDK::ProceduralGeometr
         destroyTex(terrain.ORMArrayTexId);
         destroyTex(terrain.Splat0ArrayTexId);
         destroyTex(terrain.Splat1ArrayTexId);
+        destroyTex(terrain.TessHeightAtlasTexId);
+        destroyTex(terrain.Splat0Atlas2DTexId);
+        destroyTex(terrain.Splat1Atlas2DTexId);
     }
 }
 

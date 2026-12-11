@@ -1,4 +1,5 @@
 #include <KiteTerrain/TerrainHeightfieldAtlas.hpp>
+#include <KiteTerrain/TerrainMaterialAssetSync.hpp>
 #include <KiteTerrain/TerrainMeshBuilder.hpp>
 
 #include <algorithm>
@@ -578,6 +579,9 @@ bool TerrainHeightfieldAtlas::Sync(const Kite::SDK::RuntimeServices* services,
     if (!procGeo || terrain.SceneId == 0u || terrain.EntityId == 0u || !terrain.Valid()) {
         return false;
     }
+    if (assetIO) {
+        (void)SyncLinkedMaterialAssets(assetIO, owner, terrain, false);
+    }
 
     const bool useWorldGrid = (worldGrid != nullptr);
     const std::uint32_t tileSize = std::clamp(terrain.ClipmapConfig.AtlasTileSize, 32u, 512u);
@@ -764,6 +768,17 @@ bool TerrainHeightfieldAtlas::Sync(const Kite::SDK::RuntimeServices* services,
         clip.RTProxyRadiusMeters = terrain.ClipmapConfig.RTProxyRadiusMeters;
         clip.LayerCount = static_cast<std::uint32_t>(terrain.Layers.size());
         clip.MaterialPath = terrain.MaterialPath.empty() ? nullptr : terrain.MaterialPath.c_str();
+        float maxPomH = 0.0f;
+        for (std::size_t li = 0u; li < 8u; ++li) {
+            if (li < terrain.Layers.size()) {
+                const auto& l = terrain.Layers[li];
+                clip.LayerTiling[li] = (l.TilingScale > 1e-4f) ? l.TilingScale : 0.25f;
+                if (l.HeightScale > maxPomH) maxPomH = l.HeightScale;
+            } else {
+                clip.LayerTiling[li] = 0.25f;
+            }
+        }
+        clip.POMHeightScale = (maxPomH > 1e-4f) ? std::clamp(maxPomH, 0.0f, 0.25f) : 0.05f;
 
         std::uint64_t outClipmapId = terrain.TerrainClipmapId;
         if (procGeo->SetTerrainClipmap(procGeo->User, owner, terrain.SceneId,

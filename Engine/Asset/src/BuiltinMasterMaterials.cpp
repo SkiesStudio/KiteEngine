@@ -217,13 +217,17 @@ namespace {
         doc.Parameters.push_back({ "ChunkSliceIndex", MakeVal(T::Float, { 0.0f }) });
         doc.Parameters.push_back({ "LayerCount", MakeVal(T::Float, { 1.0f }) });
         doc.Parameters.push_back({ "TilingScale", MakeVal(T::Float, { 0.25f }) });
+        doc.Parameters.push_back({ "DisplacementMagnitude", MakeVal(T::Float, { 0.0f }) });
+        doc.Parameters.push_back({ "DisplacementCenter", MakeVal(T::Float, { 0.5f }) });
 
-        doc.Nodes.push_back(MakePBRMasterNode(0u));
+        doc.Nodes.push_back(MakePBRMasterNode(12u));
         doc.Nodes.push_back(MakeBuiltinNode(2u, "InputUV", 0u));
         doc.Nodes.push_back(MakeParamRef(3u, "ChunkSliceIndex", T::Float));
         doc.Nodes.push_back(MakeParamRef(4u, "LayerCount", T::Float));
         doc.Nodes.push_back(MakeParamRef(5u, "TilingScale", T::Float));
         doc.Nodes.push_back(MakeBuiltinNode(6u, "TerrainSplatBlend", 0u));
+        doc.Nodes.push_back(MakeParamRef(7u, "DisplacementMagnitude", T::Float));
+        doc.Nodes.push_back(MakeParamRef(8u, "DisplacementCenter", T::Float));
 
         doc.Connections.push_back({ { 2u, "uv" }, { 6u, "uv" } });
         doc.Connections.push_back({ { 3u, "value" }, { 6u, "chunkSlice" } });
@@ -235,6 +239,9 @@ namespace {
         doc.Connections.push_back({ { 6u, "roughness" }, { 1u, "Roughness" } });
         doc.Connections.push_back({ { 6u, "normal" }, { 1u, "Normal" } });
         doc.Connections.push_back({ { 6u, "ao" }, { 1u, "AO" } });
+        doc.Connections.push_back({ { 6u, "height" }, { 1u, "Displacement" } });
+        doc.Connections.push_back({ { 7u, "value" }, { 1u, "DisplacementMagnitude" } });
+        doc.Connections.push_back({ { 8u, "value" }, { 1u, "DisplacementCenter" } });
         return doc;
     }
 

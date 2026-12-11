@@ -312,6 +312,8 @@ struct ExtensionTerrainClipmap {
     float RTProxyRadiusMeters = 192.0f;
     std::uint32_t LayerCount = 1u;
     std::string MaterialPath;
+    std::array<float, 8> LayerTiling{0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f};
+    float POMHeightScale = 0.05f;
 };
 
 struct ExtensionTerrainDeformStamp {

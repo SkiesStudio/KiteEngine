@@ -6,6 +6,7 @@
 #include "GPUInstanceCommon.hlsli"
 #include "ClusterDAGCommon.hlsli"
 #include "VisBuffer64Common.hlsli"
+#include "SurfaceParallaxCommon.hlsli"
 
 #define KITE_SWRASTER_MODE_INDIRECT_QUEUE     1u
 #define KITE_SWRASTER_MODE_EXPLICIT_CULL      2u
@@ -94,6 +95,17 @@ groupshared uint   gs_MatSmpIdx;
 groupshared uint   gs_MatShadingMode;
 groupshared uint   gs_MatTexFlags;
 groupshared float4 gs_MatUVAndCoat;
+groupshared uint   gs_ORMHeightTexIdx;
+groupshared uint   gs_Splat1TexIdx;
+groupshared uint   gs_ReliefHeightTexIdx;
+groupshared uint   gs_ReliefMeta;
+groupshared uint   gs_ReliefExtra;
+groupshared float  gs_ReliefDispMag;
+groupshared float  gs_ReliefDispCenter;
+groupshared float4 gs_TerrainTiling0;
+groupshared float4 gs_TerrainTiling1;
+groupshared float4 gs_TerrainChunkRect;
+groupshared uint   gs_TerrainLayerCount;
 
 uint TessInsertUniqueVertex(uint globalVertIdx)
 {
@@ -217,12 +229,68 @@ struct TessMicroVertex
     float4 ClipPos;
 };
 
-float TessSampleDisplacementHeight(float2 rawUV)
+float TessEvaluateReliefDisplacement(float2 rawUV, float3 worldPos, float effDispCenter)
 {
+    if ((gs_ReliefExtra & KITE_RELIEF_EXTRA_TERRAIN_ATLAS_BIT) != 0u)
+    {
+        const float2 splatUV = saturate(rawUV) * gs_TerrainChunkRect.zw + gs_TerrainChunkRect.xy;
+        const float4 sw0 = g_BindlessTextures2D[NonUniformResourceIndex(gs_MatTexIdx)].SampleLevel(
+            g_BindlessSamplers[NonUniformResourceIndex(gs_MatSmpIdx)], splatUV, 0.0f);
+        const float4 sw1 = (gs_TerrainLayerCount > 4u && gs_Splat1TexIdx != 0u)
+            ? g_BindlessTextures2D[NonUniformResourceIndex(gs_Splat1TexIdx)].SampleLevel(
+                g_BindlessSamplers[NonUniformResourceIndex(gs_MatSmpIdx)], splatUV, 0.0f)
+            : float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+        float w[8];
+        w[0] = sw0.x;
+        w[1] = (gs_TerrainLayerCount > 1u) ? sw0.y : 0.0f;
+        w[2] = (gs_TerrainLayerCount > 2u) ? sw0.z : 0.0f;
+        w[3] = (gs_TerrainLayerCount > 3u) ? sw0.w : 0.0f;
+        w[4] = (gs_TerrainLayerCount > 4u) ? sw1.x : 0.0f;
+        w[5] = (gs_TerrainLayerCount > 5u) ? sw1.y : 0.0f;
+        w[6] = (gs_TerrainLayerCount > 6u) ? sw1.z : 0.0f;
+        w[7] = (gs_TerrainLayerCount > 7u) ? sw1.w : 0.0f;
+
+        float lTile[8];
+        lTile[0] = gs_TerrainTiling0.x; lTile[1] = gs_TerrainTiling0.y;
+        lTile[2] = gs_TerrainTiling0.z; lTile[3] = gs_TerrainTiling0.w;
+        lTile[4] = gs_TerrainTiling1.x; lTile[5] = gs_TerrainTiling1.y;
+        lTile[6] = gs_TerrainTiling1.z; lTile[7] = gs_TerrainTiling1.w;
+
+        float hAccum = 0.0f;
+        float wAccum = 0.0f;
+        const float2 cellScale = float2(0.25f, 0.5f);
+        [unroll] for (uint i = 0u; i < 8u; ++i)
+        {
+            if (w[i] > 0.01f)
+            {
+                const float ts = max(1e-4f, lTile[i]);
+                const float2 cellOff = float2(float(i & 3u), float(i >> 2u));
+                const float2 atlasUV = (cellOff + clamp(frac(worldPos.xz * ts), 0.004f, 0.996f)) * cellScale;
+                const float lh = g_BindlessTextures2D[NonUniformResourceIndex(gs_ReliefHeightTexIdx)].SampleLevel(
+                    g_BindlessSamplers[NonUniformResourceIndex(gs_MatSmpIdx)], atlasUV, 0.0f).r;
+                hAccum += lh * w[i];
+                wAccum += w[i];
+            }
+        }
+        return (wAccum > 1e-5f) ? (hAccum / wAccum) : effDispCenter;
+    }
+
     const float2 uv = (gs_MatShadingMode >= 5u)
         ? (rawUV * gs_MatUVAndCoat.xy + gs_MatUVAndCoat.zw)
         : (rawUV * max(0.01f, gs_MatUVAndCoat.x));
 
+    if ((gs_ReliefMeta & KITE_RELIEF_META_FLAG_HAS_HEIGHT_TEX) != 0u && gs_ReliefHeightTexIdx != 0u)
+    {
+        return saturate(g_BindlessTextures2D[NonUniformResourceIndex(gs_ReliefHeightTexIdx)].SampleLevel(
+            g_BindlessSamplers[NonUniformResourceIndex(gs_MatSmpIdx)], uv, 0.0f).r);
+    }
+    if ((gs_ReliefMeta & KITE_RELIEF_META_FLAG_USE_ORM_ALPHA_HEIGHT) != 0u && gs_ORMHeightTexIdx != 0u)
+    {
+        const float4 ormSample = g_BindlessTextures2D[NonUniformResourceIndex(gs_ORMHeightTexIdx)].SampleLevel(
+            g_BindlessSamplers[NonUniformResourceIndex(gs_MatSmpIdx)], uv, 0.0f);
+        return KiteEvaluateTessellationHeightSample(ormSample, true, effDispCenter);
+    }
     if ((gs_MatTexFlags & 8u) != 0u)
     {
         return g_BindlessTextures2D[NonUniformResourceIndex(gs_MatTexIdx)].SampleLevel(
@@ -292,8 +360,11 @@ TessMicroVertex TessEvalGridVertex(
         uv = u0 * b0 + u1 * b1 + u2 * b2;
     }
 
-    const float h = TessSampleDisplacementHeight(uv);
-    const float offset = (h - dispCenter) * dispMag;
+    const float effDispMag = (gs_ReliefDispMag > 1e-6f) ? gs_ReliefDispMag : dispMag;
+    const float effDispCenter = (gs_ReliefDispMag > 1e-6f) ? gs_ReliefDispCenter : dispCenter;
+    const float h = TessEvaluateReliefDisplacement(uv, wp, effDispCenter);
+    const float fadeWeight = KiteComputeTessellationFadeWeight(wp, u_CameraPosAndNear.xyz, u_Reserved0);
+    const float offset = (h - effDispCenter) * effDispMag * fadeWeight;
     wp += wn * offset;
 
     TessMicroVertex mv;
@@ -522,12 +593,24 @@ void CSVisBufferTessellateDice(uint3 gid : SV_GroupID, uint gtid : SV_GroupThrea
         gs_GroupPixels = 0u;
 
         const GPUBindlessMaterialRecord mat = g_BindlessMaterials[sc.MaterialIndex];
+        const GPUMaterialReliefRecord relief = g_MaterialReliefRecords[sc.MaterialIndex];
         const uint packedMeta = mat.TextureIndices1AndMeta.z;
         gs_MatTexIdx = mat.TextureIndices0.x;
+        gs_Splat1TexIdx = mat.TextureIndices0.y;
+        gs_ORMHeightTexIdx = mat.TextureIndices0.z;
         gs_MatSmpIdx = packedMeta & 0xFFu;
         gs_MatShadingMode = (packedMeta >> 8u) & 0xFFu;
         gs_MatTexFlags = (packedMeta >> 16u) & 0xFFFFu;
         gs_MatUVAndCoat = mat.UVAndCoat;
+        gs_ReliefHeightTexIdx = relief.HeightMapAndMeta.x;
+        gs_ReliefDispCenter = asfloat(relief.HeightMapAndMeta.y);
+        gs_ReliefMeta = relief.HeightMapAndMeta.z;
+        gs_ReliefExtra = relief.HeightMapAndMeta.w;
+        gs_ReliefDispMag = relief.ReliefParams.w;
+        gs_TerrainTiling0 = mat.BaseColor;
+        gs_TerrainTiling1 = mat.SecondaryColor;
+        gs_TerrainChunkRect = mat.PBRParams;
+        gs_TerrainLayerCount = clamp(uint(round(mat.ExtraMaterial.x)), 1u, 8u);
     }
     GroupMemoryBarrierWithGroupSync();
 

@@ -94,6 +94,8 @@ namespace Kite {
         float DisplacementCenter = 0.5f;
         float TargetEdgePixels = 2.0f;
         uint32_t MaxSubdiv = 4u;
+        float FadeStart = 12.0f;
+        float FadeEnd = 24.0f;
     };
 
     /**

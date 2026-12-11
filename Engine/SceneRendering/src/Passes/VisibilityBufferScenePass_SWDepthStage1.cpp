@@ -98,6 +98,8 @@ namespace Kite::Passes {
             tessIn.DisplacementCenter = m_Owner->m_TessDisplacementCenter;
             tessIn.TargetEdgePixels = context.Settings ? context.Settings->NaniteTessellationTargetEdgePx : 2.0f;
             tessIn.MaxSubdiv = context.Settings ? context.Settings->NaniteTessellationMaxSubdiv : 4u;
+            tessIn.FadeStart = context.Settings ? context.Settings->NaniteTessellationFadeStart : 12.0f;
+            tessIn.FadeEnd = context.Settings ? context.Settings->NaniteTessellationFadeEnd : 24.0f;
             if (!m_Owner->m_SWRasterizer.PrepareTessellation(tessIn) ||
                 !m_Owner->m_SWRasterizer.DeclareTessellationReads(*context.Graph, GetName(), tessIn)) {
                 return RenderPassResult::Failed("VisBufferSWRaster: PrepareTessellation failed: " + m_Owner->m_SWRasterizer.GetDiagnostic());

@@ -1,5 +1,8 @@
 #include "VisibilityBufferScenePassInternal.hpp"
 #include <Kite/MaterialTextureCache.hpp>
+#include <algorithm>
+#include <cctype>
+#include <cstring>
 
 namespace Kite::Passes {
     using namespace Kite::RHI;
@@ -405,49 +408,16 @@ namespace Kite::Passes {
                 const float graphAlphaCutoff = (batchSurfType == SurfaceType::Cutout)
                     ? std::clamp(resolvedGraph.Surface.AlphaCutoff, 0.0f, 1.0f)
                     : 0.0f;
-                const uint32_t paramHashPayload = (graphAlphaCutoff != 0.0f) ? 1u : 0u;
-                const uint64_t paramHash = HashGraphParamContent(native.VisMaterialEvalLayoutHash32, paramBlock) ^
-                    (static_cast<uint64_t>(std::lround(graphAlphaCutoff * 10000.0f)) * 11400714819323198485ull);
-                auto& gBucket = m_GraphParamCache[paramHash];
-                for (auto& cached : gBucket) {
-                    if (cached.LayoutHash32 == native.VisMaterialEvalLayoutHash32 &&
-                        cached.ParamBytes == paramBlock &&
-                        cached.MatHandle.IsValid() && cached.ParamHandle.IsValid()) {
-                        cached.LastUsedFrame = m_CacheFrameCounter;
-                        matHandle = cached.MatHandle;
-                        break;
-                    }
-                }
+                const uint32_t candHeightIdx = Detail::FindGraphCandidateHeightTexIdx(resolvedGraph.Textures, header, 8u);
+                GPUBindlessMaterialRecord gpRec{};
+                const GPUMaterialReliefRecord reliefRec = BuildGraphReliefRecord(
+                    reg, resolvedGraph.Surface, candHeightIdx, &batch.Material, gpRec);
+                matHandle = RegisterCachedBindlessGraphMaterial(
+                    reg, native.VisMaterialEvalLayoutHash32, graphAlphaCutoff, texFlags,
+                    std::move(paramBlock), reliefRec, gpRec);
                 if (!matHandle.IsValid()) {
-                    const auto paramHandle = reg.AllocateMaterialGraphParamBlock(paramBlock.data(), payloadBytes);
-                    if (!paramHandle.IsValid()) {
-                        ++fallbackCount;
-                        continue;
-                    }
-                    GPUBindlessMaterialRecord gpRec{};
-                    gpRec.SheenAndSSS.w = graphAlphaCutoff;
-                    gpRec.TextureIndices1AndMeta = {
-                        paramHandle.Index,
-                        native.VisMaterialEvalLayoutHash32,
-                        PackBindlessMaterialMeta(RHIBindlessRegistry::SamplerAniso16xIndex, paramHashPayload, static_cast<uint16_t>(texFlags)),
-                        1u
-                    };
-                    matHandle = reg.RegisterMaterialRecord(gpRec);
-                    if (!matHandle.IsValid()) {
-                        reg.FreeMaterialGraphParamBlock(paramHandle, {});
-                        ++fallbackCount;
-                        continue;
-                    }
-                    if (matHandle.Index >= 1u) {
-                        gBucket.push_back({
-                            native.VisMaterialEvalLayoutHash32,
-                            std::move(paramBlock),
-                            paramHandle,
-                            matHandle,
-                            m_CacheFrameCounter
-                        });
-                        ++m_ActiveCachedMaterials;
-                    }
+                    ++fallbackCount;
+                    continue;
                 }
                 const bool alreadyReg = std::any_of(
                     m_ActiveGraphEvaluators.begin(),
@@ -651,6 +621,133 @@ namespace Kite::Passes {
         m_TessDisplacementCenter = centerAccum / static_cast<float>(dispCount);
         ioSWActive = true;
         return kDAGCutFlagEnableTessellation;
+    }
+
+    uint32_t VisibilityBufferScenePass::RegisterCachedBindlessTexture(
+        RHI::RHIBindlessRegistry& reg, const RHI::RHITexture* tex) {
+        if (!tex || !tex->IsValid()) return 0u;
+        const auto texH = tex->GetHandle();
+        const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
+                                    static_cast<uint64_t>(texH.Generation);
+        auto cacheIt = m_TextureCache.find(tex);
+        if (cacheIt != m_TextureCache.end() &&
+            cacheIt->second.SRV == tex->GetSRV() &&
+            cacheIt->second.SlotAndGen == slotAndGen &&
+            cacheIt->second.Handle.IsValid()) {
+            cacheIt->second.LastUsedFrame = m_CacheFrameCounter;
+            return cacheIt->second.Handle.Index;
+        }
+        const auto h = reg.RegisterTextureHandle(*tex);
+        if (h.IsValid()) {
+            m_TextureCache[tex] = { h, tex->GetSRV(), slotAndGen, m_CacheFrameCounter };
+            return h.Index;
+        }
+        return 0u;
+    }
+
+    RHI::GPUMaterialReliefRecord VisibilityBufferScenePass::BuildGraphReliefRecord(
+        RHI::RHIBindlessRegistry& reg,
+        const ResolvedSurface& surface,
+        uint32_t candidateHeightTexIdx,
+        const RenderMaterialRecord* srcMatRec,
+        RHI::GPUBindlessMaterialRecord& outMatRec) {
+        RHI::GPUMaterialReliefRecord reliefRec = surface.ToBindlessReliefRecord(candidateHeightTexIdx, candidateHeightTexIdx >= 4u);
+        if (srcMatRec) {
+            if (srcMatRec->UsesDisplacement && srcMatRec->MaxDisplacementExtent > 1e-6f) {
+                reliefRec.ReliefParams.w = srcMatRec->MaxDisplacementExtent;
+                std::memcpy(&reliefRec.HeightMapAndMeta.y, &srcMatRec->DisplacementCenter, sizeof(float));
+            }
+            const RHI::RHITexture* terrainHAtlas = nullptr;
+            const RHI::RHITexture* terrainSplat0 = nullptr;
+            const RHI::RHITexture* terrainSplat1 = nullptr;
+            for (const auto& pov : srcMatRec->ProceduralTextureOverrides) {
+                if (pov.SlotName == "TerrainTessHeightAtlas") terrainHAtlas = pov.Texture.get();
+                else if (pov.SlotName == "TerrainTessSplatAtlas") terrainSplat0 = pov.Texture.get();
+                else if (pov.SlotName == "TerrainTessSplat1Atlas") terrainSplat1 = pov.Texture.get();
+            }
+            if (terrainHAtlas && terrainSplat0) {
+                const uint32_t hIdx = RegisterCachedBindlessTexture(reg, terrainHAtlas);
+                const uint32_t s0Idx = RegisterCachedBindlessTexture(reg, terrainSplat0);
+                const uint32_t s1Idx = terrainSplat1 ? RegisterCachedBindlessTexture(reg, terrainSplat1) : 0u;
+                if (hIdx != 0u && s0Idx != 0u) {
+                    outMatRec.TextureIndices0.x = s0Idx;
+                    outMatRec.TextureIndices0.y = s1Idx;
+                    reliefRec.HeightMapAndMeta.x = hIdx;
+                    reliefRec.HeightMapAndMeta.w |= 1u;
+                    outMatRec.BaseColor = srcMatRec->HasTerrainTessMetadata
+                        ? srcMatRec->TerrainLayerTiling0 : glm::vec4(0.25f);
+                    outMatRec.SecondaryColor = srcMatRec->HasTerrainTessMetadata
+                        ? srcMatRec->TerrainLayerTiling1 : glm::vec4(0.25f);
+                    outMatRec.PBRParams = srcMatRec->HasTerrainTessMetadata
+                        ? srcMatRec->TerrainChunkSplatRect : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+                    outMatRec.ExtraMaterial.x = 1.0f;
+                    for (const auto& gov : srcMatRec->GraphOverrides) {
+                        if (gov.Name == "LayerCount") {
+                            outMatRec.ExtraMaterial.x = gov.Value[0];
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return reliefRec;
+    }
+
+    RHI::BindlessResourceHandle VisibilityBufferScenePass::RegisterCachedBindlessGraphMaterial(
+        RHI::RHIBindlessRegistry& reg,
+        uint32_t layoutHash32,
+        float graphAlphaCutoff,
+        uint32_t texFlags,
+        std::vector<uint8_t> paramBlock,
+        const RHI::GPUMaterialReliefRecord& reliefRec,
+        RHI::GPUBindlessMaterialRecord& inOutMatRec) {
+        const uint32_t paramHashPayload = (graphAlphaCutoff != 0.0f) ? 1u : 0u;
+        inOutMatRec.SheenAndSSS.w = graphAlphaCutoff;
+        inOutMatRec.TextureIndices1AndMeta = {
+            0u,
+            layoutHash32,
+            RHI::PackBindlessMaterialMeta(RHI::RHIBindlessRegistry::SamplerAniso16xIndex,
+                paramHashPayload, static_cast<uint16_t>(texFlags)),
+            1u
+        };
+        const uint64_t paramHash = Detail::HashGraphParamContent(layoutHash32, paramBlock) ^
+            Detail::HashBindlessMaterialContent(inOutMatRec, reliefRec) ^
+            (static_cast<uint64_t>(std::lround(graphAlphaCutoff * 10000.0f)) * 11400714819323198485ull);
+        auto& gBucket = m_GraphParamCache[paramHash];
+        for (auto& cached : gBucket) {
+            if (cached.LayoutHash32 == layoutHash32 &&
+                cached.ParamBytes == paramBlock &&
+                Detail::BindlessMaterialContentEquals(cached.Record, inOutMatRec, cached.ReliefRecord, reliefRec) &&
+                cached.MatHandle.IsValid() && cached.ParamHandle.IsValid()) {
+                cached.LastUsedFrame = m_CacheFrameCounter;
+                return cached.MatHandle;
+            }
+        }
+        const RHI::GPUBindlessMaterialRecord cacheKeyRec = inOutMatRec;
+        const uint32_t payloadBytes = static_cast<uint32_t>(std::max<size_t>(64u, paramBlock.size()));
+        const auto paramHandle = reg.AllocateMaterialGraphParamBlock(paramBlock.data(), payloadBytes);
+        if (!paramHandle.IsValid()) {
+            return {};
+        }
+        inOutMatRec.TextureIndices1AndMeta.x = paramHandle.Index;
+        const auto matHandle = reg.RegisterMaterialRecord(inOutMatRec, reliefRec);
+        if (!matHandle.IsValid()) {
+            reg.FreeMaterialGraphParamBlock(paramHandle, {});
+            return {};
+        }
+        if (matHandle.Index >= 1u) {
+            gBucket.push_back({
+                layoutHash32,
+                std::move(paramBlock),
+                cacheKeyRec,
+                reliefRec,
+                paramHandle,
+                matHandle,
+                m_CacheFrameCounter
+            });
+            ++m_ActiveCachedMaterials;
+        }
+        return matHandle;
     }
 
 } // namespace Kite::Passes

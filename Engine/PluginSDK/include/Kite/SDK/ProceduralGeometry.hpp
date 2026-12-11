@@ -375,6 +375,9 @@ struct TerrainClipmapDescPOD {
     std::uint32_t LayerCount;
     std::uint32_t Reserved;
     const char* MaterialPath;
+    float LayerTiling[8];
+    float POMHeightScale;
+    float ReservedParams[3];
 };
 static_assert(std::is_standard_layout_v<TerrainClipmapDescPOD> &&
               std::is_trivially_copyable_v<TerrainClipmapDescPOD>);

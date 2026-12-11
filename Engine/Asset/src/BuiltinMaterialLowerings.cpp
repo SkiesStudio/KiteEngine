@@ -852,6 +852,55 @@ namespace {
         const std::string& inHContrast = context.Inputs.at("heightContrast");
         const std::string& inTriThresh = context.Inputs.at("triplanarThreshold");
 
+        auto hasDeclOutput = [&](std::string_view pinName) {
+            for (const auto& o : context.Node.Outputs) {
+                if (o.first == pinName) return true;
+            }
+            return false;
+        };
+
+        if (context.IsDisplacementStage) {
+            std::ostringstream ssDisp;
+            ssDisp << "    float " << p << "_slice = max(0.0, " << inSlice << ");\n"
+                   << "    float " << p << "_lc = clamp(" << inLayers << ", 1.0, 8.0);\n"
+                   << "    float4 " << p << "_sw0 = " << tSp0 << ".SampleLevel(" << sSp0 << ", float3(" << inUV << ", " << p << "_slice), 0.0);\n"
+                   << "    float4 " << p << "_sw1 = " << tSp1 << ".SampleLevel(" << sSp1 << ", float3(" << inUV << ", " << p << "_slice), 0.0);\n"
+                   << "    float " << p << "_w[8];\n"
+                   << "    " << p << "_w[0] = " << p << "_sw0.x;\n"
+                   << "    " << p << "_w[1] = " << p << "_sw0.y * step(1.5, " << p << "_lc);\n"
+                   << "    " << p << "_w[2] = " << p << "_sw0.z * step(2.5, " << p << "_lc);\n"
+                   << "    " << p << "_w[3] = " << p << "_sw0.w * step(3.5, " << p << "_lc);\n"
+                   << "    " << p << "_w[4] = " << p << "_sw1.x * step(4.5, " << p << "_lc);\n"
+                   << "    " << p << "_w[5] = " << p << "_sw1.y * step(5.5, " << p << "_lc);\n"
+                   << "    " << p << "_w[6] = " << p << "_sw1.z * step(6.5, " << p << "_lc);\n"
+                   << "    " << p << "_w[7] = " << p << "_sw1.w * step(7.5, " << p << "_lc);\n"
+                   << "    float " << p << "_tScale = max(1e-4, " << inTile << ");\n"
+                   << "    float2 " << p << "_uvNear = g_KiteGraphWorldPos.xz * " << p << "_tScale;\n"
+                   << "    float " << p << "_hAccum = 0.0;\n"
+                   << "    float " << p << "_wAccum = 0.0;\n"
+                   << "    [unroll] for (uint " << p << "_di = 0u; " << p << "_di < 8u; ++" << p << "_di) {\n"
+                   << "        float " << p << "_wi = " << p << "_w[" << p << "_di];\n"
+                   << "        if (" << p << "_wi > 0.01) {\n"
+                   << "            float " << p << "_rawA = " << tOrm << ".SampleLevel(" << sOrm << ", float3(" << p << "_uvNear, float(" << p << "_di)), 0.0).a;\n"
+                   << "            float " << p << "_lh = (" << p << "_rawA < KITE_ORM_ALPHA_HEIGHT_SENTINEL) ? KiteDecodeORMAlphaHeight(" << p << "_rawA) : 0.5;\n"
+                   << "            " << p << "_hAccum += " << p << "_lh * " << p << "_wi;\n"
+                   << "            " << p << "_wAccum += " << p << "_wi;\n"
+                   << "        }\n"
+                   << "    }\n"
+                   << "    float " << p << "_outHeight = (" << p << "_wAccum > 1e-5) ? (" << p << "_hAccum / " << p << "_wAccum) : 0.5;\n";
+            output.Statements = ssDisp.str();
+            auto pushOut = [&](const char* k, const std::string& expr) {
+                if (hasDeclOutput(k)) output.Outputs[k] = expr;
+            };
+            pushOut("baseColor", "float3(0.5, 0.5, 0.5)");
+            pushOut("normal", "float3(0.0, 0.0, 1.0)");
+            pushOut("roughness", "0.5");
+            pushOut("metallic", "0.0");
+            pushOut("ao", "1.0");
+            pushOut("height", p + "_outHeight");
+            return true;
+        }
+
         std::ostringstream ss;
         ss << "    float " << p << "_slice = max(0.0, " << inSlice << ");\n"
            << "    float " << p << "_lc = clamp(" << inLayers << ", 1.0, 8.0);\n"
@@ -1098,24 +1147,30 @@ namespace {
            << "    float  " << p << "_outAO  = 0.0;\n"
            << "    float  " << p << "_outRgh = 0.0;\n"
            << "    float  " << p << "_outMet = 0.0;\n"
+           << "    float  " << p << "_outHeight = 0.0;\n"
            << "    [unroll] for (int " << p << "_m = 0; " << p << "_m < 4; ++" << p << "_m) {\n"
            << "        float " << p << "_bw = " << p << "_hb[" << p << "_m] * " << p << "_invHb;\n"
+           << "        float " << p << "_rawA = " << p << "_ormL[" << p << "_m].a;\n"
+           << "        float " << p << "_lh = (" << p << "_rawA < KITE_ORM_ALPHA_HEIGHT_SENTINEL) ? KiteDecodeORMAlphaHeight(" << p << "_rawA) : 0.5;\n"
            << "        " << p << "_outAlb += " << p << "_albL[" << p << "_m] * " << p << "_bw;\n"
            << "        " << p << "_outNrm += " << p << "_nrmL[" << p << "_m] * " << p << "_bw;\n"
            << "        " << p << "_outAO  += " << p << "_ormL[" << p << "_m].r * " << p << "_bw;\n"
            << "        " << p << "_outRgh += " << p << "_ormL[" << p << "_m].g * " << p << "_bw;\n"
            << "        " << p << "_outMet += " << p << "_ormL[" << p << "_m].b * " << p << "_bw;\n"
+           << "        " << p << "_outHeight += " << p << "_lh * " << p << "_bw;\n"
            << "    }\n"
            << "    " << p << "_outNrm = KiteSafeNormal(" << p << "_outNrm, float3(0.0, 0.0, 1.0));\n";
 
         output.Statements = ss.str();
-        output.Outputs = {
-            {"baseColor", p + "_outAlb"},
-            {"normal", p + "_outNrm"},
-            {"roughness", p + "_outRgh"},
-            {"metallic", p + "_outMet"},
-            {"ao", p + "_outAO"}
+        auto pushOut = [&](const char* k, const std::string& expr) {
+            if (hasDeclOutput(k)) output.Outputs[k] = expr;
         };
+        pushOut("baseColor", p + "_outAlb");
+        pushOut("normal", p + "_outNrm");
+        pushOut("roughness", p + "_outRgh");
+        pushOut("metallic", p + "_outMet");
+        pushOut("ao", p + "_outAO");
+        pushOut("height", p + "_outHeight");
         return true;
     }
 

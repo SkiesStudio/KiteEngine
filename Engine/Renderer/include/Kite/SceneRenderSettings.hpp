@@ -404,6 +404,8 @@ namespace Kite {
         bool EnableNaniteTessellation = true;
         float NaniteTessellationTargetEdgePx = 2.0f;
         uint32_t NaniteTessellationMaxSubdiv = 4u;
+        float NaniteTessellationFadeStart = 12.0f;
+        float NaniteTessellationFadeEnd = 24.0f;
 
         // M29 Cluster-DAG Virtual Shadow Maps
         bool EnableVirtualShadowMaps = true;

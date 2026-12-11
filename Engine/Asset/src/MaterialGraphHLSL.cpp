@@ -298,12 +298,25 @@ namespace {
                 const float v = (pin->Default && !pin->Default->Components.empty()) ? pin->Default->Components[0] : fallback;
                 return { true, v };
             }
-            if (auto it = nodeMap.find(pin->Connection->NodeID); it != nodeMap.end() && it->second->Type == "Constant") {
-                for (const auto& prop : it->second->Properties) {
-                    if (prop.first == "value" && std::holds_alternative<MaterialValue>(prop.second)) {
-                        const auto& mv = std::get<MaterialValue>(prop.second);
-                        if (!mv.Components.empty()) {
-                            return { true, mv.Components[0] };
+            if (auto it = nodeMap.find(pin->Connection->NodeID); it != nodeMap.end()) {
+                if (it->second->Type == "Constant") {
+                    for (const auto& prop : it->second->Properties) {
+                        if (prop.first == "value" && std::holds_alternative<MaterialValue>(prop.second)) {
+                            const auto& mv = std::get<MaterialValue>(prop.second);
+                            if (!mv.Components.empty()) {
+                                return { true, mv.Components[0] };
+                            }
+                        }
+                    }
+                } else if (it->second->Type == "ParameterRef") {
+                    for (const auto& attr : it->second->Attributes) {
+                        if (attr.first == "parameter" && std::holds_alternative<std::string>(attr.second)) {
+                            const auto& paramName = std::get<std::string>(attr.second);
+                            for (const auto& p : ir.Parameters) {
+                                if (p.Name == paramName && !p.Default.Components.empty()) {
+                                    return { true, p.Default.Components[0] };
+                                }
+                            }
                         }
                     }
                 }
@@ -314,7 +327,14 @@ namespace {
         const auto [staticMag, magVal] = tryConstScalar(magPin, 0.0f);
         if (outMagHint) {
             if (staticMag) {
-                *outMagHint = (std::abs(magVal) > 1e-6f) ? std::abs(magVal) : 0.25f;
+                bool isParamZero = false;
+                if (std::abs(magVal) <= 1e-6f && magPin && magPin->Connection) {
+                    if (auto it = nodeMap.find(magPin->Connection->NodeID);
+                        it != nodeMap.end() && it->second->Type == "ParameterRef") {
+                        isParamZero = true;
+                    }
+                }
+                *outMagHint = (std::abs(magVal) > 1e-6f) ? std::abs(magVal) : (isParamZero ? 0.0f : 0.25f);
             } else {
                 *outMagHint = std::max(0.25f, std::abs(magVal));
             }
@@ -377,8 +397,7 @@ namespace {
                 }
                 return false;
             }
-            if (n.Type == "Fresnel" || n.Type == "TerrainSplatBlend" || n.Type == "TerrainVirtualSplatBlend" ||
-                n.Type == "WaterRibbonSurface") {
+            if (n.Type == "Fresnel" || n.Type == "WaterRibbonSurface") {
                 if (outError) {
                     *outError = {"MG_DISP_UNSUPPORTED_NODE",
                         "Node '" + n.Type + "' is unsupported in Displacement subgraph",
@@ -614,6 +633,7 @@ namespace {
         std::map<std::pair<uint64_t, std::string>, std::string> outputs;
         std::map<std::pair<uint64_t, std::string>, std::pair<std::string, std::string>> outputUVGrads;
         std::unordered_map<uint64_t, MaterialHLSLTexture> nodeTextures;
+        std::unordered_map<uint64_t, std::map<std::string, std::pair<std::string, std::string>>> nodeNamedSlots;
         std::unordered_set<uint64_t> wpoNodeIds;
         const bool usesWPO = CollectWPONodeIds(ir, wpoNodeIds, nullptr);
         source.UsesWPO = usesWPO;
@@ -737,6 +757,9 @@ namespace {
                 (emitBindlessSpace9 || emitBindlessCompute), texture ? texture->Binding : 0u,
                 emitBindlessCompute, emitBindlessCompute ? &inputUVGrads : nullptr,
                 namedSlots.empty() ? nullptr : &namedSlots};
+            if (!namedSlots.empty()) {
+                nodeNamedSlots.emplace(node.ID, namedSlots);
+            }
             MaterialHLSLNodeEmission emission; MaterialGraphDiagnostic error;
             bool emitted=false;
             try { emitted=lowering->Emit(context, emission, error); }
@@ -997,7 +1020,7 @@ namespace {
             bool wpoHasTex = false;
             const MaterialIRNode* outNodePtr = nullptr;
             for (const auto& node : ir.Nodes) {
-                if (wpoNodeIds.contains(node.ID) && nodeTextures.contains(node.ID)) {
+                if (wpoNodeIds.contains(node.ID) && (nodeTextures.contains(node.ID) || nodeNamedSlots.contains(node.ID))) {
                     wpoHasTex = true;
                 }
                 if (node.ID == ir.OutputNode) {
@@ -1119,7 +1142,7 @@ namespace {
             bool dispHasTex = false;
             const MaterialIRNode* outNodePtr = nullptr;
             for (const auto& node : ir.Nodes) {
-                if (dispNodeIds.contains(node.ID) && nodeTextures.contains(node.ID)) {
+                if (dispNodeIds.contains(node.ID) && (nodeTextures.contains(node.ID) || nodeNamedSlots.contains(node.ID))) {
                     dispHasTex = true;
                 }
                 if (node.ID == ir.OutputNode) {
@@ -1179,12 +1202,16 @@ namespace {
                 if (auto texIt = nodeTextures.find(node.ID); texIt != nodeTextures.end()) {
                     texOpt = texIt->second;
                 }
+                const std::map<std::string, std::pair<std::string, std::string>>* dispNamedSlots = nullptr;
+                if (auto nsIt = nodeNamedSlots.find(node.ID); nsIt != nodeNamedSlots.end()) {
+                    dispNamedSlots = &nsIt->second;
+                }
                 const std::string dispTemp = "mg_disp_n" + std::to_string(node.ID) + "_temp";
                 MaterialHLSLNodeContext dispCtx{node, *definition, dispInputs, parameterSymbols,
                     texOpt ? &texOpt->TextureSymbol : nullptr, texOpt ? &texOpt->SamplerSymbol : nullptr,
                     dispTemp,
                     (emitBindlessSpace9 || emitBindlessCompute), texOpt ? texOpt->Binding : 0u,
-                    emitBindlessCompute, nullptr};
+                    emitBindlessCompute, nullptr, dispNamedSlots, true};
                 MaterialHLSLNodeEmission dispEmission;
                 MaterialGraphDiagnostic dispDiag;
                 if (!lowering->Emit(dispCtx, dispEmission, dispDiag)) {

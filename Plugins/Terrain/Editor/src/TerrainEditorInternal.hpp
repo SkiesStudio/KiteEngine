@@ -34,6 +34,9 @@ MODULE_IMPORT bool kite_terrain_get_layer_material(const void*, std::uint32_t, c
                                                    float*, float*, float*, float*) noexcept;
 MODULE_IMPORT bool kite_terrain_set_layer_material(void*, std::uint32_t, const char*, const char*, const char*,
                                                    const char*, const char*, const float*, float, float, float) noexcept;
+MODULE_IMPORT bool kite_terrain_get_layer_material_asset(const void*, std::uint32_t, char*, std::uint32_t, bool*) noexcept;
+MODULE_IMPORT bool kite_terrain_set_layer_material_asset(void*, std::uint32_t, const char*, bool) noexcept;
+MODULE_IMPORT bool kite_terrain_sync_linked_materials(void*, bool) noexcept;
 MODULE_IMPORT bool kite_terrain_set_layer_count(void*, std::uint32_t) noexcept;
 MODULE_IMPORT bool kite_terrain_get_layer_rules(const void*, std::uint32_t, float*, float*, float*, float*) noexcept;
 MODULE_IMPORT bool kite_terrain_set_layer_rules(void*, std::uint32_t, float, float, float, float) noexcept;

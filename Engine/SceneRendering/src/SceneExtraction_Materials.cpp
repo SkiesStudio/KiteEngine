@@ -428,7 +428,9 @@ namespace Kite {
                 bool usesDisplacement = false;
                 float dispMagHint = 0.0f;
                 float dispCenterHint = 0.5f;
-                auto inspectDocDisplacement = [&](const MaterialGraphDocument& d) {
+                auto inspectDocDisplacement = [&](const MaterialGraphDocument& d,
+                                                const std::map<std::string, MaterialValue, std::less<>>* ovPrimary,
+                                                const std::map<std::string, MaterialValue>* ovSecondary) {
                     const MaterialGraphNode* outNode = nullptr;
                     for (const auto& n : d.Nodes) {
                         if (n.Type == "PBRMasterOutput") { outNode = &n; break; }
@@ -463,16 +465,57 @@ namespace Kite {
                     if (!dispFrom && !hasNonZeroDefault(dispPin) && !magFrom && !hasNonZeroDefault(magPin)) {
                         return;
                     }
-                    usesDisplacement = true;
-                    auto tryConstNode = [&](uint64_t nodeID, float& outVal) -> bool {
+                    auto tryConstOrParamNode = [&](uint64_t nodeID, float& outVal, bool& outIsParam) -> bool {
+                        outIsParam = false;
                         for (const auto& n : d.Nodes) {
-                            if (n.ID != nodeID || n.Type != "Constant") continue;
-                            for (const auto& prop : n.Properties) {
-                                if (prop.Name == "value" && std::holds_alternative<MaterialValue>(prop.Value)) {
-                                    const auto& mv = std::get<MaterialValue>(prop.Value);
-                                    if (!mv.Components.empty()) {
-                                        outVal = mv.Components[0];
-                                        return true;
+                            if (n.ID != nodeID) continue;
+                            if (n.Type == "Constant") {
+                                for (const auto& prop : n.Properties) {
+                                    if (prop.Name == "value" && std::holds_alternative<MaterialValue>(prop.Value)) {
+                                        const auto& mv = std::get<MaterialValue>(prop.Value);
+                                        if (!mv.Components.empty()) {
+                                            outVal = mv.Components[0];
+                                            return true;
+                                        }
+                                    }
+                                }
+                            } else if (n.Type == "ParameterRef") {
+                                outIsParam = true;
+                                std::string paramName;
+                                for (const auto& attr : n.Attributes) {
+                                    if (attr.Name == "parameter" && std::holds_alternative<std::string>(attr.Value)) {
+                                        paramName = std::get<std::string>(attr.Value);
+                                        break;
+                                    }
+                                }
+                                if (paramName.empty()) {
+                                    for (const auto& prop : n.Properties) {
+                                        if (prop.Name == "parameter" && std::holds_alternative<std::string>(prop.Value)) {
+                                            paramName = std::get<std::string>(prop.Value);
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (!paramName.empty()) {
+                                    if (ovPrimary) {
+                                        if (auto it = ovPrimary->find(paramName);
+                                            it != ovPrimary->end() && !it->second.Components.empty()) {
+                                            outVal = it->second.Components[0];
+                                            return true;
+                                        }
+                                    }
+                                    if (ovSecondary) {
+                                        if (auto it = ovSecondary->find(paramName);
+                                            it != ovSecondary->end() && !it->second.Components.empty()) {
+                                            outVal = it->second.Components[0];
+                                            return true;
+                                        }
+                                    }
+                                    for (const auto& p : d.Parameters) {
+                                        if (p.Name == paramName && !p.Default.Components.empty()) {
+                                            outVal = p.Default.Components[0];
+                                            return true;
+                                        }
                                     }
                                 }
                             }
@@ -480,16 +523,30 @@ namespace Kite {
                         return false;
                     };
                     float magVal = 0.25f;
+                    bool resolvedParamZero = false;
                     if (magFrom) {
                         float v = 0.25f;
-                        if (tryConstNode(*magFrom, v)) magVal = std::max(0.0f, std::abs(v));
+                        bool isParam = false;
+                        if (tryConstOrParamNode(*magFrom, v, isParam)) {
+                            magVal = std::max(0.0f, std::abs(v));
+                            if (isParam && magVal <= 1e-6f) {
+                                resolvedParamZero = true;
+                            }
+                        }
                     } else if (magPin && magPin->Default && !magPin->Default->Components.empty()) {
                         magVal = std::max(0.0f, std::abs(magPin->Default->Components[0]));
                     }
+                    if (resolvedParamZero) {
+                        usesDisplacement = false;
+                        dispMagHint = 0.0f;
+                        return;
+                    }
+                    usesDisplacement = true;
                     dispMagHint = (magVal > 1e-6f) ? magVal : 0.25f;
                     if (centerFrom) {
                         float v = 0.5f;
-                        if (tryConstNode(*centerFrom, v)) dispCenterHint = v;
+                        bool isParam = false;
+                        if (tryConstOrParamNode(*centerFrom, v, isParam)) dispCenterHint = v;
                     } else if (centerPin && centerPin->Default && !centerPin->Default->Components.empty()) {
                         dispCenterHint = centerPin->Default->Components[0];
                     }
@@ -503,7 +560,7 @@ namespace Kite {
                         matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
                             : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                             : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
-                        inspectDocDisplacement(*builtinDoc);
+                        inspectDocDisplacement(*builtinDoc, &srcComp.GraphInstance.Overrides, nullptr);
                     } else {
                         const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(matComp.AssetPath));
                         const MaterialAssetFormat fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedPath);
@@ -516,7 +573,7 @@ namespace Kite {
                                 matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
                                     : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                                     : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
-                                inspectDocDisplacement(doc);
+                                inspectDocDisplacement(doc, &srcComp.GraphInstance.Overrides, nullptr);
                             }
                         } else if (fmt == MaterialAssetFormat::Instance) {
                             if (MaterialInstanceResolver::ResolveFromPath(resolvedPath, resolvedInstance, &instanceDiag)) {
@@ -527,7 +584,7 @@ namespace Kite {
                                 matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
                                     : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                                     : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
-                                inspectDocDisplacement(resolvedInstance.EffectiveMasterGraph);
+                                inspectDocDisplacement(resolvedInstance.EffectiveMasterGraph, &srcComp.GraphInstance.Overrides, &resolvedInstance.EffectiveScalarOverrides);
                             } else {
                                 instanceFailed = true;
                             }

@@ -523,8 +523,8 @@ namespace {
         Add(registry, std::move(fresnel));
 
         MaterialNodeDefinition terrainSplat; terrainSplat.Type = "TerrainSplatBlend"; terrainSplat.Revision = 1;
-        terrainSplat.Signatures = {{
-            {
+        auto makeTerrainSplatInputs = []() {
+            return std::vector<MaterialNodePinDefinition>{
                 Input("uv", Type::Float2, 0.0f),
                 Input("chunkSlice", Type::Float, 0.0f),
                 Input("layerCount", Type::Float, 4.0f),
@@ -534,28 +534,44 @@ namespace {
                 Input("farBlendEnd", Type::Float, 140.0f),
                 Input("heightContrast", Type::Float, 0.25f),
                 Input("triplanarThreshold", Type::Float, 0.55f)
+            };
+        };
+        terrainSplat.Signatures = {
+            {
+                makeTerrainSplatInputs(),
+                {
+                    {"baseColor", Type::Float3, {}},
+                    {"normal", Type::Float3, {}},
+                    {"roughness", Type::Float, {}},
+                    {"metallic", Type::Float, {}},
+                    {"ao", Type::Float, {}},
+                    {"height", Type::Float, {}}
+                }
             },
             {
-                {"baseColor", Type::Float3, {}},
-                {"normal", Type::Float3, {}},
-                {"roughness", Type::Float, {}},
-                {"metallic", Type::Float, {}},
-                {"ao", Type::Float, {}}
+                makeTerrainSplatInputs(),
+                {
+                    {"baseColor", Type::Float3, {}},
+                    {"normal", Type::Float3, {}},
+                    {"roughness", Type::Float, {}},
+                    {"metallic", Type::Float, {}},
+                    {"ao", Type::Float, {}}
+                }
             }
-        }};
+        };
         Add(registry, std::move(terrainSplat));
 
         MaterialNodeDefinition terrainVirtualSplat; terrainVirtualSplat.Type = "TerrainVirtualSplatBlend"; terrainVirtualSplat.Revision = 1;
-        auto tvIndirSize = Input("indirectionSize", Type::Float2, 0.0f); tvIndirSize.Default->Components = {64.0f, 64.0f};
-        auto tvAtlasParams = Input("atlasParams", Type::Float4, 0.0f); tvAtlasParams.Default->Components = {16.0f, 16.0f, 32.0f, 1.0f};
-        auto tvTile0 = Input("layerTiling0", Type::Float4, 0.25f);
-        auto tvTile1 = Input("layerTiling1", Type::Float4, 0.25f);
-        auto tvRgh0 = Input("layerRoughness0", Type::Float4, 1.0f);
-        auto tvRgh1 = Input("layerRoughness1", Type::Float4, 1.0f);
-        auto tvMet0 = Input("layerMetallic0", Type::Float4, 0.0f);
-        auto tvMet1 = Input("layerMetallic1", Type::Float4, 0.0f);
-        terrainVirtualSplat.Signatures = {{
-            {
+        auto makeTerrainVirtualInputs = []() {
+            auto tvIndirSize = Input("indirectionSize", Type::Float2, 0.0f); tvIndirSize.Default->Components = {64.0f, 64.0f};
+            auto tvAtlasParams = Input("atlasParams", Type::Float4, 0.0f); tvAtlasParams.Default->Components = {16.0f, 16.0f, 32.0f, 1.0f};
+            auto tvTile0 = Input("layerTiling0", Type::Float4, 0.25f);
+            auto tvTile1 = Input("layerTiling1", Type::Float4, 0.25f);
+            auto tvRgh0 = Input("layerRoughness0", Type::Float4, 1.0f);
+            auto tvRgh1 = Input("layerRoughness1", Type::Float4, 1.0f);
+            auto tvMet0 = Input("layerMetallic0", Type::Float4, 0.0f);
+            auto tvMet1 = Input("layerMetallic1", Type::Float4, 0.0f);
+            return std::vector<MaterialNodePinDefinition>{
                 Input("uv", Type::Float2, 0.0f),
                 Input("tileCoord", Type::Float2, 0.0f),
                 std::move(tvIndirSize),
@@ -573,16 +589,33 @@ namespace {
                 Input("heightContrast", Type::Float, 0.25f),
                 Input("triplanarThreshold", Type::Float, 0.55f),
                 Input("worldOriginXZ", Type::Float2, 0.0f)
+            };
+        };
+        terrainVirtualSplat.Signatures = {
+            {
+                makeTerrainVirtualInputs(),
+                {
+                    {"baseColor", Type::Float3, {}},
+                    {"normal", Type::Float3, {}},
+                    {"roughness", Type::Float, {}},
+                    {"metallic", Type::Float, {}},
+                    {"ao", Type::Float, {}},
+                    {"groundTint", Type::Float3, {}},
+                    {"height", Type::Float, {}}
+                }
             },
             {
-                {"baseColor", Type::Float3, {}},
-                {"normal", Type::Float3, {}},
-                {"roughness", Type::Float, {}},
-                {"metallic", Type::Float, {}},
-                {"ao", Type::Float, {}},
-                {"groundTint", Type::Float3, {}}
+                makeTerrainVirtualInputs(),
+                {
+                    {"baseColor", Type::Float3, {}},
+                    {"normal", Type::Float3, {}},
+                    {"roughness", Type::Float, {}},
+                    {"metallic", Type::Float, {}},
+                    {"ao", Type::Float, {}},
+                    {"groundTint", Type::Float3, {}}
+                }
             }
-        }};
+        };
         Add(registry, std::move(terrainVirtualSplat));
 
         MaterialNodeDefinition waterRibbon; waterRibbon.Type = "WaterRibbonSurface"; waterRibbon.Revision = 1;

@@ -1,4 +1,5 @@
 #include "TerrainRuntimeInternal.hpp"
+#include <KiteTerrain/TerrainMaterialAssetSync.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -402,6 +403,56 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_material(void* value,
     SyncTerrainVisualRepresentation(
         data, (data.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap || data.ClipmapConfig.Enabled));
     return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_get_layer_material_asset(const void* value,
+                                                              std::uint32_t layerIdx,
+                                                              char* outMaterialPath,
+                                                              std::uint32_t pathCap,
+                                                              bool* outSyncFromAsset) noexcept {
+    if (!value) return false;
+    const auto& data = *static_cast<const Data*>(value);
+    if (layerIdx >= data.Layers.size()) return false;
+    CopyStringSafe(data.Layers[layerIdx].MaterialPath, outMaterialPath, pathCap);
+    if (outSyncFromAsset) *outSyncFromAsset = data.Layers[layerIdx].SyncFromMaterialAsset;
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_material_asset(void* value,
+                                                              std::uint32_t layerIdx,
+                                                              const char* materialPath,
+                                                              bool syncFromAsset) noexcept {
+    if (!value || layerIdx >= 8u) return false;
+    auto& data = *static_cast<Data*>(value);
+    data.EnsureRuntimeStorage(false);
+    if (layerIdx >= data.Layers.size()) data.Layers.resize(layerIdx + 1u);
+    auto& l = data.Layers[layerIdx];
+    l.MaterialPath = materialPath ? materialPath : "";
+    l.SyncFromMaterialAsset = syncFromAsset;
+    l.SyncedContentHash = 0ull;
+    auto& st = RuntimeState();
+    if (l.SyncFromMaterialAsset && !l.MaterialPath.empty() && st.AssetIOService && st.Owner != 0u) {
+        (void)KiteTerrain::SyncLinkedMaterialAssets(st.AssetIOService, st.Owner, data, true);
+    }
+    data.MaterialArraysDirty = true;
+    data.HeightfieldAtlasDirty = true;
+    data.MarkAllChunksDirty(0x4u);
+    SyncTerrainVisualRepresentation(
+        data, (data.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap || data.ClipmapConfig.Enabled));
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_sync_linked_materials(void* value, bool forceResync) noexcept {
+    if (!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    auto& st = RuntimeState();
+    if (!st.AssetIOService || st.Owner == 0u) return false;
+    const bool updated = KiteTerrain::SyncLinkedMaterialAssets(st.AssetIOService, st.Owner, data, forceResync);
+    if (updated) {
+        SyncTerrainVisualRepresentation(
+            data, (data.RenderMode == KiteTerrain::TerrainRenderMode::GPUHeightfieldClipmap || data.ClipmapConfig.Enabled));
+    }
+    return updated;
 }
 
 KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_count(void* value, std::uint32_t count) noexcept {

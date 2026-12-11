@@ -54,6 +54,13 @@ bool EmitTerrainVirtualSplatBlendHLSL(
     const char* wpDx = context.UseBindlessCompute ? "g_KiteGraphWorldPosDX" : "ddx(g_KiteGraphWorldPos)";
     const char* wpDy = context.UseBindlessCompute ? "g_KiteGraphWorldPosDY" : "ddy(g_KiteGraphWorldPos)";
 
+    auto hasDeclOutput = [&](std::string_view pinName) {
+        for (const auto& o : context.Node.Outputs) {
+            if (o.first == pinName) return true;
+        }
+        return false;
+    };
+
     std::ostringstream ss;
     // 1. O(1) Virtual Splat Indirection lookup (supports >= 4096 logical tiles).
     ss << "    float2 " << p << "_iSz = max(float2(1.0, 1.0), " << inIndirSize << ");\n"
@@ -125,6 +132,38 @@ bool EmitTerrainVirtualSplatBlendHLSL(
        << "    float " << p << "_invSum = 1.0 / " << p << "_wSum;\n"
        << "    " << p << "_topW[0] *= " << p << "_invSum; " << p << "_topW[1] *= " << p << "_invSum;\n"
        << "    " << p << "_topW[2] *= " << p << "_invSum; " << p << "_topW[3] *= " << p << "_invSum;\n";
+
+    if (context.IsDisplacementStage) {
+        ss << "    float2 " << p << "_cellScale = float2(0.25, 0.5);\n"
+           << "    float3 " << p << "_wPos = g_KiteGraphWorldPos + float3((" << inWorldOriginXZ << ").x, 0.0, (" << inWorldOriginXZ << ").y);\n"
+           << "    float " << p << "_hAccum = 0.0;\n"
+           << "    float " << p << "_wAccum = 0.0;\n"
+           << "    [unroll] for (int " << p << "_dk = 0; " << p << "_dk < 4; ++" << p << "_dk) {\n"
+           << "        float " << p << "_dw = " << p << "_topW[" << p << "_dk];\n"
+           << "        if (" << p << "_dw <= 0.001) continue;\n"
+           << "        uint " << p << "_li2 = " << p << "_topIdx[" << p << "_dk];\n"
+           << "        float2 " << p << "_cellOff = float2(float(" << p << "_li2 & 3u), float(" << p << "_li2 >> 2u));\n"
+           << "        float " << p << "_ts = max(1e-4, " << p << "_ltile[" << p << "_li2]);\n"
+           << "        float2 " << p << "_uNear = (" << p << "_cellOff + clamp(frac(" << p << "_wPos.xz * " << p << "_ts), 0.004, 0.996)) * " << p << "_cellScale;\n"
+           << "        float " << p << "_rawA = " << tOrm << ".SampleLevel(" << sOrm << ", " << p << "_uNear, 0.0).a;\n"
+           << "        float " << p << "_lh = (" << p << "_rawA < KITE_ORM_ALPHA_HEIGHT_SENTINEL) ? KiteDecodeORMAlphaHeight(" << p << "_rawA) : 0.5;\n"
+           << "        " << p << "_hAccum += " << p << "_lh * " << p << "_dw;\n"
+           << "        " << p << "_wAccum += " << p << "_dw;\n"
+           << "    }\n"
+           << "    float " << p << "_outHeight = (" << p << "_wAccum > 1e-5) ? (" << p << "_hAccum / " << p << "_wAccum) : 0.5;\n";
+        output.Statements = ss.str();
+        auto pushDispOut = [&](const char* k, const std::string& expr) {
+            if (hasDeclOutput(k)) output.Outputs[k] = expr;
+        };
+        pushDispOut("baseColor", "float3(0.5, 0.5, 0.5)");
+        pushDispOut("normal", "float3(0.0, 0.0, 1.0)");
+        pushDispOut("roughness", "0.5");
+        pushDispOut("metallic", "0.0");
+        pushDispOut("ao", "1.0");
+        pushDispOut("groundTint", "float3(0.5, 0.5, 0.5)");
+        pushDispOut("height", p + "_outHeight");
+        return true;
+    }
 
     // 3. Shared World-space Position + Camera Distance Macro Blend + Slope Triplanar Weights.
     ss << "    float3 " << p << "_wPos = g_KiteGraphWorldPos + float3((" << inWorldOriginXZ << ").x, 0.0, (" << inWorldOriginXZ << ").y);\n"
@@ -249,25 +288,31 @@ bool EmitTerrainVirtualSplatBlendHLSL(
        << "    float " << p << "_outAO  = 0.0;\n"
        << "    float " << p << "_outRgh = 0.0;\n"
        << "    float " << p << "_outMet = 0.0;\n"
+       << "    float " << p << "_outHeight = 0.0;\n"
        << "    [unroll] for (int " << p << "_m = 0; " << p << "_m < 4; ++" << p << "_m) {\n"
        << "        float " << p << "_bw = " << p << "_hb[" << p << "_m] * " << p << "_invHb;\n"
+       << "        float " << p << "_rawA = " << p << "_ormL[" << p << "_m].a;\n"
+       << "        float " << p << "_lh = (" << p << "_rawA < KITE_ORM_ALPHA_HEIGHT_SENTINEL) ? KiteDecodeORMAlphaHeight(" << p << "_rawA) : 0.5;\n"
        << "        " << p << "_outAlb += " << p << "_albL[" << p << "_m] * " << p << "_bw;\n"
        << "        " << p << "_outNrm += " << p << "_nrmL[" << p << "_m] * " << p << "_bw;\n"
        << "        " << p << "_outAO  += " << p << "_ormL[" << p << "_m].r * " << p << "_bw;\n"
        << "        " << p << "_outRgh += " << p << "_ormL[" << p << "_m].g * " << p << "_bw;\n"
        << "        " << p << "_outMet += " << p << "_ormL[" << p << "_m].b * " << p << "_bw;\n"
+       << "        " << p << "_outHeight += " << p << "_lh * " << p << "_bw;\n"
        << "    }\n"
        << "    " << p << "_outNrm = KiteSafeNormal(" << p << "_outNrm, float3(0.0, 0.0, 1.0));\n";
 
     output.Statements = ss.str();
-    output.Outputs = {
-        {"baseColor", p + "_outAlb"},
-        {"normal", p + "_outNrm"},
-        {"roughness", p + "_outRgh"},
-        {"metallic", p + "_outMet"},
-        {"ao", p + "_outAO"},
-        {"groundTint", p + "_outAlb"}
+    auto pushOut = [&](const char* k, const std::string& expr) {
+        if (hasDeclOutput(k)) output.Outputs[k] = expr;
     };
+    pushOut("baseColor", p + "_outAlb");
+    pushOut("normal", p + "_outNrm");
+    pushOut("roughness", p + "_outRgh");
+    pushOut("metallic", p + "_outMet");
+    pushOut("ao", p + "_outAO");
+    pushOut("groundTint", p + "_outAlb");
+    pushOut("height", p + "_outHeight");
     return true;
 }
 

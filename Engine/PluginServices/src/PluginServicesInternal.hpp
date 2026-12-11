@@ -315,6 +315,8 @@ struct StoredTerrainClipmap {
     float RTProxyRadiusMeters = 192.0f;
     std::uint32_t LayerCount = 1u;
     std::string MaterialPath;
+    std::array<float, 8> LayerTiling{0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f};
+    float POMHeightScale = 0.05f;
 };
 
 struct StoredTerrainDeformStamp {
@@ -1378,6 +1380,8 @@ public:
                 out.RTProxyRadiusMeters = tc.RTProxyRadiusMeters;
                 out.LayerCount = tc.LayerCount;
                 out.MaterialPath = tc.MaterialPath;
+                out.LayerTiling = tc.LayerTiling;
+                out.POMHeightScale = tc.POMHeightScale;
                 output.push_back(std::move(out));
             }
         }

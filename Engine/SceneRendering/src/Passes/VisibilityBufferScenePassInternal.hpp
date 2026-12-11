@@ -74,4 +74,26 @@ namespace Kite::Passes::Detail {
             return h;
         }
 
+        /// Inspects bound MaterialGraph texture requests for a candidate Height/Displacement slot.
+        inline uint32_t FindGraphCandidateHeightTexIdx(std::span<const TextureRequest> reqs,
+                                                       const uint32_t* header,
+                                                       size_t headerSlots) {
+            if (!header || headerSlots == 0u) return 0u;
+            uint32_t candHeightIdx = 0u;
+            auto containsHeightHint = [](std::string_view text) -> bool {
+                if (text.empty()) return false;
+                std::string low(text);
+                std::transform(low.begin(), low.end(), low.begin(),
+                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                return low.find("height") != std::string::npos || low.find("disp") != std::string::npos;
+            };
+            for (const auto& req : reqs) {
+                const uint32_t slot = std::min<uint32_t>(req.Address.RegisterIndex, static_cast<uint32_t>(headerSlots - 1u));
+                if (header[slot] >= 4u && (containsHeightHint(req.SlotName) || containsHeightHint(req.ResourceName))) {
+                    candHeightIdx = header[slot];
+                }
+            }
+            return candHeightIdx;
+        }
+
 } // namespace Kite::Passes::Detail

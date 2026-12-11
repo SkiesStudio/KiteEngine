@@ -804,6 +804,12 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         dst.RTProxyRadiusMeters = desc->RTProxyRadiusMeters;
         dst.LayerCount = (desc->LayerCount > 0u) ? desc->LayerCount : 1u;
         dst.MaterialPath = desc->MaterialPath ? desc->MaterialPath : "";
+        for (size_t i = 0u; i < 8u; ++i) {
+            const float tv = desc->LayerTiling[i];
+            dst.LayerTiling[i] = (std::isfinite(tv) && tv > 1e-4f) ? tv : 0.25f;
+        }
+        dst.POMHeightScale = (std::isfinite(desc->POMHeightScale) && desc->POMHeightScale >= 0.0f)
+            ? std::clamp(desc->POMHeightScale, 0.0f, 0.5f) : 0.05f;
 
         bucket->TerrainClipmaps[resolvedId] = std::move(dst);
         UpdateTerrainClipmapTelemetry(*st);

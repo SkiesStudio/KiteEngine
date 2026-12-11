@@ -419,6 +419,41 @@ float3 ApplyVisTangentNormal(
     return N;
 }
 
+float3 ApplyVisTangentOrHeightNormal(
+    GPUBindlessMaterialRecord mat,
+    GPUMaterialReliefRecord relief,
+    uint samplerIdx,
+    uint shadingMode,
+    uint texFlags,
+    float2 uv,
+    float2 uvDX,
+    float2 uvDY,
+    float3 nrmWS,
+    float4 tangentWS,
+    bool uniformHandles) {
+    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_NORMAL) != 0u || abs(tangentWS.w) <= 0.1) {
+        return ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
+    }
+    const uint reliefMeta = relief.HeightMapAndMeta.z;
+    const bool wantsH = (KiteUnpackReliefMode(reliefMeta) == 2u) || KiteReliefWantsPOM(reliefMeta);
+    const bool hasExplicitH = KiteReliefHasExplicitHeightMap(reliefMeta);
+    const bool useOrmH = !hasExplicitH && (shadingMode == 6u) && KiteReliefUseORMAlphaHeight(reliefMeta) &&
+                         ((texFlags & (KITE_VIS_MAT_FLAG_HAS_ROUGH | KITE_VIS_MAT_FLAG_PACKED_ORM)) != 0u);
+    if (!wantsH || (!hasExplicitH && !useOrmH)) {
+        return nrmWS;
+    }
+    float3 N = nrmWS;
+    float3 T = tangentWS.xyz - N * dot(N, tangentWS.xyz);
+    float3 fallbackTangent = abs(N.z) < 0.99 ? cross(float3(0.0, 0.0, 1.0), N) : cross(float3(0.0, 1.0, 0.0), N);
+    T = dot(T, T) > 1e-12 ? normalize(T) : normalize(fallbackTangent);
+    float3 B = cross(N, T) * (tangentWS.w < 0.0 ? -1.0 : 1.0);
+    const uint heightTexIdx = hasExplicitH ? relief.HeightMapAndMeta.x : mat.TextureIndices0.z;
+    const float slopeScale = (KiteUnpackReliefMode(reliefMeta) == 2u) ? max(relief.ReliefParams.w, 0.02) : max(relief.ReliefParams.x, 0.02);
+    const float3 hNormTS = KiteComputeHeightDerivedNormalTS_Bindless(
+        heightTexIdx, samplerIdx, uniformHandles, uv, !hasExplicitH, slopeScale * mat.PBRParams.w);
+    return normalize(mul(hNormTS, float3x3(T, B, N)));
+}
+
 void EvalVisMaterialProperties(
     GPUBindlessMaterialRecord mat,
     GPUMaterialReliefRecord relief,
@@ -519,7 +554,7 @@ void EvalVisMaterialProperties(
         albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
         ao *= lerp(1.0, pomShadowFactor, 0.5);
     }
-    N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
+    N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
 #else
     if (shadingMode <= 2u) {
         EvalVisProceduralPBR(mat, shadingMode, worldPos, localPos, v0Pos, v1Pos, v2Pos,
@@ -538,7 +573,7 @@ void EvalVisMaterialProperties(
         albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
         ao *= lerp(1.0, pomShadowFactor, 0.5);
     }
-    N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
+    N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
 #endif
 }
 
@@ -690,11 +725,18 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         return;
     }
 
-    // Shared Depth Ownership Arbitration (`C23-08.2`):
-    // Preserve pixels overwritten closer by Forward/Skeletal(space6)/Cutout passes.
+    // Shared Depth Ownership Arbitration (`C23-08.2` + M51-C1 displacement bound):
+    // Preserve pixels overwritten closer by Forward/Skeletal(space6)/Cutout passes
+    // without rejecting self-displaced Nanite tessellation micro-triangles.
     if (depthOwnerCheck) {
         float sceneDepth = g_SceneDepth.Load(int3(px, 0));
-        if (visDepthZO < sceneDepth - 5e-4) {
+        const GPUMaterialReliefRecord ownerRelief = g_MaterialReliefRecords[rec.MaterialIndex];
+        const float3 ownerApproxWorld = lambda.x * wPos0.xyz + lambda.y * wPos1.xyz + lambda.z * wPos2.xyz;
+        const float3 ownerCamPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
+        const float ownerRefDepthZO = KiteAdjustDepthOwnerRefForTessellation(
+            visDepthZO, ownerApproxWorld, ownerCamPos, u_ResolveViewProjection,
+            ownerRelief.HeightMapAndMeta.z, ownerRelief.ReliefParams.w);
+        if (ownerRefDepthZO < sceneDepth - 5e-4) {
             WriteEmptyOrSkippedPixel(px, writeReceivers);
             return;
         }

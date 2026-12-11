@@ -1456,6 +1456,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainErosion.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHeightmapIO.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMaterialAssetSync.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMaterialSync.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMeshBuilder.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainQuery.cpp
@@ -1904,6 +1905,7 @@ if(KITE_BUILD_EDITOR)
         src/Test_M43WorldPartitionAndGrid.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMaterialAssetSync.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMaterialSync.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMeshBuilder.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
@@ -1950,6 +1952,7 @@ if(KITE_BUILD_EDITOR)
         src/Test_M43TerrainStreamingAndLayer.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMaterialAssetSync.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMaterialSync.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMeshBuilder.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
@@ -3859,3 +3862,53 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM51MaterialParallaxParityTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 360)
+
+add_executable(KiteM51TessellationAndTerrainSyncTests
+    src/Test_M51TessellationAndTerrainSync.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainerStream.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMaterialAssetSync.cpp
+)
+add_dependencies(KiteM51TessellationAndTerrainSyncTests
+    KiteTestTerrainRuntimeDll
+    KiteRuntimeHost
+)
+target_include_directories(KiteM51TessellationAndTerrainSyncTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+)
+target_link_libraries(KiteM51TessellationAndTerrainSyncTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteM51TessellationAndTerrainSyncTests PRIVATE
+    KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM51TessellationAndTerrainSyncTests WITH_DXC)
+endif()
+add_custom_command(TARGET KiteM51TessellationAndTerrainSyncTests POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:KiteRuntimeHost>"
+        "$<TARGET_FILE_DIR:KiteM51TessellationAndTerrainSyncTests>"
+    VERBATIM
+)
+if(MSVC)
+    target_compile_options(KiteM51TessellationAndTerrainSyncTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM51TessellationAndTerrainSyncTests
+    COMMAND KiteM51TessellationAndTerrainSyncTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM51TessellationAndTerrainSyncTests PROPERTIES LABELS "plugins;terrain;material;cpu;m51" TIMEOUT 120)
+add_test(
+    NAME KiteM51TessellationAndTerrainSyncTests_GPU
+    COMMAND KiteM51TessellationAndTerrainSyncTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM51TessellationAndTerrainSyncTests_GPU PROPERTIES LABELS "plugins;terrain;material;gpu;m51;validation" TIMEOUT 360)

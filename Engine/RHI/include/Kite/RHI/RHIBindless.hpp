@@ -149,7 +149,7 @@ namespace Kite::RHI {
         KITE_API BindlessRegistryDiagnostics GetDiagnostics() const;
 
         static constexpr uint32_t MaxMaterialGraphTexturesForTier(uint32_t tier) {
-            return tier >= 2u ? 8u : (tier == 1u ? 4u : 0u);
+            return tier >= 1u ? 8u : 0u;
         }
 
         // Legacy 2D texture registration (returns bindless index or FallbackWhiteIndex on failure)

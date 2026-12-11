@@ -83,12 +83,14 @@ namespace Kite::RHI {
             case RHITextureSlot::Metallic:  m_Desc.MetallicPath = path; break;
             case RHITextureSlot::AO:        m_Desc.AOPath = path; break;
             case RHITextureSlot::Emissive:  m_Desc.EmissivePath = path; break;
-            case RHITextureSlot::Height:    m_Desc.HeightPath = path; m_Desc.UseHeightMap = !path.empty(); break;
+            case RHITextureSlot::Height:    m_Desc.HeightPath = path; m_Desc.UseHeightMap = !path.empty() || texture != nullptr; break;
             default: break;
         }
 
         if (texture != nullptr) {
-            m_Desc.ShadingModel = RHIShadingModel::TexturedPBR;
+            m_Desc.ShadingModel = (m_Desc.TextureMode == TextureMode::PackedORM)
+                ? RHIShadingModel::PackedORMTexturedPBR
+                : RHIShadingModel::TexturedPBR;
         }
     }
 

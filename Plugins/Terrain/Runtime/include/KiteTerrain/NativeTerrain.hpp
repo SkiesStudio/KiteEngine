@@ -29,6 +29,24 @@ struct TerrainLayerInfo {
     float SlopeMaxDeg = 90.0f;
     float HeightMin = -10000.0f;
     float HeightMax = 10000.0f;
+
+    // M51 Unified Engine Material linking & relief sync
+    std::string MaterialPath;
+    bool SyncFromMaterialAsset = true;
+    float NormalStrength = 1.0f;
+    float HeightScale = 0.04f;
+    float DisplacementMagnitude = 0.0f;
+    float DisplacementCenter = 0.5f;
+    std::uint32_t ReliefMode = 0u;
+    std::string HeightPath;
+    std::string DetailNormalPath;
+
+    // Transient runtime/sync cache (not serialized inline)
+    std::string SeparateAOPath;
+    std::string SeparateRoughnessPath;
+    std::string SeparateMetallicPath;
+    bool HasSeparateMaps = false;
+    std::uint64_t SyncedContentHash = 0ull;
 };
 
 struct TerrainChunkRuntimeState {
@@ -173,6 +191,9 @@ struct NativeTerrain {
     std::uint64_t ORMArrayTexId = 0u;
     std::uint64_t Splat0ArrayTexId = 0u;
     std::uint64_t Splat1ArrayTexId = 0u;
+    std::uint64_t TessHeightAtlasTexId = 0u;
+    std::uint64_t Splat0Atlas2DTexId = 0u;
+    std::uint64_t Splat1Atlas2DTexId = 0u;
     TerrainSplatPool SplatPool;
     bool MaterialArraysDirty = true;
     bool SplatsDirty = true;
@@ -418,6 +439,29 @@ struct NativeTerrain {
                     parsed.ClipmapConfig.CollisionDeformThreshold = std::clamp(parsed.ClipmapConfig.CollisionDeformThreshold, 0.01f, 5.0f);
                     parsed.ClipmapConfig.MaxPhysicsPatchesPerStep = std::clamp(parsed.ClipmapConfig.MaxPhysicsPatchesPerStep, 1u, 64u);
                     parsed.ClipmapConfig.RTProxyRadiusMeters = std::max(0.0f, parsed.ClipmapConfig.RTProxyRadiusMeters);
+                } else if (opt.rfind("m51layer=", 0) == 0) {
+                    const std::size_t li = static_cast<std::size_t>(std::strtoul(opt.substr(9).c_str(), nullptr, 10));
+                    std::string mpTok, hpTok, dnTok;
+                    int syncInt = 1;
+                    float nrmStr = 1.0f, hScale = 0.04f, dMag = 0.0f, dCenter = 0.5f;
+                    std::uint32_t rMode = 0u;
+                    if (!(in >> mpTok >> syncInt >> nrmStr >> hScale >> dMag >> dCenter >> rMode >> hpTok >> dnTok)) {
+                        return false;
+                    }
+                    if (li < parsed.Layers.size()) {
+                        auto& l = parsed.Layers[li];
+                        if (!detail::DecodeHexToken(mpTok, l.MaterialPath) ||
+                            !detail::DecodeHexToken(hpTok, l.HeightPath) ||
+                            !detail::DecodeHexToken(dnTok, l.DetailNormalPath)) {
+                            return false;
+                        }
+                        l.SyncFromMaterialAsset = (syncInt != 0);
+                        l.NormalStrength = std::clamp(nrmStr, 0.0f, 4.0f);
+                        l.HeightScale = std::clamp(hScale, 0.0f, 0.25f);
+                        l.DisplacementMagnitude = std::clamp(dMag, 0.0f, 2.0f);
+                        l.DisplacementCenter = std::clamp(dCenter, 0.0f, 1.0f);
+                        l.ReliefMode = rMode;
+                    }
                 } else {
                     return false;
                 }
@@ -491,6 +535,26 @@ struct NativeTerrain {
                 << ClipmapConfig.CollisionDeformThreshold << ' '
                 << ClipmapConfig.MaxPhysicsPatchesPerStep << ' '
                 << ClipmapConfig.RTProxyRadiusMeters;
+        }
+        for (std::size_t li = 0u; li < Layers.size(); ++li) {
+            const auto& l = Layers[li];
+            const bool hasM51Data =
+                !l.MaterialPath.empty() || !l.HeightPath.empty() || !l.DetailNormalPath.empty() ||
+                !l.SyncFromMaterialAsset || std::abs(l.NormalStrength - 1.0f) > 1e-4f ||
+                std::abs(l.HeightScale - 0.04f) > 1e-4f || l.DisplacementMagnitude > 1e-5f ||
+                std::abs(l.DisplacementCenter - 0.5f) > 1e-4f || l.ReliefMode != 0u;
+            if (hasM51Data) {
+                out << " m51layer=" << li << ' '
+                    << detail::EncodeHexToken(l.MaterialPath) << ' '
+                    << (l.SyncFromMaterialAsset ? 1 : 0) << ' '
+                    << l.NormalStrength << ' '
+                    << l.HeightScale << ' '
+                    << l.DisplacementMagnitude << ' '
+                    << l.DisplacementCenter << ' '
+                    << l.ReliefMode << ' '
+                    << detail::EncodeHexToken(l.HeightPath) << ' '
+                    << detail::EncodeHexToken(l.DetailNormalPath);
+            }
         }
         return out.str();
     }

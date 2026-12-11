@@ -178,13 +178,58 @@ namespace Kite::Detail::SceneExtract {
             }
 
             matRec.GraphOverrides.reserve(matRec.GraphOverrides.size() + scalarOverrides.size());
+            float scalarDispMag = 0.0f;
+            float scalarDispCenter = 0.5f;
+            bool hasScalarDispMag = false;
+            bool hasScalarDispCenter = false;
             for (const auto& sov : scalarOverrides) {
+                if (sov.Name == "TerrainLayerTiling0") {
+                    matRec.HasTerrainTessMetadata = true;
+                    matRec.TerrainLayerTiling0 = { sov.Value[0], sov.Value[1], sov.Value[2], sov.Value[3] };
+                    continue;
+                }
+                if (sov.Name == "TerrainLayerTiling1") {
+                    matRec.HasTerrainTessMetadata = true;
+                    matRec.TerrainLayerTiling1 = { sov.Value[0], sov.Value[1], sov.Value[2], sov.Value[3] };
+                    continue;
+                }
+                if (sov.Name == "TerrainChunkSplatRect") {
+                    matRec.HasTerrainTessMetadata = true;
+                    matRec.TerrainChunkSplatRect = { sov.Value[0], sov.Value[1], sov.Value[2], sov.Value[3] };
+                    continue;
+                }
+                if (sov.Name == "DisplacementMagnitude") {
+                    scalarDispMag = std::clamp(std::abs(sov.Value[0]), 0.0f, MaterialParameterBounds::MaxDisplacementMagnitude);
+                    hasScalarDispMag = true;
+                } else if (sov.Name == "DisplacementCenter") {
+                    scalarDispCenter = std::clamp(sov.Value[0], MaterialParameterBounds::MinDisplacementCenter, MaterialParameterBounds::MaxDisplacementCenter);
+                    hasScalarDispCenter = true;
+                }
                 RenderGraphOverride rgo;
                 rgo.Name = sov.Name;
                 const uint8_t count = std::clamp<uint8_t>(sov.ComponentCount, 1u, 4u);
                 rgo.Type = static_cast<RenderGraphOverrideType>(count - 1u);
                 rgo.Value = sov.Value;
                 matRec.GraphOverrides.push_back(std::move(rgo));
+            }
+            if (hasScalarDispMag && scalarDispMag > 1e-5f) {
+                matRec.UsesDisplacement = true;
+                matRec.MaxDisplacementExtent = scalarDispMag;
+                matRec.DisplacementCenter = hasScalarDispCenter ? scalarDispCenter : 0.5f;
+            } else if (!matRec.UseMaterialGraph && matRec.RHIMaterialAsset) {
+                const auto& rmd = matRec.RHIMaterialAsset->GetDesc();
+                const bool wantsTess = (rmd.ReliefMode == MaterialReliefMode::NaniteTessellation) ||
+                                       (rmd.ReliefMode == MaterialReliefMode::Auto && rmd.DisplacementMagnitude > 1e-5f);
+                const bool hasHeightSrc = rmd.UseHeightMap || rmd.PackORMHeightInAlpha ||
+                                          matRec.RHIMaterialAsset->HasTexture(RHI::RHITextureSlot::Height) ||
+                                          matRec.RHIMaterialAsset->HasTexture(RHI::RHITextureSlot::Roughness);
+                if (wantsTess && hasHeightSrc && rmd.DisplacementMagnitude > 1e-5f) {
+                    matRec.UsesDisplacement = true;
+                    matRec.MaxDisplacementExtent = std::clamp(rmd.DisplacementMagnitude,
+                        MaterialParameterBounds::MinDisplacementMagnitude, MaterialParameterBounds::MaxDisplacementMagnitude);
+                    matRec.DisplacementCenter = std::clamp(rmd.DisplacementCenter,
+                        MaterialParameterBounds::MinDisplacementCenter, MaterialParameterBounds::MaxDisplacementCenter);
+                }
             }
             matRec.ContentRevision = contentRevision;
             matRec.ProceduralTextureOverrides.reserve(textureBindings.size());
@@ -251,6 +296,7 @@ namespace Kite::Detail::SceneExtract {
             appendSlotIfMissing("SplatAtlas0", poolSplat0);
             appendSlotIfMissing("SplatAtlas1", poolSplat1);
             appendSlotIfMissing("SplatIndirection", poolIndir);
+            rmi.MaxDisplacementExtent = matRec.MaxDisplacementExtent;
             world.EmplaceMeshInstance(rmi, std::move(meshRec), std::move(matRec));
         }
     }
@@ -498,6 +544,7 @@ namespace Kite::Detail::SceneExtract {
                         pm.ContentRevision,
                         resolvedProcTextures,
                         matRec);
+                    rmi.MaxDisplacementExtent = matRec.MaxDisplacementExtent;
                     const auto& pushedInst = world.EmplaceMeshInstance(rmi, std::move(meshRec), std::move(matRec));
                     if (deferMeshUpload) {
                         PendingProceduralMeshJob job;
@@ -835,6 +882,8 @@ namespace Kite::Detail::SceneExtract {
                     dst.RTProxyRadiusMeters = tc.RTProxyRadiusMeters;
                     dst.LayerCount = tc.LayerCount;
                     dst.MaterialPath = tc.MaterialPath;
+                    dst.LayerTiling = tc.LayerTiling;
+                    dst.POMHeightScale = tc.POMHeightScale;
                     dst.HeightmapAtlasTex = resolveTex(tc.OwnerId, tc.HeightmapAtlasTexId);
                     dst.Splat0AtlasTex = resolveTex(tc.OwnerId, tc.Splat0AtlasTexId);
                     dst.Splat1AtlasTex = resolveTex(tc.OwnerId, tc.Splat1AtlasTexId);

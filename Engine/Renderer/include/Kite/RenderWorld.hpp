@@ -129,6 +129,10 @@ namespace Kite {
         bool UsesDisplacement = false;
         float MaxDisplacementExtent = 0.0f;
         float DisplacementCenter = 0.5f;
+        bool HasTerrainTessMetadata = false;
+        glm::vec4 TerrainLayerTiling0{ 0.25f, 0.25f, 0.25f, 0.25f };
+        glm::vec4 TerrainLayerTiling1{ 0.25f, 0.25f, 0.25f, 0.25f };
+        glm::vec4 TerrainChunkSplatRect{ 0.0f, 0.0f, 1.0f, 1.0f };
     };
 
     inline constexpr uint32_t kInvalidRenderTableIndex = UINT32_MAX;
@@ -819,6 +823,8 @@ namespace Kite {
         float RTProxyRadiusMeters = 192.0f;
         uint32_t LayerCount = 1u;
         std::string MaterialPath;
+        std::array<float, 8> LayerTiling{ 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f };
+        float POMHeightScale = 0.05f;
         std::shared_ptr<const RHI::RHITexture> HeightmapAtlasTex;
         std::shared_ptr<const RHI::RHITexture> Splat0AtlasTex;
         std::shared_ptr<const RHI::RHITexture> Splat1AtlasTex;

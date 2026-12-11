@@ -534,7 +534,13 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
 
     if (depthOwnerCheck) {
         float sceneDepth = g_SceneDepth.Load(int3(px, 0));
-        if (visDepthZO < sceneDepth - 5e-4) {
+        const GPUMaterialReliefRecord ownerRelief = g_MaterialReliefRecords[rec.MaterialIndex];
+        const float3 ownerApproxWorld = lambda.x * wPos0.xyz + lambda.y * wPos1.xyz + lambda.z * wPos2.xyz;
+        const float3 ownerCamPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
+        const float ownerRefDepthZO = KiteAdjustDepthOwnerRefForTessellation(
+            visDepthZO, ownerApproxWorld, ownerCamPos, u_ResolveViewProjection,
+            ownerRelief.HeightMapAndMeta.z, ownerRelief.ReliefParams.w);
+        if (ownerRefDepthZO < sceneDepth - 5e-4) {
             WriteEmptyOrSkippedPixel(px, writeReceivers);
             return;
         }

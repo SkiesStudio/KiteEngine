@@ -601,6 +601,22 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
             baseNormal=normalize(t*dot(t,u)/max(t.z,1e-5)-u);
         }
         N=normalize(mul(baseNormal,float3x3(T,B,N)));
+    } else if (abs(input.TangentWS.w) > 0.1) {
+        uint reliefMetaH = asuint(u_DetailUV.z);
+        bool wantsH = (KiteUnpackReliefMode(reliefMetaH) == 2u) || KiteReliefWantsPOM(reliefMetaH);
+        bool hasExplicitH = KiteReliefHasExplicitHeightMap(reliefMetaH);
+        bool useOrmH = !hasExplicitH && (shadingMode == 6) && KiteReliefUseORMAlphaHeight(reliefMetaH) && HasMaterialMap(2);
+        if (wantsH && (hasExplicitH || useOrmH)) {
+            float3 T = input.TangentWS.xyz - N * dot(N, input.TangentWS.xyz);
+            float3 fallbackT = abs(N.z) < 0.99 ? cross(float3(0,0,1), N) : cross(float3(0,1,0), N);
+            T = dot(T, T) > 1e-12 ? normalize(T) : normalize(fallbackT);
+            float3 B = cross(N, T) * (input.TangentWS.w < 0.0 ? -1.0 : 1.0);
+            float slopeScale = (KiteUnpackReliefMode(reliefMetaH) == 2u) ? max(u_MaterialUV.z, 0.02) : max(u_DetailParameters.y, 0.02);
+            float3 hNormTS = hasExplicitH
+                ? KiteComputeHeightDerivedNormalTS_Tex2D(u_HeightMap, u_Sampler, uv, false, slopeScale * u_MaterialSurface.x)
+                : KiteComputeHeightDerivedNormalTS_Tex2D(u_RoughnessMap, u_Sampler, uv, true, slopeScale * u_MaterialSurface.x);
+            N = normalize(mul(hNormTS, float3x3(T, B, N)));
+        }
     }
 
     if (!ddgiCapture && surfaceType < 2) {

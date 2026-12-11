@@ -783,7 +783,11 @@ namespace Kite::RHI {
             const uint32_t uploadBytes = std::min<uint32_t>(
                 static_cast<uint32_t>(m_ParamHeapShadow.size()),
                 std::max(256u, (m_ParamHeapCursor + 255u) & ~255u));
-            if (!m_MaterialGraphParamHeapBuffer.UpdateData(m_ParamHeapShadow.data(), uploadBytes)) {
+            // Partial HostUpload updates fail when a prior command list still holds m_Lease;
+            // publishing the full shadow buffer creates an immutable next generation cleanly.
+            if (!m_MaterialGraphParamHeapBuffer.UpdateData(m_ParamHeapShadow.data(), uploadBytes) &&
+                !m_MaterialGraphParamHeapBuffer.UpdateData(m_ParamHeapShadow.data(),
+                                                           static_cast<uint64_t>(m_ParamHeapShadow.size()))) {
                 ok = false;
             } else {
                 m_ParamHeapDirty = false;

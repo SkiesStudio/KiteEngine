@@ -9,7 +9,7 @@
 
 namespace Kite {
     inline constexpr uint32_t kMaxMaterialGraphBindlessTexturesTier2 = 8u;
-    inline constexpr uint32_t kMaxMaterialGraphBindlessTexturesTier1 = 4u;
+    inline constexpr uint32_t kMaxMaterialGraphBindlessTexturesTier1 = 8u;
 
     struct MaterialGraphBindlessEligibility {
         bool Eligible = false;
@@ -98,6 +98,7 @@ namespace Kite {
         bool UseBindlessCompute = false;
         const std::map<std::string, std::pair<std::string, std::string>>* InputUVGrads = nullptr;
         const std::map<std::string, std::pair<std::string, std::string>>* NamedTextureSlots = nullptr;
+        bool IsDisplacementStage = false;
     };
 
     struct MaterialHLSLNodeEmission {

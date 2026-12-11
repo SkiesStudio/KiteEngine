@@ -471,6 +471,26 @@ bool TerrainContainer::SerializeToBytes(const NativeTerrain& terrain,
         pushSec("CLIP", 3u, 0u, std::move(clipPayload));
     }
 
+    // M51 Linked Engine Material & Relief Metadata ('M51L')
+    {
+        std::vector<std::uint8_t> m51Payload;
+        const std::uint32_t lc = static_cast<std::uint32_t>(terrain.Layers.size());
+        AppendPod(m51Payload, &lc, sizeof(lc));
+        for (const auto& l : terrain.Layers) {
+            AppendStr(m51Payload, l.MaterialPath);
+            AppendStr(m51Payload, l.HeightPath);
+            AppendStr(m51Payload, l.DetailNormalPath);
+            const std::uint8_t syncByte = l.SyncFromMaterialAsset ? 1u : 0u;
+            AppendPod(m51Payload, &syncByte, sizeof(syncByte));
+            AppendPod(m51Payload, &l.NormalStrength, sizeof(l.NormalStrength));
+            AppendPod(m51Payload, &l.HeightScale, sizeof(l.HeightScale));
+            AppendPod(m51Payload, &l.DisplacementMagnitude, sizeof(l.DisplacementMagnitude));
+            AppendPod(m51Payload, &l.DisplacementCenter, sizeof(l.DisplacementCenter));
+            AppendPod(m51Payload, &l.ReliefMode, sizeof(l.ReliefMode));
+        }
+        pushSec("M51L", 1u, kTerrSectionOptionalFallback, std::move(m51Payload));
+    }
+
     return BuildKTDCBytes(sections, outBytes);
 }
 
@@ -744,6 +764,30 @@ bool TerrainContainer::DeserializeFromBytes(const std::uint8_t* bytes,
             parsed.ClipmapConfig.DeformGridMeters = std::max(16.0f, ch.DeformGridMeters);
             parsed.ClipmapConfig.CollisionDeformThreshold = std::max(0.005f, ch.CollisionDeformThreshold);
             parsed.ClipmapConfig.RTProxyRadiusMeters = std::max(0.0f, ch.RTProxyRadiusMeters);
+        }
+    }
+    if (const auto* secM51 = FindEntry(entries, count, "M51L"); secM51 && secM51->Size64 >= sizeof(std::uint32_t)) {
+        const std::uint8_t* mCur = bytes + secM51->Offset64;
+        const std::uint8_t* mEnd = mCur + secM51->Size64;
+        std::uint32_t lc = 0u;
+        if (ReadPod(mCur, mEnd, &lc, sizeof(lc))) {
+            const std::uint32_t readN = std::min<std::uint32_t>(lc, static_cast<std::uint32_t>(parsed.Layers.size()));
+            for (std::uint32_t i = 0u; i < readN; ++i) {
+                auto& l = parsed.Layers[i];
+                std::uint8_t syncByte = 1u;
+                if (!ReadStr(mCur, mEnd, l.MaterialPath) ||
+                    !ReadStr(mCur, mEnd, l.HeightPath) ||
+                    !ReadStr(mCur, mEnd, l.DetailNormalPath) ||
+                    !ReadPod(mCur, mEnd, &syncByte, sizeof(syncByte)) ||
+                    !ReadPod(mCur, mEnd, &l.NormalStrength, sizeof(l.NormalStrength)) ||
+                    !ReadPod(mCur, mEnd, &l.HeightScale, sizeof(l.HeightScale)) ||
+                    !ReadPod(mCur, mEnd, &l.DisplacementMagnitude, sizeof(l.DisplacementMagnitude)) ||
+                    !ReadPod(mCur, mEnd, &l.DisplacementCenter, sizeof(l.DisplacementCenter)) ||
+                    !ReadPod(mCur, mEnd, &l.ReliefMode, sizeof(l.ReliefMode))) {
+                    break;
+                }
+                l.SyncFromMaterialAsset = (syncByte != 0u);
+            }
         }
     }
     parsed.Running = outTerrain.Running;

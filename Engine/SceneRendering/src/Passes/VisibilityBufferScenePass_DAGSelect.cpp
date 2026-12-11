@@ -1,5 +1,7 @@
 #include "VisibilityBufferScenePassInternal.hpp"
 #include <Kite/MaterialTextureCache.hpp>
+#include <cctype>
+#include <cstring>
 
 namespace Kite::Passes {
     using namespace Kite::RHI;
@@ -481,52 +483,21 @@ namespace Kite::Passes {
                 const float graphAlphaCutoff = (item.SurfaceType == SurfaceType::Cutout)
                     ? std::clamp(item.Surface.AlphaCutoff, 0.0f, 1.0f)
                     : 0.0f;
-                const uint32_t paramHashPayload = static_cast<uint32_t>(
-                    (graphAlphaCutoff != 0.0f) ? 1u : 0u);
-                const uint64_t paramHash = HashGraphParamContent(gen.VisMaterialEvalLayoutHash32, paramBlock) ^
-                    (static_cast<uint64_t>(std::lround(graphAlphaCutoff * 10000.0f)) * 11400714819323198485ull);
-                auto& gBucket = m_Owner->m_GraphParamCache[paramHash];
-                for (auto& cached : gBucket) {
-                    if (cached.LayoutHash32 == gen.VisMaterialEvalLayoutHash32 &&
-                        cached.ParamBytes == paramBlock &&
-                        cached.MatHandle.IsValid() && cached.ParamHandle.IsValid()) {
-                        cached.LastUsedFrame = m_Owner->m_CacheFrameCounter;
-                        matHandle = cached.MatHandle;
-                        break;
-                    }
-                }
+                const uint32_t candHeightIdx = Detail::FindGraphCandidateHeightTexIdx(item.TextureRequests, header, 8u);
+                const RenderMaterialRecord* srcMatPtr =
+                    (!isDeformedSkin && b.FrameState->World && item.WorldMeshIndex < b.FrameState->World->Meshes.size())
+                    ? &b.FrameState->World->GetMaterialRecord(b.FrameState->World->Meshes[item.WorldMeshIndex])
+                    : nullptr;
+                GPUBindlessMaterialRecord matRec{};
+                const GPUMaterialReliefRecord reliefRec = m_Owner->BuildGraphReliefRecord(
+                    reg, item.Surface, candHeightIdx, srcMatPtr, matRec);
+                matHandle = m_Owner->RegisterCachedBindlessGraphMaterial(
+                    reg, gen.VisMaterialEvalLayoutHash32, graphAlphaCutoff, texFlags,
+                    std::move(paramBlock), reliefRec, matRec);
                 if (!matHandle.IsValid()) {
-                    const auto paramHandle = reg.AllocateMaterialGraphParamBlock(paramBlock.data(), payloadBytes);
-                    if (!paramHandle.IsValid()) {
-                        ++fallbackCount;
-                        ++visGraphFallbackCount;
-                        continue;
-                    }
-                    GPUBindlessMaterialRecord matRec{};
-                    matRec.SheenAndSSS.w = graphAlphaCutoff;
-                    matRec.TextureIndices1AndMeta = {
-                        paramHandle.Index,
-                        gen.VisMaterialEvalLayoutHash32,
-                        PackBindlessMaterialMeta(RHIBindlessRegistry::SamplerAniso16xIndex, paramHashPayload, static_cast<uint16_t>(texFlags)),
-                        1u
-                    };
-                    matHandle = reg.RegisterMaterialRecord(matRec);
-                    if (!matHandle.IsValid()) {
-                        reg.FreeMaterialGraphParamBlock(paramHandle, {});
-                        ++fallbackCount;
-                        ++visGraphFallbackCount;
-                        continue;
-                    }
-                    if (matHandle.Index >= 1u) {
-                        gBucket.push_back({
-                            gen.VisMaterialEvalLayoutHash32,
-                            std::move(paramBlock),
-                            paramHandle,
-                            matHandle,
-                            m_Owner->m_CacheFrameCounter
-                        });
-                        ++m_Owner->m_ActiveCachedMaterials;
-                    }
+                    ++fallbackCount;
+                    ++visGraphFallbackCount;
+                    continue;
                 }
 
                 const bool alreadyRegistered = std::any_of(

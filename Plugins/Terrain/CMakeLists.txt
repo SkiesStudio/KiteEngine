@@ -10,6 +10,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/TerrainHeightmapIO.cpp
         Runtime/src/TerrainLayerStack.cpp
         Runtime/src/TerrainMeshBuilder.cpp
+        Runtime/src/TerrainMaterialAssetSync.cpp
         Runtime/src/TerrainMaterialSync.cpp
         Runtime/src/TerrainQuery.cpp
         Runtime/src/TerrainPhysics.cpp

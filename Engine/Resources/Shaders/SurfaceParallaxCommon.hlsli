@@ -266,6 +266,19 @@ float4 KiteSampleReliefBindless2DGrad(
         g_BindlessSamplers[NonUniformResourceIndex(safeSmp)], uv, uvDX, uvDY);
 }
 
+float4 KiteSampleReliefBindless2DLevel0(
+    uint texIdx,
+    uint samplerIdx,
+    float2 uv,
+    bool uniformHandles) {
+    uint safeSmp = min(samplerIdx, 15u);
+    if (uniformHandles) {
+        return g_BindlessTextures2D[texIdx].SampleLevel(g_BindlessSamplers[safeSmp], uv, 0.0);
+    }
+    return g_BindlessTextures2D[NonUniformResourceIndex(texIdx)].SampleLevel(
+        g_BindlessSamplers[NonUniformResourceIndex(safeSmp)], uv, 0.0);
+}
+
 bool KiteEvaluateParallaxOcclusionBindless(
     uint texIdx,
     uint samplerIdx,
@@ -447,6 +460,123 @@ bool KiteEvaluateTerrainArrayLayerPOM(
         }
     }
     return true;
+}
+
+#define KITE_RELIEF_EXTRA_TERRAIN_ATLAS_BIT 1u
+
+// Unpack TessellationFadeStart / FadeEnd encoded as 16-bit 4-fractional-bit meters (`* 16`).
+// `0u` defaults to 12.0 m -> 24.0 m; `0xFFFFu` disables distance fade.
+inline void KiteUnpackTessellationFade(uint packedFade, out float outStart, out float outEnd) {
+    if (packedFade == 0u) {
+        outStart = 12.0;
+        outEnd = 24.0;
+        return;
+    }
+    const uint lo = packedFade & 0xFFFFu;
+    const uint hi = (packedFade >> 16u) & 0xFFFFu;
+    if (hi == 0xFFFFu) {
+        outStart = 1e6;
+        outEnd = 1e6;
+        return;
+    }
+    outStart = float(lo) * (1.0 / 16.0);
+    outEnd = max(outStart, float(hi) * (1.0 / 16.0));
+}
+
+inline float KiteComputeTessellationFadeWeight(float3 wp, float3 camPos, uint packedFade) {
+    float fadeStart, fadeEnd;
+    KiteUnpackTessellationFade(packedFade, fadeStart, fadeEnd);
+    if (fadeEnd <= 1e-4 || fadeStart >= 1e5) {
+        return 1.0;
+    }
+    const float dist = length(wp - camPos);
+    if (dist <= fadeStart) return 1.0;
+    if (dist >= fadeEnd) return 0.0;
+    return 1.0 - smoothstep(fadeStart, fadeEnd, dist);
+}
+
+inline float KiteEvaluateTessellationHeightSample(float4 sampleVal, bool decodeOrmAlpha, float dispCenter) {
+    if (!decodeOrmAlpha) {
+        return saturate(sampleVal.r);
+    }
+    if (sampleVal.a >= KITE_ORM_ALPHA_HEIGHT_SENTINEL) {
+        return dispCenter;
+    }
+    return KiteDecodeORMAlphaHeight(sampleVal.a);
+}
+
+inline float3 KiteComputeHeightDerivedNormalTS_Tex2D(
+    Texture2D tex,
+    SamplerState smp,
+    float2 uv,
+    bool decodeOrmAlpha,
+    float slopeScale) {
+    uint w = 0u, h = 0u;
+    tex.GetDimensions(w, h);
+    const float texW = max(float(w), 64.0);
+    const float texH = max(float(h), 64.0);
+    const float du = 1.0 / texW;
+    const float dv = 1.0 / texH;
+    const float hR = KiteEvaluateTessellationHeightSample(tex.SampleLevel(smp, uv + float2(du, 0.0), 0.0), decodeOrmAlpha, 0.5);
+    const float hL = KiteEvaluateTessellationHeightSample(tex.SampleLevel(smp, uv - float2(du, 0.0), 0.0), decodeOrmAlpha, 0.5);
+    const float hU = KiteEvaluateTessellationHeightSample(tex.SampleLevel(smp, uv + float2(0.0, dv), 0.0), decodeOrmAlpha, 0.5);
+    const float hD = KiteEvaluateTessellationHeightSample(tex.SampleLevel(smp, uv - float2(0.0, dv), 0.0), decodeOrmAlpha, 0.5);
+    const float scale = clamp(slopeScale, 0.05, 8.0) * 6.0;
+    return normalize(float3(-(hR - hL) * scale, -(hU - hD) * scale, 1.0));
+}
+
+#ifdef KITE_RELIEF_ENABLE_BINDLESS_HELPERS
+inline float3 KiteComputeHeightDerivedNormalTS_Bindless(
+    uint texIdx,
+    uint samplerIdx,
+    bool uniformHandles,
+    float2 uv,
+    bool decodeOrmAlpha,
+    float slopeScale) {
+    uint w = 0u, h = 0u;
+    if (uniformHandles) {
+        g_BindlessTextures2D[texIdx].GetDimensions(w, h);
+    } else {
+        g_BindlessTextures2D[NonUniformResourceIndex(texIdx)].GetDimensions(w, h);
+    }
+    const float texW = max(float(w), 64.0);
+    const float texH = max(float(h), 64.0);
+    const float du = 1.0 / texW;
+    const float dv = 1.0 / texH;
+    const float hR = KiteEvaluateTessellationHeightSample(
+        KiteSampleReliefBindless2DLevel0(texIdx, samplerIdx, uv + float2(du, 0.0), uniformHandles), decodeOrmAlpha, 0.5);
+    const float hL = KiteEvaluateTessellationHeightSample(
+        KiteSampleReliefBindless2DLevel0(texIdx, samplerIdx, uv - float2(du, 0.0), uniformHandles), decodeOrmAlpha, 0.5);
+    const float hU = KiteEvaluateTessellationHeightSample(
+        KiteSampleReliefBindless2DLevel0(texIdx, samplerIdx, uv + float2(0.0, dv), uniformHandles), decodeOrmAlpha, 0.5);
+    const float hD = KiteEvaluateTessellationHeightSample(
+        KiteSampleReliefBindless2DLevel0(texIdx, samplerIdx, uv - float2(0.0, dv), uniformHandles), decodeOrmAlpha, 0.5);
+    const float scale = clamp(slopeScale, 0.05, 8.0) * 6.0;
+    return normalize(float3(-(hR - hL) * scale, -(hU - hD) * scale, 1.0));
+}
+#endif
+
+// M51-C1: Displaced Nanite tessellation micro-triangles write true displaced reversed-Z
+// depths into SceneDepth while Visibility evaluate computes depth on the un-displaced base
+// triangle; bound the closest possible displaced position toward the camera before rejecting.
+inline float KiteAdjustDepthOwnerRefForTessellation(
+    float baseDepthZO,
+    float3 approxWorldPos,
+    float3 cameraPos,
+    float4x4 viewProj,
+    uint reliefMeta,
+    float dispMag) {
+    if (!KiteReliefWantsTessellation(reliefMeta) || dispMag <= 1e-6) {
+        return baseDepthZO;
+    }
+    const float3 toCam = cameraPos - approxWorldPos;
+    const float lenSq = dot(toCam, toCam);
+    const float3 dir = (lenSq > 1e-10) ? (toCam * rsqrt(lenSq)) : float3(0.0, 1.0, 0.0);
+    const float4 clipNear = mul(viewProj, float4(approxWorldPos + dir * (dispMag * 1.35), 1.0));
+    if (clipNear.w > 1e-6) {
+        return max(baseDepthZO, saturate(clipNear.z / clipNear.w));
+    }
+    return 1.0;
 }
 
 #endif // KITE_SURFACE_PARALLAX_COMMON_INCLUDED

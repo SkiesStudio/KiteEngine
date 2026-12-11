@@ -442,6 +442,8 @@ namespace Kite::Passes {
         struct CachedGraphParamEntry {
             uint32_t LayoutHash32 = 0u;
             std::vector<uint8_t> ParamBytes;
+            RHI::GPUBindlessMaterialRecord Record{};
+            RHI::GPUMaterialReliefRecord ReliefRecord{};
             RHI::BindlessResourceHandle ParamHandle{};
             RHI::BindlessResourceHandle MatHandle{};
             uint64_t LastUsedFrame = 0ull;
@@ -485,6 +487,21 @@ namespace Kite::Passes {
         void ClearBindlessCaches(RHI::RHICompletionToken retirementToken, bool registryAlive);
         void PruneBindlessCaches(RHI::RHIBindlessRegistry& reg, uint32_t reserveSlots);
         uint32_t SyncGrassBendBindlessTexture(const RenderGrassBendMapState& bendMap);
+        uint32_t RegisterCachedBindlessTexture(RHI::RHIBindlessRegistry& reg, const RHI::RHITexture* tex);
+        RHI::GPUMaterialReliefRecord BuildGraphReliefRecord(
+            RHI::RHIBindlessRegistry& reg,
+            const ResolvedSurface& surface,
+            uint32_t candidateHeightTexIdx,
+            const RenderMaterialRecord* srcMatRec,
+            RHI::GPUBindlessMaterialRecord& outMatRec);
+        RHI::BindlessResourceHandle RegisterCachedBindlessGraphMaterial(
+            RHI::RHIBindlessRegistry& reg,
+            uint32_t layoutHash32,
+            float graphAlphaCutoff,
+            uint32_t texFlags,
+            std::vector<uint8_t> paramBlock,
+            const RHI::GPUMaterialReliefRecord& reliefRec,
+            RHI::GPUBindlessMaterialRecord& inOutMatRec);
 
         VisibilityBufferPass m_Pass;
         VisBufferSWRasterizer m_SWRasterizer;
