@@ -1,7 +1,8 @@
-# Milestone 51 — Material System 3.0: Unified Surface Depth, Nanite Displacement & Terrain Material Synchronization Architecture
+# Milestone 51 — Material System 3.0: Unified Surface Depth, Nanite Displacement, UE5 PBR Fidelity & Terrain Material Synchronization Architecture
 
-- **Status:** **Completed & Verified** (`Phase 80.0`–`80.3` — `4` Release Waves / `8` Batches `M51-A0`..`M51-D2` / `16` Atomic Checkpoints `M51-A0.1`..`M51-D2.2`, covering `12` Canonical Requirements `C51-01`..`C51-12`).
-- **Evidence:** [`M51_MATERIAL_SYSTEM_SCORECARD.md`](../../reviews/M51_MATERIAL_SYSTEM_SCORECARD.md) · [`M51_CLOSURE_REPORT.md`](../../reviews/M51_CLOSURE_REPORT.md)
+- **Status:**
+  - **Part I (`Phase 80.0`–`80.3`, `M51-A0.1`..`M51-D2.2`, `C51-01`..`C51-12`):** **Completed & Verified** ([`M51_MATERIAL_SYSTEM_SCORECARD.md`](../../reviews/M51_MATERIAL_SYSTEM_SCORECARD.md) · [`M51_CLOSURE_REPORT.md`](../../reviews/M51_CLOSURE_REPORT.md)).
+  - **Part II (`Phase 80.4`–`80.7`, `M51-E0.1`..`M51-H1.2`, `C51-13`..`C51-24`):** **Planned / Active Next** (UE5-Grade PBR Fidelity, Live Nanite Silhouette Tessellation, Studio HDRI Look-Dev Preview & Master Material/Importer Parity — detailed in §6 below).
 - **Baseline:** Additive, non-breaking upgrade atop completed [**M33 Terrain & Spline**](../MILESTONE_33_TERRAIN_AND_SPLINE/ARCHITECTURE.md), [**M36 Material System 2.0**](../MILESTONE_36_MATERIAL_SYSTEM_2_0/ARCHITECTURE.md), [**M37/M37B Lighting & Tile Binning**](../MILESTONE_37B_RENDER_POLISH_AND_CONCURRENCY/ARCHITECTURE.md), [**M44 Nanite 2.0 & Tessellation**](../MILESTONE_44_NANITE_2_0_STREAMING_FOLIAGE_TESSELLATION/ARCHITECTURE.md), [**M47 Hardware Ray Tracing 2.0**](../MILESTONE_47_HARDWARE_RAY_TRACING/ARCHITECTURE.md), and [**M49 GPU Terrain Clipmap**](../MILESTONE_49_GPU_TERRAIN_CLIPMAP_AND_DEFORM/ARCHITECTURE.md), plus [`MATERIAL_SYSTEM.md`](../../architecture/MATERIAL_SYSTEM.md).
 - **Execution Plan:** [`PLAN.md`](PLAN.md).
 
@@ -133,9 +134,95 @@ flowchart LR
 
 ---
 
-## 5. Governance Ceilings (`M51-D1`–`D2`)
+## 5. Governance Ceilings (`M51-D1`–`D2` & `M51-E0`–`H1`)
 
-- **File Size:** Every `.cpp` translation unit strictly `<= 1,000` lines (decompose if approaching limit).
-- **Shader Root ABI:** All graphics & compute passes strictly `<= 64` DWORDs; `GPUBindlessMaterialRecord` strictly `128 B`; `GPUInstanceData` strictly `256 B`.
+- **File Size:** Every `.cpp` translation unit strictly `<= 1,000` lines (decompose `AssetPreviewPanel.cpp` from `1,484` lines in `M51-G0.1` and split any TU approaching `1,000` lines).
+- **Shader Root ABI:** All graphics & compute passes strictly `<= 64` DWORDs; `GPUBindlessMaterialRecord` strictly `128 B`; `GPUMaterialReliefRecord` strictly `32 B`; `RHIMaterialConstants` strictly `256 B`; `GPUInstanceData` strictly `256 B`.
 - **Dual-Backend Parity:** Bitwise-clean compilation and `PSNR >= 45 dB` visual parity across Direct3D 12 and Vulkan 1.3 (and `RayQuery` hit evaluation when M47 is active).
-- **Verification Discipline:** Wrap builds/CTests in `scripts/run_with_watchdog.py`, run `scripts/check_architecture.py` (`0` violations), validate Strict VFS `verify_runtime_export.py`, and explicitly record interactive GUI editor viewport checks as `NOT RUN` when automated headless runs are used.
+- **Verification Discipline:** Wrap builds/CTests in `scripts/run_with_watchdog.py`, run `scripts/check_architecture.py` (`0` violations), validate Strict VFS `verify_runtime_export.py`, and explicitly record unrun manual GUI interactions as `NOT RUN` while using headless `--verify-material-preview` PNG captures for automated visual verification.
+
+---
+
+## 6. Part II Architecture — UE5-Grade Material Fidelity, Nanite Silhouette Displacement & Look-Dev Preview (`Waves 4–7`, Phases `80.4`–`80.7`, `C51-13`..`C51-24`)
+
+A direct visual and source audit comparing Quixel Fab / Unreal Engine 5 Megascans materials (`Grass_Patchy.kiteasset`) against KiteEngine post-M51 Part I identified **7 concrete architectural gaps** that make imported materials appear flat, washed-out, or smooth-silhouetted out of the box:
+
+| Gap | Observed Defect in Post-M51 Part I Codebase | Part II Architectural Resolution |
+| :--- | :--- | :--- |
+| **Gap E — Missing UE5 Direct-Light Micro-Shadowing, Specular AA, Dielectric `Specular` & `FlipNormalY`** | `SurfaceLightingCommon.hlsli:813, 1095` applies `surface.AO` exclusively to indirect/IBL ambient, leaving crevices brightly lit under direct sunlight; dielectric `F0` is hardcoded to `0.04`; `ForwardPBR.hlsl:391` & `VisMaterialEvaluate.hlsl:195` decode only OpenGL `+Y` normals; normal-variance Specular AA is absent; `ForwardPBR.hlsl:605-614` reads wrong registers (`u_DetailUV.z`/`u_MaterialUV.z`) in the height-only normal branch. | Fix `ForwardPBR.hlsl:605-614`; pack `FlipNormalY`, `Specular`, `MicroShadowStrength`, `SpecularAAStrength`, `PDO`, and `TwoSidedFoliage` into free bits of `32 B` `GPUMaterialReliefRecord` & `256 B` `RHIMaterialConstants`; share `KiteComputeMicroShadowing`, `KiteApplyGeometricSpecularAA`, and `KiteDecodeTangentNormal` across Forward+, VisBuffer, Terrain, and RayQuery (`Wave 4`). |
+| **Gap F — No Builtin Nanite Payloads on Preview Primitives & Displaced Silhouette Shading Defect** | `RHIMeshRegistry.cpp:66-78` creates `builtin://sphere` & `subdivided_plane` without `DerivedClusterDAG` / `DerivedMeshlets`; `AssetPreviewPanel` & `MaterialGraphStudioPanel` default to `MSAASamples = 4`, so `GeometryVisibilityPolicy.cpp:427-450` always downgrades previews to `GPUCulledIndexedIndirectLOD` (Forward) even when `Tess` is enabled. Furthermore, `VisMaterialEvaluate.hlsl:711-754` computes barycentrics against the *undisplaced* parent triangle (causing negative-barycentric stretching on displaced silhouettes) and skips height-slope normals whenever `HAS_NORMAL` is set, while `VSMClusterRasterSW.hlsl` does not displace shadow geometry. | Cook cached `RHIMeshNanitePayload` for built-in primitives in `RHIMeshRegistry::Init()`; reconstruct displaced `worldPos` from `g_SceneDepth` + displaced-plane barycentrics in `VisMaterialEvaluate`/`VisMaterialGraphEvaluate`; blend displaced macro-slope normals with `NormalMap` via Reoriented Normal Mapping (`KiteBlendNormalsRNM`); add close-range displacement + bounds inflation to `VSMClusterRasterSW` (`Wave 5`). |
+| **Gap G — Washed-Out Studio Preview Lighting & Lack of Studio HDRI IBL** | `AssetPreviewPanel.cpp:710-731, 864-890` and `MaterialGraphStudioPanel_Viewport.cpp:246-270` set `AmbientIntensity = 0.65`, add a bright `-90°` bottom fill directional light (`Intensity = 1.0`, `Color = 0.7`), disable `EnableSkybox`/`EnableShadows`/`EnableGTAO`/`EnableContactShadows`, fall back to flat `u_SunLight.AmbientColor` (`useIBL = false`), and draw a bright checkerboard behind opaque materials. | Extract shared `MaterialPreviewEnvironment` (`Editor/UI/`) with calibrated 3-point look-dev lighting (`Ambient = 0.08`, grazing key light w/ shadows, subtle cool rim, zero `-90°` fill), built-in zero-disk Procedural Studio Softbox HDRI IBL (`useIBL = true`), `#14161A` Dark Studio default backdrop, automatic `MSAASamples = 1` + `VisibilityBuffer` + `GTAO` + `ContactShadows` when `Tess` is active, and `AssetPreviewPanel.cpp` decomposition `<= 1,000`L/TU (`Wave 6`). |
+| **Gap H — Incomplete `M_StandardPBR` Master Graph & Passive Quixel/Fab Importer** | `BuiltinMasterMaterials.cpp:48-122` builds `M_StandardPBR` with scalar parameters only (no `AlbedoMap`/`NormalMap`/`ORMMap` texture samplers; `POM.offsetUV` unused), mismatching `MaterialImporter.cpp:83-91`'s `MaterialInstance` override keys. Importing Quixel GLTF/Fab packs without `_H` leaves `ReliefMode = None` and `uvTiling = [1, 1]`. | Upgrade `M_StandardPBR` (plus `M_Foliage`, `M_Decal`, `MF_WorldAlignedTexture`, `MF_MacroVariation`, `MF_DetailTexturing`) to full UE5 `StaticSwitch`-gated Master Materials aligned 1-to-1 with `MaterialImporter`; add auto Normal-Y detection (`_DX`/`_GL`/JSON/AO-sign), smart `--auto-relief` Poisson fallback, parameter-grouped `MaterialInstanceEditorPanel`, and upgraded Sandbox grass/ground sample assets (`Wave 7`). |
+
+### 6.1 Zero-Bloat GPU Bit Packing (`32 B` `GPUMaterialReliefRecord` & `256 B` `RHIMaterialConstants`)
+
+No existing GPU struct grows in size and zero Root Signature DWORDs are added:
+
+1. **`GPUMaterialReliefRecord` (`Engine/RHI/include/Kite/RHI/RHIBindless.hpp`, byte-locked `32 B`):**
+   - `ReliefParams` (`float4`): `.x = HeightScale`, `.y = ParallaxReferencePlane`, `.z = POMSelfShadowStrength`, `.w = DisplacementMagnitude` *(unchanged)*.
+   - `HeightMapAndMeta.x`: `HeightMapTexIdx` in `space9` *(unchanged)*.
+   - `HeightMapAndMeta.y`: `asuint(DisplacementCenter)` *(unchanged)*.
+   - `HeightMapAndMeta.z` (`PackedReliefMeta` — bits `0..22` preserved from Part I; free bits `23..31` assigned in Part II):
+     - `bit 23` (`0x00800000u`): `KITE_RELIEF_META_FLAG_FLIP_NORMAL_Y` (DirectX `-Y` normal map convention).
+     - `bit 24` (`0x01000000u`): `KITE_RELIEF_META_FLAG_ENABLE_POM_PDO` (Reversed-Z conservative `PixelDepthOffset`).
+     - `bit 25` (`0x02000000u`): `KITE_RELIEF_META_FLAG_ENABLE_MICRO_SHADOW` (UE5 direct-light AO micro-shadowing).
+     - `bit 26` (`0x04000000u`): `KITE_RELIEF_META_FLAG_ENABLE_SPECULAR_AA` (normal-variance roughness filtering).
+     - `bit 27` (`0x08000000u`): `KITE_RELIEF_META_FLAG_TWO_SIDED_FOLIAGE` (wrapped back-lit foliage subsurface transmission).
+     - `bits 28..31`: reserved (`0`).
+   - `HeightMapAndMeta.w` (`PackedFidelityParams` — previously unused `Reserved = 0`):
+     - `bits 0..15`: `f32tof16(Specular)` (UE5 dielectric specular `[0..1]`; `0x0000` sentinel decodes as `0.5` → `F0 = 0.04` for zero-initialized legacy records!).
+     - `bits 16..23`: `unorm8(MicroShadowStrength)` (defaults to `0.75` when `ENABLE_MICRO_SHADOW` bit is set).
+     - `bits 24..31`: `unorm8(SpecularAAStrength)` (defaults to `0.50` when `ENABLE_SPECULAR_AA` bit is set).
+2. **`RHIMaterialConstants` (`Engine/Resources/Shaders/ForwardPBR.hlsl:52-66`, byte-locked `256 B`):**
+   - `u_MaterialFlags.z` carries the exact same `PackedReliefMeta` (`bits 0..27`) and `u_MaterialFlags.w` carries `asuint(DisplacementMagnitude)` (fixing lines `605` & `614` to read `u_MaterialFlags.z` and `asfloat(u_MaterialFlags.w)`).
+   - `u_MaterialReserved[0]` carries `float4(Specular, MicroShadowStrength, SpecularAAStrength, PixelDepthOffsetScale)` with safe defaults `(0.5, 0.75, 0.5, 1.0)`.
+
+### 6.2 UE5 Shading Equations (`PBRCommon.hlsli`, `SurfaceNormalCommon.hlsli`, `SurfaceLightingCommon.hlsli`, `VisDeferredLighting.hlsl`)
+
+- **Direct-Light Micro-Shadowing (Lagarde / UE5):**
+  - `float aperture = 2.0 * ao * ao;`
+  - `float microShadow = saturate(NdotL + aperture - 1.0);` (smoothed with `smoothstep` near grazing)
+  - `float directAO = lerp(1.0, microShadow, saturate(microShadowStrength));`
+  - Applied to primary sun and clustered local light diffuse + specular contributions so Megascans crevices retain deep shadow contrast even under direct frontal illumination.
+- **Dielectric Specular (`F0`):**
+  - `float3 F0 = lerp(float3(0.08 * specular), albedo.rgb, metallic);` (`specular = 0.5` reproduces legacy `0.04` identically; soil/grass/fabric can drop to `0.2–0.35` to remove plastic sheen).
+- **Geometric / Normal-Variance Specular AA (Kaplanyan / Toksvig):**
+  - Compute normal screen-space variance `v = max(dot(ddx(N), ddx(N)), dot(ddy(N), ddy(N)))` (or analytical barycentric/UV-derivative normal variance in `VisMaterialEvaluate`), clamp `kernelRoughness2 = min(2.0 * v * strength, 0.18)`, and update `roughness = sqrt(saturate(roughness * roughness + kernelRoughness2))`.
+- **Reoriented Normal Mapping (`KiteBlendNormalsRNM`):**
+  - Combine macro displaced heightfield normal `t = float3(macroN.xy, macroN.z + 1.0)` with micro normal map `u = float3(-detailN.xy, detailN.z)` via `normalize(t * dot(t, u) - u * t.z)` so displaced silhouettes preserve both macro ridge lighting and crisp micro blade/grain normals.
+- **Conservative Reversed-Z POM `PixelDepthOffset`:**
+  - World-space ray march depth `outWorldDepthOffset >= 0` pushes fragment depth strictly *farther* along view ray (`newDepth <= sv_pos.z` under Reversed-Z), allowing `SV_DepthLessEqual` in Forward+ PSO variants so hardware early-Z / Hi-Z remains intact on non-PDO opaque draws.
+- **`TwoSidedFoliage` Subsurface Transmission:**
+  - Adds wrapped diffuse back-scatter `saturate((dot(-L, N) + 0.35) / 1.35) * subsurfaceColor * albedo` + view-aligned forward-scatter lobe `pow(saturate(dot(V, -L)), 4.0)` across `SurfaceLightingCommon.hlsli` and `VisDeferredLighting.hlsl`.
+
+### 6.3 Nanite Tessellation Silhouette Shading & Builtin Primitive Payloads (`Wave 5`)
+
+```mermaid
+flowchart LR
+    PRIM["RHIMeshRegistry::Init()\nbuiltin://sphere, subdivided_plane, cube, cylinder"] -->|"Build DerivedMeshlets + DerivedClusterDAG"| PAY["RHIMeshNanitePayload (CBVHBlob + Meshlets)"]
+    PAY -->|"MSAASamples = 1 + VisBuffer Route"| DICE["VisBufferTessellateDice.hlsl\nWatertight Barycentric Micro-Tris + Pole Damping"]
+    PAY -->|"Close-Range Clipmap 0"| VSM["VSMClusterRasterSW.hlsl\nDisplaced Self-Shadow Depth"]
+    DICE -->|"Displaced Depth + VisID"| VIS64["VisBuffer64 + Reversed-Z SceneDepth"]
+    VIS64 -->|"Reconstruct Displaced WorldPos from SceneDepth\n+ Displaced-Plane Barycentric Projection"| EVAL["VisMaterialEvaluate / VisMaterialGraphEvaluate\nRNM(MacroHeightNormal, MicroNormalMap)"]
+    EVAL --> LIT["VisDeferredLighting\nMicroShadow + SpecularAA + Studio HDRI IBL"]
+    VSM --> LIT
+```
+
+- **Displaced Silhouette Reconstruction Contract:** Instead of projecting pixel coordinates onto the undisplaced parent triangle `(c0, c1, c2)` alone (which fails or stretches when displaced vertices move past the parent silhouette), `VisMaterialEvaluate` reconstructs exact displaced world position `P_disp` from `(pixelCoord, g_SceneDepth)` via `u_ResolveInvViewProjection`, finds closest-plane barycentrics against the parent triangle expanded along vertex normals by `(h - dispCenter) * dispMag` (with 2-step secant/projection refinement and safe `[0, 1]` simplex clamping), and preserves valid `dUVdx`/`dUVdy` for mip selection.
+
+### 6.4 Shared Studio Look-Dev Environment (`Wave 6`)
+
+- **`MaterialPreviewEnvironment` (`Editor/UI/`):** Single source of truth for `AssetPreviewPanel` and `MaterialGraphStudioPanel`:
+  - **Studio Lighting Presets:** `Dark Studio (Default)` (`ClearColor = #14161A`, Key `Az 38° / El 32° / Int 2.6 / Amb 0.08 / CastShadows = true`, Cool Rim `Az -140° / El 18° / Int 0.35 / Amb 0.0`, Procedural Studio Softbox HDRI IBL `useIBL = true`), `Neutral Grey`, `Outdoor Sky` (`PhysicalAtmosphere`), `Match Active Scene`, and `Checkerboard` (auto-selected only for `Transparent` / refractive materials).
+  - **Tessellation Auto-Route Policy:** When the previewed material has `ReliefMode == NaniteTessellation` (or `Auto` with height data) OR the user toggles `Tess` on, preview settings switch `MSAASamples = 1` + `EnableFXAA = true` + `EnableShadows = true` + `EnableGTAO = true` + `EnableContactShadows = true` + `EnableNaniteTessellation = true`, guaranteeing `VisibilityBuffer` execution on `builtin://sphere` & `builtin://subdivided_plane`.
+  - **TU Hygiene:** Split `AssetPreviewPanel.cpp` (`1,484` lines) into `AssetPreviewPanel.cpp` (`<= 700`L) + `AssetPreviewPanel_Render.cpp` (`<= 600`L) + shared `MaterialPreviewEnvironment.cpp` (`<= 450`L).
+
+### 6.5 UE5 Master Material & Smart Importer Contract (`Wave 7`)
+
+- **`builtin://M_StandardPBR` Canonical Parameters (1-to-1 with `MaterialImporter`):**
+  - `StaticSwitch` booleans: `UseAlbedoMap`, `UseNormalMap`, `UseORMMap`, `UseEmissiveMap`, `EnableParallaxOcclusion`, `EnableDisplacement`, `EnableDetailNormal`, `FlipNormalY`.
+  - `TextureParameter2D` slots: `AlbedoMap`, `NormalMap`, `ORMMap`, `EmissiveMap`, `HeightMap`, `DetailNormalMap`.
+  - Scalar/Vector parameters (organized into UE5 `Group` metadata for `MaterialInstanceEditorPanel`): `BaseColorTint`, `UVTiling`, `UVOffset`, `Roughness`, `Metallic`, `Specular`, `AOStrength`, `NormalStrength`, `MicroShadowStrength`, `SpecularAAStrength`, `HeightScale`, `ParallaxReferencePlane`, `POMSelfShadowStrength`, `DisplacementMagnitude`, `DisplacementCenter`, `EmissiveColor`, `EmissiveIntensity`.
+- **Smart Importer Auto-Defaults (`KiteCooker import-material`):**
+  - Normal-Y convention resolution priority: explicit `--flip-normal-y` / `--normal-convention` > Fab/Quixel JSON metadata (`Export target`) > filename tokens (`_DX`/`_DirectX` vs `_GL`/`_OpenGL`) > AO-gradient sign correlation (`--normal-convention auto`).
+  - Relief resolution: explicit `_H`/`_Disp` maps auto-enable `ReliefMode = Auto`; packs with `Normal` + `ORM` but no height file support `--auto-relief` to synthesize `*_H.png` via `HeightFromNormalSolver` and enable `ReliefMode = Auto` automatically.
