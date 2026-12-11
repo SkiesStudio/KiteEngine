@@ -43,7 +43,8 @@ namespace Kite::RHI {
         AnisotropyFlow = 7,
         DetailNormal = 8,
         DetailMask = 9,
-        Count     = 10
+        Height    = 10,// Normalized height / displacement map (linear float, channel R)
+        Count     = 11
     };
 
     struct RHIMaterialDesc {
@@ -98,6 +99,19 @@ namespace Kite::RHI {
         bool EnableEnvironmentReflections = true;
         int RenderQueue = 2000;
         RHIShadingModel ShadingModel = RHIShadingModel::MetallicRoughness;
+
+        // M51 Surface Relief & Displacement
+        std::string HeightPath;
+        bool UseHeightMap = false;
+        Kite::MaterialReliefMode ReliefMode = Kite::MaterialReliefMode::None;
+        float HeightScale = MaterialParameterBounds::DefaultHeightScale;
+        int ParallaxMinSteps = MaterialParameterBounds::DefaultParallaxMinSteps;
+        int ParallaxMaxSteps = MaterialParameterBounds::DefaultParallaxMaxSteps;
+        float ParallaxReferencePlane = MaterialParameterBounds::DefaultParallaxReferencePlane;
+        float POMSelfShadowStrength = MaterialParameterBounds::DefaultPOMSelfShadowStrength;
+        float DisplacementMagnitude = MaterialParameterBounds::DefaultDisplacementMagnitude;
+        float DisplacementCenter = MaterialParameterBounds::DefaultDisplacementCenter;
+        bool PackORMHeightInAlpha = false;
 
         // Optional texture map source paths
         std::string AlbedoPath;
@@ -250,6 +264,55 @@ namespace Kite::RHI {
                 val, MaterialParameterBounds::MinDispersion, MaterialParameterBounds::MaxDispersion, 0.0f);
         }
 
+        // M51 Surface Relief & Displacement
+        const std::string& GetHeightPath() const { return m_Desc.HeightPath; }
+        void SetHeightPath(const std::string& path) { m_Desc.HeightPath = path; m_Desc.UseHeightMap = !path.empty(); }
+        bool IsHeightMapEnabled() const { return m_Desc.UseHeightMap; }
+        void SetUseHeightMap(bool enable) { m_Desc.UseHeightMap = enable; }
+        Kite::MaterialReliefMode GetReliefMode() const { return m_Desc.ReliefMode; }
+        void SetReliefMode(Kite::MaterialReliefMode mode) { m_Desc.ReliefMode = mode; }
+        float GetHeightScale() const { return m_Desc.HeightScale; }
+        void SetHeightScale(float val) {
+            m_Desc.HeightScale = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinHeightScale, MaterialParameterBounds::MaxHeightScale,
+                MaterialParameterBounds::DefaultHeightScale);
+        }
+        int GetParallaxMinSteps() const { return m_Desc.ParallaxMinSteps; }
+        void SetParallaxMinSteps(int steps) {
+            m_Desc.ParallaxMinSteps = std::clamp(steps, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps);
+            if (m_Desc.ParallaxMaxSteps < m_Desc.ParallaxMinSteps) m_Desc.ParallaxMaxSteps = m_Desc.ParallaxMinSteps;
+        }
+        int GetParallaxMaxSteps() const { return m_Desc.ParallaxMaxSteps; }
+        void SetParallaxMaxSteps(int steps) {
+            m_Desc.ParallaxMaxSteps = std::clamp(steps, m_Desc.ParallaxMinSteps, MaterialParameterBounds::MaxParallaxSteps);
+        }
+        float GetParallaxReferencePlane() const { return m_Desc.ParallaxReferencePlane; }
+        void SetParallaxReferencePlane(float val) {
+            m_Desc.ParallaxReferencePlane = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinParallaxReferencePlane, MaterialParameterBounds::MaxParallaxReferencePlane,
+                MaterialParameterBounds::DefaultParallaxReferencePlane);
+        }
+        float GetPOMSelfShadowStrength() const { return m_Desc.POMSelfShadowStrength; }
+        void SetPOMSelfShadowStrength(float val) {
+            m_Desc.POMSelfShadowStrength = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinPOMSelfShadowStrength, MaterialParameterBounds::MaxPOMSelfShadowStrength,
+                MaterialParameterBounds::DefaultPOMSelfShadowStrength);
+        }
+        float GetDisplacementMagnitude() const { return m_Desc.DisplacementMagnitude; }
+        void SetDisplacementMagnitude(float val) {
+            m_Desc.DisplacementMagnitude = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinDisplacementMagnitude, MaterialParameterBounds::MaxDisplacementMagnitude,
+                MaterialParameterBounds::DefaultDisplacementMagnitude);
+        }
+        float GetDisplacementCenter() const { return m_Desc.DisplacementCenter; }
+        void SetDisplacementCenter(float val) {
+            m_Desc.DisplacementCenter = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinDisplacementCenter, MaterialParameterBounds::MaxDisplacementCenter,
+                MaterialParameterBounds::DefaultDisplacementCenter);
+        }
+        bool GetPackORMHeightInAlpha() const { return m_Desc.PackORMHeightInAlpha; }
+        void SetPackORMHeightInAlpha(bool enable) { m_Desc.PackORMHeightInAlpha = enable; }
+
         RHIMaterialDesc& GetDesc() { return m_Desc; }
         const RHIMaterialDesc& GetDesc() const { return m_Desc; }
 
@@ -266,6 +329,7 @@ namespace Kite::RHI {
         void SetMetallicTexture(const std::shared_ptr<RHITexture>& tex, const std::string& path = "") { SetTexture(RHITextureSlot::Metallic, tex, path); }
         void SetAOTexture(const std::shared_ptr<RHITexture>& tex, const std::string& path = "") { SetTexture(RHITextureSlot::AO, tex, path); }
         void SetEmissiveTexture(const std::shared_ptr<RHITexture>& tex, const std::string& path = "") { SetTexture(RHITextureSlot::Emissive, tex, path); }
+        void SetHeightTexture(const std::shared_ptr<RHITexture>& tex, const std::string& path = "") { SetTexture(RHITextureSlot::Height, tex, path); }
 
         // Shader Streaming: Applies PBR parameters to 128B RHIObjectPushConstants
         KITE_API void ApplyToPushConstants(RHIObjectPushConstants& pushConsts) const;
@@ -322,7 +386,7 @@ namespace Kite::RHI {
     private:
         RHIMaterialDesc m_Desc;
         std::array<std::shared_ptr<RHITexture>, static_cast<size_t>(RHITextureSlot::Count)> m_Textures;
-        std::array<uint32_t, static_cast<size_t>(RHITextureSlot::Count)> m_BindlessIndices = { 0, 1, 2, 3, 0, 3 };
+        std::array<uint32_t, static_cast<size_t>(RHITextureSlot::Count)> m_BindlessIndices = { 0, 1, 2, 3, 0, 3, 0, 0, 1, 0, 2 };
     };
 
 }

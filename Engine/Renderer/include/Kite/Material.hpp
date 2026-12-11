@@ -328,6 +328,74 @@ namespace Kite {
         KITE_API void SetEmissivePath(const std::string& path);
         KITE_API void ClearEmissiveTexture();
 
+        // M51 Surface Relief & Displacement (Height / POM / Nanite Tessellation)
+        const std::string& GetHeightPath() const { return m_HeightPath; }
+        bool UseHeightMap() const { return m_UseHeightMap && !m_HeightPath.empty(); }
+        bool IsHeightMapEnabled() const { return m_UseHeightMap; }
+        void SetUseHeightMap(bool use) { m_UseHeightMap = use; }
+        KITE_API void SetHeightPath(const std::string& path);
+        KITE_API void ClearHeightTexture();
+
+        MaterialReliefMode GetReliefMode() const { return m_ReliefMode; }
+        void SetReliefMode(MaterialReliefMode mode) { m_ReliefMode = mode; }
+
+        float GetHeightScale() const { return m_HeightScale; }
+        float& GetHeightScaleRef() { return m_HeightScale; }
+        void SetHeightScale(float val) {
+            m_HeightScale = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinHeightScale, MaterialParameterBounds::MaxHeightScale,
+                MaterialParameterBounds::DefaultHeightScale);
+        }
+
+        int GetParallaxMinSteps() const { return m_ParallaxMinSteps; }
+        int& GetParallaxMinStepsRef() { return m_ParallaxMinSteps; }
+        void SetParallaxMinSteps(int steps) {
+            m_ParallaxMinSteps = std::clamp(steps, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps);
+            if (m_ParallaxMaxSteps < m_ParallaxMinSteps) m_ParallaxMaxSteps = m_ParallaxMinSteps;
+        }
+
+        int GetParallaxMaxSteps() const { return m_ParallaxMaxSteps; }
+        int& GetParallaxMaxStepsRef() { return m_ParallaxMaxSteps; }
+        void SetParallaxMaxSteps(int steps) {
+            m_ParallaxMaxSteps = std::clamp(steps, m_ParallaxMinSteps, MaterialParameterBounds::MaxParallaxSteps);
+        }
+
+        float GetParallaxReferencePlane() const { return m_ParallaxReferencePlane; }
+        float& GetParallaxReferencePlaneRef() { return m_ParallaxReferencePlane; }
+        void SetParallaxReferencePlane(float val) {
+            m_ParallaxReferencePlane = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinParallaxReferencePlane, MaterialParameterBounds::MaxParallaxReferencePlane,
+                MaterialParameterBounds::DefaultParallaxReferencePlane);
+        }
+
+        float GetPOMSelfShadowStrength() const { return m_POMSelfShadowStrength; }
+        float& GetPOMSelfShadowStrengthRef() { return m_POMSelfShadowStrength; }
+        void SetPOMSelfShadowStrength(float val) {
+            m_POMSelfShadowStrength = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinPOMSelfShadowStrength, MaterialParameterBounds::MaxPOMSelfShadowStrength,
+                MaterialParameterBounds::DefaultPOMSelfShadowStrength);
+        }
+
+        float GetDisplacementMagnitude() const { return m_DisplacementMagnitude; }
+        float& GetDisplacementMagnitudeRef() { return m_DisplacementMagnitude; }
+        void SetDisplacementMagnitude(float val) {
+            m_DisplacementMagnitude = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinDisplacementMagnitude, MaterialParameterBounds::MaxDisplacementMagnitude,
+                MaterialParameterBounds::DefaultDisplacementMagnitude);
+        }
+
+        float GetDisplacementCenter() const { return m_DisplacementCenter; }
+        float& GetDisplacementCenterRef() { return m_DisplacementCenter; }
+        void SetDisplacementCenter(float val) {
+            m_DisplacementCenter = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinDisplacementCenter, MaterialParameterBounds::MaxDisplacementCenter,
+                MaterialParameterBounds::DefaultDisplacementCenter);
+        }
+
+        bool GetPackORMHeightInAlpha() const { return m_PackORMHeightInAlpha; }
+        bool& GetPackORMHeightInAlphaRef() { return m_PackORMHeightInAlpha; }
+        void SetPackORMHeightInAlpha(bool enable) { m_PackORMHeightInAlpha = enable; }
+
         KITE_API void ResetTextures();
         KITE_API void ResetToDefault();
 
@@ -434,6 +502,18 @@ namespace Kite {
 
         std::string m_EmissivePath;
         bool m_UseEmissiveMap = false;
+
+        std::string m_HeightPath;
+        bool m_UseHeightMap = false;
+        MaterialReliefMode m_ReliefMode = MaterialReliefMode::None;
+        float m_HeightScale = MaterialParameterBounds::DefaultHeightScale;
+        int m_ParallaxMinSteps = MaterialParameterBounds::DefaultParallaxMinSteps;
+        int m_ParallaxMaxSteps = MaterialParameterBounds::DefaultParallaxMaxSteps;
+        float m_ParallaxReferencePlane = MaterialParameterBounds::DefaultParallaxReferencePlane;
+        float m_POMSelfShadowStrength = MaterialParameterBounds::DefaultPOMSelfShadowStrength;
+        float m_DisplacementMagnitude = MaterialParameterBounds::DefaultDisplacementMagnitude;
+        float m_DisplacementCenter = MaterialParameterBounds::DefaultDisplacementCenter;
+        bool m_PackORMHeightInAlpha = false;
     };
 
 }

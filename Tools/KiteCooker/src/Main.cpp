@@ -89,7 +89,9 @@ namespace {
             << "  --max-res <px>              Optional max texture dimension cap (downscales oversized maps to PNG)\n"
             << "  --mesh <relPath>            Override output mesh .kiteasset relative to AssetDir\n"
             << "  --texture-dir <relDir>      Override copied texture dir relative to AssetDir\n"
-            << "  --albedo/--normal/--roughness/--metallic/--ao/--emissive/--orm <file>\n"
+            << "  --albedo/--normal/--roughness/--metallic/--ao/--emissive/--orm/--height <file>\n"
+            << "  --relief-mode <None|ParallaxOcclusion|NaniteTessellation|Auto>\n"
+            << "  --height-scale <0..0.25> / --disp-mag <0..2> / --disp-center <0..1> / --height-from-normal / --pack-orm-height-alpha\n"
             << "  --no-textures / --copy-all-textures / --no-split-submeshes / --skip-existing\n"
             << "  --prefab [relPath]          Create reusable Prefab .kiteasset (default: prefabs/<Name>.kiteasset)\n"
             << "  --scene <path.kitescene>    Instantiate imported asset/prefab into target scene\n"
@@ -103,7 +105,9 @@ namespace {
             << "  --max-res <px>              Optional max texture dimension cap (e.g. 2048 for clean Dev lint)\n"
             << "  --material <relPath>        Override output .kiteasset relative to AssetDir (default: materials/<Name>.kiteasset)\n"
             << "  --texture-dir <relDir>      Override copied texture dir (default: textures/<Name>)\n"
-            << "  --albedo/--normal/--roughness/--metallic/--ao/--emissive/--orm <file>\n"
+            << "  --albedo/--normal/--roughness/--metallic/--ao/--emissive/--orm/--height <file>\n"
+            << "  --relief-mode <None|ParallaxOcclusion|NaniteTessellation|Auto>\n"
+            << "  --height-scale <0..0.25> / --disp-mag <0..2> / --disp-center <0..1> / --height-from-normal / --pack-orm-height-alpha\n"
             << "  --parent <mat.kiteasset>    Create MaterialInstance inheriting Parent Master/Instance\n"
             << "  --uv-tiling <u,v>           Texture UV tiling (default: 1,1)\n"
             << "  --uv-offset <u,v>           Texture UV offset (default: 0,0)\n"
@@ -491,6 +495,7 @@ namespace {
         else if (arg == "--ao") target = &textures.AO;
         else if (arg == "--emissive") target = &textures.Emissive;
         else if (arg == "--orm") target = &textures.ORM;
+        else if (arg == "--height") target = &textures.Height;
         else return false;
 
         std::string val;
@@ -738,6 +743,32 @@ namespace {
                 std::string val;
                 if (!needValue(arg, val)) return 2;
                 if (!ParseVec4Arg(val, req.AlbedoColor)) return 2;
+            } else if (arg == "--relief-mode") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                req.ReliefModeOverride = val;
+            } else if (arg == "--height-scale") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                float v = 0.03f;
+                if (!ParseFloatScalar(val, v)) return 2;
+                req.HeightScaleOverride = v;
+            } else if (arg == "--disp-mag") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                float v = 0.0f;
+                if (!ParseFloatScalar(val, v)) return 2;
+                req.DisplacementMagnitudeOverride = v;
+            } else if (arg == "--disp-center") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                float v = 0.5f;
+                if (!ParseFloatScalar(val, v)) return 2;
+                req.DisplacementCenterOverride = v;
+            } else if (arg == "--height-from-normal") {
+                req.HeightFromNormal = true;
+            } else if (arg == "--pack-orm-height-alpha") {
+                req.PackORMHeightInAlpha = true;
             } else if (arg == "--descriptors") {
                 req.CreateTextureDescriptors = true;
             } else if (arg == "--copy-all-textures") {

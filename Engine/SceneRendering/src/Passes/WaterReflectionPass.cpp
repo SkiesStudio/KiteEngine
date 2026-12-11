@@ -382,7 +382,9 @@ namespace Kite::Passes {
             if ((bindless.GetMaterialHeapBuffer().IsValid() &&
                  !context.Graph->DeclareBuffer(GetName(), bindless.GetMaterialHeapBuffer().AcquireLease(), RHIAccess::ShaderResourceRead)) ||
                 (bindless.GetMaterialGraphParamHeapBuffer().IsValid() &&
-                 !context.Graph->DeclareBuffer(GetName(), bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHIAccess::ShaderResourceRead))) {
+                 !context.Graph->DeclareBuffer(GetName(), bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHIAccess::ShaderResourceRead)) ||
+                (bindless.GetMaterialReliefHeapBuffer().IsValid() &&
+                 !context.Graph->DeclareBuffer(GetName(), bindless.GetMaterialReliefHeapBuffer().AcquireLease(), RHIAccess::ShaderResourceRead))) {
                 return RenderPassResult::Failed("WaterReflectionPass: space9 buffer declare failed");
             }
             for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {

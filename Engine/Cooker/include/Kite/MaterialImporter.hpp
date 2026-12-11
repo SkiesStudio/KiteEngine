@@ -34,6 +34,18 @@ namespace Kite {
         std::optional<float> MetallicOverride;
         std::optional<float> RoughnessOverride;
 
+        // M51 Relief, Height, POM & Displacement Controls
+        std::optional<std::string> ReliefModeOverride; // None | ParallaxOcclusion | NaniteTessellation | Auto
+        std::optional<float> HeightScaleOverride;
+        std::optional<int> ParallaxMinStepsOverride;
+        std::optional<int> ParallaxMaxStepsOverride;
+        std::optional<float> ParallaxReferencePlaneOverride;
+        std::optional<float> POMSelfShadowStrengthOverride;
+        std::optional<float> DisplacementMagnitudeOverride;
+        std::optional<float> DisplacementCenterOverride;
+        bool HeightFromNormal = false;                 // Synthesize Height from Normal via periodic Poisson solver
+        bool PackORMHeightInAlpha = false;             // Pack Height [0..250] into ORM.a (leaving 255 as legacy sentinel)
+
         // Optional Master Graph/Instance inheritance (writes MaterialInstance instead of flat Material)
         std::filesystem::path ParentMaterialPath;
 
@@ -52,6 +64,7 @@ namespace Kite {
         bool Success = false;
         bool DryRun = false;
         bool IsMaterialInstance = false;
+        bool SynthesizedHeightFromNormal = false;
         std::string ErrorMessage;
 
         std::filesystem::path ProjectPath;

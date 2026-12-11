@@ -19,11 +19,12 @@
 
 namespace Kite::RHI {
 
-    inline constexpr uint32_t kBindlessSpace9MatHeapBaseReg = 0u;
-    inline constexpr uint32_t kBindlessSpace9ParamHeapBaseReg = 1u;
-    inline constexpr uint32_t kBindlessSpace9TexCubeBaseReg = 16u;
-    inline constexpr uint32_t kBindlessSpace9Tex2DBaseReg   = 2048u;
-    inline constexpr uint32_t kBindlessSpace9SamplerBaseReg = 2600u;
+    inline constexpr uint32_t kBindlessSpace9MatHeapBaseReg       = 0u;
+    inline constexpr uint32_t kBindlessSpace9ParamHeapBaseReg     = 1u;
+    inline constexpr uint32_t kBindlessSpace9MatReliefHeapBaseReg = 2u;
+    inline constexpr uint32_t kBindlessSpace9TexCubeBaseReg       = 16u;
+    inline constexpr uint32_t kBindlessSpace9Tex2DBaseReg         = 2048u;
+    inline constexpr uint32_t kBindlessSpace9SamplerBaseReg       = 2600u;
 
     inline constexpr uint32_t kBindlessMaxTextures2D        = 2048u;
     inline constexpr uint32_t kBindlessMaxTexturesCube      = 64u;
@@ -61,6 +62,13 @@ namespace Kite::RHI {
         glm::uvec4 TextureIndices1AndMeta{ 0u, 3u, 0u, 1u }; // x=AO, y=Emissive, z=PackedMeta, w=MaterialGeneration
     };
     static_assert(sizeof(GPUBindlessMaterialRecord) == 128, "GPUBindlessMaterialRecord must be 128 bytes");
+
+    /// Parallel 32-byte relief & displacement record read via `StructuredBuffer<GPUMaterialReliefRecord>` at `t2, space9`.
+    struct alignas(16) GPUMaterialReliefRecord {
+        glm::vec4  ReliefParams{ 0.03f, 0.5f, 0.65f, 0.0f };     // x=HeightScale, y=ParallaxReferencePlane, z=POMSelfShadowStrength, w=DisplacementMagnitude
+        glm::uvec4 HeightMapAndMeta{ 2u, 0x3F000000u, 0u, 0u };  // x=HeightMapTexIdx (space9), y=DisplacementCenterBits (asfloat), z=PackedReliefMeta, w=Reserved
+    };
+    static_assert(sizeof(GPUMaterialReliefRecord) == 32, "GPUMaterialReliefRecord must be 32 bytes");
 
     inline uint32_t PackBindlessMaterialMeta(uint8_t samplerIndex,
                                              uint8_t shadingModel,
@@ -162,7 +170,12 @@ namespace Kite::RHI {
         KITE_API bool UnregisterCubeTextureDeferred(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
 
         KITE_API BindlessResourceHandle RegisterMaterialRecord(const GPUBindlessMaterialRecord& record);
+        KITE_API BindlessResourceHandle RegisterMaterialRecord(const GPUBindlessMaterialRecord& record,
+                                                               const GPUMaterialReliefRecord& reliefRecord);
         KITE_API bool UpdateMaterialRecord(BindlessResourceHandle handle, const GPUBindlessMaterialRecord& record);
+        KITE_API bool UpdateMaterialRecord(BindlessResourceHandle handle,
+                                           const GPUBindlessMaterialRecord& record,
+                                           const GPUMaterialReliefRecord& reliefRecord);
         KITE_API uint32_t ResolveMaterialIndex(BindlessResourceHandle handle);
         KITE_API bool UnregisterMaterialRecord(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
 
@@ -183,6 +196,7 @@ namespace Kite::RHI {
         const RHISampler& GetDefaultSampler() const { return m_AnisoSampler; }
         const RHIBuffer& GetMaterialHeapBuffer() const { return m_MaterialHeapBuffer; }
         const RHIBuffer& GetMaterialGraphParamHeapBuffer() const { return m_MaterialGraphParamHeapBuffer; }
+        const RHIBuffer& GetMaterialReliefHeapBuffer() const { return m_MaterialReliefHeapBuffer; }
         const RHIPipelineLayout& GetPipelineLayout() const { return m_Layout; }
 
         // Pre-allocated fallback slots (Texture2D domain)
@@ -218,6 +232,7 @@ namespace Kite::RHI {
 
         struct MaterialSlot {
             GPUBindlessMaterialRecord Record{};
+            GPUMaterialReliefRecord ReliefRecord{};
             uint32_t Generation = 1u;
             bool Occupied = false;
             bool PendingRetire = false;
@@ -254,6 +269,7 @@ namespace Kite::RHI {
         RHIPipelineLayout m_Layout;
         nri::DescriptorSet* m_DescriptorSet = nullptr;
         RHIBuffer m_MaterialHeapBuffer;
+        RHIBuffer m_MaterialReliefHeapBuffer;
         bool m_MaterialHeapDirty = false;
 
         RHIBuffer m_MaterialGraphParamHeapBuffer;
@@ -284,6 +300,7 @@ namespace Kite::RHI {
             uint64_t ResourceGeneration = 0;
             RHIResourceHandle MaterialHeapHandle{};
             RHIResourceHandle ParamHeapHandle{};
+            RHIResourceHandle MaterialReliefHeapHandle{};
         };
         std::unordered_map<uint64_t, PopulatedSpace9CacheEntry> m_PopulatedSpace9Sets;
         BindlessRegistryDiagnostics m_Diagnostics{};

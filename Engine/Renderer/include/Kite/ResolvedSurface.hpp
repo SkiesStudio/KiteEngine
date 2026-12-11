@@ -12,6 +12,7 @@
 
 namespace Kite {
     struct RenderMaterialData;
+    namespace RHI { struct GPUMaterialReliefRecord; }
 
     enum class SurfaceEvaluation : uint8_t { BuiltIn, CustomShader, MaterialGraph };
     enum class SurfaceFeature : uint32_t {
@@ -67,6 +68,17 @@ namespace Kite {
         glm::vec3 AbsorptionColor{0.0f};
         float Dispersion = 0.0f;
 
+        // M51 Surface Relief & Displacement
+        MaterialReliefMode ReliefMode = MaterialReliefMode::None;
+        float HeightScale = MaterialParameterBounds::DefaultHeightScale;
+        int ParallaxMinSteps = MaterialParameterBounds::DefaultParallaxMinSteps;
+        int ParallaxMaxSteps = MaterialParameterBounds::DefaultParallaxMaxSteps;
+        float ParallaxReferencePlane = MaterialParameterBounds::DefaultParallaxReferencePlane;
+        float POMSelfShadowStrength = MaterialParameterBounds::DefaultPOMSelfShadowStrength;
+        float DisplacementMagnitude = MaterialParameterBounds::DefaultDisplacementMagnitude;
+        float DisplacementCenter = MaterialParameterBounds::DefaultDisplacementCenter;
+        bool PackORMHeightInAlpha = false;
+
         bool RefractionEnabled = false;
         float RefractionStrength = 1.0f;
         float RefractionIOR = 1.5f;
@@ -93,17 +105,18 @@ namespace Kite {
         bool Fallback = false;
         std::string Diagnostic;
 
-        RHI::RHIMaterialConstants ToMaterialConstants() const;
-        void ApplyToPushConstants(RHI::RHIObjectPushConstants& constants) const;
+        KITE_API RHI::RHIMaterialConstants ToMaterialConstants() const;
+        KITE_API RHI::GPUMaterialReliefRecord ToBindlessReliefRecord(uint32_t heightTexIndex, bool hasExplicitHeightMap) const;
+        KITE_API void ApplyToPushConstants(RHI::RHIObjectPushConstants& constants) const;
     };
 
     class MaterialResolver {
     public:
-        static ResolvedSurface Resolve(const RHI::RHIMaterial& material, uint64_t generation = 0);
-        static ResolvedSurface Resolve(const RenderMaterialData& snapshot);
-        static ResolvedSurface ResolvePreview(const RHI::RHIMaterial& material, uint64_t generation = 0);
-        static ResolvedSurface ResolveRuntime(const RenderMaterialData& snapshot);
-        static uint64_t ComputeGeneration(const RHI::RHIMaterial& material);
+        KITE_API static ResolvedSurface Resolve(const RHI::RHIMaterial& material, uint64_t generation = 0);
+        KITE_API static ResolvedSurface Resolve(const RenderMaterialData& snapshot);
+        KITE_API static ResolvedSurface ResolvePreview(const RHI::RHIMaterial& material, uint64_t generation = 0);
+        KITE_API static ResolvedSurface ResolveRuntime(const RenderMaterialData& snapshot);
+        KITE_API static uint64_t ComputeGeneration(const RHI::RHIMaterial& material);
     };
 
 }

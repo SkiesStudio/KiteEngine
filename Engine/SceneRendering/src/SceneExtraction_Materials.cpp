@@ -646,6 +646,18 @@ namespace Kite {
             out.Dispersion = std::clamp(matComp.Dispersion, 0.0f, 1.0f);
             out.TileScale = glm::vec2(mc.TileScale);
             out.PatternMode = mc.PatternMode;
+            const bool wantsTess = (matComp.ReliefMode == MaterialReliefMode::NaniteTessellation) ||
+                                   (matComp.ReliefMode == MaterialReliefMode::Auto && matComp.DisplacementMagnitude > 1e-5f);
+            const bool hasHeightSource = (matComp.UseHeightMap && !matComp.HeightPath.empty()) ||
+                                         (matComp.TextureMode == TextureMode::PackedORM && matComp.UseORMMap && !matComp.ORMPath.empty()) ||
+                                         matComp.PackORMHeightInAlpha;
+            if (wantsTess && hasHeightSource && matComp.DisplacementMagnitude > 1e-5f) {
+                out.UsesDisplacement = true;
+                out.MaxDisplacementExtent = std::clamp(matComp.DisplacementMagnitude,
+                    MaterialParameterBounds::MinDisplacementMagnitude, MaterialParameterBounds::MaxDisplacementMagnitude);
+                out.DisplacementCenter = std::clamp(matComp.DisplacementCenter,
+                    MaterialParameterBounds::MinDisplacementCenter, MaterialParameterBounds::MaxDisplacementCenter);
+            }
             return out;
         }
 

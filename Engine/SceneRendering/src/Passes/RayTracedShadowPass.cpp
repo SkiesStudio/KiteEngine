@@ -371,6 +371,11 @@ namespace Kite::Passes {
                                               RHIAccess::ShaderResourceRead)) {
                 return RenderPassResult::Failed("RayTracedShadows: space9 graph heap declare failed");
             }
+            if (bindless.GetMaterialReliefHeapBuffer().IsValid() &&
+                !context.Graph->DeclareBuffer(GetName(), bindless.GetMaterialReliefHeapBuffer().AcquireLease(),
+                                              RHIAccess::ShaderResourceRead)) {
+                return RenderPassResult::Failed("RayTracedShadows: space9 relief heap declare failed");
+            }
             for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
                 if (srv && !context.Graph->DeclareRead(GetName(), srv)) {
                     return RenderPassResult::Failed("RayTracedShadows: space9 texture declare failed");

@@ -1192,7 +1192,7 @@ namespace {
         ok &= Check(WriteValid4x4TGA(modelDir / "Boulder_2K_Normal.tga", 128, 128, 255), "Write Normal TGA");
         ok &= Check(WriteValid4x4TGA(modelDir / "Boulder_2K_Roughness.tga", 200, 200, 200), "Write Roughness TGA");
         ok &= Check(WriteValid4x4TGA(modelDir / "Boulder_2K_AO.tga", 255, 255, 255), "Write AO TGA");
-        ok &= Check(WriteValid4x4TGA(modelDir / "Boulder_2K_Bump.tga", 128, 128, 128), "Write ignored Bump TGA");
+        ok &= Check(WriteValid4x4TGA(modelDir / "Boulder_2K_Cavity.tga", 128, 128, 128), "Write ignored Cavity TGA");
         ok &= Check(WriteValid4x4TGA(extPack / "thumbnail.tga", 10, 20, 30), "Write ignored thumbnail TGA");
 
         // 1. Dry-run discovers model + 4 PBR slots without writing anything to Content/
@@ -1210,7 +1210,7 @@ namespace {
                         dryRes.IgnoredTextures.size() == 2u &&
                         dryRes.MeshVfsReference == "models/TestBoulder.kiteasset" &&
                         dryRes.PrefabVfsReference == "prefabs/TestBoulder.kiteasset",
-                        "AssetImporter DryRun must plan 4 PBR slots and ignore Bump/thumbnail: " + dryRes.ErrorMessage);
+                        "AssetImporter DryRun must plan 4 PBR slots and ignore Cavity/thumbnail: " + dryRes.ErrorMessage);
             ok &= Check(!std::filesystem::exists(dryRes.MeshDestinationPath) &&
                         !std::filesystem::exists(dryRes.PrefabDestinationPath),
                         "AssetImporter DryRun must not write files to disk");
@@ -1245,9 +1245,9 @@ namespace {
             ok &= Check(AssetDSL::PeekAssetKindFromFile(res.MeshDestinationPath) == AssetKind::Mesh &&
                         AssetDSL::PeekAssetKindFromFile(res.PrefabDestinationPath) == AssetKind::Prefab,
                         "Imported mesh & prefab must both use .kiteasset with distinct AssetKind");
-            ok &= Check(!std::filesystem::exists(tmp.Root / "assets/textures/TestBoulder/Boulder_2K_Bump.tga") &&
+            ok &= Check(!std::filesystem::exists(tmp.Root / "assets/textures/TestBoulder/Boulder_2K_Cavity.tga") &&
                         !std::filesystem::exists(tmp.Root / "assets/textures/TestBoulder/thumbnail.tga"),
-                        "Auxiliary Bump & thumbnail textures must not be copied unless requested");
+                        "Auxiliary Cavity & thumbnail textures must not be copied unless requested");
 
             const KiteLoadedMesh meshCheck = AssetSerializer::LoadMesh(res.MeshDestinationPath);
             ok &= Check(meshCheck.Success && meshCheck.SourceData.Vertices.size() >= 6u && !meshCheck.SourceData.Indices.empty(),

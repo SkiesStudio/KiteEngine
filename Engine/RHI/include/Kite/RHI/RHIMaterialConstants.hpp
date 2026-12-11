@@ -1,8 +1,10 @@
 #pragma once
 #include <glm/glm.hpp>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 namespace Kite::MaterialParameterBounds {
     inline constexpr float MinAlphaCutoff = 0.0f;
@@ -69,6 +71,31 @@ namespace Kite::MaterialParameterBounds {
     inline constexpr int MaxRenderQueue = 5000;
     inline constexpr int DefaultRenderQueue = 2000;
 
+    inline constexpr float MinHeightScale = 0.0f;
+    inline constexpr float MaxHeightScale = 0.25f;
+    inline constexpr float DefaultHeightScale = 0.03f;
+
+    inline constexpr int MinParallaxSteps = 1;
+    inline constexpr int MaxParallaxSteps = 64;
+    inline constexpr int DefaultParallaxMinSteps = 8;
+    inline constexpr int DefaultParallaxMaxSteps = 32;
+
+    inline constexpr float MinParallaxReferencePlane = 0.0f;
+    inline constexpr float MaxParallaxReferencePlane = 1.0f;
+    inline constexpr float DefaultParallaxReferencePlane = 0.5f;
+
+    inline constexpr float MinPOMSelfShadowStrength = 0.0f;
+    inline constexpr float MaxPOMSelfShadowStrength = 1.0f;
+    inline constexpr float DefaultPOMSelfShadowStrength = 0.65f;
+
+    inline constexpr float MinDisplacementMagnitude = 0.0f;
+    inline constexpr float MaxDisplacementMagnitude = 2.0f;
+    inline constexpr float DefaultDisplacementMagnitude = 0.0f;
+
+    inline constexpr float MinDisplacementCenter = 0.0f;
+    inline constexpr float MaxDisplacementCenter = 1.0f;
+    inline constexpr float DefaultDisplacementCenter = 0.5f;
+
     inline float ClampFinite(float v, float lo, float hi, float fallback) {
         return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
     }
@@ -111,18 +138,45 @@ namespace Kite::MaterialParameterBounds {
 } // namespace Kite::MaterialParameterBounds
 
 namespace Kite::RHI {
+    inline constexpr uint32_t kMaterialReliefFlagHasHeightTex       = 1u << 20;
+    inline constexpr uint32_t kMaterialReliefFlagPackORMHeightAlpha = 1u << 21;
+    inline constexpr uint32_t kMaterialReliefFlagUsePOMSelfShadow   = 1u << 22;
+
+    inline constexpr uint32_t PackMaterialReliefMeta(
+        uint32_t reliefMode,
+        uint32_t minSteps,
+        uint32_t maxSteps,
+        bool hasHeightTex,
+        bool packOrmHeightInAlpha,
+        bool usePomSelfShadow) {
+        const uint32_t modeClamped = std::min(reliefMode, 3u);
+        const uint32_t minClamped = std::clamp(minSteps, 1u, 64u);
+        const uint32_t maxClamped = std::clamp(maxSteps, minClamped, 64u);
+        uint32_t packed = (modeClamped & 0xFu) |
+                          ((minClamped & 0xFFu) << 4) |
+                          ((maxClamped & 0xFFu) << 12);
+        if (hasHeightTex) packed |= kMaterialReliefFlagHasHeightTex;
+        if (packOrmHeightInAlpha) packed |= kMaterialReliefFlagPackORMHeightAlpha;
+        if (usePomSelfShadow) packed |= kMaterialReliefFlagUsePOMSelfShadow;
+        return packed;
+    }
+
+    inline uint32_t FloatToRawUint(float value) {
+        return std::bit_cast<uint32_t>(std::isfinite(value) ? value : 0.0f);
+    }
+
     // b3, space0. Keep material data separate from the portable 128-byte object
     // push constants; every field has the same offset in ForwardPBR.hlsl.
     struct alignas(256) RHIMaterialConstants {
         glm::vec4 UVTransform{1.0f, 1.0f, 0.0f, 0.0f}; // scale.xy, offset.xy
         glm::vec4 Surface{1.0f, 1.0f, 1.0f, 1.0f};     // normal, AO, direct specular, environment reflection
         glm::vec4 CoatAnisotropy{0.0f, 0.04f, 0.0f, 0.0f}; // coat, coat roughness, anisotropy, rotation in turns
-        glm::uvec4 Flags{0u}; // x: assigned texture bitmask, y: authored material (versus procedural mesh)
+        glm::uvec4 Flags{0u}; // x: assigned texture bitmask, y: authored material, z: PackedMaterialReliefMeta, w: DisplacementMagnitude bits
         glm::vec4 DetailUVTransform{1.0f,1.0f,0.0f,0.0f};
-        glm::vec4 DetailParameters{1.0f,0.0f,0.0f,0.0f}; // x: normal strength
+        glm::vec4 DetailParameters{1.0f,0.03f,0.5f,0.65f}; // x: detail normal strength, y: heightScale, z: parallaxRefPlane, w: pomSelfShadowStrength
         glm::vec4 Refraction{1.0f,1.5f,0.1f,0.0f}; // strength, IOR, thickness, enabled
         glm::vec4 RefractionTint{1.0f};
-        glm::vec4 RefractionFrame{}; // width, height, color/depth snapshot ready, reserved
+        glm::vec4 RefractionFrame{0.0f, 0.0f, 0.0f, 0.5f}; // width, height, color/depth snapshot ready, w: DisplacementCenter
         glm::vec4 Sheen{0.0f, 0.0f, 0.0f, -1.0f}; // rgb: sheen color, w: sheen roughness (>= 0 enabled)
         glm::vec4 Subsurface{0.0f, 0.0f, 0.0f, 0.0f}; // rgb: subsurface color, w: scatter radius / scale (> 0 enabled)
         glm::vec4 Absorption{0.0f, 0.0f, 0.0f, 0.0f}; // rgb: Beer-Lambert absorption coeff, w: Cauchy dispersion

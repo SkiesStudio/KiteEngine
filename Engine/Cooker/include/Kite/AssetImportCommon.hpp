@@ -22,6 +22,7 @@ namespace Kite {
         std::filesystem::path AO;
         std::filesystem::path Emissive;
         std::filesystem::path ORM;
+        std::filesystem::path Height;
     };
 
     struct ImportedTextureSlot {
@@ -55,6 +56,17 @@ namespace Kite {
         float EmissionIntensity = 0.0f;
         std::string ORMPath;
         bool UseORMMap = false;
+        std::string HeightPath;
+        bool UseHeightMap = false;
+        std::string ReliefMode = "None";
+        float HeightScale = 0.03f;
+        int ParallaxMinSteps = 8;
+        int ParallaxMaxSteps = 32;
+        float ParallaxReferencePlane = 0.5f;
+        float POMSelfShadowStrength = 0.65f;
+        float DisplacementMagnitude = 0.0f;
+        float DisplacementCenter = 0.5f;
+        bool PackORMHeightInAlpha = false;
         glm::vec2 UVScale{ 1.0f, 1.0f };
         glm::vec2 UVOffset{ 0.0f, 0.0f };
         std::string SurfaceType = "Opaque";

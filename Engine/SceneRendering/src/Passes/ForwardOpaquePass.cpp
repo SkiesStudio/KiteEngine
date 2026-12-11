@@ -220,7 +220,7 @@ namespace Kite::Passes {
         defaultSRVs[srvIdx++] = irradianceTex->GetSRV();
         defaultSRVs[srvIdx++] = prefilterTex->GetSRV();
         defaultSRVs[srvIdx++] = brdfLUTTex->GetSRV();
-        for (uint32_t texSlot = 6; texSlot < static_cast<uint32_t>(RHITextureSlot::Count); ++texSlot) {
+        for (uint32_t texSlot = 6; texSlot < 10u && texSlot < static_cast<uint32_t>(RHITextureSlot::Count); ++texSlot) {
             auto fallback = RHIMaterial::GetFallbackTexture(static_cast<RHITextureSlot>(texSlot));
             if (!fallback || !fallback->IsValid()) {
                 return false;
@@ -231,6 +231,13 @@ namespace Kite::Passes {
         defaultSRVs[srvIdx++] = whiteTex->GetSRV();
         defaultSRVs[srvIdx++] = m_ShadowPass->GetCascadedShadows().GetSRV();
         defaultSRVs[srvIdx++] = m_ShadowPass->GetLocalShadows().GetSRV();
+        {
+            auto heightFallback = RHIMaterial::GetFallbackTexture(RHITextureSlot::Height);
+            if (!heightFallback || !heightFallback->IsValid()) {
+                return false;
+            }
+            defaultSRVs[srvIdx++] = heightFallback->GetSRV();
+        }
         if (!slot.DescriptorPool.UpdateTextureRange(slot.DefaultDescriptorSet, 0, 0,
                 std::span<nri::Descriptor* const>(defaultSRVs.data(), srvIdx))) {
             return false;
@@ -326,7 +333,7 @@ namespace Kite::Passes {
             std::vector<nri::Descriptor*> fbTex2Ds(tex2DCount, blackTex->GetSRV());
             std::vector<nri::Descriptor*> fbCubes(cubeCount, defaultProbePrefilter->GetSRV());
             std::vector<nri::Descriptor*> fbSamplers(sampCount, m_AnisoSampler.GetNative());
-            const std::array<nri::Descriptor*, 2> fbHeaps = { m_FallbackVSMBuffer.GetSRV(), m_FallbackVSMBuffer.GetSRV() };
+            const std::array<nri::Descriptor*, 3> fbHeaps = { m_FallbackVSMBuffer.GetSRV(), m_FallbackVSMBuffer.GetSRV(), m_FallbackVSMBuffer.GetSRV() };
             if (!slot.DescriptorPool.UpdateTextureRange(slot.BindlessSpace9Set, 0u, 0u, fbTex2Ds) ||
                 !slot.DescriptorPool.UpdateTextureRange(slot.BindlessSpace9Set, 1u, 0u, fbCubes) ||
                 !slot.DescriptorPool.UpdateBufferRange(slot.BindlessSpace9Set, 2u, 0u, fbHeaps) ||

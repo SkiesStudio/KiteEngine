@@ -255,6 +255,16 @@ namespace Kite::Passes {
                                          RHI::RHIAccess::ShaderResourceRead)) {
                     return false;
                 }
+                if (bindless.GetMaterialGraphParamHeapBuffer().IsValid() &&
+                    !graph.DeclareBuffer(passName, bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(),
+                                         RHI::RHIAccess::ShaderResourceRead)) {
+                    return false;
+                }
+                if (bindless.GetMaterialReliefHeapBuffer().IsValid() &&
+                    !graph.DeclareBuffer(passName, bindless.GetMaterialReliefHeapBuffer().AcquireLease(),
+                                         RHI::RHIAccess::ShaderResourceRead)) {
+                    return false;
+                }
                 for (nri::Descriptor* texSRV : bindless.CollectActiveTextureSRVs()) {
                     if (texSRV && !graph.DeclareRead(passName, texSRV)) return false;
                 }
@@ -374,6 +384,10 @@ namespace Kite::Passes {
                     }
                     if (bindless.GetMaterialGraphParamHeapBuffer().IsValid() &&
                         !graph.DeclareBuffer("DDGICapture", bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                        return false;
+                    }
+                    if (bindless.GetMaterialReliefHeapBuffer().IsValid() &&
+                        !graph.DeclareBuffer("DDGICapture", bindless.GetMaterialReliefHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
                         return false;
                     }
                     for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {

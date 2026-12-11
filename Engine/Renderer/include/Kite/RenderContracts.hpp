@@ -110,12 +110,12 @@ namespace Kite {
     };
 
     namespace TextureSlotContract {
-        constexpr uint32_t SlotCount = static_cast<uint32_t>(RHI::RHITextureSlot::Count); // 10
+        constexpr uint32_t SlotCount = static_cast<uint32_t>(RHI::RHITextureSlot::Count); // 11
 
         // Role & color space mapping for all standard texture slots
-        const TextureSlotContractInfo& GetSlotInfo(RHI::RHITextureSlot slot);
-        bool IsSRGBSlot(RHI::RHITextureSlot slot);
-        std::string_view GetSlotName(RHI::RHITextureSlot slot);
+        KITE_API const TextureSlotContractInfo& GetSlotInfo(RHI::RHITextureSlot slot);
+        KITE_API bool IsSRGBSlot(RHI::RHITextureSlot slot);
+        KITE_API std::string_view GetSlotName(RHI::RHITextureSlot slot);
     }
 
     // =========================================================================

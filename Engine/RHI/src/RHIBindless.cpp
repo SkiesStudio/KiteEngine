@@ -76,7 +76,7 @@ namespace Kite::RHI {
 
         outRanges[2] = {};
         outRanges[2].baseRegisterIndex = kBindlessSpace9MatHeapBaseReg;
-        outRanges[2].descriptorNum = 2u;
+        outRanges[2].descriptorNum = 3u;
         outRanges[2].descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
         outRanges[2].shaderStages = stageBits;
         outRanges[2].flags = nri::DescriptorRangeBits::NONE;
@@ -192,7 +192,7 @@ namespace Kite::RHI {
             return fail();
         }
 
-        // 6. Initialize StructuredBuffer Material Heap (`t0, space9`) & Param Heap (`t1, space9`)
+        // 6. Initialize StructuredBuffer Material Heap (`t0, space9`), Param Heap (`t1, space9`) & Relief Heap (`t2, space9`)
         std::vector<GPUBindlessMaterialRecord> initMats(m_Budget.MaxMaterials);
         initMats[0].TextureIndices1AndMeta.w = 1u;
         if (!m_MaterialHeapBuffer.Init(RHIBufferDesc::Structured(
@@ -203,6 +203,17 @@ namespace Kite::RHI {
                 "BindlessMaterialHeap"),
                 initMats.data())) {
             KITE_CORE_ERROR("RHIBindlessRegistry: Failed to create material heap buffer!");
+            return fail();
+        }
+        std::vector<GPUMaterialReliefRecord> initReliefs(m_Budget.MaxMaterials);
+        if (!m_MaterialReliefHeapBuffer.Init(RHIBufferDesc::Structured(
+                m_Budget.MaxMaterials,
+                sizeof(GPUMaterialReliefRecord),
+                false,
+                RHIMemoryLocation::HostUpload,
+                "BindlessMaterialReliefHeap"),
+                initReliefs.data())) {
+            KITE_CORE_ERROR("RHIBindlessRegistry: Failed to create material relief heap buffer!");
             return fail();
         }
         const uint32_t paramHeapBytes = std::max(4096u, (desc.ParamHeapBytes + 255u) & ~255u);
@@ -226,7 +237,8 @@ namespace Kite::RHI {
         }
         std::vector<nri::Descriptor*> space9HeapSRVs = {
             m_MaterialHeapBuffer.GetSRV(),
-            m_MaterialGraphParamHeapBuffer.GetSRV()
+            m_MaterialGraphParamHeapBuffer.GetSRV(),
+            m_MaterialReliefHeapBuffer.GetSRV()
         };
         if (!m_Pool.UpdateBufferRange(m_DescriptorSet, 2u, 0u, space9HeapSRVs)) {
             return fail();
@@ -273,6 +285,7 @@ namespace Kite::RHI {
 
         m_MaterialSlots.assign(m_Budget.MaxMaterials, {});
         m_MaterialSlots[0].Record = initMats[0];
+        m_MaterialSlots[0].ReliefRecord = initReliefs[0];
         m_MaterialSlots[0].Generation = 1u;
         m_MaterialSlots[0].Occupied = true;
         m_MaterialFreeList.clear();
@@ -304,6 +317,7 @@ namespace Kite::RHI {
         m_MaterialSlots.clear();
         m_MaterialFreeList.clear();
         m_MaterialHeapBuffer.Shutdown();
+        m_MaterialReliefHeapBuffer.Shutdown();
         m_MaterialGraphParamHeapBuffer.Shutdown();
         m_ParamHeapShadow.clear();
         m_ParamHeapCursor = 256u;
@@ -561,6 +575,11 @@ namespace Kite::RHI {
     }
 
     BindlessResourceHandle RHIBindlessRegistry::RegisterMaterialRecord(const GPUBindlessMaterialRecord& record) {
+        return RegisterMaterialRecord(record, GPUMaterialReliefRecord{});
+    }
+
+    BindlessResourceHandle RHIBindlessRegistry::RegisterMaterialRecord(const GPUBindlessMaterialRecord& record,
+                                                                         const GPUMaterialReliefRecord& reliefRecord) {
         if (!IsInitialized()) return {};
         std::lock_guard<std::mutex> lock(m_Mutex);
         ReclaimRetiredSlotsLocked();
@@ -573,6 +592,7 @@ namespace Kite::RHI {
         MaterialSlot& slot = m_MaterialSlots[idx];
         slot.Record = record;
         slot.Record.TextureIndices1AndMeta.w = slot.Generation;
+        slot.ReliefRecord = reliefRecord;
         slot.Occupied = true;
         slot.PendingRetire = false;
         ++m_Diagnostics.ActiveMaterials;
@@ -581,6 +601,12 @@ namespace Kite::RHI {
     }
 
     bool RHIBindlessRegistry::UpdateMaterialRecord(BindlessResourceHandle handle, const GPUBindlessMaterialRecord& record) {
+        return UpdateMaterialRecord(handle, record, GPUMaterialReliefRecord{});
+    }
+
+    bool RHIBindlessRegistry::UpdateMaterialRecord(BindlessResourceHandle handle,
+                                                   const GPUBindlessMaterialRecord& record,
+                                                   const GPUMaterialReliefRecord& reliefRecord) {
         if (!IsInitialized() || handle.Domain != BindlessResourceDomain::MaterialRecord ||
             handle.Index >= m_MaterialSlots.size()) {
             return false;
@@ -593,6 +619,7 @@ namespace Kite::RHI {
         }
         slot.Record = record;
         slot.Record.TextureIndices1AndMeta.w = slot.Generation;
+        slot.ReliefRecord = reliefRecord;
         m_MaterialHeapDirty = true;
         return true;
     }
@@ -624,6 +651,7 @@ namespace Kite::RHI {
         }
         if (!inFlightToken || RHIDevice::Get().IsCompleted(inFlightToken)) {
             slot.Record = {};
+            slot.ReliefRecord = {};
             slot.Occupied = false;
             ++slot.Generation;
             if (m_Diagnostics.ActiveMaterials > 1u) --m_Diagnostics.ActiveMaterials;
@@ -738,10 +766,13 @@ namespace Kite::RHI {
         bool ok = true;
         if (m_MaterialHeapDirty) {
             std::vector<GPUBindlessMaterialRecord> packed(m_MaterialSlots.size());
+            std::vector<GPUMaterialReliefRecord> packedRelief(m_MaterialSlots.size());
             for (size_t i = 0u; i < m_MaterialSlots.size(); ++i) {
                 packed[i] = m_MaterialSlots[i].Record;
+                packedRelief[i] = m_MaterialSlots[i].ReliefRecord;
             }
-            if (!m_MaterialHeapBuffer.UpdateData(packed.data(), packed.size() * sizeof(GPUBindlessMaterialRecord))) {
+            if (!m_MaterialHeapBuffer.UpdateData(packed.data(), packed.size() * sizeof(GPUBindlessMaterialRecord)) ||
+                !m_MaterialReliefHeapBuffer.UpdateData(packedRelief.data(), packedRelief.size() * sizeof(GPUMaterialReliefRecord))) {
                 ok = false;
             } else {
                 m_MaterialHeapDirty = false;
@@ -781,13 +812,15 @@ namespace Kite::RHI {
         const uint64_t setKey = (static_cast<uint64_t>(h.Slot) << 32) | h.Generation;
         const RHIResourceHandle matHeapHandle = m_MaterialHeapBuffer.GetHandle();
         const RHIResourceHandle paramHeapHandle = m_MaterialGraphParamHeapBuffer.GetHandle();
+        const RHIResourceHandle reliefHeapHandle = m_MaterialReliefHeapBuffer.GetHandle();
         if (!ScopedRHIFault::CurrentHook() && IsRHIOperationAllowed("UpdateDescriptorRanges")) {
             if (const auto it = m_PopulatedSpace9Sets.find(setKey);
                 it != m_PopulatedSpace9Sets.end() &&
                 it->second.Epoch == h.Epoch &&
                 it->second.ResourceGeneration == m_ResourceGeneration &&
                 it->second.MaterialHeapHandle == matHeapHandle &&
-                it->second.ParamHeapHandle == paramHeapHandle) {
+                it->second.ParamHeapHandle == paramHeapHandle &&
+                it->second.MaterialReliefHeapHandle == reliefHeapHandle) {
                 return true;
             }
         }
@@ -822,7 +855,8 @@ namespace Kite::RHI {
 
         std::vector<nri::Descriptor*> space9HeapSRVs = {
             m_MaterialHeapBuffer.GetSRV(),
-            m_MaterialGraphParamHeapBuffer.GetSRV()
+            m_MaterialGraphParamHeapBuffer.GetSRV(),
+            m_MaterialReliefHeapBuffer.GetSRV()
         };
         if (!targetPool.UpdateBufferRange(targetSet, 2u, 0u, space9HeapSRVs)) {
             return false;
@@ -838,7 +872,7 @@ namespace Kite::RHI {
         if (!targetPool.UpdateSamplerRange(targetSet, 3u, 0u, samplers)) {
             return false;
         }
-        m_PopulatedSpace9Sets[setKey] = { h.Epoch, m_ResourceGeneration, matHeapHandle, paramHeapHandle };
+        m_PopulatedSpace9Sets[setKey] = { h.Epoch, m_ResourceGeneration, matHeapHandle, paramHeapHandle, reliefHeapHandle };
         return true;
     }
 
@@ -925,6 +959,7 @@ namespace Kite::RHI {
             } else if (item.Domain == BindlessResourceDomain::MaterialRecord && item.Index >= 1u && item.Index < m_MaterialSlots.size()) {
                 MaterialSlot& slot = m_MaterialSlots[item.Index];
                 slot.Record = {};
+                slot.ReliefRecord = {};
                 slot.Occupied = false;
                 slot.PendingRetire = false;
                 ++slot.Generation;

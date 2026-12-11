@@ -464,6 +464,9 @@ namespace Kite::Passes {
                                       RHIAccess::ShaderResourceRead)) ||
                 (bindless.GetMaterialGraphParamHeapBuffer().IsValid() &&
                  !graph.DeclareBuffer("DDGIRayTrace", bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(),
+                                      RHIAccess::ShaderResourceRead)) ||
+                (bindless.GetMaterialReliefHeapBuffer().IsValid() &&
+                 !graph.DeclareBuffer("DDGIRayTrace", bindless.GetMaterialReliefHeapBuffer().AcquireLease(),
                                       RHIAccess::ShaderResourceRead))) {
                 return false;
             }

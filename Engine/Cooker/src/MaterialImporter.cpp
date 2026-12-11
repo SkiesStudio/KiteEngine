@@ -5,9 +5,11 @@
 #include <Kite/DataComponents.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/HeightFromNormalSolver.hpp>
 #include <Kite/Material.hpp>
 #include <Kite/MaterialInstance.hpp>
 #include <Kite/Path.hpp>
+#include <Kite/RHI/RHIMaterialConstants.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/SceneDataDocument.hpp>
 #include <Kite/TextureDescriptor.hpp>
@@ -86,6 +88,7 @@ namespace {
             if (!matSettings.AOPath.empty()) instDoc.TextureOverrides["AO"] = matSettings.AOPath;
             if (!matSettings.EmissivePath.empty()) instDoc.TextureOverrides["Emissive"] = matSettings.EmissivePath;
             if (!matSettings.ORMPath.empty()) instDoc.TextureOverrides["ORM"] = matSettings.ORMPath;
+            if (!matSettings.HeightPath.empty()) instDoc.TextureOverrides["Height"] = matSettings.HeightPath;
 
             if (request.SurfaceType != "Opaque") instDoc.SurfaceTypeOverride = request.SurfaceType;
             if (request.CullMode != "Back") instDoc.CullModeOverride = request.CullMode;
@@ -119,6 +122,16 @@ namespace {
         if (!matSettings.AOPath.empty()) mat.SetAOPath(matSettings.AOPath);
         if (!matSettings.EmissivePath.empty()) mat.SetEmissivePath(matSettings.EmissivePath);
         if (!matSettings.ORMPath.empty()) mat.SetORMPath(matSettings.ORMPath);
+        if (!matSettings.HeightPath.empty()) mat.SetHeightPath(matSettings.HeightPath);
+        mat.SetReliefMode(StringToMaterialReliefMode(matSettings.ReliefMode));
+        mat.SetHeightScale(matSettings.HeightScale);
+        mat.SetParallaxMinSteps(matSettings.ParallaxMinSteps);
+        mat.SetParallaxMaxSteps(matSettings.ParallaxMaxSteps);
+        mat.SetParallaxReferencePlane(matSettings.ParallaxReferencePlane);
+        mat.SetPOMSelfShadowStrength(matSettings.POMSelfShadowStrength);
+        mat.SetDisplacementMagnitude(matSettings.DisplacementMagnitude);
+        mat.SetDisplacementCenter(matSettings.DisplacementCenter);
+        mat.SetPackORMHeightInAlpha(matSettings.PackORMHeightInAlpha);
 
         if (!mat.Save(matDestPath)) {
             outError = "Material::Save failed for: " + PathToUtf8(matDestPath);
@@ -235,11 +248,12 @@ namespace {
         request.ExplicitTextures.AO = AbsolutizeFromCallerCwd(request.ExplicitTextures.AO, callerCwd);
         request.ExplicitTextures.Emissive = AbsolutizeFromCallerCwd(request.ExplicitTextures.Emissive, callerCwd);
         request.ExplicitTextures.ORM = AbsolutizeFromCallerCwd(request.ExplicitTextures.ORM, callerCwd);
+        request.ExplicitTextures.Height = AbsolutizeFromCallerCwd(request.ExplicitTextures.Height, callerCwd);
 
         const bool hasExplicit = !request.ExplicitTextures.Albedo.empty() || !request.ExplicitTextures.Normal.empty() ||
                                  !request.ExplicitTextures.Roughness.empty() || !request.ExplicitTextures.Metallic.empty() ||
                                  !request.ExplicitTextures.AO.empty() || !request.ExplicitTextures.Emissive.empty() ||
-                                 !request.ExplicitTextures.ORM.empty();
+                                 !request.ExplicitTextures.ORM.empty() || !request.ExplicitTextures.Height.empty();
         if (request.SourcePath.empty() && !hasExplicit) {
             result.ErrorMessage = "Missing SourcePath or explicit PBR textures (--albedo/--normal/--orm/...)";
             return result;
@@ -320,6 +334,105 @@ namespace {
         matSettings.NormalStrength = request.NormalStrength;
         if (request.RoughnessOverride.has_value()) matSettings.Roughness = *request.RoughnessOverride;
         if (request.MetallicOverride.has_value()) matSettings.Metallic = *request.MetallicOverride;
+
+        // Apply optional JSON/glTF displacement hints before explicit CLI overrides.
+        {
+            float jsonScale = 0.0f;
+            float jsonBias = 0.5f;
+            bool hasScale = false;
+            bool hasBias = false;
+            if (HeightSynthesis::TryExtractJsonDisplacementHints(request.SourcePath, jsonScale, jsonBias, hasScale, hasBias)) {
+                if (hasScale && jsonScale > 1e-5f) {
+                    matSettings.HeightScale = std::clamp(jsonScale, MaterialParameterBounds::MinHeightScale, MaterialParameterBounds::MaxHeightScale);
+                    matSettings.DisplacementMagnitude = std::clamp(jsonScale, MaterialParameterBounds::MinDisplacementMagnitude, MaterialParameterBounds::MaxDisplacementMagnitude);
+                }
+                if (hasBias) {
+                    const float clampedCenter = std::clamp(jsonBias, MaterialParameterBounds::MinDisplacementCenter, MaterialParameterBounds::MaxDisplacementCenter);
+                    matSettings.DisplacementCenter = clampedCenter;
+                    matSettings.ParallaxReferencePlane = clampedCenter;
+                }
+            }
+        }
+
+        auto findSlot = [&](std::string_view slotName) -> ImportedTextureSlot* {
+            for (auto& t : result.Textures) {
+                if (t.Slot == slotName) return &t;
+            }
+            return nullptr;
+        };
+
+        ImportedTextureSlot* ormSlot = findSlot("ORM");
+        ImportedTextureSlot* normalSlot = findSlot("Normal");
+        ImportedTextureSlot* aoSlot = findSlot("AO");
+        ImportedTextureSlot* heightSlot = findSlot("Height");
+
+        const bool wantOrmAlphaPack = request.PackORMHeightInAlpha && (ormSlot != nullptr);
+        std::filesystem::path plannedSynthHeightDest;
+        if (request.HeightFromNormal && heightSlot == nullptr) {
+            if (normalSlot == nullptr) {
+                result.ErrorMessage = "--height-from-normal requires a Normal map texture";
+                return result;
+            }
+            result.SynthesizedHeightFromNormal = true;
+            if (!wantOrmAlphaPack) {
+                plannedSynthHeightDest = (texDestDir / (result.ResolvedName + "_H.png")).lexically_normal();
+                std::string heightVfs;
+                FileSystem::MakeAssetReference(plannedSynthHeightDest, heightVfs);
+                result.Textures.push_back({ "Height", normalSlot->SourcePath, plannedSynthHeightDest, heightVfs });
+                matSettings.HeightPath = heightVfs;
+                matSettings.UseHeightMap = true;
+                if (matSettings.ReliefMode == "None") matSettings.ReliefMode = "ParallaxOcclusion";
+            }
+        }
+
+        if (wantOrmAlphaPack) {
+            if (ormSlot->DestinationPath.extension() != ".png") {
+                ormSlot->DestinationPath.replace_extension(".png");
+                FileSystem::MakeAssetReference(ormSlot->DestinationPath, ormSlot->VfsReference);
+                matSettings.ORMPath = ormSlot->VfsReference;
+            }
+            if (heightSlot != nullptr || request.HeightFromNormal) {
+                matSettings.PackORMHeightInAlpha = true;
+                if (matSettings.ReliefMode == "None") matSettings.ReliefMode = "ParallaxOcclusion";
+            }
+        }
+
+        if (request.HeightScaleOverride.has_value()) {
+            matSettings.HeightScale = MaterialParameterBounds::ClampFinite(
+                *request.HeightScaleOverride, MaterialParameterBounds::MinHeightScale,
+                MaterialParameterBounds::MaxHeightScale, MaterialParameterBounds::DefaultHeightScale);
+        }
+        if (request.ParallaxMinStepsOverride.has_value()) {
+            matSettings.ParallaxMinSteps = std::clamp(*request.ParallaxMinStepsOverride, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps);
+        }
+        if (request.ParallaxMaxStepsOverride.has_value()) {
+            matSettings.ParallaxMaxSteps = std::clamp(*request.ParallaxMaxStepsOverride, matSettings.ParallaxMinSteps, MaterialParameterBounds::MaxParallaxSteps);
+        }
+        if (request.ParallaxReferencePlaneOverride.has_value()) {
+            matSettings.ParallaxReferencePlane = MaterialParameterBounds::ClampFinite(
+                *request.ParallaxReferencePlaneOverride, MaterialParameterBounds::MinParallaxReferencePlane,
+                MaterialParameterBounds::MaxParallaxReferencePlane, MaterialParameterBounds::DefaultParallaxReferencePlane);
+        }
+        if (request.POMSelfShadowStrengthOverride.has_value()) {
+            matSettings.POMSelfShadowStrength = MaterialParameterBounds::ClampFinite(
+                *request.POMSelfShadowStrengthOverride, MaterialParameterBounds::MinPOMSelfShadowStrength,
+                MaterialParameterBounds::MaxPOMSelfShadowStrength, MaterialParameterBounds::DefaultPOMSelfShadowStrength);
+        }
+        if (request.DisplacementMagnitudeOverride.has_value()) {
+            matSettings.DisplacementMagnitude = MaterialParameterBounds::ClampFinite(
+                *request.DisplacementMagnitudeOverride, MaterialParameterBounds::MinDisplacementMagnitude,
+                MaterialParameterBounds::MaxDisplacementMagnitude, MaterialParameterBounds::DefaultDisplacementMagnitude);
+        }
+        if (request.DisplacementCenterOverride.has_value()) {
+            matSettings.DisplacementCenter = MaterialParameterBounds::ClampFinite(
+                *request.DisplacementCenterOverride, MaterialParameterBounds::MinDisplacementCenter,
+                MaterialParameterBounds::MaxDisplacementCenter, MaterialParameterBounds::DefaultDisplacementCenter);
+        }
+        if (request.ReliefModeOverride.has_value()) {
+            matSettings.ReliefMode = MaterialReliefModeToString(StringToMaterialReliefMode(*request.ReliefModeOverride));
+        } else if (matSettings.DisplacementMagnitude > 1e-5f && (matSettings.UseHeightMap || matSettings.PackORMHeightInAlpha)) {
+            matSettings.ReliefMode = "Auto";
+        }
         result.TextureMode = matSettings.TextureMode;
 
         if (request.DryRun) {
@@ -327,8 +440,46 @@ namespace {
             return result;
         }
 
-        if (!MaterializeImportedTextures(result.Textures, request.MaxTextureResolution, request.SkipExisting, result.ErrorMessage)) {
+        std::vector<ImportedTextureSlot> copyTextures;
+        copyTextures.reserve(result.Textures.size());
+        for (const auto& t : result.Textures) {
+            if (result.SynthesizedHeightFromNormal && !wantOrmAlphaPack && t.Slot == "Height" &&
+                t.DestinationPath == plannedSynthHeightDest) {
+                continue;
+            }
+            if (wantOrmAlphaPack && t.Slot == "ORM" &&
+                (heightSlot != nullptr || result.SynthesizedHeightFromNormal)) {
+                continue;
+            }
+            copyTextures.push_back(t);
+        }
+        if (!MaterializeImportedTextures(copyTextures, request.MaxTextureResolution, request.SkipExisting, result.ErrorMessage)) {
             return result;
+        }
+
+        // Refresh pointers after any earlier pushes (note result.Textures was finalized before DryRun).
+        ormSlot = findSlot("ORM");
+        normalSlot = findSlot("Normal");
+        aoSlot = findSlot("AO");
+        heightSlot = findSlot("Height");
+
+        if (result.SynthesizedHeightFromNormal && !wantOrmAlphaPack && !plannedSynthHeightDest.empty() && normalSlot != nullptr) {
+            const std::filesystem::path aoOrOrmPath = aoSlot ? aoSlot->SourcePath : (ormSlot ? ormSlot->SourcePath : std::filesystem::path{});
+            if (!HeightSynthesis::SynthesizeHeightPngFromNormalFile(
+                    normalSlot->SourcePath, aoOrOrmPath, plannedSynthHeightDest,
+                    request.MaxTextureResolution, result.ErrorMessage)) {
+                return result;
+            }
+        }
+        if (wantOrmAlphaPack && ormSlot != nullptr) {
+            const std::filesystem::path srcHeightOrNormal = heightSlot ? heightSlot->SourcePath : (normalSlot ? normalSlot->SourcePath : std::filesystem::path{});
+            const bool isNormalSrc = (heightSlot == nullptr);
+            if (!srcHeightOrNormal.empty() &&
+                !HeightSynthesis::PackHeightIntoOrmAlphaPngFile(
+                    ormSlot->SourcePath, srcHeightOrNormal, isNormalSrc, ormSlot->DestinationPath,
+                    request.MaxTextureResolution, result.ErrorMessage)) {
+                return result;
+            }
         }
 
         if (request.CreateTextureDescriptors &&
@@ -410,6 +561,7 @@ namespace {
             << ",\"resolvedName\":\"" << EscapeJsonString(ResolvedName) << "\""
             << ",\"isMaterialInstance\":" << (IsMaterialInstance ? "true" : "false")
             << ",\"textureMode\":\"" << EscapeJsonString(TextureMode) << "\""
+            << ",\"synthesizedHeightFromNormal\":" << (SynthesizedHeightFromNormal ? "true" : "false")
             << ",\"materialDestination\":\"" << EscapeJsonString(PathToUtf8(MaterialDestinationPath)) << "\""
             << ",\"materialVfs\":\"" << EscapeJsonString(MaterialVfsReference) << "\""
             << ",\"materialUUID\":" << MaterialUUID

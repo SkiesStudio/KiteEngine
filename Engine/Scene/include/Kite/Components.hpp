@@ -148,6 +148,19 @@ namespace Kite {
         std::string EmissivePath;
         bool UseEmissiveMap = false;
 
+        // M51 Surface Relief & Displacement
+        std::string HeightPath;
+        bool UseHeightMap = false;
+        MaterialReliefMode ReliefMode = MaterialReliefMode::None;
+        float HeightScale = MaterialParameterBounds::DefaultHeightScale;
+        int ParallaxMinSteps = MaterialParameterBounds::DefaultParallaxMinSteps;
+        int ParallaxMaxSteps = MaterialParameterBounds::DefaultParallaxMaxSteps;
+        float ParallaxReferencePlane = MaterialParameterBounds::DefaultParallaxReferencePlane;
+        float POMSelfShadowStrength = MaterialParameterBounds::DefaultPOMSelfShadowStrength;
+        float DisplacementMagnitude = MaterialParameterBounds::DefaultDisplacementMagnitude;
+        float DisplacementCenter = MaterialParameterBounds::DefaultDisplacementCenter;
+        bool PackORMHeightInAlpha = false;
+
         glm::vec3 EmissionColor{ 0.0f, 0.0f, 0.0f };
         float EmissionIntensity = 0.0f;
 
@@ -293,6 +306,31 @@ namespace Kite {
             DepthWrite = MaterialAsset->GetDepthWrite();
             EnableSpecularHighlights = MaterialAsset->GetEnableSpecularHighlights();
             EnableEnvironmentReflections = MaterialAsset->GetEnableEnvironmentReflections();
+            HeightPath = MaterialAsset->GetHeightPath();
+            UseHeightMap = MaterialAsset->IsHeightMapEnabled();
+            ReliefMode = MaterialAsset->GetReliefMode();
+            HeightScale = MaterialParameterBounds::ClampFinite(
+                MaterialAsset->GetHeightScale(), MaterialParameterBounds::MinHeightScale,
+                MaterialParameterBounds::MaxHeightScale, MaterialParameterBounds::DefaultHeightScale);
+            ParallaxMinSteps = std::clamp(
+                MaterialAsset->GetParallaxMinSteps(), MaterialParameterBounds::MinParallaxSteps,
+                MaterialParameterBounds::MaxParallaxSteps);
+            ParallaxMaxSteps = std::clamp(
+                MaterialAsset->GetParallaxMaxSteps(), ParallaxMinSteps,
+                MaterialParameterBounds::MaxParallaxSteps);
+            ParallaxReferencePlane = MaterialParameterBounds::ClampFinite(
+                MaterialAsset->GetParallaxReferencePlane(), MaterialParameterBounds::MinParallaxReferencePlane,
+                MaterialParameterBounds::MaxParallaxReferencePlane, MaterialParameterBounds::DefaultParallaxReferencePlane);
+            POMSelfShadowStrength = MaterialParameterBounds::ClampFinite(
+                MaterialAsset->GetPOMSelfShadowStrength(), MaterialParameterBounds::MinPOMSelfShadowStrength,
+                MaterialParameterBounds::MaxPOMSelfShadowStrength, MaterialParameterBounds::DefaultPOMSelfShadowStrength);
+            DisplacementMagnitude = MaterialParameterBounds::ClampFinite(
+                MaterialAsset->GetDisplacementMagnitude(), MaterialParameterBounds::MinDisplacementMagnitude,
+                MaterialParameterBounds::MaxDisplacementMagnitude, MaterialParameterBounds::DefaultDisplacementMagnitude);
+            DisplacementCenter = MaterialParameterBounds::ClampFinite(
+                MaterialAsset->GetDisplacementCenter(), MaterialParameterBounds::MinDisplacementCenter,
+                MaterialParameterBounds::MaxDisplacementCenter, MaterialParameterBounds::DefaultDisplacementCenter);
+            PackORMHeightInAlpha = MaterialAsset->GetPackORMHeightInAlpha();
             RenderQueue = std::clamp(
                 MaterialAsset->GetRenderQueue(), MaterialParameterBounds::MinRenderQueue, MaterialParameterBounds::MaxRenderQueue);
             UseCustomShader = MaterialAsset->GetUseCustomShader();
@@ -376,9 +414,20 @@ namespace Kite {
             desc.MetallicPath = UseMetallicMap ? MetallicPath : "";
             desc.AOPath = UseAOMap ? AOPath : "";
             desc.EmissivePath = UseEmissiveMap ? EmissivePath : "";
+            desc.HeightPath = UseHeightMap ? HeightPath : "";
+            desc.UseHeightMap = UseHeightMap;
+            desc.ReliefMode = ReliefMode;
+            desc.HeightScale = HeightScale;
+            desc.ParallaxMinSteps = ParallaxMinSteps;
+            desc.ParallaxMaxSteps = std::max(ParallaxMinSteps, ParallaxMaxSteps);
+            desc.ParallaxReferencePlane = ParallaxReferencePlane;
+            desc.POMSelfShadowStrength = POMSelfShadowStrength;
+            desc.DisplacementMagnitude = DisplacementMagnitude;
+            desc.DisplacementCenter = DisplacementCenter;
+            desc.PackORMHeightInAlpha = PackORMHeightInAlpha;
             desc.ORMPath = UseORMMap ? ORMPath : "";
             bool hasMaps = !desc.DetailMaskPath.empty() || !desc.DetailNormalPath.empty() || !desc.AnisotropyFlowPath.empty() || !desc.ClearcoatPath.empty() || !desc.AlbedoPath.empty() || !desc.NormalPath.empty() || !desc.RoughnessPath.empty() ||
-                !desc.MetallicPath.empty() || !desc.AOPath.empty() || !desc.EmissivePath.empty();
+                !desc.MetallicPath.empty() || !desc.AOPath.empty() || !desc.EmissivePath.empty() || !desc.HeightPath.empty();
             desc.ShadingModel = TextureMode == Kite::TextureMode::PackedORM
                 ? RHI::RHIShadingModel::PackedORMTexturedPBR
                 : (hasMaps ? RHI::RHIShadingModel::TexturedPBR : RHI::RHIShadingModel::SolidColor);
@@ -457,6 +506,18 @@ namespace Kite {
             MaterialAsset->SetEmissionColor(EmissionColor);
             MaterialAsset->SetEmissionIntensity(EmissionIntensity);
             MaterialAsset->SetUVScale(UVScale);
+
+            MaterialAsset->SetHeightPath(HeightPath);
+            MaterialAsset->SetUseHeightMap(UseHeightMap);
+            MaterialAsset->SetReliefMode(ReliefMode);
+            MaterialAsset->SetHeightScale(HeightScale);
+            MaterialAsset->SetParallaxMinSteps(ParallaxMinSteps);
+            MaterialAsset->SetParallaxMaxSteps(ParallaxMaxSteps);
+            MaterialAsset->SetParallaxReferencePlane(ParallaxReferencePlane);
+            MaterialAsset->SetPOMSelfShadowStrength(POMSelfShadowStrength);
+            MaterialAsset->SetDisplacementMagnitude(DisplacementMagnitude);
+            MaterialAsset->SetDisplacementCenter(DisplacementCenter);
+            MaterialAsset->SetPackORMHeightInAlpha(PackORMHeightInAlpha);
         }
 
         void MakeUnique() {
@@ -522,6 +583,12 @@ namespace Kite {
 
             EmissivePath.clear();
             UseEmissiveMap = false;
+
+            HeightPath.clear();
+            UseHeightMap = false;
+            ReliefMode = MaterialReliefMode::None;
+            DisplacementMagnitude = MaterialParameterBounds::DefaultDisplacementMagnitude;
+            PackORMHeightInAlpha = false;
 
             SurfaceType = SurfaceType::Opaque;
             CullMode = CullMode::Back;
@@ -730,6 +797,12 @@ namespace Kite {
         void SetEmissiveMap(const std::string& path) {
             EmissivePath = path;
             UseEmissiveMap = !path.empty();
+            if (HasAsset()) SyncToAsset();
+        }
+
+        void SetHeight(const std::string& path) {
+            HeightPath = path;
+            UseHeightMap = !path.empty();
             if (HasAsset()) SyncToAsset();
         }
     };

@@ -97,6 +97,20 @@ namespace Kite {
         if (!inputs.WindCBV) {
             commands.KeepAlive(slot.WindCB.AcquireLease());
         }
+        {
+            auto& bindless = RHI::RHIBindlessRegistry::Get();
+            if (bindless.IsInitialized()) {
+                if (bindless.GetMaterialHeapBuffer().IsValid()) {
+                    commands.KeepAlive(bindless.GetMaterialHeapBuffer().AcquireLease());
+                }
+                if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
+                    commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
+                }
+                if (bindless.GetMaterialReliefHeapBuffer().IsValid()) {
+                    commands.KeepAlive(bindless.GetMaterialReliefHeapBuffer().AcquireLease());
+                }
+            }
+        }
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_MatEvalLayout);
         pool.Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.MatEvalSpace2Set, nri::BindPoint::COMPUTE);
@@ -294,6 +308,9 @@ namespace Kite {
             if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
                 ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
             }
+            if (bindless.GetMaterialReliefHeapBuffer().IsValid()) {
+                ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialReliefHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            }
             for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
                 if (srv) ok = ok && graph.DeclareRead(passName, srv);
             }
@@ -411,7 +428,7 @@ namespace Kite {
             std::vector<nri::Descriptor*> fbTex2Ds(tex2DCount, black->GetSRV());
             std::vector<nri::Descriptor*> fbCubes(cubeCount, pref);
             std::vector<nri::Descriptor*> fbSamplers(sampCount, m_FallbackLinearSampler.GetNative());
-            const std::array<nri::Descriptor*, 2> fbHeaps = { m_FallbackZeroUIntBuf.GetSRV(), m_FallbackZeroUIntBuf.GetSRV() };
+            const std::array<nri::Descriptor*, 3> fbHeaps = { m_FallbackZeroUIntBuf.GetSRV(), m_FallbackZeroUIntBuf.GetSRV(), m_FallbackZeroUIntBuf.GetSRV() };
             space9Updated =
                 pool.UpdateTextureRange(slot.DeferredLightSpace9Set, 0u, 0u, fbTex2Ds) &&
                 pool.UpdateTextureRange(slot.DeferredLightSpace9Set, 1u, 0u, fbCubes) &&
@@ -450,6 +467,9 @@ namespace Kite {
         }
         if (bindless.IsInitialized() && bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
             commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
+        }
+        if (bindless.IsInitialized() && bindless.GetMaterialReliefHeapBuffer().IsValid()) {
+            commands.KeepAlive(bindless.GetMaterialReliefHeapBuffer().AcquireLease());
         }
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_DeferredLightLayout);
         pool.Bind(commands.GetNative());

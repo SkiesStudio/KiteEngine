@@ -434,6 +434,7 @@ namespace Kite::Passes {
 
         struct CachedMaterialEntry {
             RHI::GPUBindlessMaterialRecord Record{};
+            RHI::GPUMaterialReliefRecord ReliefRecord{};
             RHI::BindlessResourceHandle Handle{};
             uint64_t LastUsedFrame = 0ull;
         };

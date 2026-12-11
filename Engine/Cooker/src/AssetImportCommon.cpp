@@ -63,6 +63,9 @@ namespace {
         }
         if (HasAnyToken(tokens, { "normalgl", "gl" })) score += 60;
         if (HasAnyToken(tokens, { "normaldx", "dx" })) score -= 20;
+        if (HasAnyToken(tokens, { "height", "displacement", "disp" })) score += 50;
+        else if (HasAnyToken(tokens, { "h", "d" })) score += 40;
+        else if (HasAnyToken(tokens, { "bump" })) score += 10;
         if (HasAnyToken(tokens, { "2k" })) score += 40;
         else if (HasAnyToken(tokens, { "4k" })) score += 30;
         else if (HasAnyToken(tokens, { "1k" })) score += 20;
@@ -251,7 +254,7 @@ namespace {
         if (IsPreviewOrMetadataPath(path)) return true;
         const auto tokens = SplitLowerTokens(PathToUtf8(path.stem()));
         if (HasAnyToken(tokens, {
-            "thumbnail", "preview", "icon", "bump", "height", "displacement", "disp",
+            "thumbnail", "preview", "icon",
             "cavity", "fuzz", "gloss", "glossiness", "specular", "spec", "curvature",
             "opacity", "alpha", "mask", "transmission"
         })) {
@@ -259,7 +262,7 @@ namespace {
         }
         if (IsFabShortSuffixContext(tokens)) {
             const std::string& last = tokens.back();
-            return last == "h" || last == "t" || last == "d" || last == "c" || last == "s" || last == "g";
+            return last == "t" || last == "c" || last == "s" || last == "g";
         }
         return false;
     }
@@ -274,6 +277,7 @@ namespace {
         if (HasAnyToken(tokens, { "metallic", "metalness", "metal", "met" })) return "Metallic";
         if (HasAnyToken(tokens, { "ambientocclusion", "occlusion", "ao" })) return "AO";
         if (HasAnyToken(tokens, { "emissive", "emission", "emit" })) return "Emissive";
+        if (HasAnyToken(tokens, { "height", "displacement", "disp", "bump" })) return "Height";
 
         if (IsFabShortSuffixContext(tokens)) {
             const std::string& last = tokens.back();
@@ -282,6 +286,7 @@ namespace {
             if (last == "r") return "Roughness";
             if (last == "m") return "Metallic";
             if (last == "e") return "Emissive";
+            if (last == "h" || last == "d") return "Height";
         }
         return {};
     }
@@ -486,6 +491,7 @@ namespace {
         CollectExplicitSlot("AO", explicitTextures.AO, bestBySlot, outError);
         CollectExplicitSlot("Emissive", explicitTextures.Emissive, bestBySlot, outError);
         CollectExplicitSlot("ORM", explicitTextures.ORM, bestBySlot, outError);
+        CollectExplicitSlot("Height", explicitTextures.Height, bestBySlot, outError);
         if (!outError.empty()) return;
 
         const bool hasSeparateRMAO = bestBySlot.count("Roughness") || bestBySlot.count("Metallic") || bestBySlot.count("AO");
@@ -504,7 +510,7 @@ namespace {
             outSlots.push_back({ slotName, src, dest, vfsRef });
         };
 
-        const std::vector<std::string> slotOrder = { "Albedo", "Normal", "Roughness", "Metallic", "AO", "Emissive", "ORM" };
+        const std::vector<std::string> slotOrder = { "Albedo", "Normal", "Roughness", "Metallic", "AO", "Emissive", "ORM", "Height" };
         for (const auto& slotName : slotOrder) {
             const auto it = bestBySlot.find(slotName);
             if (it != bestBySlot.end()) appendSlot(slotName, it->second);
@@ -689,6 +695,13 @@ namespace {
                 m.UseORMMap = true;
                 m.Roughness = 1.0f;
                 m.Metallic = 1.0f;
+            } else if (tex.Slot == "Height") {
+                m.Textured = true;
+                m.HeightPath = tex.VfsReference;
+                m.UseHeightMap = true;
+                if (m.ReliefMode == "None") {
+                    m.ReliefMode = "ParallaxOcclusion";
+                }
             }
         }
         return m;
@@ -730,6 +743,17 @@ namespace {
         lines.push_back("      AOStrength: " + std::to_string(mat.AOStrength));
         lines.push_back("      ORMPath: " + mat.ORMPath);
         lines.push_back("      UseORMMap: " + std::string(mat.UseORMMap ? "true" : "false"));
+        lines.push_back("      HeightPath: " + mat.HeightPath);
+        lines.push_back("      UseHeightMap: " + std::string(mat.UseHeightMap ? "true" : "false"));
+        lines.push_back("      ReliefMode: " + mat.ReliefMode);
+        lines.push_back("      HeightScale: " + std::to_string(mat.HeightScale));
+        lines.push_back("      ParallaxMinSteps: " + std::to_string(mat.ParallaxMinSteps));
+        lines.push_back("      ParallaxMaxSteps: " + std::to_string(mat.ParallaxMaxSteps));
+        lines.push_back("      ParallaxReferencePlane: " + std::to_string(mat.ParallaxReferencePlane));
+        lines.push_back("      POMSelfShadowStrength: " + std::to_string(mat.POMSelfShadowStrength));
+        lines.push_back("      DisplacementMagnitude: " + std::to_string(mat.DisplacementMagnitude));
+        lines.push_back("      DisplacementCenter: " + std::to_string(mat.DisplacementCenter));
+        lines.push_back("      PackORMHeightInAlpha: " + std::string(mat.PackORMHeightInAlpha ? "true" : "false"));
         lines.push_back("      EmissivePath: " + mat.EmissivePath);
         lines.push_back("      UseEmissiveMap: " + std::string(mat.UseEmissiveMap ? "true" : "false"));
         lines.push_back(emitCol.str());

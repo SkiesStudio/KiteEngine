@@ -40,20 +40,29 @@ namespace Kite::Passes::Detail {
             return CullMode::None;
         }
 
-        inline uint64_t HashBindlessMaterialContent(const GPUBindlessMaterialRecord& rec) {
-            // Hash first 124 bytes (excluding TextureIndices1AndMeta.w which carries slot generation).
+        inline uint64_t HashBindlessMaterialContent(const GPUBindlessMaterialRecord& rec,
+                                                    const GPUMaterialReliefRecord& relief = {}) {
+            // Hash first 124 bytes (excluding TextureIndices1AndMeta.w which carries slot generation) + relief record.
             const auto* bytes = reinterpret_cast<const uint8_t*>(&rec);
             uint64_t h = 14695981039346656037ull;
             for (size_t i = 0u; i < 124u; ++i) {
                 h ^= bytes[i];
                 h *= 1099511628211ull;
             }
+            const auto* rbytes = reinterpret_cast<const uint8_t*>(&relief);
+            for (size_t i = 0u; i < sizeof(GPUMaterialReliefRecord); ++i) {
+                h ^= rbytes[i];
+                h *= 1099511628211ull;
+            }
             return h;
         }
 
         inline bool BindlessMaterialContentEquals(const GPUBindlessMaterialRecord& a,
-                                           const GPUBindlessMaterialRecord& b) {
-            return std::memcmp(&a, &b, 124u) == 0;
+                                                   const GPUBindlessMaterialRecord& b,
+                                                   const GPUMaterialReliefRecord& ra = {},
+                                                   const GPUMaterialReliefRecord& rb = {}) {
+            return std::memcmp(&a, &b, 124u) == 0 &&
+                   std::memcmp(&ra, &rb, sizeof(GPUMaterialReliefRecord)) == 0;
         }
 
         inline uint64_t HashGraphParamContent(uint32_t layoutHash32, std::span<const uint8_t> bytes) {

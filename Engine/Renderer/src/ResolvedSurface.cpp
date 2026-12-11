@@ -1,5 +1,6 @@
 #include <Kite/ResolvedSurface.hpp>
 #include <Kite/RenderWorld.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
@@ -28,16 +29,42 @@ namespace Kite {
         if (!AuthoredMaterial) return data;
         data.UVTransform = glm::vec4(UVScale, UVOffset);
         data.DetailUVTransform = glm::vec4(DetailUVScale, DetailUVOffset);
-        data.DetailParameters.x = std::max(0.0f, DetailNormalStrength);
+        data.DetailParameters = glm::vec4(
+            std::max(0.0f, DetailNormalStrength),
+            MaterialParameterBounds::ClampFinite(
+                HeightScale, MaterialParameterBounds::MinHeightScale,
+                MaterialParameterBounds::MaxHeightScale, MaterialParameterBounds::DefaultHeightScale),
+            MaterialParameterBounds::ClampFinite(
+                ParallaxReferencePlane, MaterialParameterBounds::MinParallaxReferencePlane,
+                MaterialParameterBounds::MaxParallaxReferencePlane, MaterialParameterBounds::DefaultParallaxReferencePlane),
+            MaterialParameterBounds::ClampFinite(
+                POMSelfShadowStrength, MaterialParameterBounds::MinPOMSelfShadowStrength,
+                MaterialParameterBounds::MaxPOMSelfShadowStrength, MaterialParameterBounds::DefaultPOMSelfShadowStrength));
         data.Surface = glm::vec4(std::clamp(NormalStrength, 0.0f, 4.0f), std::clamp(AO, 0.0f, 1.0f),
             EnableSpecularHighlights ? 1.0f : 0.0f, EnableEnvironmentReflections ? 1.0f : 0.0f);
         data.CoatAnisotropy = glm::vec4(std::clamp(ClearcoatStrength, 0.0f, 1.0f),
             std::clamp(ClearcoatRoughness, 0.001f, 1.0f), std::clamp(AnisotropyStrength, -1.0f, 1.0f),
             std::clamp(AnisotropyRotation, 0.0f, 1.0f));
-        data.Flags = glm::uvec4(TextureFlags, 1u, 0u, 0u);
+        const bool hasHeightTex = (TextureFlags & (1u << static_cast<uint32_t>(RHI::RHITextureSlot::Height))) != 0u;
+        const bool ormSlotEnabled = (ShadingModel == RHI::RHIShadingModel::PackedORMTexturedPBR) &&
+            ((TextureFlags & (1u << static_cast<uint32_t>(RHI::RHITextureSlot::Roughness))) != 0u);
+        const uint32_t reliefMeta = RHI::PackMaterialReliefMeta(
+            static_cast<uint32_t>(ReliefMode),
+            static_cast<uint32_t>(std::clamp(ParallaxMinSteps, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps)),
+            static_cast<uint32_t>(std::clamp(ParallaxMaxSteps, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps)),
+            hasHeightTex,
+            PackORMHeightInAlpha || ormSlotEnabled,
+            POMSelfShadowStrength > 1e-4f);
+        const float clampedDispMag = MaterialParameterBounds::ClampFinite(
+            DisplacementMagnitude, MaterialParameterBounds::MinDisplacementMagnitude,
+            MaterialParameterBounds::MaxDisplacementMagnitude, MaterialParameterBounds::DefaultDisplacementMagnitude);
+        data.Flags = glm::uvec4(TextureFlags, 1u, reliefMeta, RHI::FloatToRawUint(clampedDispMag));
         data.Refraction = glm::vec4(std::clamp(RefractionStrength, 0.0f, 1.0f),
             std::clamp(RefractionIOR, 1.0f, 3.0f), std::max(0.0f, RefractionThickness), RefractionEnabled ? 1.0f : 0.0f);
         data.RefractionTint = glm::vec4(glm::clamp(RefractionTint, glm::vec3(0.0f), glm::vec3(1.0f)), 1.0f);
+        data.RefractionFrame.w = MaterialParameterBounds::ClampFinite(
+            DisplacementCenter, MaterialParameterBounds::MinDisplacementCenter,
+            MaterialParameterBounds::MaxDisplacementCenter, MaterialParameterBounds::DefaultDisplacementCenter);
         data.Sheen = SheenEnabled ? glm::vec4(glm::clamp(SheenColor, glm::vec3(0.0f), glm::vec3(1.0f)), std::clamp(SheenRoughness, 0.01f, 1.0f))
                                   : glm::vec4(0.0f, 0.0f, 0.0f, -1.0f);
         data.Subsurface = SubsurfaceEnabled ? glm::vec4(glm::clamp(SubsurfaceColor, glm::vec3(0.0f), glm::vec3(1.0f)), std::clamp(SubsurfaceRadius, 0.0f, 16.0f))
@@ -46,6 +73,45 @@ namespace Kite {
             AbsorptionEnabled ? glm::max(AbsorptionColor, glm::vec3(0.0f)) : glm::vec3(0.0f),
             (AbsorptionEnabled || RefractionEnabled) ? std::clamp(Dispersion, 0.0f, 1.0f) : 0.0f);
         return data;
+    }
+
+    RHI::GPUMaterialReliefRecord ResolvedSurface::ToBindlessReliefRecord(uint32_t heightTexIndex, bool hasExplicitHeightMap) const {
+        RHI::GPUMaterialReliefRecord relief{};
+        if (!AuthoredMaterial) {
+            relief.ReliefParams = glm::vec4(0.0f, 0.5f, 0.0f, 0.0f);
+            relief.HeightMapAndMeta = glm::uvec4(heightTexIndex, RHI::FloatToRawUint(0.5f), 0u, 0u);
+            return relief;
+        }
+        const float hScale = MaterialParameterBounds::ClampFinite(
+            HeightScale, MaterialParameterBounds::MinHeightScale,
+            MaterialParameterBounds::MaxHeightScale, MaterialParameterBounds::DefaultHeightScale);
+        const float refPlane = MaterialParameterBounds::ClampFinite(
+            ParallaxReferencePlane, MaterialParameterBounds::MinParallaxReferencePlane,
+            MaterialParameterBounds::MaxParallaxReferencePlane, MaterialParameterBounds::DefaultParallaxReferencePlane);
+        const float shadowStrength = MaterialParameterBounds::ClampFinite(
+            POMSelfShadowStrength, MaterialParameterBounds::MinPOMSelfShadowStrength,
+            MaterialParameterBounds::MaxPOMSelfShadowStrength, MaterialParameterBounds::DefaultPOMSelfShadowStrength);
+        const float dispMag = MaterialParameterBounds::ClampFinite(
+            DisplacementMagnitude, MaterialParameterBounds::MinDisplacementMagnitude,
+            MaterialParameterBounds::MaxDisplacementMagnitude, MaterialParameterBounds::DefaultDisplacementMagnitude);
+        const float dispCenter = MaterialParameterBounds::ClampFinite(
+            DisplacementCenter, MaterialParameterBounds::MinDisplacementCenter,
+            MaterialParameterBounds::MaxDisplacementCenter, MaterialParameterBounds::DefaultDisplacementCenter);
+        const bool ormSlotEnabled = (ShadingModel == RHI::RHIShadingModel::PackedORMTexturedPBR) &&
+            ((TextureFlags & (1u << static_cast<uint32_t>(RHI::RHITextureSlot::Roughness))) != 0u);
+        relief.ReliefParams = glm::vec4(hScale, refPlane, shadowStrength, dispMag);
+        relief.HeightMapAndMeta = glm::uvec4(
+            heightTexIndex,
+            RHI::FloatToRawUint(dispCenter),
+            RHI::PackMaterialReliefMeta(
+                static_cast<uint32_t>(ReliefMode),
+                static_cast<uint32_t>(std::clamp(ParallaxMinSteps, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps)),
+                static_cast<uint32_t>(std::clamp(ParallaxMaxSteps, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps)),
+                hasExplicitHeightMap,
+                PackORMHeightInAlpha || ormSlotEnabled,
+                shadowStrength > 1e-4f),
+            0u);
+        return relief;
     }
 
     void ResolvedSurface::ApplyToPushConstants(RHI::RHIObjectPushConstants& constants) const {
@@ -73,6 +139,9 @@ namespace Kite {
         mix(desc.ShadingModel); mix(desc.AlphaCutoff); mix(desc.TextureMode); mix(desc.UseORMMap);
         mix(desc.DetailUVScale); mix(desc.DetailUVOffset); mix(desc.DetailNormalStrength);
         mix(desc.RefractionTint); mix(desc.EnableSpecularHighlights); mix(desc.EnableEnvironmentReflections);
+        mix(desc.ReliefMode); mix(desc.HeightScale); mix(desc.ParallaxMinSteps); mix(desc.ParallaxMaxSteps);
+        mix(desc.ParallaxReferencePlane); mix(desc.POMSelfShadowStrength); mix(desc.DisplacementMagnitude);
+        mix(desc.DisplacementCenter); mix(desc.PackORMHeightInAlpha); mix(desc.UseHeightMap);
         const auto mixPath = [&](const std::string& path) {
             const auto size = path.size();
             mix(size);
@@ -107,7 +176,9 @@ namespace Kite {
             !finite(desc.AnisotropyStrength) || !finite(desc.AnisotropyRotation) || !finite(desc.AlphaCutoff) ||
             !finite(desc.SheenColor) || !finite(desc.SheenRoughness) || !finite(desc.SubsurfaceColor) ||
             !finite(desc.SubsurfaceRadius) || !finite(desc.AbsorptionColor) || !finite(desc.Dispersion) ||
-            !finite(desc.RefractionStrength) || !finite(desc.RefractionIOR) || !finite(desc.RefractionThickness) || !finite(desc.RefractionTint)) {
+            !finite(desc.RefractionStrength) || !finite(desc.RefractionIOR) || !finite(desc.RefractionThickness) || !finite(desc.RefractionTint) ||
+            !finite(desc.HeightScale) || !finite(desc.ParallaxReferencePlane) || !finite(desc.POMSelfShadowStrength) ||
+            !finite(desc.DisplacementMagnitude) || !finite(desc.DisplacementCenter)) {
             result.Valid = false;
             result.Diagnostic = "SURFACE_NONFINITE_INPUT: canonical material values must be finite";
             return result;
@@ -115,6 +186,7 @@ namespace Kite {
         if (static_cast<uint32_t>(desc.SurfaceType) > static_cast<uint32_t>(SurfaceType::Additive) ||
             static_cast<uint32_t>(desc.CullMode) > static_cast<uint32_t>(CullMode::None) ||
             static_cast<uint32_t>(desc.TextureMode) > static_cast<uint32_t>(TextureMode::PackedORM) ||
+            static_cast<uint32_t>(desc.ReliefMode) > static_cast<uint32_t>(MaterialReliefMode::Auto) ||
             static_cast<uint32_t>(desc.ShadingModel) > static_cast<uint32_t>(RHI::RHIShadingModel::PackedORMTexturedPBR)) {
             result.Valid = false;
             result.Diagnostic = "SURFACE_INVALID_POLICY: invalid surface, cull or shading policy";
@@ -137,6 +209,15 @@ namespace Kite {
         result.SheenEnabled = desc.SheenEnabled; result.SheenColor = glm::clamp(desc.SheenColor, glm::vec3(0.0f), glm::vec3(1.0f)); result.SheenRoughness = std::clamp(desc.SheenRoughness, 0.01f, 1.0f);
         result.SubsurfaceEnabled = desc.SubsurfaceEnabled; result.SubsurfaceColor = glm::clamp(desc.SubsurfaceColor, glm::vec3(0.0f), glm::vec3(1.0f)); result.SubsurfaceRadius = std::clamp(desc.SubsurfaceRadius, 0.0f, 16.0f);
         result.AbsorptionEnabled = desc.AbsorptionEnabled; result.AbsorptionColor = glm::max(desc.AbsorptionColor, glm::vec3(0.0f)); result.Dispersion = std::clamp(desc.Dispersion, 0.0f, 1.0f);
+        result.ReliefMode = desc.ReliefMode;
+        result.HeightScale = std::clamp(desc.HeightScale, MaterialParameterBounds::MinHeightScale, MaterialParameterBounds::MaxHeightScale);
+        result.ParallaxMinSteps = std::clamp(desc.ParallaxMinSteps, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps);
+        result.ParallaxMaxSteps = std::clamp(desc.ParallaxMaxSteps, result.ParallaxMinSteps, MaterialParameterBounds::MaxParallaxSteps);
+        result.ParallaxReferencePlane = std::clamp(desc.ParallaxReferencePlane, MaterialParameterBounds::MinParallaxReferencePlane, MaterialParameterBounds::MaxParallaxReferencePlane);
+        result.POMSelfShadowStrength = std::clamp(desc.POMSelfShadowStrength, MaterialParameterBounds::MinPOMSelfShadowStrength, MaterialParameterBounds::MaxPOMSelfShadowStrength);
+        result.DisplacementMagnitude = std::clamp(desc.DisplacementMagnitude, MaterialParameterBounds::MinDisplacementMagnitude, MaterialParameterBounds::MaxDisplacementMagnitude);
+        result.DisplacementCenter = std::clamp(desc.DisplacementCenter, MaterialParameterBounds::MinDisplacementCenter, MaterialParameterBounds::MaxDisplacementCenter);
+        result.PackORMHeightInAlpha = desc.PackORMHeightInAlpha;
         result.RefractionEnabled = desc.RefractionEnabled; result.RefractionStrength = std::clamp(desc.RefractionStrength, 0.0f, 1.0f); result.RefractionIOR = std::clamp(desc.RefractionIOR, 1.0f, 3.0f);
         result.RefractionThickness = std::clamp(desc.RefractionThickness, 0.0f, 100.0f); result.RefractionTint = glm::clamp(desc.RefractionTint, glm::vec3(0.0f), glm::vec3(1.0f));
         result.Surface = desc.SurfaceType; result.Cull = desc.CullMode; result.DepthWrite = desc.DepthWrite;

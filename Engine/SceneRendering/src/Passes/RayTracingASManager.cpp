@@ -47,8 +47,11 @@ namespace Kite {
         }
 
         bool MaterialRecordEqual(const RHI::GPUBindlessMaterialRecord& a,
-                                 const RHI::GPUBindlessMaterialRecord& b) {
-            return std::memcmp(&a, &b, sizeof(RHI::GPUBindlessMaterialRecord)) == 0;
+                                 const RHI::GPUBindlessMaterialRecord& b,
+                                 const RHI::GPUMaterialReliefRecord& ra,
+                                 const RHI::GPUMaterialReliefRecord& rb) {
+            return std::memcmp(&a, &b, sizeof(RHI::GPUBindlessMaterialRecord)) == 0 &&
+                   std::memcmp(&ra, &rb, sizeof(RHI::GPUMaterialReliefRecord)) == 0;
         }
 
     } // namespace
@@ -235,6 +238,14 @@ namespace Kite {
         const uint32_t metalIdx    = resolveSlot(RHI::RHITextureSlot::Metallic,  mat.MetallicRoughnessMapPath, false, kVisMaterialFlagHasMetalTex, reg.GetFallbackBlackIndex());
         const uint32_t emissiveIdx = resolveSlot(RHI::RHITextureSlot::Emissive,  mat.EmissiveMapPath, true,  kVisMaterialFlagHasEmissiveTex, reg.GetFallbackBlackIndex());
         const uint32_t aoIdx       = reg.GetFallbackWhiteIndex();
+        const uint32_t heightIdx   = resolveSlot(
+            RHI::RHITextureSlot::Height,
+            surf.Textures[static_cast<size_t>(RHI::RHITextureSlot::Height)].Path,
+            false,
+            0u,
+            reg.GetFallbackHalfRoughnessIndex());
+        const bool hasHeightTex = ((surf.TextureFlags & (1u << static_cast<uint32_t>(RHI::RHITextureSlot::Height))) != 0u) &&
+                                  (heightIdx >= 4u);
 
         if (!mat.MetallicRoughnessMapPath.empty() && (texFlags & kVisMaterialFlagHasRoughTex) != 0u) {
             texFlags |= kVisMaterialFlagPackedORM;
@@ -264,20 +275,22 @@ namespace Kite {
             emissiveIdx,
             RHI::PackBindlessMaterialMeta(RHI::RHIBindlessRegistry::SamplerAniso16xIndex, shadingMode, static_cast<uint16_t>(texFlags)),
             1u);
+        const RHI::GPUMaterialReliefRecord reliefRec = surf.ToBindlessReliefRecord(heightIdx, hasHeightTex);
 
-        const uint64_t hash = HashBytesFNV1a(&rec, sizeof(rec));
+        const uint64_t hash = HashBytesFNV1a(&rec, sizeof(rec)) ^
+                              (HashBytesFNV1a(&reliefRec, sizeof(reliefRec)) * 1099511628211ull);
         auto& bucket = m_MaterialCache[hash];
         for (auto& cached : bucket) {
-            if (cached.Handle.IsValid() && MaterialRecordEqual(cached.Record, rec)) {
+            if (cached.Handle.IsValid() && MaterialRecordEqual(cached.Record, rec, cached.ReliefRecord, reliefRec)) {
                 cached.LastUsedFrame = m_FrameCounter;
                 out.BindlessMaterialIndex = cached.Handle.Index;
                 return out;
             }
         }
 
-        const RHI::BindlessResourceHandle h = reg.RegisterMaterialRecord(rec);
+        const RHI::BindlessResourceHandle h = reg.RegisterMaterialRecord(rec, reliefRec);
         if (h.IsValid()) {
-            bucket.push_back({ rec, h, m_FrameCounter, out.IsCutout, out.IsTwoSided, out.AlphaCutoff });
+            bucket.push_back({ rec, reliefRec, h, m_FrameCounter, out.IsCutout, out.IsTwoSided, out.AlphaCutoff });
             out.BindlessMaterialIndex = h.Index;
         }
         return out;

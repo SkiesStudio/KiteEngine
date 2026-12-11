@@ -33,6 +33,7 @@ add_library(KiteRHI OBJECT
     src/RHISkinningPalettePool.cpp
     src/RHIMorphDeltaArena.cpp
     src/RHIMaterial.cpp
+    src/RHIMaterial_Persistence.cpp
     src/RHISampler.cpp
     src/RHIDescriptorPool.cpp
     src/RHIDescriptorRing.cpp

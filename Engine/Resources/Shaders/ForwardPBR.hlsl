@@ -53,12 +53,12 @@ cbuffer MaterialConstants : register(b3, space0) {
     float4 u_MaterialUV;       // scale.xy, offset.xy
     float4 u_MaterialSurface;  // normal strength, AO strength, direct specular, environment reflections
     float4 u_CoatAnisotropy;   // clearcoat, coat roughness, anisotropy strength, rotation in turns
-    uint4 u_MaterialFlags;     // texture mask, authored material, reserved, reserved
+    uint4 u_MaterialFlags;     // texture mask, authored material, PackedMaterialReliefMeta, DisplacementMagnitude bits
     float4 u_DetailUV;
-    float4 u_DetailParameters;
+    float4 u_DetailParameters; // x: detail normal strength, y: heightScale, z: parallaxRefPlane, w: pomSelfShadowStrength
     float4 u_Refraction;
     float4 u_RefractionTint;
-    float4 u_RefractionFrame;
+    float4 u_RefractionFrame;  // width, height, color/depth snapshot ready, w: DisplacementCenter
     float4 u_Sheen;            // rgb: sheen color, w: sheen roughness (>= 0 enabled)
     float4 u_Subsurface;       // rgb: subsurface color, w: scatter radius / scale (> 0 enabled)
     float4 u_Absorption;       // rgb: Beer-Lambert absorption coeff, w: Cauchy dispersion
@@ -172,6 +172,7 @@ Texture2D u_DetailNormalMap : register(t11, space1);
 Texture2D u_DetailMaskMap : register(t12, space1);
 Texture2D u_OpaqueSceneColor : register(t13, space1);
 Texture2D<float> u_OpaqueSceneDepth : register(t14, space1);
+Texture2D u_HeightMap : register(t17, space1);
 // C13-01: matrices map world positions into right-handed ZO light clips.
 cbuffer CascadeReceiver : register(b4,space0) {
     float4x4 u_CascadeMatrices[4];

@@ -165,7 +165,7 @@ namespace {
             ok &= Check(WriteSolid4x4TGA(packDir / "Grass_4K_Normal.tga", 128, 128, 255), "Write Grass Normal");
             ok &= Check(WriteSolid4x4TGA(packDir / "Grass_4K_Roughness.tga", 200, 200, 200), "Write Grass Roughness");
             ok &= Check(WriteSolid4x4TGA(packDir / "Grass_4K_AO.tga", 230, 230, 230), "Write Grass AO");
-            ok &= Check(WriteSolid4x4TGA(packDir / "Grass_4K_Bump.tga", 128, 128, 128), "Write Grass Bump (ignored)");
+            ok &= Check(WriteSolid4x4TGA(packDir / "Grass_4K_Cavity.tga", 128, 128, 128), "Write Grass Cavity (ignored)");
             ok &= Check(WriteSolid4x4TGA(packDir / "thumbnail.tga", 10, 10, 10), "Write thumbnail (ignored)");
 
             MaterialImportRequest req{};

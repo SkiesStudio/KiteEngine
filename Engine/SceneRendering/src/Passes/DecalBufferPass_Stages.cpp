@@ -351,6 +351,10 @@ namespace Kite::Passes {
             !context.Graph->DeclareBuffer(GetName(), bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
             return RenderPassResult::Failed("DecalProject: failed declaring bindless material graph param heap");
         }
+        if (bindless.GetMaterialReliefHeapBuffer().IsValid() &&
+            !context.Graph->DeclareBuffer(GetName(), bindless.GetMaterialReliefHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+            return RenderPassResult::Failed("DecalProject: failed declaring bindless material relief heap");
+        }
         for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
             if (srv && !context.Graph->DeclareRead(GetName(), srv)) {
                 return RenderPassResult::Failed("DecalProject: failed declaring bindless texture read");
@@ -405,6 +409,9 @@ namespace Kite::Passes {
             cmd.KeepAlive(bindless.GetMaterialHeapBuffer().AcquireLease());
             if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
                 cmd.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
+            }
+            if (bindless.GetMaterialReliefHeapBuffer().IsValid()) {
+                cmd.KeepAlive(bindless.GetMaterialReliefHeapBuffer().AcquireLease());
             }
         }
 

@@ -551,6 +551,10 @@ namespace Kite::Passes {
                     !graph.DeclareBuffer(passName, bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
                     return false;
                 }
+                if (bindless.GetMaterialReliefHeapBuffer().IsValid() &&
+                    !graph.DeclareBuffer(passName, bindless.GetMaterialReliefHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                    return false;
+                }
                 for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
                     if (srv && !graph.DeclareRead(passName, srv)) {
                         return false;

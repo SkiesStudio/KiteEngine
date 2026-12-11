@@ -3808,3 +3808,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM49TerrainScorecardTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m49;validation" TIMEOUT 600)
+
+add_executable(KiteM51MaterialContractsAndImporterTests
+    src/Test_M51MaterialContractsAndImporter.cpp
+)
+target_link_libraries(KiteM51MaterialContractsAndImporterTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM51MaterialContractsAndImporterTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM51MaterialContractsAndImporterTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM51MaterialContractsAndImporterTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM51MaterialContractsAndImporterTests
+    COMMAND KiteM51MaterialContractsAndImporterTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM51MaterialContractsAndImporterTests PROPERTIES LABELS "material;cooker;cpu;m51" TIMEOUT 120)

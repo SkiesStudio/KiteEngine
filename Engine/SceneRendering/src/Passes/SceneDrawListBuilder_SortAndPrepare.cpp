@@ -144,7 +144,8 @@ namespace Kite::Passes {
         }
         materialData.Flags.x = effectiveFlags;
         for (uint32_t slot = 0; slot < static_cast<uint32_t>(RHITextureSlot::Count); ++slot) {
-            srvs[slot < 6 ? slot : slot + 3] = resource.Textures[slot]->GetSRV();
+            const uint32_t dstReg = (slot < 6u) ? slot : ((slot < 10u) ? (slot + 3u) : (slot + 7u));
+            srvs[dstReg] = resource.Textures[slot]->GetSRV();
         }
         srvs[6] = ctx.IrradianceSRV;
         srvs[7] = ctx.PrefilterSRV;
@@ -153,8 +154,9 @@ namespace Kite::Passes {
         srvs[14] = (refractionReady && ctx.OpaqueSceneDepth) ? ctx.OpaqueSceneDepth->GetSRV() : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
         srvs[15] = ctx.CascadeShadowSRV;
         srvs[16] = ctx.LocalShadowSRV;
-        materialData.RefractionFrame = glm::vec4(static_cast<float>(ctx.Width), static_cast<float>(ctx.Height),
-                                                 refractionReady ? 1.0f : 0.0f, 0.0f);
+        materialData.RefractionFrame.x = static_cast<float>(ctx.Width);
+        materialData.RefractionFrame.y = static_cast<float>(ctx.Height);
+        materialData.RefractionFrame.z = refractionReady ? 1.0f : 0.0f;
         if (!ctx.ForwardDescriptorPool->UpdateTextureRange(resource.Set, 0, 0, srvs)) return false;
         if (!resource.Constants.UpdateData(&materialData, sizeof(materialData))) return false;
         return true;

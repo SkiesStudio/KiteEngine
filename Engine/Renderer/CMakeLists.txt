@@ -7,6 +7,7 @@ add_library(KiteRenderer OBJECT
     src/EnvironmentBake.cpp
     src/ImageTextureCache.cpp
     src/Material.cpp
+    src/Material_Persistence.cpp
     src/ShaderPropertyReflection.cpp
     src/ShaderPropertyPersistence.cpp
     src/MaterialBindingPlan.cpp

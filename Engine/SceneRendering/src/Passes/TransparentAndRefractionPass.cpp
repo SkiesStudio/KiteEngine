@@ -178,6 +178,10 @@ namespace Kite::Passes {
                     !graph.DeclareBuffer("Transparent", bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
                     return RenderPassResult::Failed("Transparent: bindless param heap declaration failed");
                 }
+                if (bindless.GetMaterialReliefHeapBuffer().IsValid() &&
+                    !graph.DeclareBuffer("Transparent", bindless.GetMaterialReliefHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+                    return RenderPassResult::Failed("Transparent: bindless relief heap declaration failed");
+                }
                 for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
                     if (srv && !graph.DeclareRead("Transparent", srv)) {
                         return RenderPassResult::Failed("Transparent: bindless texture declaration failed");

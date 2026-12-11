@@ -342,6 +342,9 @@ namespace Kite::Passes {
                                                    RHIAccess::ShaderResourceRead)) ||
                     (bindless.GetMaterialGraphParamHeapBuffer().IsValid() &&
                      !context.Graph->DeclareBuffer(GetName(), bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(),
+                                                   RHIAccess::ShaderResourceRead)) ||
+                    (bindless.GetMaterialReliefHeapBuffer().IsValid() &&
+                     !context.Graph->DeclareBuffer(GetName(), bindless.GetMaterialReliefHeapBuffer().AcquireLease(),
                                                    RHIAccess::ShaderResourceRead))) {
                     return RenderPassResult::Failed("RayTracedReflections: space9 buffer declare failed");
                 }

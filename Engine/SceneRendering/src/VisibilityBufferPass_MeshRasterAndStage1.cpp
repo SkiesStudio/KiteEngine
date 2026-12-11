@@ -155,6 +155,9 @@ namespace Kite {
         if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
             commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
         }
+        if (bindless.GetMaterialReliefHeapBuffer().IsValid()) {
+            commands.KeepAlive(bindless.GetMaterialReliefHeapBuffer().AcquireLease());
+        }
         commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
         commands.KeepAlive(slot.WindCB.AcquireLease());
 
@@ -219,6 +222,9 @@ namespace Kite {
         commands.KeepAlive(bindless.GetMaterialHeapBuffer().AcquireLease());
         if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
             commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
+        }
+        if (bindless.GetMaterialReliefHeapBuffer().IsValid()) {
+            commands.KeepAlive(bindless.GetMaterialReliefHeapBuffer().AcquireLease());
         }
         commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
         commands.KeepAlive(slot.WindCB.AcquireLease());
@@ -297,6 +303,9 @@ namespace Kite {
             ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
             if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
                 ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            }
+            if (bindless.GetMaterialReliefHeapBuffer().IsValid()) {
+                ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialReliefHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
             }
             for (nri::Descriptor* texSRV : bindless.CollectActiveTextureSRVs()) {
                 if (texSRV) ok = ok && graph.DeclareRead(passName, texSRV);
@@ -467,6 +476,9 @@ namespace Kite {
                 if (inputs.Bindless->GetMaterialGraphParamHeapBuffer().IsValid()) {
                     ok = ok && graph.DeclareBuffer(passName, inputs.Bindless->GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
                 }
+                if (inputs.Bindless->GetMaterialReliefHeapBuffer().IsValid()) {
+                    ok = ok && graph.DeclareBuffer(passName, inputs.Bindless->GetMaterialReliefHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+                }
                 for (nri::Descriptor* texSRV : inputs.Bindless->CollectActiveTextureSRVs()) {
                     if (texSRV) ok = ok && graph.DeclareRead(passName, texSRV);
                 }
@@ -563,6 +575,9 @@ namespace Kite {
                 commands.KeepAlive(inputs.Bindless->GetMaterialHeapBuffer().AcquireLease());
                 if (inputs.Bindless->GetMaterialGraphParamHeapBuffer().IsValid()) {
                     commands.KeepAlive(inputs.Bindless->GetMaterialGraphParamHeapBuffer().AcquireLease());
+                }
+                if (inputs.Bindless->GetMaterialReliefHeapBuffer().IsValid()) {
+                    commands.KeepAlive(inputs.Bindless->GetMaterialReliefHeapBuffer().AcquireLease());
                 }
                 if (!inputs.WindCBV && slot.WindCB.IsValid()) {
                     commands.KeepAlive(slot.WindCB.AcquireLease());

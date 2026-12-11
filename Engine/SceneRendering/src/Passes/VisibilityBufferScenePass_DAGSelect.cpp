@@ -581,6 +581,9 @@ namespace Kite::Passes {
                 const uint32_t metalIdx    = regSlot(RHITextureSlot::Metallic,  kVisMaterialFlagHasMetalTex,    reg.GetFallbackBlackIndex());
                 const uint32_t aoIdx       = regSlot(RHITextureSlot::AO,        kVisMaterialFlagHasAOTex,       reg.GetFallbackWhiteIndex());
                 const uint32_t emissiveIdx = regSlot(RHITextureSlot::Emissive,  kVisMaterialFlagHasEmissiveTex, reg.GetFallbackBlackIndex());
+                const uint32_t heightIdx   = regSlot(RHITextureSlot::Height,    0u,                             reg.GetFallbackHalfRoughnessIndex());
+                const bool hasHeightTex    = ((surf.TextureFlags & (1u << static_cast<uint32_t>(RHITextureSlot::Height))) != 0u) &&
+                                             (heightIdx >= 4u);
                 if (shadingMode == 6u && (texFlags & kVisMaterialFlagHasRoughTex) != 0u) {
                     texFlags |= kVisMaterialFlagPackedORM;
                 }
@@ -619,24 +622,26 @@ namespace Kite::Passes {
                     PackBindlessMaterialMeta(RHIBindlessRegistry::SamplerAniso16xIndex, shadingMode, texFlags),
                     1u
                 };
+                const GPUMaterialReliefRecord reliefRec = surf.ToBindlessReliefRecord(heightIdx, hasHeightTex);
 
-                const uint64_t matHash = HashBindlessMaterialContent(matRec);
+                const uint64_t matHash = HashBindlessMaterialContent(matRec, reliefRec);
                 auto& bucket = m_Owner->m_MaterialCache[matHash];
                 for (auto& cached : bucket) {
-                    if (cached.Handle.IsValid() && BindlessMaterialContentEquals(cached.Record, matRec)) {
+                    if (cached.Handle.IsValid() &&
+                        BindlessMaterialContentEquals(cached.Record, matRec, cached.ReliefRecord, reliefRec)) {
                         cached.LastUsedFrame = m_Owner->m_CacheFrameCounter;
                         matHandle = cached.Handle;
                         break;
                     }
                 }
                 if (!matHandle.IsValid()) {
-                    matHandle = reg.RegisterMaterialRecord(matRec);
+                    matHandle = reg.RegisterMaterialRecord(matRec, reliefRec);
                     if (!matHandle.IsValid()) {
                         ++fallbackCount;
                         continue;
                     }
                     if (matHandle.Index >= 1u) {
-                        bucket.push_back({ matRec, matHandle, m_Owner->m_CacheFrameCounter });
+                        bucket.push_back({ matRec, reliefRec, matHandle, m_Owner->m_CacheFrameCounter });
                         ++m_Owner->m_ActiveCachedMaterials;
                     }
                 }

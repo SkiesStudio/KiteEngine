@@ -519,6 +519,10 @@ namespace Kite::Passes {
                     (void)graph.DeclareBuffer(
                         GetName(), bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
                 }
+                if (bindless.GetMaterialReliefHeapBuffer().IsValid()) {
+                    (void)graph.DeclareBuffer(
+                        GetName(), bindless.GetMaterialReliefHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+                }
                 for (nri::Descriptor* texSRV : bindless.CollectActiveTextureSRVs()) {
                     if (texSRV) {
                         (void)graph.DeclareRead(GetName(), texSRV);
@@ -713,6 +717,9 @@ namespace Kite::Passes {
             cmd.KeepAlive(bindless.GetMaterialHeapBuffer().AcquireLease());
             if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
                 cmd.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
+            }
+            if (bindless.GetMaterialReliefHeapBuffer().IsValid()) {
+                cmd.KeepAlive(bindless.GetMaterialReliefHeapBuffer().AcquireLease());
             }
         }
         if (f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&

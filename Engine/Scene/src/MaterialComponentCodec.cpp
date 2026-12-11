@@ -79,6 +79,17 @@ namespace Kite {
         ss << "      AOPath: " << mat.AOPath << "\n";
         ss << "      EmissivePath: " << mat.EmissivePath << "\n";
         ss << "      ORMPath: " << mat.ORMPath << "\n";
+        ss << "      HeightPath: " << mat.HeightPath << "\n";
+        ss << "      UseHeightMap: " << (mat.UseHeightMap ? "true" : "false") << "\n";
+        ss << "      ReliefMode: " << MaterialReliefModeToString(mat.ReliefMode) << "\n";
+        ss << "      HeightScale: " << mat.HeightScale << "\n";
+        ss << "      ParallaxMinSteps: " << mat.ParallaxMinSteps << "\n";
+        ss << "      ParallaxMaxSteps: " << mat.ParallaxMaxSteps << "\n";
+        ss << "      ParallaxReferencePlane: " << mat.ParallaxReferencePlane << "\n";
+        ss << "      POMSelfShadowStrength: " << mat.POMSelfShadowStrength << "\n";
+        ss << "      DisplacementMagnitude: " << mat.DisplacementMagnitude << "\n";
+        ss << "      DisplacementCenter: " << mat.DisplacementCenter << "\n";
+        ss << "      PackORMHeightInAlpha: " << (mat.PackORMHeightInAlpha ? "true" : "false") << "\n";
         ss << "      CustomShaderPath: " << mat.CustomShaderPath << "\n";
         ss << "      TextureMode: " << TextureModeToString(mat.TextureMode) << "\n";
         ss << "      UseAOMap: " << (mat.UseAOMap ? "true" : "false") << "\n";
@@ -365,6 +376,55 @@ namespace Kite {
         } else if (trimmed.rfind("DepthWrite:", 0) == 0) {
             std::string val = Trim(trimmed.substr(11));
             mat.DepthWrite = (val == "true" || val == "1");
+        } else if (trimmed.rfind("HeightPath:", 0) == 0) {
+            std::string p = Trim(trimmed.substr(11));
+            if (!p.empty()) mat.SetHeight(p);
+            else { mat.HeightPath.clear(); mat.UseHeightMap = false; }
+        } else if (trimmed.rfind("UseHeightMap:", 0) == 0) {
+            mat.UseHeightMap = (Trim(trimmed.substr(13)) == "true");
+        } else if (trimmed.rfind("ReliefMode:", 0) == 0) {
+            mat.ReliefMode = StringToMaterialReliefMode(Trim(trimmed.substr(11)));
+        } else if (trimmed.rfind("HeightScale:", 0) == 0) {
+            try {
+                mat.HeightScale = MaterialParameterBounds::ClampFinite(
+                    std::stof(Trim(trimmed.substr(12))), MaterialParameterBounds::MinHeightScale,
+                    MaterialParameterBounds::MaxHeightScale, MaterialParameterBounds::DefaultHeightScale);
+            } catch (...) {}
+        } else if (trimmed.rfind("ParallaxMinSteps:", 0) == 0) {
+            try {
+                mat.ParallaxMinSteps = std::clamp(std::stoi(Trim(trimmed.substr(17))), MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps);
+                if (mat.ParallaxMaxSteps < mat.ParallaxMinSteps) mat.ParallaxMaxSteps = mat.ParallaxMinSteps;
+            } catch (...) {}
+        } else if (trimmed.rfind("ParallaxMaxSteps:", 0) == 0) {
+            try {
+                mat.ParallaxMaxSteps = std::clamp(std::stoi(Trim(trimmed.substr(17))), mat.ParallaxMinSteps, MaterialParameterBounds::MaxParallaxSteps);
+            } catch (...) {}
+        } else if (trimmed.rfind("ParallaxReferencePlane:", 0) == 0) {
+            try {
+                mat.ParallaxReferencePlane = MaterialParameterBounds::ClampFinite(
+                    std::stof(Trim(trimmed.substr(23))), MaterialParameterBounds::MinParallaxReferencePlane,
+                    MaterialParameterBounds::MaxParallaxReferencePlane, MaterialParameterBounds::DefaultParallaxReferencePlane);
+            } catch (...) {}
+        } else if (trimmed.rfind("POMSelfShadowStrength:", 0) == 0) {
+            try {
+                mat.POMSelfShadowStrength = MaterialParameterBounds::ClampFinite(
+                    std::stof(Trim(trimmed.substr(22))), MaterialParameterBounds::MinPOMSelfShadowStrength,
+                    MaterialParameterBounds::MaxPOMSelfShadowStrength, MaterialParameterBounds::DefaultPOMSelfShadowStrength);
+            } catch (...) {}
+        } else if (trimmed.rfind("DisplacementMagnitude:", 0) == 0) {
+            try {
+                mat.DisplacementMagnitude = MaterialParameterBounds::ClampFinite(
+                    std::stof(Trim(trimmed.substr(22))), MaterialParameterBounds::MinDisplacementMagnitude,
+                    MaterialParameterBounds::MaxDisplacementMagnitude, MaterialParameterBounds::DefaultDisplacementMagnitude);
+            } catch (...) {}
+        } else if (trimmed.rfind("DisplacementCenter:", 0) == 0) {
+            try {
+                mat.DisplacementCenter = MaterialParameterBounds::ClampFinite(
+                    std::stof(Trim(trimmed.substr(19))), MaterialParameterBounds::MinDisplacementCenter,
+                    MaterialParameterBounds::MaxDisplacementCenter, MaterialParameterBounds::DefaultDisplacementCenter);
+            } catch (...) {}
+        } else if (trimmed.rfind("PackORMHeightInAlpha:", 0) == 0) {
+            mat.PackORMHeightInAlpha = (Trim(trimmed.substr(21)) == "true");
         } else return false;
         return true;
     }

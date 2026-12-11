@@ -82,6 +82,37 @@ namespace Kite {
         return TextureMode::SeparateMaps;
     }
 
+    // M51 Surface Relief & Displacement Policy
+    enum class MaterialReliefMode : uint32_t {
+        None               = 0, // Flat surface normal perturbation only (legacy default)
+        ParallaxOcclusion  = 1, // Screen-space Parallax Occlusion Mapping + directional self-shadow
+        NaniteTessellation = 2, // Hardware/SW micropolygon tessellation & vertex displacement
+        Auto               = 3  // Tessellation when geometric displacement active/supported, else POM
+    };
+
+    inline const char* MaterialReliefModeToString(MaterialReliefMode mode) {
+        switch (mode) {
+            case MaterialReliefMode::ParallaxOcclusion:  return "ParallaxOcclusion";
+            case MaterialReliefMode::NaniteTessellation: return "NaniteTessellation";
+            case MaterialReliefMode::Auto:               return "Auto";
+            case MaterialReliefMode::None:
+            default:                                     return "None";
+        }
+    }
+
+    inline MaterialReliefMode StringToMaterialReliefMode(std::string_view str) {
+        if (str == "ParallaxOcclusion" || str == "parallaxocclusion" || str == "POM" || str == "pom" || str == "Parallax") {
+            return MaterialReliefMode::ParallaxOcclusion;
+        }
+        if (str == "NaniteTessellation" || str == "nanitetessellation" || str == "Tessellation" || str == "tessellation" || str == "Displacement") {
+            return MaterialReliefMode::NaniteTessellation;
+        }
+        if (str == "Auto" || str == "auto") {
+            return MaterialReliefMode::Auto;
+        }
+        return MaterialReliefMode::None;
+    }
+
     // Dynamic reflection probe capture scheduling policy
     enum class ReflectionProbeCaptureMode : uint8_t {
         Automatic = 0, // Re-captures automatically on tracked domain invalidations
