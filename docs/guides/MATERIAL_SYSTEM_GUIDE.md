@@ -1,7 +1,7 @@
-# KiteEngine Material System Architecture & Usage Guide
+# KiteEngine Material System 3.0 Architecture & Usage Guide
 
-> **Status:** Active Baseline (Through **M47/M49**, plus M51 Proposed Roadmap [`MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN`](../milestones/MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md))
-> **Scope:** Unified practical guide for Humans & AI covering `BaseMaterial3D`, `MaterialInstance`, `MaterialGraph`, surface depth (`POM` / `Displacement` / Nanite Tessellation), PBR import rules, and Terrain layer material alignment.
+> **Status:** Active Baseline (Through **Milestone 51 — Material System 3.0**: [`PLAN.md`](../milestones/MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md) · [`M51_CLOSURE_REPORT.md`](../reviews/M51_CLOSURE_REPORT.md))
+> **Scope:** Unified practical guide for Humans & AI covering `BaseMaterial3D`, `MaterialInstance`, `MaterialGraph`, surface depth (`POM` + Horizon Self-Shadow / `Displacement` / Nanite Tessellation), PBR import rules (`_H` + `--height-from-normal`), and live Terrain layer material synchronization.
 > **Related Docs:** [`MATERIAL_SYSTEM.md`](../architecture/MATERIAL_SYSTEM.md) (deep rendering architecture) · [`MATERIAL_IMPORT_GUIDE.md`](MATERIAL_IMPORT_GUIDE.md) (CLI import options).
 
 ---
@@ -11,30 +11,30 @@
 Read this section before scanning C++ headers or HLSL files:
 
 1. **Both Meshes (`Plane`, `Sphere`, Static Meshes) and `Terrain` render 100% on GPU (`Direct3D 12` / `Vulkan 1.3`).** `Terrain` in `MeshLODOrNanite` mode uploads chunk grids via `ProceduralGeometryService` into the exact same GPU `Forward+` and Nanite `VisibilityBuffer` pipelines as `Plane` and `Sphere` — neither uses CPU rasterization.
-2. **Import external PBR texture packs via `KiteCooker import-material`, not `import-model` or hand-written files.** See [`MATERIAL_IMPORT_GUIDE.md`](MATERIAL_IMPORT_GUIDE.md). Use `--max-res 2048` on 4K packs to prevent Development lint warnings.
-3. **Know what is LIVE today vs. PROPOSED in Milestone 51 (do NOT invent unimplemented `.kiteasset` keys):**
-   - **Live today (`Material.hpp` / `.kiteasset` flat `BaseMaterial3D`):** Supports 11 texture maps (`albedoMap`, `normalMap`, `roughnessMap`, `metallicMap`, `occlusionMap`, `ormMap`, `emissiveMap`, `clearcoatMap`, `anisotropyFlowMap`, `detailNormalMap`, `detailMaskMap`) and scalars (`albedoColor`, `roughness`, `metallic`, `normalStrength`, `detailNormalStrength`, `uvTiling`, etc.). Flat `BaseMaterial3D` currently has **no** standalone `heightMap` or `displacementMagnitude` fields.
-   - **Live today in Material Graphs (`MaterialGraph` / `MaterialGraphStudioPanel`):** Has both **`ParallaxOcclusionMapping`** (node outputting parallaxed `uv` and `parallaxDepth`) and **`PBRMasterOutput::Displacement` + `DisplacementMagnitude` + `DisplacementCenter`** driving Nanite GPU tessellation ([`VisBufferTessellateDice.hlsl`](../../Engine/Resources/Shaders/VisBufferTessellateDice.hlsl)).
-   - **Live today on Terrain (`TerrainSplatBlend`):** Uses built-in [`M_TerrainSplat`](../../Engine/Asset/src/BuiltinMasterMaterials.cpp#L161-L194) with 3-tap simplex stochastic anti-tiling, `Anisotropic16x` sampling, grazing-angle normal clamping ([`SurfaceNormalCommon.hlsli`](../../Engine/Resources/Shaders/SurfaceNormalCommon.hlsli)), grazing normal attenuation, and close-range POM (`camDist < 22 m`) sampling `ORM.a` (`[0..250]` packed height, falling back to `ORM.r` AO when un-packed `A == 255`).
-   - **Proposed in M51 (NOT implemented yet):** `BaseMaterial3D::HeightMap` / `ReliefMode` / `DisplacementMagnitude`, POM directional self-shadowing across `ForwardPBR`/`VisMaterialEvaluate`, generalized Terrain Nanite Tessellation, and automatic live `TerrainLayerInfo::MaterialPath` synchronization.
+2. **Import external PBR texture packs via `KiteCooker import-material`, not `import-model` or hand-written files.** See [`MATERIAL_IMPORT_GUIDE.md`](MATERIAL_IMPORT_GUIDE.md). Use `--max-res 2048` on 4K packs to prevent Development lint warnings. `KiteCooker import-material` automatically ingests `_H`/`_Disp`/`height`/`displacement`/`bump` maps into `heightMap` (or packs into `ORM.a` `[0..250]` when requested) and supports `--height-from-normal` Poisson normal-to-height synthesis ([`HeightFromNormalSolver.hpp`](../../Engine/Cooker/include/Kite/HeightFromNormalSolver.hpp)).
+3. **Authoring & Runtime Surface Relief Contracts (Live in Material System 3.0):**
+   - **Flat `BaseMaterial3D` (`Material` `.kiteasset` / [`Material.hpp`](../../Engine/Renderer/include/Kite/Material.hpp)):** Supports `12` map fields (`11` `RHITextureSlot` entries including `RHITextureSlot::Height` at slot `10`, plus `ORM`) and unified relief controls: `reliefMode` (`None`, `ParallaxOcclusion`, `NaniteTessellation`, `Auto`), `heightMap` (`useHeightMap`), `packORMHeightInAlpha`, `heightScale` (`[0, 0.25]`), `parallaxMinSteps`/`MaxSteps` (`1..64`), `parallaxReferencePlane` (`[0, 1]`), `pomSelfShadowStrength` (`[0, 1]`), `displacementMagnitude` (`[0, 2.0]` m), and `displacementCenter` (`[0, 1]`).
+   - **Material Graphs (`MaterialGraph` / `MaterialGraphStudioPanel`):** `ParallaxOcclusionMapping` exposes `(uv, parallaxDepth, shadowFactor)` wired through [`SurfaceParallaxCommon.hlsli`](../../Engine/Resources/Shaders/SurfaceParallaxCommon.hlsli), and `PBRMasterOutput::Displacement` + `DisplacementMagnitude` + `DisplacementCenter` drive Nanite GPU tessellation ([`VisBufferTessellateDice.hlsl`](../../Engine/Resources/Shaders/VisBufferTessellateDice.hlsl)). Note: pixel-only `ParallaxOcclusionMapping` cannot drive tessellation `Displacement` (`MG_DISP_PIXEL_ONLY`); use `SampleTexture2DLOD` for tessellation displacement and `ParallaxOcclusionMapping` for pixel relief/AO.
+   - **Unified Terrain (`TerrainSplatBlend` / `TerrainVirtualSplatBlend` / `TerrainLayerInfo`):** `M_TerrainSplat` and `TerrainHeightfieldVis.hlsl` share `SurfaceParallaxCommon.hlsli` (`POM + Self-Shadow`) + `SurfaceNormalCommon.hlsli`, evaluate close-range `ORM.a` (`[0..250]` height vs `255` sentinel) and `TerrainTessHeightAtlas`, and `TerrainLayerInfo::MaterialPath` (`SyncFromMaterialAsset`) live-syncs maps, tiling, scalars, and relief parameters from `.kiteasset` materials into `MeshLODOrNanite`, `M49` Clipmaps, and `TERR` `M51L` containers.
+   - **Asset Linter Rules (`M005`–`M008`):** `AssetLinter_M51` validates relief bounds (`M005`), Terrain linked material consistency (`M006`), `Transparent`/`Additive` or out-of-range displacement (`M007`), and Shipping M51 DXIL/SPIR-V/RayQuery shader audit (`M008`).
 4. **Multiplier invariant on PBR textures:** `ForwardPBR.hlsl` multiplies `roughness * roughnessMap` (or `ORM.g`) and `metallic * ORM.b`. Set scalar `roughness: 1` when `RoughnessMap`/`PackedORM` is bound; set `metallic: 1` for `PackedORM` (`ORM.b == 0` keeps dielectrics non-metallic).
-5. **Grazing normal rule in shaders:** Never negate perturbed surface normals unconditionally (`if (dot(N, V) < 0) N = -N;`) on opaque terrain/meshes—that flips upward normal-map bumps underground into pitch-black pixels. Use `KiteClampShadingNormalToView(N, V, rawGeomN)` from [`SurfaceNormalCommon.hlsli`](../../Engine/Resources/Shaders/SurfaceNormalCommon.hlsli).
-6. **File boundaries:** `GPUBindlessMaterialRecord` is byte-locked at `128 B` (`space9`); `GPUInstanceData` is byte-locked at `256 B`; graphics/compute Root Signatures stay `<= 64` DWORDs; `.cpp` files stay `<= 1,000` lines.
+5. **Grazing normal rule in shaders:** Never negate perturbed surface normals unconditionally (`if (dot(N, V) < 0) N = -N;`) on opaque terrain/meshes—that flips upward normal-map bumps underground into pitch-black pixels. Always use `KiteClampShadingNormalToView(N, V, rawGeomN)` and `KiteEvaluateGrazingNormalFade` from [`SurfaceNormalCommon.hlsli`](../../Engine/Resources/Shaders/SurfaceNormalCommon.hlsli).
+6. **Byte-Locked Structs & Governance Ceilings:** `GPUBindlessMaterialRecord` is byte-locked at `128 B` (`t0, space9`), `GPUMaterialReliefRecord` is `32 B` (`t2, space9`), `GPUInstanceData` is byte-locked at `256 B`; graphics/compute Root Signatures stay `<= 64` DWORDs; `.cpp` files stay `<= 1,000` lines.
 
 ---
 
 ## 2. Blender & Unreal Engine 5 Concept Mapping
 
-| Concept in Blender / UE5 | KiteEngine Equivalent (Live Today) | M51 Planned Upgrade (`Proposed`) |
-| :--- | :--- | :--- |
-| **Principled BSDF / Standard PBR Material** | `BaseMaterial3D` (`Material` `.kiteasset`, `M_StandardPBR`) | Gains `HeightMap`, `HeightScale`, `POM`, and `DisplacementMagnitude` controls directly in Inspector. |
-| **Material Instance Constant (`MIC`)** | `MaterialInstance` (`.kiteasset` w/ `Parent`, `StaticSwitch`, zero-recompile `space9` overrides) | Inherits relief/height/displacement parameter overrides cleanly. |
-| **Node Group / UE Material Function** | `MaterialFunction` (`MF_Triplanar`, `MF_DetailNormal`, `MF_WetnessPuddle`, `MF_WeatherSnow`, `MaterialLayerBlend`) | Same IR-inlined subgraph architecture. |
-| **Shader Graph Editor** | `MaterialGraphStudioPanel` (`70+` built-in nodes, `18` `PBRMasterOutput` signatures) | Adds `Subdivided Plane` + live Tessellation toggle in Studio preview viewport. |
-| **Normal / Bump Node** | `NormalMap` + optional secondary `DetailNormalMap` & `DetailMaskMap` | Same (plus optional normal-to-height Poisson generator for missing height maps). |
-| **Parallax / UE BumpOffset** | `ParallaxOcclusionMapping` Material Graph node + close-range `TerrainSplatBlend` POM | Shared `SurfaceParallaxCommon.hlsli` with **Directional Self-Shadowing** across `BaseMaterial3D`, Graphs & Terrain. |
-| **Adaptive Subdiv Displacement / UE5 Nanite Tessellation** | `PBRMasterOutput::Displacement` + [`VisBufferTessellateDice.hlsl`](../../Engine/Resources/Shaders/VisBufferTessellateDice.hlsl) (`EnableNaniteTessellation = true`, `~2 px` target edge, `MaxSubdiv = 4`) | Unified `GPUMaterialReliefRecord` sampling for both flat `.kiteasset` materials and multi-layer `Terrain`. |
-| **UE Landscape Material Layer Blend** | `M_TerrainSplat` (`TerrainSplatBlend`) / `M44 TerrainVirtualSplatBlend` (up to 8 layers, drag-drop `.kiteasset` copies maps) | Live `TerrainLayerInfo::MaterialPath` sync (`SyncFromMaterialAsset`) so edits to `.kiteasset` update Terrain live. |
+| Concept in Blender / UE5 | KiteEngine Material System 3.0 Implementation |
+| :--- | :--- |
+| **Principled BSDF / Standard PBR Material** | `BaseMaterial3D` (`Material` `.kiteasset`, `M_StandardPBR`) with Inspector **Height, POM & Displacement** foldout + one-click *Generate Height from Normal*. |
+| **Material Instance Constant (`MIC`)** | `MaterialInstance` (`.kiteasset` w/ `Parent`, `StaticSwitch`, zero-recompile `space9` overrides) including grouped **Surface Relief & Displacement** overrides. |
+| **Node Group / UE Material Function** | `MaterialFunction` (`MF_Triplanar`, `MF_DetailNormal`, `MF_WetnessPuddle`, `MF_WeatherSnow`, `MaterialLayerBlend`) IR-inlined with zero runtime call cost. |
+| **Shader Graph Editor** | `MaterialGraphStudioPanel` (`70+` built-in nodes, `18` `PBRMasterOutput` signatures) + `Subdivided Plane` (`32×32`) & live `Tess` viewport toggle. |
+| **Normal / Bump Node** | `NormalMap` + optional secondary `DetailNormalMap` & `DetailMaskMap` + Poisson `--height-from-normal` synthesis (`AO`-polarity checked). |
+| **Parallax / UE BumpOffset** | Unified [`SurfaceParallaxCommon.hlsli`](../../Engine/Resources/Shaders/SurfaceParallaxCommon.hlsli) (`POM` + directional horizon self-shadow + `shadowFactor` output) across `ForwardPBR`, `MaterialSurface`, `VisMaterialEvaluate`, `VisMaterialGraphEvaluate`, and `TerrainHeightfieldVis`. |
+| **Adaptive Subdiv Displacement / UE5 Nanite Tessellation** | Generalized [`VisBufferTessellateDice.hlsl`](../../Engine/Resources/Shaders/VisBufferTessellateDice.hlsl) reading `GPUMaterialReliefRecord` (`HeightMap` / `ORM.a`) for `BaseMaterial3D`, `MaterialGraph` `Displacement`, and multi-layer `Terrain` with smooth distance fade. |
+| **UE Landscape Material Layer Blend** | `M_TerrainSplat` / `TerrainVirtualSplatBlend` (`8` layers) with live `TerrainLayerInfo::MaterialPath` synchronization (`SyncFromMaterialAsset`, *Open Material Asset*, *Sync Now*, *Override Locally*). |
 
 ---
 
@@ -44,56 +44,32 @@ Jump straight to the relevant file instead of searching the whole codebase:
 
 | Area | File Path | Key Symbols / Responsibility |
 | :--- | :--- | :--- |
-| **Flat Material Model** | [`Engine/Renderer/include/Kite/Material.hpp`](../../Engine/Renderer/include/Kite/Material.hpp) | `Material`, `TextureMode` (`SeparateMaps`, `PackedORM`), 11 texture slots, 15 presets |
-| **Parameter Bounds** | [`Engine/RHI/include/Kite/RHI/RHIMaterialConstants.hpp`](../../Engine/RHI/include/Kite/RHI/RHIMaterialConstants.hpp) | `MaterialParameterBounds` clamping & validation constants |
-| **Bindless GPU Table** | [`Engine/RHI/include/Kite/RHI/RHIBindless.hpp`](../../Engine/RHI/include/Kite/RHI/RHIBindless.hpp#L52-L71) | `GPUBindlessMaterialRecord` (`128 B` at `t2560, space9`) & `PackBindlessMaterialMeta` |
-| **Material Graph Schema** | [`Engine/Asset/include/Kite/MaterialGraph.hpp`](../../Engine/Asset/include/Kite/MaterialGraph.hpp) | `MaterialGraphDocument`, `MaterialValueType`, `StaticSwitch` |
-| **Instance & Function** | [`Engine/Asset/include/Kite/MaterialInstance.hpp`](../../Engine/Asset/include/Kite/MaterialInstance.hpp) & [`MaterialFunction.hpp`](../../Engine/Asset/include/Kite/MaterialFunction.hpp) | Parent inheritance, parameter/texture overrides, reusable subgraphs |
-| **Built-in Nodes & Master** | [`Engine/Asset/src/BuiltinMaterialNodes.cpp`](../../Engine/Asset/src/BuiltinMaterialNodes.cpp) | `70+` nodes (`ParallaxOcclusionMapping` L426, `TerrainSplatBlend` L508, `PBRMasterOutput` L723) |
-| **HLSL Node Lowering** | [`Engine/Asset/src/BuiltinMaterialLowerings.cpp`](../../Engine/Asset/src/BuiltinMaterialLowerings.cpp) | `ParallaxOcclusionMappingNode` (L672), `TerrainSplatBlend` w/ stochastic POM & grazing fade (L777) |
-| **Master Templates** | [`Engine/Asset/src/BuiltinMasterMaterials.cpp`](../../Engine/Asset/src/BuiltinMasterMaterials.cpp) | `M_StandardPBR`, `M_Clearcoat`, `M_Subsurface`, `M_GlassRefraction`, `M_TerrainSplat` (L161) |
-| **Normal & Surface Shaders** | [`SurfaceNormalCommon.hlsli`](../../Engine/Resources/Shaders/SurfaceNormalCommon.hlsli), [`ForwardPBR.hlsl`](../../Engine/Resources/Shaders/ForwardPBR.hlsl), [`MaterialSurface.hlsl`](../../Engine/Resources/Shaders/MaterialSurface.hlsl) | `KiteClampShadingNormalToView` + Forward+/Particle shading templates |
-| **Nanite Vis & Tess Shaders** | [`VisMaterialEvaluate.hlsl`](../../Engine/Resources/Shaders/VisMaterialEvaluate.hlsl), [`VisMaterialGraphEvaluate.hlsl`](../../Engine/Resources/Shaders/VisMaterialGraphEvaluate.hlsl), [`VisBufferTessellateDice.hlsl`](../../Engine/Resources/Shaders/VisBufferTessellateDice.hlsl) | Two-stage VisBuffer resolve + SM 6.6 micropolygon GPU tessellation/displacement |
-| **Material Inspector UI** | [`Editor/UI/src/MaterialInspectorControls.cpp`](../../Editor/UI/src/MaterialInspectorControls.cpp) & [`MaterialGraphStudioPanel.hpp`](../../Editor/UI/include/Kite/MaterialGraphStudioPanel.hpp) | Inspector fields (`BaseMaterial3D`) & Visual Node Studio |
-| **CLI Material Importer** | [`Engine/Cooker/include/Kite/MaterialImporter.hpp`](../../Engine/Cooker/include/Kite/MaterialImporter.hpp) | `KiteCooker import-material` automation (`MaterialImportRequest`) |
-| **Terrain Material Sync** | [`NativeTerrain.hpp`](../../Plugins/Terrain/Runtime/include/KiteTerrain/NativeTerrain.hpp), [`TerrainMaterialSync.cpp`](../../Plugins/Terrain/Runtime/src/TerrainMaterialSync.cpp), [`TerrainMaterialAssetImport.cpp`](../../Plugins/Terrain/Editor/src/TerrainMaterialAssetImport.cpp) | `TerrainLayerInfo`, `Texture2DArray` upload, `.kiteasset` drag-drop & ORM packing |
+| **Flat Material Model** | [`Engine/Renderer/include/Kite/Material.hpp`](../../Engine/Renderer/include/Kite/Material.hpp) | `Material`, `MaterialReliefMode`, `HeightPath`, relief/displacement scalars, `15` presets |
+| **Parameter Bounds & Relief Struct** | [`Engine/RHI/include/Kite/RHI/RHIMaterialConstants.hpp`](../../Engine/RHI/include/Kite/RHI/RHIMaterialConstants.hpp) & [`RHIBindless.hpp`](../../Engine/RHI/include/Kite/RHI/RHIBindless.hpp#L53-L71) | `MaterialParameterBounds`, `GPUBindlessMaterialRecord` (`128 B`), `GPUMaterialReliefRecord` (`32 B`), `PackMaterialReliefMeta` |
+| **Material Graph Schema & Instance** | [`MaterialGraph.hpp`](../../Engine/Asset/include/Kite/MaterialGraph.hpp), [`MaterialInstance.hpp`](../../Engine/Asset/include/Kite/MaterialInstance.hpp), [`MaterialFunction.hpp`](../../Engine/Asset/include/Kite/MaterialFunction.hpp) | `MaterialGraphDocument`, `StaticSwitch`, parent inheritance, reusable subgraphs |
+| **Built-in Nodes & Master Graphs** | [`BuiltinMaterialNodes.cpp`](../../Engine/Asset/src/BuiltinMaterialNodes.cpp) & [`BuiltinMasterMaterials.cpp`](../../Engine/Asset/src/BuiltinMasterMaterials.cpp) | `ParallaxOcclusionMapping` (`shadowFactor`), `TerrainSplatBlend`, `PBRMasterOutput` (`18` sigs), `M_TerrainSplat` |
+| **Parallax, Normal & Tessellation Shaders** | [`SurfaceParallaxCommon.hlsli`](../../Engine/Resources/Shaders/SurfaceParallaxCommon.hlsli), [`SurfaceNormalCommon.hlsli`](../../Engine/Resources/Shaders/SurfaceNormalCommon.hlsli), [`VisBufferTessellateDice.hlsl`](../../Engine/Resources/Shaders/VisBufferTessellateDice.hlsl) | `KiteEvaluateParallaxOcclusion`, `KiteEvaluateParallaxSelfShadow`, `KiteClampShadingNormalToView`, Nanite displacement dicing |
+| **Forward, VisBuffer & Clipmap Shaders** | [`ForwardPBR.hlsl`](../../Engine/Resources/Shaders/ForwardPBR.hlsl), [`VisMaterialEvaluate.hlsl`](../../Engine/Resources/Shaders/VisMaterialEvaluate.hlsl), [`VisMaterialGraphEvaluate.hlsl`](../../Engine/Resources/Shaders/VisMaterialGraphEvaluate.hlsl), [`TerrainHeightfieldVis.hlsl`](../../Engine/Resources/Shaders/TerrainHeightfieldVis.hlsl), [`RayTracingCommon.hlsli`](../../Engine/Resources/Shaders/RayTracingCommon.hlsli) | Unified PBR, relief, directional POM self-shadow, and inline `RayQuery` evaluation |
+| **Editor UI & Studio Preview** | [`MaterialInspectorControls.cpp`](../../Editor/UI/src/MaterialInspectorControls.cpp), [`MaterialInstanceEditorPanel.cpp`](../../Editor/UI/src/MaterialInstanceEditorPanel.cpp), [`MaterialGraphStudioPanel_Viewport.cpp`](../../Editor/UI/src/MaterialGraphStudioPanel_Viewport.cpp) | **Height, POM & Displacement** UI, *Generate Height from Normal*, `SubdividedPlane`, `Tess` preview toggle |
+| **CLI Material Importer & Height Synth** | [`MaterialImporter.hpp`](../../Engine/Cooker/include/Kite/MaterialImporter.hpp) & [`HeightFromNormalSolver.hpp`](../../Engine/Cooker/include/Kite/HeightFromNormalSolver.hpp) | `KiteCooker import-material` `_H`/`_Disp` auto-ingest & periodic multigrid Poisson `--height-from-normal` |
+| **Cooker Audit & Lint (`M005`–`M008`)** | [`ShaderPrewarmer_M51.cpp`](../../Engine/Cooker/src/ShaderPrewarmer_M51.cpp), [`AssetLinter_M51.cpp`](../../Engine/Cooker/src/AssetLinter_M51.cpp), [`TerrainCooker.cpp`](../../Engine/Cooker/src/TerrainCooker.cpp) | `AuditM51MaterialShaders`, `M005`–`M008`, `M51L` `TERR` section, transitive `CookGraphBuilder` edges |
+| **Terrain Linked Material Sync** | [`NativeTerrain.hpp`](../../Plugins/Terrain/Runtime/include/KiteTerrain/NativeTerrain.hpp), [`TerrainMaterialAssetSync.cpp`](../../Plugins/Terrain/Runtime/src/TerrainMaterialAssetSync.cpp), [`TerrainMaterialEditorPanel.cpp`](../../Plugins/Terrain/Editor/src/TerrainMaterialEditorPanel.cpp) | `MaterialPath`, `SyncFromMaterialAsset`, `.kiteasset` hot-reload detection, *Open Material Asset* / *Sync Now* / *Override Locally* |
 
 ---
 
-## 4. Current vs. Target Capability Matrix (`M47/M49` vs. `M51 Proposed`)
+## 4. Practical Authoring & Troubleshooting Workflows
 
-| Feature | Live Today (`M47/M49` Baseline) | Upgraded Target ([`M51 Plan`](../milestones/MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md)) |
-| :--- | :--- | :--- |
-| **Flat Material (`.kiteasset`) Relief** | Normal Map + Detail Normal + AO only (`BaseMaterial3D`) | Adds `HeightMap`, `ReliefMode`, `HeightScale`, `POMSelfShadowStrength`, `DisplacementMagnitude` |
-| **Material Graph POM** | `ParallaxOcclusionMapping` node (`uv`, `parallaxDepth`) | Adds directional `shadowFactor` output & master graph integration |
-| **Import `_H` / `_Displacement`** | Skipped by default unless copied manually (`--copy-all-textures`) | Auto-mapped into `heightMap` (plus `--height-from-normal` Poisson fallback) |
-| **Terrain Surface Relief** | Stochastic 3-tap close-range POM reading `ORM.a` (`[0..250]`) / AO fallback | Unified `SurfaceParallaxCommon` POM + Self-Shadow + Nanite Tessellation wired in `M_TerrainSplat` |
-| **Nanite GPU Tessellation** | Active for custom Material Graphs using `PBRMasterOutput::Displacement` | Active for `BaseMaterial3D`, `MaterialInstance`, and Multi-Layer Terrain |
-| **Terrain ↔ Material Sync** | Drag-drop copies texture paths once (`SeparateMaps` packs `_ORM.png`) | Live `MaterialPath` reference syncs maps, scalars, relief & hot-reloads |
+### 4.1 Choosing the Right Material Type & Relief Mode
+- **Standard Prop / Ground / Architecture (`BaseMaterial3D`):** Import with `KiteCooker import-material`. Expand **Height, POM & Displacement** in the Material Inspector:
+  - Choose `ParallaxOcclusion` for fast parallax depth + horizon self-shadowing (`HeightScale` `0.02`–`0.06`).
+  - Choose `NaniteTessellation` or `Auto` with `DisplacementMagnitude` (`0.05`–`0.25` m) + `DisplacementCenter` (`0.5`) for true displaced micro-silhouettes on eligible opaque Nanite meshes (`Subdivided Plane` / subdivided assets).
+  - If your texture pack omitted a height map, click **Generate Height from Normal** in Inspector (or pass `--height-from-normal` in CLI) to synthesize a seamless tileable `*_H.png`.
+- **Many Variations Sharing One Shader (`MaterialInstance`):** Pass `--parent <master.kiteasset>` or author a `MaterialInstance` to override scalar/relief/texture slots with **zero shader recompilation** (`space9`).
+- **Custom Procedural Shaders (`MaterialGraph`):** Select any `.kiteasset` -> click **Open in Material Studio Tab (Convert to Graph)**. Use `PreviewMeshType::SubdividedPlane` (`32×32`) and enable **Tess** in the Studio viewport toolbar to inspect geometric displacement live.
 
----
-
-## 5. Practical Authoring & Troubleshooting Workflows
-
-### 5.1 Choosing the Right Material Type
-- **Standard Prop / Ground / Metal / Glass (`BaseMaterial3D`):** Use `KiteCooker import-material` to generate `materials/<Name>.kiteasset`. Tweak tint, roughness, metallic, UV tiling, and detail normals directly in Inspector.
-- **Many Color/Texture Variations Sharing One Shader (`MaterialInstance`):** Pass `--parent <master.kiteasset>` or create a `MaterialInstance` in Content Browser to override textures/parameters with **zero shader recompilation** (`space9`).
-- **Custom Procedural Shaders, Animated WPO, POM & True Displacement Today (`MaterialGraph`):** Select any `Material` `.kiteasset` -> click **Open in Material Studio Tab (Convert to Graph)**. Wire `ParallaxOcclusionMapping` for UV depth or connect a height texture to `PBRMasterOutput::Displacement` + `DisplacementMagnitude` (`0.05`–`0.20` m) + `DisplacementCenter` (`0.5`).
-
-### 5.2 Creating Real 3D Surface Depth on Meshes Today (Blender-style)
-Until M51 lands unified Inspector relief controls on `BaseMaterial3D`, follow this clean Material Studio graph workflow:
-1. Import your texture set (`BaseColor`, `Normal`, `ORM`, and copy height/displacement texture manually or via `--copy-all-textures`).
-2. Convert the material to a **Material Graph** in Material Studio.
-3. **Option A — Parallax Depth (`POM`, fast across any mesh):**
-   - Place `InputUV` -> `Multiply` (by UV Tiling) -> **`ParallaxOcclusionMapping`** (assign Height/Displacement texture, `heightScale = 0.04`, `minSteps = 6`, `maxSteps = 16`, `referencePlane = 0.5`).
-   - Feed the node's `uv` output into your `SampleTexture2D` nodes (`Albedo`, `Normal`, `ORM`).
-4. **Option B — Real Geometric Displacement (Nanite Tessellation, closest to Blender Adaptive Subdiv):**
-   - On `PBRMasterOutput`, switch signature to include **`Displacement`**, **`DisplacementMagnitude`**, **`DisplacementCenter`**.
-   - Feed `InputUV` -> `SampleTexture2DLOD` *(compute-safe LOD sample)* of the Height map -> `Displacement` (channel `.r`), set `DisplacementMagnitude` (e.g., `0.08`–`0.15` meters), and `DisplacementCenter = 0.5`.
-   - Ensure `RenderQuality` / Nanite is enabled so [`VisBufferTessellateDice.hlsl`](../../Engine/Resources/Shaders/VisBufferTessellateDice.hlsl) dices close triangles automatically.
-
-### 5.3 Authoring Clean Terrain Materials Without Common Pitfalls
-1. **Why Terrain looks flat from ground level:** Even with POM shifting UVs, a flat heightfield (`Elevation = 0.0`, `Spacing = 2.0 m`) without sculpted hills or 3D `Plugins/Foliage` grass blades still has a flat horizon silhouette. Sculpt gentle undulations + paint scattered 3D foliage alongside surface materials.
-2. **Matching Layer Exposure & Contrast:** Avoid mixing very bright bleached grass textures directly onto dark forest soil—Auto-Exposure calibrates around the dominant terrain surface and can blow out bright spots. Prefer balanced PBR sets (e.g., `Mossy_Ground` + `Grass_Wild`) or tune per-layer albedo/material assets consistently.
-3. **Height-Driven Texture Blending (`ORM.a`):** Keep 4-channel Terrain ORM maps (`R = AO`, `G = Roughness`, `B = Metallic`, `A = Height` scaled to `[0..250]` while leaving `255` unused) so both height-contrast layer blending and close-range POM use genuine surface height rather than flat `1.0`.
-4. **Splat Resolution vs. Brush Edges:** Terrain splat weights default to `32 px/chunk` over `64 m` chunks (`2 m/texel`). For crisp small-area material painting without boxy edges, raise `Splat Res` (`64` or `128 px/chunk`) in the **Terrain Grid Wizard** or use soft brush falloff.
+### 4.2 Authoring Clean Terrain Materials Without Common Pitfalls
+1. **Use Linked `.kiteasset` Materials Instead of Raw Copy-Paste:** Assign a `.kiteasset` material directly onto a Terrain layer in the **Terrain Material Editor** (`Linked: <name>.kiteasset`). Keep `SyncFromMaterialAsset` active (or click **Sync Now**) so updates to the material asset propagate live to terrain shading/displacement; click **Override Locally** (or edit a layer map directly) to detach that layer cleanly when local variation is desired.
+2. **Why Terrain looks flat from ground level:** Even with POM shifting UVs, a flat heightfield (`Elevation = 0.0`, `Spacing = 2.0 m`) without sculpted hills or 3D `Plugins/Foliage` grass blades still has a flat horizon silhouette. Sculpt gentle undulations + paint scattered 3D foliage alongside surface relief/displacement.
+3. **Matching Layer Exposure & Contrast:** Avoid mixing very bright bleached grass textures directly onto dark forest soil—Auto-Exposure calibrates around the dominant terrain surface and can blow out bright spots. Prefer balanced PBR sets (e.g., `Mossy_Ground` + `Grass_Wild`).
+4. **Height-Driven Texture Blending (`ORM.a`):** Keep 4-channel Terrain ORM maps (`R = AO`, `G = Roughness`, `B = Metallic`, `A = Height` scaled to `[0..250]` while leaving `255` unused) so both height-contrast layer blending, POM self-shadowing, and Nanite Terrain displacement use genuine surface height rather than flat `1.0`.
+5. **Splat Resolution vs. Brush Edges:** Terrain splat weights default to `32 px/chunk` over `64 m` chunks (`2 m/texel`). Raise `Splat Res` (`64` or `128 px/chunk`) in the **Terrain Grid Wizard** or use soft brush falloff for fine detail transitions.

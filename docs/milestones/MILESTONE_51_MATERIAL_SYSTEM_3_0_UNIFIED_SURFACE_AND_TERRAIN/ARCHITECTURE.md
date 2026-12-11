@@ -1,6 +1,7 @@
 # Milestone 51 — Material System 3.0: Unified Surface Depth, Nanite Displacement & Terrain Material Synchronization Architecture
 
-- **Status:** **Proposed** (`Phase 80.0`–`80.3` — `4` Release Waves / `8` Batches `M51-A0`..`M51-D2` / `16` Atomic Checkpoints `M51-A0.1`..`M51-D2.2`, covering `12` Canonical Requirements `C51-01`..`C51-12`).
+- **Status:** **Completed & Verified** (`Phase 80.0`–`80.3` — `4` Release Waves / `8` Batches `M51-A0`..`M51-D2` / `16` Atomic Checkpoints `M51-A0.1`..`M51-D2.2`, covering `12` Canonical Requirements `C51-01`..`C51-12`).
+- **Evidence:** [`M51_MATERIAL_SYSTEM_SCORECARD.md`](../../reviews/M51_MATERIAL_SYSTEM_SCORECARD.md) · [`M51_CLOSURE_REPORT.md`](../../reviews/M51_CLOSURE_REPORT.md)
 - **Baseline:** Additive, non-breaking upgrade atop completed [**M33 Terrain & Spline**](../MILESTONE_33_TERRAIN_AND_SPLINE/ARCHITECTURE.md), [**M36 Material System 2.0**](../MILESTONE_36_MATERIAL_SYSTEM_2_0/ARCHITECTURE.md), [**M37/M37B Lighting & Tile Binning**](../MILESTONE_37B_RENDER_POLISH_AND_CONCURRENCY/ARCHITECTURE.md), [**M44 Nanite 2.0 & Tessellation**](../MILESTONE_44_NANITE_2_0_STREAMING_FOLIAGE_TESSELLATION/ARCHITECTURE.md), [**M47 Hardware Ray Tracing 2.0**](../MILESTONE_47_HARDWARE_RAY_TRACING/ARCHITECTURE.md), and [**M49 GPU Terrain Clipmap**](../MILESTONE_49_GPU_TERRAIN_CLIPMAP_AND_DEFORM/ARCHITECTURE.md), plus [`MATERIAL_SYSTEM.md`](../../architecture/MATERIAL_SYSTEM.md).
 - **Execution Plan:** [`PLAN.md`](PLAN.md).
 
