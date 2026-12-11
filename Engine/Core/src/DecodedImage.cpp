@@ -2,6 +2,7 @@
 #include <Kite/FileSystem.hpp>
 #include <stb_image.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -192,6 +193,67 @@ namespace Kite {
         outInfo.HDR = stbi_is_hdr_from_memory(bytes.data(), size) != 0;
         return true;
     }
+    namespace {
+        const std::array<float, 256>& GetSRGBToLinearLUT() {
+            static const std::array<float, 256> kTable = [] {
+                std::array<float, 256> table{};
+                for (size_t i = 0; i < table.size(); ++i) {
+                    const double v = static_cast<double>(i) / 255.0;
+                    table[i] = static_cast<float>(v <= 0.04045 ? (v / 12.92) : std::pow((v + 0.055) / 1.055, 2.4));
+                }
+                return table;
+            }();
+            return kTable;
+        }
+
+        inline uint8_t EncodeSRGBByte(float linearValue) noexcept {
+            const float srgb = (linearValue <= 0.0031308f)
+                ? (linearValue * 12.92f)
+                : (1.055f * std::pow(linearValue, 1.0f / 2.4f) - 0.055f);
+            return static_cast<uint8_t>((std::clamp)(std::lround(static_cast<double>(srgb) * 255.0), 0l, 255l));
+        }
+
+        inline uint8_t EncodeUnormByte(float value) noexcept {
+            return static_cast<uint8_t>((std::clamp)(std::lround(static_cast<double>(value) * 255.0), 0l, 255l));
+        }
+
+        inline bool IsPowerOfTwo(uint32_t v) noexcept {
+            return v > 0u && (v & (v - 1u)) == 0u;
+        }
+
+        void WriteNormalizedNormal(const float sum[3], uint8_t* dstBytes, float* dstLinear) noexcept {
+            const float len = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+            const float invLen = (len > 1e-6f) ? (1.0f / len) : 0.0f;
+            const float ux = (len > 1e-6f) ? (sum[0] * invLen) : 0.0f;
+            const float uy = (len > 1e-6f) ? (sum[1] * invLen) : 0.0f;
+            const float uz = (len > 1e-6f) ? (sum[2] * invLen) : 1.0f;
+            dstBytes[0] = EncodeUnormByte(ux * 0.5f + 0.5f);
+            dstBytes[1] = EncodeUnormByte(uy * 0.5f + 0.5f);
+            dstBytes[2] = EncodeUnormByte(uz * 0.5f + 0.5f);
+            dstBytes[3] = 255u;
+            if (dstLinear) {
+                dstLinear[0] = ux;
+                dstLinear[1] = uy;
+                dstLinear[2] = uz;
+                dstLinear[3] = 1.0f;
+            }
+        }
+
+        void WriteLinearColor(const float rgba[4], bool srgb, uint8_t* dstBytes, float* dstLinear) noexcept {
+            if (dstLinear) {
+                for (unsigned c = 0; c < 4u; ++c) dstLinear[c] = rgba[c];
+            }
+            if (srgb) {
+                dstBytes[0] = EncodeSRGBByte(rgba[0]);
+                dstBytes[1] = EncodeSRGBByte(rgba[1]);
+                dstBytes[2] = EncodeSRGBByte(rgba[2]);
+                dstBytes[3] = EncodeUnormByte(rgba[3]);
+            } else {
+                for (unsigned c = 0; c < 4u; ++c) dstBytes[c] = EncodeUnormByte(rgba[c]);
+            }
+        }
+    } // namespace
+
     std::shared_ptr<const DecodedImage> DecodeImage(std::span<const uint8_t> bytes,
         const ImageDecodeOptions& options, std::string* error) {
         auto fail = [&](const char* reason) -> std::shared_ptr<const DecodedImage> { if (error) *error = reason; return {}; };
@@ -214,12 +276,157 @@ namespace Kite {
         image->Mips.push_back(std::move(base));
         const bool resize = options.MaxResolution && (static_cast<uint32_t>(width) > options.MaxResolution || static_cast<uint32_t>(height) > options.MaxResolution);
         if (!options.GenerateMips && !options.AlphaWeighted && !resize) return image;
+        // Fast 2x2 hierarchical mip chain + sRGB LUT for 8-bit power-of-two images without alpha-weighted bleed.
+        if (!hdr && !options.ForceFloat && !options.AlphaWeighted &&
+            (IsPowerOfTwo(static_cast<uint32_t>(width)) && IsPowerOfTwo(static_cast<uint32_t>(height)))) {
+            const auto& srgbLut = GetSRGBToLinearLUT();
+            const auto& srcBytes = image->Mips.front().Pixels;
+            const uint32_t srcW = static_cast<uint32_t>(width);
+            const uint32_t srcH = static_cast<uint32_t>(height);
+
+            uint32_t firstW = srcW;
+            uint32_t firstH = srcH;
+            while (options.MaxResolution && (firstW > options.MaxResolution || firstH > options.MaxResolution) &&
+                   (firstW > 1u || firstH > 1u)) {
+                firstW = (std::max)(1u, firstW / 2u);
+                firstH = (std::max)(1u, firstH / 2u);
+            }
+
+            std::vector<ImageMipData> levels;
+            std::vector<float> curLinear;
+            const size_t firstPixelCount = static_cast<size_t>(firstW) * firstH;
+            const bool needLinearBuffer = options.GenerateMips && (firstW > 1u || firstH > 1u);
+
+            if (firstW == srcW && firstH == srcH && !options.RenormalizeNormals) {
+                if (needLinearBuffer) {
+                    curLinear.resize(firstPixelCount * 4u);
+                    if (options.SRGB) {
+                        for (size_t i = 0; i < firstPixelCount; ++i) {
+                            const size_t idx = i * 4u;
+                            curLinear[idx + 0u] = srgbLut[srcBytes[idx + 0u]];
+                            curLinear[idx + 1u] = srgbLut[srcBytes[idx + 1u]];
+                            curLinear[idx + 2u] = srgbLut[srcBytes[idx + 2u]];
+                            curLinear[idx + 3u] = static_cast<float>(srcBytes[idx + 3u]) * (1.0f / 255.0f);
+                        }
+                    } else {
+                        for (size_t i = 0; i < firstPixelCount * 4u; ++i) {
+                            curLinear[i] = static_cast<float>(srcBytes[i]) * (1.0f / 255.0f);
+                        }
+                    }
+                }
+                levels.push_back(std::move(image->Mips.front()));
+            } else {
+                ImageMipData firstMip{firstW, firstH};
+                firstMip.Pixels.resize(firstPixelCount * 4u);
+                if (needLinearBuffer) curLinear.resize(firstPixelCount * 4u);
+                const uint32_t blockW = srcW / firstW;
+                const uint32_t blockH = srcH / firstH;
+                const float invCount = 1.0f / static_cast<float>(blockW * blockH);
+
+                for (uint32_t y = 0; y < firstH; ++y) {
+                    const uint32_t sy0 = y * blockH;
+                    for (uint32_t x = 0; x < firstW; ++x) {
+                        const uint32_t sx0 = x * blockW;
+                        const size_t dstIdx = (static_cast<size_t>(y) * firstW + x) * 4u;
+                        float* dstLin = needLinearBuffer ? (curLinear.data() + dstIdx) : nullptr;
+                        if (options.RenormalizeNormals) {
+                            float nsum[3]{};
+                            for (uint32_t dy = 0; dy < blockH; ++dy) {
+                                const size_t rowBase = (static_cast<size_t>(sy0 + dy) * srcW + sx0) * 4u;
+                                for (uint32_t dx = 0; dx < blockW; ++dx) {
+                                    const size_t sIdx = rowBase + dx * 4u;
+                                    const float nx = static_cast<float>(srcBytes[sIdx + 0u]) * (2.0f / 255.0f) - 1.0f;
+                                    const float ny = static_cast<float>(srcBytes[sIdx + 1u]) * (2.0f / 255.0f) - 1.0f;
+                                    const float nz = std::sqrt((std::max)(0.0f, 1.0f - nx * nx - ny * ny));
+                                    nsum[0] += nx;
+                                    nsum[1] += ny;
+                                    nsum[2] += nz;
+                                }
+                            }
+                            WriteNormalizedNormal(nsum, firstMip.Pixels.data() + dstIdx, dstLin);
+                        } else {
+                            float rgba[4]{};
+                            for (uint32_t dy = 0; dy < blockH; ++dy) {
+                                const size_t rowBase = (static_cast<size_t>(sy0 + dy) * srcW + sx0) * 4u;
+                                for (uint32_t dx = 0; dx < blockW; ++dx) {
+                                    const size_t sIdx = rowBase + dx * 4u;
+                                    if (options.SRGB) {
+                                        rgba[0] += srgbLut[srcBytes[sIdx + 0u]];
+                                        rgba[1] += srgbLut[srcBytes[sIdx + 1u]];
+                                        rgba[2] += srgbLut[srcBytes[sIdx + 2u]];
+                                    } else {
+                                        rgba[0] += static_cast<float>(srcBytes[sIdx + 0u]) * (1.0f / 255.0f);
+                                        rgba[1] += static_cast<float>(srcBytes[sIdx + 1u]) * (1.0f / 255.0f);
+                                        rgba[2] += static_cast<float>(srcBytes[sIdx + 2u]) * (1.0f / 255.0f);
+                                    }
+                                    rgba[3] += static_cast<float>(srcBytes[sIdx + 3u]) * (1.0f / 255.0f);
+                                }
+                            }
+                            for (unsigned c = 0; c < 4u; ++c) rgba[c] *= invCount;
+                            WriteLinearColor(rgba, options.SRGB, firstMip.Pixels.data() + dstIdx, dstLin);
+                        }
+                    }
+                }
+                levels.push_back(std::move(firstMip));
+            }
+
+            if (options.GenerateMips) {
+                uint32_t curW = firstW;
+                uint32_t curH = firstH;
+                std::vector<float> nextLinear;
+                while (curW > 1u || curH > 1u) {
+                    const uint32_t nextW = (std::max)(1u, curW / 2u);
+                    const uint32_t nextH = (std::max)(1u, curH / 2u);
+                    const uint32_t stepX = (curW == nextW) ? 1u : 2u;
+                    const uint32_t stepY = (curH == nextH) ? 1u : 2u;
+                    const float invStep = 1.0f / static_cast<float>(stepX * stepY);
+                    const size_t nextPixels = static_cast<size_t>(nextW) * nextH;
+                    ImageMipData mip{nextW, nextH};
+                    mip.Pixels.resize(nextPixels * 4u);
+                    const bool keepNextLinear = (nextW > 1u || nextH > 1u);
+                    if (keepNextLinear) nextLinear.resize(nextPixels * 4u);
+
+                    for (uint32_t y = 0; y < nextH; ++y) {
+                        const uint32_t sy = y * stepY;
+                        for (uint32_t x = 0; x < nextW; ++x) {
+                            const uint32_t sx = x * stepX;
+                            const size_t dstIdx = (static_cast<size_t>(y) * nextW + x) * 4u;
+                            float accum[4]{};
+                            for (uint32_t dy = 0; dy < stepY; ++dy) {
+                                const size_t rowIdx = (static_cast<size_t>(sy + dy) * curW + sx) * 4u;
+                                for (uint32_t dx = 0; dx < stepX; ++dx) {
+                                    const size_t sIdx = rowIdx + dx * 4u;
+                                    accum[0] += curLinear[sIdx + 0u];
+                                    accum[1] += curLinear[sIdx + 1u];
+                                    accum[2] += curLinear[sIdx + 2u];
+                                    accum[3] += curLinear[sIdx + 3u];
+                                }
+                            }
+                            float* dstLin = keepNextLinear ? (nextLinear.data() + dstIdx) : nullptr;
+                            if (options.RenormalizeNormals) {
+                                WriteNormalizedNormal(accum, mip.Pixels.data() + dstIdx, dstLin);
+                            } else {
+                                for (unsigned c = 0; c < 4u; ++c) accum[c] *= invStep;
+                                WriteLinearColor(accum, options.SRGB, mip.Pixels.data() + dstIdx, dstLin);
+                            }
+                        }
+                    }
+                    levels.push_back(std::move(mip));
+                    curW = nextW;
+                    curH = nextH;
+                    if (keepNextLinear) curLinear.swap(nextLinear);
+                }
+            }
+            image->Mips = std::move(levels);
+            return image;
+        }
+
+        const auto& srgbLut = GetSRGBToLinearLUT();
         const auto& source = image->Mips.front().Pixels;
         auto sample = [&](size_t index, unsigned channel) {
             if (hdr) { float value; std::memcpy(&value, source.data() + (index * 4 + channel) * sizeof(float), sizeof(value)); return static_cast<double>(value); }
-            double value = source[index * 4 + channel] / 255.0;
-            if (options.SRGB && channel < 3) value = value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
-            return value;
+            if (options.SRGB && channel < 3) return static_cast<double>(srgbLut[source[index * 4 + channel]]);
+            return source[index * 4 + channel] / 255.0;
         };
         double transparent[3]{1, 1, 1}, totalAlpha = 0, sums[3]{};
         if (options.AlphaWeighted && !options.RenormalizeNormals) {
@@ -301,12 +508,21 @@ namespace Kite {
         const auto sourceKey = std::to_string(FileSystem::GetSourceGeneration()) + ":" + canonical.generic_string();
         const auto key = sourceKey + "|" + ImageInterpretationKey(options);
         auto bytes = FileSystem::ReadBinaryFile(source);
-        std::lock_guard lock(mutex);
-        auto& entry = entries[key]; entry.Used = ++clock;
         const auto revision = ImageContentRevision(bytes);
-        if (!bytes.empty() && entry.Data.Image && entry.Data.Revision == revision) return entry.Data;
+        {
+            std::lock_guard lock(mutex);
+            if (auto found = entries.find(key); found != entries.end()) {
+                found->second.Used = ++clock;
+                if (!bytes.empty() && found->second.Data.Image && found->second.Data.Revision == revision) {
+                    return found->second.Data;
+                }
+            }
+        }
         std::string failure;
         auto image = DecodeImage(bytes, options, &failure);
+        std::lock_guard lock(mutex);
+        auto& entry = entries[key];
+        entry.Used = ++clock;
         if (image) {
             entry.Data = {sourceKey, {}, {}, revision, std::move(image), false};
             entry.Data.RequestKey = key;

@@ -9,10 +9,13 @@
 #include <Kite/Entity.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/RenderService.hpp>
+#include <atomic>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace Kite {
 
@@ -71,11 +74,20 @@ namespace Kite {
         bool IsLastMaterialDecalEligible() const { return m_LastMaterialDecalEligible; }
         const std::string& GetLastMaterialDecalSummary() const { return m_LastMaterialDecalSummary; }
         void UpdateMaterialPreview(const MaterialComponent& mat);
+        bool IsLoadingTextures() const noexcept { return m_TexturePreloadPending; }
+        void FlushTexturePreload();
 
         void RenderPreviewViewport();
         void OnImGuiRender(bool* p_open = nullptr);
 
     private:
+        struct PendingTexturePreload {
+            uint64_t Generation = 0;
+            std::string Signature;
+            std::vector<std::future<void>> Jobs;
+            std::atomic<size_t> Remaining{0};
+        };
+
         std::string m_RenderDiagnostic;
         EffectiveRouteReport m_LastEffectiveRoute{};
         bool m_LastMaterialDecalEligible = true;
@@ -83,6 +95,10 @@ namespace Kite {
         void RefreshMaterialDecalEligibility(const std::filesystem::path& assetPath);
         void RenderPreview(float width, float height);
         void RebuildPreviewScene();
+        void StartMaterialTexturePreload(const MaterialComponent& mat);
+        void PollMaterialTexturePreload();
+        void ApplyPreviewMaterialToEntity();
+        void RetirePendingPreloads(bool waitForCompletion);
         bool IsMaterialPreview() const;
         void SyncMatchedSceneLighting();
         void ClearMatchedSceneLighting();
@@ -155,6 +171,11 @@ namespace Kite {
         float m_ObjectPitch = 0.0f;
         MaterialComponent m_ActiveMaterial;
         bool m_SceneNeedsRebuild = true;
+        bool m_TexturePreloadPending = false;
+        uint64_t m_TexturePreloadGeneration = 0;
+        std::string m_PreloadedTextureSignature;
+        std::shared_ptr<PendingTexturePreload> m_PendingPreload;
+        std::vector<std::shared_ptr<PendingTexturePreload>> m_RetiredPreloads;
 
         // Studio Light controls (Godot parity)
         bool m_EnableKeyLight = true;

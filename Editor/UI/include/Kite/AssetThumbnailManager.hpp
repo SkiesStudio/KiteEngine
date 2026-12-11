@@ -1,10 +1,13 @@
 #pragma once
 #include <Kite/Types.hpp>
+#include <Kite/DecodedImage.hpp>
 #include <Kite/GuiTextureLease.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <glm/glm.hpp>
 #include <filesystem>
+#include <future>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <vector>
 #include <memory>
@@ -63,8 +66,23 @@ namespace Kite {
         size_t GetPendingCount() const { return m_PendingQueue.size(); }
 
     private:
+        struct PendingImageRequest {
+            std::string CacheKey;
+            std::filesystem::path AssetPath;
+            std::filesystem::path ImagePath;
+            uint64_t Generation = 0;
+        };
+        struct PendingImageJob {
+            std::string CacheKey;
+            std::filesystem::path AssetPath;
+            uint64_t Generation = 0;
+            std::future<ImageSourceData> Future;
+        };
+
         void RetireTextures(std::vector<uint64_t> handles,
                             std::vector<std::shared_ptr<RHI::RHITexture>> textures);
+        void PumpImageDecodeQueue();
+        void DrainReadyImageJobs(size_t maxUploads);
         bool RenderThumbnail(const std::filesystem::path& path, uint64_t& outTexHandle, AssetCachedMeta& outMeta);
         uint64_t GetRevision(const std::filesystem::path& path) const;
 
@@ -82,7 +100,12 @@ namespace Kite {
         std::unordered_map<std::string, uint64_t> m_AssetRevisions;
         std::unordered_map<std::string, std::vector<std::filesystem::path>> m_SourceDependencies;
         static constexpr size_t MaxCacheEntries = 256;
+        static constexpr size_t MaxConcurrentImageDecodes = 4;
         std::vector<std::filesystem::path> m_PendingQueue;
+        std::unordered_set<std::string> m_PendingImageKeys;
+        std::vector<PendingImageRequest> m_PendingImageQueue;
+        std::vector<PendingImageJob> m_PendingImageJobs;
+        uint64_t m_ImageJobGeneration = 0;
 
         const u32 m_ThumbnailResolution = 128;
         const size_t m_MaxGenerationsPerFrame = 6;

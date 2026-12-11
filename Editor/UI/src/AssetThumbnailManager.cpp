@@ -25,6 +25,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
+#include <chrono>
 
 namespace Kite {
 
@@ -67,6 +68,11 @@ namespace Kite {
         if (qIt != m_PendingQueue.end()) {
             m_PendingQueue.erase(qIt);
         }
+        m_PendingImageKeys.erase(key);
+        m_PendingImageQueue.erase(
+            std::remove_if(m_PendingImageQueue.begin(), m_PendingImageQueue.end(),
+                [&](const PendingImageRequest& req) { return req.CacheKey == key; }),
+            m_PendingImageQueue.end());
 
         RetireTextures(std::move(handles), std::move(textures));
     }
@@ -91,6 +97,16 @@ namespace Kite {
     }
 
     void AssetThumbnailManager::Clear() {
+        ++m_ImageJobGeneration;
+        m_PendingImageKeys.clear();
+        m_PendingImageQueue.clear();
+        auto jobs = std::move(m_PendingImageJobs);
+        m_PendingImageJobs.clear();
+        for (auto& job : jobs) {
+            if (job.Future.valid()) {
+                job.Future.wait();
+            }
+        }
         m_GuiThumbnails.clear();
         std::vector<uint64_t> handles;
         std::vector<std::shared_ptr<RHI::RHITexture>> textures;
@@ -176,24 +192,22 @@ namespace Kite {
         }
 
         if (!imagePath.empty()) {
-            const auto source = LoadImageSource(imagePath, {});
+            DrainReadyImageJobs(m_MaxGenerationsPerFrame);
+            if (auto it = m_ThumbnailCache.find(key); it != m_ThumbnailCache.end()) {
+                if (auto lease = m_GuiThumbnails.find(key); lease != m_GuiThumbnails.end() && lease->second.IsValid()) {
+                    return lease->second.GetID();
+                }
+                if (it->second != 0) {
+                    return it->second;
+                }
+            }
             if (!RHI::RHIDevice::Get().IsNativeReady()) return 0;
-            std::shared_ptr<RHI::RHITexture> texture;
-            const auto uploadFn = [&] {
-                if (!RHI::RHIDevice::Get().CanCreateResources()) return;
-                texture = ImageTextureCache::GetNative(source);
-            };
-            if (m_ImGuiLayer) m_ImGuiLayer->ExecuteOnOwnerThread(uploadFn);
-            else ImGuiLayer::ExecuteOnActiveOwnerThread(uploadFn);
-            if (!texture) return 0;
-            auto old = m_RHIThumbnails.find(key); auto registration = m_GuiThumbnails.find(key);
-            if (old != m_RHIThumbnails.end() && old->second == texture && registration != m_GuiThumbnails.end() && registration->second.IsValid()) return registration->second.GetID();
-            auto token = m_TextureRegistrar ? m_TextureRegistrar(*texture) : GuiTextureLease{};
-            if (!token.IsValid()) return 0;
-            const auto id = token.GetID();
-            m_ThumbnailDimensions[key] = {texture->GetWidth(), texture->GetHeight()};
-            m_AssetRevisions[key] = GetRevision(path);
-            m_GuiThumbnails[key] = std::move(token); m_RHIThumbnails[key] = std::move(texture); m_ThumbnailCache[key] = id; return id;
+            if (!m_PendingImageKeys.contains(key) && m_PendingImageKeys.size() < MaxCacheEntries) {
+                m_PendingImageKeys.insert(key);
+                m_PendingImageQueue.push_back({key, path, imagePath, m_ImageJobGeneration});
+            }
+            PumpImageDecodeQueue();
+            return 0;
         }
 
 
@@ -218,8 +232,93 @@ namespace Kite {
         return 0;
     }
 
+    void AssetThumbnailManager::PumpImageDecodeQueue() {
+        while (!m_PendingImageQueue.empty() && m_PendingImageJobs.size() < MaxConcurrentImageDecodes) {
+            PendingImageRequest req = std::move(m_PendingImageQueue.front());
+            m_PendingImageQueue.erase(m_PendingImageQueue.begin());
+            if (req.Generation != m_ImageJobGeneration || !m_PendingImageKeys.contains(req.CacheKey)) {
+                continue;
+            }
+            if (m_ThumbnailCache.contains(req.CacheKey)) {
+                m_PendingImageKeys.erase(req.CacheKey);
+                continue;
+            }
+            ImageDecodeOptions opts{};
+            opts.FlipVertically = false;
+            opts.SRGB = true;
+            opts.GenerateMips = false;
+            opts.MaxResolution = m_ThumbnailResolution;
+            opts.UsageHint = ImageUsageHint::Color_sRGB;
+            auto future = std::async(std::launch::async, [p = std::move(req.ImagePath), opts]() {
+                return LoadImageSource(p, opts);
+            });
+            m_PendingImageJobs.push_back({std::move(req.CacheKey), std::move(req.AssetPath), req.Generation, std::move(future)});
+        }
+    }
+
+    void AssetThumbnailManager::DrainReadyImageJobs(size_t maxUploads) {
+        if (m_PendingImageJobs.empty() || !RHI::RHIDevice::Get().IsNativeReady()) return;
+        size_t uploaded = 0;
+        for (size_t i = 0; i < m_PendingImageJobs.size() && uploaded < maxUploads;) {
+            auto& job = m_PendingImageJobs[i];
+            if (!job.Future.valid()) {
+                m_PendingImageKeys.erase(job.CacheKey);
+                m_PendingImageJobs.erase(m_PendingImageJobs.begin() + static_cast<ptrdiff_t>(i));
+                continue;
+            }
+            if (job.Future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                ++i;
+                continue;
+            }
+            PendingImageJob finished = std::move(job);
+            m_PendingImageJobs.erase(m_PendingImageJobs.begin() + static_cast<ptrdiff_t>(i));
+
+            ImageSourceData source = finished.Future.get();
+            const bool active = (finished.Generation == m_ImageJobGeneration) && m_PendingImageKeys.erase(finished.CacheKey) > 0;
+            if (!active || m_ThumbnailCache.contains(finished.CacheKey)) {
+                continue;
+            }
+
+            while (m_ThumbnailCache.size() >= MaxCacheEntries) {
+                InvalidateThumbnail(m_ThumbnailCache.begin()->first);
+            }
+
+            std::shared_ptr<RHI::RHITexture> texture;
+            const auto uploadFn = [&] {
+                if (!RHI::RHIDevice::Get().CanCreateResources()) return;
+                texture = ImageTextureCache::GetNative(source);
+            };
+            if (m_ImGuiLayer) m_ImGuiLayer->ExecuteOnOwnerThread(uploadFn);
+            else ImGuiLayer::ExecuteOnActiveOwnerThread(uploadFn);
+
+            if (!texture) {
+                m_ThumbnailCache[finished.CacheKey] = 0;
+                m_AssetRevisions[finished.CacheKey] = GetRevision(finished.AssetPath);
+                ++uploaded;
+                continue;
+            }
+            auto token = m_TextureRegistrar ? m_TextureRegistrar(*texture) : GuiTextureLease{};
+            if (!token.IsValid()) {
+                m_ThumbnailCache[finished.CacheKey] = 0;
+                m_AssetRevisions[finished.CacheKey] = GetRevision(finished.AssetPath);
+                ++uploaded;
+                continue;
+            }
+            const auto id = token.GetID();
+            m_ThumbnailDimensions[finished.CacheKey] = {texture->GetWidth(), texture->GetHeight()};
+            m_AssetRevisions[finished.CacheKey] = GetRevision(finished.AssetPath);
+            m_GuiThumbnails[finished.CacheKey] = std::move(token);
+            m_RHIThumbnails[finished.CacheKey] = std::move(texture);
+            m_ThumbnailCache[finished.CacheKey] = id;
+            ++uploaded;
+        }
+    }
+
     void AssetThumbnailManager::OnUpdate() {
-        if (!RHI::RHIDevice::Get().IsNativeReady() || m_PendingQueue.empty()) return;
+        if (!RHI::RHIDevice::Get().IsNativeReady()) return;
+        DrainReadyImageJobs(m_MaxGenerationsPerFrame);
+        PumpImageDecodeQueue();
+        if (m_PendingQueue.empty()) return;
 
         size_t count = 0;
         while (!m_PendingQueue.empty() && count < m_MaxGenerationsPerFrame) {

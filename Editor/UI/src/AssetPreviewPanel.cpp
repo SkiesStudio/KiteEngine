@@ -35,6 +35,7 @@
 #include <Kite/SceneHierarchyPanel.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneExtraction.hpp>
+#include <Kite/ImageSource.hpp>
 #include <Kite/Log.hpp>
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -51,6 +52,61 @@ namespace Kite {
             return RHI::RHIDevice::Get().IsNativeReady() && material.SurfaceType == SurfaceType::Transparent &&
                 !material.UseCustomShader && !material.UseMaterialGraph && material.RefractionEnabled;
         }
+
+        struct PreviewTextureSpec {
+            std::string Path;
+            bool ColorSRGB = false;
+        };
+
+        std::pair<std::vector<PreviewTextureSpec>, std::string> CollectPreviewTextures(const MaterialComponent& mat) {
+            std::vector<PreviewTextureSpec> specs;
+            std::string signature;
+            if (mat.UseMaterialGraph || mat.UseCustomShader) {
+                return {specs, signature};
+            }
+            const bool packedORM = (mat.TextureMode == TextureMode::PackedORM || mat.UseORMMap) && !mat.ORMPath.empty();
+            auto append = [&](bool enabled, const std::string& path, bool srgb) {
+                if (!enabled || path.empty()) return;
+                signature += (srgb ? "C:" : "L:");
+                signature += path;
+                signature.push_back('|');
+                for (const auto& existing : specs) {
+                    if (existing.Path == path && existing.ColorSRGB == srgb) return;
+                }
+                specs.push_back({path, srgb});
+            };
+            append(mat.UseAlbedoMap, mat.AlbedoPath, true);
+            append(mat.UseNormalMap, mat.NormalPath, false);
+            append(packedORM, mat.ORMPath, false);
+            append(!packedORM && mat.UseRoughnessMap, mat.RoughnessPath, false);
+            append(!packedORM && mat.UseMetallicMap, mat.MetallicPath, false);
+            append(!packedORM && mat.UseAOMap, mat.AOPath, false);
+            append(mat.UseEmissiveMap, mat.EmissivePath, true);
+            append(mat.UseClearcoatMap, mat.ClearcoatPath, false);
+            append(mat.UseAnisotropyFlowMap, mat.AnisotropyFlowPath, false);
+            append(mat.UseDetailNormalMap, mat.DetailNormalPath, false);
+            append(mat.UseDetailMaskMap, mat.DetailMaskPath, false);
+            append(mat.UseHeightMap, mat.HeightPath, false);
+            return {specs, signature};
+        }
+
+        MaterialComponent StripPreviewTextureMaps(MaterialComponent mat) {
+            mat.MaterialAsset.reset();
+            mat.RHIMaterialAsset.reset();
+            mat.UseAlbedoMap = false; mat.AlbedoPath.clear();
+            mat.UseNormalMap = false; mat.NormalPath.clear();
+            mat.UseORMMap = false; mat.ORMPath.clear();
+            mat.UseRoughnessMap = false; mat.RoughnessPath.clear();
+            mat.UseMetallicMap = false; mat.MetallicPath.clear();
+            mat.UseAOMap = false; mat.AOPath.clear();
+            mat.UseEmissiveMap = false; mat.EmissivePath.clear();
+            mat.UseClearcoatMap = false; mat.ClearcoatPath.clear();
+            mat.UseAnisotropyFlowMap = false; mat.AnisotropyFlowPath.clear();
+            mat.UseDetailNormalMap = false; mat.DetailNormalPath.clear();
+            mat.UseDetailMaskMap = false; mat.DetailMaskPath.clear();
+            mat.UseHeightMap = false; mat.HeightPath.clear();
+            return mat;
+        }
     }
 
     AssetPreviewPanel::AssetPreviewPanel() = default;
@@ -59,6 +115,7 @@ namespace Kite {
         ShutdownPreview();
     }
     void AssetPreviewPanel::ShutdownPreview() {
+        RetirePendingPreloads(true);
         m_MatchedEnvEntities.clear();
         m_HasMatchedSceneLights = false;
         m_PreviewLight = {};
@@ -67,6 +124,109 @@ namespace Kite {
             m_PreviewScene->Clear();
             m_PreviewScene.reset();
         }
+    }
+
+    void AssetPreviewPanel::RetirePendingPreloads(bool waitForCompletion) {
+        ++m_TexturePreloadGeneration;
+        m_TexturePreloadPending = false;
+        if (m_PendingPreload) {
+            m_RetiredPreloads.push_back(std::move(m_PendingPreload));
+        }
+        if (waitForCompletion) {
+            for (auto& preload : m_RetiredPreloads) {
+                if (!preload) continue;
+                for (auto& fut : preload->Jobs) {
+                    if (fut.valid()) fut.wait();
+                }
+            }
+            m_RetiredPreloads.clear();
+        } else {
+            m_RetiredPreloads.erase(
+                std::remove_if(m_RetiredPreloads.begin(), m_RetiredPreloads.end(),
+                    [](const auto& preload) {
+                        return !preload || preload->Remaining.load(std::memory_order_acquire) == 0;
+                    }),
+                m_RetiredPreloads.end());
+        }
+    }
+
+    void AssetPreviewPanel::StartMaterialTexturePreload(const MaterialComponent& mat) {
+        auto [specs, signature] = CollectPreviewTextures(mat);
+        if (signature.empty()) {
+            RetirePendingPreloads(false);
+            m_PreloadedTextureSignature.clear();
+            return;
+        }
+        if (signature == m_PreloadedTextureSignature && !m_TexturePreloadPending) {
+            return;
+        }
+        if (m_PendingPreload && m_PendingPreload->Signature == signature) {
+            return;
+        }
+
+        RetirePendingPreloads(false);
+        auto preload = std::make_shared<PendingTexturePreload>();
+        preload->Generation = m_TexturePreloadGeneration;
+        preload->Signature = std::move(signature);
+        preload->Remaining.store(specs.size(), std::memory_order_release);
+        preload->Jobs.reserve(specs.size());
+
+        for (const auto& spec : specs) {
+            ImageDecodeOptions opts{};
+            opts.FlipVertically = true;
+            opts.SRGB = spec.ColorSRGB;
+            opts.GenerateMips = true;
+            opts.UsageHint = spec.ColorSRGB ? ImageUsageHint::Color_sRGB : ImageUsageHint::Auto;
+            preload->Jobs.push_back(std::async(std::launch::async,
+                [preload, path = spec.Path, opts]() {
+                    LoadImageSource(PathFromUtf8(path), opts);
+                    preload->Remaining.fetch_sub(1, std::memory_order_acq_rel);
+                }));
+        }
+
+        m_TexturePreloadPending = true;
+        m_PendingPreload = std::move(preload);
+    }
+
+    void AssetPreviewPanel::ApplyPreviewMaterialToEntity() {
+        if (!m_PreviewEntity || !m_PreviewScene || !m_PreviewEntity.HasComponent<MaterialComponent>()) {
+            return;
+        }
+        auto& comp = m_PreviewEntity.GetComponent<MaterialComponent>();
+        comp = m_TexturePreloadPending ? StripPreviewTextureMaps(m_ActiveMaterial) : m_ActiveMaterial;
+        comp.SyncToRHI();
+    }
+
+    void AssetPreviewPanel::PollMaterialTexturePreload() {
+        m_RetiredPreloads.erase(
+            std::remove_if(m_RetiredPreloads.begin(), m_RetiredPreloads.end(),
+                [](const auto& preload) {
+                    return !preload || preload->Remaining.load(std::memory_order_acquire) == 0;
+                }),
+            m_RetiredPreloads.end());
+
+        if (!m_PendingPreload) {
+            m_TexturePreloadPending = false;
+            return;
+        }
+        if (m_PendingPreload->Remaining.load(std::memory_order_acquire) == 0) {
+            for (auto& fut : m_PendingPreload->Jobs) {
+                if (fut.valid()) fut.get();
+            }
+            m_PreloadedTextureSignature = m_PendingPreload->Signature;
+            m_PendingPreload.reset();
+            m_TexturePreloadPending = false;
+            ApplyPreviewMaterialToEntity();
+        }
+    }
+
+    void AssetPreviewPanel::FlushTexturePreload() {
+        if (m_PendingPreload) {
+            for (auto& fut : m_PendingPreload->Jobs) {
+                if (fut.valid()) fut.wait();
+            }
+        }
+        PollMaterialTexturePreload();
     }
 
     void AssetPreviewPanel::UpdatePreviewLighting() {
@@ -142,6 +302,8 @@ namespace Kite {
         m_LastMaterialDecalEligible = true;
         m_LastMaterialDecalSummary.clear();
         if (assetPath.empty() || !std::filesystem::exists(assetPath)) {
+            RetirePendingPreloads(false);
+            m_PreloadedTextureSignature.clear();
             m_HasAsset = false;
             m_IsPrefab = false;
             m_CurrentPackage = {};
@@ -154,6 +316,10 @@ namespace Kite {
 
         const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(assetPath)) : AssetKind::Unknown;
         bool isMaterial = (dslKind == AssetKind::Material);
+        if (!isMaterial) {
+            RetirePendingPreloads(false);
+            m_PreloadedTextureSignature.clear();
+        }
         bool isPrefab = (dslKind == AssetKind::Prefab);
         bool is3D = (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
             isMaterial || isPrefab || (dslKind == AssetKind::Mesh));
@@ -226,6 +392,8 @@ namespace Kite {
                 m_Zoom = 1.0f;
                 m_PanOffset = glm::vec3(0.0f);
                 m_ActiveMaterial = mat;
+                m_PreloadedTextureSignature.clear();
+                StartMaterialTexturePreload(mat);
                 RefreshMaterialDecalEligibility(assetPath);
                 m_SceneNeedsRebuild = true;
                 return;
@@ -478,10 +646,9 @@ namespace Kite {
     void AssetPreviewPanel::UpdateMaterialPreview(const MaterialComponent& mat) {
         const bool backdropChanged = UsesRefractionPreview(m_ActiveMaterial) != UsesRefractionPreview(mat);
         m_ActiveMaterial = mat;
+        StartMaterialTexturePreload(mat);
         if (!backdropChanged && m_PreviewEntity && m_PreviewScene && m_PreviewEntity.HasComponent<MaterialComponent>()) {
-            auto& comp = m_PreviewEntity.GetComponent<MaterialComponent>();
-            comp = mat;
-            comp.SyncToRHI();
+            ApplyPreviewMaterialToEntity();
         } else {
             m_SceneNeedsRebuild = true;
         }
@@ -807,7 +974,8 @@ namespace Kite {
                     break;
             }
 
-            auto& matComp = m_PreviewEntity.AddComponent<MaterialComponent>(m_ActiveMaterial);
+            auto& matComp = m_PreviewEntity.AddComponent<MaterialComponent>(
+                m_TexturePreloadPending ? StripPreviewTextureMaps(m_ActiveMaterial) : m_ActiveMaterial);
             matComp.SyncToRHI();
             if (UsesRefractionPreview(matComp)) {
                 // ImGui's checkerboard is drawn after the viewport. Put an opaque
@@ -867,6 +1035,8 @@ namespace Kite {
 
     void AssetPreviewPanel::RenderPreview(float width, float height) {
         if (!m_HasAsset) return;
+
+        PollMaterialTexturePreload();
 
         if (m_SceneNeedsRebuild || !m_PreviewScene) {
             RebuildPreviewScene();
@@ -1037,7 +1207,19 @@ namespace Kite {
                 if (rhiTexID != 0) {
                     glm::vec2 uv0 = m_RHIViewport->GetUV0();
                     glm::vec2 uv1 = m_RHIViewport->GetUV1();
+                    const ImVec2 imgMin = ImGui::GetCursorScreenPos();
                     ImGui::Image((ImTextureID)(intptr_t)rhiTexID, ImVec2(availW, viewportH), ImVec2(uv0.x, uv0.y), ImVec2(uv1.x, uv1.y));
+                    if (m_TexturePreloadPending) {
+                        ImDrawList* dl = ImGui::GetWindowDrawList();
+                        const char* loadingLabel = "Loading textures...";
+                        const ImVec2 txtSz = ImGui::CalcTextSize(loadingLabel);
+                        const ImVec2 pad(10.0f, 5.0f);
+                        const float badgeH = txtSz.y + pad.y * 2.0f;
+                        const ImVec2 boxMin(imgMin.x + 8.0f, imgMin.y + viewportH - badgeH - 8.0f);
+                        const ImVec2 boxMax(boxMin.x + txtSz.x + pad.x * 2.0f, boxMin.y + badgeH);
+                        dl->AddRectFilled(boxMin, boxMax, IM_COL32(20, 20, 20, 205), 4.0f);
+                        dl->AddText(ImVec2(boxMin.x + pad.x, boxMin.y + pad.y), IM_COL32(228, 168, 72, 255), loadingLabel);
+                    }
                 }
             }
         } else {
