@@ -1,7 +1,7 @@
 # KiteEngine Material & PBR Texture-Set Import Guide
 
 > **Scope:** Authoring reusable standalone `Material` (`.kiteasset`), `MaterialInstance` (`.kiteasset`), and copied PBR texture sets from raw texture folders, Quixel/Fab surface packs, or explicit texture maps via `MaterialImporter` / `KiteCooker import-material`.
-> **Router:** See [`ASSET_IMPORT_GUIDE.md`](ASSET_IMPORT_GUIDE.md) for 3D models (`import-model`), skeletal animation (`import-animation`), and media (`import-media`).
+> **Router & System Guide:** See [`ASSET_IMPORT_GUIDE.md`](ASSET_IMPORT_GUIDE.md) for other asset domains (`import-model`, `import-animation`, `import-media`), and [`MATERIAL_SYSTEM_GUIDE.md`](MATERIAL_SYSTEM_GUIDE.md) for using Materials, `POM` / Nanite `Displacement`, and Terrain surface layers (plus the proposed **M51** Height-map auto-ingest roadmap).
 
 ---
 

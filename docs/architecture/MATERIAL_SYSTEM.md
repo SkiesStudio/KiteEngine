@@ -170,3 +170,10 @@ Particle nodes read `g_KiteParticleContext` populated on [`VFXParticleUber.hlsl`
   - [`TextureCooker`](../../Engine/Cooker/include/Kite/TextureCooker.hpp): Encodes `.kitetex` `KTDC` `TEX2` (BC1–BC7 via `ThirdParty/bc7enc_rdo`, RGBA16F, M37 `.ies` `128×32×1` RGBA16F and `.cube` `32×32×32` RGBA16F LUTs); `ProjectCooker` packages streamed `.kitetex` uncompressed/store-only in `KTPK` v2 for direct range streaming.
   - [`ShaderPrewarmer`](../../Engine/Cooker/include/Kite/ShaderPrewarmer.hpp): Pre-compiles DXIL & SPIR-V `.kiteshader` blobs + reflections across core, `StaticSwitch`, M37, M37B (`VisDeferredTileClassify`, `CSMainSimplePBR`, `CSMainFullExtended`), M39, M44–M46, and M47 (`AuditM47RTShaders` SM `6_6` `<= 64`-DWORD `RayQuery`) shaders, enforcing **zero runtime DXC compilation** in `KiteRuntime.exe`.
   - [`CookGraphBuilder.cpp`](../../Engine/Cooker/src/CookGraphBuilder.cpp) & [`AssetLinter.cpp`](../../Engine/Cooker/src/AssetLinter.cpp): Resolves transitive `MaterialInstance` -> parent -> master -> `MaterialFunction` -> texture dependencies and validates material/geometry/atmosphere/RT lint rules (`M001`–`M004`, `L001`–`L006`, `G001`–`G010`, `F001`–`F007`, `R001`–`R002`) prior to packaging.
+
+---
+
+## 7. Authoring Guide & Proposed M51 Upgrade Roadmap
+
+- **Human & AI Usage Guide:** See [`MATERIAL_SYSTEM_GUIDE.md`](../guides/MATERIAL_SYSTEM_GUIDE.md) for AI Fast Path invariants, Blender/UE5 workflow equivalents, and practical recipes for `POM` / Nanite `Displacement` / Terrain material alignment.
+- **Proposed Upgrade (`Material System 3.0`, M51):** See [`MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN` Architecture](../milestones/MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md) and [`PLAN.md`](../milestones/MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md) for the planned unification of `BaseMaterial3D` Height/POM-Self-Shadow/Tessellation (`GPUMaterialReliefRecord`), `MaterialImporter` `_H`/`_Disp` ingestion, and live `TerrainLayerInfo::MaterialPath` synchronization.
