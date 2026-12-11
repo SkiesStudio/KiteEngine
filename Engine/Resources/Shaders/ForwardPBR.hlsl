@@ -561,9 +561,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     // 4. View Vector
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
     float3 V = normalize(camPos - input.WorldPos);
-    if (dot(N, V) < 0.0) {
-        N = -N;
-    }
+    N = KiteClampShadingNormalToView(N, V, input.NormalWS);
     float NdotV = max(dot(N, V), 0.001);
 
     float3 tangent = input.TangentWS.xyz - N * dot(N, input.TangentWS.xyz);

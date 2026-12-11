@@ -487,9 +487,7 @@ void CSTerrainMaterialEval(uint3 dtid : SV_DispatchThreadID) {
 
     float3 camPos = u_Terrain.CameraPosAndBaseCell.xyz;
     float3 V = normalize(camPos - worldPos);
-    if (dot(nrmWS, V) < 0.0) {
-        nrmWS = -nrmWS;
-    }
+    nrmWS = KiteClampShadingNormalToView(nrmWS, V, V);
 
     out_GBuffer0[px] = float4(saturate(albedo), saturate(ao));
     out_GBuffer1[px] = float4(KiteOctEncodeNormal(nrmWS), clamp(roughness, 0.04, 1.0), saturate(metallic));

@@ -604,9 +604,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float metallic = saturate(surf.Metallic);
     float ao = saturate(surf.AO);
     KiteApplyDecalDBuffer(px, nrmWS, albedo, N, roughness, metallic);
-    if (dot(N, V) < 0.0) {
-        N = -N;
-    }
+    N = KiteClampShadingNormalToView(N, V, nrmWS);
 
     float3 tangent, bitangent;
     KiteBuildShadingBasis(N, tangentWS, tangent, bitangent);

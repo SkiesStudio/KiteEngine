@@ -2,6 +2,7 @@
 #define KITE_SURFACE_LIGHTING_COMMON_INCLUDED
 
 #include "KiteDepthCommon.hlsli"
+#include "SurfaceNormalCommon.hlsli"
 
 // Canonical shared forward PBR surface lighting kernel for both built-in materials
 // (ForwardPBR.hlsl) and authored Material Graph shaders (MaterialSurface.hlsl).
@@ -783,11 +784,8 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     float specularToggle = saturate(input.SpecularToggle);
     float envToggle = saturate(input.EnvToggle);
 
-    float3 N = input.Normal;
     float3 V = input.ViewDir;
-    if (dot(N, V) < 0.0) {
-        N = -N;
-    }
+    float3 N = KiteClampShadingNormalToView(input.Normal, V, V);
     float NdotV = max(dot(N, V), 0.001);
     float3 tangent = input.Tangent;
     float3 bitangent = input.Bitangent;

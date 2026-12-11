@@ -429,9 +429,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace = true
     }
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
     float3 view = KiteSafeNormal(camPos - input.WorldPos, normal);
-    if (dot(normal, view) < 0.0) {
-        normal = -normal;
-    }
+    normal = KiteClampShadingNormalToView(normal, view, input.Normal);
     float3 tangent, bitangent;
     KiteBuildShadingBasis(normal, input.Tangent, tangent, bitangent);
     KiteRotateAnisotropicBasis(tangent, bitangent, surface.AnisotropyRotation);
@@ -918,9 +916,7 @@ float4 PSMainParticle(PSInput input) : SV_Target0 {
         float3 normal = KiteEvaluateWorldNormalFromTBN(KiteResolveParticleVertexNormal(input), input.Tangent, surface.Normal);
         float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
         float3 view = KiteSafeNormal(camPos - input.WorldPos, normal);
-        if (dot(normal, view) < 0.0) {
-            normal = -normal;
-        }
+        normal = KiteClampShadingNormalToView(normal, view, KiteResolveParticleVertexNormal(input));
         float3 tangent, bitangent;
         KiteBuildShadingBasis(normal, input.Tangent, tangent, bitangent);
         KiteRotateAnisotropicBasis(tangent, bitangent, surface.AnisotropyRotation);
