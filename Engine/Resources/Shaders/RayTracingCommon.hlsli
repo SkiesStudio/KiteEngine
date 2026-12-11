@@ -12,6 +12,7 @@
 // =============================================================================
 
 #include "AtmosphereCommon.hlsli"
+#include "SurfaceParallaxCommon.hlsli"
 
 #ifndef KITE_RT_PI
 #define KITE_RT_PI 3.14159265358979323846
@@ -402,10 +403,31 @@ KiteRTHitSurface KiteEvaluateRTHitSurface(
         emissive = mat.SecondaryColor.rgb * mat.SecondaryColor.w;
     }
 
-    s.Albedo = albedo;
+    GPUMaterialReliefRecord relief = g_MaterialReliefRecords[NonUniformResourceIndex(meta.MaterialIndex)];
+    uint reliefMeta = relief.HeightMapAndMeta.z;
+    float reliefCavity = 1.0;
+    if (((texFlags & KITE_RT_MAT_FLAG_CUTOUT) == 0u) &&
+        (shadingMode == 5u || shadingMode == 6u) &&
+        KiteReliefWantsPOM(reliefMeta)) {
+        bool hasExplicitH = KiteReliefHasExplicitHeightMap(reliefMeta);
+        bool useOrmH = !hasExplicitH && (shadingMode == 6u) && KiteReliefUseORMAlphaHeight(reliefMeta) &&
+                       ((texFlags & (KITE_RT_MAT_FLAG_HAS_ROUGH | KITE_RT_MAT_FLAG_PACKED_ORM)) != 0u);
+        if (hasExplicitH) {
+            float h = saturate(KiteRTSampleBindless2DMip(relief.HeightMapAndMeta.x, samplerIdx, uv, mipLevel).r);
+            reliefCavity = lerp(0.75, 1.0, h);
+        } else if (useOrmH) {
+            float rawAlpha = KiteRTSampleBindless2DMip(mat.TextureIndices0.z, samplerIdx, uv, mipLevel).a;
+            if (rawAlpha < KITE_ORM_ALPHA_HEIGHT_SENTINEL) {
+                reliefCavity = lerp(0.75, 1.0, KiteDecodeORMAlphaHeight(rawAlpha));
+            }
+        }
+    }
+
+    s.WorldNormal = KiteClampShadingNormalToView(worldN, -rayDir, worldN);
+    s.Albedo = float4(albedo.rgb * lerp(1.0, reliefCavity, 0.5), albedo.a);
     s.Roughness = roughness;
     s.Metallic = metallic;
-    s.AO = lerp(1.0, ao, saturate(mat.PBRParams.z));
+    s.AO = lerp(1.0, ao, saturate(mat.PBRParams.z)) * reliefCavity;
     s.Emissive = emissive;
     return s;
 }

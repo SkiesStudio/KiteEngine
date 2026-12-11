@@ -379,6 +379,7 @@ SamplerState g_BindlessSamplers[]   : register(s2600, space9);
 // =============================================================================
 #include "PBRCommon.hlsli"
 #include "ProceduralChecker.hlsli"
+#include "SurfaceParallaxCommon.hlsli"
 #define KITE_HAS_REFRACTION_RESOURCES 1
 #define KITE_HAS_AERIAL_PERSPECTIVE_RESOURCES 1
 #define KITE_FOG_SAMPLER u_ScreenSampler
@@ -453,9 +454,54 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     float metallic  = clamp(u_Params.w, 0.0, 1.0);
 #endif
 
-    // 2. BaseColor / Albedo & Material Property Evaluation
+    // 2. View Vector, UV Evaluation & M51 Unified POM
+    float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
+    float3 V = normalize(camPos - input.WorldPos);
+
+    float2 uv0 = (u_MaterialFlags.y != 0 ? input.TexCoord * u_MaterialUV.xy + u_MaterialUV.zw : input.TexCoord * tileScale + matExtra.xy);
+    float2 uvDX = ddx(uv0);
+    float2 uvDY = ddy(uv0);
+    int surfaceType = (int)(matExtra.w + 0.5);
+    float alphaCutoff = saturate(matExtra.z);
+
+    uint reliefMeta = u_MaterialFlags.z;
+    float pomShadowFactor = 1.0;
+    bool pomApplied = false;
+    float2 pomUV = uv0;
+    if (!ddgiCapture && (surfaceType != 1) && (shadingMode == 5 || shadingMode == 6) && KiteReliefWantsPOM(reliefMeta)) {
+        bool hasExplicitHeight = KiteReliefHasExplicitHeightMap(reliefMeta) && HasMaterialMap(10);
+        bool useOrmHeight = !hasExplicitHeight && (shadingMode == 6) && KiteReliefUseORMAlphaHeight(reliefMeta) && HasMaterialMap(2);
+        if (hasExplicitHeight || useOrmHeight) {
+            float3 sunDirWS = (length(u_SunDirection.xyz) > 0.01) ? normalize(u_SunDirection.xyz) : normalize(float3(0.45, 0.85, 0.25));
+            float pomDepth = 0.0;
+            if (hasExplicitHeight) {
+                pomApplied = KiteEvaluateParallaxOcclusionTex2D(
+                    u_HeightMap, u_Sampler, false,
+                    KiteUnpackReliefMinSteps(reliefMeta), KiteUnpackReliefMaxSteps(reliefMeta),
+                    u_DetailParameters.y, u_DetailParameters.z,
+                    uv0, uvDX, uvDY, V, input.NormalWS, input.TangentWS,
+                    sunDirWS, u_DetailParameters.w,
+                    pomUV, pomDepth, pomShadowFactor);
+            } else {
+                pomApplied = KiteEvaluateParallaxOcclusionTex2D(
+                    u_RoughnessMap, u_Sampler, true,
+                    KiteUnpackReliefMinSteps(reliefMeta), KiteUnpackReliefMaxSteps(reliefMeta),
+                    u_DetailParameters.y, u_DetailParameters.z,
+                    uv0, uvDX, uvDY, V, input.NormalWS, input.TangentWS,
+                    sunDirWS, u_DetailParameters.w,
+                    pomUV, pomDepth, pomShadowFactor);
+            }
+        }
+    }
+
     float2 uv = float2(0.0, 0.0);
     float4 albedo = EvaluateForwardBaseAlbedo(input, colorPrimary, colorSecondary, tileScale, shadingMode, matExtra, uv);
+    if (pomApplied) {
+        uv = pomUV;
+        if (HasMaterialMap(0)) {
+            albedo = u_AlbedoMap.SampleGrad(u_Sampler, uv, uvDX, uvDY) * colorPrimary;
+        }
+    }
     float ao = 1.0;
     float3 emissive = float3(0.0, 0.0, 0.0);
 
@@ -464,30 +510,30 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
             emissive = colorSecondary.rgb * colorSecondary.w;
         }
     } else if (shadingMode == 5) {
-        roughness = (HasMaterialMap(2) ? u_RoughnessMap.Sample(u_Sampler, uv).r : 1.0) * roughness;
+        roughness = (HasMaterialMap(2) ? (pomApplied ? u_RoughnessMap.SampleGrad(u_Sampler, uv, uvDX, uvDY).r : u_RoughnessMap.Sample(u_Sampler, uv).r) : 1.0) * roughness;
         roughness = clamp(roughness, 0.04, 1.0);
 
-        metallic = (HasMaterialMap(3) ? u_MetallicMap.Sample(u_Sampler, uv).r : 1.0) * metallic;
+        metallic = (HasMaterialMap(3) ? (pomApplied ? u_MetallicMap.SampleGrad(u_Sampler, uv, uvDX, uvDY).r : u_MetallicMap.Sample(u_Sampler, uv).r) : 1.0) * metallic;
         metallic = clamp(metallic, 0.0, 1.0);
 
-        ao = (HasMaterialMap(4) ? u_AOMap.Sample(u_Sampler, uv).r : 1.0);
-        float3 emissiveSample = (HasMaterialMap(5) ? u_EmissiveMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1));
+        ao = (HasMaterialMap(4) ? (pomApplied ? u_AOMap.SampleGrad(u_Sampler, uv, uvDX, uvDY).r : u_AOMap.Sample(u_Sampler, uv).r) : 1.0);
+        float3 emissiveSample = (HasMaterialMap(5) ? (pomApplied ? u_EmissiveMap.SampleGrad(u_Sampler, uv, uvDX, uvDY).rgb : u_EmissiveMap.Sample(u_Sampler, uv).rgb) : float3(1, 1, 1));
         emissive = emissiveSample * colorSecondary.rgb * max(0.0, colorSecondary.w);
     } else if (shadingMode == 6) {
         // Sample Packed ORM from slot t2 (u_RoughnessMap)
-        float3 orm = HasMaterialMap(2) ? u_RoughnessMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1);
+        float3 orm = HasMaterialMap(2) ? (pomApplied ? u_RoughnessMap.SampleGrad(u_Sampler, uv, uvDX, uvDY).rgb : u_RoughnessMap.Sample(u_Sampler, uv).rgb) : float3(1, 1, 1);
         ao = orm.r;
         roughness = clamp(orm.g * roughness, 0.04, 1.0);
         metallic = clamp(orm.b * metallic, 0.0, 1.0);
 
-        float3 emissiveSample = (HasMaterialMap(5) ? u_EmissiveMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1));
+        float3 emissiveSample = (HasMaterialMap(5) ? (pomApplied ? u_EmissiveMap.SampleGrad(u_Sampler, uv, uvDX, uvDY).rgb : u_EmissiveMap.Sample(u_Sampler, uv).rgb) : float3(1, 1, 1));
         emissive = emissiveSample * colorSecondary.rgb * max(0.0, colorSecondary.w);
     }
 
     float4 coatAnisotropy=u_CoatAnisotropy;
     if (HasMaterialMap(6)) {
-        float2 coatUV=input.TexCoord*u_MaterialUV.xy+u_MaterialUV.zw;
-        float2 coatMap=u_ClearcoatMap.Sample(u_Sampler,coatUV).rg;
+        float2 coatUV=(shadingMode == 5 || shadingMode == 6) ? uv : (input.TexCoord*u_MaterialUV.xy+u_MaterialUV.zw);
+        float2 coatMap=pomApplied ? u_ClearcoatMap.SampleGrad(u_Sampler,coatUV,uvDX,uvDY).rg : u_ClearcoatMap.Sample(u_Sampler,coatUV).rg;
         coatAnisotropy.x*=saturate(coatMap.r);
         coatAnisotropy.y*=1.0-saturate(coatMap.g); // Godot-compatible green glossiness.
     }
@@ -523,9 +569,11 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
 #endif
 
     // Cutout alpha test (SurfaceType == 1): discard fragment if alpha < cutoff
-    int surfaceType = (int)(matExtra.w + 0.5);
-    float alphaCutoff = saturate(matExtra.z);
     ao = lerp(1.0, ao, saturate(u_MaterialSurface.y));
+    if (pomApplied && pomShadowFactor < 0.9999) {
+        albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
+        ao *= lerp(1.0, pomShadowFactor, 0.5);
+    }
     if (surfaceType == 1 && albedo.a < alphaCutoff) {
         discard;
     }
@@ -537,9 +585,12 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         float3 fallbackTangent = abs(N.z) < 0.99 ? cross(float3(0,0,1), N) : cross(float3(0,1,0), N);
         T=dot(T,T)>1e-12?normalize(T):normalize(fallbackTangent);
         float3 B=cross(N,T)*(input.TangentWS.w<0.0?-1.0:1.0);
-        float2 uv=input.TexCoord*u_MaterialUV.xy+u_MaterialUV.zw;
+        float2 normalUV=(shadingMode == 5 || shadingMode == 6) ? uv : (input.TexCoord*u_MaterialUV.xy+u_MaterialUV.zw);
         float3 baseNormal=float3(0,0,1);
-        if (HasMaterialMap(1)) baseNormal=DecodeMaterialNormal(u_NormalMap.Sample(u_Sampler,uv).rg,u_MaterialSurface.x);
+        if (HasMaterialMap(1)) {
+            float2 nmRG=pomApplied ? u_NormalMap.SampleGrad(u_Sampler,normalUV,uvDX,uvDY).rg : u_NormalMap.Sample(u_Sampler,normalUV).rg;
+            baseNormal=DecodeMaterialNormal(nmRG,u_MaterialSurface.x);
+        }
         if (HasMaterialMap(8)) {
             float2 detailUV=input.TexCoord*u_DetailUV.xy+u_DetailUV.zw;
             float mask=HasMaterialMap(9)?u_DetailMaskMap.Sample(u_Sampler,detailUV).r:1.0;
@@ -559,9 +610,8 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         KiteApplyDecalDBuffer(int2(input.PositionCS.xy), geomN, albedo.rgb, N, roughness, metallic);
     }
 
-    // 4. View Vector
-    float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
-    float3 V = normalize(camPos - input.WorldPos);
+    // 4. Grazing Normal Softening & Hemisphere Clamping
+    N = KiteEvaluateGrazingNormalSoftening(N, input.NormalWS, V);
     N = KiteClampShadingNormalToView(N, V, input.NormalWS);
     float NdotV = max(dot(N, V), 0.001);
 
@@ -572,8 +622,8 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     float sn, cs;
     sincos(coatAnisotropy.w * 2.0 * PI, sn, cs);
     if (HasMaterialMap(7)) {
-        float2 flowUV=input.TexCoord*u_MaterialUV.xy+u_MaterialUV.zw;
-        float4 flowMap=u_AnisotropyFlowMap.Sample(u_Sampler,flowUV);
+        float2 flowUV=(shadingMode == 5 || shadingMode == 6) ? uv : (input.TexCoord*u_MaterialUV.xy+u_MaterialUV.zw);
+        float4 flowMap=pomApplied ? u_AnisotropyFlowMap.SampleGrad(u_Sampler,flowUV,uvDX,uvDY) : u_AnisotropyFlowMap.Sample(u_Sampler,flowUV);
         float2 flow=flowMap.rg*2.0-1.0;
         if (dot(flow,flow)>1e-6) {
             flow=normalize(flow);

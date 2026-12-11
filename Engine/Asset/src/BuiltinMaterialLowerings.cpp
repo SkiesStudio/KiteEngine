@@ -685,43 +685,88 @@ namespace {
                 }
             }
         }
+        const auto itShadow = context.Inputs.find("selfShadowStrength");
+        const std::string selfShadowExpr = (itShadow != context.Inputs.end()) ? itShadow->second : "0.65";
+
         std::ostringstream ss;
         ss << "    float2 " << p << "_uv0 = " << context.Inputs.at("uv") << ";\n"
            << "    float2 " << p << "_dx = " << duvdx << ";\n"
            << "    float2 " << p << "_dy = " << duvdy << ";\n"
-           << "    float3 " << p << "_n, " << p << "_t, " << p << "_b;\n"
-           << "    KiteComputeOrthonormalTBN(g_KiteGraphWorldNormal, g_KiteGraphWorldTangent, " << p << "_n, " << p << "_t, " << p << "_b);\n"
-           << "    float3 " << p << "_viewTS = KiteSafeNormal(float3(dot(g_KiteGraphViewDir, " << p << "_t), dot(g_KiteGraphViewDir, " << p << "_b), dot(g_KiteGraphViewDir, " << p << "_n)), float3(0.0, 0.0, 1.0));\n"
-           << "    uint   " << p << "_steps = uint(clamp(lerp(clamp(" << context.Inputs.at("maxSteps") << ", 2.0, 32.0), clamp(" << context.Inputs.at("minSteps") << ", 2.0, 32.0), abs(" << p << "_viewTS.z)), 2.0, 32.0));\n"
-           << "    float  " << p << "_hScale = clamp(" << context.Inputs.at("heightScale") << ", 0.0, 0.25);\n"
-           << "    float  " << p << "_refPlane = clamp(" << context.Inputs.at("referencePlane") << ", 0.0, 1.0);\n"
-           << "    float2 " << p << "_parallaxDir = -" << p << "_viewTS.xy / max(abs(" << p << "_viewTS.z), 0.15) * " << p << "_hScale;\n"
-           << "    float2 " << p << "_baseUV = " << p << "_uv0 - " << p << "_parallaxDir * (1.0 - " << p << "_refPlane);\n"
-           << "    float2 " << p << "_deltaUV = " << p << "_parallaxDir / float(" << p << "_steps);\n"
-           << "    float  " << p << "_layerDepth = 1.0 / float(" << p << "_steps);\n"
-           << "    float2 " << p << "_curUV = " << p << "_baseUV;\n"
-           << "    float  " << p << "_curRayD = 0.0;\n"
-           << "    float  " << p << "_curMapD = 1.0 - " << texExpr << ".SampleGrad(" << smpExpr << ", " << p << "_curUV, " << p << "_dx, " << p << "_dy).r;\n"
-           << "    float  " << p << "_prevMapD = " << p << "_curMapD;\n"
-           << "    [loop] for (uint " << p << "_i = 0u; " << p << "_i < " << p << "_steps; ++" << p << "_i) {\n"
-           << "        if (" << p << "_curRayD >= " << p << "_curMapD) break;\n"
-           << "        " << p << "_prevMapD = " << p << "_curMapD;\n"
-           << "        " << p << "_curUV += " << p << "_deltaUV;\n"
-           << "        " << p << "_curRayD += " << p << "_layerDepth;\n"
-           << "        " << p << "_curMapD = 1.0 - " << texExpr << ".SampleGrad(" << smpExpr << ", " << p << "_curUV, " << p << "_dx, " << p << "_dy).r;\n"
-           << "    }\n"
-           << "    float2 " << p << "_prevUV = " << p << "_curUV - " << p << "_deltaUV;\n"
-           << "    float  " << p << "_afterD = " << p << "_curMapD - " << p << "_curRayD;\n"
-           << "    float  " << p << "_beforeD = " << p << "_prevMapD - (" << p << "_curRayD - " << p << "_layerDepth);\n"
-           << "    float  " << p << "_den = " << p << "_afterD - " << p << "_beforeD;\n"
-           << "    float  " << p << "_w = (abs(" << p << "_den) > 1e-5) ? saturate(" << p << "_afterD / " << p << "_den) : 0.0;\n"
-           << "    float2 " << p << "_outUV = lerp(" << p << "_curUV, " << p << "_prevUV, " << p << "_w);\n"
-           << "    float  " << p << "_outDepth = lerp(" << p << "_curRayD, " << p << "_curRayD - " << p << "_layerDepth, " << p << "_w);\n";
+           << "    float2 " << p << "_outUV = " << p << "_uv0;\n"
+           << "    float  " << p << "_outDepth = 0.0;\n"
+           << "    float  " << p << "_outShadow = 1.0;\n"
+           << "    uint   " << p << "_minS = uint(clamp(" << context.Inputs.at("minSteps") << ", 2.0, 64.0));\n"
+           << "    uint   " << p << "_maxS = uint(clamp(" << context.Inputs.at("maxSteps") << ", 2.0, 64.0));\n";
+
+        if (!context.UseBindlessSpace9) {
+            ss << "    KiteEvaluateParallaxOcclusionTex2D(" << texExpr << ", " << smpExpr << ", false, "
+               << p << "_minS, " << p << "_maxS, "
+               << context.Inputs.at("heightScale") << ", " << context.Inputs.at("referencePlane") << ", "
+               << p << "_uv0, " << p << "_dx, " << p << "_dy, "
+               << "g_KiteGraphViewDir, g_KiteGraphWorldNormal, g_KiteGraphWorldTangent, "
+               << "g_KiteGraphSunDir, " << selfShadowExpr << ", "
+               << p << "_outUV, " << p << "_outDepth, " << p << "_outShadow);\n";
+        } else if (context.UseBindlessCompute) {
+            const uint32_t slot = context.BindlessTextureSlot;
+            const char vecIdx = (slot < 4u) ? '0' : '1';
+            static constexpr const char* kComponents[4] = { "x", "y", "z", "w" };
+            const std::string texIdxExpr = std::string("mg_BindlessTex") + vecIdx + "." + kComponents[slot % 4u];
+            const std::string smpIdxExpr = std::string("mg_BindlessSmp") + vecIdx + "." + kComponents[slot % 4u];
+            ss << "    KiteEvaluateParallaxOcclusionBindless(" << texIdxExpr << ", " << smpIdxExpr << ", false, false, "
+               << p << "_minS, " << p << "_maxS, "
+               << context.Inputs.at("heightScale") << ", " << context.Inputs.at("referencePlane") << ", "
+               << p << "_uv0, " << p << "_dx, " << p << "_dy, "
+               << "g_KiteGraphViewDir, g_KiteGraphWorldNormal, g_KiteGraphWorldTangent, "
+               << "g_KiteGraphSunDir, " << selfShadowExpr << ", "
+               << p << "_outUV, " << p << "_outDepth, " << p << "_outShadow);\n";
+        } else {
+            ss << "    float2 " << p << "_baseUV, " << p << "_pDir;\n"
+               << "    uint   " << p << "_steps;\n"
+               << "    float  " << p << "_fade;\n"
+               << "    float3 " << p << "_t, " << p << "_b, " << p << "_gn;\n"
+               << "    if (KiteSetupParallaxRay(" << p << "_uv0, " << context.Inputs.at("heightScale") << ", "
+               << context.Inputs.at("referencePlane") << ", " << p << "_minS, " << p << "_maxS, "
+               << "g_KiteGraphViewDir, g_KiteGraphWorldNormal, g_KiteGraphWorldTangent, "
+               << p << "_baseUV, " << p << "_pDir, " << p << "_steps, " << p << "_fade, "
+               << p << "_t, " << p << "_b, " << p << "_gn)) {\n"
+               << "        float  " << p << "_layerD = 1.0 / float(" << p << "_steps);\n"
+               << "        float2 " << p << "_deltaUV = " << p << "_pDir * " << p << "_layerD;\n"
+               << "        float2 " << p << "_curUV = " << p << "_baseUV;\n"
+               << "        float  " << p << "_curRayD = 0.0;\n"
+               << "        float  " << p << "_curMapD = 1.0 - saturate(" << texExpr << ".SampleGrad(" << smpExpr << ", " << p << "_curUV, " << p << "_dx, " << p << "_dy).r);\n"
+               << "        float  " << p << "_prevMapD = " << p << "_curMapD;\n"
+               << "        [loop] for (uint " << p << "_i = 0u; " << p << "_i < " << p << "_steps; ++" << p << "_i) {\n"
+               << "            if (" << p << "_curRayD >= " << p << "_curMapD) break;\n"
+               << "            " << p << "_prevMapD = " << p << "_curMapD;\n"
+               << "            " << p << "_curUV += " << p << "_deltaUV;\n"
+               << "            " << p << "_curRayD += " << p << "_layerD;\n"
+               << "            " << p << "_curMapD = 1.0 - saturate(" << texExpr << ".SampleGrad(" << smpExpr << ", " << p << "_curUV, " << p << "_dx, " << p << "_dy).r);\n"
+               << "        }\n"
+               << "        KiteFinalizeParallaxHit(" << p << "_curUV, " << p << "_deltaUV, " << p << "_curRayD, " << p << "_curMapD, " << p << "_prevMapD, " << p << "_layerD, " << p << "_outUV, " << p << "_outDepth);\n"
+               << "        float2 " << p << "_lDeltaUV; float " << p << "_startH; float " << p << "_effS;\n"
+               << "        if (KiteSetupParallaxShadowRay(" << p << "_outDepth, " << context.Inputs.at("heightScale") << ", " << selfShadowExpr << ", " << p << "_fade, g_KiteGraphSunDir, " << p << "_t, " << p << "_b, " << p << "_gn, " << p << "_lDeltaUV, " << p << "_startH, " << p << "_effS)) {\n"
+               << "            float " << p << "_maxOcc = 0.0;\n"
+               << "            [unroll] for (uint " << p << "_sk = 1u; " << p << "_sk <= 4u; ++" << p << "_sk) {\n"
+               << "                float " << p << "_f = float(" << p << "_sk) * 0.25;\n"
+               << "                float " << p << "_tapH = saturate(" << texExpr << ".SampleGrad(" << smpExpr << ", " << p << "_outUV + " << p << "_lDeltaUV * " << p << "_f, " << p << "_dx, " << p << "_dy).r);\n"
+               << "                float " << p << "_rayH = lerp(" << p << "_startH, 1.0, " << p << "_f);\n"
+               << "                " << p << "_maxOcc = max(" << p << "_maxOcc, saturate((" << p << "_tapH - " << p << "_rayH) * 3.5) * (1.0 - float(" << p << "_sk - 1u) * 0.15));\n"
+               << "            }\n"
+               << "            " << p << "_outShadow = lerp(1.0, 1.0 - " << p << "_maxOcc, " << p << "_effS);\n"
+               << "        }\n"
+               << "    }\n";
+        }
         output.Statements = ss.str();
-        output.Outputs = {
-            {"uv", p + "_outUV"},
-            {"parallaxDepth", p + "_outDepth"}
-        };
+        output.Outputs.clear();
+        for (const auto& [outName, _] : context.Node.Outputs) {
+            if (outName == "uv") {
+                output.Outputs.emplace("uv", p + "_outUV");
+            } else if (outName == "parallaxDepth") {
+                output.Outputs.emplace("parallaxDepth", p + "_outDepth");
+            } else if (outName == "shadowFactor") {
+                output.Outputs.emplace("shadowFactor", p + "_outShadow");
+            }
+        }
         return true;
     }
     bool Fresnel(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
@@ -883,14 +928,10 @@ namespace {
            << "    float " << p << "_farBlend = max(saturate((" << p << "_camDist - " << inFarStart << ") / max(1.0, (" << inFarEnd << ") - (" << inFarStart << "))), saturate((" << p << "_camDist - 18.0) / 72.0) * 0.45);\n"
            << "    float " << p << "_mipMul = lerp(1.0, clamp(" << p << "_tScale / " << p << "_fScale, 1.0, 5.0), " << p << "_farBlend * 0.45);\n"
            << "    float3 " << p << "_geomN = KiteSafeNormal(g_KiteGraphWorldNormal, float3(0.0, 1.0, 0.0));\n"
-           << "    float3 " << p << "_viewW = KiteSafeNormal(g_KiteGraphViewDir, " << p << "_geomN);\n"
-           << "    float3 " << p << "_pomT = KiteSafeNormal(float3(1.0, 0.0, 0.0) - " << p << "_geomN * " << p << "_geomN.x, float3(1.0, 0.0, 0.0));\n"
-           << "    float3 " << p << "_pomB = KiteSafeNormal(float3(0.0, 0.0, 1.0) - " << p << "_geomN * " << p << "_geomN.z, float3(0.0, 0.0, 1.0));\n"
-           << "    float  " << p << "_geomNdotV = saturate(dot(" << p << "_geomN, " << p << "_viewW));\n"
-           << "    float  " << p << "_grazingNormMul = lerp(0.32, 1.0, smoothstep(0.02, 0.38, " << p << "_geomNdotV));\n"
-           << "    float  " << p << "_pomFade = (1.0 - smoothstep(10.0, 22.0, " << p << "_camDist)) * smoothstep(0.03, 0.22, " << p << "_geomNdotV);\n"
-           << "    float2 " << p << "_pomRayUV = -float2(dot(" << p << "_viewW, " << p << "_pomT), dot(" << p << "_viewW, " << p << "_pomB)) / max(" << p << "_geomNdotV, 0.26);\n"
-           << "    float2 " << p << "_pomDeltaUV = " << p << "_pomRayUV * (min(0.068, 0.048 * (" << p << "_tScale / 0.25)) * " << p << "_pomFade);\n"
+           << "    float2 " << p << "_pomDeltaUV = float2(0.0, 0.0);\n"
+           << "    float  " << p << "_pomFade = 0.0;\n"
+           << "    float  " << p << "_grazingNormMul = 1.0;\n"
+           << "    KiteComputeTerrainLayerPOMSetup(g_KiteGraphWorldPos, g_KiteGraphCameraPos, " << p << "_geomN, " << p << "_tScale, " << p << "_pomDeltaUV, " << p << "_pomFade, " << p << "_grazingNormMul);\n"
            << "    float2 " << p << "_stUV[3]; float2 " << p << "_stDx[3]; float2 " << p << "_stDy[3];\n"
            << "    float  " << p << "_stCos[3]; float " << p << "_stSin[3];\n"
            << "    [unroll] for (uint " << p << "_ti = 0u; " << p << "_ti < 3u; ++" << p << "_ti) {\n"
@@ -972,38 +1013,38 @@ namespace {
            << "                        " << p << "_hA0Sum += " << p << "_s0.a * " << p << "_pomTapW[" << p << "_ai];\n"
            << "                    }\n"
            << "                }\n"
-           << "                float " << p << "_useAlphaH = (" << p << "_alphaSum < 0.992) ? 1.0 : 0.0;\n"
-           << "                float " << p << "_prevH = lerp(lerp(0.15, 0.85, " << p << "_ao0Sum), saturate(" << p << "_hA0Sum / 0.98), " << p << "_useAlphaH);\n"
-           << "                float " << p << "_prevT = 0.0;\n"
-           << "                float " << p << "_curT = 0.0;\n"
-           << "                float " << p << "_curRayH = 1.0;\n"
-           << "                float " << p << "_curSurfH = " << p << "_prevH;\n"
-           << "                if (" << p << "_prevH < 0.999) {\n"
-           << "                    [loop] for (uint " << p << "_step = 1u; " << p << "_step <= 8u; ++" << p << "_step) {\n"
-           << "                        " << p << "_curT = float(" << p << "_step) * 0.125;\n"
-           << "                        " << p << "_curRayH = 1.0 - " << p << "_curT;\n"
-           << "                        float " << p << "_hAcc = 0.0;\n"
-           << "                        [unroll] for (uint " << p << "_hi = 0u; " << p << "_hi < 3u; ++" << p << "_hi) {\n"
-           << "                            if (" << p << "_pomTapW[" << p << "_hi] > 0.0) {\n"
-           << "                                float4 " << p << "_os = " << tOrm << ".SampleLevel(" << sOrm << ", float3(" << p << "_tapStart[" << p << "_hi] + " << p << "_tapStep[" << p << "_hi] * " << p << "_curT, " << p << "_layerF), 0.0);\n"
-           << "                                float " << p << "_hTap = lerp(lerp(0.15, 0.85, " << p << "_os.r), saturate(" << p << "_os.a / 0.98), " << p << "_useAlphaH);\n"
-           << "                                " << p << "_hAcc += " << p << "_hTap * " << p << "_pomTapW[" << p << "_hi];\n"
+           << "                if (" << p << "_alphaSum < KITE_ORM_ALPHA_HEIGHT_SENTINEL) {\n"
+           << "                    float " << p << "_prevH = KiteDecodeORMAlphaHeight(" << p << "_hA0Sum);\n"
+           << "                    float " << p << "_prevT = 0.0;\n"
+           << "                    float " << p << "_curT = 0.0;\n"
+           << "                    float " << p << "_curRayH = 1.0;\n"
+           << "                    float " << p << "_curSurfH = " << p << "_prevH;\n"
+           << "                    if (" << p << "_prevH < 0.999) {\n"
+           << "                        [loop] for (uint " << p << "_step = 1u; " << p << "_step <= 8u; ++" << p << "_step) {\n"
+           << "                            " << p << "_curT = float(" << p << "_step) * 0.125;\n"
+           << "                            " << p << "_curRayH = 1.0 - " << p << "_curT;\n"
+           << "                            float " << p << "_hAcc = 0.0;\n"
+           << "                            [unroll] for (uint " << p << "_hi = 0u; " << p << "_hi < 3u; ++" << p << "_hi) {\n"
+           << "                                if (" << p << "_pomTapW[" << p << "_hi] > 0.0) {\n"
+           << "                                    float4 " << p << "_os = " << tOrm << ".SampleLevel(" << sOrm << ", float3(" << p << "_tapStart[" << p << "_hi] + " << p << "_tapStep[" << p << "_hi] * " << p << "_curT, " << p << "_layerF), 0.0);\n"
+           << "                                    " << p << "_hAcc += KiteDecodeORMAlphaHeight(" << p << "_os.a) * " << p << "_pomTapW[" << p << "_hi];\n"
+           << "                                }\n"
            << "                            }\n"
+           << "                            " << p << "_curSurfH = " << p << "_hAcc;\n"
+           << "                            if (" << p << "_curSurfH >= " << p << "_curRayH) break;\n"
+           << "                            " << p << "_prevT = " << p << "_curT;\n"
+           << "                            " << p << "_prevH = " << p << "_curSurfH;\n"
            << "                        }\n"
-           << "                        " << p << "_curSurfH = " << p << "_hAcc;\n"
-           << "                        if (" << p << "_curSurfH >= " << p << "_curRayH) break;\n"
-           << "                        " << p << "_prevT = " << p << "_curT;\n"
-           << "                        " << p << "_prevH = " << p << "_curSurfH;\n"
            << "                    }\n"
+           << "                    float " << p << "_prevRayH = 1.0 - " << p << "_prevT;\n"
+           << "                    float " << p << "_afterDelta = " << p << "_curSurfH - " << p << "_curRayH;\n"
+           << "                    float " << p << "_beforeDelta = " << p << "_prevH - " << p << "_prevRayH;\n"
+           << "                    float " << p << "_denom = " << p << "_afterDelta - " << p << "_beforeDelta;\n"
+           << "                    float " << p << "_frac = (abs(" << p << "_denom) > 1e-5) ? saturate(" << p << "_afterDelta / " << p << "_denom) : 0.5;\n"
+           << "                    float " << p << "_hitT = lerp(" << p << "_curT, " << p << "_prevT, " << p << "_frac);\n"
+           << "                    " << p << "_layerPomUV = " << p << "_pomDeltaUV * (" << p << "_hitT - 0.5);\n"
+           << "                    " << p << "_layerPomHeight = saturate(1.0 - " << p << "_hitT);\n"
            << "                }\n"
-           << "                float " << p << "_prevRayH = 1.0 - " << p << "_prevT;\n"
-           << "                float " << p << "_afterDelta = " << p << "_curSurfH - " << p << "_curRayH;\n"
-           << "                float " << p << "_beforeDelta = " << p << "_prevH - " << p << "_prevRayH;\n"
-           << "                float " << p << "_denom = " << p << "_afterDelta - " << p << "_beforeDelta;\n"
-           << "                float " << p << "_frac = (abs(" << p << "_denom) > 1e-5) ? saturate(" << p << "_afterDelta / " << p << "_denom) : 0.5;\n"
-           << "                float " << p << "_hitT = lerp(" << p << "_curT, " << p << "_prevT, " << p << "_frac);\n"
-           << "                " << p << "_layerPomUV = " << p << "_pomDeltaUV * (" << p << "_hitT - 0.5);\n"
-           << "                " << p << "_layerPomHeight = saturate(1.0 - " << p << "_hitT);\n"
            << "            }\n"
            << "        }\n"
            << "        float3 " << p << "_tapA[3]; float2 " << p << "_tapN[3]; float4 " << p << "_tapO[3]; float " << p << "_sw[3];\n"

@@ -103,6 +103,7 @@ RWStructuredBuffer<uint> out_WaveTelemetry     : register(u10, space2);
 #define KITE_VIS_MAT_FLAG_HAS_AO       128u
 #define KITE_VIS_MAT_FLAG_HAS_EMISSIVE  256u
 #define KITE_VIS_MAT_FLAG_PACKED_ORM    512u
+#define KITE_VIS_MAT_FLAG_CUTOUT        1024u
 #define KITE_VIS_MAT_FLAG_DEFORMED_ARENA 4096u
 #define KITE_VIS_MAT_FLAG_VPAG_PAGE_POOL 8192u
 
@@ -159,6 +160,9 @@ StructuredBuffer<GPUMaterialReliefRecord>   g_MaterialReliefRecords  : register(
 TextureCube                                 g_BindlessTexturesCube[KITE_BINDLESS_CUBE_CAPACITY] : register(t16, space9);
 Texture2D                                   g_BindlessTextures2D[]   : register(t2048, space9);
 SamplerState                                g_BindlessSamplers[]     : register(s2600, space9);
+
+#define KITE_RELIEF_ENABLE_BINDLESS_HELPERS 1
+#include "SurfaceParallaxCommon.hlsli"
 
 struct ArenaVertex {
     float3 Position;
@@ -417,6 +421,7 @@ float3 ApplyVisTangentNormal(
 
 void EvalVisMaterialProperties(
     GPUBindlessMaterialRecord mat,
+    GPUMaterialReliefRecord relief,
     uint packedMeta,
     uint recMaterialFlags,
     float3 worldPos,
@@ -435,6 +440,7 @@ void EvalVisMaterialProperties(
     float4 vertCol,
     float3 nrmWS,
     float4 tangentWS,
+    float3 viewDirWS,
     bool uniformHandles,
     out float4 albedo,
     out float roughness,
@@ -456,6 +462,37 @@ void EvalVisMaterialProperties(
     ao = 1.0;
     emissive = float3(0.0, 0.0, 0.0);
 
+    float pomShadowFactor = 1.0;
+    bool pomApplied = false;
+#if !defined(KITE_VIS_FIXED_FAMILY) || (KITE_VIS_FIXED_FAMILY == 2) || (KITE_VIS_FIXED_FAMILY == 3)
+    {
+        uint reliefMeta = relief.HeightMapAndMeta.z;
+        if (((texFlags & KITE_VIS_MAT_FLAG_CUTOUT) == 0u) &&
+            (shadingMode == 5u || shadingMode == 6u) &&
+            KiteReliefWantsPOM(reliefMeta)) {
+            bool hasExplicitHeight = KiteReliefHasExplicitHeightMap(reliefMeta);
+            bool useOrmHeight = !hasExplicitHeight && (shadingMode == 6u) && KiteReliefUseORMAlphaHeight(reliefMeta) &&
+                                ((texFlags & (KITE_VIS_MAT_FLAG_HAS_ROUGH | KITE_VIS_MAT_FLAG_PACKED_ORM)) != 0u);
+            if (hasExplicitHeight || useOrmHeight) {
+                float3 sunDirWS = (length(u_SunDirection.xyz) > 0.01) ? normalize(u_SunDirection.xyz) : normalize(float3(0.45, 0.85, 0.25));
+                uint heightTexIdx = hasExplicitHeight ? relief.HeightMapAndMeta.x : mat.TextureIndices0.z;
+                float2 pomUV = uv;
+                float pomDepth = 0.0;
+                pomApplied = KiteEvaluateParallaxOcclusionBindless(
+                    heightTexIdx, samplerIdx, uniformHandles, !hasExplicitHeight,
+                    KiteUnpackReliefMinSteps(reliefMeta), KiteUnpackReliefMaxSteps(reliefMeta),
+                    relief.ReliefParams.x, relief.ReliefParams.y,
+                    uv, uvDX, uvDY, viewDirWS, nrmWS, tangentWS,
+                    sunDirWS, relief.ReliefParams.z,
+                    pomUV, pomDepth, pomShadowFactor);
+                if (pomApplied) {
+                    uv = pomUV;
+                }
+            }
+        }
+    }
+#endif
+
 #if defined(KITE_VIS_FIXED_FAMILY) && (KITE_VIS_FIXED_FAMILY == 0)
     EvalVisSolidPBR(mat, shadingMode, vertCol, albedo, emissive);
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
@@ -469,11 +506,19 @@ void EvalVisMaterialProperties(
     EvalVisStandardTexturedPBR(mat, samplerIdx, texFlags, uv, uvDX, uvDY, uniformHandles,
                                albedo, roughness, metallic, ao, emissive);
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
+    if (pomApplied && pomShadowFactor < 0.9999) {
+        albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
+        ao *= lerp(1.0, pomShadowFactor, 0.5);
+    }
     N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
 #elif defined(KITE_VIS_FIXED_FAMILY) && (KITE_VIS_FIXED_FAMILY == 3)
     EvalVisPackedORMTexturedPBR(mat, samplerIdx, texFlags, uv, uvDX, uvDY, uniformHandles,
                                 albedo, roughness, metallic, ao, emissive);
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
+    if (pomApplied && pomShadowFactor < 0.9999) {
+        albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
+        ao *= lerp(1.0, pomShadowFactor, 0.5);
+    }
     N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
 #else
     if (shadingMode <= 2u) {
@@ -489,6 +534,10 @@ void EvalVisMaterialProperties(
                                     albedo, roughness, metallic, ao, emissive);
     }
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
+    if (pomApplied && pomShadowFactor < 0.9999) {
+        albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
+        ao *= lerp(1.0, pomShadowFactor, 0.5);
+    }
     N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
 #endif
 }
@@ -673,6 +722,9 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float3 tanWS3 = aCol * localTan.x + bCol * localTan.y + cCol * localTan.z;
     float4 tangentWS = float4(tanWS3, tanSign * handedness);
 
+    float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
+    float3 V = normalize(camPos - worldPos);
+
     float4 albedo;
     float roughness;
     float metallic;
@@ -684,20 +736,22 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
 #if defined(KITE_VIS_WAVE_FAST_PATH) && (KITE_VIS_WAVE_FAST_PATH == 1)
     if (waveSameMat) {
         shadingMat = g_BindlessMaterials[waveMatIdx];
+        GPUMaterialReliefRecord shadingRelief = g_MaterialReliefRecords[waveMatIdx];
         EvalVisMaterialProperties(
-            shadingMat, wavePackedMeta, waveRecFlags,
+            shadingMat, shadingRelief, wavePackedMeta, waveRecFlags,
             worldPos, localPos, v0.Position, v1.Position, v2.Position,
             wPos0.xyz, wPos1.xyz, wPos2.xyz, dLambdaDX, dLambdaDY,
-            rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, true,
+            rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, V, true,
             albedo, roughness, metallic, ao, emissive, N);
     } else
 #endif
     {
+        GPUMaterialReliefRecord shadingRelief = g_MaterialReliefRecords[rec.MaterialIndex];
         EvalVisMaterialProperties(
-            shadingMat, shadingMat.TextureIndices1AndMeta.z, rec.MaterialFlags,
+            shadingMat, shadingRelief, shadingMat.TextureIndices1AndMeta.z, rec.MaterialFlags,
             worldPos, localPos, v0.Position, v1.Position, v2.Position,
             wPos0.xyz, wPos1.xyz, wPos2.xyz, dLambdaDX, dLambdaDY,
-            rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, false,
+            rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, V, false,
             albedo, roughness, metallic, ao, emissive, N);
     }
 
@@ -713,9 +767,8 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         }
     }
 
-    float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
-    float3 V = normalize(camPos - worldPos);
     KiteApplyDecalDBuffer(px, nrmWS, albedo.rgb, N, roughness, metallic);
+    N = KiteEvaluateGrazingNormalSoftening(N, nrmWS, V);
     N = KiteClampShadingNormalToView(N, V, nrmWS);
 
     float3 tangent = tangentWS.xyz - N * dot(N, tangentWS.xyz);

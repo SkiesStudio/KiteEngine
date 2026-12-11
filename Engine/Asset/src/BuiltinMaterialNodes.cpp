@@ -431,13 +431,30 @@ namespace {
         auto pomFallback = StringProperty("fallback", {"Error", "White", "FlatNormal", "Magenta"});
         pomFallback.Required = false; pomFallback.Default = std::string("White"); pomFallback.DiagnosticCode = "MG_RESOURCE";
         pom.Properties = {std::move(pomParamName), std::move(pomPath), std::move(pomSpace), std::move(pomSampler), std::move(pomFallback)};
-        pom.Signatures = {{{
-            Input("uv", Type::Float2, 0.0f),
-            Input("heightScale", Type::Float, 0.05f),
-            Input("minSteps", Type::Float, 4.0f),
-            Input("maxSteps", Type::Float, 16.0f),
-            Input("referencePlane", Type::Float, 0.5f)
-        }, {{"uv", Type::Float2, {}}, {"parallaxDepth", Type::Float, {}}}}};
+        pom.Signatures = {
+            {{
+                Input("uv", Type::Float2, 0.0f),
+                Input("heightScale", Type::Float, 0.05f),
+                Input("minSteps", Type::Float, 4.0f),
+                Input("maxSteps", Type::Float, 16.0f),
+                Input("referencePlane", Type::Float, 0.5f),
+                Input("selfShadowStrength", Type::Float, 0.65f)
+            }, {{"uv", Type::Float2, {}}, {"parallaxDepth", Type::Float, {}}, {"shadowFactor", Type::Float, {}}}},
+            {{
+                Input("uv", Type::Float2, 0.0f),
+                Input("heightScale", Type::Float, 0.05f),
+                Input("minSteps", Type::Float, 4.0f),
+                Input("maxSteps", Type::Float, 16.0f),
+                Input("referencePlane", Type::Float, 0.5f)
+            }, {{"uv", Type::Float2, {}}, {"parallaxDepth", Type::Float, {}}, {"shadowFactor", Type::Float, {}}}},
+            {{
+                Input("uv", Type::Float2, 0.0f),
+                Input("heightScale", Type::Float, 0.05f),
+                Input("minSteps", Type::Float, 4.0f),
+                Input("maxSteps", Type::Float, 16.0f),
+                Input("referencePlane", Type::Float, 0.5f)
+            }, {{"uv", Type::Float2, {}}, {"parallaxDepth", Type::Float, {}}}}
+        };
         Add(registry, std::move(pom));
 
         MaterialNodeDefinition rotateUV; rotateUV.Type = "RotateUV";

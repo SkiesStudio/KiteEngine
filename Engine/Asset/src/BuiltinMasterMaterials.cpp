@@ -64,6 +64,48 @@ namespace {
         doc.Connections.push_back({ { 5u, "value" }, { 1u, "Emission" } });
     }
 
+    void AppendOptionalParallaxNetwork(MaterialGraphDocument& doc) {
+        using T = MaterialValueType;
+        doc.Parameters.push_back({ "HeightScale", MakeVal(T::Float, { 0.04f }) });
+        doc.Parameters.push_back({ "ParallaxMinSteps", MakeVal(T::Float, { 4.0f }) });
+        doc.Parameters.push_back({ "ParallaxMaxSteps", MakeVal(T::Float, { 16.0f }) });
+        doc.Parameters.push_back({ "ParallaxReferencePlane", MakeVal(T::Float, { 0.5f }) });
+
+        doc.Nodes.push_back(MakeBuiltinNode(20u, "InputUV", 0u));
+        doc.Nodes.push_back(MakeParamRef(21u, "HeightScale", T::Float));
+        doc.Nodes.push_back(MakeParamRef(22u, "ParallaxMinSteps", T::Float));
+        doc.Nodes.push_back(MakeParamRef(23u, "ParallaxMaxSteps", T::Float));
+        doc.Nodes.push_back(MakeParamRef(24u, "ParallaxReferencePlane", T::Float));
+
+        MaterialGraphNode pomNode = MakeBuiltinNode(25u, "ParallaxOcclusionMapping", 0u);
+        pomNode.Properties = {
+            { "parameterName", std::string("HeightMap") },
+            { "texturePath", std::string("textures/default_height.png") },
+            { "colorSpace", std::string("Linear") },
+            { "sampler", std::string("LinearRepeat") },
+            { "fallback", std::string("White") }
+        };
+        doc.Nodes.push_back(std::move(pomNode));
+
+        MaterialGraphNode pomSwitch = MakeBuiltinNode(26u, "StaticSwitch", 0u);
+        pomSwitch.Properties = {
+            { "name", std::string("EnableParallaxOcclusion") },
+            { "defaultValue", false }
+        };
+        if (pomSwitch.Inputs.size() > 1u) {
+            pomSwitch.Inputs[1].Default = MakeVal(T::Float, { 1.0f });
+        }
+        doc.Nodes.push_back(std::move(pomSwitch));
+
+        doc.Connections.push_back({ { 20u, "uv" }, { 25u, "uv" } });
+        doc.Connections.push_back({ { 21u, "value" }, { 25u, "heightScale" } });
+        doc.Connections.push_back({ { 22u, "value" }, { 25u, "minSteps" } });
+        doc.Connections.push_back({ { 23u, "value" }, { 25u, "maxSteps" } });
+        doc.Connections.push_back({ { 24u, "value" }, { 25u, "referencePlane" } });
+        doc.Connections.push_back({ { 25u, "shadowFactor" }, { 26u, "true" } });
+        doc.Connections.push_back({ { 26u, "result" }, { 1u, "AO" } });
+    }
+
     MaterialGraphDocument BuildM_StandardPBR() {
         MaterialGraphDocument doc{};
         doc.Identity = 360301ull;
@@ -75,6 +117,7 @@ namespace {
         doc.DepthWrite = true;
         doc.Nodes.push_back(MakePBRMasterNode(0u));
         AppendCorePBRNetwork(doc);
+        AppendOptionalParallaxNetwork(doc);
         return doc;
     }
 
@@ -90,6 +133,7 @@ namespace {
         doc.DepthWrite = true;
         doc.Nodes.push_back(MakePBRMasterNode(2u));
         AppendCorePBRNetwork(doc);
+        AppendOptionalParallaxNetwork(doc);
 
         doc.Parameters.push_back({ "Clearcoat", MakeVal(T::Float, { 0.8f }) });
         doc.Parameters.push_back({ "ClearcoatRoughness", MakeVal(T::Float, { 0.04f }) });
@@ -112,6 +156,7 @@ namespace {
         doc.DepthWrite = true;
         doc.Nodes.push_back(MakePBRMasterNode(1u));
         AppendCorePBRNetwork(doc);
+        AppendOptionalParallaxNetwork(doc);
 
         doc.Parameters.push_back({ "SubsurfaceColor", MakeVal(T::Float3, { 1.0f, 0.72f, 0.62f }) });
         doc.Parameters.push_back({ "SubsurfaceRadius", MakeVal(T::Float, { 0.6f }) });

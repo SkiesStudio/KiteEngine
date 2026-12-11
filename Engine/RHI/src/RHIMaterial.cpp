@@ -197,11 +197,14 @@ namespace Kite::RHI {
         }
         if (m_Desc.TextureMode == Kite::TextureMode::PackedORM) {
             data.Flags.x &= ~(1u << 2);
-            if (m_Desc.UseORMMap && !m_Desc.ORMPath.empty()) data.Flags.x |= 1u << 2;
+            if (m_Desc.UseORMMap && (!m_Desc.ORMPath.empty() || HasTexture(RHITextureSlot::Roughness))) {
+                data.Flags.x |= 1u << 2;
+            }
         }
         const bool hasHeightTex = (data.Flags.x & (1u << static_cast<uint32_t>(RHITextureSlot::Height))) != 0u;
         const bool packOrmHeight = m_Desc.PackORMHeightInAlpha ||
-            (m_Desc.TextureMode == Kite::TextureMode::PackedORM && m_Desc.UseORMMap && !m_Desc.ORMPath.empty());
+            (m_Desc.TextureMode == Kite::TextureMode::PackedORM && m_Desc.UseORMMap &&
+             (!m_Desc.ORMPath.empty() || HasTexture(RHITextureSlot::Roughness)));
         const bool usePomShadow = m_Desc.POMSelfShadowStrength > 1e-4f;
         data.Flags.y = 1u;
         data.Flags.z = PackMaterialReliefMeta(

@@ -763,7 +763,7 @@ namespace {
                 if (emitBindlessCompute && type == MaterialValueType::Float2) {
                     if ((node.Type == "InputUV" || node.Type == "UV1") && name == "uv") {
                         outputUVGrads.emplace(std::pair{node.ID, name}, std::pair<std::string, std::string>{"graphUVdx", "graphUVdy"});
-                    } else if (node.Type == "Panner" && name == "uv") {
+                    } else if ((node.Type == "Panner" || node.Type == "ParallaxOcclusionMapping") && name == "uv") {
                         auto uvGradIt = inputUVGrads.find("uv");
                         if (uvGradIt != inputUVGrads.end()) {
                             outputUVGrads.emplace(std::pair{node.ID, name}, uvGradIt->second);

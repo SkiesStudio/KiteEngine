@@ -151,6 +151,9 @@ TextureCube                                 g_BindlessTexturesCube[KITE_BINDLESS
 Texture2D                                   g_BindlessTextures2D[]   : register(t2048, space9);
 SamplerState                                g_BindlessSamplers[]     : register(s2600, space9);
 
+#define KITE_RELIEF_ENABLE_BINDLESS_HELPERS 1
+#include "SurfaceParallaxCommon.hlsli"
+
 // =============================================================================
 // MaterialGraph Surface ABI Helpers (Shared with MaterialSurface.hlsl)
 // =============================================================================
@@ -198,6 +201,7 @@ static float4 g_KiteGraphScreenPos = float4(0.0, 0.0, 0.0, 0.0);
 static float  g_KiteGraphSceneDepth = 0.0;
 static float  g_KiteGraphPixelDepth = 0.0;
 static float  g_KiteGraphIsFrontFace = 1.0;
+static float3 g_KiteGraphSunDir = float3(0.45, 0.85, 0.25);
 
 float KiteHashInstanceRandom(uint2 identityXY) {
     uint h = identityXY.x * 0x9E3779B1u ^ identityXY.y * 0x85EBCA77u + 0xC2B2AE3Du;
@@ -566,6 +570,9 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     g_KiteGraphWorldNormal = geomN;
     g_KiteGraphWorldTangent = tangentWS;
     g_KiteGraphViewDir = V;
+    g_KiteGraphSunDir = (length(u_SunDirection.xyz) > 0.01)
+        ? normalize(u_SunDirection.xyz)
+        : normalize(float3(0.45, 0.85, 0.25));
     g_KiteGraphTime = u_ResolveTimeParams.x;
     g_KiteGraphWorldPos = worldPos;
     g_KiteGraphWorldPosDX = dLambdaDX.x * wPos0.xyz + dLambdaDX.y * wPos1.xyz + dLambdaDX.z * wPos2.xyz;
@@ -610,6 +617,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float metallic = saturate(surf.Metallic);
     float ao = saturate(surf.AO);
     KiteApplyDecalDBuffer(px, nrmWS, albedo, N, roughness, metallic);
+    N = KiteEvaluateGrazingNormalSoftening(N, nrmWS, V);
     N = KiteClampShadingNormalToView(N, V, nrmWS);
 
     float3 tangent, bitangent;

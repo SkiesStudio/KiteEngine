@@ -126,6 +126,7 @@ cbuffer EngineRefraction : register(b9, space0) {
 #include "SurfaceLightingCommon.hlsli"
 #include "WindCommon.hlsli"
 #include "FoliageFadeCommon.hlsli"
+#include "SurfaceParallaxCommon.hlsli"
 
 // Per-invocation surface context populated before KiteEvaluateMaterial(float2)
 // so context-aware nodes keep the 1-arg surface ABI compatible.
@@ -145,6 +146,7 @@ static float4 g_KiteGraphScreenPos = float4(0.0, 0.0, 0.0, 0.0);
 static float  g_KiteGraphSceneDepth = 0.0;
 static float  g_KiteGraphPixelDepth = 0.0;
 static float  g_KiteGraphIsFrontFace = 1.0;
+static float3 g_KiteGraphSunDir = float3(0.45, 0.85, 0.25);
 
 float KiteHashObjectRandom(float3 objPos) {
     uint3 q = asuint(round(objPos * 100.0));
@@ -362,6 +364,9 @@ void KiteSetGraphSurfaceContext(PSInput input, bool isFrontFace = true) {
     g_KiteGraphWorldNormal = geomNormal;
     g_KiteGraphWorldTangent = input.Tangent;
     g_KiteGraphViewDir = viewDir;
+    g_KiteGraphSunDir = (u_LightCounts.z > 0u)
+        ? KiteSafeNormal(u_SunLight.DirectionAndIlluminance.xyz, normalize(float3(0.45, 0.85, 0.25)))
+        : (length(u_SunDirection.xyz) > 0.01 ? normalize(u_SunDirection.xyz) : normalize(float3(0.45, 0.85, 0.25)));
     g_KiteGraphTime = u_Time;
     g_KiteGraphWorldPos = input.WorldPos;
     g_KiteGraphVertexColor = input.VertexColor;
@@ -429,6 +434,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace = true
     }
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
     float3 view = KiteSafeNormal(camPos - input.WorldPos, normal);
+    normal = KiteEvaluateGrazingNormalSoftening(normal, input.Normal, view);
     normal = KiteClampShadingNormalToView(normal, view, input.Normal);
     float3 tangent, bitangent;
     KiteBuildShadingBasis(normal, input.Tangent, tangent, bitangent);
@@ -803,6 +809,9 @@ void KiteSetParticleGraphContext(PSInput input, bool isFrontFace = true) {
     g_KiteGraphWorldNormal = geomNormal;
     g_KiteGraphWorldTangent = input.Tangent;
     g_KiteGraphViewDir = viewDir;
+    g_KiteGraphSunDir = (u_LightCounts.z > 0u)
+        ? KiteSafeNormal(u_SunLight.DirectionAndIlluminance.xyz, normalize(float3(0.45, 0.85, 0.25)))
+        : (length(u_SunDirection.xyz) > 0.01 ? normalize(u_SunDirection.xyz) : normalize(float3(0.45, 0.85, 0.25)));
     g_KiteGraphTime = u_Time;
     g_KiteGraphWorldPos = input.WorldPos;
     g_KiteGraphVertexColor = input.ParticleColor;

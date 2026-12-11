@@ -3,6 +3,7 @@
 // Root signatures strictly <= 64 DWORDs (<= 14 DWORDs per stage).
 
 #include "TerrainHeightfieldCommon.hlsli"
+#include "SurfaceParallaxCommon.hlsli"
 
 cbuffer TerrainClipmapCB : register(b0, space0) {
     TerrainClipmapConstants u_Terrain;
@@ -150,6 +151,7 @@ void EvaluateTerrainSurfaceData(
     uint ringIdx,
     out float3 outAlbedo,
     out float3 outNormalWS,
+    out float3 outGeomN,
     out float  outRoughness,
     out float  outMetallic,
     out float  outAO)
@@ -159,6 +161,7 @@ void EvaluateTerrainSurfaceData(
     float normalStep = max(u_Terrain.HeightAndSpacing.w, u_Terrain.CameraPosAndBaseCell.w * exp2(float(ringIdx)));
     float3 geomN = KiteComputeTerrainNormalFiniteDiff(
         g_HeightmapAtlas, g_DeformGrid, g_LinearClamp, relXZ, normalStep, u_Terrain);
+    outGeomN = geomN;
 
     float2 def = KiteSampleTerrainDeform(
         g_DeformGrid, g_LinearClamp, relXZ, u_Terrain.DeformOriginAndInvSpan, flags);
@@ -267,6 +270,9 @@ void EvaluateTerrainSurfaceData(
     const bool hasNrmArr = (flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_NORMAL_ARR) != 0u;
     const bool hasOrmArr = (flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_ORM_ARR) != 0u;
 
+    float3 sunDirWS = KiteParallaxSafeNormalize(u_Terrain.SunDirAndIntensity.xyz, float3(0.45, 0.85, 0.25));
+    float3 viewW = KiteParallaxSafeNormalize(u_Terrain.CameraPosAndBaseCell.xyz - worldRel3, geomN);
+
     [unroll] for (int k = 0; k < 4; ++k) {
         albL[k] = float3(0.0, 0.0, 0.0);
         nrmL[k] = float3(0.0, 0.0, 1.0);
@@ -285,18 +291,43 @@ void EvaluateTerrainSurfaceData(
         float2 uvTriX = worldLwc3.zy * ts;
         float2 uvTriZ = worldLwc3.xy * ts;
 
+        float2 layerPomDeltaUV = float2(0.0, 0.0);
+        float layerPomFade = 0.0;
+        float grazingNormMul = 1.0;
+        KiteComputeTerrainLayerPOMSetup(
+            worldRel3, u_Terrain.CameraPosAndBaseCell.xyz, geomN, ts,
+            layerPomDeltaUV, layerPomFade, grazingNormMul);
+
+        float2 pomUVOffset = float2(0.0, 0.0);
+        float layerHitH = 0.5;
+        float layerShadow = 1.0;
+        bool layerPomOk = false;
+        if (hasOrmArr && topW[k] > 0.05 && layerPomFade > 0.01) {
+            layerPomOk = KiteEvaluateTerrainArrayLayerPOM(
+                g_ORMArray, g_AnisoWrap, uvNear, layerF,
+                layerPomDeltaUV, layerPomFade, geomN, sunDirWS, 0.65,
+                pomUVOffset, layerHitH, layerShadow);
+            if (layerPomOk) {
+                uvNear += pomUVOffset;
+            }
+        }
+
         float3 aS = hasAlbArr
             ? g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(uvNear, layerF), lodNear).rgb
             : kFallbackPalette[li2 & 7u];
         float3 nTS = float3(0.0, 0.0, 1.0);
         if (hasNrmArr) {
-            float2 nXY = g_NormalArray.SampleLevel(g_AnisoWrap, float3(uvNear, layerF), lodNear).xy * 2.0 - 1.0;
+            float2 nXY = (g_NormalArray.SampleLevel(g_AnisoWrap, float3(uvNear, layerF), lodNear).xy * 2.0 - 1.0) * grazingNormMul;
             float nz = sqrt(saturate(1.0 - dot(nXY, nXY)));
             nTS = normalize(float3(nXY, max(nz, 1e-4)));
         }
         float4 oS = hasOrmArr
             ? g_ORMArray.SampleLevel(g_AnisoWrap, float3(uvNear, layerF), lodNear)
             : float4(1.0, 0.80, 0.0, 0.5);
+        if (layerPomOk) {
+            aS *= lerp(1.0, layerShadow, 0.65);
+            oS.r = saturate(oS.r * lerp(1.0, (0.72 + 0.34 * layerHitH) * lerp(1.0, layerShadow, 0.5), layerPomFade));
+        }
 
         if (hasAlbArr && farBlend > 0.01) {
             float3 aF = g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(uvFar, layerF), lodFar).rgb;
@@ -384,6 +415,7 @@ void EvaluateTerrainSurfaceData(
     outRoughness = lerp(clamp(blendedRough, 0.04, 1.0), targetDeformRough, mudScorch * 0.72);
     outMetallic  = saturate(blendedMetal);
     outAO        = saturate(blendedAO * (1.0 - mudScorch * 0.28));
+    outNormalWS  = KiteEvaluateGrazingNormalSoftening(outNormalWS, geomN, viewW);
 
     // 7. MF_WetnessPuddle + ForwardPBR shoreline & below-waterline crater pooling parity
     if ((flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_WETNESS) != 0u && u_Terrain.WetnessAndMeta.x > 0.001) {
@@ -442,9 +474,11 @@ float4 PSMainForward(VSOutput input) : SV_Target0 {
     float worldY = KiteSampleTerrainWorldY(
         g_HeightmapAtlas, g_DeformGrid, g_LinearClamp, input.WorldRelXZ, u_Terrain, mudUnused);
 
-    float3 albedo, nrmWS;
+    float3 albedo, nrmWS, geomN;
     float roughness, metallic, ao;
-    EvaluateTerrainSurfaceData(input.WorldRelXZ, worldY, input.RingIndex, albedo, nrmWS, roughness, metallic, ao);
+    EvaluateTerrainSurfaceData(input.WorldRelXZ, worldY, input.RingIndex, albedo, nrmWS, geomN, roughness, metallic, ao);
+    float3 V = KiteParallaxSafeNormalize(u_Terrain.CameraPosAndBaseCell.xyz - float3(input.WorldRelXZ.x, worldY, input.WorldRelXZ.y), geomN);
+    nrmWS = KiteClampShadingNormalToView(nrmWS, V, geomN);
 
     float3 sunDir = normalize(max(abs(u_Terrain.SunDirAndIntensity.xyz), float3(0.0, 0.001, 0.0)) *
                               sign(u_Terrain.SunDirAndIntensity.xyz + float3(0.0, 1e-5, 0.0)));
@@ -481,13 +515,13 @@ void CSTerrainMaterialEval(uint3 dtid : SV_DispatchThreadID) {
     uint clipSlot = (packedVisID >> 16u) & 0xFFu;
     uint ringIdx  = (packedVisID >> 12u) & 0xFu;
 
-    float3 albedo, nrmWS;
+    float3 albedo, nrmWS, geomN;
     float roughness, metallic, ao;
-    EvaluateTerrainSurfaceData(worldPos.xz, worldPos.y, ringIdx, albedo, nrmWS, roughness, metallic, ao);
+    EvaluateTerrainSurfaceData(worldPos.xz, worldPos.y, ringIdx, albedo, nrmWS, geomN, roughness, metallic, ao);
 
     float3 camPos = u_Terrain.CameraPosAndBaseCell.xyz;
     float3 V = normalize(camPos - worldPos);
-    nrmWS = KiteClampShadingNormalToView(nrmWS, V, V);
+    nrmWS = KiteClampShadingNormalToView(nrmWS, V, geomN);
 
     out_GBuffer0[px] = float4(saturate(albedo), saturate(ao));
     out_GBuffer1[px] = float4(KiteOctEncodeNormal(nrmWS), clamp(roughness, 0.04, 1.0), saturate(metallic));
