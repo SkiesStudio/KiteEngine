@@ -1,4 +1,6 @@
 #include <Kite/WorldStream.hpp>
+#include <Kite/WorldCellContainer.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
 #include <Kite/WorldRegionEdit.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/Components.hpp>
@@ -278,6 +280,44 @@ void Persistence() {
     std::filesystem::remove(dir);
     std::cout << "M50-19 transfer tombstone reset interrupted save and restore PASS\n";
 }
+
+void Container() {
+    LiveWorldCell cell;
+    cell.World = 81;
+    cell.Revision = 3;
+    cell.Layer = 2;
+    cell.Payload.TileX = -1;
+    cell.Payload.SceneDeltaText = "Entities:\n  - Entity: 13\n";
+    cell.Payload.TerrainTilePaths = {"terrain/one"};
+    cell.Payload.FoliageCellPaths = {"grass/two"};
+    cell.Payload.EmbeddedSplineUUIDs = {55};
+    cell.Dependencies = {"meshes/test"};
+    cell.Roots = {13};
+    cell.HLODAssetPath = "proxy/one";
+    cell.Source = SHA256Hasher::ComputeString(cell.Payload.SceneDeltaText);
+    cell.Min[0] = -33.25;
+    std::vector<uint8_t> bytes, old;
+    std::string error;
+    LiveWorldCell out;
+    WorldPartitionCellPayload legacy;
+    Check(WorldCellContainer::Encode(cell, bytes, error) && WorldCellContainer::Decode(bytes, out, error) &&
+        out.Min[0] == cell.Min[0] && out.World == 81 && out.Source == cell.Source &&
+        out.Payload.TileX == -1 && out.Payload.EmbeddedSplineUUIDs == cell.Payload.EmbeddedSplineUUIDs &&
+        out.Payload.TerrainTilePaths == cell.Payload.TerrainTilePaths && out.HLODAssetPath == cell.HLODAssetPath &&
+        out.Dependencies == cell.Dependencies && out.Roots == cell.Roots, "v2 roundtrip");
+    Check(WorldPartitionContainer::SerializeCell(cell.Payload, old) &&
+        WorldPartitionContainer::DeserializeCell(old, legacy) && !WorldCellContainer::Decode(old, out, error) &&
+        !WorldPartitionContainer::DeserializeCell(bytes, legacy), "v1 payload only");
+    for (size_t i : {size_t(0), size_t(17), bytes.size()/2})
+        Check(!WorldCellContainer::Decode(std::span(bytes).first(i), out, error), "truncated v2");
+    SectionedBinaryReader reader;
+    Check(reader.Parse(bytes), "v2 table");
+    bytes[size_t(reader.FindSection("DATA")->Offset64)] ^= 1;
+    Check(!WorldCellContainer::Decode(bytes, out, error) && out.World == 81, "corrupt v2");
+    cell.HLODAssetPath = "../bad";
+    Check(!WorldCellContainer::Encode(cell, bytes, error), "unsafe path");
+    std::cout << "M50-20 WPAR v1/v2 roundtrip and corruption PASS\n";
+}
 }
 
 int main() {
@@ -288,6 +328,7 @@ int main() {
         Lifecycle();
         Host();
         Persistence();
+        Container();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';

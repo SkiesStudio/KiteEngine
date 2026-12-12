@@ -1,4 +1,8 @@
 #include <Kite/WorldPartitionContainer.hpp>
+#include <Kite/WorldCellContainer.hpp>
+#include <algorithm>
+#include <cmath>
+#include <set>
 #include <Kite/Compression.hpp>
 #include <Kite/CryptoHash.hpp>
 #include <Kite/FileSystem.hpp>
@@ -82,6 +86,12 @@ bool ReadString(std::span<const uint8_t> buf, size_t& cursor, std::string& out) 
 bool WorldPartitionContainer::SerializeCell(const WorldPartitionCellPayload& payload,
                                             std::vector<uint8_t>& outBytes,
                                             std::string* outError) {
+    if (payload.TerrainTilePaths.size() > 4096 || payload.FoliageCellPaths.size() > 4096 ||
+        payload.EmbeddedSplineUUIDs.size() > 65536 || payload.SceneDeltaText.size() > (64ull << 20) ||
+        !std::isfinite(payload.CellSizeMeters) || payload.CellSizeMeters <= 0) {
+        if (outError) *outError = "Invalid WPAR sizes";
+        return false;
+    }
     std::vector<uint8_t> meta;
     meta.reserve(128u);
     AppendI32(meta, payload.TileX);
@@ -99,6 +109,10 @@ bool WorldPartitionContainer::SerializeCell(const WorldPartitionCellPayload& pay
     for (uint64_t id : payload.EmbeddedSplineUUIDs) AppendU64(rawData, id);
     AppendString(rawData, payload.SceneDeltaText);
 
+    if (rawData.size() > (64ull << 20)) {
+        if (outError) *outError = "Oversized WPAR data";
+        return false;
+    }
     std::vector<uint8_t> compressedData;
     if (!CompressLZ4(rawData, compressedData, false, 9, outError)) {
         return false;
@@ -148,7 +162,8 @@ bool WorldPartitionContainer::DeserializeCell(std::span<const uint8_t> bytes,
 
     const KTDCSectionEntry* dataEntry = reader.FindSection(kDataFourCC);
     std::span<const uint8_t> dataSpan;
-    if (!dataEntry ||
+    if (!dataEntry || !std::isfinite(outPayload.CellSizeMeters) || outPayload.CellSizeMeters <= 0 ||
+        dataEntry->UncompressedSizeOrFlags > (64ull << 20) || sceneBytes > dataEntry->UncompressedSizeOrFlags ||
         reader.ReadSection(kDataFourCC, kFormatVersion, dataSpan, outError) != SectionedBinaryReader::SectionReadStatus::Ok) {
         return false;
     }
@@ -180,7 +195,7 @@ bool WorldPartitionContainer::DeserializeCell(std::span<const uint8_t> bytes,
             return false;
         }
     }
-    if (!ReadString(rawData, dc, outPayload.SceneDeltaText) || outPayload.SceneDeltaText.size() != sceneBytes) {
+    if (!ReadString(rawData, dc, outPayload.SceneDeltaText) || dc != rawData.size() || outPayload.SceneDeltaText.size() != sceneBytes) {
         if (outError) *outError = "Corrupt WPAR scene delta payload";
         return false;
     }
@@ -222,6 +237,95 @@ bool WorldPartitionContainer::LoadCellFromVfs(std::string_view virtualPath,
         return false;
     }
     return DeserializeCell(bytes, outPayload, outError);
+}
+
+namespace {
+bool SafePath(const std::string& path) {
+    const auto framed = "/" + path + "/";
+    return !path.empty() && path.size() <= 4096 && path.find_first_of(":\\\n\r") == path.npos &&
+           path.find('\0') == path.npos && framed.find("//") == path.npos &&
+           framed.find("/../") == path.npos && framed.find("/./") == path.npos;
+}
+
+bool ValidCell(const LiveWorldCell& c) {
+    for (int n = 0; n < 3; ++n)
+        if (!std::isfinite(c.Min[n]) || !std::isfinite(c.Max[n]) || c.Min[n] > c.Max[n]) return false;
+    if (!c.World || !c.Revision || c.Layer > 255 || c.Layer == 1 || c.Source.IsZero() ||
+        c.Payload.SceneDeltaText.empty() || c.Roots.empty() || c.Roots.size() > 65536 ||
+        c.Dependencies.size() > 4096 || (!c.HLODAssetPath.empty() && !SafePath(c.HLODAssetPath)) ||
+        c.Payload.CellSizeMeters < 16 || !c.Roots.front()) return false;
+    return std::is_sorted(c.Roots.begin(), c.Roots.end()) &&
+        std::adjacent_find(c.Roots.begin(), c.Roots.end()) == c.Roots.end() &&
+        std::all_of(c.Dependencies.begin(), c.Dependencies.end(), SafePath) &&
+        std::all_of(c.Payload.TerrainTilePaths.begin(), c.Payload.TerrainTilePaths.end(), SafePath) &&
+        std::all_of(c.Payload.FoliageCellPaths.begin(), c.Payload.FoliageCellPaths.end(), SafePath);
+}
+}
+
+bool WorldCellContainer::Encode(const LiveWorldCell& cell, std::vector<uint8_t>& out, std::string& error) {
+    if (!ValidCell(cell)) { error = "Invalid WPAR v2 cell"; return false; }
+    std::vector<uint8_t> meta, data;
+    if (!WorldPartitionContainer::SerializeCell(cell.Payload, data, &error)) return false;
+    AppendU64(meta, cell.World);
+    AppendU64(meta, cell.Revision);
+    AppendU32(meta, cell.Layer);
+    for (auto v : cell.Min) AppendF64(meta, v);
+    for (auto v : cell.Max) AppendF64(meta, v);
+    AppendString(meta, cell.Source.ToHex());
+    AppendString(meta, SHA256Hasher::Compute(data).ToHex());
+    AppendString(meta, cell.HLODAssetPath);
+    AppendU32(meta, uint32_t(cell.Roots.size()));
+    for (auto id : cell.Roots) AppendU64(meta, id);
+    AppendU32(meta, uint32_t(cell.Dependencies.size()));
+    for (auto& dep : cell.Dependencies) AppendString(meta, dep);
+    auto hash = SHA256Hasher::Compute(meta);
+    return SectionedBinaryWriter::Serialize(WorldPartitionContainer::kDomainFourCC, hash, {
+        {{'M','E','T','A'}, 2, KTDC_SECTION_MANDATORY, std::move(meta)},
+        {{'D','A','T','A'}, 2, KTDC_SECTION_MANDATORY, std::move(data)}
+    }, out, 0, &error);
+}
+
+bool WorldCellContainer::Decode(std::span<const uint8_t> bytes, LiveWorldCell& out, std::string& error) {
+    using W = WorldPartitionContainer;
+    using Status = SectionedBinaryReader::SectionReadStatus;
+    SectionedBinaryReader reader;
+    if (bytes.size() > (96ull << 20)) { error = "Oversized WPAR"; return false; }
+    if (!reader.Parse(bytes, W::kDomainFourCC, &error)) return false;
+    std::set<std::string> seen;
+    for (auto& entry : reader.Sections()) {
+        std::string tag(entry.SectionFourCC, 4);
+        bool known = tag == "META" || tag == "DATA";
+        if (!seen.insert(tag).second || known != bool(entry.SectionFlags & KTDC_SECTION_MANDATORY)) {
+            error = "Duplicate or unsupported mandatory WPAR section";
+            return false;
+        }
+    }
+    std::span<const uint8_t> meta, data;
+    if (reader.ReadSection(W::kMetaFourCC, 2, meta, &error) != Status::Ok ||
+        reader.ReadSection(W::kDataFourCC, 2, data, &error) != Status::Ok) return false;
+    error = "Invalid WPAR v2 metadata or digest";
+    if (reader.ProductKey() != SHA256Hasher::Compute(meta) || meta.size() > (20ull << 20)) return false;
+    LiveWorldCell next;
+    size_t pos = 0;
+    if (!ReadU64(meta, pos, next.World) || !ReadU64(meta, pos, next.Revision) ||
+        !ReadU32(meta, pos, next.Layer)) return false;
+    for (auto& v : next.Min) if (!ReadF64(meta, pos, v)) return false;
+    for (auto& v : next.Max) if (!ReadF64(meta, pos, v)) return false;
+    std::string source, payload;
+    uint32_t roots = 0, deps = 0;
+    if (!ReadString(meta, pos, source) || !SHA256Digest::FromHex(source, next.Source) ||
+        !ReadString(meta, pos, payload) || payload != SHA256Hasher::Compute(data).ToHex() ||
+        !ReadString(meta, pos, next.HLODAssetPath) || !ReadU32(meta, pos, roots) ||
+        roots > 65536 || roots > (meta.size() - pos) / 8) return false;
+    next.Roots.resize(roots);
+    for (auto& id : next.Roots) if (!ReadU64(meta, pos, id)) return false;
+    if (!ReadU32(meta, pos, deps) || deps > 4096 || deps > (meta.size() - pos) / 4) return false;
+    next.Dependencies.resize(deps);
+    for (auto& dep : next.Dependencies) if (!ReadString(meta, pos, dep)) return false;
+    if (pos != meta.size() || !W::DeserializeCell(data, next.Payload, &error) || !ValidCell(next)) return false;
+    out = std::move(next);
+    error.clear();
+    return true;
 }
 
 } // namespace Kite
