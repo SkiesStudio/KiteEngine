@@ -368,6 +368,11 @@ namespace Kite {
             bvhArgDesc.MemoryLocation = RHI::RHIMemoryLocation::Device;
             bvhArgDesc.DebugName = m_Desc.DebugName + "_BVHDispatchArgs_" + std::to_string(i);
 
+            RHI::RHIBufferDesc readback{};
+            readback.Size = sizeof(GPUInstanceCounters);
+            readback.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+            readback.DebugName = "M50InstanceStats";
+            if (!s.CounterReadback.Init(readback)) return false;
             if (!s.CutConstantsBuffer.Init(RHI::RHIBufferDesc::Structured(
                     1u, sizeof(DAGCutConstants), false, RHI::RHIMemoryLocation::HostUpload,
                     m_Desc.DebugName + "_CutConstants_" + std::to_string(i)), &initConst) ||
@@ -472,6 +477,10 @@ namespace Kite {
         auto* pool = m_DescriptorRing.GetActivePool();
         if (!pool) return false;
 
+        slot.CounterToken = {};
+        slot.Sample = cull.Identity;
+        slot.Sample.Valid = false;
+        slot.Copied = false;
         DAGCutConstants uploadConst = constants;
         uploadConst.Budgets.x = static_cast<uint32_t>(inputs.size());
         uploadConst.Budgets.y = (constants.Budgets.y > 0u)
@@ -762,7 +771,10 @@ namespace Kite {
                graph.DeclareBuffer(passName, slot.NodeQueueBBuffer.AcquireLease(),
                                    RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
                graph.DeclareBuffer(passName, slot.QueueCountsBuffer.AcquireLease(),
-                                   RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
+                                   RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::CopySource,
+                                   RenderGraph::Access::Write, false) &&
+               graph.DeclareBuffer(passName, slot.CounterReadback.AcquireLease(),
+                                   RHI::RHIAccess::CopyDest, RenderGraph::Access::Write, false) &&
                graph.DeclareBuffer(passName, slot.DeferredNodeQueueBuffer.AcquireLease(),
                                    RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
                graph.DeclareBuffer(passName, slot.SWClusterQueueBuffer.AcquireLease(),

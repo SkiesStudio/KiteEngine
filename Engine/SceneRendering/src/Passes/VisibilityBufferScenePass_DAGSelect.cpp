@@ -833,6 +833,8 @@ namespace Kite::Passes {
             DAGInstanceCullOptions cull{};
             cull.Metadata = fs.InstanceSlice.CullMetaBuffer;
             cull.RetestInstances = histHiZValid;
+            cull.Identity = {b.ViewKey, context.View->GetFrameIndex(), fs.InstanceSlice.SliceGeneration,
+                             capacity.Requested, capacity.Fallback};
             if (context.Settings->EnableSmallFeatureInstanceCull)
                 cull.DefaultMinScreenSizePx = context.Settings->DefaultMinScreenSizePx;
             if (fs.ViewOverrides) {

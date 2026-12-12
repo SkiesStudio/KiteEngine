@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/GPUInstanceTelemetry.hpp>
 
 #include <Kite/Export.hpp>
 #include <Kite/ClusterDAGData.hpp>
@@ -33,6 +34,7 @@ namespace Kite {
         float ScreenSizeScale = 1.0f;
         bool RetestInstances = false;
         uint32_t RetestCapacity = UINT32_MAX;
+        GPUInstanceTelemetry Identity{};
     };
 
     struct GPUClusterDAGSelectorDesc {
@@ -72,6 +74,7 @@ namespace Kite {
         bool UsesInstanceRetest() const { return m_Prepared && m_InstanceRetest; }
 
         KITE_API bool BeginFrame();
+        KITE_API bool PollInstanceTelemetry(uint64_t view, GPUInstanceTelemetry& out);
 
         KITE_API bool Prepare(const DAGCutConstants& constants,
                               std::span<const DAGInstanceInput> inputs,
@@ -164,6 +167,10 @@ namespace Kite {
             RHI::RHIBuffer NodeQueueABuffer;
             RHI::RHIBuffer NodeQueueBBuffer;
             RHI::RHIBuffer QueueCountsBuffer;
+            RHI::RHIBuffer CounterReadback;
+            RHI::RHICompletionToken CounterToken{};
+            GPUInstanceTelemetry Sample{};
+            bool Copied = false;
             RHI::RHIBuffer DeferredNodeQueueBuffer;
             RHI::RHIBuffer SWClusterQueueBuffer;
             RHI::RHIBuffer HWClusterQueueBuffer;
@@ -177,6 +184,7 @@ namespace Kite {
             nri::DescriptorSet* Space8Phase2TraverseSet = nullptr;
         };
 
+        bool CopyInstanceCounters(RHI::RHICommandBuffer& commands);
         bool CreatePipeline();
         bool InitSlots();
         bool RecordBVHTraversalPasses(RHI::RHICommandBuffer& commands, uint32_t phase);

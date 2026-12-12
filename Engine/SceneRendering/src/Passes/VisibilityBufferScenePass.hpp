@@ -412,6 +412,9 @@ namespace Kite::Passes {
         bool WasLastTessellationActive() const { return m_LastTessellationActive; }
         uint32_t GetLastTessellatedInstanceCount() const { return m_LastTessellatedInstanceCount; }
         uint64_t GetTessDiceQueueBytes() const { return m_SWRasterizer.GetTessDiceQueueBytes(); }
+        bool PollInstanceTelemetry(uint64_t view, GPUInstanceTelemetry& out) {
+            return m_DAGSelector.PollInstanceTelemetry(view, out);
+        }
         uint32_t GetLastDAGCandidateCount() const { return m_LastDAGInputCount; }
         uint32_t GetLastActiveCullMask() const { return m_LastActiveCullMask; }
         uint32_t GetLastActiveWPOCount() const { return m_LastActiveWPOCount; }

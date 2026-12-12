@@ -363,6 +363,8 @@ namespace Kite {
             fs.DrawList.Stats.OpaqueInstancedDrawsSaved,
             fs.DrawList.Stats.MeshCulling
         };
+        if (m_VisibilityBufferScenePass)
+            m_VisibilityBufferScenePass->PollInstanceTelemetry(base.ViewKey, m_LastDrawBatchStats.GPUInstances);
 
         viewCtx.Diagnostics().SetEffectiveRoute(BuildEffectiveRouteReport(
             m_LastEffectiveViewRoute,

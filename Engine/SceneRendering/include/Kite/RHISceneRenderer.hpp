@@ -2,6 +2,7 @@
 #include <Kite/Export.hpp>
 #include <Kite/TrackedTempArena.hpp>
 #include <Kite/MeshCulling.hpp>
+#include <Kite/GPUInstanceTelemetry.hpp>
 #include <Kite/RenderFrameBlackboard.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <map>
@@ -269,6 +270,7 @@ namespace Kite {
             uint32_t OpaqueBatchCount = 0;
             uint32_t OpaqueInstancedDrawsSaved = 0;
             MeshCullStats MeshCulling;
+            GPUInstanceTelemetry GPUInstances{};
         };
         const DrawBatchStats& GetLastDrawBatchStats() const { return m_LastDrawBatchStats; }
         struct GPUTimingPass {

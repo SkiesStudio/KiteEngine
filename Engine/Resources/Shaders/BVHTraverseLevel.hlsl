@@ -189,6 +189,7 @@ void PushQueueNode(uint queueIdx, uint inputIdx, uint nodeOrTag, uint maxQueueNo
     InterlockedAdd(g_QueueCounts[queueIdx], 1u, qSlot);
     if (qSlot >= maxQueueNodes) {
         InterlockedAdd(g_QueueCounts[2u + queueIdx], 1u);
+        InterlockedAdd(g_QueueCounts[30], 1u); // Instance telemetry, both phases
         InterlockedAdd(g_OutIndirectCounts[7], 1u);
         return;
     }
@@ -292,6 +293,7 @@ void EmitSelectedClusterVPAG(
     InterlockedAdd(g_OutIndirectCounts[0], 1u, slot);
     if (slot >= cut.Budgets.y) {
         InterlockedAdd(g_OutIndirectCounts[8], 1u);
+        InterlockedAdd(g_QueueCounts[31], 1u);
         return;
     }
 
@@ -580,6 +582,7 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
         InterlockedAdd(g_OutIndirectCounts[0], 1u, slot);
         if (slot >= cut.Budgets.y) {
             InterlockedAdd(g_OutIndirectCounts[8], 1u);
+        InterlockedAdd(g_QueueCounts[31], 1u);
             break;
         }
         emittedAny = 1u;

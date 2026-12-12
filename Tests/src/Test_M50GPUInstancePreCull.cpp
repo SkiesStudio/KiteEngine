@@ -173,8 +173,21 @@ namespace {
         cmd.CopyBuffer(*readback.GetNative(), 0, *counts, sizeof(DAGQueueRoutingTelemetry), desc.Size);
         cmd.TransitionBuffer(counts, RHIAccess::CopySource, RHIAccess::ShaderResourceStorage,
                              RHIPipelineStage::Copy, RHIPipelineStage::ComputeShader);
-        Require(cmd.End() && cmd.Submit() && RHIDevice::Get().WaitIdle(), "submit DAG");
-        selector.StampCompletion({});
+        RHICompletionToken completion{};
+        Require(cmd.End() && cmd.SubmitAsync(completion), "submit DAG");
+        selector.StampCompletion(completion);
+        Require(RHIDevice::Get().WaitForCompletion(completion), "wait for test readback");
+        if (cull.Identity.Generation) {
+            GPUInstanceTelemetry sample;
+            Require(!selector.PollInstanceTelemetry(cull.Identity.ViewKey + 1, sample), "cross-view counters");
+            Require(selector.PollInstanceTelemetry(cull.Identity.ViewKey, sample) &&
+                    sample.Generation == cull.Identity.Generation && sample.Frame == cull.Identity.Frame &&
+                    sample.Counters.Reconciles() && sample.Counters.GPUInstancesTested == inputs.size(),
+                    "asynchronous counter identity or reconciliation");
+            std::cout << "M50 telemetry view=" << sample.ViewKey << " frame=" << sample.Frame
+                      << " generation=" << sample.Generation << " overflow=" << sample.Counters.RetestOverflow
+                      << " recovered=" << sample.Counters.Recovered << '\n';
+        }
         auto* src = static_cast<const uint32_t*>(readback.Map());
         Require(src, "map seed telemetry");
         std::copy_n(src, result.Counters.size(), result.Counters.data());
@@ -275,11 +288,14 @@ namespace {
         PackMatrixColumns(vp, cut.PrevViewProjCol0, cut.PrevViewProjCol1, cut.PrevViewProjCol2, cut.PrevViewProjCol3);
         Require(UploadDepthMapAndBuildMaxHiZ(builder, pyramid, n, n, wall), "history wall");
         pyramid.PromoteCurrentToHistory(vp, 42, 7);
+        uint64_t serial = 0;
         for (bool reveal : {false, true}) {
             Require(UploadDepthMapAndBuildMaxHiZ(builder, pyramid, n, n, reveal ? sky : wall), "current depth");
             for (auto mode : {DAGSeedStrategy::Fused, DAGSeedStrategy::Compact}) {
                 DAGInstanceCullOptions opt{meta, mode};
                 opt.RetestInstances = true;
+                ++serial;
+                opt.Identity = {42, serial, 100 + serial};
                 auto result = Select(selector, arena, instances, cut, inputs, opt, &pyramid);
                 auto& c = result.Counters;
                 std::cout << "M50 HiZ history=wall reveal=" << reveal << " deferred=" << c[6]
@@ -287,6 +303,22 @@ namespace {
                 Require(c[6] == 44 && c[7] == (reveal ? 44 : 0) && c[8] == (reveal ? 0 : 44) &&
                     c[4] == result.Draws.size() && c[4] + c[8] + c[1] == c[0],
                     "deferred item must resolve exactly once on current frame");
+                if (!reveal) {
+                    opt.RetestCapacity = 1;
+                    opt.Identity = {42, ++serial, 100 + serial};
+                    auto overflow = Select(selector, arena, instances, cut, inputs, opt, &pyramid);
+                    Require(overflow.Counters[9] == 43 && overflow.Draws.size() == 43, "overflow must fail open");
+                    auto stale = cut;
+                    stale.HiZParams.x *= 2;
+                    opt.Identity = {42, ++serial, 100 + serial};
+                    Require(Select(selector, arena, instances, stale, inputs, opt, &pyramid).Draws.size() == 44,
+                            "stale dimensions must fail open");
+                    stale = cut;
+                    stale.HiZParams.w = 0;
+                    opt.Identity = {42, ++serial, 100 + serial};
+                    Require(Select(selector, arena, instances, stale, inputs, opt, &pyramid).Draws.size() == 44,
+                            "camera cut must fail open");
+                }
             }
         }
     }

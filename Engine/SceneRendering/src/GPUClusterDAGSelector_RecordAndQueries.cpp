@@ -214,7 +214,7 @@ namespace Kite {
             commands.SetRootConstants(0u, &zeroPush, sizeof(zeroPush), nri::BindPoint::COMPUTE);
             commands.Dispatch(1u, 1u, 1u);
         }
-        return true;
+        return m_InstanceRetest || CopyInstanceCounters(commands);
     }
 
     bool GPUClusterDAGSelector::RecordSelectPhase2(RHI::RHICommandBuffer& commands) {
@@ -417,10 +417,46 @@ namespace Kite {
         commands.SetPipeline(m_FinalizeMeshTaskPSO);
         commands.SetRootConstants(0u, &phase2Push, sizeof(phase2Push), nri::BindPoint::COMPUTE);
         commands.Dispatch(1u, 1u, 1u);
-        return true;
+        return !m_InstanceRetest || CopyInstanceCounters(commands);
+    }
+
+    bool GPUClusterDAGSelector::CopyInstanceCounters(RHI::RHICommandBuffer& commands) {
+        auto& slot = m_Slots[m_ActiveSlot];
+        if (!slot.Sample.Generation) return true;
+        if (!commands.KeepAlive(slot.CounterReadback.AcquireLease())) return false;
+        auto* src = slot.QueueCountsBuffer.GetNative();
+        commands.TransitionBuffer(src, RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource,
+                                  RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::Copy);
+        commands.CopyBuffer(*slot.CounterReadback.GetNative(), 0, *src, sizeof(DAGQueueRoutingTelemetry),
+                            sizeof(GPUInstanceCounters));
+        commands.TransitionBuffer(src, RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIPipelineStage::Copy, RHI::RHIPipelineStage::ComputeShader);
+        slot.Copied = commands.IsRecording();
+        return slot.Copied;
+    }
+
+    bool GPUClusterDAGSelector::PollInstanceTelemetry(uint64_t view, GPUInstanceTelemetry& out) {
+        auto& device = RHI::RHIDevice::Get();
+        out = {};
+        if (!IsValid() || device.GetEpoch() != m_DeviceEpoch) return false;
+        for (auto& slot : m_Slots) {
+            if (slot.Sample.ViewKey != view || !slot.CounterToken || !device.IsCompleted(slot.CounterToken))
+                continue;
+            if (!slot.Sample.Valid) {
+                const void* bytes = slot.CounterReadback.Map(0, sizeof(GPUInstanceCounters));
+                if (!bytes) continue;
+                std::memcpy(&slot.Sample.Counters, bytes, sizeof(GPUInstanceCounters));
+                slot.CounterReadback.Unmap();
+                slot.Sample.Valid = true;
+            }
+            if (!out.Valid || slot.Sample.Generation > out.Generation) out = slot.Sample;
+        }
+        return out.Valid;
     }
 
     void GPUClusterDAGSelector::StampCompletion(RHI::RHICompletionToken token) {
+        if (m_Prepared && m_ActiveSlot < m_Slots.size() && m_Slots[m_ActiveSlot].Copied)
+            m_Slots[m_ActiveSlot].CounterToken = token;
         if (m_DescriptorRing.IsValid()) {
             m_DescriptorRing.StampActiveCompletion(token);
         }
