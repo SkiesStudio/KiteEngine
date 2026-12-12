@@ -1,0 +1,1430 @@
+{
+  "schema": 1,
+  "date": "2026-12-12",
+  "candidate": "2c5c2934929b5e07cff7ba13ccb216d6beb6c776",
+  "decision": "HOLD",
+  "fullReleaseBlock": "INCOMPLETE",
+  "watchdogSeconds": 120,
+  "priorAttempts": [
+    {
+      "revision": "840566c08379278fad955ca212f1536bf0d97387",
+      "stage": "Debug build",
+      "outcome": "FAIL",
+      "detail": "M49 scorecard missing CPU object",
+      "record": {
+        "bytes": 50914,
+        "sha256": "1e7d99e5548443515e00a0dd73c88c2ad17189280afd4ff350ac8db1e908d241",
+        "issues": [
+          "Test_M49TerrainScorecard.cpp.obj : error LNK2019: unresolved external symbol \"bool __cdecl Kite::TestM49Scorecard::RunCPUChecks(void)\" (?RunCPUChecks@TestM49Scorecard@Kite@@YA_NXZ) referenced in function main"
+        ]
+      }
+    },
+    {
+      "revision": "54f309b426d1ee4e20573252b6dfcb4bca554551",
+      "stage": "Debug build and CTest",
+      "outcome": "INTERRUPTED",
+      "detail": "89/89 CPU passed. GPU 4 CTest passes including one device loss, 1 failed, interrupted during test 14.",
+      "record": {
+        "bytes": 281163,
+        "sha256": "477ebac36d9a6b057e8377185a8d28f8fdeb6272b31712743a283f1b325c06b9",
+        "issues": [
+          "8: [17:01:06.057] [KITE] [NRI Error] (QueueD3D12.hpp:79) D3D12::NVIDIA GeForce RTX 3070 - Submit(): failed, result = 0x887A0005 (-2005270523)!",
+          "8: [17:01:06.057] [KITE] RHI DEVICE_LOST Breadcrumbs (op=QueueSubmit, res=): Epoch=1 | Graphics[done=VisBufferComposite(f=1,#112)] | AsyncCompute[done=GTAOUpsample(f=1,#18),stamped=FogIntegrate(#24),ACTIVE=FogInject] | AsyncCopy[done=none]",
+          "13: [FAIL] Vulkan Sub-test 16 SW_Buf64 must beat HW on sub-pixel workload (HW=1.209472ms, SW_Buf64=1.268224ms)",
+          "[FAIL] Vulkan Sub-test 16 SW_Buf64 must beat HW on sub-pixel workload (HW=1.209472ms, SW_Buf64=1.268224ms)"
+        ],
+        "tests": [
+          {
+            "ctest": 175,
+            "name": "KiteM51MaterialScorecardTests",
+            "result": "Passed",
+            "seconds": 1.49
+          },
+          {
+            "ctest": 169,
+            "name": "KiteM51MaterialParallaxParityTests",
+            "result": "Passed",
+            "seconds": 4.24
+          },
+          {
+            "ctest": 72,
+            "name": "M43InfiniteOpenWorldCPUTests",
+            "result": "Passed",
+            "seconds": 3.12
+          },
+          {
+            "ctest": 171,
+            "name": "KiteM51UEFidelityTests",
+            "result": "Passed",
+            "seconds": 4.91
+          },
+          {
+            "ctest": 6,
+            "name": "ReflectionAndSerializationTests",
+            "result": "Passed",
+            "seconds": 4.84
+          },
+          {
+            "ctest": 110,
+            "name": "KiteM44LiveVPAGAndLWCTests",
+            "result": "Passed",
+            "seconds": 0.79
+          },
+          {
+            "ctest": 164,
+            "name": "KiteM50WorldPartitionStreamingTests",
+            "result": "Passed",
+            "seconds": 0.9
+          },
+          {
+            "ctest": 68,
+            "name": "M43WorldPartitionAndGridTests",
+            "result": "Passed",
+            "seconds": 0.48
+          },
+          {
+            "ctest": 98,
+            "name": "KiteM30QualityPresetTests",
+            "result": "Passed",
+            "seconds": 0.08
+          },
+          {
+            "ctest": 168,
+            "name": "KiteM51MaterialContractsAndImporterTests",
+            "result": "Passed",
+            "seconds": 0.44
+          },
+          {
+            "ctest": 165,
+            "name": "KiteM50GPUInstancePreCullTests",
+            "result": "Passed",
+            "seconds": 0.1
+          },
+          {
+            "ctest": 114,
+            "name": "KiteM44NaniteFoliageAndSplineTests",
+            "result": "Passed",
+            "seconds": 0.21
+          },
+          {
+            "ctest": 3,
+            "name": "KiteShaderCacheAndParallelTests",
+            "result": "Passed",
+            "seconds": 0.59
+          },
+          {
+            "ctest": 2,
+            "name": "KiteEngineHostBoundaryTests",
+            "result": "Passed",
+            "seconds": 0.71
+          },
+          {
+            "ctest": 173,
+            "name": "KiteM51TessellationAndTerrainSyncTests",
+            "result": "Passed",
+            "seconds": 7.26
+          },
+          {
+            "ctest": 4,
+            "name": "KiteRenderDiagnosticsTests",
+            "result": "Passed",
+            "seconds": 0.23
+          },
+          {
+            "ctest": 5,
+            "name": "KiteProfilerCoreTests",
+            "result": "Passed",
+            "seconds": 0.75
+          },
+          {
+            "ctest": 163,
+            "name": "KiteM50OpenWorldScaleScorecardTests",
+            "result": "Passed",
+            "seconds": 4.24
+          },
+          {
+            "ctest": 157,
+            "name": "KiteM50CullingContractsAndBroadphaseTests",
+            "result": "Passed",
+            "seconds": 4.71
+          },
+          {
+            "ctest": 150,
+            "name": "KiteM49TerrainContractsAndStagingTests",
+            "result": "Passed",
+            "seconds": 9.32
+          },
+          {
+            "ctest": 21,
+            "name": "KiteM29DPhysicsScaleBenchmarkTests",
+            "result": "Passed",
+            "seconds": 0.2
+          },
+          {
+            "ctest": 20,
+            "name": "KiteM29DPhysicsHotPathAndConcurrencyTests",
+            "result": "Passed",
+            "seconds": 0.72
+          },
+          {
+            "ctest": 22,
+            "name": "KiteM29DDoublePrecisionTests",
+            "result": "Passed",
+            "seconds": 0.12
+          },
+          {
+            "ctest": 23,
+            "name": "KiteM29CAnimationModularityAndIKTests",
+            "result": "Passed",
+            "seconds": 0.34
+          },
+          {
+            "ctest": 30,
+            "name": "KiteM29ECpuVfxConcurrencyTests",
+            "result": "Passed",
+            "seconds": 1.49
+          },
+          {
+            "ctest": 33,
+            "name": "KiteM39GpuParityAndCurvesTests",
+            "result": "Passed",
+            "seconds": 0.09
+          },
+          {
+            "ctest": 35,
+            "name": "KiteM39DepthCollisionSubEmittersRibbonsTests",
+            "result": "Passed",
+            "seconds": 0.09
+          },
+          {
+            "ctest": 37,
+            "name": "KiteM39HalfResLightsVectorFieldsTests",
+            "result": "Passed",
+            "seconds": 0.11
+          },
+          {
+            "ctest": 39,
+            "name": "KiteM39MeshSurfaceBeamDecalTests",
+            "result": "Passed",
+            "seconds": 0.23
+          },
+          {
+            "ctest": 41,
+            "name": "KiteM28ContractAndPolicyTests",
+            "result": "Passed",
+            "seconds": 0.14
+          },
+          {
+            "ctest": 48,
+            "name": "KiteM29ContractAndPolicyTests",
+            "result": "Passed",
+            "seconds": 0.17
+          },
+          {
+            "ctest": 53,
+            "name": "WorldAuthoringSDKTests",
+            "result": "Passed",
+            "seconds": 0.22
+          },
+          {
+            "ctest": 25,
+            "name": "KiteM29CSIMDPoseAndCrowdTests",
+            "result": "Passed",
+            "seconds": 3.08
+          },
+          {
+            "ctest": 55,
+            "name": "SplinePluginTests",
+            "result": "Passed",
+            "seconds": 0.27
+          },
+          {
+            "ctest": 57,
+            "name": "M42SplineEditorAuthoringTests",
+            "result": "Passed",
+            "seconds": 0.13
+          },
+          {
+            "ctest": 58,
+            "name": "M42SplineOpenWorldTests",
+            "result": "Passed",
+            "seconds": 0.36
+          },
+          {
+            "ctest": 59,
+            "name": "M42SplineGameplayAndCookerTests",
+            "result": "Passed",
+            "seconds": 0.17
+          },
+          {
+            "ctest": 1,
+            "name": "ArchitectureBoundaryChecks",
+            "result": "Passed",
+            "seconds": 15.17
+          },
+          {
+            "ctest": 18,
+            "name": "NavigationCoreUnitTests",
+            "result": "Passed",
+            "seconds": 7.37
+          },
+          {
+            "ctest": 56,
+            "name": "M42SplineMathAndCacheTests",
+            "result": "Passed",
+            "seconds": 2.68
+          },
+          {
+            "ctest": 63,
+            "name": "TerrainLayerAndErosionTests",
+            "result": "Passed",
+            "seconds": 0.35
+          },
+          {
+            "ctest": 60,
+            "name": "KiteM48WaterFoundationAndBuoyancyTests",
+            "result": "Passed",
+            "seconds": 4.84
+          },
+          {
+            "ctest": 69,
+            "name": "M43TerrainStreamingAndLayerTests",
+            "result": "Passed",
+            "seconds": 1.59
+          },
+          {
+            "ctest": 61,
+            "name": "TerrainPluginTests",
+            "result": "Passed",
+            "seconds": 5.47
+          },
+          {
+            "ctest": 73,
+            "name": "FoliageSDKTests",
+            "result": "Passed",
+            "seconds": 0.28
+          },
+          {
+            "ctest": 75,
+            "name": "FoliageScatterTests",
+            "result": "Passed",
+            "seconds": 0.27
+          },
+          {
+            "ctest": 71,
+            "name": "M43TerrainAuthoringAndSplineCarveTests",
+            "result": "Passed",
+            "seconds": 3.14
+          },
+          {
+            "ctest": 66,
+            "name": "WorldStreamingTests",
+            "result": "Passed",
+            "seconds": 7.63
+          },
+          {
+            "ctest": 79,
+            "name": "M45FoliagePersistenceAndBrushesTests",
+            "result": "Passed",
+            "seconds": 0.12
+          },
+          {
+            "ctest": 7,
+            "name": "PluginBatchPerformanceTests",
+            "result": "Passed",
+            "seconds": 16.33
+          },
+          {
+            "ctest": 80,
+            "name": "M45FoliageProceduralGrassAndStreamingTests",
+            "result": "Passed",
+            "seconds": 0.69
+          },
+          {
+            "ctest": 78,
+            "name": "FoliagePhysicsAndInteractionTests",
+            "result": "Passed",
+            "seconds": 1.48
+          },
+          {
+            "ctest": 87,
+            "name": "KiteM40EditorIconRasterTests",
+            "result": "Passed",
+            "seconds": 0.3
+          },
+          {
+            "ctest": 88,
+            "name": "KitePerformanceOverlayTests",
+            "result": "Passed",
+            "seconds": 0.07
+          },
+          {
+            "ctest": 89,
+            "name": "KiteM41PluginPanelContractTests",
+            "result": "Passed",
+            "seconds": 0.13
+          },
+          {
+            "ctest": 90,
+            "name": "KiteM41ActivityRailLifecycleTests",
+            "result": "Passed",
+            "seconds": 0.09
+          },
+          {
+            "ctest": 81,
+            "name": "M45Foliage2ScorecardTests",
+            "result": "Passed",
+            "seconds": 1.68
+          },
+          {
+            "ctest": 92,
+            "name": "KiteM30ParityHelperTests",
+            "result": "Passed",
+            "seconds": 0.05
+          },
+          {
+            "ctest": 91,
+            "name": "KiteInspectorTransactionScopingTests",
+            "result": "Passed",
+            "seconds": 0.15
+          },
+          {
+            "ctest": 19,
+            "name": "WindFieldUnitTests",
+            "result": "Passed",
+            "seconds": 17.61
+          },
+          {
+            "ctest": 112,
+            "name": "KiteM44NaniteLandscapeTests",
+            "result": "Passed",
+            "seconds": 2.39
+          },
+          {
+            "ctest": 121,
+            "name": "KiteM38MorphTargetsTests",
+            "result": "Passed",
+            "seconds": 0.13
+          },
+          {
+            "ctest": 123,
+            "name": "KiteM38ProceduralIKAndSpringsTests",
+            "result": "Passed",
+            "seconds": 0.21
+          },
+          {
+            "ctest": 116,
+            "name": "KiteM44Nanite2ScorecardTests",
+            "result": "Passed",
+            "seconds": 1.63
+          },
+          {
+            "ctest": 124,
+            "name": "KiteM38DQSAndLocomotionWarpingTests",
+            "result": "Passed",
+            "seconds": 0.14
+          },
+          {
+            "ctest": 128,
+            "name": "KiteM46AtmosphereBugfixParityTests",
+            "result": "Passed",
+            "seconds": 0.09
+          },
+          {
+            "ctest": 130,
+            "name": "KiteM46SunlightCouplingTests",
+            "result": "Passed",
+            "seconds": 0.11
+          },
+          {
+            "ctest": 132,
+            "name": "KiteM46SkyAtmosphereQualityTests",
+            "result": "Passed",
+            "seconds": 0.1
+          },
+          {
+            "ctest": 134,
+            "name": "KiteM46AtmosphereScorecardTests",
+            "result": "Passed",
+            "seconds": 3.0
+          },
+          {
+            "ctest": 136,
+            "name": "KiteM47RayTracingFoundationTests",
+            "result": "Passed",
+            "seconds": 0.22
+          },
+          {
+            "ctest": 138,
+            "name": "KiteM47SceneTLASAndMaterialTests",
+            "result": "Passed",
+            "seconds": 0.73
+          },
+          {
+            "ctest": 140,
+            "name": "KiteM47RayTracedEffectsTests",
+            "result": "Passed",
+            "seconds": 0.07
+          },
+          {
+            "ctest": 142,
+            "name": "KiteM47RayTracingScorecardTests",
+            "result": "Passed",
+            "seconds": 0.07
+          },
+          {
+            "ctest": 144,
+            "name": "KiteM48WaterOpticalAndReflectionTests",
+            "result": "Passed",
+            "seconds": 0.32
+          },
+          {
+            "ctest": 126,
+            "name": "KiteM38RuntimeRetargetAndMotionMatchTests",
+            "result": "Passed",
+            "seconds": 6.75
+          },
+          {
+            "ctest": 148,
+            "name": "KiteM48WaterScorecardTests",
+            "result": "Passed",
+            "seconds": 0.91
+          },
+          {
+            "ctest": 151,
+            "name": "KiteM49TerrainClipmapRenderingTests",
+            "result": "Passed",
+            "seconds": 0.43
+          },
+          {
+            "ctest": 153,
+            "name": "KiteM49TerrainRealtimeDeformTests",
+            "result": "Passed",
+            "seconds": 1.21
+          },
+          {
+            "ctest": 12,
+            "name": "KiteM26ClusterCookerTests",
+            "result": "Passed",
+            "seconds": 40.65
+          },
+          {
+            "ctest": 155,
+            "name": "KiteM49TerrainScorecardTests",
+            "result": "Passed",
+            "seconds": 12.87
+          },
+          {
+            "ctest": 16,
+            "name": "KiteCookerLintTests",
+            "result": "Passed",
+            "seconds": 60.67
+          },
+          {
+            "ctest": 64,
+            "name": "SplineNetworkAndWaterTests",
+            "result": "Passed",
+            "seconds": 57.34
+          },
+          {
+            "ctest": 84,
+            "name": "M45FoliageGPUInstancingTests",
+            "result": "Passed",
+            "seconds": 57.97
+          },
+          {
+            "ctest": 146,
+            "name": "KiteM48WaterDynamicsAndUnderwaterTests",
+            "result": "Passed",
+            "seconds": 71.24
+          },
+          {
+            "ctest": 76,
+            "name": "FoliageRenderingTests",
+            "result": "Passed",
+            "seconds": 103.0
+          },
+          {
+            "ctest": 101,
+            "name": "KiteMaterialGraphNodesTests",
+            "result": "Passed",
+            "seconds": 161.76
+          },
+          {
+            "ctest": 158,
+            "name": "KiteM50CullingContractsAndBroadphaseTests_dense",
+            "result": "Passed",
+            "seconds": 31.84
+          },
+          {
+            "ctest": 160,
+            "name": "KiteM50CullingContractsAndBroadphaseTests_large",
+            "result": "Passed",
+            "seconds": 28.14
+          },
+          {
+            "ctest": 159,
+            "name": "KiteM50CullingContractsAndBroadphaseTests_sparse",
+            "result": "Passed",
+            "seconds": 28.57
+          },
+          {
+            "ctest": 8,
+            "name": "KiteM26ContractAndPolicyTests",
+            "result": "Passed",
+            "seconds": 9.33
+          },
+          {
+            "ctest": 9,
+            "name": "KiteM26Int64AtomicProbesTests",
+            "result": "Passed",
+            "seconds": 6.27
+          },
+          {
+            "ctest": 10,
+            "name": "KiteM26MeshShaderAndVisIDTests",
+            "result": "Passed",
+            "seconds": 10.77
+          },
+          {
+            "ctest": 11,
+            "name": "KiteM26ResolveAndMaterialsTests",
+            "result": "Passed",
+            "seconds": 174.71
+          },
+          {
+            "ctest": 13,
+            "name": "KiteM26RasterAndCullTests",
+            "result": "Failed",
+            "seconds": 34.22
+          }
+        ]
+      }
+    },
+    {
+      "revision": "54f309b426d1ee4e20573252b6dfcb4bca554551",
+      "stage": "Debug M26 raster retry",
+      "record": {
+        "bytes": 46473,
+        "sha256": "33c86a6486a102ee7b50511c9ebfbe17d42c6ffbc0982549f1e1b3af8d2eff52",
+        "issues": [],
+        "tests": [
+          {
+            "ctest": 13,
+            "name": "KiteM26RasterAndCullTests",
+            "result": "Passed",
+            "seconds": 30.19
+          }
+        ]
+      }
+    },
+    {
+      "revision": "54f309b426d1ee4e20573252b6dfcb4bca554551",
+      "stage": "Debug M50 GPU",
+      "record": {
+        "bytes": 128823,
+        "sha256": "ffb4d45958d82ed14c137c7ad75c702b01a1bf58d296e4a91c16cefaf428a0fa",
+        "issues": [],
+        "tests": [
+          {
+            "ctest": 161,
+            "name": "KiteM50OpenWorldScaleScorecardTests_GPU_D3D12",
+            "result": "Passed",
+            "seconds": 11.21
+          },
+          {
+            "ctest": 162,
+            "name": "KiteM50OpenWorldScaleScorecardTests_GPU_Vulkan",
+            "result": "Passed",
+            "seconds": 11.12
+          },
+          {
+            "ctest": 166,
+            "name": "KiteM50GPUInstancePreCullTests_GPU_D3D12",
+            "result": "Passed",
+            "seconds": 12.98
+          },
+          {
+            "ctest": 167,
+            "name": "KiteM50GPUInstancePreCullTests_GPU_Vulkan",
+            "result": "Passed",
+            "seconds": 12.43
+          }
+        ]
+      }
+    },
+    {
+      "revision": "54f309b426d1ee4e20573252b6dfcb4bca554551",
+      "stage": "Release M50 CPU",
+      "record": {
+        "bytes": 1660,
+        "sha256": "35995597bdeedc86d11976b27724d8d79b8b683e46b97161d91fe2974b78ca7e",
+        "issues": [],
+        "tests": [
+          {
+            "ctest": 158,
+            "name": "KiteM50CullingContractsAndBroadphaseTests_dense",
+            "result": "Passed",
+            "seconds": 0.31
+          },
+          {
+            "ctest": 160,
+            "name": "KiteM50CullingContractsAndBroadphaseTests_large",
+            "result": "Passed",
+            "seconds": 0.21
+          },
+          {
+            "ctest": 159,
+            "name": "KiteM50CullingContractsAndBroadphaseTests_sparse",
+            "result": "Passed",
+            "seconds": 0.21
+          },
+          {
+            "ctest": 157,
+            "name": "KiteM50CullingContractsAndBroadphaseTests",
+            "result": "Passed",
+            "seconds": 0.09
+          },
+          {
+            "ctest": 165,
+            "name": "KiteM50GPUInstancePreCullTests",
+            "result": "Passed",
+            "seconds": 0.04
+          },
+          {
+            "ctest": 164,
+            "name": "KiteM50WorldPartitionStreamingTests",
+            "result": "Passed",
+            "seconds": 0.14
+          },
+          {
+            "ctest": 163,
+            "name": "KiteM50OpenWorldScaleScorecardTests",
+            "result": "Passed",
+            "seconds": 0.42
+          }
+        ]
+      }
+    },
+    {
+      "revision": "54f309b426d1ee4e20573252b6dfcb4bca554551",
+      "stage": "Release M50 GPU",
+      "record": {
+        "bytes": 128841,
+        "sha256": "7c35dcec92d86ab7ef873dabd7fa4a8c3bd013e7f45fce5a9c651d5649b9d710",
+        "issues": [],
+        "tests": [
+          {
+            "ctest": 161,
+            "name": "KiteM50OpenWorldScaleScorecardTests_GPU_D3D12",
+            "result": "Passed",
+            "seconds": 6.46
+          },
+          {
+            "ctest": 162,
+            "name": "KiteM50OpenWorldScaleScorecardTests_GPU_Vulkan",
+            "result": "Passed",
+            "seconds": 5.87
+          },
+          {
+            "ctest": 166,
+            "name": "KiteM50GPUInstancePreCullTests_GPU_D3D12",
+            "result": "Passed",
+            "seconds": 7.98
+          },
+          {
+            "ctest": 167,
+            "name": "KiteM50GPUInstancePreCullTests_GPU_Vulkan",
+            "result": "Passed",
+            "seconds": 7.71
+          }
+        ]
+      }
+    }
+  ],
+  "regressionProbe": {
+    "base": "54f309b426d1ee4e20573252b6dfcb4bca554551",
+    "description": "New child-first streaming test against the earlier engine. A later test setup correction used a distant source for retirement.",
+    "record": {
+      "bytes": 2653,
+      "sha256": "d59fa45ada20746518330aa5dba897d848065d5f950bc53b4db8b087be80a9dd",
+      "issues": [
+        "164: [M50] FAIL publishing independent groups must not rebuild the entire scene",
+        "[M50] FAIL publishing independent groups must not rebuild the entire scene"
+      ],
+      "tests": [
+        {
+          "ctest": 164,
+          "name": "KiteM50WorldPartitionStreamingTests",
+          "result": "Failed",
+          "seconds": 0.05
+        }
+      ]
+    }
+  },
+  "candidateLogs": {
+    "Cpu": {
+      "bytes": 1660,
+      "sha256": "3d8253b4f46bafc0e08762eb0d6bef0e15c37cc1bcd24ae4ca9b73a8dcd7607e",
+      "issues": [],
+      "tests": [
+        {
+          "ctest": 165,
+          "name": "KiteM50GPUInstancePreCullTests",
+          "result": "Passed",
+          "seconds": 0.02
+        },
+        {
+          "ctest": 157,
+          "name": "KiteM50CullingContractsAndBroadphaseTests",
+          "result": "Passed",
+          "seconds": 0.07
+        },
+        {
+          "ctest": 164,
+          "name": "KiteM50WorldPartitionStreamingTests",
+          "result": "Passed",
+          "seconds": 0.13
+        },
+        {
+          "ctest": 163,
+          "name": "KiteM50OpenWorldScaleScorecardTests",
+          "result": "Passed",
+          "seconds": 0.4
+        },
+        {
+          "ctest": 158,
+          "name": "KiteM50CullingContractsAndBroadphaseTests_dense",
+          "result": "Passed",
+          "seconds": 0.3
+        },
+        {
+          "ctest": 160,
+          "name": "KiteM50CullingContractsAndBroadphaseTests_large",
+          "result": "Passed",
+          "seconds": 0.23
+        },
+        {
+          "ctest": 159,
+          "name": "KiteM50CullingContractsAndBroadphaseTests_sparse",
+          "result": "Passed",
+          "seconds": 0.23
+        }
+      ],
+      "command": "ctest --test-dir build -C Release -L '^m50$' -L '^cpu$' -j 8 --no-tests=error --output-on-failure"
+    },
+    "Gpu": {
+      "bytes": 128842,
+      "sha256": "59bd8f25039ba70b90527e4760dad0cea23a207fc5f4ea1de020de84c76a0574",
+      "issues": [],
+      "tests": [
+        {
+          "ctest": 161,
+          "name": "KiteM50OpenWorldScaleScorecardTests_GPU_D3D12",
+          "result": "Passed",
+          "seconds": 7.61
+        },
+        {
+          "ctest": 162,
+          "name": "KiteM50OpenWorldScaleScorecardTests_GPU_Vulkan",
+          "result": "Passed",
+          "seconds": 6.43
+        },
+        {
+          "ctest": 166,
+          "name": "KiteM50GPUInstancePreCullTests_GPU_D3D12",
+          "result": "Passed",
+          "seconds": 8.57
+        },
+        {
+          "ctest": 167,
+          "name": "KiteM50GPUInstancePreCullTests_GPU_Vulkan",
+          "result": "Passed",
+          "seconds": 8.37
+        }
+      ],
+      "command": "ctest --test-dir build -C Release -L '^m50$' -L '^gpu$' -j 1 --no-tests=error --output-on-failure -V"
+    },
+    "DbgBuild": {
+      "bytes": 1997,
+      "sha256": "f3e13d78df1446922c620d608ce8b90b29cd6fd505a94d8a402b902e1d1dd383",
+      "issues": [],
+      "command": "cmake --build build --config Debug -j 8 --target KiteM50WorldPartitionStreamingTests KiteM50OpenWorldScaleScorecardTests KiteM50GPUInstancePreCullTests KiteM50CullingContractsAndBroadphaseTests KiteM43WorldPartitionAndGridTests KiteM26ContractAndPolicyTests KiteM26RasterAndCullTests"
+    },
+    "DbgCpu": {
+      "bytes": 1661,
+      "sha256": "c9a111f0b95406dc5bacf4cc8bc08a8125877747689cc4f66a2287f5bc675f9f",
+      "issues": [],
+      "tests": [
+        {
+          "ctest": 158,
+          "name": "KiteM50CullingContractsAndBroadphaseTests_dense",
+          "result": "Passed",
+          "seconds": 32.02
+        },
+        {
+          "ctest": 160,
+          "name": "KiteM50CullingContractsAndBroadphaseTests_large",
+          "result": "Passed",
+          "seconds": 28.86
+        },
+        {
+          "ctest": 159,
+          "name": "KiteM50CullingContractsAndBroadphaseTests_sparse",
+          "result": "Passed",
+          "seconds": 28.45
+        },
+        {
+          "ctest": 165,
+          "name": "KiteM50GPUInstancePreCullTests",
+          "result": "Passed",
+          "seconds": 0.03
+        },
+        {
+          "ctest": 164,
+          "name": "KiteM50WorldPartitionStreamingTests",
+          "result": "Passed",
+          "seconds": 0.42
+        },
+        {
+          "ctest": 163,
+          "name": "KiteM50OpenWorldScaleScorecardTests",
+          "result": "Passed",
+          "seconds": 1.74
+        },
+        {
+          "ctest": 157,
+          "name": "KiteM50CullingContractsAndBroadphaseTests",
+          "result": "Passed",
+          "seconds": 1.83
+        }
+      ],
+      "command": "ctest --test-dir build -C Debug -L '^m50$' -L '^cpu$' -j 8 --no-tests=error --output-on-failure"
+    },
+    "M43": {
+      "bytes": 787,
+      "sha256": "0a8fe27cc758488ee69427b14584dc7c67acc97e99e78ffa86452f3df4f0050c",
+      "issues": [],
+      "tests": [
+        {
+          "ctest": 68,
+          "name": "M43WorldPartitionAndGridTests",
+          "result": "Passed",
+          "seconds": 0.28
+        }
+      ],
+      "command": "ctest --test-dir build -C Debug -L cpu -j 8 --no-tests=error --output-on-failure -R '^M43WorldPartitionAndGridTests$'"
+    },
+    "DbgGpu": {
+      "bytes": 128839,
+      "sha256": "8a661909c7f15c0a26ac51b657ecdf528354b8ca51e65cbfe0a6a33f6c18df42",
+      "issues": [],
+      "tests": [
+        {
+          "ctest": 161,
+          "name": "KiteM50OpenWorldScaleScorecardTests_GPU_D3D12",
+          "result": "Passed",
+          "seconds": 11.46
+        },
+        {
+          "ctest": 162,
+          "name": "KiteM50OpenWorldScaleScorecardTests_GPU_Vulkan",
+          "result": "Passed",
+          "seconds": 11.94
+        },
+        {
+          "ctest": 166,
+          "name": "KiteM50GPUInstancePreCullTests_GPU_D3D12",
+          "result": "Passed",
+          "seconds": 12.81
+        },
+        {
+          "ctest": 167,
+          "name": "KiteM50GPUInstancePreCullTests_GPU_Vulkan",
+          "result": "Passed",
+          "seconds": 12.76
+        }
+      ],
+      "command": "ctest --test-dir build -C Debug -L '^m50$' -L '^gpu$' -j 1 --no-tests=error --output-on-failure -V"
+    },
+    "M26": {
+      "bytes": 86139,
+      "sha256": "c88cc3056ba3703c6366062013af53b56da3e4544c05be63090de166d9d91bbd",
+      "issues": [
+        "8: [17:40:35.655] [KITE] [NRI Error] (QueueD3D12.hpp:79) D3D12::NVIDIA GeForce RTX 3070 - Submit(): failed, result = 0x887A0005 (-2005270523)!",
+        "8: [17:40:35.655] [KITE] RHI DEVICE_LOST Breadcrumbs (op=QueueSubmit, res=): Epoch=1 | Graphics[done=VisBufferComposite(f=1,#112)] | AsyncCompute[done=GTAOUpsample(f=1,#18),stamped=FogIntegrate(#24),ACTIVE=FogInject] | AsyncCopy[done=none]"
+      ],
+      "tests": [
+        {
+          "ctest": 8,
+          "name": "KiteM26ContractAndPolicyTests",
+          "result": "Passed",
+          "seconds": 8.99
+        },
+        {
+          "ctest": 13,
+          "name": "KiteM26RasterAndCullTests",
+          "result": "Passed",
+          "seconds": 30.23
+        }
+      ],
+      "command": "ctest --test-dir build -C Debug -L gpu -j 1 --no-tests=error --output-on-failure -V -R '^(KiteM26ContractAndPolicyTests|KiteM26RasterAndCullTests)$'"
+    },
+    "EditorBuild": {
+      "bytes": 6087,
+      "sha256": "41c79b7f4c6378f9046ffff7975a7d65c243f2f2b134295cf84403077611d849",
+      "issues": [],
+      "command": "cmake --build build --config Release -j 8 --target KiteRuntime KiteEditor KiteCooker"
+    },
+    "Editor": {
+      "bytes": 644,
+      "sha256": "d47216a83cb995e33c4187bf85e1b6295b09f600ef722e7718304e82993ed25f",
+      "issues": [],
+      "command": "build/Editor/Release/KiteEditor.exe --verify-world-partition --output build/m50_new_editor"
+    },
+    "Arch": {
+      "bytes": 255,
+      "sha256": "a1f478a14525385f6f568c2caa730a5cf0350485e58f4a74901a0b0c1239bada",
+      "issues": [],
+      "command": "python scripts/check_architecture.py --root ."
+    },
+    "Export": {
+      "bytes": 4887,
+      "sha256": "c2c09ce7ee186f20922136e116f20a5b79c8c389eb12f8130ecb0ad1a1fc1be5",
+      "issues": [],
+      "command": "python scripts/verify_runtime_export.py build/Editor/Release/KiteEditor.exe --output build/m50_new_export --configuration Release --cases world_partition"
+    },
+    "Build": {
+      "bytes": 1799,
+      "sha256": "65042c5ed2f567bba611e15fffe7bab84ff05dff4298c27adc2a8c8b4577b018",
+      "issues": [],
+      "command": "cmake --build build --config Release -j 8 --target KiteM50WorldPartitionStreamingTests KiteM50OpenWorldScaleScorecardTests KiteM50GPUInstancePreCullTests KiteM50CullingContractsAndBroadphaseTests"
+    },
+    "TestBuild": {
+      "bytes": 1691,
+      "sha256": "0be2cbac9e41a97d87a069d5355a991f367c265834845710f7b9c2e690ef3272",
+      "issues": [],
+      "command": "cmake --build build --config Release -j 8 --target KiteM50WorldPartitionStreamingTests"
+    }
+  },
+  "trialCommand": "build/Tests/Release/KiteM50OpenWorldScaleScorecardTests.exe --gpu --backend <d3d12|vulkan> --profile desktop-1080p --objects 1000000 --grid 16 --warmup 120 --frames 1000 --trial <1|2|3> --no-validation --output <scorecard>/<backend>/<trial>",
+  "auditCommand": "python scripts/report_m50_world.py <scorecard>",
+  "watchdogPrefix": "python scripts/run_with_watchdog.py --msvc-env --inactivity-timeout 120 --",
+  "planLogReplay": {
+    "bytes": 377,
+    "sha256": "0d7f07c76d9fea5ef561ce12c1563796a16db479517040f8a758d69fe2b57262",
+    "issues": []
+  },
+  "candidateBinaries": {
+    "Tests/Debug/KiteM50CullingContractsAndBroadphaseTests.exe": {
+      "bytes": 1486336,
+      "sha256": "1bbba5277724bb9eef6b51dad8de7df8783eaf9ebcc6179b053170c15dd893db"
+    },
+    "Tests/Debug/KiteM50GPUInstancePreCullTests.exe": {
+      "bytes": 1363968,
+      "sha256": "1e6c0aa504fc1cb55099a8a57619d7eb4e5732213d385f87800ac462ec661392"
+    },
+    "Tests/Debug/KiteM50OpenWorldScaleScorecardTests.exe": {
+      "bytes": 3004928,
+      "sha256": "9f650fd5f2815e6859a5be5b71351c6b43d65418852c06433fdb89965ac12c8a"
+    },
+    "Tests/Debug/KiteM50WorldPartitionStreamingTests.exe": {
+      "bytes": 8779264,
+      "sha256": "acd71bb251fe7ee781d54f5b8ebde8f867cbfdb619245f9d2b24f5acaf405019"
+    },
+    "Tests/Debug/KiteEngine.dll": {
+      "bytes": 68142592,
+      "sha256": "0b351aca2f1da21c99f6faf33106541a92b9fb105912c5df10aa37cfd8fa2457"
+    },
+    "Tests/Release/KiteM50CullingContractsAndBroadphaseTests.exe": {
+      "bytes": 252416,
+      "sha256": "0e2856c083c19a7a6e2fa86142c4251bc1bfd5485a0323ec22352c0cff8b8c6f"
+    },
+    "Tests/Release/KiteM50GPUInstancePreCullTests.exe": {
+      "bytes": 228352,
+      "sha256": "906865c1d5befb7e3cbc8ae5b280a6121b8241e990961b1f338f0400f3f000f3"
+    },
+    "Tests/Release/KiteM50OpenWorldScaleScorecardTests.exe": {
+      "bytes": 840192,
+      "sha256": "7a1cf983c1896feafaf30e06a9ed7ad1be5c642325df7eda05b6737991d77d99"
+    },
+    "Tests/Release/KiteM50WorldPartitionStreamingTests.exe": {
+      "bytes": 2659840,
+      "sha256": "d9289344e855eab96b431ed845346efcd099ef1ca828022af800036fbfa95994"
+    },
+    "Tests/Release/KiteEngine.dll": {
+      "bytes": 21005824,
+      "sha256": "4b7e6bc6d097b30a72cde01aa794e88f41d8c9f98259c112c957025bcf012e50"
+    }
+  },
+  "editor": {
+    "bytes": 339,
+    "sha256": "3dfb891d149dc424121292e52bce825d4401a7e22993bc95bf6d28ff457ebf68"
+  },
+  "measurements": [
+    {
+      "name": "traversal",
+      "archive": {
+        "bytes": 893602,
+        "sha256": "ad3ba5184d524b00b9259d323cbf5b4a2aeea4eaabcd4a649a6639641c45f152"
+      },
+      "revision": "c6523b290332096c68e744a256ec89ba3e308b06",
+      "status": "FAIL",
+      "audit": {
+        "bytes": 876,
+        "sha256": "d2115bfa82694b87dcbb1550e838837b6e66dc901cef9fd4aa843f847dc0f4b8"
+      }
+    },
+    {
+      "name": "traversal-local",
+      "archive": {
+        "bytes": 884667,
+        "sha256": "ebdddf45c94a553d7de94709332208b2ce706c75627ccedfa5b6d06d0ac127f1"
+      },
+      "revision": "2c5c2934929b5e07cff7ba13ccb216d6beb6c776",
+      "status": "FAIL",
+      "audit": {
+        "bytes": 871,
+        "sha256": "f36f6c9bb1d9ed62341872bb45a54de43d8e89a0efb57aecd888e003d175af98"
+      }
+    }
+  ],
+  "export": {
+    "files": {
+      "Data.kitepak": {
+        "bytes": 36609655,
+        "sha256": "016baeec39751a8f027c28ceb86d0d51ff4dfa8c33485ae8219cfa6b994343dd"
+      },
+      "KiteRuntime.exe": {
+        "bytes": 17850368,
+        "sha256": "ec59b7bb66b466b3665cdb3107356514faee651d545bad77cf5db89ce4a8b553"
+      },
+      "ExportReceipt.json": {
+        "bytes": 1455,
+        "sha256": "c404711be93e05c0ffa9bff7606851de9974534bfa759c383dabc1385b160313"
+      },
+      "Saved/PartitionVerification/fixture-88.kws": {
+        "bytes": 43137,
+        "sha256": "eb3212382cce030717d69f7dc3b9cac0e37ec0c2a12055c86b2c658f5b292ae2"
+      }
+    },
+    "step30Files": {
+      "Data.kitepak": {
+        "bytes": 36609655,
+        "sha256": "83db3dfb761ffdfd6cc5bac668eb3bcad15dcf9ff3bd9497568b9d4a855ce031"
+      },
+      "KiteRuntime.exe": {
+        "bytes": 17849856,
+        "sha256": "02df8dc3a6dc7b3bbc1b5573add49e13ba11150e74fa1ae9f29353a70caaf34e"
+      },
+      "ExportReceipt.json": {
+        "bytes": 1455,
+        "sha256": "8480e7e710dc73e6361bfba0f24b4fe79762aa97aee95e395f8036a303819f20"
+      },
+      "Saved/PartitionVerification/fixture-88.kws": {
+        "bytes": 43137,
+        "sha256": "eb3212382cce030717d69f7dc3b9cac0e37ec0c2a12055c86b2c658f5b292ae2"
+      }
+    },
+    "processes": [
+      {
+        "case": "world_partition-export",
+        "exit": 0,
+        "expected": 0,
+        "observations": [],
+        "bytes": 4919,
+        "sha256": "0de73a416584afec844e59d8ff90fbea1960d31544a1f5d285faf72c1e8c7adb",
+        "issues": []
+      },
+      {
+        "case": "world_partition-packaged-preflight",
+        "exit": 0,
+        "expected": 0,
+        "observations": [],
+        "bytes": 851,
+        "sha256": "24f6e7ab4aeed3b9ce04adb2882f2663274bca2c0a914de89bf27d731fc626d0",
+        "issues": []
+      },
+      {
+        "case": "world_partition-imports",
+        "exit": 0,
+        "expected": 0,
+        "observations": [],
+        "bytes": 1086,
+        "sha256": "1b983db93a978078ee0ce89c879dc9d422408c855b02e2b4fad704a7ccd5b309",
+        "issues": []
+      },
+      {
+        "case": "world_partition-dx12",
+        "exit": 0,
+        "expected": 0,
+        "observations": [
+          "Runtime frames presented: 5"
+        ],
+        "bytes": 39567,
+        "sha256": "383c48362a60f9b3b7d352f584389e6a02f0be8e210932227f7f467838d3d85a",
+        "issues": []
+      },
+      {
+        "case": "world_partition-vulkan",
+        "exit": 0,
+        "expected": 0,
+        "observations": [
+          "Runtime frames presented: 5"
+        ],
+        "bytes": 39407,
+        "sha256": "55365b69c49e050a3a036b13a48204f8eed3caebd6caf73199da418ffea9ee02",
+        "issues": []
+      },
+      {
+        "case": "world_partition-cells-dx12",
+        "exit": 0,
+        "expected": 0,
+        "observations": [
+          "WORLD_HLOD detail=2 proxy=1 reverse=2",
+          "WORLD_PARTITION strict=1 cells=25 store_only=1"
+        ],
+        "bytes": 41286,
+        "sha256": "7b0fdd246f1647fedecf9972062f5a7c3dfd626791474fc57a084c95ce50e8af",
+        "issues": []
+      },
+      {
+        "case": "world_partition-cells-vulkan",
+        "exit": 0,
+        "expected": 0,
+        "observations": [
+          "WORLD_HLOD detail=2 proxy=1 reverse=2",
+          "WORLD_PARTITION strict=1 cells=25 store_only=1"
+        ],
+        "bytes": 41114,
+        "sha256": "16dad918a4a2b2297b56fa6e24e29892a0700e997937826396c6ff88168afb71",
+        "issues": []
+      },
+      {
+        "case": "world_partition-fault.kitetex",
+        "exit": 1,
+        "expected": 1,
+        "observations": [
+          "Unhandled Runtime Exception: Missing packaged proxy after successful detail fallback"
+        ],
+        "bytes": 41122,
+        "sha256": "0db796c208a2ddf557b77b278099957f5a0a7113ce2ca5df4de85235874febad",
+        "issues": []
+      },
+      {
+        "case": "world_partition-fault.kitecell",
+        "exit": 1,
+        "expected": 1,
+        "observations": [
+          "Unhandled Runtime Exception: World read failed worlds/88/world_cells/0/cell_8_0.kitecell"
+        ],
+        "bytes": 39745,
+        "sha256": "e50da94af31392ac8ccf16da8646554d806f5e7517248eec323248c3c6a6bc65",
+        "issues": []
+      },
+      {
+        "case": "world_partition-save",
+        "exit": 0,
+        "expected": 0,
+        "observations": [
+          "WORLD_RECOVERY visits=400 generation=1 drained=1 mode=2",
+          "WORLD_PARTITION strict=1 cells=400 store_only=1"
+        ],
+        "bytes": 39421,
+        "sha256": "05884e0498f910e6643ad3091a0cde193d126c8d84fb6ac43001495c509bc029",
+        "issues": []
+      },
+      {
+        "case": "world_partition-restore",
+        "exit": 0,
+        "expected": 0,
+        "observations": [
+          "WORLD_RECOVERY visits=400 generation=1 drained=1 mode=3",
+          "WORLD_PARTITION strict=1 cells=400 store_only=1"
+        ],
+        "bytes": 39253,
+        "sha256": "d93b87c24983eb985d118a68416d81576d90bba3684672b8f4dda2cc1547619f",
+        "issues": []
+      },
+      {
+        "case": "world_partition-missing-package",
+        "exit": 1,
+        "expected": 1,
+        "observations": [],
+        "bytes": 272,
+        "sha256": "a148e6fd198f6b31b2174572427cb4469c7959b07e2a412139eea10df465f773",
+        "issues": []
+      }
+    ],
+    "prewarm": "ProjectCooker: Prewarmed 839 .kiteshader artifact(s) for backends 'dx12,vulkan' (cache hits=839, misses=0)",
+    "sameInventoryAsStep30": true,
+    "inventory": {
+      "worlds/88/hlod/00b5d752211455a5cb0e94e631e6e41e8f06f212506a97b9f101eaa887126579.kitetex": [
+        35396624,
+        350072,
+        "00b5d752211455a5cb0e94e631e6e41e8f06f212506a97b9f101eaa887126579"
+      ],
+      "worlds/88/hlod/151816745002a8d8604795fcfee5c26f76b673a86134f3503ed5ee58ef93569b.kitetex": [
+        35746696,
+        350072,
+        "151816745002a8d8604795fcfee5c26f76b673a86134f3503ed5ee58ef93569b"
+      ],
+      "worlds/88/hlod/24beda5bdc2867427b3bfbafda69f691e1e025a90a4efcbce2331ba0cfe4b2ab.kitetex": [
+        36096768,
+        350072,
+        "24beda5bdc2867427b3bfbafda69f691e1e025a90a4efcbce2331ba0cfe4b2ab"
+      ],
+      "worlds/88/hlod/4194833b51a963ea0fb45e6078c0e4437b7297dc007db4c5f61d3e44fd786ea4_d5f1eff44ff87363a37c07c9dcce14caa1cd411089f76b101c09c7e2abe9d683.kitehlod": [
+        36446840,
+        2960,
+        "c71eaf989c73fa6f46b74e1e08304080a47fac348b6d52d940ca2ea16cb608ee"
+      ],
+      "worlds/88/manifest.kiteworld": [
+        36449800,
+        5108,
+        "0fb6a0654324189d9f3a03a867fdf12e46e3b1997516750cdaf3b5bd7f0f85d2"
+      ],
+      "worlds/88/world_cells/0/cell_8_0.kitecell": [
+        36454908,
+        1624,
+        "35c476fded1bf757fc057edc3f28a0b3d4a7a3bcae3bf414db36d5d4e9d1c403"
+      ],
+      "worlds/88/world_cells/4/cell_-1_-1.kitecell": [
+        36456532,
+        1072,
+        "2564ef5e53d0d759282a5e5a04e853fa0a7f4d54c9fceb48b6e9fe996484a07a"
+      ],
+      "worlds/88/world_cells/4/cell_-1_1.kitecell": [
+        36457604,
+        1072,
+        "fa0c7575ffebf59fe7e30d53929804b9d34038e7d6fe605492da680667daaf8c"
+      ],
+      "worlds/88/world_cells/4/cell_-2_-2.kitecell": [
+        36458676,
+        1144,
+        "b9d5ec1007a461d2fb6cf90fcbf587da0c287aa406113987e076abdb5dca1aec"
+      ],
+      "worlds/88/world_cells/4/cell_-2_0.kitecell": [
+        36459820,
+        1072,
+        "4fa1e38f52bbe3241f95cdfe01217a5109458e584f1d80fde664214ab5e1981f"
+      ],
+      "worlds/88/world_cells/4/cell_-2_2.kitecell": [
+        36460892,
+        1072,
+        "c837c6928d4595d43b86a9463da824a69286ae98cdc7d24f6c82753613d2264f"
+      ],
+      "worlds/88/world_cells/4/cell_0_-2.kitecell": [
+        36461964,
+        1064,
+        "3f23783601be0efb0b7d4603b6f9929f73d84cfe2b030f2eac65ee5e233711eb"
+      ],
+      "worlds/88/world_cells/4/cell_0_0.kitecell": [
+        36463028,
+        1064,
+        "739d113492b384bdf423f4a6050bc38ab0cf1ae9e03c8a7b020d3d755867ad5f"
+      ],
+      "worlds/88/world_cells/4/cell_0_2.kitecell": [
+        36464092,
+        1064,
+        "78e84df3767f24b615e147766468ef6bb1bb91fed6e48ed757d1992b83367212"
+      ],
+      "worlds/88/world_cells/4/cell_1_-1.kitecell": [
+        36465156,
+        1072,
+        "3623fe2a0354037591100ad4a2adf4c924a1d6affc241dfc2f1e1a1f43ea23f0"
+      ],
+      "worlds/88/world_cells/4/cell_1_1.kitecell": [
+        36466228,
+        1064,
+        "df28df6be94b8a3797fb62cfa210d56372fecdc27ba559bbf6f4f571299861f1"
+      ],
+      "worlds/88/world_cells/4/cell_2_-2.kitecell": [
+        36467292,
+        1072,
+        "85569ef91cfbae3d91dc91fd189e5cd2add4ce4c9d6ae24795e2c9e314d46b63"
+      ],
+      "worlds/88/world_cells/4/cell_2_0.kitecell": [
+        36468364,
+        1064,
+        "de5925fdee86282dbbe55ef31a476cfac8ae84f689fe27900114b1ab00959148"
+      ],
+      "worlds/88/world_cells/4/cell_2_2.kitecell": [
+        36469428,
+        1064,
+        "80637a716ebbc0ec025c65ac3e8d1715f7b19cc026e917be4dd209d92c7bff82"
+      ],
+      "worlds/88/world_cells/5/cell_-1_-2.kitecell": [
+        36470492,
+        1072,
+        "1ae14ba380cb15fc50b7daa1dc82d55266984d14c0633509043ee09c1fdacfc0"
+      ],
+      "worlds/88/world_cells/5/cell_-1_0.kitecell": [
+        36471564,
+        1064,
+        "e45c56e0890ed9c1857f45861898b53542083702ba2d613ce839245b2469e8ec"
+      ],
+      "worlds/88/world_cells/5/cell_-1_2.kitecell": [
+        36472628,
+        1072,
+        "aeba20ad1bc652f0656904104a217e7c89e915550f417b688c634be7227a038e"
+      ],
+      "worlds/88/world_cells/5/cell_-2_-1.kitecell": [
+        36473700,
+        1072,
+        "7acc79e0157d2f0d531214afc3f817cd330bf7e6644f5bea174d3236d6500b88"
+      ],
+      "worlds/88/world_cells/5/cell_-2_1.kitecell": [
+        36474772,
+        1072,
+        "9657b0f140b19458074b00c85751c8fbd6ae704b0541d849284221898e7c85ba"
+      ],
+      "worlds/88/world_cells/5/cell_0_-1.kitecell": [
+        36475844,
+        1064,
+        "a968fb97cf649bb72c8fd50312c1bf6ac3dc42d44a4ce5221563123b590ff62d"
+      ],
+      "worlds/88/world_cells/5/cell_0_1.kitecell": [
+        36476908,
+        1064,
+        "b21b1488137b367004faa051a11ace3b90e6c6547f4a5701e892cf463813eecc"
+      ],
+      "worlds/88/world_cells/5/cell_1_-2.kitecell": [
+        36477972,
+        1064,
+        "7165023d648fc148641de25e063587f9a5c2b48e52e27fa2f89649cdba781c6a"
+      ],
+      "worlds/88/world_cells/5/cell_1_0.kitecell": [
+        36479036,
+        1064,
+        "03e21a0f062351784c335e3ff81197eaf6c1f330ca7ade759bc0069bac77d7dd"
+      ],
+      "worlds/88/world_cells/5/cell_1_2.kitecell": [
+        36480100,
+        1072,
+        "ba5993b846eef98d38410f7bfc97a2bc656b02e3f9b7e6db4c8e511b311aaebb"
+      ],
+      "worlds/88/world_cells/5/cell_2_-1.kitecell": [
+        36481172,
+        1072,
+        "ab2f515d754c9f5d4a6896020c6107afdc72825e072e950118bb0fc0c5778c3d"
+      ],
+      "worlds/88/world_cells/5/cell_2_1.kitecell": [
+        36482244,
+        1072,
+        "e2696d45f48cc4d4831a937090b932b7644d2d1c55a41e45b955f8377665dff9"
+      ]
+    },
+    "sameJournalAsStep30": true,
+    "directoryComparison": {
+      "total": 998,
+      "different": [
+        "Project.kiteproj"
+      ],
+      "identical": 997,
+      "changedProjectField": "RuntimeSnapshot",
+      "previousSnapshot": "ce8ff08668010407",
+      "candidateSnapshot": "da672cde83976058"
+    }
+  }
+}
