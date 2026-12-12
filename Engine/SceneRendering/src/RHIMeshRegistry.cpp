@@ -3,6 +3,7 @@
 #include <Kite/BuiltinMesh.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/AssetSerializer.hpp>
+#include <Kite/StaticMeshlet.hpp>
 #include <Kite/StaticClusterDAG.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
@@ -43,6 +44,75 @@ namespace Kite {
             }
             outPayload.AssetKey = HashMeshAssetKey(!assetPath.empty() ? assetPath : source.Name);
             return true;
+        }
+
+        std::string CanonicalizeBuiltinNaniteURI(const std::string& assetPath) {
+            if (assetPath == "builtin://subdivided_plane" || assetPath == "subdivided_plane") {
+                return "builtin://subdivided_plane";
+            }
+            if (const auto bid = ParseBuiltinMesh(assetPath); bid.has_value()) {
+                if (const auto* def = GetBuiltinMeshDefinition(*bid)) {
+                    return std::string(def->URI);
+                }
+            }
+            return {};
+        }
+
+        bool BuildBuiltinNanitePayload(const std::string& canonicalURI, RHIMeshNanitePayload& outPayload) {
+            std::vector<RHIVertex3D> vertices;
+            std::vector<uint32_t> indices;
+            if (canonicalURI == "builtin://cube") {
+                RHIMesh::GenerateCube(1.0f, vertices, indices);
+            } else if (canonicalURI == "builtin://sphere") {
+                const auto& def = BuiltinMeshes[1];
+                RHIMesh::GenerateSphere(def.Radius, def.Stacks, def.Segments, vertices, indices);
+            } else if (canonicalURI == "builtin://cylinder") {
+                const auto& def = BuiltinMeshes[2];
+                RHIMesh::GenerateCylinder(def.Radius, def.Height, def.Segments, vertices, indices);
+            } else if (canonicalURI == "builtin://cone") {
+                const auto& def = BuiltinMeshes[3];
+                RHIMesh::GenerateCone(def.Radius, def.Height, def.Segments, vertices, indices);
+            } else if (canonicalURI == "builtin://plane") {
+                const auto& def = BuiltinMeshes[4];
+                RHIMesh::GeneratePlane(def.Size, def.Size, 1u, 1u, vertices, indices);
+            } else if (canonicalURI == "builtin://subdivided_plane") {
+                const auto& def = BuiltinMeshes[4];
+                RHIMesh::GeneratePlane(def.Size, def.Size, 32u, 32u, vertices, indices);
+            } else {
+                return false;
+            }
+            if (vertices.empty() || indices.size() < 3u) {
+                return false;
+            }
+
+            KiteMeshSource source;
+            source.Name = canonicalURI;
+            source.Vertices.reserve(vertices.size());
+            source.Normals.reserve(vertices.size());
+            source.UVs.reserve(vertices.size());
+            glm::vec3 minB = vertices[0].Position;
+            glm::vec3 maxB = vertices[0].Position;
+            for (const auto& v : vertices) {
+                source.Vertices.push_back(v.Position);
+                source.Normals.push_back(v.Normal);
+                source.UVs.push_back(v.TexCoord);
+                minB = glm::min(minB, v.Position);
+                maxB = glm::max(maxB, v.Position);
+            }
+            source.Indices.assign(indices.begin(), indices.end());
+            source.BoundingSize = maxB - minB;
+            source.HalfExtent = source.BoundingSize * 0.5f;
+
+            const auto meshletRes = StaticMeshletBuilder::Build(source, {});
+            if (meshletRes.Success && !meshletRes.Data.Empty()) {
+                source.DerivedMeshlets = meshletRes.Data;
+            }
+            const auto dagRes = StaticClusterDAGBuilder::Build(source, {});
+            if (!dagRes.Success || dagRes.Data.Empty()) {
+                return false;
+            }
+            source.DerivedClusterDAG = dagRes.Data;
+            return BuildNanitePayload(source, canonicalURI, outPayload);
         }
     } // namespace
 
@@ -129,6 +199,17 @@ namespace Kite {
     std::shared_ptr<RHIMesh> RHIMeshRegistry::GetMesh(const std::string& key) const {
         auto it = m_MeshCache.find(key);
         if (it != m_MeshCache.end()) return it->second;
+        return nullptr;
+    }
+
+    const char* RHIMeshRegistry::FindBuiltinURI(const RHIMesh* mesh) const {
+        if (!mesh) return nullptr;
+        if (mesh == m_Cube.get()) return "builtin://cube";
+        if (mesh == m_Sphere.get()) return "builtin://sphere";
+        if (mesh == m_Cylinder.get()) return "builtin://cylinder";
+        if (mesh == m_Cone.get()) return "builtin://cone";
+        if (mesh == m_Plane.get()) return "builtin://plane";
+        if (mesh == m_SubdividedPlane.get()) return "builtin://subdivided_plane";
         return nullptr;
     }
 
@@ -270,26 +351,43 @@ namespace Kite {
                                                  std::shared_ptr<const StaticMeshletData>& outMeshlets,
                                                  std::shared_ptr<const std::vector<uint8_t>>& outCBVHBlob,
                                                  uint64_t& outAssetKey) {
-        if (!assetPath.empty()) {
+        const std::string canonicalBuiltin = CanonicalizeBuiltinNaniteURI(assetPath);
+        const std::string& cacheKey = !canonicalBuiltin.empty() ? canonicalBuiltin : assetPath;
+        if (!cacheKey.empty()) {
             std::lock_guard<std::mutex> lock(m_NaniteMutex);
-            if (const auto it = m_NanitePayloads.find(assetPath); it != m_NanitePayloads.end() &&
-                it->second.CBVHBlob && !it->second.CBVHBlob->empty()) {
-                outMeshlets = it->second.Meshlets;
-                outCBVHBlob = it->second.CBVHBlob;
-                outAssetKey = it->second.AssetKey;
+            auto findIt = m_NanitePayloads.find(cacheKey);
+            if (findIt == m_NanitePayloads.end() && !assetPath.empty() && assetPath != cacheKey) {
+                findIt = m_NanitePayloads.find(assetPath);
+            }
+            if (findIt != m_NanitePayloads.end() &&
+                findIt->second.CBVHBlob && !findIt->second.CBVHBlob->empty()) {
+                outMeshlets = findIt->second.Meshlets;
+                outCBVHBlob = findIt->second.CBVHBlob;
+                outAssetKey = findIt->second.AssetKey;
                 return true;
             }
         }
         if (optionalSource && !optionalSource->DerivedClusterDAG.Empty()) {
             RHIMeshNanitePayload built;
-            if (BuildNanitePayload(*optionalSource, assetPath, built)) {
+            if (BuildNanitePayload(*optionalSource, cacheKey, built)) {
                 outMeshlets = built.Meshlets;
                 outCBVHBlob = built.CBVHBlob;
                 outAssetKey = built.AssetKey;
-                if (!assetPath.empty()) {
+                if (!cacheKey.empty()) {
                     std::lock_guard<std::mutex> lock(m_NaniteMutex);
-                    m_NanitePayloads[assetPath] = std::move(built);
+                    m_NanitePayloads[cacheKey] = std::move(built);
                 }
+                return true;
+            }
+        }
+        if (!canonicalBuiltin.empty()) {
+            RHIMeshNanitePayload built;
+            if (BuildBuiltinNanitePayload(canonicalBuiltin, built)) {
+                outMeshlets = built.Meshlets;
+                outCBVHBlob = built.CBVHBlob;
+                outAssetKey = built.AssetKey;
+                std::lock_guard<std::mutex> lock(m_NaniteMutex);
+                m_NanitePayloads[canonicalBuiltin] = std::move(built);
                 return true;
             }
         }

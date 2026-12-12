@@ -364,7 +364,11 @@ TessMicroVertex TessEvalGridVertex(
     const float effDispCenter = (gs_ReliefDispMag > 1e-6f) ? gs_ReliefDispCenter : dispCenter;
     const float h = TessEvaluateReliefDisplacement(uv, wp, effDispCenter);
     const float fadeWeight = KiteComputeTessellationFadeWeight(wp, u_CameraPosAndNear.xyz, u_Reserved0);
-    const float offset = (h - effDispCenter) * effDispMag * fadeWeight;
+    const bool isCurved = (min(dot(n0, n1), min(dot(n1, n2), dot(n2, n0))) < 0.9999f);
+    const float poleWeight = (!KiteReliefUsesTerrainAtlas(gs_ReliefMeta) && isCurved)
+        ? smoothstep(0.0f, 0.035f, min(uv.y, 1.0f - uv.y))
+        : 1.0f;
+    const float offset = (h - effDispCenter) * effDispMag * fadeWeight * poleWeight;
     wp += wn * offset;
 
     TessMicroVertex mv;

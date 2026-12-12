@@ -443,16 +443,52 @@ float3 ApplyVisTangentOrHeightNormal(
     float4 tangentWS,
     bool uniformHandles,
     float specAAStr,
+    float tessFadeWeight,
     inout float roughness) {
     const uint reliefMeta = relief.HeightMapAndMeta.z;
     const bool flipNormalY = KiteReliefFlipNormalY(reliefMeta);
-    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_NORMAL) != 0u || abs(tangentWS.w) <= 0.1) {
-        return ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, flipNormalY, specAAStr, roughness);
-    }
-    const bool wantsH = (KiteUnpackReliefMode(reliefMeta) == 2u) || KiteReliefWantsPOM(reliefMeta);
+    const bool hasNormalTex = (texFlags & KITE_VIS_MAT_FLAG_HAS_NORMAL) != 0u;
     const bool hasExplicitH = KiteReliefHasExplicitHeightMap(reliefMeta);
     const bool useOrmH = !hasExplicitH && (shadingMode == 6u) && KiteReliefUseORMAlphaHeight(reliefMeta) &&
                          ((texFlags & (KITE_VIS_MAT_FLAG_HAS_ROUGH | KITE_VIS_MAT_FLAG_PACKED_ORM)) != 0u);
+    const bool isTessDisplaced = KiteReliefWantsTessellation(reliefMeta) &&
+                                 (relief.ReliefParams.w > 1e-5) &&
+                                 !KiteReliefUsesTerrainAtlas(reliefMeta) &&
+                                 (hasExplicitH || useOrmH);
+
+    if (isTessDisplaced) {
+        const uint heightTexIdx = hasExplicitH ? relief.HeightMapAndMeta.x : mat.TextureIndices0.z;
+        float3 macroN_TS = KiteComputeHeightDerivedNormalTS_Bindless(
+            heightTexIdx, samplerIdx, uniformHandles, uv, !hasExplicitH, max(relief.ReliefParams.w * 2.0, 0.05));
+        macroN_TS = normalize(lerp(float3(0.0, 0.0, 1.0), macroN_TS, saturate(tessFadeWeight)));
+
+        float3 N = nrmWS;
+        float3 T = tangentWS.xyz - N * dot(N, tangentWS.xyz);
+        float3 fallbackTangent = abs(N.z) < 0.99 ? cross(float3(0.0, 0.0, 1.0), N) : cross(float3(0.0, 1.0, 0.0), N);
+        T = dot(T, T) > 1e-12 ? normalize(T) : normalize(fallbackTangent);
+        float3 B = cross(N, T) * (tangentWS.w < 0.0 ? -1.0 : 1.0);
+        float3x3 tbn = float3x3(T, B, N);
+
+        if (hasNormalTex && abs(tangentWS.w) > 0.1) {
+            float2 nmRG = SampleVisBindless2D(mat.TextureIndices0.y, samplerIdx, uv, uvDX, uvDY, uniformHandles).rg;
+            float3 microN_TS = KiteDecodeTangentNormal(nmRG, mat.PBRParams.w, flipNormalY);
+            N = normalize(mul(KiteBlendNormalsRNM(macroN_TS, microN_TS), tbn));
+            if (specAAStr > 1e-4) {
+                float2 nmRGx = SampleVisBindless2D(mat.TextureIndices0.y, samplerIdx, uv + uvDX, uvDX, uvDY, uniformHandles).rg;
+                float2 nmRGy = SampleVisBindless2D(mat.TextureIndices0.y, samplerIdx, uv + uvDY, uvDX, uvDY, uniformHandles).rg;
+                float3 nx = normalize(mul(KiteBlendNormalsRNM(macroN_TS, KiteDecodeTangentNormal(nmRGx, mat.PBRParams.w, flipNormalY)), tbn));
+                float3 ny = normalize(mul(KiteBlendNormalsRNM(macroN_TS, KiteDecodeTangentNormal(nmRGy, mat.PBRParams.w, flipNormalY)), tbn));
+                roughness = KiteApplyAnalyticalSpecularAA(nx - N, ny - N, roughness, specAAStr);
+            }
+            return N;
+        }
+        return normalize(mul(macroN_TS, tbn));
+    }
+
+    if (hasNormalTex || abs(tangentWS.w) <= 0.1) {
+        return ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, flipNormalY, specAAStr, roughness);
+    }
+    const bool wantsH = (KiteUnpackReliefMode(reliefMeta) == 2u) || KiteReliefWantsPOM(reliefMeta);
     if (!wantsH || (!hasExplicitH && !useOrmH)) {
         return nrmWS;
     }
@@ -491,6 +527,7 @@ void EvalVisMaterialProperties(
     float4 tangentWS,
     float3 viewDirWS,
     bool uniformHandles,
+    float tessFadeWeight,
     out float4 albedo,
     out float roughness,
     out float metallic,
@@ -575,7 +612,11 @@ void EvalVisMaterialProperties(
     const uint reliefMetaBase = relief.HeightMapAndMeta.z;
     const bool flipNormalY = KiteReliefFlipNormalY(reliefMetaBase);
     const float specAAStr = KiteUnpackFidelitySpecularAA(reliefMetaBase, relief.HeightMapAndMeta.w);
-    N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, flipNormalY, specAAStr, roughness);
+    if (KiteReliefWantsTessellation(reliefMetaBase) && (relief.ReliefParams.w > 1e-5)) {
+        N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, specAAStr, tessFadeWeight, roughness);
+    } else {
+        N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, flipNormalY, specAAStr, roughness);
+    }
 #elif defined(KITE_VIS_FIXED_FAMILY) && (KITE_VIS_FIXED_FAMILY == 3)
     EvalVisPackedORMTexturedPBR(mat, samplerIdx, texFlags, uv, uvDX, uvDY, uniformHandles,
                                 albedo, roughness, metallic, ao, emissive);
@@ -585,7 +626,7 @@ void EvalVisMaterialProperties(
         ao *= lerp(1.0, pomShadowFactor, 0.5);
     }
     const float specAAStr = KiteUnpackFidelitySpecularAA(relief.HeightMapAndMeta.z, relief.HeightMapAndMeta.w);
-    N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, specAAStr, roughness);
+    N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, specAAStr, tessFadeWeight, roughness);
 #else
     if (shadingMode <= 2u) {
         EvalVisProceduralPBR(mat, shadingMode, worldPos, localPos, v0Pos, v1Pos, v2Pos,
@@ -605,7 +646,7 @@ void EvalVisMaterialProperties(
         ao *= lerp(1.0, pomShadowFactor, 0.5);
     }
     const float specAAStr = KiteUnpackFidelitySpecularAA(relief.HeightMapAndMeta.z, relief.HeightMapAndMeta.w);
-    N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, specAAStr, roughness);
+    N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, specAAStr, tessFadeWeight, roughness);
 #endif
 }
 
@@ -751,8 +792,22 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float2 pixelCenter = float2(pixelCoord) + 0.5;
     float3 lambda, dLambdaDX, dLambdaDY;
     float visDepthZO;
-    if (!ComputeHomogeneousBarycentrics(c0, c1, c2, pixelCenter, float2(width, height),
-                                        lambda, dLambdaDX, dLambdaDY, visDepthZO)) {
+    const GPUMaterialReliefRecord ownerRelief = g_MaterialReliefRecords[rec.MaterialIndex];
+    const bool isTessDisplaced = KiteReliefWantsTessellation(ownerRelief.HeightMapAndMeta.z) &&
+                                 (ownerRelief.ReliefParams.w > 1e-5) &&
+                                 !KiteReliefUsesTerrainAtlas(ownerRelief.HeightMapAndMeta.z);
+    const bool baryOk = ComputeHomogeneousBarycentrics(c0, c1, c2, pixelCenter, float2(width, height),
+                                                       lambda, dLambdaDX, dLambdaDY, visDepthZO);
+    if (!baryOk && !isTessDisplaced) {
+        WriteEmptyOrSkippedPixel(px, writeReceivers);
+        return;
+    }
+
+    float sceneDepth = 0.0;
+    if (depthOwnerCheck || isTessDisplaced) {
+        sceneDepth = g_SceneDepth.Load(int3(px, 0));
+    }
+    if (!baryOk && sceneDepth <= 1e-6) {
         WriteEmptyOrSkippedPixel(px, writeReceivers);
         return;
     }
@@ -760,9 +815,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     // Shared Depth Ownership Arbitration (`C23-08.2` + M51-C1 displacement bound):
     // Preserve pixels overwritten closer by Forward/Skeletal(space6)/Cutout passes
     // without rejecting self-displaced Nanite tessellation micro-triangles.
-    if (depthOwnerCheck) {
-        float sceneDepth = g_SceneDepth.Load(int3(px, 0));
-        const GPUMaterialReliefRecord ownerRelief = g_MaterialReliefRecords[rec.MaterialIndex];
+    if (depthOwnerCheck && baryOk) {
         const float3 ownerApproxWorld = lambda.x * wPos0.xyz + lambda.y * wPos1.xyz + lambda.z * wPos2.xyz;
         const float3 ownerCamPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
         const float ownerRefDepthZO = KiteAdjustDepthOwnerRefForTessellation(
@@ -775,6 +828,22 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     }
 
     float3 worldPos = lambda.x * wPos0.xyz + lambda.y * wPos1.xyz + lambda.z * wPos2.xyz;
+    if (isTessDisplaced) {
+        float3 dispWorldPos, projLambda, projDLambdaDX, projDLambdaDY;
+        KiteProjectDisplacedPointOntoTriangle(
+            pixelCenter, float2(width, height), sceneDepth, u_ResolveInvViewProjection,
+            wPos0.xyz, wPos1.xyz, wPos2.xyz,
+            dispWorldPos, projLambda, projDLambdaDX, projDLambdaDY);
+        const bool grazingOrOutside = !baryOk ||
+            (min(lambda.x, min(lambda.y, lambda.z)) < -0.02) ||
+            (max(max(abs(dLambdaDX.x), abs(dLambdaDX.y)), max(abs(dLambdaDY.x), abs(dLambdaDY.y))) > 0.5);
+        lambda = projLambda;
+        worldPos = dispWorldPos;
+        if (grazingOrOutside) {
+            dLambdaDX = projDLambdaDX;
+            dLambdaDY = projDLambdaDY;
+        }
+    }
     float3 localPos = lambda.x * v0.Position + lambda.y * v1.Position + lambda.z * v2.Position;
     float3 localNrm = lambda.x * v0.Normal + lambda.y * v1.Normal + lambda.z * v2.Normal;
     float3 localTan = lambda.x * v0.Tangent.xyz + lambda.y * v1.Tangent.xyz + lambda.z * v2.Tangent.xyz;
@@ -797,7 +866,8 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float4 tangentWS = float4(tanWS3, tanSign * handedness);
 
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
-    float3 V = normalize(camPos - worldPos);
+    float3 V = KiteSafeNormalizeWS(camPos - worldPos, nrmWS);
+    float tessFadeWeight = isTessDisplaced ? KiteComputeTessellationFadeWeight(worldPos, camPos, 0u) : 0.0;
 
     float4 albedo;
     float roughness;
@@ -816,17 +886,17 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
             shadingMat, shadingRelief, wavePackedMeta, waveRecFlags,
             worldPos, localPos, v0.Position, v1.Position, v2.Position,
             wPos0.xyz, wPos1.xyz, wPos2.xyz, dLambdaDX, dLambdaDY,
-            rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, V, true,
+            rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, V, true, tessFadeWeight,
             albedo, roughness, metallic, ao, emissive, N);
     } else
 #endif
     {
-        shadingRelief = g_MaterialReliefRecords[rec.MaterialIndex];
+        shadingRelief = ownerRelief;
         EvalVisMaterialProperties(
             shadingMat, shadingRelief, shadingMat.TextureIndices1AndMeta.z, rec.MaterialFlags,
             worldPos, localPos, v0.Position, v1.Position, v2.Position,
             wPos0.xyz, wPos1.xyz, wPos2.xyz, dLambdaDX, dLambdaDY,
-            rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, V, false,
+            rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, V, false, tessFadeWeight,
             albedo, roughness, metallic, ao, emissive, N);
     }
 

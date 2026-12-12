@@ -46,6 +46,9 @@ namespace Kite {
         // Retrieve cached mesh by key
         KITE_API std::shared_ptr<RHI::RHIMesh> GetMesh(const std::string& key) const;
 
+        // Returns canonical builtin:// URI if mesh matches a cached built-in primitive, else nullptr.
+        KITE_API const char* FindBuiltinURI(const RHI::RHIMesh* mesh) const;
+
         // Retrieve or generate procedural terrain
         KITE_API std::shared_ptr<RHI::RHIMesh> GetProceduralTerrain();
 

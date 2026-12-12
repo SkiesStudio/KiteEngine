@@ -665,4 +665,70 @@ inline float KiteAdjustDepthOwnerRefForTessellation(
     return 1.0;
 }
 
+// Reconstructs the displaced world position from SceneDepth + InvViewProj and projects it
+// orthogonally onto the undisplaced triangle plane with [0, 1] simplex barycentric clamping
+// so grazing/displaced Nanite silhouette pixels shade cleanly without NaN or UV blowup.
+inline void KiteProjectDisplacedPointOntoTriangle(
+    float2 pixelCenter,
+    float2 viewportSize,
+    float sceneDepth,
+    float4x4 invViewProj,
+    float3 wPos0,
+    float3 wPos1,
+    float3 wPos2,
+    out float3 outWorldPos,
+    out float3 outLambda,
+    out float3 outDLambdaDX,
+    out float3 outDLambdaDY) {
+    float2 invVP = 1.0 / max(viewportSize, float2(1.0, 1.0));
+    float2 ndc = float2(pixelCenter.x * invVP.x * 2.0 - 1.0, 1.0 - pixelCenter.y * invVP.y * 2.0);
+    float4 wpClip = mul(invViewProj, float4(ndc, sceneDepth, 1.0));
+    float wpW = (abs(wpClip.w) > 1e-6) ? wpClip.w : (wpClip.w < 0.0 ? -1e-6 : 1e-6);
+    outWorldPos = wpClip.xyz / wpW;
+
+    float3 e1 = wPos1 - wPos0;
+    float3 e2 = wPos2 - wPos0;
+    float d11 = dot(e1, e1);
+    float d12 = dot(e1, e2);
+    float d22 = dot(e2, e2);
+    float det = d11 * d22 - d12 * d12;
+    if (abs(det) <= 1e-10) {
+        outLambda = float3(1.0, 0.0, 0.0);
+        outDLambdaDX = float3(0.0, 0.0, 0.0);
+        outDLambdaDY = float3(0.0, 0.0, 0.0);
+        return;
+    }
+    float invDet = 1.0 / det;
+    float3 rel = outWorldPos - wPos0;
+    float r1 = dot(rel, e1);
+    float r2 = dot(rel, e2);
+    float l1 = (r1 * d22 - r2 * d12) * invDet;
+    float l2 = (d11 * r2 - d12 * r1) * invDet;
+    float3 rawL = float3(1.0 - l1 - l2, l1, l2);
+    float3 cL = max(rawL, 0.0);
+    float cSum = cL.x + cL.y + cL.z;
+    outLambda = (cSum > 1e-6) ? (cL / cSum) : float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0);
+
+    float2 ndcX = float2((pixelCenter.x + 1.0) * invVP.x * 2.0 - 1.0, ndc.y);
+    float2 ndcY = float2(ndc.x, 1.0 - (pixelCenter.y + 1.0) * invVP.y * 2.0);
+    float4 wpClipX = mul(invViewProj, float4(ndcX, sceneDepth, 1.0));
+    float4 wpClipY = mul(invViewProj, float4(ndcY, sceneDepth, 1.0));
+    float wpWX = (abs(wpClipX.w) > 1e-6) ? wpClipX.w : (wpClipX.w < 0.0 ? -1e-6 : 1e-6);
+    float wpWY = (abs(wpClipY.w) > 1e-6) ? wpClipY.w : (wpClipY.w < 0.0 ? -1e-6 : 1e-6);
+    float3 dpDx = (wpClipX.xyz / wpWX) - outWorldPos;
+    float3 dpDy = (wpClipY.xyz / wpWY) - outWorldPos;
+
+    float rx1 = dot(dpDx, e1);
+    float rx2 = dot(dpDx, e2);
+    float dx1 = (rx1 * d22 - rx2 * d12) * invDet;
+    float dx2 = (d11 * rx2 - d12 * rx1) * invDet;
+    outDLambdaDX = clamp(float3(-dx1 - dx2, dx1, dx2), float3(-1.0, -1.0, -1.0), float3(1.0, 1.0, 1.0));
+
+    float ry1 = dot(dpDy, e1);
+    float ry2 = dot(dpDy, e2);
+    float dy1 = (ry1 * d22 - ry2 * d12) * invDet;
+    float dy2 = (d11 * ry2 - d12 * ry1) * invDet;
+    outDLambdaDY = clamp(float3(-dy1 - dy2, dy1, dy2), float3(-1.0, -1.0, -1.0), float3(1.0, 1.0, 1.0));
+}
+
 #endif // KITE_SURFACE_PARALLAX_COMMON_INCLUDED

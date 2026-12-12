@@ -567,8 +567,14 @@ namespace Kite {
             if (RHI::RHIDevice::Get().IsNativeReady() && mesh.NativeView) {
                 if (!mesh.NativeView->IsValid()) { world.ErrorMessage = "Stale captured mesh generation"; return false; }
                 if (!mesh.CBVHBlob || mesh.CBVHBlob->empty()) {
+                    std::string lookupURI = mesh.MeshURI;
+                    if (lookupURI.empty() && mesh.NativeMesh) {
+                        if (const char* builtinURI = RHIMeshRegistry::Get().FindBuiltinURI(mesh.NativeMesh.get())) {
+                            lookupURI = builtinURI;
+                        }
+                    }
                     RHIMeshRegistry::Get().ResolveNanitePayload(
-                        mesh.MeshURI, mesh.Source.get(), mesh.OptionalMeshlets, mesh.CBVHBlob, mesh.ProceduralAssetKey);
+                        lookupURI, mesh.Source.get(), mesh.OptionalMeshlets, mesh.CBVHBlob, mesh.ProceduralAssetKey);
                 }
                 continue;
             }
@@ -579,8 +585,14 @@ namespace Kite {
             mesh.NativeMesh = candidate.RHIMeshAsset;
             if (mesh.NativeMesh) mesh.NativeView = mesh.NativeMesh->CaptureView();
             if (!mesh.CBVHBlob || mesh.CBVHBlob->empty()) {
+                std::string lookupURI = mesh.MeshURI;
+                if (lookupURI.empty() && mesh.NativeMesh) {
+                    if (const char* builtinURI = RHIMeshRegistry::Get().FindBuiltinURI(mesh.NativeMesh.get())) {
+                        lookupURI = builtinURI;
+                    }
+                }
                 RHIMeshRegistry::Get().ResolveNanitePayload(
-                    mesh.MeshURI, mesh.Source.get(), mesh.OptionalMeshlets, mesh.CBVHBlob, mesh.ProceduralAssetKey);
+                    lookupURI, mesh.Source.get(), mesh.OptionalMeshlets, mesh.CBVHBlob, mesh.ProceduralAssetKey);
             }
         }
         for (auto& skin : world.Skins) {

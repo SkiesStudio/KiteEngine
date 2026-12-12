@@ -72,6 +72,16 @@ float3 KiteDecodeTangentNormal(float2 rg, float strength, bool flipY) {
     return normalize(float3(xy * max(0.0, strength), max(z, 1e-4)));
 }
 
+// Reoriented Normal Mapping (Barre-Brisebois & Hill) in tangent space (+Z up).
+// Derivative-free so it is safe across PS, CS, and RT shader stages.
+float3 KiteBlendNormalsRNM(float3 macroN, float3 microN) {
+    float3 t = float3(macroN.xy, macroN.z + 1.0);
+    float3 u = float3(-microN.xy, microN.z);
+    float3 r = t * dot(t, u) / max(t.z, 1e-4) - u;
+    float lenSq = dot(r, r);
+    return (lenSq > 1e-12) ? (r * rsqrt(lenSq)) : float3(0.0, 0.0, 1.0);
+}
+
 // Analytical geometric specular anti-aliasing (Kaplanyan & Hill variance filter).
 // Safe across PS, CS, and RT shader profiles (caller supplies spatial dNdx/dNdy derivatives).
 float KiteApplyAnalyticalSpecularAA(float3 dNdx, float3 dNdy, float roughness, float strength) {

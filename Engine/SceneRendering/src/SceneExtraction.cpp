@@ -781,6 +781,19 @@ namespace Kite {
                             data = sharedIt->second;
                         } else {
                             data.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(*mc.RHIMaterialAsset);
+                            const auto& rmd = data.RHIMaterialAsset->GetDesc();
+                            const bool wantsTess = (rmd.ReliefMode == MaterialReliefMode::NaniteTessellation) ||
+                                                   (rmd.ReliefMode == MaterialReliefMode::Auto && rmd.DisplacementMagnitude > 1e-5f);
+                            const bool hasHeightSrc = rmd.UseHeightMap || rmd.PackORMHeightInAlpha ||
+                                                      data.RHIMaterialAsset->HasTexture(RHI::RHITextureSlot::Height) ||
+                                                      data.RHIMaterialAsset->HasTexture(RHI::RHITextureSlot::Roughness);
+                            if (wantsTess && hasHeightSrc && rmd.DisplacementMagnitude > 1e-5f) {
+                                data.UsesDisplacement = true;
+                                data.MaxDisplacementExtent = std::clamp(rmd.DisplacementMagnitude,
+                                    MaterialParameterBounds::MinDisplacementMagnitude, MaterialParameterBounds::MaxDisplacementMagnitude);
+                                data.DisplacementCenter = std::clamp(rmd.DisplacementCenter,
+                                    MaterialParameterBounds::MinDisplacementCenter, MaterialParameterBounds::MaxDisplacementCenter);
+                            }
                             data.AlbedoColor = mc.Color1;
                             data.SecondaryColor = mc.Color2;
                             data.TileScale = glm::vec2(mc.TileScale);
@@ -817,6 +830,7 @@ namespace Kite {
             rmi.DecalReceiverMask = mc.ReceiveDecals ? (mc.DecalReceiverMask & entityLayerBit) : 0u;
             rmi.LightChannelMask = mc.LightChannelMask;
             rmi.MaxWPOExtent = std::max(0.0f, mc.MaxWPOExtent);
+            rmi.MaxDisplacementExtent = std::max(0.0f, world.GetMaterialRecord(rmi).MaxDisplacementExtent);
             rmi.RTParticipation = mc.RTParticipation;
             rmi.CastRTShadows = mc.CastRTShadows;
             rmi.VisibleInRTReflections = mc.VisibleInRTReflections;

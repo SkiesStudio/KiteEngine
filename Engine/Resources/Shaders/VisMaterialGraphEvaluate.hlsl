@@ -529,27 +529,54 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float2 pixelCenter = float2(pixelCoord) + 0.5;
     float3 lambda, dLambdaDX, dLambdaDY;
     float visDepthZO;
-    if (!ComputeHomogeneousBarycentrics(c0, c1, c2, pixelCenter, float2(width, height),
-                                        lambda, dLambdaDX, dLambdaDY, visDepthZO)) {
+    const GPUMaterialReliefRecord graphRelief = g_MaterialReliefRecords[rec.MaterialIndex];
+    const uint graphReliefMeta = graphRelief.HeightMapAndMeta.z;
+    const uint graphFidelityPacked = graphRelief.HeightMapAndMeta.w;
+    const bool isTessDisplaced = KiteReliefWantsTessellation(graphReliefMeta) &&
+                                 (graphRelief.ReliefParams.w > 1e-5) &&
+                                 !KiteReliefUsesTerrainAtlas(graphReliefMeta);
+    const bool baryOk = ComputeHomogeneousBarycentrics(c0, c1, c2, pixelCenter, float2(width, height),
+                                                       lambda, dLambdaDX, dLambdaDY, visDepthZO);
+    if (!baryOk && !isTessDisplaced) {
         WriteEmptyOrSkippedPixel(px, writeReceivers);
         return;
     }
 
-    if (depthOwnerCheck) {
-        float sceneDepth = g_SceneDepth.Load(int3(px, 0));
-        const GPUMaterialReliefRecord ownerRelief = g_MaterialReliefRecords[rec.MaterialIndex];
+    float rawSceneZ = g_SceneDepth.Load(int3(px, 0));
+    if (!baryOk && rawSceneZ <= 1e-6) {
+        WriteEmptyOrSkippedPixel(px, writeReceivers);
+        return;
+    }
+
+    if (depthOwnerCheck && baryOk) {
         const float3 ownerApproxWorld = lambda.x * wPos0.xyz + lambda.y * wPos1.xyz + lambda.z * wPos2.xyz;
         const float3 ownerCamPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
         const float ownerRefDepthZO = KiteAdjustDepthOwnerRefForTessellation(
             visDepthZO, ownerApproxWorld, ownerCamPos, u_ResolveViewProjection,
-            ownerRelief.HeightMapAndMeta.z, ownerRelief.ReliefParams.w);
-        if (ownerRefDepthZO < sceneDepth - 5e-4) {
+            graphReliefMeta, graphRelief.ReliefParams.w);
+        if (ownerRefDepthZO < rawSceneZ - 5e-4) {
             WriteEmptyOrSkippedPixel(px, writeReceivers);
             return;
         }
     }
 
     float3 worldPos = lambda.x * wPos0.xyz + lambda.y * wPos1.xyz + lambda.z * wPos2.xyz;
+    if (isTessDisplaced) {
+        float3 dispWorldPos, projLambda, projDLambdaDX, projDLambdaDY;
+        KiteProjectDisplacedPointOntoTriangle(
+            pixelCenter, float2(width, height), rawSceneZ, u_ResolveInvViewProjection,
+            wPos0.xyz, wPos1.xyz, wPos2.xyz,
+            dispWorldPos, projLambda, projDLambdaDX, projDLambdaDY);
+        const bool grazingOrOutside = !baryOk ||
+            (min(lambda.x, min(lambda.y, lambda.z)) < -0.02) ||
+            (max(max(abs(dLambdaDX.x), abs(dLambdaDX.y)), max(abs(dLambdaDY.x), abs(dLambdaDY.y))) > 0.5);
+        lambda = projLambda;
+        worldPos = dispWorldPos;
+        if (grazingOrOutside) {
+            dLambdaDX = projDLambdaDX;
+            dLambdaDY = projDLambdaDY;
+        }
+    }
     float3 localNrm = lambda.x * v0.Normal + lambda.y * v1.Normal + lambda.z * v2.Normal;
     float3 localTan = lambda.x * v0.Tangent.xyz + lambda.y * v1.Tangent.xyz + lambda.z * v2.Tangent.xyz;
     float  tanSign  = v0.Tangent.w;
@@ -606,9 +633,8 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         }
     }
     g_KiteGraphScreenPos = float4(pixelCenter * u_ResolveViewportParams.zw, pixelCenter);
-    float rawSceneZ = g_SceneDepth.Load(int3(px, 0));
     g_KiteGraphSceneDepth = KiteLinearizeSceneDepth(rawSceneZ, u_ResolveProjection);
-    g_KiteGraphPixelDepth = KiteLinearizeSceneDepth(visDepthZO, u_ResolveProjection);
+    g_KiteGraphPixelDepth = KiteLinearizeSceneDepth(baryOk ? visDepthZO : rawSceneZ, u_ResolveProjection);
     g_KiteGraphIsFrontFace = frontFacing ? 1.0 : 0.0;
 
     MaterialSurface surf = KiteEvaluateMaterialCompute(rawUV, dUVdx, dUVdy, mat.TextureIndices1AndMeta.x);
@@ -616,7 +642,23 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         worldPos -= V * max(surf.PixelDepthOffset, 0.0);
     }
 
-    float3 N = KiteEvaluateWorldNormalFromTBN(nrmWS, tangentWS, surf.Normal);
+    float3 surfaceNormalTS = KiteSafeNormal(surf.Normal, float3(0.0, 0.0, 1.0));
+    if (isTessDisplaced) {
+        const bool hasExplicitH = KiteReliefHasExplicitHeightMap(graphReliefMeta) && (graphRelief.HeightMapAndMeta.x != 0u);
+        const bool useOrmH = !hasExplicitH && KiteReliefUseORMAlphaHeight(graphReliefMeta) && (mat.TextureIndices0.z != 0u);
+        if (hasExplicitH || useOrmH) {
+            const uint heightTexIdx = hasExplicitH ? graphRelief.HeightMapAndMeta.x : mat.TextureIndices0.z;
+            const uint graphSmpIdx = min(mat.TextureIndices1AndMeta.z & 0xFFu, 15u);
+            const float2 uvMacro = rawUV * mat.UVAndCoat.xy + mat.UVAndCoat.zw;
+            float3 macroN_TS = KiteComputeHeightDerivedNormalTS_Bindless(
+                heightTexIdx, graphSmpIdx, false, uvMacro, !hasExplicitH, max(graphRelief.ReliefParams.w * 2.0, 0.05));
+            const float macroFade = KiteComputeTessellationFadeWeight(worldPos, camPos, 0u);
+            macroN_TS = normalize(lerp(float3(0.0, 0.0, 1.0), macroN_TS, macroFade));
+            surfaceNormalTS = KiteBlendNormalsRNM(macroN_TS, surfaceNormalTS);
+        }
+    }
+
+    float3 N = KiteEvaluateWorldNormalFromTBN(nrmWS, tangentWS, surfaceNormalTS);
     float3 albedo = surf.BaseColor;
     if (isActiveInstancedFoliage) {
         if (g_KiteGraphGroundColorTint.a > 0.0) {
@@ -640,9 +682,6 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     bool hasCoatOrAniso = (surf.Clearcoat > 0.001) || (abs(surf.Anisotropy) > 0.001);
     bool hasSheen = (surf.SheenRoughness >= 0.0) && any(surf.SheenColor > 1e-4);
 
-    const GPUMaterialReliefRecord graphRelief = g_MaterialReliefRecords[rec.MaterialIndex];
-    const uint graphReliefMeta = graphRelief.HeightMapAndMeta.z;
-    const uint graphFidelityPacked = graphRelief.HeightMapAndMeta.w;
     const float graphSpecular = ((surf.FeatureFlags & KITE_SURFACE_FLAG_HAS_EXPLICIT_SPECULAR) != 0u)
         ? saturate(surf.Specular)
         : KiteUnpackFidelitySpecular(graphReliefMeta, graphFidelityPacked);

@@ -69,14 +69,29 @@ namespace Kite::RHI {
         for (uint32_t i = 0; i <= stacks; ++i) {
             float v = static_cast<float>(i) / static_cast<float>(stacks);
             float phi = v * PI;
+            float sinPhi = std::sin(phi);
+            float cosPhi = std::cos(phi);
+            if (i == 0u) {
+                sinPhi = 0.0f;
+                cosPhi = 1.0f;
+            } else if (i == stacks) {
+                sinPhi = 0.0f;
+                cosPhi = -1.0f;
+            }
 
             for (uint32_t j = 0; j <= sectors; ++j) {
                 float u = static_cast<float>(j) / static_cast<float>(sectors);
                 float theta = u * 2.0f * PI;
+                float cosTheta = std::cos(theta);
+                float sinTheta = std::sin(theta);
+                if (j == 0u || j == sectors) {
+                    cosTheta = 1.0f;
+                    sinTheta = 0.0f;
+                }
 
-                float x = std::cos(theta) * std::sin(phi);
-                float y = std::cos(phi);
-                float z = std::sin(theta) * std::sin(phi);
+                float x = cosTheta * sinPhi;
+                float y = cosPhi;
+                float z = sinTheta * sinPhi;
 
                 glm::vec3 norm(x, y, z);
                 glm::vec3 pos = norm * radius;
@@ -88,7 +103,7 @@ namespace Kite::RHI {
                 vert.Color = glm::vec4(1.0f);
 
                 // Tangent along longitude
-                glm::vec3 tangent(-std::sin(theta), 0.0f, std::cos(theta));
+                glm::vec3 tangent(-sinTheta, 0.0f, cosTheta);
                 if (glm::dot(tangent, tangent) > 1e-6f) {
                     vert.Tangent = glm::vec4(glm::normalize(tangent), 1.0f);
                 } else {
