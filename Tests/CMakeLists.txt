@@ -3851,6 +3851,13 @@ endif()
 add_test(NAME KiteM50GPUInstancePreCullTests COMMAND KiteM50GPUInstancePreCullTests --cpu-only
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(KiteM50GPUInstancePreCullTests PROPERTIES LABELS "world;cpu;m50" TIMEOUT 120)
+foreach(backend IN ITEMS D3D12 Vulkan)
+    add_test(NAME KiteM50GPUInstancePreCullTests_GPU_${backend}
+        COMMAND KiteM50GPUInstancePreCullTests --gpu ${backend}
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(KiteM50GPUInstancePreCullTests_GPU_${backend}
+        PROPERTIES LABELS "world;gpu;m50;validation" TIMEOUT 360 RUN_SERIAL TRUE)
+endforeach()
 
 add_executable(KiteM51MaterialContractsAndImporterTests
     src/Test_M51MaterialContractsAndImporter.cpp

@@ -1,4 +1,4 @@
-#include "GPUInstanceCommon.hlsli"
+#include "GPUInstancePreCull.hlsli"
 
 struct GPUCullViewDesc {
     float4 ViewProjCol0;
@@ -19,7 +19,7 @@ struct GPUCullViewDesc {
     uint4  OutputParams;   // x=LookupBaseOffset, y=CountSlotIndex, z=TotalVisibleSlotIndex, w=PipelineBucketFilter
     uint4  PolicyFlags;    // x=RequiredInstanceFlags, y=ExcludedInstanceFlags, z=ModeFlags, w=DecisionBaseOffset
     uint4  Reserved0;
-    uint4  Reserved1;
+    float4 CullPolicy; // viewport width, inherited threshold, distance scale, size scale
 };
 
 struct DrawIndexedCommand {
@@ -43,12 +43,13 @@ struct CullPushConstants_t {
     uint MaxBlocksPerView;
     uint ScratchBlocksStride;
     uint MaxEmitBlocks;
-    uint Pad0;
+    uint MetaMask;
     uint Pad1;
     uint Pad2;
     uint Pad3;
 };
 [[vk::push_constant]] CullPushConstants_t CullPushConstants;
+#define u_MetaMask            (CullPushConstants.MetaMask)
 #define u_ViewCount           (CullPushConstants.ViewCount)
 #define u_MaxBlocksPerView    (CullPushConstants.MaxBlocksPerView)
 #define u_ScratchBlocksStride (CullPushConstants.ScratchBlocksStride)
@@ -59,7 +60,7 @@ cbuffer CullPushConstants : register(b0, space0) {
     uint u_MaxBlocksPerView;
     uint u_ScratchBlocksStride;
     uint u_MaxEmitBlocks;
-    uint u_Pad0;
+    uint u_MetaMask;
     uint u_Pad1;
     uint u_Pad2;
     uint u_Pad3;
@@ -76,6 +77,8 @@ RWStructuredBuffer<uint>               g_BlockSums      : register(u4, space2);
 StructuredBuffer<GPUInstanceData>       g_Instances      : register(t0, space8);
 ByteAddressBuffer                       g_GeometryArena  : register(t1, space8);
 StructuredBuffer<GPUFoliageInstanceMeta> g_FoliageMeta   : register(t2, space8);
+
+StructuredBuffer<GPUInstanceCullMeta> g_CullMeta : register(t3, space8);
 
 groupshared uint gs_Scan[256];
 
@@ -311,7 +314,7 @@ void EvaluateAndBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
         if (passFilter &&
             ((modeFlags & KITE_CULL_MODE_SHADOW_VIEW) == 0u) &&
             ((flags & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u)) {
-            GPUFoliageInstanceMeta fmeta = g_FoliageMeta[instIdx];
+            GPUFoliageInstanceMeta fmeta = g_FoliageMeta[(u_MetaMask & 1u) ? instIdx : 0u];
             float cullDist = ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u)
                 ? fmeta.CullDistance
                 : 0.0f;
@@ -327,6 +330,14 @@ void EvaluateAndBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
             }
         }
 
+        if (passFilter && (modeFlags & KITE_CULL_MODE_SHADOW_VIEW) == 0u && (u_MetaMask & 2u)) {
+            float3 camera = -float3(dot(view.ViewCol0.xyz, view.ViewCol3.xyz),
+                                    dot(view.ViewCol1.xyz, view.ViewCol3.xyz),
+                                    dot(view.ViewCol2.xyz, view.ViewCol3.xyz));
+            passFilter = KiteInstanceReject(inst, g_CullMeta[instIdx], camera,
+                float2(view.CullPolicy.x, view.LODParams0.z), view.CullPolicy.yzw,
+                view.ViewProjCol0, view.ViewProjCol1, view.ViewProjCol2, view.ViewProjCol3) == 0u;
+        }
         if (passFilter) {
             bool inFrustum = ((modeFlags & KITE_CULL_MODE_ENABLE_FRUSTUM) == 0u) ||
                              KiteFrustumIntersectsBounds(view, inst, modeFlags);

@@ -1,4 +1,5 @@
 #include "ForwardOpaquePassInternal.hpp"
+#include <Kite/ViewRequest.hpp>
 
 namespace Kite::Passes {
     using namespace Kite::RHI;
@@ -335,7 +336,7 @@ namespace Kite::Passes {
             : f.ViewportPixelRect;
         const LODSelectionPolicy lodPolicy = LODSelectionPolicy::FromSettings(*context.Settings);
         const glm::mat4& viewMat = context.Camera->GetViewMatrix();
-        const glm::mat4& projZO = fs.SceneConstants.Projection;
+        const glm::mat4& projZO = context.Camera->GetProjectionMatrixZO();
         const float nearClip = context.Camera->GetNearClip();
 
         std::vector<uint32_t> instanceTags(fs.InstanceSlice.InstanceCount, 0u);
@@ -399,6 +400,13 @@ namespace Kite::Passes {
                 kGPUInstanceFlagIsSkinned,
                 kGPUCullModeEnableFrustum | kGPUCullModeEnableGPUDiscreteLOD);
             cv.Reserved0.x = tag;
+            if (context.Settings->EnableSmallFeatureInstanceCull)
+                cv.CullPolicy.y = context.Settings->DefaultMinScreenSizePx;
+            if (fs.ViewOverrides) {
+                cv.CullPolicy.z *= fs.ViewOverrides->MeshCulling.Distance;
+                cv.CullPolicy.w *= fs.ViewOverrides->MeshCulling.ScreenSize;
+            }
+            if (fs.CaptureActive || fs.PlanarActive) cv.CullPolicy.z = cv.CullPolicy.w = 0;
             cullViews.push_back(cv);
             preparedBuckets.push_back({
                 slotId, argCap, pipe, stage1Pipe, depthOnlyPipe, g.DepthWrite, matRes->Constants.GetCBV(), matRes->Set, g.PushConsts

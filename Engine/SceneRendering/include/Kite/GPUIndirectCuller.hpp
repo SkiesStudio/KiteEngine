@@ -48,7 +48,7 @@ namespace Kite {
         glm::uvec4 OutputParams{ 0u }; // LookupBase, CountSlotIndex, TotalVisibleSlotIndex, PipelineBucketFilter
         glm::uvec4 PolicyFlags{ 0u };  // RequiredInstanceFlags, ExcludedInstanceFlags, ModeFlags, DecisionBase
         glm::uvec4 Reserved0{ 0u };
-        glm::uvec4 Reserved1{ 0u };
+        glm::vec4 CullPolicy{0.0f}; // Width, default pixels, distance scale, screen scale
     };
     static_assert(sizeof(GPUCullViewDesc) == 256, "GPUCullViewDesc must be exactly 256 bytes");
 
@@ -172,6 +172,9 @@ namespace Kite {
         std::vector<SlotScratch> m_SlotScratch;
 
         std::vector<GPUCullViewDesc> m_PreparedViews;
+        RHI::RHIBuffer m_FallbackCullMetaBuffer;
+        RHI::RHIResourceLease m_ActiveCullMetaLease;
+        uint32_t m_MetaMask = 0u;
         RHI::RHIBuffer m_FallbackFoliageMetaBuffer;
         RHI::RHIResourceLease m_ActiveInstanceLease;
         nri::Descriptor* m_ActiveInstanceSRV = nullptr;

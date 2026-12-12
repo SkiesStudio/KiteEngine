@@ -16,9 +16,11 @@ namespace Kite {
             uint32_t MaxBlocksPerView    = 0u;
             uint32_t ScratchBlocksStride = GPUIndirectCuller::kScratchBlocksPerView;
             uint32_t MaxEmitBlocks       = 0u;
-            uint32_t Pad[4]{};
+            uint32_t MetaMask = 0u;
+            uint32_t Pad[3]{};
         };
         static_assert(sizeof(CullPushConstants) == 32);
+        static_assert(sizeof(CullPushConstants) / 4 + 2 <= 64); // Two descriptor tables.
 
         float UIntBitsToFloat(uint32_t bits) {
             float v = 0.0f;
@@ -245,7 +247,7 @@ namespace Kite {
             space2Ranges[1] = { 0u, 5u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
 
             nri::DescriptorRangeDesc space8Ranges[1]{};
-            space8Ranges[0] = { 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
+            space8Ranges[0] = { 0u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
 
             nri::DescriptorSetDesc sets[2]{};
             sets[0] = { 2u, space2Ranges, 2u };
@@ -318,6 +320,10 @@ namespace Kite {
             return false;
         }
 
+        const GPUInstanceCullMeta neutral{};
+        if (!m_FallbackCullMetaBuffer.Init(RHI::RHIBufferDesc::Structured(1u, sizeof(neutral), false,
+                RHI::RHIMemoryLocation::HostUpload, "IndirectNeutralCullMeta"), &neutral)) return false;
+
         if (!m_FallbackFoliageMetaBuffer.Init(RHI::RHIBufferDesc::Structured(
                 1u,
                 sizeof(GPUFoliageInstanceMeta),
@@ -357,6 +363,8 @@ namespace Kite {
         m_ActiveInstanceSRV = nullptr;
         m_ActiveArenaLease.Reset();
         m_ActiveArenaSRV = nullptr;
+        m_ActiveCullMetaLease.Reset();
+        m_FallbackCullMetaBuffer.Shutdown();
         m_ActiveFoliageMetaLease.Reset();
         m_ActiveFoliageMetaSRV = nullptr;
         m_FallbackFoliageMetaBuffer.Shutdown();
@@ -462,7 +470,8 @@ namespace Kite {
         uint32_t maxArgCapPerView = 0u;
         uint32_t totalDecisionEnd = 0u;
         for (const auto& v : views) {
-            if (v.RangeParams.y > m_Desc.MaxCandidatesPerView) {
+            if (uint64_t(v.RangeParams.x) + v.RangeParams.y > instanceSlice.InstanceCount ||
+                v.RangeParams.y > m_Desc.MaxCandidatesPerView) {
                 m_Diagnostic = "GPU_CULLER_PREPARE: candidate count exceeds MaxCandidatesPerView.";
                 return false;
             }
@@ -507,7 +516,15 @@ namespace Kite {
             return false;
         }
 
-        const bool hasMetaBuf = instanceSlice.FoliageMetaBuffer && instanceSlice.FoliageMetaBuffer->IsValid();
+        auto coversSlice = [&](const RHI::RHIBuffer* buffer, size_t stride) {
+            return buffer && buffer->IsValid() && buffer->GetDesc().StructureStride == stride &&
+                buffer->GetSize() >= instanceSlice.InstanceCount * stride;
+        };
+        const bool hasCull = coversSlice(instanceSlice.CullMetaBuffer, sizeof(GPUInstanceCullMeta));
+        const auto* cullBuffer = hasCull ? instanceSlice.CullMetaBuffer : &m_FallbackCullMetaBuffer;
+        const bool hasMetaBuf = coversSlice(instanceSlice.FoliageMetaBuffer, sizeof(GPUFoliageInstanceMeta));
+        m_MetaMask = (hasMetaBuf ? 1u : 0u) | (hasCull ? 2u : 0u);
+        m_ActiveCullMetaLease = cullBuffer->AcquireLease();
         nri::Descriptor* metaSRV = hasMetaBuf ? instanceSlice.FoliageMetaBuffer->GetSRV() : m_FallbackFoliageMetaBuffer.GetSRV();
         const RHI::RHIResourceLease metaLease = hasMetaBuf ? instanceSlice.FoliageMetaLease : m_FallbackFoliageMetaBuffer.AcquireLease();
 
@@ -527,7 +544,8 @@ namespace Kite {
             !pool->UpdateBufferRange(sc.Space8Set, 0u, 0u, {
                 instanceSlice.Buffer->GetSRV(),
                 arena.GetSRV(),
-                metaSRV
+                metaSRV,
+                cullBuffer->GetSRV()
             })) {
             m_Diagnostic = "GPU_CULLER_PREPARE: descriptor set update failed.";
             return false;
@@ -558,6 +576,7 @@ namespace Kite {
                M23GraphContract::DeclareBufferRole(
                    graph, passName, M23GraphContract::M23GraphResourceRole::UnifiedGeometryArena,
                    m_ActiveArenaLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
+               graph.DeclareBuffer(passName, m_ActiveCullMetaLease, RHI::RHIAccess::ShaderResourceRead) &&
                (!m_ActiveFoliageMetaLease.IsLive() ||
                 graph.DeclareBuffer(passName, m_ActiveFoliageMetaLease, RHI::RHIAccess::ShaderResourceRead)) &&
                graph.DeclareBuffer(passName, sc.ViewBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
@@ -620,6 +639,7 @@ namespace Kite {
         push.MaxBlocksPerView = m_MaxBlocksThisFrame;
         push.ScratchBlocksStride = kScratchBlocksPerView;
         push.MaxEmitBlocks = m_MaxEmitBlocksThisFrame;
+        push.MetaMask = m_MetaMask;
         commands.SetRootConstants(0u, &push, sizeof(push), nri::BindPoint::COMPUTE);
 
         RHI::RHIBarrierGroup uavBarrier;
@@ -707,7 +727,7 @@ namespace Kite {
         const float resScale = std::clamp(safeH / refH, lodPolicy.MinResolutionScale, lodPolicy.MaxResolutionScale);
         const float biasFactor = std::exp2(std::clamp(lodPolicy.LODBias, -8.0f, 8.0f));
         const bool isPersp = std::abs(projMatrixZO[2][3]) > 0.5f;
-        (void)viewportWidth;
+        d.CullPolicy = {float(viewportWidth), 0.0f, 1.0f, isPersp ? 1.0f : 0.0f};
 
         d.LODParams0 = glm::vec4(projY, safeNear, safeH, resScale * biasFactor);
         d.LODParams1 = glm::vec4(lodPolicy.MaxProjectedPixelError, isPersp ? 1.0f : 0.0f, lodPolicy.Enabled ? 1.0f : 0.0f, 0.0f);
