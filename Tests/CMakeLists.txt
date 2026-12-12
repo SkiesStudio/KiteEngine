@@ -3,6 +3,9 @@
 # ==============================================================================
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+add_test(NAME M52MeasurementContracts COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/test_m52.py")
+set_tests_properties(M52MeasurementContracts PROPERTIES LABELS "m52;cpu" TIMEOUT 30)
+
 add_test(
     NAME ArchitectureBoundaryChecks
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/check_architecture.py" --root "${CMAKE_SOURCE_DIR}"
