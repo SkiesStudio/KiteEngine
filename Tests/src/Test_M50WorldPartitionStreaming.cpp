@@ -198,6 +198,68 @@ void Lifecycle() {
     std::cout << "M50-17 two-pass, rollback, delayed render, teardown PASS\n";
 }
 
+void LocalPublication() {
+    Scene scene;
+    auto& stream = WorldStream::Attach(scene);
+    auto world = Fixture(1);
+    world.Cells[0].ExpandedBytes = 16000;
+    WorldLimits limits;
+    limits.MutationMicros = 500000;
+    WorldServices services;
+    services.Dispatch = [](auto f) { f(); };
+    services.Read = [](auto&, auto, auto) {
+        // UUID order deliberately puts the leaf before both ancestors.
+        return WorldRead{{}, R"(Entities:
+  - Entity: 10
+    TransformComponent:
+      Translation: [1, 0, 0]
+    HierarchyComponent:
+      Parent: 20
+  - Entity: 20
+    TransformComponent:
+      Translation: [3, 0, 0]
+    HierarchyComponent:
+      Parent: 30
+      InheritScale: false
+  - Entity: 30
+    TransformComponent:
+      Translation: [50, 0, 0]
+      Scale: [2, 2, 2]
+    EntityStateComponent:
+      VisibleSelf: false
+  - Entity: 40
+    TransformComponent:
+      Translation: [17, 0, 0]
+)"};
+    };
+    for (int i = 0; i < 256; ++i) scene.CreateEntityWithUUID(UUID(1000 + i));
+    scene.UpdateWorldTransforms();
+    auto before = scene.GetTransformPropagationMetrics();
+    Check(stream.Open(world, services, limits), "publication open");
+    std::array source{WorldSource{1}};
+    stream.Pump(source);
+    stream.Pump(source);
+    auto leaf = stream.Resolve(88, 10);
+    auto single = stream.Resolve(88, 40);
+    auto correct = [&] {
+        return leaf && single && leaf.GetComponent<TransformComponent>().GetWorldTranslationD().x == 54 &&
+            !leaf.GetComponent<EntityStateComponent>().VisibleInHierarchy &&
+            single.GetComponent<TransformComponent>().GetWorldTranslationD().x == 17;
+    };
+    Check(correct(), "publish inherited state and complete ancestor transforms before extraction");
+    Check(scene.GetTransformPropagationMetrics().HierarchyRebuilds == before.HierarchyRebuilds,
+          "publishing independent groups must not rebuild the entire scene");
+    scene.UpdateWorldTransforms();
+    Check(correct(), "fixed phase agrees with immediately published transforms");
+    auto published = scene.GetTransformPropagationMetrics();
+    source[0].Position.x = 1000;
+    stream.Pump(source);
+    Check(!scene.GetEntityByUUID(UUID(10)) && scene.GetRegistry().view<IDComponent>().size() == 256 &&
+          scene.GetTransformPropagationMetrics().HierarchyRebuilds == published.HierarchyRebuilds,
+          "retire only the two streamed groups");
+    std::cout << "M50 local publication, inherited visibility and transform parity PASS\n";
+}
+
 void Host() {
     Scene scene;
     auto& stream = WorldStream::Attach(scene);
@@ -627,6 +689,7 @@ int main() {
         Planner();
         Staging();
         Lifecycle();
+        LocalPublication();
         Host();
         Persistence();
         Container();

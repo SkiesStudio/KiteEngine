@@ -63,9 +63,10 @@ void ApplyWorldHLOD(Scene& scene, RenderWorld& world) {
     const auto count = world.Meshes.size();
     for (size_t i=0; i<count; ++i) {
         const auto& item = world.Meshes[i];
+        if (item.IsHLODProxy || item.HLODParticipation != HLODParticipationMode::Include) continue;
         uint64_t id = item.StableUUID;
         auto input = stream->ProxyFor(id);
-        if (!input || item.IsHLODProxy || item.HLODParticipation != HLODParticipationMode::Include) continue;
+        if (!input) continue;
         auto& group = groups[input->Key];
         group.Data = input;
         if (!group.Slots.emplace(id,i).second) group.Duplicate = true;

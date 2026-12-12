@@ -156,14 +156,21 @@ bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group) {
         auto parent = slot.Records.Entities.at(id).Parent;
         if (!parent) continue;
         auto entity = Owner->GetEntityByUUID(UUID(id));
-        entity.SetParent(Owner->GetEntityByUUID(UUID(parent)), false);
-        auto& h = entity.GetComponent<HierarchyComponent>();
+        auto& h = live.get_or_emplace<HierarchyComponent>(entity);
         const auto& from = stage.GetEntityByUUID(UUID(id)).GetComponent<HierarchyComponent>();
         h.InheritScale = from.InheritScale;
         h.InheritTransform = from.InheritTransform;
-        if (h.Parent != group.Handles.at(parent)) return false;
+        entity.SetParent(Owner->GetEntityByUUID(UUID(parent)), false);
+        if (entity.GetComponent<HierarchyComponent>().Parent != group.Handles.at(parent)) return false;
     }
-    Owner->UpdateWorldTransforms();
+    // UUID order can link a descendant before its ancestors. Once all links
+    // exist, each leaf refreshes its whole path, including a standalone root.
+    // The normal fixed phase still reconciles scene-wide topology changes.
+    for (auto [id, entity] : group.Handles) {
+        auto* h = live.try_get<HierarchyComponent>(entity);
+        if (!h || h->Children.empty()) Owner->RecomputeWorldTransform(entity);
+        if (!h || h->Parent == entt::null) Owner->PropagateEntityState(UUID(id));
+    }
     Owner->OnCommandsApplied();
     for (auto [id, entity] : group.Handles) {
         if (auto* body = live.try_get<RigidBody3D>(entity); body && Owner->IsRuntimeActive()) {
@@ -259,8 +266,6 @@ void WorldStream::Impl::Mutate() {
         }
     }
     if (changed) {
-        Owner->PropagateEntityState();
-        Owner->UpdateWorldTransforms();
         if (Owner->IsRuntimeActive()) SceneNavigationBridge::SyncDynamicObstacles(*Owner, 0);
         if (auto* physics = Owner->GetPhysicsScene()) physics->OptimizeBroadPhase();
     }
