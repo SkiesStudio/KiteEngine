@@ -1,6 +1,6 @@
 # Milestone 50 — Open-World 5-Tier Culling, Live World Partition Streaming & Static Mesh HLOD Architecture
 
-**Status — Proposed, Phase 79.0–79.3.** Four release waves, eight batches, sixteen checkpoints, [32 planned commits](#commit-ownership) and twelve canonical requirements. [PLAN.md](PLAN.md) defines the order, fixtures, acceptance thresholds and evidence. This document specifies behavior. The baseline observations refer to `58f99013`. Proposed types, switches and file formats still require implementation.
+**Status — In progress, Phase 79.0–79.3.** Four release waves, eight batches, sixteen checkpoints, [32 planned commits](#commit-ownership) and twelve canonical requirements. [PLAN.md](PLAN.md) defines the order, fixtures, acceptance thresholds and evidence. This document specifies behavior. The baseline observations refer to `58f99013`. The [implementation log](IMPLEMENTATION_LOG.md) tracks verified changes. A0.1 covers the metadata and its CPU round trip. Live streaming, visibility filtering and HLOD generation remain planned.
 
 ## 1. What an open world must guarantee
 
@@ -130,6 +130,8 @@ For example, a building may have resident records, a ready collision shape and a
 | `HLODParticipation = Include` | Include eligible static surfaces, retain Exclude in its authored detail policy, reserve ProxyOnly for generated proxies. Eligibility and exclusions are reported at cook. |
 | `WorldPartitionLayer = 0` | Built-in IDs are DefaultStreaming 0, AlwaysLoaded 1, SmallProps 2 and Landmarks 3. A group-level policy also covers non-mesh entities. Named project layers use stable serialized IDs with enable state, priority, distance and quality policy. |
 | `HLODProxyComponent` | Store source group, tile, tier, local origin, bounds, proxy asset and source hash. Visibility is transient. Generated proxies carry no gameplay scripts, physics or persistent save identity. |
+
+**A0.1 storage.** [WorldPartitionDocument](../../../Engine/SceneData/include/Kite/WorldPartitionDocument.hpp) writes an optional version 1 `WorldPartition` mapping before `Entities`. The owner supplies a nonzero 64-bit `WorldUUID`. Missing metadata stays absent through load, copy and save. IDs 0–3 are implicit, with 4–255 available for named layers. The reader checks the header before clearing the destination. [Group and proxy data](../../../Engine/SceneData/include/Kite/WorldPartitionComponents.hpp) use the [runtime codecs](../../../Engine/Scene/src/WorldPartitionCodecs.cpp) and remain passive in the structural scene reader. Project settings opt into grid extraction and small-feature culling independently. Applying a quality preset sets the thresholds and preserves each switch.
 
 **Candidate generation.** With `EnableSpatialGridExtraction` and more than `SpatialGridExtractionThreshold = 4096` active meshes, collect the union of relevant view sets. Preserve per-view masks. Include main, local and directional shadow casters, VSM, DDGI, reflections, capture views, RT contributors and Editor selection. A pass with unknown or unbounded demand retains its complete eligible set. Below the threshold or on overflow, use the reference scan. Keep the no-camera path valid.
 

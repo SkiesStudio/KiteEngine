@@ -1,6 +1,6 @@
 # Milestone 50 — Open-World 5-Tier Culling, Live World Partition Streaming & Static Mesh HLOD Plan
 
-**Status — Proposed.** Phase 79.0–79.3 · 4 release waves · 8 batches · 16 checkpoints · [32 planned commits](#implementation-commits) · 12 canonical requirements. All acceptance results start as **NOT RUN**. The [architecture](ARCHITECTURE.md) specifies behavior. The [release decision](#release-decision) defines when M50 can be called complete.
+**Status — In progress.** Phase 79.0–79.3 · 4 release waves · 8 batches · 16 checkpoints · [32 planned commits](#implementation-commits) · 12 canonical requirements. The [implementation log](IMPLEMENTATION_LOG.md) records 2 of 32 planned commits and checkpoint A0.1. Release gates remain open. The [architecture](ARCHITECTURE.md) specifies behavior. The [release decision](#release-decision) defines when M50 can be called complete.
 
 ## 1. Outcome and scope
 
@@ -40,7 +40,7 @@ Each checkpoint has one accountable subsystem, a measurable exit and a reproduci
 
 ### Wave 0 — Visibility, ownership and reference tests
 
-- [ ] **M50-A0.1** · C50-01 · SceneData, Scene, Renderer. Define the world UUID, layer table, group policy, source settings, save policy, `HLODProxyComponent`, `MaxDrawDistance`, `MinScreenSizePx`, `HLODParticipation` and `WorldPartitionLayer`. Extend passive and reflected M25 codecs, copy/Play snapshots, `RenderMeshInstance`, settings, quality presets and memory domains. Round-trip legacy and new documents, preserve unknown passive sections, prove defaults on an old scene and reject invalid fields. Create the two-cell fixture with explicit expected ownership.
+- [x] **M50-A0.1** · C50-01 · SceneData, Scene, Renderer. Define the world UUID, layer table, group policy, source settings, save policy, `HLODProxyComponent`, `MaxDrawDistance`, `MinScreenSizePx`, `HLODParticipation` and `WorldPartitionLayer`. Extend passive and reflected M25 codecs, copy/Play snapshots, `RenderMeshInstance`, settings, quality presets and memory domains. Round-trip legacy and new documents, preserve unknown passive sections, prove defaults on an old scene and reject invalid fields. Create the two-cell fixture with explicit expected ownership.
 - [ ] **M50-A0.2** · C50-02 · [SceneExtraction](../../../Engine/SceneRendering/src/SceneExtraction.cpp) and [SceneSpatialGrid](../../../Engine/Scene/include/Kite/SceneSpatialGrid.hpp). Add opt-in union queries for required views, tracked arena scratch, conservative bounds and an always-included set. Compare stable ID sets per view against a full scan. Test 4,095, 4,096 and 4,097 active meshes, missing bounds, a behind-camera shadow caster, reflections, DDGI, RT and selection. Force scratch overflow and verify fallback.
 - [ ] **M50-A1.1** · C50-03 · [SceneDrawListBuilder](../../../Engine/SceneRendering/src/Passes/SceneDrawListBuilder.cpp). Evaluate conservative distance and projected extent before expensive material work where safe. Handle LWC, WPO, spline and M51 displacement, orthographic views, scale and threshold ties. Record mutually exclusive reasons, reference-scan fallbacks and per-view counts. Reproduce the 1.684 px off-axis case from [§4.1](ARCHITECTURE.md#41-authoring-and-conservative-visibility).
 - [ ] **M50-A1.2** · C50-01–03 · Tests. Complete `KiteM50CullingContractsAndBroadphaseTests` introduced in 01. Run 100,000 entities in dense, sparse and large-extent layouts at 0 and ±50 km, camera cuts, snapped origins and moving hierarchies. Require no missed reference contributors, matching final eligible IDs, no steady-state grid heap allocations after warmup and per-stage timings. Keep the reference path selectable for every later comparison.
@@ -81,17 +81,17 @@ The 32 planned commits divide the existing 16 checkpoints into reviewable change
 
 **How to accept one change.** Use the proposed Git subject and include the ID in the commit body. File lists name the main integration points. Add the corresponding test in the same change, including build registration and any new implementation units. Load the [PowerShell helpers](#per-commit-verification), run the indicated command, then check the row’s specific assertions. The fixtures must report which assertions ran. A successful build alone, a skipped mandatory backend or absent evidence leaves the box open. For a failure, retain the reproducer and rerun the failed case after correction. Repeat dependent checks when their inputs change.
 
-Keep the checklist and checkpoint status together. Check a box only after recording the ID, resulting SHA, dependency revisions, configuration, command, observed results and artifact path in the milestone log. Aggregate that log into the closure report without amending a commit merely to include its own SHA. For the final documentation change, record the published SHA in the external run log. All rows are initially **NOT RUN**.
+Keep the checklist and checkpoint status together. Check a box only after recording the ID, resulting SHA, dependency revisions, configuration, command, observed results and artifact path in the milestone log. Aggregate that log into the closure report without amending a commit merely to include its own SHA. For the final documentation change, record the published SHA in the external run log. Unchecked rows have no accepted result.
 
 ### Batch A0
 
 **Authoring and candidate sets**
 
-- [ ] **M50-COMMIT-01** · M50-A0.1 · Requires baseline · `Invoke-KiteM50Step 1`
+- [x] **M50-COMMIT-01** · M50-A0.1 · Requires baseline · `Invoke-KiteM50Step 1`
   - `feat(m50): define world identity and layer policies`
   - SceneData — `WorldPartition.hpp`, `SceneDataDocument.cpp`, `Tests/CMakeLists.txt`
   - **Acceptance.** Create suite A with a two-cell fixture. Round-trip world and layer IDs, defaults and passive sections. Reject duplicate layer IDs and invalid radii without editing the input.
-- [ ] **M50-COMMIT-02** · M50-A0.1 · Requires 01 · `Invoke-KiteM50Step 2`
+- [x] **M50-COMMIT-02** · M50-A0.1 · Requires 01 · `Invoke-KiteM50Step 2`
   - `feat(m50): reflect mesh visibility and proxy metadata`
   - Scene — `Components.hpp`, `SceneComponentCodecs.cpp`, `RenderWorld.hpp`, `SceneRenderSettings.hpp`, `RenderQualityPreset.cpp`, `MemoryTelemetry.hpp`
   - **Acceptance.** Legacy scenes load with unchanged defaults. New mesh overrides and proxy keys survive copy, Play and serialization. The existing cell memory gauge is registered once.
@@ -331,7 +331,7 @@ Invoke-KiteM50Checked ctest --test-dir build -C Debug -L cpu -j 8 --no-tests=err
 
 ### Per-commit verification
 
-Run the baseline first. Define the two functions below and the [release function](#commands-to-support-during-implementation) once in the same PowerShell session as `Invoke-KiteM50Checked`. They are documentation examples for the planned targets. A new suite must be registered with a real passing case in its **first** change. Later commits extend it cumulatively. CPU cases start at 01, 07, 15 and 25. B and D register both GPU cases at 08 and 26 respectively. Each command builds the current suite and runs exact test names so an unavailable backend cannot be hidden by the other one.
+Run the baseline first. Define the two functions below and the [release function](#commands-to-support-during-implementation) once in the same PowerShell session as `Invoke-KiteM50Checked`. Suite A is registered. Later commands become runnable as their targets land. A new suite must be registered with a real passing case in its **first** change. Later commits extend it cumulatively. CPU cases start at 01, 07, 15 and 25. B and D register both GPU cases at 08 and 26 respectively. Each command builds the current suite and runs exact test names so an unavailable backend cannot be hidden by the other one.
 
 Run the row’s checks on its actual branch with its declared prerequisites. The M51 checks at 14, 27 and 29 use the tests present at the recorded baseline. Add any new affected targets discovered on the integration revision. Follow the [M51 conflict procedure](ARCHITECTURE.md#working-alongside-m51) and keep the previous test inventory. Use a fresh output directory for each run.
 
