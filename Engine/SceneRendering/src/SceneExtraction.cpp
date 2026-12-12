@@ -59,6 +59,7 @@
 
 #include "SceneExtractionInternal.hpp"
 #include "SceneExtraction_Visibility.hpp"
+#include <Kite/WorldPartitionComponents.hpp>
 
 namespace Kite {
     using namespace Detail::SceneExtract;
@@ -836,6 +837,7 @@ namespace Kite {
             rmi.MinScreenSizePx = mc.MinScreenSizePx;
             rmi.WorldPartitionLayer = mc.WorldPartitionLayer;
             rmi.HLODParticipation = mc.HLODParticipation;
+            rmi.IsHLODProxy = registry.all_of<HLODProxyComponent>(entity);
             rmi.MaxDisplacementExtent = std::max(0.0f, world.GetMaterialRecord(rmi).MaxDisplacementExtent);
             rmi.RTParticipation = mc.RTParticipation;
             rmi.CastRTShadows = mc.CastRTShadows;

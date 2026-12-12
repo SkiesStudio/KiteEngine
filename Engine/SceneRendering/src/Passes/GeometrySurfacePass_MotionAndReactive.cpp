@@ -195,6 +195,9 @@ namespace Kite::Passes {
                 if (i.TemporalSelection.HistoryValid) {
                     if (item.IsSkinned) {
                         objConsts.PrevModel = item.HasSkinMotionHistory ? item.PrevWorldTransform : glm::mat4(0.0f);
+                    } else if (item.ResetStaticMotion) {
+                        // A recycled UUID must not resurrect the former representation's transform.
+                        objConsts.PrevModel = glm::mat4(0.0f);
                     } else {
                         objConsts.PrevModel = viewCtx.FindPreviousObjectTransform(
                             static_cast<uint32_t>(item.DiagnosticEntity), item.StableUUID)

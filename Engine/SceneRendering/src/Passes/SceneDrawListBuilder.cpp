@@ -607,6 +607,7 @@ namespace Kite::Passes {
 
                 DrawItem item;
                 item.WorldMeshIndex = static_cast<uint32_t>(meshIdx);
+                item.ResetStaticMotion = !meshInst.HasMotionHistory;
                 item.SubmeshIndex = static_cast<uint32_t>(subIdx);
                 item.DiagnosticEntity = entityID;
                 item.SubsurfaceObjectKey = actorSubsurfaceKey;

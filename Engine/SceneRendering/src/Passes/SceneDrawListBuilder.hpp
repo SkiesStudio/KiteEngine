@@ -97,6 +97,7 @@ namespace Kite::Passes {
         glm::mat4 PrevWorldTransform{ 1.0f };
         uint64_t ContinuityEpoch = 0;
         bool HasSkinMotionHistory = false;
+        bool ResetStaticMotion = false;
         bool IsSkinned = false;
         Kite::SurfaceType SurfaceType = Kite::SurfaceType::Opaque;
         Kite::CullMode CullMode = Kite::CullMode::None;

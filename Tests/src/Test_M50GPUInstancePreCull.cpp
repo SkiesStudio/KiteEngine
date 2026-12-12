@@ -3,6 +3,10 @@
 #include <Kite/GPUClusterDAGSelector.hpp>
 #include <Kite/GPUClusterCuller.hpp>
 #include <Kite/VSMPageCache.hpp>
+#include <Kite/StaticRepresentation.hpp>
+#include <Kite/VisBufferSWRasterizer.hpp>
+#include <bit>
+#include <fstream>
 #include "../../Engine/SceneRendering/src/DAGAdmission.hpp"
 #include <array>
 #include <Kite/JobSystem.hpp>
@@ -424,6 +428,105 @@ namespace {
         }
     }
 
+    void CheckAtomicSwitch(std::string_view backend) {
+        VisBufferSWRasterizer raster;
+        VisBufferSWRasterizerDesc rd{};
+        rd.PreferredPath = VisBuffer64StoragePath::BufferFallback;
+        Require(raster.Init(rd), "visibility raster init");
+        GPUClusterDAGSelector selector;
+        GPUClusterDAGSelectorDesc sd{};
+        sd.MaxInstances = 2;
+        sd.MaxOutputClusters = 16;
+        Require(selector.Init(sd), "transition selector");
+        UnifiedGeometryArena arena;
+        UnifiedGeometryArenaDesc ad{};
+        ad.InitialCapacityBytes = 1024u * 1024u;
+        Require(arena.Init(ad), "switch arena");
+        GPUInstanceStream stream;
+        Require(stream.Init(), "switch stream");
+        auto mesh = MakeTriangle();
+        RenderWorld world;
+        auto& rec = world.MeshTable.emplace_back();
+        rec.NativeMesh = mesh;
+        rec.NativeView = mesh->CaptureView();
+        RenderMeshInstance detail{};
+        detail.EntityID = 101;
+        detail.StableUUID = 4001;
+        detail.MeshIndex = 0;
+        detail.WorldTransform[3].z = -2;
+        detail.PrevWorldTransform[3].x = 99;
+        detail.HasMotionHistory = true;
+        auto proxy = detail;
+        proxy.EntityID = 202;
+        proxy.StableUUID = 4002;
+        auto previous = StaticRepresentation::Detail;
+        const auto vp = glm::perspectiveZO(glm::radians(60.0f), 1.0f, 300.f, 0.1f);
+        DAGCutConstants cut{};
+        PackMatrixColumns(vp, cut.ViewProjCol0, cut.ViewProjCol1, cut.ViewProjCol2, cut.ViewProjCol3);
+        std::vector<uint64_t> reference;
+        constexpr uint32_t size = 128;
+        for (unsigned frame = 0; frame < 3; ++frame) {
+            world.Meshes.clear();
+            auto owner = AppendStaticRepresentation(world, std::span(&detail, 1), std::span(&proxy, 1),
+                frame != 2, frame != 0, previous);
+            Require(world.Meshes.size() == 1 && (owner == StaticRepresentation::Proxy) == (frame == 1), "atomic owner");
+            const auto& item = world.Meshes.front();
+            Require(item.EntityID == (frame == 1 ? 202u : 101u), "atomic picking ID");
+            if (previous != owner)
+                Require(!item.HasMotionHistory && item.PrevWorldTransform == item.WorldTransform, "switch motion");
+            previous = owner;
+            RHICommandBuffer upload;
+            Require(upload.Init() && upload.Begin(), "transition upload begin");
+            const auto slice = stream.BeginUploadSlice(world, &arena, nullptr, &upload);
+            Require(slice.Valid && slice.InstanceCount == 1 && upload.End() && upload.Submit() &&
+                RHIDevice::Get().WaitIdle(), "transition upload");
+            DAGInstanceInput input{};
+            input.MaterialIndex = item.EntityID;
+            input.ForceDiscreteLOD = 1;
+            auto result = Select(selector, *arena.GetBuffer(), *slice.Buffer, cut, std::span(&input, 1),
+                                 DAGInstanceCullOptions{slice.CullMetaBuffer});
+            Require(result.Draws.size() == 1 && result.Draws[0].MaterialIndex == item.EntityID, "GPU owner");
+            RHIBuffer target;
+            Require(target.Init(VisBufferSWRasterizer::MakeTransientBufferDesc(size, size, "M50Coverage")), "target");
+            VisBufferSWDispatchInputs in{};
+            in.Target.BufferTarget = &target;
+            in.Target.Width = in.Target.Height = size;
+            in.Target.UseBufferFallback = true;
+            in.ViewProjection = vp;
+            in.Instances = slice.Buffer;
+            in.SelectedClusters = selector.GetSelectedClustersBuffer();
+            in.GeometryArena = arena.GetBuffer();
+            in.ClusterCount = 1;
+            in.UseExplicitCullState = true;
+            in.ExplicitCull = CullMode::None;
+            RHICommandBuffer cmd;
+            if (!raster.Prepare(in) || !cmd.Init() || !cmd.Begin() || !raster.RecordClearAndRaster(cmd) ||
+                !cmd.End() || !cmd.Submit() || !RHIDevice::Get().WaitIdle())
+                throw std::runtime_error(raster.GetDiagnostic());
+            raster.StampCompletion({});
+            std::vector<uint64_t> pixels;
+            Require(raster.ReadbackVisBuffer64(in.Target, pixels), "coverage readback");
+            unsigned covered = 0;
+            for (auto key : pixels) {
+                if (!key) continue;
+                uint32_t z, packed, draw, tri;
+                UnpackVisBuffer64Key(key, z, packed);
+                Require(DecodeVisBufferID32(packed, draw, tri) && draw == 0 && tri == 0 &&
+                    std::bit_cast<float>(z) > 0 && std::bit_cast<float>(z) < 1, "depth and draw ID");
+                ++covered;
+            }
+            Require(covered > 100 && (frame == 0 || reference == pixels), "transition coverage mismatch");
+            if (!frame) {
+                reference = pixels;
+                std::ofstream out(std::string("build/m50_coverage_") + std::string(backend) + ".bin", std::ios::binary);
+                out.write(reinterpret_cast<const char*>(pixels.data()), pixels.size() * sizeof(uint64_t));
+                Require(bool(out), "archive coverage");
+            }
+            std::cout << "M50 atomic frame=" << frame << " id=" << item.EntityID << " pixels=" << covered << '\n';
+            stream.AbandonSlice(slice);
+        }
+    }
+
     void RunGPU(std::string_view backend) {
         Require(backend == "D3D12" || backend == "Vulkan", "backend");
         JobSystem::Init(4);
@@ -444,6 +547,7 @@ namespace {
         Require(RHIShaderCompiler::Get().Init(), "compiler init");
         CheckIndirect();
         CheckSeeds();
+        CheckAtomicSwitch(backend);
         std::cout << "M50 GPU " << backend << " PASS\n";
     }
 
