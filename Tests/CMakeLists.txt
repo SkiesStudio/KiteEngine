@@ -3865,6 +3865,8 @@ set_tests_properties(KiteM51MaterialParallaxParityTests_GPU PROPERTIES LABELS "m
 
 add_executable(KiteM51TessellationAndTerrainSyncTests
     src/Test_M51TessellationAndTerrainSync.cpp
+    src/Test_M51TessellationAndTerrainSync_GPU.cpp
+    src/Test_M51TessellationAndTerrainSync_TerrainGPU.cpp
     ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
     ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainerStream.cpp
     ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
