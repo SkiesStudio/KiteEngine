@@ -154,7 +154,6 @@ namespace Kite {
             cd.HLSLVersion = "2021";
             cd.Optimization = true;
             cd.EnableVulkanDXLayout = true;
-            cd.VulkanTargetEnv = "vulkan1.2";
             const auto res = compiler.Compile(cd);
             if (!res.Success || !res.Bytecode.IsValid()) {
                 m_Diagnostic = std::string("NANITE_VISUALIZE_SHADER(") + entry + "): " + res.ErrorMessage;

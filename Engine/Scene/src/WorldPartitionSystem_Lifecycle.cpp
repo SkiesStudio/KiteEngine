@@ -145,6 +145,16 @@ bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group) {
 void WorldStream::Impl::Remove(Group& group) {
     for (auto it = group.Receipts.rbegin(); it != group.Receipts.rend(); ++it) (*it)();
     group.Receipts.clear();
+    // Gameplay can parent independent actors to a streamed entity. Detach them
+    // before removing any member, even if a UUID was recycled in the meantime.
+    for (auto [id, handle] : group.Handles) {
+        auto entity = Owner->GetEntityByUUID(UUID(id));
+        if (!entity || entt::entity(entity) != handle || !entity.HasComponent<HierarchyComponent>()) continue;
+        for (auto child : entity.GetChildren()) {
+            const auto it = group.Handles.find(uint64_t(child.GetComponent<IDComponent>().ID));
+            if (it == group.Handles.end() || it->second != entt::entity(child)) child.Unparent();
+        }
+    }
     // Scene destroys descendants recursively. Only destroy original handles,
     // never a new occupant that has acquired the same persistent ID.
     for (auto [id, handle] : group.Handles) {

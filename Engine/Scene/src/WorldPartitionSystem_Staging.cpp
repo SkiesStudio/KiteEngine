@@ -1,8 +1,66 @@
 #include "WorldStreamInternal.hpp"
+#include <Kite/WorldCellContainer.hpp>
+#include <Kite/WorldManifest.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Package.hpp>
 #include <algorithm>
 #include <stdexcept>
 
 namespace Kite {
+WorldRead WorldStream::ReadPackage(const WorldCellSpec& spec, uint64_t world, uint64_t revision) {
+    auto bytes = FileSystem::ReadBinaryFile(spec.Path);
+    if (bytes.empty()) return {WorldFailure::IO, {}, spec.Path};
+    LiveWorldCell cell;
+    std::string error;
+    if (bytes.size() != spec.Bytes || SHA256Hasher::Compute(bytes) != spec.Hash ||
+        !WorldCellContainer::Decode(bytes, cell, error) || cell.World != world ||
+        !revision || cell.Revision != spec.ContentRevision || cell.Payload.TileX != spec.Key.Tile.X ||
+        cell.Payload.TileZ != spec.Key.Tile.Z || cell.Layer != spec.Key.Layer || cell.Roots != spec.Roots ||
+        cell.Dependencies.size() != spec.Dependencies.size() ||
+        cell.Source != SHA256Hasher::ComputeString(cell.Payload.SceneDeltaText))
+        return {WorldFailure::Corrupt, {}, "Manifest mismatch " + spec.Path + " " + error};
+    for (int axis = 0; axis < 3; ++axis)
+        if (cell.Min[axis] != spec.Min[axis] || cell.Max[axis] != spec.Max[axis])
+            return {WorldFailure::Corrupt, {}, "Bounds mismatch " + spec.Path};
+    for (size_t i = 0; i < spec.Dependencies.size(); ++i)
+        if (cell.Dependencies[i] != spec.Dependencies[i].Path)
+            return {WorldFailure::Corrupt, {}, "Dependency mismatch " + spec.Path};
+    return {{}, std::move(cell.Payload.SceneDeltaText)};
+}
+
+bool WorldStream::Mount(Scene& scene, std::string& error, WorldServices services) {
+    const auto* doc = WorldPartitionDocument::Get(scene);
+    if (!doc || !doc->Streaming.Enabled) return true;
+    auto* package = FileSystem::GetMountedPackage();
+    const auto path = WorldManifestCodec::Path(doc->WorldUUID);
+    if (!package || !package->HasEntry(path)) {
+        error = "Missing " + path + ". Recook the partitioned world.";
+        return false;
+    }
+    WorldManifest manifest;
+    if (!WorldManifestCodec::Decode(FileSystem::ReadTextFile(path), *doc, manifest, error)) return false;
+    for (auto& c : manifest.Cells) {
+        auto* entry = package->GetEntry(c.Path);
+        if (!entry || entry->Compression || entry->Size != c.Bytes) {
+            error = "Missing or non-store-only cell " + c.Path;
+            return false;
+        }
+        for (auto id : c.Roots) if (scene.GetEntityByUUID(UUID(id))) {
+            error = "Duplicate root in " + c.Path;
+            return false;
+        }
+        for (auto& dep : c.Dependencies) if (dep.Required && !package->HasEntry(dep.Path)) {
+            error = "Missing world dependency " + dep.Path;
+            return false;
+        }
+    }
+    if (!services.Read) services.Read = ReadPackage;
+    if (Attach(scene).Open(std::move(manifest), std::move(services))) return true;
+    error = "World admission failed for " + path;
+    return false;
+}
+
 WorldStream::WorldStream() : m(std::make_unique<Impl>()) {}
 WorldStream::~WorldStream() { Stop(); }
 WorldPartitionPlanner& WorldStream::Planner() { return m->Plan; }
@@ -161,7 +219,7 @@ void WorldStream::Pump(std::span<const WorldSource> sources) {
         if (Ready(key)) request.State = DestinationState::Ready;
         else if (m->Tick >= request.Deadline || Status(key).State == WorldState::Failed) {
             request.State = DestinationState::Failed;
-            m->Plan.Unpin(id);
+            m->Plan.Unpin(id, WorldPartitionPlanner::PinKind::Destination);
         }
     }
 }

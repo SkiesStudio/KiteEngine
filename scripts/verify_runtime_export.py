@@ -15,7 +15,7 @@ import shutil
 from create_project_plugin import create
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = {"empty": [], "vehicle": ["kite.vehicle"], "spline": ["kite.spline"],
+CASES = {"world_partition": [], "empty": [], "vehicle": ["kite.vehicle"], "spline": ["kite.spline"],
          "terrain": ["kite.terrain"], "project": ["kite.vehicle", "project.mover"]}
 
 def main():
@@ -62,6 +62,8 @@ def main():
         print(name, proc.returncode, flush=True)
         if proc.returncode != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {proc.returncode}: {text[-5000:]}")
+        if case == "world_partition" and expected == 0 and "Prewarmed shader cache miss" in text:
+            raise RuntimeError(f"{name}: missing packaged shader, see {log}")
         return text
     dumpbin = sorted(Path(os.environ["ProgramFiles"]).glob("Microsoft Visual Studio/2022/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe"))[-1]
     for case in args.cases:
@@ -69,6 +71,21 @@ def main():
         project = Path(tempfile.gettempdir()) / "KiteEngine" / ("OPT09 đồ " + case + " " + uuid.uuid4().hex[:8])
         assets = project / "assets"; assets.mkdir(parents=True)
         scene = "Scene: ExportFixture\nEntities:\n  - Entity: 42\n    TagComponent:\n      Tag: Authored export content\n    TransformComponent:\n      Translation: [0, 0, 0]\n      Rotation: [1, 0, 0, 0]\n      Scale: [1, 1, 1]\n"
+        if case == "world_partition":
+            scene = ("Scene: PartitionFixture\nWorldPartition:\n  Version: 1\n  WorldUUID: 88\n"
+                     "  Enabled: true\n  CellSizeMeters: 256\n  StreamInRadiusMeters: 130\n"
+                     "  StreamOutRadiusMeters: 175\n  Layers:\n    - Id: 4\n"
+                     "      Name: Gameplay\n      SavePolicy: Persistent\nEntities:\n")
+            for x in range(-2, 3):
+                for z in range(-2, 3):
+                    uid = 100 + (x + 2) * 5 + z + 2
+                    scene += (f"  - Entity: {uid}\n    TagComponent:\n      Tag: Cell{uid}\n"
+                              "    TransformComponent:\n"
+                              f"      Translation: [{x*256+5}, 0, {z*256+5}]\n"
+                              "      Rotation: [1, 0, 0, 0]\n      Scale: [1, 1, 1]\n"
+                              "    WorldPartitionGroupComponent:\n      WorldPartitionLayer: 4\n"
+                              "    RigidBody3D:\n      MotionType: Static\n      IsDynamic: false\n      Mass: 1\n"
+                              "    CollisionShape3D:\n      ShapeType: Box\n      HalfExtent: [1, 0.5, 1]\n")
         if "kite.vehicle" in CASES[case]:
             scene = (ROOT / "Plugins/Vehicle/Content/Scenes/SampleVehicle.kitescene").read_text(encoding="utf-8")
         if "project.mover" in CASES[case]:
@@ -114,7 +131,11 @@ def main():
         command = [editor, "--project=" + str(config), "--export", exported]
         if args.configuration:
             command.append("--runtime-configuration=" + args.configuration)
-        export_log = run(case + "-export", command, ROOT)
+        if case == "world_partition":
+            # The frozen project lives in a new directory on every export. Reuse
+            # verified content-addressed shader artifacts across these snapshots.
+            command.append("--derived-cache=" + str(ROOT / "build" / "world_export_cache"))
+        export_log = run(case + "-export", command, ROOT, timeout=3600 if case == "world_partition" else 1200)
         product_build = Path(re.search(r"Runtime product build: (.+?); generation:", export_log)[1])
         player = exported / "KiteRuntime.exe"
         assert player.is_file() and (exported / "Data.kitepak").is_file()
@@ -141,7 +162,7 @@ def main():
         configuration = re.search(r"^configuration=(.+)$", receipt, re.M)[1]
         if args.configuration:
             assert configuration == args.configuration
-        selected_modules = {"empty": [], "vehicle": ["VehicleRuntime"], "spline": ["SplineRuntime"],
+        selected_modules = {"world_partition": [], "empty": [], "vehicle": ["VehicleRuntime"], "spline": ["SplineRuntime"],
                             "terrain": ["TerrainRuntime"], "project": ["VehicleRuntime", "Mover_Runtime"]}[case]
         if (product_build / "KiteEngine.sln").is_file():
             solution = (product_build / "KiteEngine.sln").read_text(encoding="utf-8-sig")
@@ -192,6 +213,12 @@ def main():
             if case == "project":
                 assert "Static export script created" in text
                 assert "Static cpp export script created" in text
+        if case == "world_partition":
+            assert not list(exported.rglob("*.kitecell")) and not list(exported.rglob("*.kitescene"))
+            assert (exported / "Data.kitepak").read_bytes()[:8] == b"KTPK\x02\x00\x00\x00"
+            text = run(case + "-cells", [player, "--rhi=dx12", "--no-fallback", "--verify-world-partition"],
+                       exported, timeout=100)
+            assert "WORLD_PARTITION strict=1 cells=25 store_only=1" in text
         # Missing package/project must fail before GPU startup.
         pak = exported / "Data.kitepak"; hidden = exported / "Data.kitepak.hidden"
         pak.rename(hidden)

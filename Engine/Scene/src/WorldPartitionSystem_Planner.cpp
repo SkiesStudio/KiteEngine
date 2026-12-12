@@ -63,14 +63,22 @@ const WorldCellSpec* WorldPartitionPlanner::Find(WorldCellKey key) const {
 }
 
 bool WorldPartitionPlanner::Pin(WorldCellKey key, uint64_t token) {
+    return Pin(key, token, PinKind::External);
+}
+
+bool WorldPartitionPlanner::Pin(WorldCellKey key, uint64_t token, PinKind kind) {
     if (!token || !Find(key) || !m_Layers.at(key.Layer).Enabled) return false;
-    m_Pins[key].insert(token);
+    m_Pins[key].emplace(kind, token);
     return true;
 }
 
 void WorldPartitionPlanner::Unpin(uint64_t token) {
-    std::erase_if(m_Pins, [token](auto& pair) {
-        pair.second.erase(token);
+    Unpin(token, PinKind::External);
+}
+
+void WorldPartitionPlanner::Unpin(uint64_t token, PinKind kind) {
+    std::erase_if(m_Pins, [kind, token](auto& pair) {
+        pair.second.erase({kind, token});
         return pair.second.empty();
     });
 }

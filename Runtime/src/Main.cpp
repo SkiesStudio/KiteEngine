@@ -118,6 +118,7 @@ int RuntimeMain(int argc, char** argv) {
         std::filesystem::path projectPath;
         uint32_t frameLimit = 0;
         bool verifySimulation = false;
+        int verifyWorld = 0;
         bool checkContent = false;
         bool verifyUISequence = false;
         bool requirePrewarmedShaders = false;
@@ -128,7 +129,10 @@ int RuntimeMain(int argc, char** argv) {
         auto rhiConfig = Kite::RHI::RHISwitcher::ParseCommandLine(argc, argv);
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
-            if (arg == "--verify-simulation") verifySimulation = true;
+            if (arg == "--verify-world-partition") { verifyWorld = 1; verifySimulation = true; }
+            else if (arg == "--verify-world-save") { verifyWorld = 2; verifySimulation = true; }
+            else if (arg == "--verify-world-restore") { verifyWorld = 3; verifySimulation = true; }
+            else if (arg == "--verify-simulation") verifySimulation = true;
             else if (arg == "--check-content") checkContent = true;
             else if (arg == "--ui-verify-sequence") verifyUISequence = true;
             else if (arg == "--sync-render") syncRender = true;
@@ -274,7 +278,8 @@ int RuntimeMain(int argc, char** argv) {
         KITE_INFO("Runtime render context: Native sampled presentation ({0}, {1})",
             Kite::RHI::RHITypeToString(Kite::RHI::RHISwitcher::GetActiveBackend()),
             effectiveSyncRender ? "--sync-render" : "async RenderWorker QueueCapacity=2");
-        if (verifySimulation) layer->VerifySimulationContract();
+        if (verifyWorld) layer->VerifyWorldPartition(verifyWorld);
+        else if (verifySimulation) layer->VerifySimulationContract();
         else if (!app->Run(frameLimit)) throw std::runtime_error("Runtime rendering or presentation failed");
         if(!verifySimulation&&nativePresenter) {
             KITE_INFO("Runtime frames presented: {0}",nativePresenter->GetPresentCount());

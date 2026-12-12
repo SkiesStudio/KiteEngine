@@ -23,7 +23,7 @@ WorldTicket WorldStream::SetSource(WorldSource source) {
 }
 
 WorldTicket WorldStream::RequestDestination(WorldCellKey key, uint32_t ticks) {
-    if (!m->Running || !ticks || !m->Plan.Pin(key, ++m->Serial)) return {};
+    if (!m->Running || !ticks || !m->Plan.Pin(key, ++m->Serial, WorldPartitionPlanner::PinKind::Destination)) return {};
     auto& request = m->Requests[m->Serial];
     request.Destination = key;
     request.Deadline = m->Tick + ticks;
@@ -42,7 +42,7 @@ void WorldStream::Release(WorldTicket ticket) {
     if (ticket.Epoch != m->Epoch) return;
     auto it = m->Requests.find(ticket.Id);
     if (it == m->Requests.end()) return;
-    if (!it->second.Source.Id) m->Plan.Unpin(ticket.Id);
+    if (!it->second.Source.Id) m->Plan.Unpin(ticket.Id, WorldPartitionPlanner::PinKind::Destination);
     m->Requests.erase(it);
 }
 

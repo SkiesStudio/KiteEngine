@@ -40,6 +40,7 @@
 #include <Kite/VectorFieldCooker.hpp>
 #include <Kite/WaterCooker.hpp>
 #include <Kite/WorldPartitionContainer.hpp>
+#include <Kite/WorldPartitionBuilder.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/VFXAssetCodec.hpp>
@@ -803,6 +804,7 @@ namespace Kite {
                 }
 
                 std::unordered_set<std::string> packagedNormPaths;
+                std::unordered_set<uint64_t> worldIds;
                 size_t total = assetFiles.size();
                 for (size_t i = 0; i < total; i++) {
                     if (IsCancelled(settings)) {
@@ -1178,7 +1180,38 @@ namespace Kite {
                         const std::string sceneText = FileSystem::ReadTextFile(path);
                         std::string strippedScene;
                         size_t prunedCount = 0;
-                        if (TryStripEditorOnlyFromSceneText(sceneText, strippedScene, prunedCount)) {
+                        const bool stripped = TryStripEditorOnlyFromSceneText(sceneText, strippedScene, prunedCount);
+                        const auto& authored = stripped ? strippedScene : sceneText;
+                        if (authored.find("WorldPartition:") != std::string::npos) {
+                            SceneData header;
+                            header.SetPassiveOnlyDocument(true);
+                            std::string error;
+                            if (!WorldPartitionDocument::BeginLoad(header, authored, &error))
+                                throw std::runtime_error(virtPath + ": " + error);
+                            auto* doc = WorldPartitionDocument::Get(header);
+                            if (doc && doc->Streaming.Enabled) {
+                                if (!worldIds.insert(doc->WorldUUID).second)
+                                    throw std::runtime_error("Repeated world identity in " + virtPath);
+                                WorldBuild built;
+                                if (!WorldPartitionBuilder::Build(authored, built, error))
+                                    throw std::runtime_error(virtPath + ": " + error);
+                                for (auto& [name, bytes] : built.Files) {
+                                    if (IsCancelled(settings)) {
+                                        result.Cancelled = true;
+                                        result.ErrorMessage = "World cook cancelled";
+                                        return result;
+                                    }
+                                    if (!packagedNormPaths.insert(name).second ||
+                                        !writer.AddData(name, bytes.data(), bytes.size(), UUID(0), 0, false))
+                                        throw std::runtime_error("Failed to publish world entry " + name);
+                                }
+                                if (!writer.AddData(virtPath, built.Root.data(), built.Root.size(), uuid, assetType))
+                                    throw std::runtime_error("Failed to publish world root " + virtPath);
+                                KITE_INFO("World {0} packaged with {1} partition cells", doc->WorldUUID, built.Manifest.Cells.size());
+                                wroteStrippedDoc = true;
+                            }
+                        }
+                        if (stripped && !wroteStrippedDoc) {
                             if (!writer.AddData(virtPath, strippedScene.data(), strippedScene.size(), uuid, assetType)) {
                                 throw std::runtime_error("Failed to append stripped scene: " + virtPath);
                             }

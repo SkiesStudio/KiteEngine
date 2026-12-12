@@ -72,7 +72,12 @@ namespace Kite {
         std::map<WorldCellKey, size_t> m_Index;
         std::map<int32_t, std::map<int32_t, std::vector<size_t>>> m_Tiles;
         std::map<uint8_t, WorldPartitionLayerDefinition> m_Layers;
-        std::map<WorldCellKey, std::set<uint64_t>> m_Pins;
+        // A destination ticket must never release an identically numbered external pin.
+        friend class WorldStream;
+        enum class PinKind { External, Destination };
+        bool Pin(WorldCellKey key, uint64_t token, PinKind kind);
+        void Unpin(uint64_t token, PinKind kind);
+        std::map<WorldCellKey, std::set<std::pair<PinKind, uint64_t>>> m_Pins;
         std::map<WorldCellKey, Reservation> m_Active;
         std::map<std::string, size_t> m_References;
         std::map<WorldCellKey, uint64_t> m_Wait;

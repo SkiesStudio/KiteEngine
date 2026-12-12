@@ -329,6 +329,8 @@ int EditorMain(int argc, char** argv) {
             for (int option = 1; option < argc; ++option) {
                 const std::string value = argv[option];
                 if (value.starts_with("--runtime-configuration=")) request.Configuration = value.substr(24);
+                else if (value.starts_with("--derived-cache=") && value.size() > 16)
+                    settings.DerivedCacheDirectory = std::filesystem::absolute(Kite::PathFromUtf8(value.substr(16)));
                 else if (value == "--profile=Shipping" || value == "--profile=shipping") settings.Profile = Kite::CookProfile::Shipping;
                 else if (value == "--profile=Development" || value == "--profile=development") settings.Profile = Kite::CookProfile::Development;
             }

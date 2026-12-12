@@ -42,6 +42,7 @@ namespace Kite {
         bool IsPaused() const { return m_IsPaused; }
         const std::shared_ptr<Scene>& GetScene() const { return m_Scene; }
         void VerifySimulationContract();
+        void VerifyWorldPartition(int mode);
 
         void SetVerifyUISequence(bool enabled) { m_VerifyUISequence = enabled; }
         bool WasUISequenceVerified() const { return m_UISequenceVerified; }

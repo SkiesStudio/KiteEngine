@@ -41,6 +41,8 @@ namespace Kite {
         KITE_API bool Open(WorldManifest manifest, WorldServices services, WorldLimits limits = {});
         KITE_API void Stop();
         KITE_API static WorldStream& Attach(Scene& scene);
+        KITE_API static bool Mount(Scene& scene, std::string& error, WorldServices services = {});
+        KITE_API static WorldRead ReadPackage(const WorldCellSpec& spec, uint64_t world, uint64_t revision);
         KITE_API static WorldStream* Get(Scene& scene);
         KITE_API static void Detach(Scene& scene);
         KITE_API Entity Resolve(uint64_t world, uint64_t entity) const;

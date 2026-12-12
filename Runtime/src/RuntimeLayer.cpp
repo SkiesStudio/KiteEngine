@@ -5,6 +5,7 @@
 #include <Kite/Application.hpp>
 #include <Kite/Package.hpp>
 #include <Kite/SceneSerializer.hpp>
+#include <Kite/WorldStream.hpp>
 #include <Kite/SceneViewDispatcher.hpp>
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/AssetSerializer.hpp>
@@ -305,6 +306,10 @@ namespace Kite {
                     Input::GetActionMap().LoadDefaultBindings();
                 }
             }
+        }
+        if (FileSystem::IsStrictPackageMode()) {
+            std::string error;
+            if (!WorldStream::Mount(*m_Scene, error)) throw std::runtime_error(error);
         }
         m_Scene->OnRuntimeStart(m_PhysicsScene.get());
         if (!m_Scene->IsRuntimeActive()) throw std::runtime_error("Runtime simulation startup failed");
@@ -845,7 +850,68 @@ namespace Kite {
 
 }
 
+#include <chrono>
+#include <thread>
+
 namespace Kite {
+void RuntimeLayer::VerifyWorldPartition(int mode) {
+    auto* stream = WorldStream::Get(*m_Scene);
+    if (!stream || !FileSystem::IsStrictPackageMode() || stream->Planner().Manifest().Cells.size() != 25)
+        throw std::runtime_error("Expected the packaged 5 by 5 fixture");
+    const auto file = Project::GetSavedDirectory() / "PartitionVerification" / "fixture-88.kws";
+    std::string error;
+    if (stream->Planner().Manifest().Document.WorldUUID != 88)
+        throw std::runtime_error("Wrong verification world");
+    if (mode == 3 && !stream->Restore(file, error)) throw std::runtime_error(error);
+    size_t visits = 0;
+    const auto& cells = stream->Planner().Manifest().Cells;
+    const size_t count = mode == 1 ? 25 : 400;
+    for (size_t step = 0; step < count; ++step) {
+        size_t index = step % 25;
+        if ((step / 25) % 2) index = 24 - index;
+        if ((index / 5) % 2) index = index / 5 * 5 + (4 - index % 5);
+        const auto& cell = cells[index];
+        auto ticket = stream->RequestDestination(cell.Key, 5000);
+        auto source = stream->SetSource({8001, cell.Min});
+        if (!source || !ticket) throw std::runtime_error("Destination reservation failed");
+        for (int tick = 0; tick < 5000 && stream->Poll(ticket) == DestinationState::Pending; ++tick) {
+            stream->FixedTick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        auto status = stream->Status(cell.Key);
+        if (stream->Poll(ticket) != DestinationState::Ready)
+            throw std::runtime_error("World read failed " + cell.Path + " " + status.Reason);
+        const uint64_t id = 100 + index;
+        auto entity = stream->Resolve(88, id);
+        if (!entity || cell.Roots.size() != 1 || cell.Roots.front() != id)
+            throw std::runtime_error("Missing group after cell read");
+        if (mode > 1) {
+            if (!entity.HasComponent<RigidBody3D>() ||
+                !m_PhysicsScene->IsBodyAlive(entity.GetComponent<RigidBody3D>().RuntimeBodyID))
+                throw std::runtime_error("Missing collision support");
+            if (m_Scene->GetRegistry().view<IDComponent>().size() != 1 || m_PhysicsScene->GetNumBodies() != 1)
+                throw std::runtime_error("Unexpected live inventory");
+            auto& tag = entity.GetComponent<TagComponent>().Tag;
+            if (mode == 2 && step == 0) tag = "persisted";
+            if (id == 100 && tag != "persisted") throw std::runtime_error("Lost game state");
+        }
+        stream->Release(ticket);
+        ++visits;
+    }
+    if (mode > 1) {
+        if (mode == 2 && !stream->Save(file, error)) throw std::runtime_error(error);
+        for (double x : {-50000.0, 50000.0}) {
+            stream->SetSource({8001, {x,0,0}});
+            stream->FixedTick();
+            if (stream->Planner().Bytes() || m_Scene->GetRegistry().view<IDComponent>().size() ||
+                m_PhysicsScene->GetNumBodies())
+                throw std::runtime_error("Partition did not drain");
+        }
+        KITE_INFO("WORLD_RECOVERY visits={0} generation={1} drained=1 mode={2}", visits, stream->SaveGeneration(), mode);
+    }
+    KITE_INFO("WORLD_PARTITION strict=1 cells={0} store_only=1", visits);
+}
+
 void RuntimeLayer::VerifySimulationContract() {
     struct Probe final : Kite::ScriptableEntity {
         int Frames = 0, Ticks = 0, Late = 0, Held = 0;
@@ -879,6 +945,10 @@ void RuntimeLayer::VerifySimulationContract() {
         actor.AddComponent<CollisionShape3D>();
         actor.AddComponent<RigidBody3D>().GravityFactor = 0.0f;
         actor.AddComponent<ScriptStackComponent>().AddScript<Probe>();
+        if (FileSystem::IsStrictPackageMode()) {
+            std::string error;
+            if (!WorldStream::Mount(*m_Scene, error)) throw std::runtime_error(error);
+        }
         m_Scene->OnRuntimeStart(m_PhysicsScene.get());
         m_SimulationDriver.Reset();
         m_IsPaused = false;
