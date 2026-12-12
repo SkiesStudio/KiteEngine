@@ -29,7 +29,10 @@
 | **`Metallic`** | `metallic`, `metalness`, `metal`, `met` | `..._M` |
 | **`AO`** | `ambientocclusion`, `occlusion`, `ao` | — |
 | **`Emissive`** | `emissive`, `emission`, `emit` | `..._E` |
-| *Auxiliary (skipped by default)* | `bump`, `height`, `displacement`, `disp`, `cavity`, `fuzz`, `gloss`, `specular`, `curvature`, `opacity`, `alpha`, `mask`, `transmission`, `thumbnail`, `preview` | `..._H`, `..._T`, `..._D`, `..._C`, `..._S`, `..._G` |
+| **`Height`** | `height`, `displacement`, `disp`, `bump`, glTF HeightTexture metadata | `..._H`, `..._D` (Fab suffix context) |
+| *Auxiliary (skipped by default)* | `cavity`, `fuzz`, `gloss`, `specular`, `curvature`, `opacity`, `alpha`, `mask`, `transmission`, `thumbnail`, `preview` | `..._T`, `..._C`, `..._S`, `..._G` |
+
+Use the extracted pack root containing JSON, glTF and textures for calibrated displacement. Check the resolved Height source and `synthesizedHeightFromNormal` in the JSON report. A generated height has different provenance from a supplied displacement map. Read [slot discovery](../../Engine/Cooker/src/AssetImportCommon.cpp#L285) and [height generation](../../Engine/Cooker/src/MaterialImporter.cpp#L511) for details.
 
 > If a folder contains both `ORM` and individual `Roughness`/`Metallic`/`AO` maps, separate maps take precedence unless `--orm` is passed explicitly.
 
@@ -83,7 +86,11 @@ python scripts/run_with_watchdog.py --inactivity-timeout 120 -- .\build\Tools\Ki
 | `--max-res <px>` | Downscale maps exceeding `<px>` to RGBA8 PNG (`2048` matches Dev lint) | `0` (preserve source size) |
 | `--material <relPath>` | Output `.kiteasset` relative to `AssetDirectory` | `materials/<Name>.kiteasset` |
 | `--texture-dir <relDir>` | Destination texture folder relative to `AssetDirectory` | `textures/<Name>` |
-| `--albedo`, `--normal`, `--roughness`, `--metallic`, `--ao`, `--emissive`, `--orm` | Explicit slot overrides | Auto-discovered |
+| `--albedo`, `--normal`, `--roughness`, `--metallic`, `--ao`, `--emissive`, `--orm`, `--height` | Explicit slot overrides | Auto-discovered |
+| `--height-from-normal` / `--auto-relief` | Synthesize from a normal if H is absent. Auto relief also selects relief defaults. | Off |
+| `--height-scale` / `--disp-mag` / `--disp-center` | Override UV parallax amplitude, displacement in meters and neutral height. | Pack metadata or material defaults |
+| `--pack-orm-height-alpha` | Store height in ORM alpha. | Off |
+| `--normal-convention auto` / `--flip-normal-y` | Detect the normal convention or request a Y flip. | Inspect the resolved value |
 | `--parent <mat.kiteasset>` | Inherit Master Graph / MaterialInstance (emits `AssetKind::MaterialInstance`) | Standalone `ForwardPBR` `Material` |
 | `--uv-tiling <u,v>` / `--uv-offset <u,v>` | UV scale & offset | `(1,1)` / `(0,0)` |
 | `--surface <Opaque\|Cutout\|Transparent\|Additive>` | Surface blend mode | `Opaque` |
