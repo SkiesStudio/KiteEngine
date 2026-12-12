@@ -55,6 +55,7 @@ namespace Kite {
         KITE_API bool SetLayers(const std::map<uint8_t, bool>& changes);
         KITE_API void Release(WorldCellKey key);
         KITE_API void ReadFinished(WorldCellKey key);
+        void Quarantine(WorldCellKey key) { m_Failed.insert(key); }
         KITE_API bool Reconcile(WorldCellKey key, uint64_t expanded);
         KITE_API const WorldCellSpec* Find(WorldCellKey key) const;
         const WorldManifest& Manifest() const { return m_World; }
@@ -75,6 +76,7 @@ namespace Kite {
         std::map<WorldCellKey, Reservation> m_Active;
         std::map<std::string, size_t> m_References;
         std::map<WorldCellKey, uint64_t> m_Wait;
+        std::set<WorldCellKey> m_Failed;
         uint64_t m_Tick = 0, m_Bytes = 0, m_Peak = 0, m_Reading = 0;
         uint32_t m_Jobs = 0;
     };

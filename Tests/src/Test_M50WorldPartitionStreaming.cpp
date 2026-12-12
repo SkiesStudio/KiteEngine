@@ -1,4 +1,4 @@
-#include <Kite/WorldPartitionSystem.hpp>
+#include <Kite/WorldStream.hpp>
 #include <array>
 #include <iostream>
 #include <stdexcept>
@@ -69,11 +69,54 @@ void Planner() {
     Check(plan.Plan(sources).Read == std::vector{Key(7),Key(8)}, "overlap stable tie");
     std::cout << "M50-15 sparse=2000 two sources, overlap, pins, shared pressure PASS\n";
 }
+
+WorldRead Synthetic(const WorldCellSpec& c, uint64_t, uint64_t) {
+    return {{}, "Entities:\n  - Entity: " + std::to_string(100 + c.Key.Tile.X) + "\n"};
+}
+
+void Staging() {
+    std::vector<WorldServices::Job> work;
+    WorldServices service{[&](auto f) { work.push_back(std::move(f)); }, Synthetic};
+    WorldStream stream;
+    std::array sources{WorldSource{1, {0,0,0}}, WorldSource{2, {256,0,0}}};
+    Check(stream.Open(Fixture(), service), "stream open");
+    stream.Pump(sources);
+    Check(work.size() == 2 && stream.Status(Key(0)).State == WorldState::Reading, "jobs");
+    work[1](); work[1]();
+    stream.Pump(sources);
+    Check(stream.Status(Key(1)).State == WorldState::Staged && stream.StaleResults() == 1, "reorder duplicate");
+    sources[0] = sources[1];
+    stream.Pump(sources);
+    work[0]();
+    stream.Pump(sources);
+    Check(stream.StaleResults() == 2 && stream.Planner().Bytes() == 250, "cancelled job");
+    sources[0] = {1,{0,0,0}};
+    stream.Pump(sources);
+    Check(stream.Open(Fixture(), service), "reload");
+    work.back()();
+    stream.Pump(sources);
+    Check(stream.Status(Key(0)).State == WorldState::Reading, "old epoch");
+    stream.Stop();
+    work.back()();
+    Check(stream.Planner().Bytes() == 0, "worker after shutdown");
+    service.Dispatch = [](auto f) { f(); };
+    service.Read = [](auto&, auto, auto) { return WorldRead{{}, "Entities:\n  - Entity: 1\n  - Entity: 1\n"}; };
+    Check(stream.Open(Fixture(), service), "bad data open");
+    for (int i = 0; i < 5; ++i) stream.Pump(sources);
+    Check(stream.Status(Key(0)).Failure == WorldFailure::Corrupt && !stream.Planner().Bytes(), "quarantine");
+    int calls = 0;
+    service.Read = [&](auto&, auto, auto) { ++calls; return WorldRead{WorldFailure::IO}; };
+    Check(stream.Open(Fixture(1), service), "IO open");
+    for (int i = 0; i < 16; ++i) stream.Pump(sources);
+    Check(calls == 3 && !stream.Planner().Bytes(), "bounded retry");
+    std::cout << "M50-16 reorder duplicate cancellation reload shutdown quarantine retry PASS\n";
+}
 }
 
 int main() {
     try {
         Planner();
+        Staging();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';

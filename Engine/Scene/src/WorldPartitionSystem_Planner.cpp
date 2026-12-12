@@ -170,7 +170,7 @@ WorldDemand WorldPartitionPlanner::Plan(std::span<const WorldSource> sources) {
     std::vector<WorldCellKey> candidates, optional;
     std::map<WorldCellKey, uint64_t> wait;
     for (auto& [k, i] : nearby) {
-        if (m_Active.contains(k) || !(i.Pinned || i.In || i.Predicted)) continue;
+        if (m_Failed.contains(k) || m_Active.contains(k) || !(i.Pinned || i.In || i.Predicted)) continue;
         auto first = wait[k] = m_Wait.contains(k) ? m_Wait.at(k) : m_Tick;
         i.Age = m_Tick - first;
         result.OldestWait = std::max(result.OldestWait, i.Age);

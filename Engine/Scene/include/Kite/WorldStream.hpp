@@ -1,0 +1,43 @@
+#pragma once
+#include <Kite/WorldPartitionSystem.hpp>
+#include <Kite/WorldRecords.hpp>
+
+namespace Kite {
+    enum class WorldState { Absent, Reading, Staged, Activating, Resident, Retiring, Failed };
+    enum class WorldFailure { None, IO, Corrupt, Budget, Duplicate, Registration, Save, Timeout };
+    struct WorldStatus {
+        WorldState State{};
+        WorldFailure Failure{};
+        uint64_t Generation = 0;
+        size_t Prepared = 0, Count = 0;
+        std::string Reason;
+    };
+    struct WorldRead {
+        WorldFailure Failure{};
+        std::string Text, Reason;
+    };
+    struct WorldServices {
+        using Job = std::function<void()>;
+        // Dispatchers own the job until it completes, including after cancellation.
+        std::function<void(Job)> Dispatch;
+        std::function<WorldRead(const WorldCellSpec&, uint64_t, uint64_t)> Read;
+    };
+
+    class WorldStream {
+    public:
+        KITE_API WorldStream();
+        KITE_API ~WorldStream();
+        WorldStream(const WorldStream&) = delete;
+        WorldStream& operator=(const WorldStream&) = delete;
+        KITE_API bool Open(WorldManifest manifest, WorldServices services, WorldLimits limits = {});
+        KITE_API void Stop();
+        KITE_API void Pump(std::span<const WorldSource> sources);
+        KITE_API WorldStatus Status(WorldCellKey key) const;
+        KITE_API WorldPartitionPlanner& Planner();
+        KITE_API uint64_t StaleResults() const;
+
+    private:
+        struct Impl;
+        std::unique_ptr<Impl> m;
+    };
+}
