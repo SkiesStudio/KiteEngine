@@ -3839,6 +3839,15 @@ foreach(layout IN ITEMS dense sparse large)
         PROPERTIES LABELS "world;cpu;m50;scale" RUN_SERIAL TRUE TIMEOUT 120)
 endforeach()
 
+add_executable(KiteM50WorldPartitionStreamingTests src/Test_M50WorldPartitionStreaming.cpp)
+target_link_libraries(KiteM50WorldPartitionStreamingTests PRIVATE Kite::Engine)
+if(COMMAND kite_stage_runtime_dlls)
+    kite_stage_runtime_dlls(KiteM50WorldPartitionStreamingTests WITH_DXC)
+endif()
+add_test(NAME KiteM50WorldPartitionStreamingTests COMMAND KiteM50WorldPartitionStreamingTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(KiteM50WorldPartitionStreamingTests PROPERTIES LABELS "world;cpu;m50" TIMEOUT 120)
+
 add_executable(KiteM50GPUInstancePreCullTests src/Test_M50GPUInstancePreCull.cpp)
 target_link_libraries(KiteM50GPUInstancePreCullTests PRIVATE Kite::Engine)
 target_compile_definitions(KiteM50GPUInstancePreCullTests PRIVATE KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

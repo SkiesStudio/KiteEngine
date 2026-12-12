@@ -2,6 +2,9 @@
 #include <Kite/Export.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/WorldPartition.hpp>
+#include <Kite/WorldCell.hpp>
+#include <map>
+#include <set>
 
 #include <glm/glm.hpp>
 
@@ -20,6 +23,61 @@ namespace Kite {
     class Scene;
     class SceneData;
     class PhysicsScene;
+
+    struct WorldSource {
+        uint64_t Id = 0;
+        glm::dvec3 Position{}, Velocity{};
+        double RadiusScale = 1;
+        int32_t Priority = 0;
+        bool Safety = true;
+    };
+
+    struct WorldLimits {
+        uint64_t WorkerBytes = 64ull << 20;
+        uint32_t Spawn = 128, Teardown = 128, MutationMicros = 4000;
+        double LeadSeconds = 2, MaxLead = 512;
+    };
+
+    struct WorldDemand {
+        std::vector<WorldCellKey> Read, Retire;
+        uint64_t Blocked = 0, OldestWait = 0;
+        size_t Visited = 0;
+    };
+
+    // Scheduling is independent of completion order. Reservations stay charged
+    // until the last reader or retiring group explicitly releases its ticket.
+    class WorldPartitionPlanner {
+    public:
+        KITE_API bool Open(WorldManifest manifest, WorldLimits limits = {});
+        KITE_API WorldDemand Plan(std::span<const WorldSource> sources);
+        KITE_API bool Pin(WorldCellKey key, uint64_t token);
+        KITE_API void Unpin(uint64_t token);
+        KITE_API bool SetLayers(const std::map<uint8_t, bool>& changes);
+        KITE_API void Release(WorldCellKey key);
+        KITE_API void ReadFinished(WorldCellKey key);
+        KITE_API bool Reconcile(WorldCellKey key, uint64_t expanded);
+        KITE_API const WorldCellSpec* Find(WorldCellKey key) const;
+        const WorldManifest& Manifest() const { return m_World; }
+        const WorldLimits& Limits() const { return m_Limits; }
+        uint64_t Bytes() const { return m_Bytes; }
+        uint64_t Peak() const { return m_Peak; }
+        uint64_t ReadingBytes() const { return m_Reading; }
+        const auto& Layers() const { return m_Layers; }
+
+    private:
+        struct Reservation { uint64_t Size, LastUse; bool Reading; };
+        WorldManifest m_World;
+        WorldLimits m_Limits;
+        std::map<WorldCellKey, size_t> m_Index;
+        std::map<int32_t, std::map<int32_t, std::vector<size_t>>> m_Tiles;
+        std::map<uint8_t, WorldPartitionLayerDefinition> m_Layers;
+        std::map<WorldCellKey, std::set<uint64_t>> m_Pins;
+        std::map<WorldCellKey, Reservation> m_Active;
+        std::map<std::string, size_t> m_References;
+        std::map<WorldCellKey, uint64_t> m_Wait;
+        uint64_t m_Tick = 0, m_Bytes = 0, m_Peak = 0, m_Reading = 0;
+        uint32_t m_Jobs = 0;
+    };
 
     struct WorldPartitionStats {
         uint32_t RegisteredCellCount = 0u;

@@ -13,6 +13,7 @@ add_library(KiteScene OBJECT
     src/SceneRagdollBridge.cpp
     src/ScenePhysicsQueries.cpp
     src/WorldPartitionSystem.cpp
+    src/WorldPartitionSystem_Planner.cpp
     src/SceneAudioBridge.cpp
     src/SceneScriptBridge.cpp
     src/SceneCharacterBridge.cpp
