@@ -11,6 +11,7 @@ add_library(KiteSceneData OBJECT
     src/SceneDataDocument.cpp
     src/WorldPartitionDocument.cpp
     src/WorldRecords.cpp
+    src/WorldManifest.cpp
 )
 add_library(Kite::SceneData ALIAS KiteSceneData)
 target_include_directories(KiteSceneData PUBLIC

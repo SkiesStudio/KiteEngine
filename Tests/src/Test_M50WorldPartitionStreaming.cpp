@@ -1,4 +1,5 @@
 #include <Kite/WorldStream.hpp>
+#include <Kite/WorldPartitionBuilder.hpp>
 #include <Kite/WorldCellContainer.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
 #include <Kite/WorldRegionEdit.hpp>
@@ -318,6 +319,51 @@ void Container() {
     Check(!WorldCellContainer::Encode(cell, bytes, error), "unsafe path");
     std::cout << "M50-20 WPAR v1/v2 roundtrip and corruption PASS\n";
 }
+
+std::string Header(uint64_t world = 88) {
+    return "Scene: Fixture\nWorldPartition:\n  Version: 1\n  WorldUUID: " +
+        std::to_string(world) + "\n  Enabled: true\n  CellSizeMeters: 256\n"
+        "  StreamInRadiusMeters: 130\n  StreamOutRadiusMeters: 175\nEntities:\n";
+}
+
+std::string Record(uint64_t id, double x, double z = 0) {
+    return "  - Entity: " + std::to_string(id) +
+        "\n    TransformComponent:\n      Translation: [" + std::to_string(x) + ", 0, " +
+        std::to_string(z) + "]\n      Rotation: [1, 0, 0, 0]\n      Scale: [1, 1, 1]\n";
+}
+
+void Builder() {
+    auto a = Record(10,-0.25);
+    auto b = Record(20,256);
+    auto child = Record(5,400) + "    HierarchyComponent:\n      Parent: 10\n";
+    auto camera = Record(42,0) + "    CameraComponent:\n      Primary: true\n";
+    auto link = Record(43,0) + "    Link:\n      HardTargetUUID: 42\n";
+    WorldBuild first, second;
+    std::string error;
+    Check(WorldPartitionBuilder::Build(Header() + a + b + child + camera + link, first, error), "first cook");
+    Check(WorldPartitionBuilder::Build(Header() + link + child + camera + b + a, second, error) &&
+          first.Files == second.Files && first.Root == second.Root, "deterministic cook");
+    auto& cells = first.Manifest.Cells;
+    Check(cells.size() == 2 && cells[0].Key == Key(-1) && cells[1].Key == Key(1) &&
+          cells[0].Max.x > 256 && cells[0].Roots == std::vector<uint64_t>{10}, "negative edge and spanning");
+    Check(first.Root.find("Entity: 42") != std::string::npos && first.Root.find("Entity: 43") != std::string::npos &&
+          first.Root.find("Entity: 5") == std::string::npos, "root promotion");
+    Check(WorldPartitionBuilder::Build(Header() + a + child + Record(20,260) + camera + link, second, error) &&
+          first.Manifest.Revision != second.Manifest.Revision && first.Files.at(cells[0].Path) == second.Files.at(cells[0].Path) &&
+          first.Files.at(cells[1].Path) != second.Files.at(cells[1].Path), "local recook");
+    Check(WorldPartitionBuilder::Build(Header(89) + a, second, error) &&
+          !second.Files.contains(cells[0].Path), "world scope");
+    Check(!WorldPartitionBuilder::Build(Header() + a + a, second, error) &&
+          !WorldPartitionBuilder::Build(Header() + link, second, error) &&
+          !WorldPartitionBuilder::Build(Header() + a + "    KitePlugin_746573742f41:\n      Schema: 1\n"
+          "      Required: true\n      EntityReferences: false\n      Payload: 41\n", second, error), "bad graph");
+    auto bytes = first.Files.at(WorldManifestCodec::Path(88));
+    bytes.back() ^= 1;
+    WorldManifest invalid;
+    Check(!WorldManifestCodec::Decode(std::string(bytes.begin(),bytes.end()), first.Manifest.Document, invalid, error),
+          "manifest checksum");
+    std::cout << "M50-21 deterministic manifest, signed cells, promotion and graph validation PASS\n";
+}
 }
 
 int main() {
@@ -329,6 +375,7 @@ int main() {
         Host();
         Persistence();
         Container();
+        Builder();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';

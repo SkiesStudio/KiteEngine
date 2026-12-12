@@ -18,6 +18,7 @@
 #include <Kite/FoliageCooker.hpp>
 #include <Kite/FoliageSpeciesAsset.hpp>
 #include <Kite/SceneDataDocument.hpp>
+#include <Kite/WorldRecords.hpp>
 #include <Kite/SplineCooker.hpp>
 #include <Kite/TerrainCooker.hpp>
 #include <Kite/WaterCooker.hpp>
@@ -1611,6 +1612,14 @@ namespace Kite {
                 const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
                 SceneData sceneData;
                 sceneData.SetPassiveOnlyDocument(true);
+                WorldRecords partition;
+                std::string partitionError;
+                if (text.find("\nWorldPartition:") != std::string::npos && !partition.Parse(text, partitionError)) {
+                    AddDiagnostic(CookGraphDiagnosticSeverity::Error, "LINT_INVALID_WORLD",
+                                  file.RelativePath, "WorldPartition", file.RelativePath, partitionError,
+                                  GetProvenance(file.NormalizedPath));
+                    return;
+                }
                 if (!SceneDataDocument::Deserialize(text, sceneData)) {
                     AddDiagnostic(CookGraphDiagnosticSeverity::Error, "LINT_INVALID_SCENE",
                                   file.RelativePath, "Scene", file.RelativePath,

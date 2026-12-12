@@ -25,6 +25,8 @@ namespace Kite {
         glm::dvec3 Min{}, Max{};
         std::string Path;
         uint64_t Bytes = 0, ExpandedBytes = 0;
+        // Per-cell source revision permits reuse across world manifest revisions.
+        uint64_t ContentRevision = 0;
         SHA256Digest Hash;
         std::vector<WorldDependency> Dependencies;
         std::vector<uint64_t> Roots;

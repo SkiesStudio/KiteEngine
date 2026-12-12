@@ -3840,7 +3840,7 @@ foreach(layout IN ITEMS dense sparse large)
 endforeach()
 
 add_executable(KiteM50WorldPartitionStreamingTests src/Test_M50WorldPartitionStreaming.cpp)
-target_link_libraries(KiteM50WorldPartitionStreamingTests PRIVATE Kite::Engine)
+target_link_libraries(KiteM50WorldPartitionStreamingTests PRIVATE Kite::Engine Kite::Cooker)
 if(COMMAND kite_stage_runtime_dlls)
     kite_stage_runtime_dlls(KiteM50WorldPartitionStreamingTests WITH_DXC)
 endif()
