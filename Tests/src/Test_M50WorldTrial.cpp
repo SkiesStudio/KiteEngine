@@ -76,6 +76,13 @@ struct Districts {
     WorldManifest Manifest;
     Path Dir;
     std::array<int,4> Histogram{};
+
+    Path FixturePath(const std::string& name) const {
+        // Virtual SHLD paths contain two 64-character digests. A deep Windows
+        // checkout also needs room for the atomic writer's temporary suffix.
+        if (name.ends_with(".kitecell")) return Dir/PathFromUtf8(name);
+        return Dir/"objects"/SHA256Hasher::ComputeString(name).ToHex();
+    }
     // Each tile contains a street of repeated props, independent buildings,
     // two opaque proxy members and small scene hierarchies of up to 64 objects.
     explicit Districts(const Path& dir) : Dir(dir) {
@@ -118,7 +125,7 @@ struct Districts {
             index << x << ',' << z << ',' << first << ',' << n << ',' << cell.Hash.ToHex() << '\n';
             for (auto& [name,data] : built.Files) {
                 if (name.ends_with(".kiteworld")) continue;
-                auto path = Dir/PathFromUtf8(name);
+                auto path = FixturePath(name);
                 std::filesystem::create_directories(path.parent_path());
                 Require(FileSystem::WriteBinaryFileAtomically(path,data.data(),data.size(),&why),why);
             }
@@ -140,11 +147,11 @@ struct Districts {
         if (!cell.HLODAssetPath.empty()) {
             auto data = std::make_shared<WorldProxyInput>();
             data->Key = c.Key;
-            data->Mesh = FileSystem::ReadBinaryFile(Dir/PathFromUtf8(cell.HLODAssetPath));
+            data->Mesh = FileSystem::ReadBinaryFile(FixturePath(cell.HLODAssetPath));
             StaticHLOD p;
             Require(StaticHLODContainer::Decode(data->Mesh,p,why),"invalid proxy");
             for (size_t i=0; i<p.Pages.size(); ++i) {
-                data->Pages[i] = FileSystem::ReadBinaryFile(Dir/PathFromUtf8(p.PagePath(i)));
+                data->Pages[i] = FileSystem::ReadBinaryFile(FixturePath(p.PagePath(i)));
                 Require(SHA256Hasher::Compute(data->Pages[i])==p.Pages[i],"invalid atlas");
             }
             read.Proxy = std::move(data);
