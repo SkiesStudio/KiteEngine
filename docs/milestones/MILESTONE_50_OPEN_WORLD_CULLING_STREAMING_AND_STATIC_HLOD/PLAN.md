@@ -1,6 +1,6 @@
 # Milestone 50 — Open-World 5-Tier Culling, Live World Partition Streaming & Static Mesh HLOD Plan
 
-**Status — In progress.** Phase 79.0–79.3 · 4 release waves · 8 batches · 16 checkpoints · [32 planned commits](#implementation-commits) · 12 canonical requirements. The [implementation log](IMPLEMENTATION_LOG.md) records 2 of 32 planned commits and checkpoint A0.1. Release gates remain open. The [architecture](ARCHITECTURE.md) specifies behavior. The [release decision](#release-decision) defines when M50 can be called complete.
+**Status — In progress.** Phase 79.0–79.3 · 4 release waves · 8 batches · 16 checkpoints · [32 planned commits](#implementation-commits) · 12 canonical requirements. The [implementation log](IMPLEMENTATION_LOG.md) records all six Wave 0 changes and their four checkpoints. Wave 1 starts at M50-COMMIT-07. Release gates remain open. The [architecture](ARCHITECTURE.md) specifies behavior. The [release decision](#release-decision) defines when M50 can be called complete.
 
 ## 1. Outcome and scope
 
@@ -41,9 +41,9 @@ Each checkpoint has one accountable subsystem, a measurable exit and a reproduci
 ### Wave 0 — Visibility, ownership and reference tests
 
 - [x] **M50-A0.1** · C50-01 · SceneData, Scene, Renderer. Define the world UUID, layer table, group policy, source settings, save policy, `HLODProxyComponent`, `MaxDrawDistance`, `MinScreenSizePx`, `HLODParticipation` and `WorldPartitionLayer`. Extend passive and reflected M25 codecs, copy/Play snapshots, `RenderMeshInstance`, settings, quality presets and memory domains. Round-trip legacy and new documents, preserve unknown passive sections, prove defaults on an old scene and reject invalid fields. Create the two-cell fixture with explicit expected ownership.
-- [ ] **M50-A0.2** · C50-02 · [SceneExtraction](../../../Engine/SceneRendering/src/SceneExtraction.cpp) and [SceneSpatialGrid](../../../Engine/Scene/include/Kite/SceneSpatialGrid.hpp). Add opt-in union queries for required views, tracked arena scratch, conservative bounds and an always-included set. Compare stable ID sets per view against a full scan. Test 4,095, 4,096 and 4,097 active meshes, missing bounds, a behind-camera shadow caster, reflections, DDGI, RT and selection. Force scratch overflow and verify fallback.
-- [ ] **M50-A1.1** · C50-03 · [SceneDrawListBuilder](../../../Engine/SceneRendering/src/Passes/SceneDrawListBuilder.cpp). Evaluate conservative distance and projected extent before expensive material work where safe. Handle LWC, WPO, spline and M51 displacement, orthographic views, scale and threshold ties. Record mutually exclusive reasons, reference-scan fallbacks and per-view counts. Reproduce the 1.684 px off-axis case from [§4.1](ARCHITECTURE.md#41-authoring-and-conservative-visibility).
-- [ ] **M50-A1.2** · C50-01–03 · Tests. Complete `KiteM50CullingContractsAndBroadphaseTests` introduced in 01. Run 100,000 entities in dense, sparse and large-extent layouts at 0 and ±50 km, camera cuts, snapped origins and moving hierarchies. Require no missed reference contributors, matching final eligible IDs, no steady-state grid heap allocations after warmup and per-stage timings. Keep the reference path selectable for every later comparison.
+- [x] **M50-A0.2** · C50-02 · [SceneExtraction](../../../Engine/SceneRendering/src/SceneExtraction.cpp) and [SceneSpatialGrid](../../../Engine/Scene/include/Kite/SceneSpatialGrid.hpp). Add opt-in union queries for required views, tracked arena scratch, conservative bounds and an always-included set. Compare stable ID sets per view against a full scan. Test 4,095, 4,096 and 4,097 active meshes, missing bounds, a behind-camera shadow caster, reflections, DDGI, RT and selection. Force scratch overflow and verify fallback.
+- [x] **M50-A1.1** · C50-03 · [SceneDrawListBuilder](../../../Engine/SceneRendering/src/Passes/SceneDrawListBuilder.cpp). Evaluate conservative distance and projected extent before expensive material work where safe. Handle LWC, WPO, spline and M51 displacement, orthographic views, scale and threshold ties. Record mutually exclusive reasons, reference-scan fallbacks and per-view counts. Reproduce the 1.684 px off-axis case from [§4.1](ARCHITECTURE.md#41-authoring-and-conservative-visibility).
+- [x] **M50-A1.2** · C50-01–03 · Tests. Complete `KiteM50CullingContractsAndBroadphaseTests` introduced in 01. Run 100,000 entities in dense, sparse and large-extent layouts at 0 and ±50 km, camera cuts, snapped origins and moving hierarchies. Require no missed reference contributors, matching final eligible IDs, no steady-state grid heap allocations after warmup and per-stage timings. Keep the reference path selectable for every later comparison.
 
 ### Wave 1 — GPU admission, occlusion and fallback
 
@@ -95,7 +95,7 @@ Keep the checklist and checkpoint status together. Check a box only after record
   - `feat(m50): reflect mesh visibility and proxy metadata`
   - Scene — `Components.hpp`, `SceneComponentCodecs.cpp`, `RenderWorld.hpp`, `SceneRenderSettings.hpp`, `RenderQualityPreset.cpp`, `MemoryTelemetry.hpp`
   - **Acceptance.** Legacy scenes load with unchanged defaults. New mesh overrides and proxy keys survive copy, Play and serialization. The existing cell memory gauge is registered once.
-- [ ] **M50-COMMIT-03** · M50-A0.2 · Requires 02 · `Invoke-KiteM50Step 3`
+- [x] **M50-COMMIT-03** · M50-A0.2 · Requires 02 · `Invoke-KiteM50Step 3`
   - `feat(m50): gather conservative candidates across views`
   - Scene and SceneRendering — `SceneSpatialGrid.hpp`, `SceneSpatialGrid.cpp`, `SceneExtraction.cpp`
   - **Acceptance.** For 4,095, 4,096 and 4,097 meshes match full-scan contributor IDs per view. Preserve unseen casters, capture and RT contributors. Force missing bounds and scratch exhaustion without lost IDs.
@@ -104,15 +104,15 @@ Keep the checklist and checkpoint status together. Check a box only after record
 
 **CPU decisions and reference tests**
 
-- [ ] **M50-COMMIT-04** · M50-A1.1 · Requires 03 · `Invoke-KiteM50Step 4`
+- [x] **M50-COMMIT-04** · M50-A1.1 · Requires 03 · `Invoke-KiteM50Step 4`
   - `feat(m50): bound projected size in camera space`
   - SceneRendering — `SceneDrawListBuilder.cpp`, `SceneDrawListBuilder.hpp`
   - **Acceptance.** Retain the 1.684 px sphere at 1.5 px, threshold ties and near-plane crossings. Reject known distant and tiny bounds. Verify both orthographic and perspective inputs.
-- [ ] **M50-COMMIT-05** · M50-A1.1 · Requires 04 · `Invoke-KiteM50Step 5`
+- [x] **M50-COMMIT-05** · M50-A1.1 · Requires 04 · `Invoke-KiteM50Step 5`
   - `feat(m50): preserve deformed bounds and account for culling`
   - SceneRendering — `SceneExtraction.cpp`, `SceneDrawListBuilder.cpp`, `RHISceneRenderer.hpp`
   - **Acceptance.** WPO, nonuniform scale, spline motion and M51 displacement remain visible against the reference. Unique-object counts reconcile across the broadphase, reject reasons and survivors.
-- [ ] **M50-COMMIT-06** · M50-A1.2 · Requires 05 · `Invoke-KiteM50Step 6`
+- [x] **M50-COMMIT-06** · M50-A1.2 · Requires 05 · `Invoke-KiteM50Step 6`
   - `test(m50): verify grid parity and extraction cost at scale`
   - Tests — `Test_M50CullingContractsAndBroadphase.cpp`
   - **Acceptance.** Complete the A fixtures for 100K meshes at 0 and ±50 km with no missed contributors, zero warmed grid heap allocations and a timing report for every layout.
@@ -264,9 +264,9 @@ The labels below map to the four planned executable targets. Each target has a C
 
 | ID | Required result | Owning checkpoints | Architecture | Evidence | Status |
 |---|---|---|---|---|---|
-| `C50-01` | Backward-compatible metadata, world settings and codecs | M50-A0.1, M50-A1.2 | §3, §4.1 | A, C | Proposed |
-| `C50-02` | Multi-view grid parity and bounded scratch | M50-A0.2, M50-A1.2 | §4.1 | A, D | Proposed |
-| `C50-03` | Conservative LWC distance and screen thresholds, CPU counters | M50-A1.1, M50-A1.2 | §4.1 | A, B | Proposed |
+| `C50-01` | Backward-compatible metadata, world settings and codecs | M50-A0.1, M50-A1.2 | §3, §4.1 | A, C | A passed, C pending |
+| `C50-02` | Multi-view grid parity and bounded scratch | M50-A0.2, M50-A1.2 | §4.1 | A, D | A passed, D pending |
+| `C50-03` | Conservative LWC distance and screen thresholds, CPU counters | M50-A1.1, M50-A1.2 | §4.1 | A, B | A passed, B pending |
 | `C50-04` | GPU ABI, full/delta parity and indirect instance culling | M50-B1.1, M50-B2.2 | §4.2 | B | Proposed |
 | `C50-05` | Real BVH seed rejection, two-phase recovery, VSM and overflow | M50-B1.2, M50-B2.2 | §4.2 | B, D | Proposed |
 | `C50-06` | Reconciled GPU counters and safe optional transitions | M50-B2.1, M50-B2.2 | §4.2, §4.4 | B, D | Proposed |
