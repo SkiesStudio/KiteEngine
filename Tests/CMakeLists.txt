@@ -4139,3 +4139,32 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteMasterMaterialsAndFabImportTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 360)
+
+add_executable(KiteMaterialCollectionsAndDynamicInstancesTests
+    src/Test_MaterialCollectionsAndDynamicInstances.cpp
+)
+target_link_libraries(KiteMaterialCollectionsAndDynamicInstancesTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteMaterialCollectionsAndDynamicInstancesTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteMaterialCollectionsAndDynamicInstancesTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteMaterialCollectionsAndDynamicInstancesTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteMaterialCollectionsAndDynamicInstancesTests
+    COMMAND KiteMaterialCollectionsAndDynamicInstancesTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteMaterialCollectionsAndDynamicInstancesTests PROPERTIES LABELS "material;cooker;cpu;m51" TIMEOUT 180)
+add_test(
+    NAME KiteMaterialCollectionsAndDynamicInstancesTests_GPU
+    COMMAND KiteMaterialCollectionsAndDynamicInstancesTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteMaterialCollectionsAndDynamicInstancesTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 360)

@@ -33,6 +33,7 @@ namespace Kite {
         FoliageSpecies,
         MaterialInstance,
         MaterialFunction,
+        MaterialParameterCollection,
         PoseSearchDatabase,
         VectorField
     };

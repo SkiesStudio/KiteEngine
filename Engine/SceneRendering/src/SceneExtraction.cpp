@@ -24,6 +24,7 @@
 #include <Kite/MaterialCache.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MaterialParameterCollection.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/MeshResourceResolver.hpp>
@@ -915,6 +916,11 @@ namespace Kite {
                     dst.AffectLayerMask = src.AffectLayerMask;
                 }
             }
+            std::array<MaterialCollectionGPUSlot, kMaxMaterialCollectionSlots> collectionSlots{};
+            MaterialParameterCollectionRegistry::Get().CopyGPUData(collectionSlots);
+            static_assert(sizeof(world.Wind.MaterialCollections) == sizeof(collectionSlots),
+                          "RenderWindEnvironment::MaterialCollections size mismatch");
+            std::memcpy(world.Wind.MaterialCollections.data(), collectionSlots.data(), sizeof(collectionSlots));
         }
 
         world.SceneRevision = scene.GetEffectiveTransformRevision();

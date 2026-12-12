@@ -14,6 +14,7 @@ add_library(KiteAsset OBJECT
     src/MaterialGraphSession.cpp
     src/MaterialInstance.cpp
     src/MaterialFunction.cpp
+    src/MaterialParameterCollection.cpp
     src/BuiltinMasterMaterials.cpp
     src/TextureDescriptor.cpp
     src/ImageSource.cpp

@@ -9,6 +9,7 @@
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/MaterialInstance.hpp>
+#include <Kite/MaterialParameterCollection.hpp>
 #include <Kite/BuiltinMasterMaterials.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/Plugin.hpp>
@@ -228,6 +229,7 @@ namespace Kite {
                         case AssetKind::Material: return CookTargetKind::Material;
                         case AssetKind::MaterialInstance: return CookTargetKind::MaterialInstance;
                         case AssetKind::MaterialFunction: return CookTargetKind::MaterialFunction;
+                        case AssetKind::MaterialParameterCollection: return CookTargetKind::MaterialParameterCollection;
                         case AssetKind::Texture: return CookTargetKind::TextureDescriptor;
                         case AssetKind::Canvas: return CookTargetKind::Canvas;
                         case AssetKind::Skeleton: return CookTargetKind::Skeleton;
@@ -1955,7 +1957,21 @@ namespace Kite {
                         }
                     }
                     MaterialHLSLSource hlsl;
-                    if (!MaterialGraphHLSL::Lower(expandedDoc.Nodes.empty() ? graphDoc : expandedDoc, hlsl, &mgErr)) {
+                    const MaterialGraphDocument& loweredDoc = expandedDoc.Nodes.empty() ? graphDoc : expandedDoc;
+                    for (const auto& node : loweredDoc.Nodes) {
+                        if (node.Type != "CollectionParameter") continue;
+                        for (const auto& prop : node.Properties) {
+                            if (ToLowerAscii(prop.Name) == "collectionpath") {
+                                if (const auto* s = std::get_if<std::string>(&prop.Value); s && !s->empty()) {
+                                    EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                                      "CollectionParameter", *s,
+                                                      CookTargetKind::MaterialParameterCollection,
+                                                      AssetEdgeRequirement::RequiredRuntime);
+                                }
+                            }
+                        }
+                    }
+                    if (!MaterialGraphHLSL::Lower(loweredDoc, hlsl, &mgErr)) {
                         AddDiagnostic(CookGraphDiagnosticSeverity::Error, "LINT_INVALID_MATERIAL_GRAPH",
                                       file.RelativePath, mgErr.Field.empty() ? "Graph" : mgErr.Field,
                                       file.RelativePath, mgErr.Message,
@@ -2155,6 +2171,21 @@ namespace Kite {
                             }
                         }
                     }
+                    const MaterialGraphDocument& effectiveDoc =
+                        expandedDoc.Nodes.empty() ? resolved.EffectiveMasterGraph : expandedDoc;
+                    for (const auto& node : effectiveDoc.Nodes) {
+                        if (node.Type != "CollectionParameter") continue;
+                        for (const auto& prop : node.Properties) {
+                            if (ToLowerAscii(prop.Name) == "collectionpath") {
+                                if (const auto* s = std::get_if<std::string>(&prop.Value); s && !s->empty()) {
+                                    EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                                      "CollectionParameter", *s,
+                                                      CookTargetKind::MaterialParameterCollection,
+                                                      AssetEdgeRequirement::RequiredRuntime);
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -2185,7 +2216,15 @@ namespace Kite {
                     return {};
                 };
                 for (const auto& node : fnDoc.Nodes) {
-                    if (node.Type == "MaterialFunctionCall") {
+                    if (node.Type == "CollectionParameter") {
+                        const std::string collPath = findNodePropStrCI(node, "collectionpath");
+                        if (!collPath.empty()) {
+                            EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                              "CollectionParameter", collPath,
+                                              CookTargetKind::MaterialParameterCollection,
+                                              AssetEdgeRequirement::RequiredRuntime);
+                        }
+                    } else if (node.Type == "MaterialFunctionCall") {
                         const std::string fnPath = findNodePropStrCI(node, "functionpath");
                         if (!fnPath.empty() && !MaterialFunctionRegistry::IsBuiltinPath(fnPath)) {
                             EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
@@ -2450,6 +2489,19 @@ namespace Kite {
                     case AssetKind::MaterialFunction:
                         InspectMaterialFunctionFile(*file);
                         break;
+                    case AssetKind::MaterialParameterCollection: {
+                        const std::string text = FileSystem::ReadTextFile(file->AbsolutePath);
+                        MaterialParameterCollectionDocument collDoc{};
+                        std::string parseErr;
+                        if (!MaterialParameterCollectionCodec::Parse(text, collDoc, &parseErr)) {
+                            AddDiagnostic(CookGraphDiagnosticSeverity::Error, "M012",
+                                          file->RelativePath, "MaterialParameterCollection",
+                                          file->RelativePath,
+                                          parseErr.empty() ? "Invalid MaterialParameterCollection asset" : parseErr,
+                                          GetProvenance(file->NormalizedPath));
+                        }
+                        break;
+                    }
                     case AssetKind::Texture:
                         InspectTextureDescriptorFile(*file);
                         break;

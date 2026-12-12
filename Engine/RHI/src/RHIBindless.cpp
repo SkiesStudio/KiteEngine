@@ -216,9 +216,9 @@ namespace Kite::RHI {
             KITE_CORE_ERROR("RHIBindlessRegistry: Failed to create material relief heap buffer!");
             return fail();
         }
-        const uint32_t paramHeapBytes = std::max(4096u, (desc.ParamHeapBytes + 255u) & ~255u);
+        const uint32_t paramHeapBytes = std::max(8192u, (desc.ParamHeapBytes + 255u) & ~255u);
         m_ParamHeapShadow.assign(paramHeapBytes, 0u);
-        m_ParamHeapCursor = 256u;
+        m_ParamHeapCursor = kMaterialCollectionHeaderBytes;
         m_ParamHeapDirty = false;
         m_ParamBlockRanges.clear();
         m_ParamBlockByOffset.clear();
@@ -320,7 +320,7 @@ namespace Kite::RHI {
         m_MaterialReliefHeapBuffer.Shutdown();
         m_MaterialGraphParamHeapBuffer.Shutdown();
         m_ParamHeapShadow.clear();
-        m_ParamHeapCursor = 256u;
+        m_ParamHeapCursor = kMaterialCollectionHeaderBytes;
         m_ParamHeapDirty = false;
         m_ParamBlockRanges.clear();
         m_ParamBlockByOffset.clear();
@@ -759,6 +759,19 @@ namespace Kite::RHI {
         }
         range.PendingRetire = true;
         m_PendingRetirements.push_back({ BindlessResourceDomain::MaterialGraphParamBlock, static_cast<uint32_t>(rangeIdx), inFlightToken, {} });
+        return true;
+    }
+
+    bool RHIBindlessRegistry::UpdateMaterialCollectionHeader(const void* data, uint32_t byteSize) {
+        if (!IsInitialized() || !data || byteSize == 0u ||
+            byteSize > kMaterialCollectionHeaderBytes || byteSize > m_ParamHeapShadow.size()) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (std::memcmp(m_ParamHeapShadow.data(), data, byteSize) != 0) {
+            std::memcpy(m_ParamHeapShadow.data(), data, byteSize);
+            m_ParamHeapDirty = true;
+        }
         return true;
     }
 

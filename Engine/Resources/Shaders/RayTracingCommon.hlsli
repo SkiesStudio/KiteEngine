@@ -278,6 +278,8 @@ SamplerState                                g_BindlessSamplers[]     : register(
 
 #endif // KITE_BINDLESS_SPACE9_DECLARED
 
+#include "MaterialCollectionBindless.hlsli"
+
 float4 KiteRTSampleBindless2DMip(uint texIdx, uint samplerIdx, float2 uv, float mipLevel) {
     uint safeSampler = min(samplerIdx, 15u);
     return g_BindlessTextures2D[NonUniformResourceIndex(texIdx)].SampleLevel(

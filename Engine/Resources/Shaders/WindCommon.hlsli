@@ -2,6 +2,13 @@
 #define KITE_WIND_COMMON_HLSLI
 
 #define KITE_MAX_RENDER_WIND_ZONES 16
+#define KITE_MAX_MATERIAL_COLLECTIONS 4
+
+struct KiteMaterialCollectionGPU
+{
+    float4 Scalars[8];
+    float4 Vectors[32];
+};
 
 struct KiteWindZoneGPU
 {
@@ -25,6 +32,7 @@ cbuffer EngineWind : register(b12, space0)
     KiteWindZoneGPU g_WindZones[KITE_MAX_RENDER_WIND_ZONES];
     float4 g_GrassBendOriginAndInvCov;
     uint4  g_GrassBendBindlessMeta;
+    KiteMaterialCollectionGPU g_MaterialCollections[KITE_MAX_MATERIAL_COLLECTIONS];
 };
 
 float3 KiteWindSafeNormalize(float3 v, float3 fallback)
@@ -205,6 +213,20 @@ float KiteEvaluateShorelineWetness(float3 worldPos)
         return 1.0;
     }
     return saturate(1.0 - smoothstep(0.0, max(wetHeight, 0.05), dy));
+}
+
+float KiteSampleMaterialCollectionScalar(uint slotIdx, uint paramIdx)
+{
+    uint safeSlot = min(slotIdx, KITE_MAX_MATERIAL_COLLECTIONS - 1u);
+    uint safeParam = min(paramIdx, 31u);
+    return g_MaterialCollections[safeSlot].Scalars[safeParam >> 2u][safeParam & 3u];
+}
+
+float4 KiteSampleMaterialCollectionVector(uint slotIdx, uint paramIdx)
+{
+    uint safeSlot = min(slotIdx, KITE_MAX_MATERIAL_COLLECTIONS - 1u);
+    uint safeParam = min(paramIdx, 31u);
+    return g_MaterialCollections[safeSlot].Vectors[safeParam];
 }
 
 #endif

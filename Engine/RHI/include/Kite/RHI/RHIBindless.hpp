@@ -151,6 +151,7 @@ namespace Kite::RHI {
         static constexpr uint32_t MaxMaterialGraphTexturesForTier(uint32_t tier) {
             return tier >= 1u ? 8u : 0u;
         }
+        static constexpr uint32_t kMaterialCollectionHeaderBytes = 2560u; // 4 * 640 B global MPC header in t1, space9
 
         // Legacy 2D texture registration (returns bindless index or FallbackWhiteIndex on failure)
         KITE_API uint32_t RegisterTexture(nri::Descriptor* srv);
@@ -183,6 +184,7 @@ namespace Kite::RHI {
         KITE_API BindlessResourceHandle AllocateMaterialGraphParamBlock(const void* data, uint32_t byteSize);
         KITE_API bool UpdateMaterialGraphParamBlock(BindlessResourceHandle handle, const void* data, uint32_t byteSize);
         KITE_API bool FreeMaterialGraphParamBlock(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
+        KITE_API bool UpdateMaterialCollectionHeader(const void* data, uint32_t byteSize);
 
         KITE_API bool FlushMaterialHeap();
 
@@ -274,7 +276,7 @@ namespace Kite::RHI {
 
         RHIBuffer m_MaterialGraphParamHeapBuffer;
         std::vector<uint8_t> m_ParamHeapShadow;
-        uint32_t m_ParamHeapCursor = 256u;
+        uint32_t m_ParamHeapCursor = kMaterialCollectionHeaderBytes;
         bool m_ParamHeapDirty = false;
         std::vector<ParamBlockRange> m_ParamBlockRanges;
         std::unordered_map<uint32_t, size_t> m_ParamBlockByOffset;

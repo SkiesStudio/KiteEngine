@@ -157,7 +157,7 @@ bool Test_FoliageMetaLayoutAndClusterPurity() {
     bool ok = true;
     ok &= Check(sizeof(GPUFoliageInstanceMeta) == 32u, "GPUFoliageInstanceMeta is exactly 32 bytes");
     ok &= Check(sizeof(GPUInstanceData) == 256u, "GPUInstanceData remains 256 bytes");
-    ok &= Check(sizeof(RenderWindEnvironment) == 1104u, "RenderWindEnvironment is 1104 bytes with bend metadata");
+    ok &= Check(sizeof(RenderWindEnvironment) == 3664u, "RenderWindEnvironment is 3664 bytes with bend + MPC metadata");
 
     RenderWorld world{};
     RenderInstancedBatch batch{};
@@ -320,7 +320,7 @@ bool Test_ComputeBendAndFoliageShadersDXILAndSPIRV() {
             }
         }
         ok &= Check(windCB1104,
-                    std::string("FoliageWindBend reflects 1104-byte EngineWind CB at b12 (") + fmtName + ")");
+                    std::string("FoliageWindBend reflects ") + std::to_string(sizeof(RenderWindEnvironment)) + "-byte EngineWind CB at b12 (" + fmtName + ")");
     }
 
     if (didInit) {

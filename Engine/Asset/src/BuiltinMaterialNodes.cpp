@@ -147,6 +147,30 @@ namespace {
             constant.Signatures.push_back({{}, {{"value", type, {}}}});
         }
         Add(registry, std::move(constant));
+
+        MaterialNodeDefinition collectionParam; collectionParam.Type = "CollectionParameter";
+        MaterialNodePropertyDefinition collPathProp = StringProperty("collectionPath");
+        collPathProp.Required = false;
+        collPathProp.Default = std::string("");
+        MaterialNodePropertyDefinition collParamNameProp = StringProperty("parameterName");
+        collParamNameProp.Required = false;
+        collParamNameProp.Default = std::string("");
+        MaterialNodePropertyDefinition collParamKindProp = StringProperty("parameterKind", {"Scalar", "Vector"});
+        collParamKindProp.Required = false;
+        collParamKindProp.Default = std::string("Scalar");
+        collectionParam.Properties = {
+            std::move(collPathProp),
+            std::move(collParamNameProp),
+            std::move(collParamKindProp),
+            NumberProperty("slotIndex", 0.0f, false),
+            NumberProperty("parameterIndex", 0.0f, false)
+        };
+        collectionParam.Signatures = {{{}, {
+            {"value", Type::Float, {}},
+            {"rgb", Type::Float3, {}},
+            {"rgba", Type::Float4, {}}
+        }}};
+        Add(registry, std::move(collectionParam));
     }
 
     void RegisterBinaryArithmetic(MaterialNodeRegistry& registry, std::string nodeType, float defaultA, float defaultB) {

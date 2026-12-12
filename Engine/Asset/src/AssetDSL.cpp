@@ -56,6 +56,7 @@ namespace Kite {
         if (str == "FoliageSpecies") return AssetKind::FoliageSpecies;
         if (str == "MaterialInstance") return AssetKind::MaterialInstance;
         if (str == "MaterialFunction") return AssetKind::MaterialFunction;
+        if (str == "MaterialParameterCollection") return AssetKind::MaterialParameterCollection;
         if (str == "PoseSearchDatabase") return AssetKind::PoseSearchDatabase;
         if (str == "VectorField") return AssetKind::VectorField;
         return AssetKind::Unknown;
@@ -81,6 +82,7 @@ namespace Kite {
             case AssetKind::FoliageSpecies: return "FoliageSpecies";
             case AssetKind::MaterialInstance: return "MaterialInstance";
             case AssetKind::MaterialFunction: return "MaterialFunction";
+            case AssetKind::MaterialParameterCollection: return "MaterialParameterCollection";
             case AssetKind::PoseSearchDatabase: return "PoseSearchDatabase";
             case AssetKind::VectorField: return "VectorField";
             case AssetKind::Unknown:

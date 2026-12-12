@@ -151,6 +151,8 @@ TextureCube                                 g_BindlessTexturesCube[KITE_BINDLESS
 Texture2D                                   g_BindlessTextures2D[]   : register(t2048, space9);
 SamplerState                                g_BindlessSamplers[]     : register(s2600, space9);
 
+#include "MaterialCollectionBindless.hlsli"
+
 #define KITE_RELIEF_ENABLE_BINDLESS_HELPERS 1
 #include "SurfaceParallaxCommon.hlsli"
 

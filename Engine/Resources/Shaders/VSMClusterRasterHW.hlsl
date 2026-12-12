@@ -95,6 +95,7 @@ StructuredBuffer<GPUMaterialReliefRecord>   g_MaterialReliefRecords  : register(
 TextureCube                                 g_BindlessTexturesCube[KITE_BINDLESS_CUBE_CAPACITY] : register(t16, space9);
 Texture2D                                   g_BindlessTextures2D[]   : register(t2048, space9);
 SamplerState                                g_BindlessSamplers[]     : register(s2600, space9);
+#include "MaterialCollectionBindless.hlsli"
 #endif
 
 #ifdef KITE_VSM_GRAPH_WPO

@@ -700,6 +700,11 @@ namespace Kite::Passes {
             ++fs.OpaqueBatchPrepCount;
         }
 
+        if (fs.World) {
+            reg.UpdateMaterialCollectionHeader(
+                fs.World->Wind.MaterialCollections.data(),
+                static_cast<uint32_t>(sizeof(fs.World->Wind.MaterialCollections)));
+        }
         if (!reg.FlushMaterialHeap()) {
             return RenderPassResult::Failed("VisBufferDAGSelect: failed flushing space9 material heap");
         }

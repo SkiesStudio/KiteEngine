@@ -1,4 +1,5 @@
 #include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/WindRenderTypes.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <algorithm>
@@ -120,7 +121,7 @@ namespace Kite {
                 : buffer.Name == "ReflectionProbeBuffer" ? 512u
                 : buffer.Name == "VolumetricFogConstants" ? 384u
                 : buffer.Name == "DDGIConstants" ? 512u
-                : buffer.Name == "EngineWind" ? 1104u
+                : buffer.Name == "EngineWind" ? static_cast<uint32_t>(sizeof(RenderWindEnvironment))
                 : buffer.Name == "VSMReceiverConstants" ? 256u
                 : 1680u;
             if (buffer.Size != expected) {

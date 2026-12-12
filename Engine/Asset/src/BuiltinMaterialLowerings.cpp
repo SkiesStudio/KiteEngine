@@ -1,5 +1,8 @@
 #include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialParameterCollection.hpp>
 #include "MaterialGraphInternal.hpp"
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace Kite {
@@ -919,6 +922,52 @@ namespace {
         output.Outputs["data"] = "g_KiteParticleContext.CustomData";
         return true;
     }
+    bool CollectionParameterNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const std::string collectionPath = GetStringProp(context.Node, "collectionPath", "");
+        const std::string paramName = GetStringProp(context.Node, "parameterName", "");
+        const std::string paramKind = GetStringProp(context.Node, "parameterKind", "Scalar");
+        const bool isVector = (paramKind == "Vector");
+
+        uint32_t slotIdx = static_cast<uint32_t>(std::max(0, static_cast<int>(std::lround(GetFloatProp(context.Node, "slotIndex", 0.0f)))));
+        uint32_t paramIdx = static_cast<uint32_t>(std::max(0, static_cast<int>(std::lround(GetFloatProp(context.Node, "parameterIndex", 0.0f)))));
+        if (!collectionPath.empty() && !paramName.empty()) {
+            uint32_t resolvedSlot = 0u;
+            uint32_t resolvedParam = 0u;
+            if (MaterialParameterCollectionRegistry::Get().ResolveParameter(
+                    collectionPath, paramName, isVector, resolvedSlot, resolvedParam)) {
+                slotIdx = resolvedSlot;
+                paramIdx = resolvedParam;
+            }
+        }
+        slotIdx = std::min<uint32_t>(slotIdx, kMaxMaterialCollectionSlots - 1u);
+        paramIdx = std::min<uint32_t>(paramIdx, kMaxMaterialCollectionScalars - 1u);
+
+        const std::string slotStr = std::to_string(slotIdx) + "u";
+        const std::string paramStr = std::to_string(paramIdx) + "u";
+        const std::string& p = context.Temporary;
+        if (isVector) {
+            const char* fn = context.UseBindlessCompute
+                ? "KiteLoadMaterialCollectionVectorBindless"
+                : "KiteSampleMaterialCollectionVector";
+            output.Statements = "    float4 " + p + " = " + fn + "(" + slotStr + ", " + paramStr + ");\n";
+            output.Outputs = {
+                {"value", p + ".x"},
+                {"rgb", p + ".rgb"},
+                {"rgba", p}
+            };
+        } else {
+            const char* fn = context.UseBindlessCompute
+                ? "KiteLoadMaterialCollectionScalarBindless"
+                : "KiteSampleMaterialCollectionScalar";
+            output.Statements = "    float " + p + " = " + fn + "(" + slotStr + ", " + paramStr + ");\n";
+            output.Outputs = {
+                {"value", p},
+                {"rgb", "float3(" + p + ", " + p + ", " + p + ")"},
+                {"rgba", "float4(" + p + ", " + p + ", " + p + ", 1.0)"}
+            };
+        }
+        return true;
+    }
     bool FlipbookUV(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Outputs["uv0"] = "g_KiteParticleContext.FlipbookUV0";
         output.Outputs["uv1"] = "g_KiteParticleContext.FlipbookUV1";
@@ -1419,6 +1468,7 @@ namespace {
             add({"IsFrontFace", 1, 1, IsFrontFaceNode, {}, {}, {}});
             add({"ParameterRef", 1, 1, Parameter, {}, {}, {}});
             add({"Constant", 1, 1, Constant, {}, {}, {}});
+            add({"CollectionParameter", 1, 1, CollectionParameterNode, {}, {}, {}});
             add({"Multiply", 1, 1, Multiply, {}, {}, {}});
             add({"Add", 1, 1, Add, {}, {}, {}});
             add({"Subtract", 1, 1, Subtract, {}, {}, {}});
