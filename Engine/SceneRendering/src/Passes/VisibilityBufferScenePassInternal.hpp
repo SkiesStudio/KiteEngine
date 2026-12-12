@@ -96,4 +96,40 @@ namespace Kite::Passes::Detail {
             return candHeightIdx;
         }
 
+        /// Checks whether a compiled MaterialGraph has resource warnings not satisfied by MaterialInstance overrides.
+        inline bool HasUnresolvedGraphResourceWarnings(const MaterialGraphReadyGeneration& gen,
+                                                      std::span<const RenderGraphTextureOverride> texOverrides,
+                                                      std::span<const RenderProceduralTextureOverride> procOverrides) {
+            if (gen.Resources.Warnings.empty()) return false;
+            for (const auto& w : gen.Resources.Warnings) {
+                if (w.Code != "MG_TEXTURE_FALLBACK" || w.NodeID == 0ull) {
+                    return true;
+                }
+                bool overridden = false;
+                for (const auto& gt : gen.Program.Graph.Textures) {
+                    if (gt.NodeID != w.NodeID) continue;
+                    for (const auto& tov : texOverrides) {
+                        if (!tov.ParameterName.empty() && !tov.TexturePath.empty() &&
+                            (tov.ParameterName == gt.ParameterName ||
+                             tov.ParameterName == gt.SlotName ||
+                             tov.ParameterName == gt.TextureSymbol)) {
+                            overridden = true;
+                            break;
+                        }
+                    }
+                    if (overridden) break;
+                    for (const auto& pov : procOverrides) {
+                        if (pov.Texture && pov.Texture->IsValid() && !pov.SlotName.empty() &&
+                            (pov.SlotName == gt.SlotName || pov.SlotName == gt.TextureSymbol)) {
+                            overridden = true;
+                            break;
+                        }
+                    }
+                    if (overridden) break;
+                }
+                if (!overridden) return true;
+            }
+            return false;
+        }
+
 } // namespace Kite::Passes::Detail

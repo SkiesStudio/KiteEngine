@@ -255,6 +255,69 @@ namespace {
         return false;
     }
 
+    bool TryParseJsonStringAfterKey(std::string_view text, std::string_view key, std::string& outValue) {
+        std::string quotedKey = "\"";
+        quotedKey.append(key);
+        quotedKey.push_back('"');
+        size_t pos = 0u;
+        while ((pos = text.find(quotedKey, pos)) != std::string_view::npos) {
+            pos += quotedKey.size();
+            while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) ++pos;
+            if (pos >= text.size() || text[pos] != ':') continue;
+            ++pos;
+            while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) ++pos;
+            if (pos >= text.size() || text[pos] != '"') continue;
+            ++pos;
+            const size_t end = text.find('"', pos);
+            if (end != std::string_view::npos) {
+                outValue.assign(text.substr(pos, end - pos));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool TryParseJsonBoolAfterKey(std::string_view text, std::string_view key, bool& outValue) {
+        std::string quotedKey = "\"";
+        quotedKey.append(key);
+        quotedKey.push_back('"');
+        size_t pos = 0u;
+        while ((pos = text.find(quotedKey, pos)) != std::string_view::npos) {
+            pos += quotedKey.size();
+            while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) ++pos;
+            if (pos >= text.size() || text[pos] != ':') continue;
+            ++pos;
+            while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) ++pos;
+            if (text.substr(pos).starts_with("true")) { outValue = true; return true; }
+            if (text.substr(pos).starts_with("false")) { outValue = false; return true; }
+        }
+        return false;
+    }
+
+    bool TryParsePhysicalSizeMeters(std::string_view raw, float& outMeters) {
+        std::vector<float> dims;
+        size_t i = 0u;
+        while (i < raw.size()) {
+            const unsigned char ch = static_cast<unsigned char>(raw[i]);
+            if (std::isdigit(ch) || ch == '.') {
+                size_t j = i;
+                while (j < raw.size() && (std::isdigit(static_cast<unsigned char>(raw[j])) || raw[j] == '.')) ++j;
+                try {
+                    const float v = std::stof(std::string(raw.substr(i, j - i)));
+                    if (std::isfinite(v) && v > 0.0f) dims.push_back(v);
+                } catch (...) {}
+                i = j;
+            } else {
+                ++i;
+            }
+        }
+        if (dims.empty()) return false;
+        double sum = 0.0;
+        for (float d : dims) sum += d;
+        outMeters = std::clamp(static_cast<float>(sum / static_cast<double>(dims.size())), 0.05f, 100.0f);
+        return true;
+    }
+
 } // namespace
 
     bool GenerateHeightFieldFromNormalRGBA8(
@@ -454,20 +517,20 @@ namespace {
         return AssetImportCommon::WriteRgba8PngFile(outOrmPngPath, ormW, ormH, ormPixels, outError);
     }
 
-    bool TryExtractJsonDisplacementHints(
+    bool TryExtractMaterialPackHints(
         const std::filesystem::path& sourceDir,
-        float& outDisplacementScale,
-        float& outDisplacementBias,
-        bool& outHasScale,
-        bool& outHasBias) {
-        outHasScale = false;
-        outHasBias = false;
+        MaterialPackDisplacementHints& outHints) {
+        outHints = {};
         std::error_code ec;
-        if (sourceDir.empty() || !std::filesystem::is_directory(sourceDir, ec)) {
+        if (sourceDir.empty()) return false;
+        const std::filesystem::path scanRoot = std::filesystem::is_directory(sourceDir, ec)
+            ? sourceDir
+            : sourceDir.parent_path();
+        if (scanRoot.empty() || !std::filesystem::is_directory(scanRoot, ec)) {
             return false;
         }
         std::vector<std::filesystem::path> jsonFiles;
-        for (std::filesystem::recursive_directory_iterator it(sourceDir, std::filesystem::directory_options::skip_permission_denied, ec), end;
+        for (std::filesystem::recursive_directory_iterator it(scanRoot, std::filesystem::directory_options::skip_permission_denied, ec), end;
              it != end; it.increment(ec)) {
             if (ec || !it->is_regular_file(ec)) continue;
             const std::string ext = AssetImportCommon::NormalizedExt(it->path());
@@ -476,26 +539,156 @@ namespace {
             }
         }
         std::sort(jsonFiles.begin(), jsonFiles.end());
+
+        bool hasPhysicalSize = false;
+        bool hasMegascansMarker = false;
         for (const auto& jf : jsonFiles) {
             const std::string content = FileSystem::ReadTextFile(jf);
             if (content.empty()) continue;
+
+            const std::string lowerContent = AssetImportCommon::ToLowerAscii(content);
+            if (lowerContent.find("\"physicalsize\"") != std::string::npos ||
+                lowerContent.find("megascans") != std::string::npos ||
+                lowerContent.find("quixel") != std::string::npos ||
+                lowerContent.find("\"semantictags\"") != std::string::npos) {
+                hasMegascansMarker = true;
+            }
+
+            std::string physStr;
+            if (!hasPhysicalSize && TryParseJsonStringAfterKey(content, "physicalSize", physStr)) {
+                float meters = 1.0f;
+                if (TryParsePhysicalSizeMeters(physStr, meters)) {
+                    outHints.PhysicalSizeMeters = meters;
+                    hasPhysicalSize = true;
+                }
+            }
+
             float scaleVal = 0.0f;
-            if (!outHasScale &&
+            if (!outHints.HasScale &&
                 (TryParseJsonFloatAfterKey(content, "displacementScale", scaleVal) ||
                  TryParseJsonFloatAfterKey(content, "heightScale", scaleVal) ||
                  TryParseJsonFloatAfterKey(content, "parallaxScale", scaleVal))) {
-                outDisplacementScale = std::abs(scaleVal);
-                outHasScale = true;
+                outHints.RawDisplacementScale = std::abs(scaleVal);
+                outHints.HasScale = true;
             }
-            float biasVal = 0.0f;
-            if (!outHasBias &&
+
+            float biasVal = 0.5f;
+            if (!outHints.HasBias &&
                 (TryParseJsonFloatAfterKey(content, "displacementBias", biasVal) ||
                  TryParseJsonFloatAfterKey(content, "heightOffset", biasVal))) {
-                outDisplacementBias = biasVal;
-                outHasBias = true;
+                outHints.DisplacementBias = biasVal;
+                outHints.HasBias = true;
             }
-            if (outHasScale && outHasBias) break;
+
+            if (!outHints.HasNormalConvention) {
+                std::string conv;
+                bool flipFlag = false;
+                if (TryParseJsonStringAfterKey(content, "normalConvention", conv) ||
+                    TryParseJsonStringAfterKey(content, "greenChannel", conv)) {
+                    const std::string cLower = AssetImportCommon::ToLowerAscii(conv);
+                    if (cLower.find("dx") != std::string::npos || cLower.find("directx") != std::string::npos ||
+                        cLower.find("-y") != std::string::npos || cLower.find("down") != std::string::npos) {
+                        outHints.HasNormalConvention = true;
+                        outHints.FlipNormalY = true;
+                    } else if (cLower.find("gl") != std::string::npos || cLower.find("opengl") != std::string::npos ||
+                               cLower.find("+y") != std::string::npos || cLower.find("up") != std::string::npos) {
+                        outHints.HasNormalConvention = true;
+                        outHints.FlipNormalY = false;
+                    }
+                } else if (TryParseJsonBoolAfterKey(content, "flipNormalY", flipFlag) ||
+                           TryParseJsonBoolAfterKey(content, "flipY", flipFlag)) {
+                    outHints.HasNormalConvention = true;
+                    outHints.FlipNormalY = flipFlag;
+                }
+            }
         }
+
+        if (outHints.HasScale) {
+            // Quixel Megascans JSON records displacementScale in centimeters (e.g. 3.093897 cm) and physicalSize in meters.
+            outHints.IsMegascansUnits = hasMegascansMarker || (outHints.RawDisplacementScale > 0.5f);
+            const float dispMeters = outHints.IsMegascansUnits
+                ? (outHints.RawDisplacementScale * 0.01f)
+                : outHints.RawDisplacementScale;
+            outHints.DisplacementMagnitudeMeters = std::clamp(dispMeters, 0.0f, 2.0f);
+            const float uvScale = dispMeters / std::max(outHints.PhysicalSizeMeters, 0.05f);
+            outHints.CalibratedHeightScaleUV = std::clamp(uvScale, 0.005f, 0.12f);
+        }
+        return outHints.HasScale || outHints.HasBias || outHints.HasNormalConvention || hasPhysicalSize;
+    }
+
+    bool DetectNormalYConventionFromTextures(
+        const std::filesystem::path& normalPath,
+        const std::filesystem::path& optionalHeightPath,
+        const std::filesystem::path& /*optionalAoOrOrmPath*/,
+        bool& outFlipNormalY,
+        float& outCorrelation) {
+        outFlipNormalY = false;
+        outCorrelation = 0.0f;
+        if (normalPath.empty()) return false;
+
+        const auto tokens = AssetImportCommon::SplitLowerTokens(PathToUtf8(normalPath.stem()));
+        if (AssetImportCommon::HasAnyToken(tokens, { "normaldx", "dx", "directx" })) {
+            outFlipNormalY = true;
+            outCorrelation = -1.0f;
+            return true;
+        }
+        if (AssetImportCommon::HasAnyToken(tokens, { "normalgl", "gl", "opengl" })) {
+            outFlipNormalY = false;
+            outCorrelation = 1.0f;
+            return true;
+        }
+
+        if (optionalHeightPath.empty()) return false;
+
+        uint32_t nw = 0u, nh = 0u, hw = 0u, hh = 0u;
+        std::vector<uint8_t> nPix, hPix;
+        std::string err;
+        if (!LoadDecodedRGBA8(normalPath, 256u, false, nw, nh, nPix, err) ||
+            !LoadDecodedRGBA8(optionalHeightPath, 256u, false, hw, hh, hPix, err)) {
+            return false;
+        }
+        if (nw < 3u || nh < 3u || hw < 3u || hh < 3u) return false;
+
+        // Cross-check ny (= (G/255)*2 - 1) against image-downward dH/dy_img:
+        // OpenGL (+Y up) yields positive correlation (ny * dH > 0); DirectX (-Y down) yields negative correlation.
+        double dotSum = 0.0;
+        double nyEnergy = 0.0;
+        double dhEnergy = 0.0;
+        for (uint32_t y = 1u; y + 1u < hw; ++y) {
+            if (y >= nh) break;
+            const uint32_t hy = std::min(hh - 2u, static_cast<uint32_t>((static_cast<uint64_t>(y) * hh) / nh));
+            if (hy == 0u || hy + 1u >= hh) continue;
+            for (uint32_t x = 0u; x < nw; ++x) {
+                const uint32_t hx = std::min(hw - 1u, static_cast<uint32_t>((static_cast<uint64_t>(x) * hw) / nw));
+                const float ny = (static_cast<float>(nPix[(static_cast<size_t>(y) * nw + x) * 4u + 1u]) / 255.0f) * 2.0f - 1.0f;
+                const float hUp = static_cast<float>(hPix[(static_cast<size_t>(hy - 1u) * hw + hx) * 4u]) / 255.0f;
+                const float hDn = static_cast<float>(hPix[(static_cast<size_t>(hy + 1u) * hw + hx) * 4u]) / 255.0f;
+                const float dh = (hDn - hUp) * 0.5f;
+                dotSum += static_cast<double>(ny) * static_cast<double>(dh);
+                nyEnergy += static_cast<double>(ny) * static_cast<double>(ny);
+                dhEnergy += static_cast<double>(dh) * static_cast<double>(dh);
+            }
+        }
+        const double denom = std::sqrt(nyEnergy * dhEnergy);
+        if (denom <= 1e-9) return false;
+        outCorrelation = static_cast<float>(dotSum / denom);
+        if (std::abs(outCorrelation) < 0.02f) return false;
+        outFlipNormalY = (outCorrelation < 0.0f);
+        return true;
+    }
+
+    bool TryExtractJsonDisplacementHints(
+        const std::filesystem::path& sourceDir,
+        float& outDisplacementScale,
+        float& outDisplacementBias,
+        bool& outHasScale,
+        bool& outHasBias) {
+        MaterialPackDisplacementHints hints{};
+        TryExtractMaterialPackHints(sourceDir, hints);
+        outHasScale = hints.HasScale;
+        outHasBias = hints.HasBias;
+        if (hints.HasScale) outDisplacementScale = hints.DisplacementMagnitudeMeters;
+        if (hints.HasBias) outDisplacementBias = hints.DisplacementBias;
         return outHasScale || outHasBias;
     }
 

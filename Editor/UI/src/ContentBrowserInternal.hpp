@@ -53,6 +53,7 @@ namespace Kite {
         static auto& OnOpenMaterialGraph(ContentBrowserPanel& p) { return p.m_OnOpenMaterialGraphCallback; }
         static auto& OnOpenMaterialInstance(ContentBrowserPanel& p) { return p.m_OnOpenMaterialInstanceCallback; }
         static auto& OnOpenFlatMaterialInStudio(ContentBrowserPanel& p) { return p.m_OnOpenFlatMaterialInStudioCallback; }
+        static auto& OnConvertFlatMaterialToInstance(ContentBrowserPanel& p) { return p.m_OnConvertFlatMaterialToInstanceCallback; }
         static auto& OnOpenAnimationStudio(ContentBrowserPanel& p) { return p.m_OnOpenAnimationStudioCallback; }
         static auto& OnImportModel(ContentBrowserPanel& p) { return p.m_OnImportModelCallback; }
         static auto& OnImportMaterialPack(ContentBrowserPanel& p) { return p.m_OnImportMaterialPackCallback; }

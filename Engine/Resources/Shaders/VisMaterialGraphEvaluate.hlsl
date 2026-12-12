@@ -238,9 +238,12 @@ float3 KiteComputePrevWorldNormalFromInstance(GPUInstanceData inst, float3 local
     return (lenSq > 1e-12) ? (nrmWS * rsqrt(lenSq)) : float3(0.0, 1.0, 0.0);
 }
 
+#ifndef KITE_SAFE_NORMAL_DEFINED
+#define KITE_SAFE_NORMAL_DEFINED 1
 float3 KiteSafeNormal(float3 value, float3 fallback) {
     return dot(value, value) > 1e-12 ? normalize(value) : fallback;
 }
+#endif
 
 void KiteComputeOrthonormalTBN(
     float3 worldNormal,

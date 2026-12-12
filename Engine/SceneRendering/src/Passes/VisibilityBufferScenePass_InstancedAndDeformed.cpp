@@ -10,8 +10,11 @@ namespace Kite::Passes {
     using namespace Kite::Passes::Detail;
 
     namespace {
-        CullMode ResolveGraphCullMode(const MaterialGraphReadyGeneration& gen) {
-            if (!gen.Program.Graph.Warnings.empty() || !gen.Resources.Warnings.empty()) {
+        CullMode ResolveGraphCullMode(const MaterialGraphReadyGeneration& gen,
+                                      std::span<const RenderGraphTextureOverride> texOverrides,
+                                      std::span<const RenderProceduralTextureOverride> procOverrides) {
+            if (!gen.Program.Graph.Warnings.empty() ||
+                HasUnresolvedGraphResourceWarnings(gen, texOverrides, procOverrides)) {
                 return CullMode::None;
             }
             if (gen.Program.CullMode == "Back") return CullMode::Back;
@@ -50,7 +53,7 @@ namespace Kite::Passes {
                 }
                 if (mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native) {
                     surf = ResolveGraphSurfaceType(*mgGen);
-                    cull = ResolveGraphCullMode(*mgGen);
+                    cull = ResolveGraphCullMode(*mgGen, matDesc.GraphTextureOverrides, matDesc.ProceduralTextureOverrides);
                 }
             } else if (const auto& rhiMat = matDesc.RHIMaterialAsset) {
                 surf = rhiMat->GetSurfaceType();
@@ -121,7 +124,7 @@ namespace Kite::Passes {
                 }
                 if (mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native) {
                     surf = ResolveGraphSurfaceType(*mgGen);
-                    cull = ResolveGraphCullMode(*mgGen);
+                    cull = ResolveGraphCullMode(*mgGen, matRec.GraphTextureOverrides, matRec.ProceduralTextureOverrides);
                 }
             } else {
                 const ResolvedSurface resolved = MaterialResolver::Resolve(matRec);
@@ -138,7 +141,8 @@ namespace Kite::Passes {
                 ((mgGen->Native->HasVisWPOPass && mgGen->Native->VisWPORasterVSBytecode.IsValid()) ||
                  (surf == SurfaceType::Cutout && mgGen->Native->HasVisCutoutPass &&
                   mgGen->Native->VisCutoutGraphPSBytecode.IsValid())) &&
-                mgGen->Program.Graph.Warnings.empty() && mgGen->Resources.Warnings.empty();
+                mgGen->Program.Graph.Warnings.empty() &&
+                !HasUnresolvedGraphResourceWarnings(*mgGen, matRec.GraphTextureOverrides, matRec.ProceduralTextureOverrides);
 
             if (isSpecializedGraphSlot) {
                 const uint32_t h32 = mgGen->Native->VisMaterialEvalLayoutHash32;
@@ -244,7 +248,7 @@ namespace Kite::Passes {
                 if (mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native) {
                     ResolvedSurface baseSurface{};
                     baseSurface.Surface = ResolveGraphSurfaceType(*mgGen);
-                    baseSurface.Cull = ResolveGraphCullMode(*mgGen);
+                    baseSurface.Cull = ResolveGraphCullMode(*mgGen, matRec.GraphTextureOverrides, matRec.ProceduralTextureOverrides);
                     baseSurface.RenderQueue = (baseSurface.Surface == SurfaceType::Transparent) ? 3000
                         : (baseSurface.Surface == SurfaceType::Additive) ? 3100
                         : (baseSurface.Surface == SurfaceType::Cutout) ? 2450 : 2000;

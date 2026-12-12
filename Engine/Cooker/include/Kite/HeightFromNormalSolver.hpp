@@ -48,6 +48,32 @@ namespace Kite {
             std::string& outError,
             const HeightFromNormalOptions& options = {});
 
+        struct MaterialPackDisplacementHints {
+            bool HasScale = false;
+            bool HasBias = false;
+            bool IsMegascansUnits = false;
+            float RawDisplacementScale = 0.0f;
+            float PhysicalSizeMeters = 1.0f;
+            float DisplacementMagnitudeMeters = 0.0f;
+            float CalibratedHeightScaleUV = 0.03f;
+            float DisplacementBias = 0.5f;
+            bool HasNormalConvention = false;
+            bool FlipNormalY = false;
+        };
+
+        /// Extracts physical unit-calibrated displacement & normal-Y hints from Megascans JSON / glTF files.
+        bool TryExtractMaterialPackHints(
+            const std::filesystem::path& sourceDir,
+            MaterialPackDisplacementHints& outHints);
+
+        /// Auto-detects DirectX (-Y, outFlipNormalY=true) vs OpenGL (+Y, outFlipNormalY=false) normal convention.
+        bool DetectNormalYConventionFromTextures(
+            const std::filesystem::path& normalPath,
+            const std::filesystem::path& optionalHeightPath,
+            const std::filesystem::path& optionalAoOrOrmPath,
+            bool& outFlipNormalY,
+            float& outCorrelation);
+
         /// Scans a material pack directory for JSON/glTF displacementScale and displacementBias hints.
         bool TryExtractJsonDisplacementHints(
             const std::filesystem::path& sourceDir,

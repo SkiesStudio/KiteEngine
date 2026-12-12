@@ -382,6 +382,8 @@ namespace Kite {
                         if (!entry.Dependencies.empty()) {
                             entry.LastAttemptFingerprint += ":" + ComputeFingerprint(entry.Dependencies.front(), entry.Dependencies);
                         }
+                    } else if (const auto* builtinDoc = BuiltinMasterMaterials::FindBuiltin(key.ShaderPath)) {
+                        entry.LastAttemptFingerprint = "builtin:" + std::to_string(builtinDoc->Identity) + ":" + builtinDoc->Name;
                     } else {
                         entry.LastAttemptFingerprint = ComputeFingerprint(resolvedNative, entry.Dependencies);
                     }

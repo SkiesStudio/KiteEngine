@@ -52,6 +52,26 @@ Material {
     occlusionMap: ""
     occlusionStrength: 1
 
+    // Height, POM & Displacement (M51)
+    heightMap: "textures/Grass_Patchy/Grass_Patchy_H.png"
+    useHeightMap: true
+    reliefMode: "Auto"
+    heightScale: 0.03
+    parallaxMinSteps: 8
+    parallaxMaxSteps: 32
+    parallaxReferencePlane: 0.5
+    pomSelfShadowStrength: 0.65
+    displacementMagnitude: 0.03
+    displacementCenter: 0.5
+    packORMHeightInAlpha: false
+    flipNormalY: false
+    specular: 0.5
+    microShadowStrength: 0.75
+    specularAAStrength: 0.5
+    enablePOMPixelDepthOffset: false
+    pixelDepthOffsetScale: 1
+    materialShadingModel: "DefaultLit"
+
     // Emission & UV Scaling
     emissionColor: [ 0 , 0 , 0 ]
     emissionIntensity: 0

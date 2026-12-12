@@ -534,6 +534,7 @@ private:
     void OpenMaterialGraphDocument(const std::filesystem::path& path);
     bool OpenMaterialGraphResolved(const std::filesystem::path& resolvedPath);
     void OpenFlatMaterialInStudioTab(const std::filesystem::path& path, const Kite::MaterialComponent* component = nullptr);
+    void ConvertFlatMaterialToStandardInstance(const std::filesystem::path& path, const Kite::MaterialComponent* component = nullptr);
     void OpenAnimationDocument(const std::filesystem::path& path);
 
     WorkspaceTab* FindWorkspaceTab(uint64_t tabID);

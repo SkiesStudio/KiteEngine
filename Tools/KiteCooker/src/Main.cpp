@@ -91,7 +91,8 @@ namespace {
             << "  --texture-dir <relDir>      Override copied texture dir relative to AssetDir\n"
             << "  --albedo/--normal/--roughness/--metallic/--ao/--emissive/--orm/--height <file>\n"
             << "  --relief-mode <None|ParallaxOcclusion|NaniteTessellation|Auto>\n"
-            << "  --height-scale <0..0.25> / --disp-mag <0..2> / --disp-center <0..1> / --height-from-normal / --pack-orm-height-alpha\n"
+            << "  --height-scale <0..0.25> / --disp-mag <0..2> / --disp-center <0..1> / --height-from-normal / --auto-relief / --pack-orm-height-alpha\n"
+            << "  --flip-normal-y / --normal-convention <auto|gl|dx|opengl|directx>\n"
             << "  --no-textures / --copy-all-textures / --no-split-submeshes / --skip-existing\n"
             << "  --prefab [relPath]          Create reusable Prefab .kiteasset (default: prefabs/<Name>.kiteasset)\n"
             << "  --scene <path.kitescene>    Instantiate imported asset/prefab into target scene\n"
@@ -107,7 +108,8 @@ namespace {
             << "  --texture-dir <relDir>      Override copied texture dir (default: textures/<Name>)\n"
             << "  --albedo/--normal/--roughness/--metallic/--ao/--emissive/--orm/--height <file>\n"
             << "  --relief-mode <None|ParallaxOcclusion|NaniteTessellation|Auto>\n"
-            << "  --height-scale <0..0.25> / --disp-mag <0..2> / --disp-center <0..1> / --height-from-normal / --pack-orm-height-alpha\n"
+            << "  --height-scale <0..0.25> / --disp-mag <0..2> / --disp-center <0..1> / --height-from-normal / --auto-relief / --pack-orm-height-alpha\n"
+            << "  --flip-normal-y / --normal-convention <auto|gl|dx|opengl|directx>\n"
             << "  --parent <mat.kiteasset>    Create MaterialInstance inheriting Parent Master/Instance\n"
             << "  --uv-tiling <u,v>           Texture UV tiling (default: 1,1)\n"
             << "  --uv-offset <u,v>           Texture UV offset (default: 0,0)\n"
@@ -767,8 +769,20 @@ namespace {
                 req.DisplacementCenterOverride = v;
             } else if (arg == "--height-from-normal") {
                 req.HeightFromNormal = true;
+            } else if (arg == "--auto-relief") {
+                req.AutoRelief = true;
             } else if (arg == "--pack-orm-height-alpha") {
                 req.PackORMHeightInAlpha = true;
+            } else if (arg == "--flip-normal-y") {
+                req.FlipNormalYOverride = true;
+            } else if (arg == "--normal-convention") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                const std::string lower = ToLowerAscii(val);
+                if (lower == "auto") req.FlipNormalYOverride.reset();
+                else if (lower == "gl" || lower == "opengl") req.FlipNormalYOverride = false;
+                else if (lower == "dx" || lower == "directx") req.FlipNormalYOverride = true;
+                else return 2;
             } else if (arg == "--descriptors") {
                 req.CreateTextureDescriptors = true;
             } else if (arg == "--copy-all-textures") {

@@ -4110,3 +4110,32 @@ if(KITE_BUILD_EDITOR AND TARGET KiteEditorUI)
     )
     set_tests_properties(KiteM51StudioPreviewTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 360)
 endif()
+
+add_executable(KiteMasterMaterialsAndFabImportTests
+    src/Test_MasterMaterialsAndFabImport.cpp
+)
+target_link_libraries(KiteMasterMaterialsAndFabImportTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteMasterMaterialsAndFabImportTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteMasterMaterialsAndFabImportTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteMasterMaterialsAndFabImportTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteMasterMaterialsAndFabImportTests
+    COMMAND KiteMasterMaterialsAndFabImportTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteMasterMaterialsAndFabImportTests PROPERTIES LABELS "material;cooker;cpu;m51" TIMEOUT 180)
+add_test(
+    NAME KiteMasterMaterialsAndFabImportTests_GPU
+    COMMAND KiteMasterMaterialsAndFabImportTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteMasterMaterialsAndFabImportTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 360)

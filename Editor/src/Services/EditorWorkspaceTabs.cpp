@@ -1,4 +1,6 @@
 #include "EditorServicePreamble.hpp"
+#include <Kite/BuiltinMasterMaterials.hpp>
+#include <Kite/MaterialInstance.hpp>
 
 void EditorLayer::OpenUICanvasDesigner(const std::filesystem::path& path) {
     if (!path.empty()) {
@@ -387,15 +389,24 @@ void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path,
         resolvedMat.DepthWrite
     });
 
-    if (resolvedMat.SurfaceType != Kite::SurfaceType::Opaque) {
+    const bool hasRelief =
+        resolvedMat.UseHeightMap && !resolvedMat.HeightPath.empty() &&
+        resolvedMat.ReliefMode != Kite::MaterialReliefMode::None;
+    const bool hasDisplacement = hasRelief && resolvedMat.DisplacementMagnitude > 1e-5f;
+    const bool needsOpacity = resolvedMat.SurfaceType != Kite::SurfaceType::Opaque;
+    if (needsOpacity || hasRelief) {
         if (const auto* masterDef = seeder.Registry().Find("PBRMasterOutput")) {
             size_t bestSig = 0;
             size_t bestPinCount = SIZE_MAX;
             for (size_t i = 0; i < masterDef->Signatures.size(); ++i) {
                 const auto& sig = masterDef->Signatures[i];
-                const bool hasOpacity = std::any_of(sig.Inputs.begin(), sig.Inputs.end(),
-                    [](const auto& pin) { return pin.Name == "Opacity"; });
-                if (hasOpacity && sig.Inputs.size() < bestPinCount) {
+                auto hasPin = [&](std::string_view n) {
+                    return std::any_of(sig.Inputs.begin(), sig.Inputs.end(),
+                        [&](const auto& pin) { return pin.Name == n; });
+                };
+                if (needsOpacity && !hasPin("Opacity")) continue;
+                if (hasRelief && (!hasPin("PixelDepthOffset") || !hasPin("Displacement"))) continue;
+                if (sig.Inputs.size() < bestPinCount) {
                     bestPinCount = sig.Inputs.size();
                     bestSig = i;
                 }
@@ -421,7 +432,7 @@ void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path,
          resolvedMat.EmissionColor.b > 0.001f);
     const bool usesEmissiveMap = hasEmission && resolvedMat.UseEmissiveMap && !resolvedMat.EmissivePath.empty();
     const bool anyTexture =
-        usesAlbedoMap || usesORM || usesMetallicMap || usesRoughnessMap || usesNormalMap || usesAOMap || usesEmissiveMap;
+        usesAlbedoMap || usesORM || usesMetallicMap || usesRoughnessMap || usesNormalMap || usesAOMap || usesEmissiveMap || hasRelief;
 
     constexpr float kSourceX = 160.0f;
     constexpr float kHelperX = 440.0f;
@@ -429,23 +440,42 @@ void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path,
     constexpr float kTextureStepY = 140.0f;
     constexpr float kConstStepY = 90.0f;
 
+    std::optional<Kite::MaterialGraphEndpoint> baseUvPin;
     std::optional<Kite::MaterialGraphEndpoint> uvSourcePin;
+    std::optional<Kite::MaterialGraphEndpoint> pomShadowPin;
     if (anyTexture) {
         const bool customUV =
             std::abs(resolvedMat.UVScale.x - 1.0f) > 1e-4f ||
             std::abs(resolvedMat.UVScale.y - 1.0f) > 1e-4f ||
             std::abs(resolvedMat.UVOffset.x) > 1e-4f ||
             std::abs(resolvedMat.UVOffset.y) > 1e-4f;
-        const uint64_t uvNodeID = seeder.AddNode("InputUV", {customUV ? -280.0f : -60.0f, 200.0f});
+        const uint64_t uvNodeID = seeder.AddNode("InputUV", {customUV ? -340.0f : -200.0f, 200.0f});
         uvSourcePin = Kite::MaterialGraphEndpoint{uvNodeID, "uv"};
         if (customUV) {
-            const uint64_t tilingID = seeder.AddNode("TilingAndOffset", {-80.0f, 200.0f});
+            const uint64_t tilingID = seeder.AddNode("TilingAndOffset", {-180.0f, 200.0f});
             seeder.SetPinDefault(tilingID, "tiling", Kite::MaterialValue{
                 Kite::MaterialValueType::Float2, {resolvedMat.UVScale.x, resolvedMat.UVScale.y}});
             seeder.SetPinDefault(tilingID, "offset", Kite::MaterialValue{
                 Kite::MaterialValueType::Float2, {resolvedMat.UVOffset.x, resolvedMat.UVOffset.y}});
             seeder.ConnectPins(*uvSourcePin, {tilingID, "uv"});
             uvSourcePin = Kite::MaterialGraphEndpoint{tilingID, "uv"};
+        }
+        baseUvPin = uvSourcePin;
+        if (hasRelief) {
+            const uint64_t pomID = seeder.AddNode("ParallaxOcclusionMapping", {-20.0f, 200.0f});
+            seeder.SetNodeProperty(pomID, "texturePath", resolvedMat.HeightPath);
+            seeder.SetNodeProperty(pomID, "colorSpace", std::string("Linear"));
+            seeder.SetNodeProperty(pomID, "sampler", std::string("LinearRepeat"));
+            seeder.SetNodeProperty(pomID, "fallback", std::string("White"));
+            seeder.SetPinDefault(pomID, "heightScale", Kite::MaterialValue{Kite::MaterialValueType::Float, {resolvedMat.HeightScale}});
+            seeder.SetPinDefault(pomID, "minSteps", Kite::MaterialValue{Kite::MaterialValueType::Float, {static_cast<float>(resolvedMat.ParallaxMinSteps)}});
+            seeder.SetPinDefault(pomID, "maxSteps", Kite::MaterialValue{Kite::MaterialValueType::Float, {static_cast<float>(resolvedMat.ParallaxMaxSteps)}});
+            seeder.SetPinDefault(pomID, "referencePlane", Kite::MaterialValue{Kite::MaterialValueType::Float, {resolvedMat.ParallaxReferencePlane}});
+            seeder.SetPinDefault(pomID, "selfShadowStrength", Kite::MaterialValue{Kite::MaterialValueType::Float, {resolvedMat.POMSelfShadowStrength}});
+            seeder.ConnectPins(*uvSourcePin, {pomID, "uv"});
+            seeder.ConnectPins({pomID, "worldDepthOffset"}, {1, "PixelDepthOffset"});
+            uvSourcePin = Kite::MaterialGraphEndpoint{pomID, "uv"};
+            pomShadowPin = Kite::MaterialGraphEndpoint{pomID, "shadowFactor"};
         }
     }
 
@@ -581,8 +611,39 @@ void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path,
         const uint64_t normalTexID = addTexture(resolvedMat.NormalPath, "Linear", nextY);
         const uint64_t unpackID = seeder.AddNode("UnpackNormal", {kHelperX, nextY});
         seeder.ConnectPins({normalTexID, "rgb"}, {unpackID, "rgb"});
-        seeder.ConnectPins({unpackID, "normal"}, {1, "Normal"});
+        if (resolvedMat.FlipNormalY) {
+            usedPostHelperColumn = true;
+            const uint64_t splitID = seeder.AddNode("Split", {kPostHelperX - 80.0f, nextY});
+            const uint64_t negID = seeder.AddNode("Multiply", {kPostHelperX + 10.0f, nextY + 25.0f});
+            const uint64_t combID = seeder.AddNode("Combine", {kPostHelperX + 95.0f, nextY});
+            seeder.SetPinDefault(negID, "b", Kite::MaterialValue{Kite::MaterialValueType::Float, {-1.0f}});
+            seeder.ConnectPins({unpackID, "normal"}, {splitID, "in"});
+            seeder.ConnectPins({splitID, "g"}, {negID, "a"});
+            seeder.ConnectPins({splitID, "r"}, {combID, "r"});
+            seeder.ConnectPins({negID, "result"}, {combID, "g"});
+            seeder.ConnectPins({splitID, "b"}, {combID, "b"});
+            seeder.ConnectPins({combID, "rgb"}, {1, "Normal"});
+        } else {
+            seeder.ConnectPins({unpackID, "normal"}, {1, "Normal"});
+        }
         nextY += kTextureStepY;
+    }
+
+    if (hasDisplacement && baseUvPin) {
+        const uint64_t lodID = seeder.AddNode("SampleTexture2DLOD", {kSourceX, nextY});
+        seeder.SetNodeProperty(lodID, "texturePath", resolvedMat.HeightPath);
+        seeder.SetNodeProperty(lodID, "colorSpace", std::string("Linear"));
+        seeder.SetNodeProperty(lodID, "sampler", std::string("LinearRepeat"));
+        seeder.SetNodeProperty(lodID, "fallback", std::string("White"));
+        seeder.ConnectPins(*baseUvPin, {lodID, "uv"});
+        seeder.ConnectPins({lodID, "a"}, {1, "Displacement"});
+        const uint64_t magID = addFloatConst(resolvedMat.DisplacementMagnitude, kHelperX, nextY);
+        const uint64_t cenID = addFloatConst(resolvedMat.DisplacementCenter, kHelperX, nextY + 45.0f);
+        seeder.ConnectPins({magID, "value"}, {1, "DisplacementMagnitude"});
+        seeder.ConnectPins({cenID, "value"}, {1, "DisplacementCenter"});
+        nextY += kTextureStepY;
+    } else if (pomShadowPin && !usesAOMap && !usesORM) {
+        seeder.ConnectPins(*pomShadowPin, {1, "AO"});
     }
 
     if (hasEmission) {
@@ -602,6 +663,111 @@ void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path,
     targetTab.MaterialPanel->OpenSeededDocument(
         seeder.Document(),
         "Converted Material '" + baseName + "' to Material Graph Studio draft (Save As to persist)");
+}
+
+void EditorLayer::ConvertFlatMaterialToStandardInstance(const std::filesystem::path& path, const Kite::MaterialComponent* component) {
+    Kite::MaterialComponent resolvedMat;
+    if (component) {
+        resolvedMat = *component;
+    } else if (!path.empty()) {
+        Kite::SceneHierarchyPanel::LoadMaterialAsset(path, resolvedMat);
+    }
+
+    const auto* stdMaster = Kite::BuiltinMasterMaterials::FindBuiltin(Kite::BuiltinMasterMaterials::kStandardPBR);
+    const std::string baseName = !path.empty() ? Kite::PathToUtf8(path.stem()) : "EntityMaterial";
+    Kite::MaterialInstanceDocument inst = Kite::MaterialInstanceCodec::Create(
+        baseName + "_MI",
+        Kite::BuiltinMasterMaterials::kStandardPBR,
+        stdMaster ? stdMaster->Identity : 0ull);
+    inst.Identity = static_cast<uint64_t>(Kite::UUID());
+
+    if (resolvedMat.SurfaceType != Kite::SurfaceType::Opaque) {
+        inst.SurfaceTypeOverride = Kite::SurfaceTypeToString(resolvedMat.SurfaceType);
+    }
+    if (resolvedMat.CullMode != Kite::CullMode::Back) {
+        inst.CullModeOverride = Kite::CullModeToString(resolvedMat.CullMode);
+    }
+    if (!resolvedMat.DepthWrite) {
+        inst.DepthWriteOverride = false;
+    }
+
+    auto setF1 = [&](const char* k, float v) {
+        inst.ScalarOverrides[k] = { Kite::MaterialValueType::Float, { v } };
+    };
+    auto setF2 = [&](const char* k, glm::vec2 v) {
+        inst.ScalarOverrides[k] = { Kite::MaterialValueType::Float2, { v.x, v.y } };
+    };
+    auto setF3 = [&](const char* k, glm::vec3 v) {
+        inst.ScalarOverrides[k] = { Kite::MaterialValueType::Float3, { v.x, v.y, v.z } };
+    };
+
+    if (resolvedMat.UseAlbedoMap && !resolvedMat.AlbedoPath.empty()) {
+        inst.TextureOverrides["AlbedoMap"] = resolvedMat.AlbedoPath;
+        inst.StaticSwitchOverrides["UseAlbedoMap"] = true;
+        setF3("BaseColorTint", glm::vec3(resolvedMat.AlbedoColor));
+    } else {
+        setF3("BaseColor", glm::vec3(resolvedMat.AlbedoColor));
+    }
+
+    if (resolvedMat.UseNormalMap && !resolvedMat.NormalPath.empty()) {
+        inst.TextureOverrides["NormalMap"] = resolvedMat.NormalPath;
+        inst.StaticSwitchOverrides["UseNormalMap"] = true;
+        inst.StaticSwitchOverrides["FlipNormalY"] = resolvedMat.FlipNormalY;
+    }
+
+    const bool usesORM =
+        (resolvedMat.TextureMode == Kite::TextureMode::PackedORM || resolvedMat.UseORMMap) &&
+        !resolvedMat.ORMPath.empty();
+    if (usesORM) {
+        inst.TextureOverrides["ORMMap"] = resolvedMat.ORMPath;
+        inst.StaticSwitchOverrides["UseORMMap"] = true;
+    }
+
+    if (resolvedMat.UseEmissiveMap && !resolvedMat.EmissivePath.empty()) {
+        inst.TextureOverrides["EmissiveMap"] = resolvedMat.EmissivePath;
+        inst.StaticSwitchOverrides["UseEmissiveMap"] = true;
+    }
+
+    if (resolvedMat.UseHeightMap && !resolvedMat.HeightPath.empty()) {
+        inst.TextureOverrides["HeightMap"] = resolvedMat.HeightPath;
+        const bool wantPom = (resolvedMat.ReliefMode == Kite::MaterialReliefMode::ParallaxOcclusion ||
+                              resolvedMat.ReliefMode == Kite::MaterialReliefMode::Auto);
+        const bool wantDisp = (resolvedMat.ReliefMode == Kite::MaterialReliefMode::NaniteTessellation ||
+                               (resolvedMat.ReliefMode == Kite::MaterialReliefMode::Auto && resolvedMat.DisplacementMagnitude > 1e-5f));
+        inst.StaticSwitchOverrides["EnableParallaxOcclusion"] = wantPom;
+        inst.StaticSwitchOverrides["EnableDisplacement"] = wantDisp;
+    }
+
+    setF2("UVTiling", resolvedMat.UVScale);
+    setF2("UVOffset", resolvedMat.UVOffset);
+    setF1("Roughness", resolvedMat.Roughness);
+    setF1("Metallic", resolvedMat.Metallic);
+    setF1("AOStrength", resolvedMat.AOStrength);
+    setF1("NormalStrength", resolvedMat.NormalStrength);
+    setF3("EmissiveColor", resolvedMat.EmissionColor);
+    setF1("EmissiveIntensity", resolvedMat.EmissionIntensity);
+    setF1("HeightScale", resolvedMat.HeightScale);
+    setF1("ParallaxMinSteps", static_cast<float>(resolvedMat.ParallaxMinSteps));
+    setF1("ParallaxMaxSteps", static_cast<float>(resolvedMat.ParallaxMaxSteps));
+    setF1("ParallaxReferencePlane", resolvedMat.ParallaxReferencePlane);
+    setF1("POMSelfShadowStrength", resolvedMat.POMSelfShadowStrength);
+    setF1("DisplacementMagnitude", resolvedMat.DisplacementMagnitude);
+    setF1("DisplacementCenter", resolvedMat.DisplacementCenter);
+
+    std::filesystem::path outDir = !path.empty() ? path.parent_path() : (Kite::FileSystem::GetAssetDirectory() / "materials");
+    std::error_code ec;
+    std::filesystem::create_directories(outDir, ec);
+    std::filesystem::path destPath = outDir / (baseName + "_MI.kiteasset");
+    int suffix = 1;
+    while (std::filesystem::exists(destPath, ec)) {
+        destPath = outDir / (baseName + "_MI_" + std::to_string(suffix++) + ".kiteasset");
+    }
+
+    std::string err;
+    if (Kite::MaterialInstanceCodec::Save(destPath, inst, &err)) {
+        m_ContentBrowserPanel.RefreshThumbnails();
+        OpenMaterialInstanceDocument(destPath);
+    }
 }
 
 void EditorLayer::CloseWorkspaceTab(uint64_t tabID) {

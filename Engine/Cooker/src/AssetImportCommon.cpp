@@ -272,6 +272,11 @@ namespace {
         const auto tokens = SplitLowerTokens(PathToUtf8(path.stem()));
         if (HasAnyToken(tokens, { "orm", "arm", "occlusionroughnessmetallic", "roughnessmetallic" })) return "ORM";
         if (HasAnyToken(tokens, { "normalgl", "normaldx", "normal", "nrm", "nor", "norm" })) return "Normal";
+        if (tokens.size() >= 2u &&
+            (tokens.back() == "dx" || tokens.back() == "directx" || tokens.back() == "gl" || tokens.back() == "opengl") &&
+            tokens[tokens.size() - 2u] == "n") {
+            return "Normal";
+        }
         if (HasAnyToken(tokens, { "basecolor", "albedo", "diffuse", "diff", "color", "col", "bc" })) return "Albedo";
         if (HasAnyToken(tokens, { "roughness", "rough", "rgh" })) return "Roughness";
         if (HasAnyToken(tokens, { "metallic", "metalness", "metal", "met" })) return "Metallic";
@@ -410,6 +415,68 @@ namespace {
         return true;
     }
 
+    std::filesystem::path FindGltfHeightTextureInFile(const std::filesystem::path& gltfPath) {
+        std::error_code ec;
+        if (std::filesystem::file_size(gltfPath, ec) > (8u * 1024u * 1024u)) return {};
+        const std::string raw = FileSystem::ReadTextFile(gltfPath);
+        if (raw.empty()) return {};
+
+        const size_t imagesKey = raw.find("\"images\"");
+        if (imagesKey == std::string::npos) return {};
+        const size_t arrStart = raw.find('[', imagesKey);
+        if (arrStart == std::string::npos) return {};
+
+        int bracketDepth = 0;
+        size_t pos = arrStart;
+        size_t objStart = std::string::npos;
+        int braceDepth = 0;
+        bool inStr = false;
+        for (; pos < raw.size(); ++pos) {
+            const char c = raw[pos];
+            if (c == '"' && (pos == 0u || raw[pos - 1u] != '\\')) {
+                inStr = !inStr;
+                continue;
+            }
+            if (inStr) continue;
+            if (c == '[' && braceDepth == 0) ++bracketDepth;
+            else if (c == ']' && braceDepth == 0) {
+                if (--bracketDepth <= 0) break;
+            } else if (c == '{') {
+                if (braceDepth++ == 0) objStart = pos;
+            } else if (c == '}') {
+                if (--braceDepth == 0 && objStart != std::string::npos) {
+                    const std::string_view obj(raw.data() + objStart, pos - objStart + 1u);
+                    const std::string objLower = ToLowerAscii(obj);
+                    const bool isHeightExtra =
+                        objLower.find("\"textureslot\"") != std::string::npos &&
+                        (objLower.find("heighttexture") != std::string::npos ||
+                         objLower.find("displacement") != std::string::npos);
+                    const bool isDispCompression =
+                        objLower.find("\"compression\"") != std::string::npos &&
+                        objLower.find("displacement") != std::string::npos;
+                    if (isHeightExtra || isDispCompression) {
+                        const size_t uriKey = obj.find("\"uri\"");
+                        if (uriKey != std::string_view::npos) {
+                            const size_t colon = obj.find(':', uriKey + 5u);
+                            const size_t q1 = (colon != std::string_view::npos) ? obj.find('"', colon + 1u) : std::string_view::npos;
+                            const size_t q2 = (q1 != std::string_view::npos) ? obj.find('"', q1 + 1u) : std::string_view::npos;
+                            if (q1 != std::string_view::npos && q2 != std::string_view::npos && q2 > q1 + 1u) {
+                                std::string uri(obj.substr(q1 + 1u, q2 - q1 - 1u));
+                                const std::filesystem::path candidate = (gltfPath.parent_path() / PathFromUtf8(uri)).lexically_normal();
+                                if (std::filesystem::is_regular_file(candidate, ec) &&
+                                    IsSupportedTextureExt(NormalizedExt(candidate))) {
+                                    return candidate;
+                                }
+                            }
+                        }
+                    }
+                    objStart = std::string::npos;
+                }
+            }
+        }
+        return {};
+    }
+
     void DiscoverPBRTextures(const std::filesystem::path& sourcePath,
                              const std::filesystem::path& selectedModel,
                              const std::filesystem::path& texDestDir,
@@ -458,12 +525,34 @@ namespace {
         if (importTextures && !sourcePath.empty()) {
             if (std::filesystem::is_directory(sourcePath, ec)) {
                 std::vector<std::filesystem::path> files;
+                std::vector<std::filesystem::path> gltfFiles;
                 for (std::filesystem::recursive_directory_iterator it(sourcePath, std::filesystem::directory_options::skip_permission_denied, ec), end;
                      it != end; it.increment(ec)) {
-                    if (!ec && it->is_regular_file(ec)) files.push_back(it->path());
+                    if (!ec && it->is_regular_file(ec)) {
+                        files.push_back(it->path());
+                        if (NormalizedExt(it->path()) == ".gltf") {
+                            gltfFiles.push_back(it->path());
+                        }
+                    }
                 }
                 std::sort(files.begin(), files.end());
+                std::sort(gltfFiles.begin(), gltfFiles.end());
                 for (const auto& f : files) considerFile(f);
+                for (const auto& gf : gltfFiles) {
+                    const std::filesystem::path gltfHeight = FindGltfHeightTextureInFile(gf);
+                    if (!gltfHeight.empty()) {
+                        bestBySlot["Height"] = gltfHeight;
+                        bestScores["Height"] = 1000;
+                        auto removePath = [&](std::vector<std::filesystem::path>& vec) {
+                            vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const std::filesystem::path& p) {
+                                return SameExistingFile(p, gltfHeight) || p == gltfHeight;
+                            }), vec.end());
+                        };
+                        removePath(extraCandidates);
+                        removePath(outIgnored);
+                        break;
+                    }
+                }
             } else if (!selectedModel.empty()) {
                 const std::string stemLower = ToLowerAscii(PathToUtf8(selectedModel.stem()));
                 const auto parent = selectedModel.parent_path();
@@ -731,6 +820,7 @@ namespace {
         lines.push_back(albedoCol.str());
         lines.push_back("      NormalPath: " + mat.NormalPath);
         lines.push_back("      UseNormalMap: " + std::string(mat.UseNormalMap ? "true" : "false"));
+        lines.push_back("      FlipNormalY: " + std::string(mat.FlipNormalY ? "true" : "false"));
         lines.push_back("      NormalStrength: " + std::to_string(mat.NormalStrength));
         lines.push_back("      RoughnessPath: " + mat.RoughnessPath);
         lines.push_back("      UseRoughnessMap: " + std::string(mat.UseRoughnessMap ? "true" : "false"));

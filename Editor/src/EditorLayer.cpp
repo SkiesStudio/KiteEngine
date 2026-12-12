@@ -226,6 +226,9 @@ void EditorLayer::OnAttach() {
     m_ContentBrowserPanel.SetOpenFlatMaterialInStudioCallback([this](const std::filesystem::path& path) {
         OpenFlatMaterialInStudioTab(path, nullptr);
     });
+    m_ContentBrowserPanel.SetConvertFlatMaterialToInstanceCallback([this](const std::filesystem::path& path) {
+        ConvertFlatMaterialToStandardInstance(path, nullptr);
+    });
     m_ContentBrowserPanel.SetOpenAnimationStudioCallback([this](const std::filesystem::path& path) {
         OpenAnimationDocument(path);
     });

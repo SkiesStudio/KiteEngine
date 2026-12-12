@@ -40,6 +40,7 @@ namespace Kite {
         bool UseAlbedoMap = false;
         std::string NormalPath;
         bool UseNormalMap = false;
+        bool FlipNormalY = false;
         float NormalStrength = 1.0f;
         std::string RoughnessPath;
         bool UseRoughnessMap = false;

@@ -64,7 +64,8 @@ namespace Kite::Passes {
                         : (mgGen->Program.SurfaceType == "Transparent") ? SurfaceType::Transparent
                         : (mgGen->Program.SurfaceType == "Additive") ? SurfaceType::Additive
                         : SurfaceType::Opaque;
-                    if (mgGen->Program.Graph.Warnings.empty() && mgGen->Resources.Warnings.empty()) {
+                    if (mgGen->Program.Graph.Warnings.empty() &&
+                        !HasUnresolvedGraphResourceWarnings(*mgGen, matRec.GraphTextureOverrides, matRec.ProceduralTextureOverrides)) {
                         cull = (mgGen->Program.CullMode == "Back") ? CullMode::Back
                             : (mgGen->Program.CullMode == "Front") ? CullMode::Front
                             : CullMode::None;
@@ -83,7 +84,8 @@ namespace Kite::Passes {
                 ((mgGen->Native->HasVisWPOPass && mgGen->Native->VisWPORasterVSBytecode.IsValid()) ||
                  (surf == SurfaceType::Cutout && mgGen->Native->HasVisCutoutPass &&
                   mgGen->Native->VisCutoutGraphPSBytecode.IsValid())) &&
-                mgGen->Program.Graph.Warnings.empty() && mgGen->Resources.Warnings.empty();
+                mgGen->Program.Graph.Warnings.empty() &&
+                !HasUnresolvedGraphResourceWarnings(*mgGen, matRec.GraphTextureOverrides, matRec.ProceduralTextureOverrides);
             if (isSpecializedGraphSlot) {
                 const uint32_t h32 = mgGen->Native->VisMaterialEvalLayoutHash32;
                 uint32_t slot = UINT32_MAX;

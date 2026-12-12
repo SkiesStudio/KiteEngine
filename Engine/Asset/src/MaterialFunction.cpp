@@ -570,8 +570,9 @@ namespace {
         doc.Nodes.push_back(MakeFnBuiltin(11, "Combine", { T::Float, T::Float, T::Float, T::Float }));
         doc.Nodes.push_back(MakeFnBuiltin(12, "Abs", { T::Float3 }));
         doc.Nodes.push_back(MakeFnBuiltin(13, "Max", { T::Float, T::Float }));
-        doc.Nodes.push_back(MakeFnBuiltin(14, "Power", { T::Float3, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(14, "Power", { T::Float3, T::Float3 }));
         doc.Nodes.push_back(MakeFnConst(15, T::Float3, { 1.0f, 1.0f, 1.0f }));
+        doc.Nodes.push_back(MakeFnBuiltin(24, "Multiply", { T::Float3, T::Float }));
         doc.Nodes.push_back(MakeFnBuiltin(16, "Dot", { T::Float3, T::Float3 }));
         doc.Nodes.push_back(MakeFnConst(17, T::Float, { 1e-5f }));
         doc.Nodes.push_back(MakeFnBuiltin(18, "Max", { T::Float, T::Float }));
@@ -592,7 +593,7 @@ namespace {
             { { 9, "rg" }, { 20, "value" } }, { { 10, "rg" }, { 21, "value" } }, { { 11, "rg" }, { 22, "value" } },
             { { 2, "value" }, { 12, "x" } },
             { { 4, "value" }, { 13, "a" } }, { { 5, "value" }, { 13, "b" } },
-            { { 12, "result" }, { 14, "base" } }, { { 13, "result" }, { 14, "exponent" } },
+            { { 12, "result" }, { 14, "base" } }, { { 15, "value" }, { 24, "a" } }, { { 13, "result" }, { 24, "b" } }, { { 24, "result" }, { 14, "exponent" } },
             { { 14, "result" }, { 16, "a" } }, { { 15, "value" }, { 16, "b" } },
             { { 16, "result" }, { 18, "a" } }, { { 17, "value" }, { 18, "b" } },
             { { 14, "result" }, { 19, "a" } }, { { 18, "result" }, { 19, "b" } },
@@ -622,8 +623,8 @@ namespace {
 
         doc.Nodes.push_back(MakeFnConst(5, T::Float, { 0.37f }));
         doc.Nodes.push_back(MakeFnBuiltin(6, "Multiply", { T::Float, T::Float }));
-        doc.Nodes.push_back(MakeFnBuiltin(7, "SimplexNoise", {}));
-        doc.Nodes.push_back(MakeFnBuiltin(8, "SimplexNoise", {}));
+        doc.Nodes.push_back(MakeFnBuiltin(7, "SimplexNoise", { T::Float2, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(8, "SimplexNoise", { T::Float2, T::Float }));
         doc.Nodes.push_back(MakeFnBuiltin(9, "Add", { T::Float, T::Float }));
         doc.Nodes.push_back(MakeFnConst(10, T::Float, { 0.5f }));
         doc.Nodes.push_back(MakeFnBuiltin(11, "Multiply", { T::Float, T::Float }));
@@ -640,8 +641,8 @@ namespace {
 
         doc.Connections = {
             { { 3, "value" }, { 6, "a" } }, { { 5, "value" }, { 6, "b" } },
-            { { 1, "value" }, { 7, "uv" } }, { { 3, "value" }, { 7, "scale" } },
-            { { 1, "value" }, { 8, "uv" } }, { { 6, "result" }, { 8, "scale" } },
+            { { 1, "value" }, { 7, "position" } }, { { 3, "value" }, { 7, "scale" } },
+            { { 1, "value" }, { 8, "position" } }, { { 6, "result" }, { 8, "scale" } },
             { { 7, "value" }, { 9, "a" } }, { { 8, "value" }, { 9, "b" } },
             { { 9, "result" }, { 11, "a" } }, { { 10, "value" }, { 11, "b" } },
             { { 11, "result" }, { 12, "x" } },

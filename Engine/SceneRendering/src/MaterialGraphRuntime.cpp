@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace Kite {
 namespace {
@@ -597,10 +598,7 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
                     generation.Program.Graph.Warnings.front().Message;
             }
         }
-        if (!generation.Resources.Warnings.empty()) {
-            surface->Surface.Fallback = true;
-            surface->Surface.Diagnostic = generation.Resources.Warnings.front().Code + ": " + generation.Resources.Warnings.front().Message;
-        }
+        std::unordered_set<uint64_t> overriddenNodeIDs;
         std::array<std::shared_ptr<const RHI::RHITexture>, 16> inlineTextures{};
         std::vector<std::shared_ptr<const RHI::RHITexture>> overflowTextures;
         for (auto& texture : surface->Textures) {
@@ -614,9 +612,12 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
                     texture.Native = native.Texture;
 
                     std::string hlslParamName;
+                    uint64_t hlslNodeId = 0ull;
                     for (const auto& graphTex : generation.Program.Graph.Textures) {
-                        if (graphTex.TextureSymbol == native.Symbol || graphTex.SlotName == texture.SlotName) {
+                        if (graphTex.TextureSymbol == native.Symbol ||
+                            (!texture.SlotName.empty() && graphTex.SlotName == texture.SlotName)) {
                             hlslParamName = graphTex.ParameterName;
+                            hlslNodeId = graphTex.NodeID;
                             break;
                         }
                     }
@@ -628,6 +629,9 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
                              (!hlslParamName.empty() && iov.ParameterName == hlslParamName))) {
                             texture.ResolvedPath = iov.TexturePath;
                             texture.Native.reset();
+                            if (hlslNodeId != 0ull) {
+                                overriddenNodeIDs.insert(hlslNodeId);
+                            }
                             uint64_t pathHash = 14695981039346656037ull;
                             for (unsigned char c : iov.TexturePath) {
                                 pathHash = (pathHash ^ c) * 1099511628211ull;
@@ -643,6 +647,9 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
                         if (ov.Texture && ov.Texture->IsValid() && !ov.SlotName.empty() &&
                             (ov.SlotName == texture.SlotName || ov.SlotName == native.Symbol)) {
                             texture.Native = ov.Texture;
+                            if (hlslNodeId != 0ull) {
+                                overriddenNodeIDs.insert(hlslNodeId);
+                            }
                             surface->Surface.Generation =
                                 (surface->Surface.Generation ^ (ov.ContentRevision + 0x9e3779b97f4a7c15ull)) * 1099511628211ull;
                             if (!surface->Surface.Generation) {
@@ -654,6 +661,18 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
                     break;
                 }
             }
+        }
+        for (const auto& warning : generation.Resources.Warnings) {
+            if (warning.Code == "MG_TEXTURE_FALLBACK" &&
+                warning.NodeID != 0ull &&
+                overriddenNodeIDs.contains(warning.NodeID)) {
+                continue;
+            }
+            surface->Surface.Fallback = true;
+            if (surface->Surface.Diagnostic.empty()) {
+                surface->Surface.Diagnostic = warning.Code + ": " + warning.Message;
+            }
+            break;
         }
         if (generation.Target.Native) {
             const bool allBound = std::all_of(surface->Textures.begin(), surface->Textures.end(),

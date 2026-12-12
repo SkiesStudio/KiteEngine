@@ -499,78 +499,114 @@ namespace Kite {
                     if (!dispFrom && !hasNonZeroDefault(dispPin) && !magFrom && !hasNonZeroDefault(magPin)) {
                         return;
                     }
-                    auto tryConstOrParamNode = [&](uint64_t nodeID, float& outVal, bool& outIsParam) -> bool {
-                        outIsParam = false;
-                        for (const auto& n : d.Nodes) {
-                            if (n.ID != nodeID) continue;
-                            if (n.Type == "Constant") {
-                                for (const auto& prop : n.Properties) {
-                                    if (prop.Name == "value" && std::holds_alternative<MaterialValue>(prop.Value)) {
-                                        const auto& mv = std::get<MaterialValue>(prop.Value);
-                                        if (!mv.Components.empty()) {
-                                            outVal = mv.Components[0];
-                                            return true;
+                    auto tryConstOrParamNode = [&](uint64_t rootNodeID, float& outVal, bool& outIsParam) -> bool {
+                        auto evalRec = [&](auto& self, uint64_t nodeID, int depth, float& val, bool& isParam) -> bool {
+                            if (depth > 16) return false;
+                            for (const auto& n : d.Nodes) {
+                                if (n.ID != nodeID) continue;
+                                if (n.Type == "Constant") {
+                                    for (const auto& prop : n.Properties) {
+                                        if (prop.Name == "value" && std::holds_alternative<MaterialValue>(prop.Value)) {
+                                            const auto& mv = std::get<MaterialValue>(prop.Value);
+                                            if (!mv.Components.empty()) {
+                                                val = mv.Components[0];
+                                                isParam = false;
+                                                return true;
+                                            }
                                         }
                                     }
-                                }
-                            } else if (n.Type == "ParameterRef") {
-                                outIsParam = true;
-                                std::string paramName;
-                                for (const auto& attr : n.Attributes) {
-                                    if (attr.Name == "parameter" && std::holds_alternative<std::string>(attr.Value)) {
-                                        paramName = std::get<std::string>(attr.Value);
-                                        break;
-                                    }
-                                }
-                                if (paramName.empty()) {
-                                    for (const auto& prop : n.Properties) {
-                                        if (prop.Name == "parameter" && std::holds_alternative<std::string>(prop.Value)) {
-                                            paramName = std::get<std::string>(prop.Value);
+                                } else if (n.Type == "ParameterRef") {
+                                    isParam = true;
+                                    std::string paramName;
+                                    for (const auto& attr : n.Attributes) {
+                                        if (attr.Name == "parameter" && std::holds_alternative<std::string>(attr.Value)) {
+                                            paramName = std::get<std::string>(attr.Value);
                                             break;
                                         }
                                     }
+                                    if (paramName.empty()) {
+                                        for (const auto& prop : n.Properties) {
+                                            if (prop.Name == "parameter" && std::holds_alternative<std::string>(prop.Value)) {
+                                                paramName = std::get<std::string>(prop.Value);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if (!paramName.empty()) {
+                                        if (ovPrimary) {
+                                            if (auto it = ovPrimary->find(paramName);
+                                                it != ovPrimary->end() && !it->second.Components.empty()) {
+                                                val = it->second.Components[0];
+                                                return true;
+                                            }
+                                        }
+                                        if (ovSecondary) {
+                                            if (auto it = ovSecondary->find(paramName);
+                                                it != ovSecondary->end() && !it->second.Components.empty()) {
+                                                val = it->second.Components[0];
+                                                return true;
+                                            }
+                                        }
+                                        for (const auto& p : d.Parameters) {
+                                            if (p.Name == paramName && !p.Default.Components.empty()) {
+                                                val = p.Default.Components[0];
+                                                return true;
+                                            }
+                                        }
+                                    }
+                                } else if (n.Type == "StaticSwitch") {
+                                    bool takeTrue = false;
+                                    for (const auto& prop : n.Properties) {
+                                        if (prop.Name == "defaultValue") {
+                                            if (const auto* b = std::get_if<bool>(&prop.Value)) {
+                                                takeTrue = *b;
+                                            }
+                                            break;
+                                        }
+                                    }
+                                    const std::string_view activePin = takeTrue ? "true" : "false";
+                                    for (const auto& c : d.Connections) {
+                                        if (c.To.NodeID == n.ID && c.To.Pin == activePin) {
+                                            return self(self, c.From.NodeID, depth + 1, val, isParam);
+                                        }
+                                    }
+                                    for (const auto& inp : n.Inputs) {
+                                        if (inp.Name == activePin && inp.Default && !inp.Default->Components.empty()) {
+                                            val = inp.Default->Components[0];
+                                            isParam = false;
+                                            return true;
+                                        }
+                                    }
                                 }
-                                if (!paramName.empty()) {
-                                    if (ovPrimary) {
-                                        if (auto it = ovPrimary->find(paramName);
-                                            it != ovPrimary->end() && !it->second.Components.empty()) {
-                                            outVal = it->second.Components[0];
-                                            return true;
-                                        }
-                                    }
-                                    if (ovSecondary) {
-                                        if (auto it = ovSecondary->find(paramName);
-                                            it != ovSecondary->end() && !it->second.Components.empty()) {
-                                            outVal = it->second.Components[0];
-                                            return true;
-                                        }
-                                    }
-                                    for (const auto& p : d.Parameters) {
-                                        if (p.Name == paramName && !p.Default.Components.empty()) {
-                                            outVal = p.Default.Components[0];
-                                            return true;
-                                        }
-                                    }
-                                }
+                                break;
                             }
-                        }
-                        return false;
+                            return false;
+                        };
+                        outIsParam = false;
+                        return evalRec(evalRec, rootNodeID, 0, outVal, outIsParam);
                     };
                     float magVal = 0.25f;
-                    bool resolvedParamZero = false;
+                    bool resolvedZero = false;
                     if (magFrom) {
                         float v = 0.25f;
                         bool isParam = false;
                         if (tryConstOrParamNode(*magFrom, v, isParam)) {
                             magVal = std::max(0.0f, std::abs(v));
-                            if (isParam && magVal <= 1e-6f) {
-                                resolvedParamZero = true;
+                            if (magVal <= 1e-6f) {
+                                resolvedZero = true;
                             }
                         }
                     } else if (magPin && magPin->Default && !magPin->Default->Components.empty()) {
                         magVal = std::max(0.0f, std::abs(magPin->Default->Components[0]));
+                        if (magVal <= 1e-6f && dispFrom) {
+                            float dv = 0.0f;
+                            bool dIsParam = false;
+                            if (tryConstOrParamNode(*dispFrom, dv, dIsParam) && !dIsParam && std::abs(dv) <= 1e-6f) {
+                                resolvedZero = true;
+                            }
+                        }
                     }
-                    if (resolvedParamZero) {
+                    if (resolvedZero) {
                         usesDisplacement = false;
                         dispMagHint = 0.0f;
                         return;

@@ -44,7 +44,9 @@ namespace Kite {
         std::optional<float> DisplacementMagnitudeOverride;
         std::optional<float> DisplacementCenterOverride;
         bool HeightFromNormal = false;                 // Synthesize Height from Normal via periodic Poisson solver
+        bool AutoRelief = false;                       // Auto-synthesize Height & enable ReliefMode=Auto when missing height
         bool PackORMHeightInAlpha = false;             // Pack Height [0..250] into ORM.a (leaving 255 as legacy sentinel)
+        std::optional<bool> FlipNormalYOverride;       // Optional explicit DirectX (-Y) normal green-channel flip override
 
         // Optional Master Graph/Instance inheritance (writes MaterialInstance instead of flat Material)
         std::filesystem::path ParentMaterialPath;
@@ -65,6 +67,8 @@ namespace Kite {
         bool DryRun = false;
         bool IsMaterialInstance = false;
         bool SynthesizedHeightFromNormal = false;
+        bool FlipNormalY = false;
+        float NormalYCorrelation = 0.0f;
         std::string ErrorMessage;
 
         std::filesystem::path ProjectPath;

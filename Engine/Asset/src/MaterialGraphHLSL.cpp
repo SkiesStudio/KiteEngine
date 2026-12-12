@@ -809,6 +809,12 @@ namespace {
             }
         }
         source.UsesSceneDepth = usesSceneDepth;
+        declarations << "#ifndef KITE_SAFE_NORMAL_DEFINED\n"
+                     << "#define KITE_SAFE_NORMAL_DEFINED 1\n"
+                     << "float3 KiteSafeNormal(float3 value, float3 fallback) {\n"
+                     << "    return dot(value, value) > 1e-12 ? normalize(value) : fallback;\n"
+                     << "}\n"
+                     << "#endif\n";
         if (usesMaterialAttributes) {
             declarations << BuildMaterialAttributesHelperHLSL();
         }

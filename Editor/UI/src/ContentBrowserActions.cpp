@@ -568,6 +568,9 @@ namespace Kite {
                         fn(path);
                     }
                 }
+                if (!isGraph && ImGui::MenuItem("Convert to M_StandardPBR Instance")) {
+                    if (auto& fn = ContentBrowserAccess::OnConvertFlatMaterialToInstance(panel)) fn(path);
+                }
                 if (isGraph && ImGui::MenuItem("Create Material Instance")) {
                     std::string storedRef = PathToUtf8(path);
                     FileSystem::MakeAssetReference(path, storedRef);
