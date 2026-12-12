@@ -75,7 +75,8 @@ def main():
             scene = ("Scene: PartitionFixture\nWorldPartition:\n  Version: 1\n  WorldUUID: 88\n"
                      "  Enabled: true\n  CellSizeMeters: 256\n  StreamInRadiusMeters: 130\n"
                      "  StreamOutRadiusMeters: 175\n  Layers:\n    - Id: 4\n"
-                     "      Name: Gameplay\n      SavePolicy: Persistent\nEntities:\n")
+                     "      Name: Gameplay\n      SavePolicy: Persistent\n"
+                     "    - Id: 5\n      Name: Props\n      SavePolicy: Persistent\nEntities:\n")
             for x in range(-2, 3):
                 for z in range(-2, 3):
                     uid = 100 + (x + 2) * 5 + z + 2
@@ -83,9 +84,12 @@ def main():
                               "    TransformComponent:\n"
                               f"      Translation: [{x*256+5}, 0, {z*256+5}]\n"
                               "      Rotation: [1, 0, 0, 0]\n      Scale: [1, 1, 1]\n"
-                              "    WorldPartitionGroupComponent:\n      WorldPartitionLayer: 4\n"
+                              f"    WorldPartitionGroupComponent:\n      WorldPartitionLayer: {4 + uid % 2}\n"
                               "    RigidBody3D:\n      MotionType: Static\n      IsDynamic: false\n      Mass: 1\n"
                               "    CollisionShape3D:\n      ShapeType: Box\n      HalfExtent: [1, 0.5, 1]\n")
+                    if uid == 100:
+                        scene += ("    KitePlugin_746573742f41:\n      Schema: 1\n      Required: false\n"
+                                  "      EntityReferences: false\n      Payload: 41\n")
         if "kite.vehicle" in CASES[case]:
             scene = (ROOT / "Plugins/Vehicle/Content/Scenes/SampleVehicle.kitescene").read_text(encoding="utf-8")
         if "project.mover" in CASES[case]:
@@ -219,6 +223,22 @@ def main():
             text = run(case + "-cells", [player, "--rhi=dx12", "--no-fallback", "--verify-world-partition"],
                        exported, timeout=100)
             assert "WORLD_PARTITION strict=1 cells=25 store_only=1" in text
+            for operation, mode, backend in [("save", 2, "dx12"), ("restore", 3, "vulkan")]:
+                text = run(case + "-" + operation, [player, "--rhi=" + backend, "--no-fallback",
+                           "--verify-world-" + operation], exported, timeout=100)
+                assert f"WORLD_RECOVERY visits=400 generation=1 drained=1 mode={mode}" in text
+                assert "WORLD_PARTITION strict=1 cells=400 store_only=1" in text
+                journal = (exported / "Saved/PartitionVerification/fixture-88.kws").read_bytes()
+                checksum, body = journal.split(b"\n", 1)
+                assert hashlib.sha256(body).hexdigest() == checksum.decode("ascii")
+                assert b"Tag: persisted" in body and b"KitePlugin_746573742f41:" in body
+                records = re.findall(rb"^(\d+) (-?\d+) (-?\d+) (\d+) \d+$", body, re.M)
+                expected = [(100 + i, i // 5 - 2, i % 5 - 2, 4 + i % 2) for i in range(25)]
+                assert [tuple(map(int, r)) for r in records] == expected
+                if operation == "save":
+                    saved_journal = journal
+                else:
+                    assert journal == saved_journal, "Restore changed the save file"
         # Missing package/project must fail before GPU startup.
         pak = exported / "Data.kitepak"; hidden = exported / "Data.kitepak.hidden"
         pak.rename(hidden)

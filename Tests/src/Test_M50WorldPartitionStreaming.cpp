@@ -550,6 +550,73 @@ void CookedRecovery() {
     std::filesystem::remove_all(dir);
     std::cout << "M50-23 KTPK inventory, pressure, cancellation, invalidation, save as, play and undo PASS\n";
 }
+
+void Traversal() {
+    std::string input = Header();
+    for (int x = -2; x <= 2; ++x)
+        for (int z = -2; z <= 2; ++z)
+            input += Record(100 + (x + 2) * 5 + z + 2, x * 256 + 5, z * 256 + 5);
+    std::string error;
+    WorldBuild cooked;
+    Check(WorldPartitionBuilder::Build(input, cooked, error) && cooked.Manifest.Cells.size() == 25, "grid");
+    int handles = 0, callbacks = 0, releases = 0;
+    uint64_t accepted = 0;
+    WorldServices services;
+    services.Dispatch = [](auto f) { f(); };
+    services.Read = [&](const auto& cell, auto world, auto revision) {
+        LiveWorldCell data;
+        if (!WorldCellContainer::Decode(cooked.Files.at(cell.Path), data, error) || world != data.World ||
+            revision != cooked.Manifest.Revision) return WorldRead{WorldFailure::Corrupt};
+        return WorldRead{{}, std::move(data.Payload.SceneDeltaText)};
+    };
+    services.Prepare = [&](auto, auto, Entity, WorldRelease& release) {
+        ++callbacks; ++handles;
+        release = [&] { ++releases; --handles; };
+        return true;
+    };
+    services.RenderReady = [&](auto, auto generation) { return generation == accepted; };
+    Scene scene;
+    auto& stream = WorldStream::Attach(scene);
+    Check(stream.Open(cooked.Manifest, services), "route open");
+    std::array source{WorldSource{1, {50000,0,0}}};
+    uint64_t prior = 0;
+    for (int step = 0; step < 50; ++step) {
+        int i = step % 25;
+        auto key = WorldCellKey{{i/5 - 2, i%5 - 2},0};
+        const auto id = uint64_t(100 + i);
+        auto ticket = stream.RequestDestination(key, 32);
+        for (int tick = 0; tick < 8 && !stream.Ready(key, false); ++tick) stream.Pump(source);
+        Check(stream.Ready(key, false) && !stream.Ready(key) &&
+              stream.Poll(ticket) == DestinationState::Pending, "delayed representation");
+        if (prior) Check(stream.Resolve(88, prior) && handles == 2, "old collision support");
+        accepted = stream.Status(key).Generation;
+        stream.Pump(source);
+        Check(stream.Poll(ticket) == DestinationState::Ready, "generation receipt");
+        source[0].Position = {key.Tile.X * 256.0 + 5, 0, key.Tile.Z * 256.0 + 5};
+        stream.Release(ticket);
+        for (int tick = 0; tick < 3; ++tick) stream.Pump(source);
+        Check(stream.Resolve(88,id) && (!prior || !stream.Resolve(88,prior)) &&
+              scene.GetRegistry().view<IDComponent>().size() == 1 && handles == 1, "per-step inventory");
+        prior = id;
+    }
+    const WorldCellKey remote{{-2,-2},0};
+    std::array pair{source[0], WorldSource{2, {-507,0,-507}}};
+    accepted = 0;
+    for (int i = 0; i < 6 && !stream.Ready(remote, false); ++i) stream.Pump(pair);
+    Check(stream.Ready(remote, false) && stream.Resolve(88, 100) && stream.Resolve(88,prior) &&
+          handles == 2, "two distant anchors");
+    accepted = stream.Status({{2,2},0}).Generation;
+    stream.Pump(source);
+    Check(!stream.Resolve(88,100) && stream.Resolve(88,prior) && handles == 1, "remove second anchor");
+    auto missing = stream.RequestDestination(Key(0), 4);
+    for (int tick = 0; tick < 6; ++tick) stream.Pump(source);
+    Check(stream.Poll(missing) == DestinationState::Failed && stream.Resolve(88,prior), "deadline rollback");
+    stream.Release(missing);
+    stream.Stop();
+    Check(callbacks == releases && !handles && !stream.Planner().Bytes() &&
+          scene.GetRegistry().view<IDComponent>().empty(), "final inventory");
+    std::cout << "M50-24 traversals=2 delayed coverage, teleport rollback, receipts=" << releases << " PASS\n";
+}
 }
 
 int main() {
@@ -565,6 +632,7 @@ int main() {
         Container();
         Builder();
         CookedRecovery();
+        Traversal();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';
