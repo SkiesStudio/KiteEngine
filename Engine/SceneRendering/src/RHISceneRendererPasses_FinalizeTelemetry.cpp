@@ -360,7 +360,8 @@ namespace Kite {
             fs.DrawList.Stats.TotalTransparentCandidates,
             fs.DrawList.Stats.CulledTransparentCount,
             fs.DrawList.Stats.OpaqueBatchCount,
-            fs.DrawList.Stats.OpaqueInstancedDrawsSaved
+            fs.DrawList.Stats.OpaqueInstancedDrawsSaved,
+            fs.DrawList.Stats.MeshCulling
         };
 
         viewCtx.Diagnostics().SetEffectiveRoute(BuildEffectiveRouteReport(

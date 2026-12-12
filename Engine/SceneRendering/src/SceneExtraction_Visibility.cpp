@@ -1,5 +1,7 @@
 #include "SceneExtraction_Visibility.hpp"
 #include <Kite/Scene.hpp>
+#include <Kite/MeshCulling.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 
 #include <algorithm>
@@ -28,24 +30,32 @@ namespace Kite::Detail::SceneExtract {
         };
         const auto& scene = *m_Motion.ScenePtr;
         const auto& reg = *m_Motion.Registry;
-        // Until complete deformation limits are available, never use a
-        // simulation point or the undeformed box as a render bound.
-        if (mesh.MaxWPOExtent != 0 || mesh.RHIMaterialAsset || reg.any_of<MaterialComponent,
-                AnimatorComponent, BoneSocketComponent>(e) || scene.GetTransformHistoryCount() ||
-                m_Motion.HasInterpolatedRigAncestor(e)) return keep();
-        const auto bounds = scene.ComputeEntityWorldBounds(e);
-        if (bounds.Min == bounds.Max) return keep();
-        const auto& transform = reg.get<TransformComponent>(e);
-        const glm::dvec3 raw(transform.WorldMatrix[3]);
-        const auto relative = m_Motion.ApplyOrigin ? transform.GetWorldTranslationD() - m_Motion.ViewOriginD : raw;
-        for (int i = 0; i < 3; ++i) {
-            const double pad = 8.0 * std::numeric_limits<float>::epsilon() *
-                (1.0 + std::abs(raw[i]) + std::abs(relative[i]));
-            const float lo = static_cast<float>(bounds.Min[i] - raw[i] + relative[i] - pad);
-            const float hi = static_cast<float>(bounds.Max[i] - raw[i] + relative[i] + pad);
-            if (!std::isfinite(lo) || !std::isfinite(hi) || lo > hi) return keep();
-            item.Bounds.Min[i] = lo;
-            item.Bounds.Max[i] = hi;
+        // Re-read geometry and presentation poses at extraction time. An
+        // unresolved material or procedural bound must not become a point.
+        glm::vec3 localMin{}, localMax{};
+        if (!scene.TryGetEntityLocalBounds(e, localMin, localMax) || localMin == localMax ||
+            mesh.MaxWPOExtent < 0 || !std::isfinite(mesh.MaxWPOExtent)) return keep();
+        double displacement = 0;
+        if (const auto* material = reg.try_get<MaterialComponent>(e)) {
+            if (material->UseMaterialGraph || material->UseCustomShader || material->MaterialAsset ||
+                material->RHIMaterialAsset || !material->AssetPath.empty()) return keep();
+            displacement = material->DisplacementMagnitude;
+        } else if (mesh.RHIMaterialAsset) {
+            displacement = mesh.RHIMaterialAsset->GetDesc().DisplacementMagnitude;
+        }
+        if (!std::isfinite(displacement) || displacement < 0) return keep();
+        glm::mat4 current, previous;
+        bool history = false;
+        m_Motion.ResolveMotion(e, current, previous, history);
+        MeshCullBounds bounds;
+        if (!SweptMeshBounds(localMin, localMax, current, history ? &previous : nullptr,
+                             displacement + mesh.MaxWPOExtent, bounds)) return keep();
+        for (int axis = 0; axis < 3; ++axis) {
+            const float lo = std::nextafter(float(bounds.Min[axis]), -std::numeric_limits<float>::infinity());
+            const float hi = std::nextafter(float(bounds.Max[axis]), std::numeric_limits<float>::infinity());
+            if (!std::isfinite(lo) || !std::isfinite(hi)) return keep();
+            item.Bounds.Min[axis] = lo;
+            item.Bounds.Max[axis] = hi;
         }
         return item;
     }

@@ -335,16 +335,8 @@ namespace Kite {
         m_SpatialGrid->Remove(entity);
     }
 
-    SpatialBounds Scene::ComputeEntityWorldBounds(entt::entity entity) const {
-        if (!m_Registry.valid(entity) || !m_Registry.all_of<TransformComponent>(entity)) {
-            return {};
-        }
-        const auto& transform = m_Registry.get<TransformComponent>(entity);
-        const glm::mat4& worldMat = transform.WorldMatrix;
-        const glm::vec3 position = glm::vec3(worldMat[3]);
-
-        glm::vec3 localMin(0.0f);
-        glm::vec3 localMax(0.0f);
+    bool Scene::TryGetEntityLocalBounds(entt::entity entity, glm::vec3& localMin, glm::vec3& localMax) const {
+        if (!m_Registry.valid(entity)) return false;
         bool hasLocalBounds = false;
 
         if (m_LocalBoundsProvider && m_LocalBoundsProvider(*this, entity, localMin, localMax)) {
@@ -406,10 +398,24 @@ namespace Kite {
         auto isFiniteVec = [](const glm::vec3& v) {
             return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
         };
-        if (!hasLocalBounds || !isFiniteVec(localMin) || !isFiniteVec(localMax) ||
-            !glm::all(glm::lessThanEqual(localMin, localMax))) {
-            return { position, position };
+        return hasLocalBounds && isFiniteVec(localMin) && isFiniteVec(localMax) &&
+               glm::all(glm::lessThanEqual(localMin, localMax));
+    }
+
+    SpatialBounds Scene::ComputeEntityWorldBounds(entt::entity entity) const {
+        if (!m_Registry.valid(entity) || !m_Registry.all_of<TransformComponent>(entity)) {
+            return {};
         }
+        const auto& transform = m_Registry.get<TransformComponent>(entity);
+        const glm::mat4& worldMat = transform.WorldMatrix;
+        const glm::vec3 position = glm::vec3(worldMat[3]);
+
+        glm::vec3 localMin(0.0f);
+        glm::vec3 localMax(0.0f);
+        auto isFiniteVec = [](const glm::vec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        };
+        if (!TryGetEntityLocalBounds(entity, localMin, localMax)) return { position, position };
 
         const glm::vec3 localCenter = 0.5f * (localMin + localMax);
         const glm::vec3 localExtent = 0.5f * (localMax - localMin);

@@ -294,6 +294,8 @@ namespace Kite::Passes {
         outList.CulledMaterialRecords.clear();
         outList.OpaqueBatches.clear();
         outList.Stats = {};
+        auto& meshStats = outList.Stats.MeshCulling;
+        meshStats = BeginMeshCullStats(world);
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
 
@@ -542,7 +544,11 @@ namespace Kite::Passes {
             const auto entityID = static_cast<entt::entity>(meshInst.EntityID);
             const auto* meshRec = world.FindMeshRecord(meshInst);
             auto mesh = meshRec ? meshRec->NativeView : nullptr;
-            if (!mesh || !mesh->IsValid()) continue;
+            const bool authored = meshIdx < world.MeshExtraction.Candidates;
+            if (!mesh || !mesh->IsValid()) {
+                if (authored) ++meshStats.InstancesUnresolved;
+                continue;
+            }
 
             m_MaterialDiagnostics[meshInst.EntityID] = "";
             glm::mat4 worldMat = meshInst.WorldTransform;
@@ -567,45 +573,24 @@ namespace Kite::Passes {
                     viewW, viewH, deltaTime);
                 selectedLOD = staticSelection->PrimaryLOD;
             }
-            const float minAxisScale = std::max(1e-4f, std::min({
-                glm::length(glm::vec3(worldMat[0])),
-                glm::length(glm::vec3(worldMat[1])),
-                glm::length(glm::vec3(worldMat[2]))
-            }));
-            const float maxDispMargin = std::max(0.0f, std::max(
-                meshInst.MaxDisplacementExtent, world.GetMaterialRecord(meshInst).MaxDisplacementExtent));
-            const float localWpoMargin = (std::max(0.0f, meshInst.MaxWPOExtent) + maxDispMargin) / minAxisScale;
-            glm::vec3 frustumMin = mesh->GetBoundingMin() - glm::vec3(localWpoMargin);
-            glm::vec3 frustumMax = mesh->GetBoundingMax() + glm::vec3(localWpoMargin);
-            for (const auto& sd : world.SplineDeforms) {
-                if (sd.WorldMeshIndex == static_cast<uint32_t>(meshIdx) && sd.Samples && !sd.Samples->empty()) {
-                    const glm::vec3 halfExt = 0.5f * (mesh->GetBoundingMax() - mesh->GetBoundingMin());
-                    const float pad = std::max({ halfExt.x, halfExt.y, halfExt.z }) +
-                                      std::abs(sd.LateralOffset) + std::abs(sd.VerticalOffset) + localWpoMargin;
-                    glm::vec3 sMin(1e30f), sMax(-1e30f);
-                    for (const auto& smp : *sd.Samples) {
-                        const glm::vec3 p(smp.PositionAndArcLength.x, smp.PositionAndArcLength.y, smp.PositionAndArcLength.z);
-                        sMin = glm::min(sMin, p);
-                        sMax = glm::max(sMax, p);
-                    }
-                    frustumMin = sMin - glm::vec3(pad);
-                    frustumMax = sMax + glm::vec3(pad);
-                    break;
+            MeshCullBounds expanded;
+            const bool known = ResolvedMeshBounds(world, meshIdx, mesh->GetBoundingMin(), mesh->GetBoundingMax(), expanded);
+            const auto policy = known ? EvaluateMeshCulling(cullView, expanded,
+                meshInst.MaxDrawDistance, meshInst.MinScreenSizePx) : MeshCullReason::Keep;
+            bool frustumVisible = policy == MeshCullReason::Keep;
+            if (frustumVisible && known) {
+                glm::vec3 lo(expanded.Min), hi(expanded.Max);
+                for (int axis = 0; axis < 3; ++axis) {
+                    lo[axis] = std::nextafter(lo[axis], -std::numeric_limits<float>::infinity());
+                    hi[axis] = std::nextafter(hi[axis], std::numeric_limits<float>::infinity());
                 }
+                frustumVisible = FrustumIntersectsBounds(frustumVP, glm::mat4(1.0f), lo, hi);
             }
-            MeshCullReason policy = MeshCullReason::Keep;
-            if (meshInst.MaxDrawDistance > 0 || meshInst.MinScreenSizePx > 0 ||
-                (meshInst.MinScreenSizePx == 0 && cullView.DefaultMinScreenSizePx > 0)) {
-                policy = EvaluateMeshCulling(cullView, TransformMeshBounds(frustumMin, frustumMax, worldMat),
-                                             meshInst.MaxDrawDistance, meshInst.MinScreenSizePx);
-            }
-            // Other passes can consume culled material records. Only bypass
-            // material work when no such pass needs this instance.
+            if (authored) meshStats.Record(policy, frustumVisible);
+            // Preserve material records for other passes, even for rejected main-view geometry.
             if (policy != MeshCullReason::Keep && !retainCulledForDDGI && !viewInput.Settings.EnableShadows &&
                 !viewInput.Settings.EnableRayTracing && world.ReflectionProbes.empty() && world.PlanarReflectors.empty())
                 continue;
-            const bool frustumVisible = policy == MeshCullReason::Keep &&
-                FrustumIntersectsBounds(frustumVP, worldMat, frustumMin, frustumMax);
             const float actorSubsurfaceKey = (useSSS && nextSubsurfaceKey < (1u << 22) - 1u)
                 ? static_cast<float>(++nextSubsurfaceKey)
                 : 0.0f;

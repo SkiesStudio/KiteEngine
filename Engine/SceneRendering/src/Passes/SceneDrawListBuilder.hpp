@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DDGIPass.hpp"
+#include <Kite/MeshCulling.hpp>
 #include "PassShaderUtils.hpp"
 #include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/DDGIShaderConstants.hpp>
@@ -172,6 +173,7 @@ namespace Kite::Passes {
         uint32_t CulledTransparentCount = 0;
         uint32_t OpaqueBatchCount = 0;
         uint32_t OpaqueInstancedDrawsSaved = 0;
+        MeshCullStats MeshCulling;
     };
 
     struct SceneDrawList {

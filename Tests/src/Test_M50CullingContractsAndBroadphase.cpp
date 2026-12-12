@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <Kite/SceneSpatialGrid.hpp>
 #include <Kite/MeshCulling.hpp>
+#include <limits>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -415,6 +416,88 @@ namespace {
         std::cout << "[M50-04] PASS perspective, orthographic, captures, distance, near plane, ties, viewport, off-axis px="
                   << std::abs(vertical) << '\n';
     }
+
+    void TestConservativeDeformation() {
+        RenderWorld world;
+        auto& mesh = world.Meshes.emplace_back();
+        mesh.WorldTransform = glm::scale(glm::mat4(1), glm::vec3(2, 0.25f, 4));
+        mesh.WorldTransform[3].x = 20;
+        mesh.MaxWPOExtent = 1;
+        std::array<RenderMaterialRecord, 2> materials{};
+        materials[1].UsesDisplacement = true;
+        materials[1].MaxDisplacementExtent = 3.0f;
+        world.SetInstanceSubmeshMaterials(mesh, std::span<const RenderMaterialRecord>(materials));
+        MeshCullBounds bounds;
+        const glm::vec3 lo(-1), hi(1);
+        auto resolve = [&] { return ResolvedMeshBounds(world, 0, lo, hi, bounds); };
+        Require(resolve() && bounds.Min.x <= 10 && bounds.Max.z >= 20 && bounds.Min.y <= -4.25,
+                "Nonuniform WPO and secondary M51 displacement");
+        MeshCullView view;
+        Require(EvaluateMeshCulling(view, bounds, 11, 0) == MeshCullReason::Keep, "Expanded distance survivor");
+        mesh.PrevWorldTransform = glm::translate(glm::mat4(1), glm::vec3(-20,0,0));
+        mesh.HasMotionHistory = true;
+        Require(resolve() && bounds.Min.x <= -25 && bounds.Max.x >= 30, "Both motion endpoints");
+        mesh.HasMotionHistory = false;
+        auto& sweep = world.SplineDeforms.emplace_back();
+        sweep.WorldMeshIndex = 0;
+        sweep.LateralOffset = 3;
+        sweep.VerticalOffset = 2;
+        sweep.ScaleToWidth = true;
+        Require(!resolve(), "Unresolved spline bypasses rejection");
+        auto samples = std::make_shared<std::vector<RenderSplineSampleGPU>>(2);
+        samples->at(0).PositionAndArcLength.x = -32;
+        samples->at(1).PositionAndArcLength.x = 48;
+        samples->at(1).UpAndWidthScale.w = 20;
+        samples->at(0).RightAndHeightScale.w = 5;
+        sweep.Samples = samples;
+        Require(resolve() && bounds.Min.x <= -84 && bounds.Max.x >= 156, "Scaled spline sweep and offsets");
+        world.MaterialTable[1].MaxDisplacementExtent = std::numeric_limits<float>::quiet_NaN();
+        Require(!resolve(), "Unknown displacement keeps the mesh");
+
+        Scene scene;
+        SceneRenderSettings settings;
+        settings.EnableSpatialGridExtraction = true;
+        settings.SpatialGridExtractionThreshold = 0;
+        SceneExtractionOptions options;
+        const std::array views{BoxView(MeshView::Main, {0,0,0}, 10)};
+        options.Settings = &settings;
+        options.MeshViews = views;
+        for (uint64_t i = 1; i <= 6; ++i) {
+            auto e = scene.CreateEntityWithUUID(UUID(i));
+            auto& mc = e.AddComponent<MeshInstance3D>();
+            mc.AssetPath = "builtin:cube";
+            auto& transform = e.GetComponent<TransformComponent>();
+            transform.SetTranslationD({i <= 3 ? 12. : 0., 0., i == 6 ? 4. : -4.});
+            if (i == 2) mc.MaxWPOExtent = 2;
+            if (i == 3) {
+                auto& material = e.AddComponent<MaterialComponent>();
+                material.ReliefMode = MaterialReliefMode::NaniteTessellation;
+                material.DisplacementMagnitude = 2.0f;
+                material.PackORMHeightInAlpha = true;
+            }
+            if (i == 4) mc.MaxDrawDistance = 1;
+            if (i == 5) mc.MinScreenSizePx = 5000;
+        }
+        ExtractRenderWorldInto(scene, world, options);
+        auto stats = BeginMeshCullStats(world);
+        Require(world.Meshes.size() == 5 && !stats.UsedReferenceScan && stats.InstancesCulledByBroadphase == 1,
+                "Deformed grid survivors");
+        view.ClipZO = glm::dmat4(PerspectiveCamera(135, 2).GetProjectionMatrixZO());
+        view.Viewport = {1920,1080};
+        const std::array frustum{SpatialView::FromClipZO(1, view.ClipZO, {})};
+        for (const auto& candidate : world.Meshes) {
+            const auto id = uint64_t(candidate.StableUUID);
+            Require(id >= 2 && id <= 6, "WPO and M51 candidates");
+            if (id == 3) Require(candidate.MaxDisplacementExtent >= 2.0f, "M51 resolved material displacement");
+            const auto box = TransformMeshBounds(glm::vec3(-0.5f), glm::vec3(0.5f), candidate.WorldTransform);
+            stats.Record(EvaluateMeshCulling(view, box, candidate.MaxDrawDistance, candidate.MinScreenSizePx),
+                SceneSpatialGrid::QueryViewMask({glm::vec3(box.Min), glm::vec3(box.Max)}, {}, frustum) != 0);
+        }
+        Require(stats.Reconciles() && stats.InputInstances == 6 && stats.InstancesCulledByDistance == 1 &&
+                stats.InstancesCulledByScreenSize == 1 && stats.InstancesCulledByFrustum == 1 &&
+                stats.InstancesRetained == 2, "Mutually exclusive counters");
+        std::cout << "[M50-05] PASS WPO, scaled motion, spline, M51 displacement, unique input=6 broad=1 distance=1 size=1 frustum=1 retained=2\n";
+    }
 }
 
 int main() {
@@ -432,6 +515,7 @@ int main() {
         TestProjectAndTelemetry();
         TestCandidateUnion();
         TestProjectedBounds();
+        TestConservativeDeformation();
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';
         result = 1;

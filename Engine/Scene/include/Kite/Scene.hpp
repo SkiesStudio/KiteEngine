@@ -229,6 +229,7 @@ namespace Kite {
         void SetEntityLocalBoundsProvider(EntityLocalBoundsProvider provider) {
             m_LocalBoundsProvider = std::move(provider);
         }
+        KITE_API bool TryGetEntityLocalBounds(entt::entity entity, glm::vec3& localMin, glm::vec3& localMax) const;
         KITE_API SpatialBounds ComputeEntityWorldBounds(entt::entity entity) const;
         KITE_API bool SetSimulationScaleSettings(const SimulationScaleSettings& settings);
         SceneSignificance* GetSignificance() noexcept { return m_Significance.get(); }
