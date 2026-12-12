@@ -52,6 +52,11 @@ namespace Kite {
         KITE_API DestinationState Poll(WorldTicket ticket) const;
         KITE_API void Release(WorldTicket ticket);
         KITE_API bool IsOpen() const;
+        KITE_API bool Transfer(uint64_t entity, WorldCellKey destination);
+        KITE_API bool Save(const std::filesystem::path& file, std::string& error,
+                           const std::function<bool()>& cancelled = {});
+        KITE_API bool Restore(const std::filesystem::path& file, std::string& error);
+        KITE_API uint64_t SaveGeneration() const;
         KITE_API WorldStatus Status(WorldCellKey key) const;
         KITE_API WorldPartitionPlanner& Planner();
         KITE_API uint64_t StaleResults() const;

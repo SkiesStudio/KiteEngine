@@ -4,6 +4,9 @@
 #include <Kite/Components.hpp>
 #include <Kite/Log.hpp>
 #include <array>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
@@ -217,6 +220,64 @@ void Host() {
     Check(!WorldStream::Get(scene), "play exit");
     std::cout << "M50-18 destination, vehicle, soft links, isolated region PASS\n";
 }
+
+void Persistence() {
+    auto dir = std::filesystem::temp_directory_path() / ("kite-m50-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(dir);
+    auto file = dir / "save.kws";
+    auto world = Fixture();
+    world.Cells[0].Key.Layer = 4;
+    world.Document.Layers.push_back({4, "Items", true, 0, 1, 0, WorldSavePolicy::Persistent});
+    for (auto& c : world.Cells) c.ExpandedBytes = 65536;
+    WorldServices services;
+    services.Dispatch = [](auto f) { f(); };
+    services.Read = [](auto& c, auto, auto) {
+        return WorldRead{{}, c.Key.Layer ? "Entities:\n  - Entity: 50\n  - Entity: 100\n" :
+                                           "Entities:\n  - Entity: 200\n"};
+    };
+    std::array sources{WorldSource{1}, WorldSource{2, {256,0,0}}};
+    std::string error;
+    auto pump = [&](auto& stream) {
+        for (int i = 0; i < 8; ++i) stream.Pump(sources);
+    };
+    {
+        Scene scene;
+        auto& stream = WorldStream::Attach(scene);
+        Check(stream.Open(world, services), "save open");
+        pump(stream);
+        Check(stream.Ready(Key(0,4)) && stream.Ready(Key(1)), "save ready");
+        scene.GetEntityByUUID(UUID(50)).GetComponent<TransformComponent>().SetTranslationD({262.5,0,0});
+        scene.GetEntityByUUID(UUID(200)).GetComponent<TagComponent>().Tag = "temporary";
+        scene.DestroyEntity(scene.GetEntityByUUID(UUID(100)));
+        Check(stream.Transfer(50, Key(1)), "transfer");
+        auto original = sources;
+        for (auto& source : sources) source.Position.x = -900;
+        pump(stream);
+        Check(!stream.Planner().Bytes() && !scene.GetEntityByUUID(UUID(50)), "capture on eviction");
+        sources = original;
+        Check(stream.Save(file, error) && stream.SaveGeneration() == 1, "first generation");
+        Check(!stream.Save(file, error, [] { return true; }) && stream.SaveGeneration() == 1, "interruption");
+        Check(!stream.Save(file / "bad", error) && stream.SaveGeneration() == 1, "storage failure");
+    }
+    {
+        Scene scene;
+        auto& stream = WorldStream::Attach(scene);
+        ++world.Revision;
+        Check(stream.Open(world, services) && !stream.Restore(file, error), "incompatible revision");
+        --world.Revision;
+        Check(stream.Open(world, services) && stream.Restore(file, error), "restore");
+        pump(stream);
+        auto actor = stream.Resolve(88, 50);
+        Check(actor && actor.GetComponent<TransformComponent>().GetLocalTranslationD().x == 262.5 &&
+              !stream.Resolve(88, 100) && stream.Resolve(88, 200).GetComponent<TagComponent>().Tag != "temporary",
+              "move, tombstone, reset");
+        Check(stream.Save(file, error) && stream.SaveGeneration() == 2, "second generation");
+    }
+    std::filesystem::remove(file);
+    std::filesystem::remove(dir);
+    std::cout << "M50-19 transfer tombstone reset interrupted save and restore PASS\n";
+}
 }
 
 int main() {
@@ -226,6 +287,7 @@ int main() {
         Staging();
         Lifecycle();
         Host();
+        Persistence();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';

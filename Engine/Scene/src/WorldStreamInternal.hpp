@@ -17,6 +17,7 @@ struct WorldStream::Impl {
     };
     struct Group {
         std::vector<uint64_t> Ids;
+        bool Persistent = false;
         std::vector<WorldRelease> Receipts;
         std::map<uint64_t, entt::entity> Handles;
     };
@@ -42,6 +43,14 @@ struct WorldStream::Impl {
         DestinationState State = DestinationState::Pending;
     };
     std::map<uint64_t, Request> Requests;
+    struct Delta {
+        WorldCellKey Cell;
+        WorldRecord Record; // Empty text is a tombstone.
+    };
+    std::map<uint64_t, Delta> Journal;
+    uint64_t SaveSerial = 0;
+    bool Capture(WorldCellKey key, const Slot& slot, std::string& error);
+    bool Overlay(WorldCellKey key, Slot& slot);
     Scene* Owner = nullptr;
     std::map<uint64_t, WorldCellKey> Owners;
     bool Prepare(WorldCellKey key, Slot& slot);

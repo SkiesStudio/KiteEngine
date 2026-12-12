@@ -35,6 +35,8 @@ void WorldStream::Stop() {
     m->Slots.clear();
     m->Services = {};
     m->Requests.clear();
+    m->Journal.clear();
+    m->SaveSerial = 0;
     m->Plan = {};
 }
 
@@ -136,6 +138,11 @@ void WorldStream::Pump(std::span<const WorldSource> sources) {
             slot.Outgoing = true;
             slot.Cancel->store(true);
         } else if (slot.Published) {
+            if (slot.Status.State != WorldState::Retiring &&
+                !m->Capture(key, slot, slot.Status.Reason)) {
+                slot.Status.Failure = WorldFailure::Save;
+                continue;
+            }
             slot.Status.State = WorldState::Retiring;
         } else {
             m->Rollback(slot);

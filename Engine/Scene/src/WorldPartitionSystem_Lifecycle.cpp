@@ -3,6 +3,7 @@
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/ComponentCodec.hpp>
 #include <Kite/Components.hpp>
+#include <Kite/WorldPartitionComponents.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
@@ -49,6 +50,10 @@ Entity WorldStream::Resolve(uint64_t world, uint64_t entity) const {
 }
 
 bool WorldStream::Impl::Prepare(WorldCellKey key, Slot& slot) {
+    if (!Overlay(key, slot)) {
+        Fail(key, WorldFailure::Save, "Invalid saved hierarchy");
+        return false;
+    }
     std::map<uint64_t, Group> groups;
     const auto& records = slot.Records.Entities;
     for (auto& [id, record] : records) {
@@ -68,7 +73,7 @@ bool WorldStream::Impl::Prepare(WorldCellKey key, Slot& slot) {
         slot.Groups.push_back(std::move(group));
     }
     for (auto& [id, record] : records) Owners.emplace(id, key);
-    slot.Status.State = WorldState::Activating;
+    slot.Status.State = slot.Groups.empty() ? WorldState::Resident : WorldState::Activating;
     return true;
 }
 
@@ -85,6 +90,9 @@ bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group) {
     for (auto id : group.Ids) {
         auto src = stage.GetEntityByUUID(UUID(id));
         if (!src || Owner->GetEntityByUUID(UUID(id))) return false;
+        group.Persistent |= Plan.Layers().at(key.Layer).SavePolicy == WorldSavePolicy::Persistent ||
+            Journal.contains(id) || (src.HasComponent<WorldPartitionGroupComponent>() &&
+            src.GetComponent<WorldPartitionGroupComponent>().SavePolicy == WorldSavePolicy::Persistent);
         if (Services.Prepare) {
             WorldRelease release;
             bool ok = Services.Prepare(key, slot.Status.Generation, src, release);
