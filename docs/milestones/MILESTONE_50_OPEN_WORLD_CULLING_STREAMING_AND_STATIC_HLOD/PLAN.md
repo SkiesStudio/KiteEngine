@@ -1,6 +1,6 @@
 # Milestone 50 — Open-World 5-Tier Culling, Live World Partition Streaming & Static Mesh HLOD Plan
 
-**Status — In progress.** Phase 79.0–79.3 · 4 release waves · 8 batches · 16 checkpoints · [32 planned commits](#implementation-commits) · 12 canonical requirements. The [implementation log](IMPLEMENTATION_LOG.md) records Waves 0–2 through M50-COMMIT-24, including the [Strict VFS verification](evidence/wave2/verification.json). Wave 3 starts at M50-COMMIT-25. Release gates remain open. The [architecture](ARCHITECTURE.md) specifies behavior. The [release decision](#release-decision) defines when M50 can be called complete.
+**Status — In progress.** Phase 79.0–79.3 · 4 release waves · 8 batches · 16 checkpoints · [32 planned commits](#implementation-commits) · 12 canonical requirements. The [implementation log](IMPLEMENTATION_LOG.md) records changes 01–30 and the [Wave 3 checks](evidence/wave3/verification.json). The [two sets of timing trials](../../reviews/M50_OPEN_WORLD_SCORECARD.md) on `c6523b29` and `2c5c2934` missed frame and streaming budgets. Release steps 31–32 remain open. See the [release review](../../reviews/M50_CLOSURE_REPORT.md). The [architecture](ARCHITECTURE.md) specifies behavior. The [release decision](#release-decision) defines when M50 can be called complete.
 
 ## 1. Outcome and scope
 
@@ -57,7 +57,7 @@ Each checkpoint has one accountable subsystem, a measurable exit and a reproduci
 
 **Implementation and acceptance.** The ten commits below deliver the current implementation. [Suite C and the packaged fixture](IMPLEMENTATION_LOG.md#wave-2-verification) cover cell discovery, hierarchy publication, edits, eviction and recovery. The checklist for individual commits tracks delivery. Checkpoints remain open wherever a required integration or release workload still needs evidence.
 
-- C1.1 covers complete hierarchies and injected failures. Production subsystem receipt coverage and the mutation time budget still need a full-scene run.
+- C1.1 covers complete hierarchies and injected failures. Production subsystem receipt coverage remains open. The current traversal exceeds the pump budget.
 - C1.2 covers the source API, keyed region edits and a disposable Play copy. A driven vehicle, actual plugin unload, the Editor walkthrough and per-user save controls remain open.
 - C2.1 covers the deterministic fixtures, v1 regression, cancellation at the final publication boundary and Strict VFS. Complete dependency closure across production content and mandatory plugin providers remain open.
 - C2.2 covers the packaged grid with two layers, an unavailable optional plugin, rigid bodies and fresh-process restore. The delayed representation test uses an injected provider. A continuous high-speed route with the complete subsystem inventory remains open.
@@ -68,6 +68,8 @@ Each checkpoint has one accountable subsystem, a measurable exit and a reproduci
 - [ ] **M50-C2.2** · C50-07–09 · Tests. Complete `KiteM50WorldPartitionStreamingTests` introduced in 15 and verify real 5 × 5 Strict VFS traversal in a packaged player without loose source files. Exercise repeated eviction/re-entry, low-memory pressure, teleport rollback, a cancelled save, incompatible save revision, fresh-process restore and editor preview. Compare an independent UUID and subsystem inventory before and after each cycle. Use a delayed test proxy to exercise renderer readiness before Wave 3.
 
 ### Wave 3 — Static proxies, world tools and release
+
+Steps 25–30 track implementation and fixture checks. All four Wave 3 checkpoints remain open for the full production coverage and release checks described below. The [guide](../../guides/OPEN_WORLD_GUIDE.md) covers the current Tier 0 path. The [implementation log](IMPLEMENTATION_LOG.md#wave-3-implementation-and-measured-results) lists limitations.
 
 - [ ] **M50-D1.1** · C50-10 · Core and Cooker. Implement the typed static HLOD container and `StaticMeshHLODBaker` for Tier 0 and optional Tier 1. Bake and validate a mixed district, a mirrored transform, UV seams, shared borders, a mutable building and a neighboring terrain proxy. Rebuild only affected coverage and ancestors after a material, transform or mesh edit. Verify type separation, stale detection, cache hits and the geometry and appearance gates.
 - [ ] **M50-D1.2** · C50-11 · Scene, SceneRendering and Editor. Connect render readiness receipts, immutable snapshot leases, forward/reverse handoffs, selection and shadow invalidation. Add the World Partition panel, build command, debug views and profiler. Delay texture and geometry readiness, reject a snapshot, retire frames out of order and toggle a layer during a swap. Verify no missing or duplicate coverage, stale proxy resurrection or early release.
@@ -221,19 +223,19 @@ Keep the checklist and checkpoint status together. Check a box only after record
 
 **Static proxies and Editor tools**
 
-- [ ] **M50-COMMIT-25** · M50-D1.1 · Requires 14 and 24 · `Invoke-KiteM50Step 25`
+- [x] **M50-COMMIT-25** · M50-D1.1 · Requires 14 and 24 · `Invoke-KiteM50Step 25`
   - `feat(m50): cook typed static HLOD geometry and coverage`
   - Core and Cooker — `StaticHLODContainer.hpp`, `StaticHLODContainer.cpp`, `StaticMeshHLODBaker.cpp`, `Tests/CMakeLists.txt`
   - **Acceptance.** Create suite D. Distinguish SHLD from terrain HLOD. Verify stable coverage IDs, mirrored winding, border preservation, exclusions and deterministic Tier 0 geometry. Reject wrong reader and unsupported versions.
-- [ ] **M50-COMMIT-26** · M50-D1.1 · Requires 25 · `Invoke-KiteM50Step 26`
+- [x] **M50-COMMIT-26** · M50-D1.1 · Requires 25 · `Invoke-KiteM50Step 26`
   - `feat(m50): bake proxy atlases and invalidate dependent tiers`
   - Cooker and Tests — `StaticMeshHLODBaker.cpp`, `TextureCooker.cpp`, `DerivedCacheStore.cpp`, `Test_M50OpenWorldScaleScorecard.cpp`
   - **Acceptance.** Register D GPU cases. Meet the proxy error, silhouette and color limits on both backends. No-op recook reuses identical output. Mesh or material edits invalidate exactly the affected groups and enabled ancestors.
-- [ ] **M50-COMMIT-27** · M50-D1.2 · Requires 26 · `Invoke-KiteM50Step 27`
+- [x] **M50-COMMIT-27** · M50-D1.2 · Requires 26 · `Invoke-KiteM50Step 27`
   - `feat(m50): switch HLOD through accepted render snapshots`
   - Scene and SceneRendering — `WorldPartitionSystem_HLOD.cpp`, `SceneExtraction.cpp`, `RenderSnapshotQueue.cpp`, `VSMPageCache.cpp`
   - **Acceptance.** Delay geometry and texture uploads, reject a snapshot, toggle layers and reverse direction. Observe zero gaps or duplicates in required coverage, no stale resurrection and no release before fences.
-- [ ] **M50-COMMIT-28** · M50-D1.2 · Requires 27 · `Invoke-KiteM50Step 28`
+- [x] **M50-COMMIT-28** · M50-D1.2 · Requires 27 · `Invoke-KiteM50Step 28`
   - `feat(m50): expose world editing and streaming diagnostics`
   - Editor and EditorUI — `EditorMenuBar.cpp`, `EditorSession.cpp`, `ViewportController.cpp`, `ProfilerPanel.cpp`
   - **Acceptance.** Add the Editor verification switch. Exercise region commands, layer overrides, debug views, cancel and undo. Preserve source data on failure and trace one blocked group from source through snapshot.
@@ -242,11 +244,11 @@ Keep the checklist and checkpoint status together. Check a box only after record
 
 **Shipping checks and evidence**
 
-- [ ] **M50-COMMIT-29** · M50-D2.1 · Requires 28 · `Invoke-KiteM50Step 29`
+- [x] **M50-COMMIT-29** · M50-D2.1 · Requires 28 · `Invoke-KiteM50Step 29`
   - `feat(m50): validate world products and prewarm shader variants`
   - Cooker and Tests — `AssetLinter_OpenWorld.cpp`, `ShaderPrewarmer_OpenWorld.cpp`, `Test_CookerLint.cpp`
   - **Acceptance.** Prove positive and negative H001–H004 diagnostics and clean W004–W006 regression fixtures. Validate all shipping DXIL/SPIR-V variants, descriptor layouts and root budgets. Repeat the M51 checks.
-- [ ] **M50-COMMIT-30** · M50-D2.1 · Requires 29 · `Invoke-KiteM50Step 30`
+- [x] **M50-COMMIT-30** · M50-D2.1 · Requires 29 · `Invoke-KiteM50Step 30`
   - `test(m50): automate the open-world scorecard and packaged faults`
   - Tests and export tools — `Test_M50OpenWorldScaleScorecard.cpp`, `scripts/verify_runtime_export.py`
   - **Acceptance.** Implement the release CLI and record schema. Test actual packaged forward and reverse swaps, fault replay and independent counters. Match headless and Editor hashes. Cancellation must preserve the prior build.
@@ -272,18 +274,18 @@ The labels below map to the four planned executable targets. Each target has a C
 
 | ID | Required result | Owning checkpoints | Architecture | Evidence | Status |
 |---|---|---|---|---|---|
-| `C50-01` | Backward-compatible metadata, world settings and codecs | M50-A0.1, M50-A1.2 | §3, §4.1 | A, C | A passed, C pending |
-| `C50-02` | Multi-view grid parity and bounded scratch | M50-A0.2, M50-A1.2 | §4.1 | A, D | A passed, D pending |
+| `C50-01` | Backward-compatible metadata, world settings and codecs | M50-A0.1, M50-A1.2 | §3, §4.1 | A, C | A and C fixtures passed |
+| `C50-02` | Multi-view grid parity and bounded scratch | M50-A0.2, M50-A1.2 | §4.1 | A, D | A passed, D used the grid without fallback, district masks pending |
 | `C50-03` | Conservative LWC distance and screen thresholds, CPU counters | M50-A1.1, M50-A1.2 | §4.1 | A, B | A and B passed |
 | `C50-04` | GPU ABI, full/delta parity and indirect instance culling | M50-B1.1, M50-B2.2 | §4.2 | B | B passed |
-| `C50-05` | Real BVH seed rejection, two-phase recovery, VSM and overflow | M50-B1.2, M50-B2.2 | §4.2 | B, D | B passed, D pending |
-| `C50-06` | Reconciled GPU counters and safe optional transitions | M50-B2.1, M50-B2.2 | §4.2, §4.4 | B, D | B passed, D pending |
-| `C50-07` | Bounded activation, failure recovery and complete retirement | M50-C1.1, M50-C2.2 | §4.3.2–4.3.3 | C, D | C passed for hierarchy fixtures, D pending |
+| `C50-05` | Real BVH seed rejection, two-phase recovery, VSM and overflow | M50-B1.2, M50-B2.2 | §4.2 | B, D | B passed, full-scene shadow comparison pending |
+| `C50-06` | Reconciled GPU counters and safe optional transitions | M50-B2.1, M50-B2.2 | §4.2, §4.4 | B, D | B and D fixture counters passed, production coverage pending |
+| `C50-07` | Bounded activation, failure recovery and complete retirement | M50-C1.1, M50-C2.2 | §4.3.2–4.3.3 | C, D | Hierarchy fixtures passed, pump p99 failed |
 | `C50-08` | Live sources, layer control, plugins, persistence, Runtime and Editor | M50-C1.2, M50-C2.2 | §4.3–4.5 | C, Editor walkthrough | C passed for source, journal and preview fixtures, walkthrough pending |
 | `C50-09` | Deterministic ownership, WPAR v2, compatibility and packaged VFS | M50-C2.1, M50-C2.2 | §4.3.1 | C, export | C and packaged grid passed, production dependency coverage pending |
-| `C50-10` | Static HLOD baking, appearance and incremental invalidation | M50-D1.1, M50-D2.1 | §4.4 | D, lint | Proposed |
-| `C50-11` | Render-ready coverage, editing, diagnostics and recovery | M50-D1.2, M50-D2.1 | §4.4–4.5 | D, Editor walkthrough | Proposed |
-| `C50-12` | Shader and lint checks, dual-backend scorecard, export and closure | M50-D2.1, M50-D2.2 | §4.5 | D, lint, architecture, export | Proposed |
+| `C50-10` | Static HLOD baking, appearance and incremental invalidation | M50-D1.1, M50-D2.1 | §4.4 | D, lint | Tier 0 fixtures passed, mixed district pending |
+| `C50-11` | Render-ready coverage, editing, diagnostics and recovery | M50-D1.2, M50-D2.1 | §4.4–4.5 | D, Editor walkthrough | Automated checks passed, human review pending |
+| `C50-12` | Shader and lint checks, dual-backend scorecard, export and closure | M50-D2.1, M50-D2.2 | §4.5 | D, lint, architecture, export | Timings failed, release on hold |
 
 ## 4. Acceptance workloads
 
@@ -445,11 +447,32 @@ Invoke-KiteM50Checked python scripts/report_m50_visibility.py --benchmark --fram
 
 ### Commands to support during implementation
 
-Define this function before running `Invoke-KiteM50Step 31`. The four targets, per-backend cases, scorecard options, Editor verification switch and `world_partition` export fixture are **deliverables**. At closure build all registered tests in both configurations. Match the expected inventory before executing both labels. Archive the output directory and the revision tested.
+Define both functions below before running `Invoke-KiteM50Step 31`. Build all registered tests in both configurations and match the expected inventory before executing both labels. Archive the output directory and the revision tested. The release block stops on a broken prerequisite. A diagnostic rerun of selected commands still requires a full same-revision verification before sign-off.
 
 ```powershell
+function Invoke-KiteM50Recorded {
+    param([string]$Log, [string[]]$Command, [switch]$CollectTrial)
+    python scripts/run_with_watchdog.py --msvc-env --inactivity-timeout 120 --log-file $Log -- @Command
+    $code = $LASTEXITCODE
+    if (!(Test-Path -LiteralPath $Log -PathType Leaf)) { throw "Missing log $Log" }
+    if (Select-String -LiteralPath $Log -Pattern '\[NRI Error\]|RHI DEVICE_LOST|Validation Error:|VK_ERROR_DEVICE_LOST' -Quiet) {
+        throw "Graphics error in $Log"
+    }
+    if ($code -ne 0) {
+        if ($CollectTrial -and $code -eq 1 -and
+            (Select-String -LiteralPath $Log -SimpleMatch '[M50] FAIL scorecard budget or transition failed' -Quiet)) {
+            Write-Warning "Trial failed, preserving measurements in $Log"
+            return
+        }
+        throw "Command failed with exit code $code in $Log"
+    }
+}
+
 function Invoke-KiteM50Release {
     $runRoot = "build/m50_release_$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $runRoot -ErrorAction Stop | Out-Null
+    git rev-parse HEAD | Set-Content -LiteralPath "$runRoot/revision.txt" -Encoding UTF8
+    if ($LASTEXITCODE -ne 0) { throw 'Could not identify the release revision' }
     foreach ($cfg in 'Debug','Release') {
         Invoke-KiteM50Checked cmake --build build --config $cfg -j 8
         $cpu = @(
@@ -476,19 +499,35 @@ function Invoke-KiteM50Release {
             }
         }
         Invoke-KiteM50Checked ctest --test-dir build -C $cfg -L cpu -j 8 --no-tests=error --output-on-failure
-        Invoke-KiteM50Checked ctest --test-dir build -C $cfg -L gpu -j 1 --no-tests=error --output-on-failure -V
+        Invoke-KiteM50Recorded -Log "$runRoot/$cfg-gpu.log" -Command @(
+            'ctest','--test-dir','build','-C',$cfg,'-L','gpu','-j','1','--no-tests=error','--output-on-failure','-V'
+        )
     }
-    Invoke-KiteM50Checked build/Editor/Release/KiteEditor.exe --verify-world-partition --output "$runRoot/editor"
+    Invoke-KiteM50Recorded -Log "$runRoot/editor.log" -Command @(
+        'build/Editor/Release/KiteEditor.exe','--verify-world-partition','--output',"$runRoot/editor"
+    )
     Invoke-KiteM50Checked python scripts/verify_runtime_export.py build/Editor/Release/KiteEditor.exe --output "$runRoot/export" --configuration Release --cases empty vehicle spline terrain project world_partition
+    $trialFailed = $false
     foreach ($backend in 'd3d12','vulkan') {
         foreach ($trial in 1..3) {
-            Invoke-KiteM50Checked build/Tests/Release/KiteM50OpenWorldScaleScorecardTests.exe --gpu --backend $backend --profile desktop-1080p --objects 1000000 --grid 16 --warmup 120 --frames 1000 --trial $trial --no-validation --output "$runRoot/scorecard/$backend/$trial"
+            $output = "$runRoot/scorecard/$backend/$trial"
+            Invoke-KiteM50Recorded -Log "$runRoot/$backend-$trial.log" -CollectTrial -Command @(
+                'build/Tests/Release/KiteM50OpenWorldScaleScorecardTests.exe','--gpu','--backend',$backend,
+                '--profile','desktop-1080p','--objects','1000000','--grid','16','--warmup','120',
+                '--frames','1000','--trial',"$trial",'--no-validation','--output',$output
+            )
+            $result = Get-Content -LiteralPath "$output/trial.json" -Raw -ErrorAction Stop | ConvertFrom-Json
+            if ($result.measured_budgets_pass -ne $true -or $LASTEXITCODE -ne 0) { $trialFailed = $true }
         }
     }
+    Invoke-KiteM50Checked python scripts/report_m50_world.py "$runRoot/scorecard"
+    if ($trialFailed) { throw "At least one trial failed in $runRoot" }
 }
 ```
 
 The exported `world_partition` case must generate real content, cook it, inspect the package, launch the shipped player away from loose source assets, traverse, hand off proxy/detail, persist changes, exit, restart and verify restored state. Require assertions on actual mounted files and subsystem state. An Editor-only run or an unchanged empty template cannot satisfy this gate.
+
+The release function checks verbose GPU and Editor logs for graphics errors even on exit 0. For a completed timing trial that misses a threshold, it collects the remaining trials before failing the set. Unexpected errors still stop the run. It invokes the independent analyzer after all six datasets exist. To repeat the audit, run `python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env -- python scripts/report_m50_world.py <scorecard-directory>` on the parent of `d3d12` and `vulkan`. Keep the generated cell payloads available for this audit. The analyzer checks the frame sequence, cell hashes, camera route and measured gates. It writes `summary.json` even when the measured limits fail. A failed run still contributes data and cannot be counted as a passing trial.
 
 ### Editor walkthrough
 
@@ -496,7 +535,7 @@ On a copy of the authored fixture, pin a district, preview streaming, select and
 
 ## Release decision
 
-**Release requires evidence for all 32 planned changes, 16 checkpoints, 12 canonical requirements and 10/10 gates. The current score is unmeasured.** Each dimension earns one point only when its mandatory evidence passes on the same candidate. A skip, missing artifact or unexecuted required case earns no point. No weighted average can compensate for lost data, missing geometry or unsafe gameplay.
+**Release requires evidence for all 32 planned changes, 16 checkpoints, 12 canonical requirements and 10/10 gates. The [release review](../../reviews/M50_CLOSURE_REPORT.md) records a hold. No release score has been awarded.** Each dimension earns one point only when its mandatory evidence passes on the same candidate. A skip, missing artifact or unexecuted required case earns no point. No weighted average can compensate for lost data, missing geometry or unsafe gameplay.
 
 | Gate | Must be demonstrated | Required evidence |
 |---|---|---|
