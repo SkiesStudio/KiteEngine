@@ -643,9 +643,7 @@ namespace Kite {
         rasterC.ViewportWidth = inputs.Target.Width;
         rasterC.ViewportHeight = inputs.Target.Height;
         rasterC.ClusterBaseOffset = inputs.ClusterBaseOffset;
-        rasterC.ClusterCount = inputs.UseIndirectQueue
-            ? (inputs.ClusterCount > 0u ? inputs.ClusterCount : 0xFFFFFFFFu)
-            : inputs.ClusterCount;
+        rasterC.ClusterCount = Detail::RasterGroupLimit(inputs);
         rasterC.ModeFlags =
             (inputs.UseIndirectQueue ? kVisSWRasterModeIndirectQueue : 0u) |
             (inputs.UseExplicitCullState ? kVisSWRasterModeExplicitCullState : 0u) |

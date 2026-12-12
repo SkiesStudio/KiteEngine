@@ -207,7 +207,7 @@ namespace Kite {
         rasterC.ViewportWidth = inputs.Target.Width;
         rasterC.ViewportHeight = inputs.Target.Height;
         rasterC.ClusterBaseOffset = inputs.ClusterBaseOffset;
-        rasterC.ClusterCount = inputs.ClusterCount;
+        rasterC.ClusterCount = Detail::RasterGroupLimit(inputs);
         rasterC.ModeFlags =
             (inputs.UseIndirectQueue ? kVisSWRasterModeIndirectQueue : 0u) |
             (inputs.UseExplicitCullState ? kVisSWRasterModeExplicitCullState : 0u) |
@@ -404,7 +404,7 @@ namespace Kite {
         if (m_ActiveProgDispatchArgsNative) {
             commands.DispatchIndirect(*m_ActiveProgDispatchArgsNative, m_ProgPreparedQueueArgsOffset);
         } else if (m_ProgPreparedClusterCount > 0u) {
-            commands.Dispatch(m_ProgPreparedClusterCount, 1u, 1u);
+            Detail::DispatchRasterGroups(commands, m_ProgPreparedClusterCount);
         }
 
         return true;

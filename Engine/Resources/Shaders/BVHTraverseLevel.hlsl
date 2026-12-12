@@ -184,14 +184,14 @@ uint GetEffectiveArgCapacity(DAGCutConstants cut) {
     return (cut.FlagsAndArena.w > 0u) ? min(cut.FlagsAndArena.w, cut.Budgets.y) : cut.Budgets.y;
 }
 
-void PushQueueNode(uint queueIdx, uint inputIdx, uint nodeOrTag, uint maxQueueNodes) {
+bool PushQueueNode(uint queueIdx, uint inputIdx, uint nodeOrTag, uint maxQueueNodes) {
     uint qSlot = 0u;
     InterlockedAdd(g_QueueCounts[queueIdx], 1u, qSlot);
     if (qSlot >= maxQueueNodes) {
         InterlockedAdd(g_QueueCounts[2u + queueIdx], 1u);
         InterlockedAdd(g_QueueCounts[30], 1u); // Instance telemetry, both phases
         InterlockedAdd(g_OutIndirectCounts[7], 1u);
-        return;
+        return false;
     }
     GPUBVHQueueNode qn;
     qn.InputIndex = inputIdx;
@@ -201,6 +201,7 @@ void PushQueueNode(uint queueIdx, uint inputIdx, uint nodeOrTag, uint maxQueueNo
     } else {
         g_NodeQueueB[qSlot] = qn;
     }
+    return true;
 }
 
 void PushDeferredNode(uint inputIdx, uint nodeOrTag, uint maxQueueNodes) {
@@ -433,7 +434,7 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
     uint count = retest ? min(g_QueueCounts[M50_DEFERRED], u_DstQueue) :
         (compacted ? g_QueueCounts[M50_COMPACTED] : cut.Budgets.x);
     if (tid.x >= count) return;
-    InterlockedAdd(g_QueueCounts[M50_SEED_THREADS], 1u);
+    KiteCountInstances(M50_SEED_THREADS);
     uint idx = tid.x;
     if (retest) idx = g_QueueCounts[KiteDeferredBase(cut.Budgets.x) + tid.x];
     if (compacted) idx = g_QueueCounts[KiteIDBase(cut.Budgets.x) + tid.x];
@@ -441,11 +442,11 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
     GPUInstanceData inst = g_Instances[inp.InstanceIndex];
     if (retest) {
         if (KiteBVHIsOccludedByHiZ(cut, inst, inst.LocalBoundsMinAndScale.xyz, inst.LocalBoundsMaxAndPad.xyz, false)) {
-            InterlockedAdd(g_QueueCounts[M50_HIZ], 1u);
+            KiteCountInstances(M50_HIZ);
             return;
         }
-        InterlockedAdd(g_QueueCounts[M50_VISIBLE], 1u);
-        InterlockedAdd(g_QueueCounts[M50_RECOVERED], 1u);
+        KiteCountInstances(M50_VISIBLE);
+        KiteCountInstances(M50_RECOVERED);
     } else if (!compacted && !KiteAdmitInstance(cut, idx, inp, inst)) return;
 
     uint hierOff = inst.ClusterAndReserved.y;
@@ -481,8 +482,8 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
                     InterlockedAdd(g_OutIndirectCounts[11], 1u);
                     return;
                 }
-                PushQueueNode(0u, idx, bh.RootBVHNodeIndex, u_MaxQueueNodes);
-                InterlockedAdd(g_QueueCounts[M50_ROOTS], 1u);
+                if (PushQueueNode(0u, idx, bh.RootBVHNodeIndex, u_MaxQueueNodes))
+                    KiteCountInstances(M50_ROOTS);
                 return;
             }
         } else if (magic == KITE_CDAG_MAGIC && hierSize >= 192u) {
@@ -500,9 +501,9 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
             if (validHier) {
                 InterlockedAdd(g_OutIndirectCounts[2], 1u);
                 uint chunkCount = (hdr.NodeCount + 3u) >> 2u;
-                InterlockedAdd(g_QueueCounts[M50_ROOTS], chunkCount);
                 for (uint c = 0u; c < chunkCount; ++c) {
-                    PushQueueNode(0u, idx, KITE_BVH_QUEUE_LEGACY_CDAG_BIT | (c * 4u), u_MaxQueueNodes);
+                    if (PushQueueNode(0u, idx, KITE_BVH_QUEUE_LEGACY_CDAG_BIT | (c * 4u), u_MaxQueueNodes))
+                        KiteCountInstances(M50_ROOTS);
                 }
                 return;
             }
@@ -582,7 +583,7 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
         InterlockedAdd(g_OutIndirectCounts[0], 1u, slot);
         if (slot >= cut.Budgets.y) {
             InterlockedAdd(g_OutIndirectCounts[8], 1u);
-        InterlockedAdd(g_QueueCounts[31], 1u);
+            InterlockedAdd(g_QueueCounts[31], 1u);
             break;
         }
         emittedAny = 1u;
@@ -700,6 +701,16 @@ void CSFinalizeMeshTaskArg() {
     swArg.DispatchY = 1u;
     swArg.DispatchZ = 1u;
     swArg.ActiveCount = swCount;
+    // SW launches one group per cluster. Split oversized queues into
+    // 64-wide rows and invalidate only the (at most 63) unused slots.
+    if (swCount > 65535u) {
+        swArg.DispatchX = 64u;
+        swArg.DispatchY = (swCount + 63u) >> 6u;
+        uint capacity, stride;
+        g_SWClusterQueue.GetDimensions(capacity, stride);
+        for (uint i = swCount; i < min(capacity, swArg.DispatchY * 64u); ++i)
+            g_SWClusterQueue[i] = 0xFFFFFFFFu;
+    }
     g_BVHDispatchArgs[3] = swArg;
 
     GPUBVHDispatchArg hwArg;
@@ -716,6 +727,14 @@ void CSFinalizeMeshTaskArg() {
     progArg.DispatchY = 1u;
     progArg.DispatchZ = 1u;
     progArg.ActiveCount = progCount;
+    if (progArg.DispatchX > 65535u) {
+        progArg.DispatchX = 64u;
+        progArg.DispatchY = (progCount + 63u) >> 6u;
+        uint capacity, stride;
+        g_ProgrammableQueue.GetDimensions(capacity, stride);
+        for (uint i = progCount; i < min(capacity, progArg.DispatchY * 64u); ++i)
+            g_ProgrammableQueue[i] = 0xFFFFFFFFu;
+    }
     g_BVHDispatchArgs[5] = progArg;
 }
 

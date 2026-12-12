@@ -18,7 +18,7 @@ def check(shader, entry, binding):
             command = [str(sdk) if sdk.exists() else "dxc", "-T", "cs_6_0", "-E", entry, "-Fc", str(listing),
                        "-Fo", str(Path(tmp) / "shader.bin"), str(SHADERS / shader)]
             if fmt == "SPIR-V":
-                command.append("-spirv")
+                command.extend(("-spirv", "-fspv-target-env=vulkan1.3", "-fvk-use-dx-layout"))
             subprocess.run(command, check=True)
             text = listing.read_text(encoding="utf-8")
             if fmt == "DXIL":

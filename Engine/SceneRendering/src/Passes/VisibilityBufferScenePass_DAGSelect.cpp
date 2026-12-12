@@ -832,6 +832,8 @@ namespace Kite::Passes {
             const uint32_t maxActiveBVHDepth = std::clamp(std::max(arenaDepth + 1u, minDepth), 1u, kClusterDAGBVHMaxDepth);
             DAGInstanceCullOptions cull{};
             cull.Metadata = fs.InstanceSlice.CullMetaBuffer;
+            // Keep compaction available for the paired suite B runs.
+            cull.Strategy = DAGSeedStrategy::Fused;
             cull.RetestInstances = histHiZValid;
             cull.Identity = {b.ViewKey, context.View->GetFrameIndex(), fs.InstanceSlice.SliceGeneration,
                              capacity.Requested, capacity.Fallback};

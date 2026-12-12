@@ -179,7 +179,7 @@ namespace Kite {
         tessC.ViewportWidth = base.Target.Width;
         tessC.ViewportHeight = base.Target.Height;
         tessC.ClusterBaseOffset = base.ClusterBaseOffset;
-        tessC.ClusterCount = base.ClusterCount;
+        tessC.ClusterCount = Detail::RasterGroupLimit(base);
         tessC.ModeFlags =
             (base.UseIndirectQueue ? kVisSWRasterModeIndirectQueue : 0u) |
             (base.UseExplicitCullState ? kVisSWRasterModeExplicitCullState : 0u) |
@@ -451,7 +451,7 @@ namespace Kite {
         if (m_ActiveTessDispatchArgsNative) {
             commands.DispatchIndirect(*m_ActiveTessDispatchArgsNative, m_TessPreparedQueueArgsOffset);
         } else if (m_TessPreparedClusterCount > 0u) {
-            commands.Dispatch(m_TessPreparedClusterCount, 1u, 1u);
+            Detail::DispatchRasterGroups(commands, m_TessPreparedClusterCount);
         }
         return true;
     }

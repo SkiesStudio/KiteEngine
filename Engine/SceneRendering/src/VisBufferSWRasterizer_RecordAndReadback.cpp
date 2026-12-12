@@ -217,7 +217,7 @@ namespace Kite {
         if (m_ActiveDispatchArgsNative) {
             commands.DispatchIndirect(*m_ActiveDispatchArgsNative, m_PreparedQueueArgsOffset);
         } else if (m_PreparedClusterCount > 0u) {
-            commands.Dispatch(m_PreparedClusterCount, 1u, 1u);
+            Detail::DispatchRasterGroups(commands, m_PreparedClusterCount);
         }
 
         return true;

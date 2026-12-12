@@ -23,15 +23,23 @@ uint KiteDeferredBase(uint n) { return M50_GROUP_BASE + ((n + 63u) >> 6u) + 2u *
 uint KiteRankBase(uint n) { return M50_GROUP_BASE + ((n + 63u) >> 6u); }
 uint KiteIDBase(uint n) { return KiteRankBase(n) + n; }
 
+// All active lanes in a call must target the same counter. Keep mixed
+// reasons in separate calls so divergent waves retain exact totals.
+void KiteCountInstances(uint counter) {
+    uint lanes = WaveActiveCountBits(true);
+    if (WaveIsFirstLane()) InterlockedAdd(g_QueueCounts[counter], lanes);
+}
+
 bool KiteAdmitInstance(DAGCutConstants cut, uint idx, DAGInstanceInput inp, GPUInstanceData inst) {
-    InterlockedAdd(g_OutIndirectCounts[1], 1u);
-    InterlockedAdd(g_QueueCounts[M50_TESTED], 1u);
+    uint tested = WaveActiveCountBits(true);
+    if (WaveIsFirstLane()) InterlockedAdd(g_OutIndirectCounts[1], tested);
+    KiteCountInstances(M50_TESTED);
     if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
         GPUFoliageInstanceMeta fmeta = g_FoliageMeta[(u_SrcQueue & 1u) ? inp.InstanceIndex : 0u];
         float maxDist = fmeta.NaniteMaxDistance > 0 ? fmeta.NaniteMaxDistance : fmeta.CullDistance;
         if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) && maxDist > 0 &&
             length(inst.WorldBoundsSphere.xyz - cut.CameraPosAndNear.xyz) >= maxDist) {
-            InterlockedAdd(g_QueueCounts[M50_FOLIAGE], 1u);
+            KiteCountInstances(M50_FOLIAGE);
             return false;
         }
     } else if (u_SrcQueue & 2u) {
@@ -41,12 +49,13 @@ bool KiteAdmitInstance(DAGCutConstants cut, uint idx, DAGInstanceInput inp, GPUI
             float2(cut.CullThresholds.w, cut.ProjectionParams.z), policy,
             cut.ViewProjCol0, cut.ViewProjCol1, cut.ViewProjCol2, cut.ViewProjCol3);
         if (reason != 0u) {
-            InterlockedAdd(g_QueueCounts[M50_TESTED + reason], 1u);
+            if (reason == 1u) KiteCountInstances(M50_DISTANCE);
+            else KiteCountInstances(M50_SIZE);
             return false;
         }
     }
     if (!KiteBVHFrustumTestLocalAABB(cut, inst, inst.LocalBoundsMinAndScale.xyz, inst.LocalBoundsMaxAndPad.xyz)) {
-        InterlockedAdd(g_QueueCounts[M50_FRUSTUM], 1u);
+        KiteCountInstances(M50_FRUSTUM);
         return false;
     }
     // The history and current pyramids are different descriptor sets. History
@@ -56,15 +65,18 @@ bool KiteAdmitInstance(DAGCutConstants cut, uint idx, DAGInstanceInput inp, GPUI
         !(inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA | KITE_GPU_INSTANCE_FLAG_IS_SKINNED)) &&
         !(g_CullMeta[(u_SrcQueue & 2u) ? inp.InstanceIndex : 0u].CullFlags & GPU_CULL_DISABLE_HIZ) &&
         KiteBVHIsOccludedByHiZ(cut, inst, inst.LocalBoundsMinAndScale.xyz, inst.LocalBoundsMaxAndPad.xyz, true)) {
-        uint pos;
-        InterlockedAdd(g_QueueCounts[M50_DEFERRED], 1u, pos);
+        uint base = 0u;
+        uint lanes = WaveActiveCountBits(true);
+        uint rank = WavePrefixCountBits(true);
+        if (WaveIsFirstLane()) InterlockedAdd(g_QueueCounts[M50_DEFERRED], lanes, base);
+        uint pos = WaveReadLaneFirst(base) + rank;
         if (pos < min(cut.Budgets.x, u_DstQueue)) {
             g_QueueCounts[KiteDeferredBase(cut.Budgets.x) + pos] = idx;
             return false;
         }
-        InterlockedAdd(g_QueueCounts[M50_RETEST_OVERFLOW], 1u);
+        KiteCountInstances(M50_RETEST_OVERFLOW);
     }
-    InterlockedAdd(g_QueueCounts[M50_VISIBLE], 1u);
+    KiteCountInstances(M50_VISIBLE);
     return true;
 }
 

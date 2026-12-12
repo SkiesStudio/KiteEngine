@@ -125,6 +125,10 @@ namespace Kite {
     }
 
     bool GPUClusterCuller::Init(const GPUClusterCullerDesc& desc) {
+        // Prepare can grow cluster buffers after DeclarePyramid has registered
+        // its level constants with the graph. The pyramid has no dependency on
+        // candidate capacity. Preserve its bindings on the same device only.
+        auto pyramidPass = IsValid() ? std::move(m_HiZPass) : nullptr;
         Shutdown();
         auto& device = RHI::RHIDevice::Get();
         if (!device.CanCreateResources() || desc.MaxCandidates == 0u || desc.MaxDrawCount == 0u) {
@@ -277,11 +281,14 @@ namespace Kite {
             return false;
         }
 
-        m_HiZPass = std::make_unique<Passes::HiZGenerationPass>();
-        if (!m_HiZPass->Init(device)) {
-            Shutdown();
-            m_Diagnostic = "CLUSTER_CULLER_INIT: HiZGenerationPass init failed.";
-            return false;
+        m_HiZPass = std::move(pyramidPass);
+        if (!m_HiZPass) {
+            m_HiZPass = std::make_unique<Passes::HiZGenerationPass>();
+            if (!m_HiZPass->Init(device)) {
+                Shutdown();
+                m_Diagnostic = "CLUSTER_CULLER_INIT: HiZGenerationPass init failed.";
+                return false;
+            }
         }
 
         m_SlotScratch.resize(slots);

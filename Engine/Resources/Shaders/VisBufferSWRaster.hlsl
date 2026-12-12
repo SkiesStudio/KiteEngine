@@ -139,7 +139,8 @@ bool SWWritePixel64(uint px, uint py, float depth, uint packedVisID)
 [numthreads(128, 1, 1)]
 void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
 {
-    if (gid.x >= u_ClusterCount || u_ViewportWidth == 0u || u_ViewportHeight == 0u)
+    uint cluster = gid.x + gid.y * 64u;
+    if (cluster >= u_ClusterCount || u_ViewportWidth == 0u || u_ViewportHeight == 0u)
     {
         return;
     }
@@ -157,9 +158,10 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
     GroupMemoryBarrierWithGroupSync();
 
     const uint selectedIdx = ((u_ModeFlags & KITE_SWRASTER_MODE_INDIRECT_QUEUE) != 0u)
-        ? g_SWClusterQueue[gid.x]
-        : (u_ClusterBaseOffset + gid.x);
+        ? g_SWClusterQueue[cluster]
+        : (u_ClusterBaseOffset + cluster);
 
+    if (selectedIdx == 0xFFFFFFFFu) return;
     GPUSelectedCluster sc = g_SelectedClusters[selectedIdx];
     GPUInstanceData inst = g_Instances[sc.InstanceIndex];
     const bool isDeformed = ((sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u) ||
@@ -335,9 +337,9 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
             const float3 ndc2 = c2.xyz / c2.w;
 
             const float2 vpSize = float2(float(u_ViewportWidth), float(u_ViewportHeight));
-            const float2 p0 = float2(ndc0.x * 0.5f + 0.5f, 0.5f - ndc0.y * 0.5f) * vpSize;
-            const float2 p1 = float2(ndc1.x * 0.5f + 0.5f, 0.5f - ndc1.y * 0.5f) * vpSize;
-            const float2 p2 = float2(ndc2.x * 0.5f + 0.5f, 0.5f - ndc2.y * 0.5f) * vpSize;
+            precise float2 p0 = float2(ndc0.x * 0.5f + 0.5f, 0.5f - ndc0.y * 0.5f) * vpSize;
+            precise float2 p1 = float2(ndc1.x * 0.5f + 0.5f, 0.5f - ndc1.y * 0.5f) * vpSize;
+            precise float2 p2 = float2(ndc2.x * 0.5f + 0.5f, 0.5f - ndc2.y * 0.5f) * vpSize;
 
             int2 v0 = int2(floor(clamp(p0 * 256.0f + 0.5f, -2147483000.0f, 2147483000.0f)));
             int2 v1 = int2(floor(clamp(p1 * 256.0f + 0.5f, -2147483000.0f, 2147483000.0f)));

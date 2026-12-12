@@ -22,8 +22,11 @@ namespace Kite::Detail {
     struct InstanceCullMirror {
         std::vector<GPUInstanceCullMeta> Records;
         std::vector<uint64_t> Changed;
+        size_t NonNeutral = 0;
 
         void Resize(size_t count) {
+            for (size_t i = count; i < Records.size(); ++i)
+                if (Records[i] != GPUInstanceCullMeta{}) --NonNeutral;
             Records.resize(count);
             Changed.resize(count);
         }
@@ -31,6 +34,8 @@ namespace Kite::Detail {
         bool Set(size_t index, const GPUInstanceCullMeta& meta, uint64_t epoch) {
             if (index >= Records.size()) Resize(index + 1u);
             if (Records[index] == meta && Changed[index] != 0) return false;
+            if (Records[index] != GPUInstanceCullMeta{}) --NonNeutral;
+            if (meta != GPUInstanceCullMeta{}) ++NonNeutral;
             Records[index] = meta;
             Changed[index] = epoch;
             return true;

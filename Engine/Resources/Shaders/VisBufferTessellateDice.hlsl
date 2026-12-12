@@ -568,14 +568,16 @@ void CSClearTessStats(uint3 tid : SV_DispatchThreadID)
 [numthreads(128, 1, 1)]
 void CSVisBufferTessellateDice(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
 {
-    if (gid.x >= u_ClusterCount || u_ViewportWidth == 0u || u_ViewportHeight == 0u)
+    uint cluster = gid.x + gid.y * 64u;
+    if (cluster >= u_ClusterCount || u_ViewportWidth == 0u || u_ViewportHeight == 0u)
     {
         return;
     }
 
     const uint selectedIdx = ((u_ModeFlags & KITE_SWRASTER_MODE_INDIRECT_QUEUE) != 0u)
-        ? g_TessClusterQueue[gid.x]
-        : (u_ClusterBaseOffset + gid.x);
+        ? g_TessClusterQueue[cluster]
+        : (u_ClusterBaseOffset + cluster);
+    if (selectedIdx == 0xFFFFFFFFu) return;
 
     const GPUSelectedCluster sc = g_SelectedClusters[selectedIdx];
     if ((u_ModeFlags & KITE_SWRASTER_MODE_INDIRECT_QUEUE) != 0u &&

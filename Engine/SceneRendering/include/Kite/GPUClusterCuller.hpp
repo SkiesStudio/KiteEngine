@@ -179,7 +179,7 @@ namespace Kite {
                              const GPUClusterCullPrepParams& params,
                              ConservativeHiZPyramid& pyramid);
 
-        bool PrepareTwoPhaseDAG(const GPUInstanceStreamSlice& instanceSlice,
+        KITE_API bool PrepareTwoPhaseDAG(const GPUInstanceStreamSlice& instanceSlice,
                                 const UnifiedGeometryArena& arena,
                                 const RHI::RHIBuffer& dagSelectedClusters,
                                 const RHI::RHIBuffer& dagMeshTaskArg,
@@ -220,7 +220,7 @@ namespace Kite {
         bool DeclarePhase2RetestReads(RenderGraph& graph, std::string_view passName) const;
         bool DeclarePhase2DrawReads(RenderGraph& graph, std::string_view passName) const;
 
-        bool RecordPhase1Cull(RHI::RHICommandBuffer& commands);
+        KITE_API bool RecordPhase1Cull(RHI::RHICommandBuffer& commands);
         bool BindPhase1LookupStream(RHI::RHICommandBuffer& commands, uint32_t streamSlot = 1u) const;
         bool RecordPhase1DrawIndexed(RHI::RHICommandBuffer& commands) const;
 
@@ -240,7 +240,7 @@ namespace Kite {
                           std::string_view passPrefix = "HiZMin",
                           Passes::PassRecorder* recorder = nullptr);
 
-        bool RecordPhase2Retest(RHI::RHICommandBuffer& commands);
+        KITE_API bool RecordPhase2Retest(RHI::RHICommandBuffer& commands);
         bool BindPhase2LookupStream(RHI::RHICommandBuffer& commands, uint32_t streamSlot = 1u) const;
         bool RecordPhase2DrawIndexed(RHI::RHICommandBuffer& commands) const;
 

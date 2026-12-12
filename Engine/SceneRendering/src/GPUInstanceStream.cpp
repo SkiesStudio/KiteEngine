@@ -715,6 +715,8 @@ namespace Kite {
                 cached.NaniteMaxDistBits = naniteMaxDistBits;
                 rebuilt = true;
             }
+            // A missing batch may have lent the same range to a regular mesh.
+            const bool continuous = cached.LastUsedFrame + 1ull == vs.FrameSeq;
             cached.LastUsedFrame = vs.FrameSeq;
 
             const size_t n = cached.Instances.size();
@@ -727,7 +729,7 @@ namespace Kite {
                 cached.ArenaHandle
             };
 
-            if (rebuilt ||
+            if (rebuilt || !continuous ||
                 cached.LastShadowOffset != baseOffset ||
                 cached.LastShadowSize != n ||
                 baseOffset + n > prevShadowCount) {
@@ -861,7 +863,9 @@ namespace Kite {
         result.InstanceCount = slot.InstanceCount;
         result.Buffer = &slot.Buffer;
         result.BufferLease = slot.Buffer.AcquireLease();
-        result.CullMetaBuffer = &slot.CullMetaBuffer;
+        // Keep every ring slot synchronized, but let both cullers bind the neutral
+        // record when the entire slice opts out. Size zero inherits view policy.
+        result.CullMetaBuffer = vs.CullMirror.NonNeutral ? &slot.CullMetaBuffer : nullptr;
         result.CullMetaLease = slot.CullMetaBuffer.AcquireLease();
         result.FoliageMetaBuffer = &slot.FoliageMetaBuffer;
         result.FoliageMetaLease = slot.FoliageMetaBuffer.AcquireLease();

@@ -433,7 +433,7 @@ namespace Kite::Passes {
         if (!m_Owner->m_Cullers[m_Owner->m_HiZBuilderIdx].RecordCurrentMaxHiZ(
                 *context.Commands, *context.Graph, b.DepthTextureWrapper,
                 viewRes.OcclusionHiZ, dispRef, "VisHiZMax", &m_Recorder)) {
-            return RenderPassResult::Failed("VisBufferHiZMax: RecordCurrentMaxHiZ failed");
+            return RenderPassResult::Failed("VisBufferHiZMax: RecordCurrentMaxHiZ failed " + context.Graph->GetError());
         }
         m_Owner->m_LastUsedTwoPhaseHiZ = m_Owner->m_HasEligibleDraws;
         return {};
