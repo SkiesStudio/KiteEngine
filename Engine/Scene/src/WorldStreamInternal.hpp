@@ -35,6 +35,13 @@ struct WorldStream::Impl {
     WorldPartitionPlanner Plan;
     WorldServices Services;
     std::map<WorldCellKey, Slot> Slots;
+    struct Request {
+        WorldCellKey Destination;
+        WorldSource Source;
+        uint64_t Deadline = 0;
+        DestinationState State = DestinationState::Pending;
+    };
+    std::map<uint64_t, Request> Requests;
     Scene* Owner = nullptr;
     std::map<uint64_t, WorldCellKey> Owners;
     bool Prepare(WorldCellKey key, Slot& slot);

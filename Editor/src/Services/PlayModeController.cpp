@@ -82,6 +82,7 @@ void EditorLayer::OnScenePlay() {
         if (m_EditorScene) {
             m_EditorScene->CancelActiveNavMeshBake();
         }
+        // A Play copy never borrows the preview registry's workers, tickets or journal.
         candidate = Kite::Scene::Copy(m_EditorScene);
         if (!candidate) { m_PluginsPanel.SetExternalError("Could not clone scene plugin data for Play"); m_ShowPluginsPanel = true; return; }
         Kite::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(Kite::Application::Get().GetWindow().GetNativeWindow()));

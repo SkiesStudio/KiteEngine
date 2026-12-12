@@ -3,6 +3,11 @@
 #include <Kite/WorldRecords.hpp>
 
 namespace Kite {
+    enum class DestinationState { Pending, Ready, Failed, Cancelled };
+    struct WorldTicket {
+        uint64_t Epoch = 0, Id = 0;
+        explicit operator bool() const { return Id != 0; }
+    };
     enum class WorldState { Absent, Reading, Staged, Activating, Resident, Retiring, Failed };
     enum class WorldFailure { None, IO, Corrupt, Budget, Duplicate, Registration, Save, Timeout };
     struct WorldStatus {
@@ -41,6 +46,12 @@ namespace Kite {
         KITE_API Entity Resolve(uint64_t world, uint64_t entity) const;
         KITE_API bool Ready(WorldCellKey key, bool requireRender = true) const;
         KITE_API void Pump(std::span<const WorldSource> sources);
+        KITE_API void FixedTick();
+        KITE_API WorldTicket SetSource(WorldSource source);
+        KITE_API WorldTicket RequestDestination(WorldCellKey key, uint32_t timeoutTicks);
+        KITE_API DestinationState Poll(WorldTicket ticket) const;
+        KITE_API void Release(WorldTicket ticket);
+        KITE_API bool IsOpen() const;
         KITE_API WorldStatus Status(WorldCellKey key) const;
         KITE_API WorldPartitionPlanner& Planner();
         KITE_API uint64_t StaleResults() const;

@@ -804,6 +804,7 @@ namespace Kite {
         RecordPhase(SimulationPhase::FixedControls);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         GetCommandBuffer().Execute(*this);
+        if (auto* world = WorldStream::Get(*this)) world->FixedTick();
         UpdateWorldTransformsParallel(64);
         RefreshSpatialGrid();
         if (m_Significance && m_ActiveFixedTick) {

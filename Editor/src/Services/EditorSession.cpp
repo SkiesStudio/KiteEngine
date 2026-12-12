@@ -1,4 +1,5 @@
 #include "EditorServicePreamble.hpp"
+#include <Kite/WorldStream.hpp>
 
 void EditorLayer::CompileAndHotReloadAssets(bool forceRebakeAll) {
     if (WorkFrozen()) return;
@@ -307,7 +308,13 @@ bool EditorLayer::SaveScene(const std::filesystem::path& filepath) {
     }
 
     // Always serialize pristine EditorScene even if simulation is active (Phase 18.2)
-    Kite::SceneSerializer serializer(m_EditorScene ? m_EditorScene.get() : m_Scene.get(), EditorPhysics());
+    auto* authored = m_EditorScene ? m_EditorScene.get() : m_Scene.get();
+    if (!authored) return false;
+    if (auto* partition = Kite::WorldStream::Get(*authored); partition && partition->IsOpen()) {
+        m_PluginsPanel.SetExternalError("Save the complete authoring document after closing the live preview.");
+        return false;
+    }
+    Kite::SceneSerializer serializer(authored, EditorPhysics());
     serializer.SetContext(m_SerializerContext);
 
     if (serializer.Serialize(targetPath)) {

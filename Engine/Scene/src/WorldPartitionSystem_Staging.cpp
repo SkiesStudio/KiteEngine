@@ -34,6 +34,7 @@ void WorldStream::Stop() {
     for (auto& [key, slot] : m->Slots) m->Rollback(slot);
     m->Slots.clear();
     m->Services = {};
+    m->Requests.clear();
     m->Plan = {};
 }
 
@@ -147,5 +148,14 @@ void WorldStream::Pump(std::span<const WorldSource> sources) {
         if (slot.RetryTick && slot.RetryTick <= m->Tick) m->Start(key);
     for (auto key : demand.Read) m->Start(key);
     if (m->Owner) m->Mutate();
+    for (auto& [id, request] : m->Requests) {
+        if (request.Source.Id || request.State != DestinationState::Pending) continue;
+        const auto key = request.Destination;
+        if (Ready(key)) request.State = DestinationState::Ready;
+        else if (m->Tick >= request.Deadline || Status(key).State == WorldState::Failed) {
+            request.State = DestinationState::Failed;
+            m->Plan.Unpin(id);
+        }
+    }
 }
 }

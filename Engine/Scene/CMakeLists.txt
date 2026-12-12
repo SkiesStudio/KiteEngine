@@ -16,6 +16,7 @@ add_library(KiteScene OBJECT
     src/WorldPartitionSystem_Planner.cpp
     src/WorldPartitionSystem_Staging.cpp
     src/WorldPartitionSystem_Lifecycle.cpp
+    src/WorldPartitionSystem_Host.cpp
     src/SceneAudioBridge.cpp
     src/SceneScriptBridge.cpp
     src/SceneCharacterBridge.cpp

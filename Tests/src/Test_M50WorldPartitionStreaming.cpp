@@ -1,4 +1,5 @@
 #include <Kite/WorldStream.hpp>
+#include <Kite/WorldRegionEdit.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/Log.hpp>
@@ -178,6 +179,44 @@ void Lifecycle() {
     Check(!WorldStream::Get(scene) && !scene.GetEntityByUUID(UUID(100)), "shutdown during activation");
     std::cout << "M50-17 two-pass, rollback, delayed render, teardown PASS\n";
 }
+
+void Host() {
+    Scene scene;
+    auto& stream = WorldStream::Attach(scene);
+    bool render = false;
+    WorldServices services{[](auto f) { f(); }, Synthetic};
+    services.RenderReady = [&](auto key, auto) { return key == Key(0) || render; };
+    Check(stream.Open(Fixture(), services), "host open");
+    auto vehicle = stream.SetSource({11, {0,0,0}});
+    stream.FixedTick();
+    stream.FixedTick();
+    Check(stream.Ready(Key(0)), "vehicle support");
+    auto dest = stream.RequestDestination(Key(1), 3);
+    for (int i = 0; i < 4; ++i) stream.FixedTick();
+    Check(stream.Poll(dest) == DestinationState::Failed && stream.Ready(Key(0)), "rollback");
+    stream.Release(dest);
+    render = true;
+    auto next = stream.RequestDestination(Key(1), 20);
+    for (int i = 0; i < 6; ++i) stream.FixedTick();
+    Check(stream.Poll(next) == DestinationState::Ready, "render receipt");
+    stream.SetSource({11, {256,0,0}});
+    stream.Release(next);
+    stream.FixedTick();
+    Check(!stream.Resolve(88, 100) && stream.Ready(Key(1)), "soft link and safe move");
+    stream.Release(vehicle);
+    stream.Release(vehicle);
+    stream.FixedTick();
+    Check(stream.Ready(Key(1)), "no camera preserves support");
+    WorldRegionEdit edit;
+    std::string error;
+    std::string text = "Entities:\n  - Entity: 1\n  - Entity: 2\n    Plugin:\n      Label: untouched\n";
+    Check(edit.Begin(text, {1}, error) && edit.Apply(edit.Region() + "    TagComponent:\n      Tag: renamed\n",
+        {}, error) && edit.Dirty() && edit.Complete().find("untouched") != std::string::npos, "merge");
+    Check(!edit.Apply("Entities:\n", {2}, error) && edit.Undo() && edit.Complete() == text, "undo");
+    scene.OnRuntimeStop();
+    Check(!WorldStream::Get(scene), "play exit");
+    std::cout << "M50-18 destination, vehicle, soft links, isolated region PASS\n";
+}
 }
 
 int main() {
@@ -186,6 +225,7 @@ int main() {
         Planner();
         Staging();
         Lifecycle();
+        Host();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';
