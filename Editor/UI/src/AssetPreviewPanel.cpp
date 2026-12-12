@@ -112,6 +112,9 @@ namespace Kite {
         RetirePendingPreloads(true);
         m_MatchedEnvEntities.clear();
         m_HasMatchedSceneLights = false;
+        m_PreviewRenderDirty = true;
+        m_HasValidPreviewFrame = false;
+        m_LastPreviewDeviceEpoch = 0;
         m_PreviewLight = {};
         m_PreviewFillLight = {};
         m_PreviewSky = {};
@@ -191,6 +194,7 @@ namespace Kite {
         MaterialComponent effectiveMat = MaterialPreviewEnvironment::BuildEffectivePreviewMaterial(m_ActiveMaterial, m_LookDevConfig);
         comp = m_TexturePreloadPending ? StripPreviewTextureMaps(std::move(effectiveMat)) : std::move(effectiveMat);
         comp.SyncToRHI();
+        MarkPreviewDirty();
     }
 
     void AssetPreviewPanel::PollMaterialTexturePreload() {
@@ -236,6 +240,7 @@ namespace Kite {
         const bool isTransparent = IsMaterialPreview() && MaterialPreviewEnvironment::MaterialIsTransparentOrRefractive(m_ActiveMaterial);
         MaterialPreviewEnvironment::ApplyStudioEnvironmentToScene(
             *m_PreviewScene, m_LookDevConfig, isTransparent, m_PreviewLight, m_PreviewFillLight, m_PreviewSky);
+        MarkPreviewDirty();
     }
 
     void AssetPreviewPanel::InitRHI(ImGuiLayer* imguiLayer) {
@@ -257,6 +262,8 @@ namespace Kite {
             desc.DebugName = "AssetPreviewViewport";
             m_RHIViewport->Init(m_ImGuiLayer, desc);
             m_SceneNeedsRebuild = true;
+            m_HasValidPreviewFrame = false;
+            MarkPreviewDirty();
         }
     }
 
@@ -265,7 +272,10 @@ namespace Kite {
         m_PhysicsScene = physicsScene;
         m_SerializerContext = serializerContext;
 
-        if (m_HasAsset) m_SceneNeedsRebuild=true;
+        if (m_HasAsset) {
+            m_SceneNeedsRebuild = true;
+            MarkPreviewDirty();
+        }
     }
 
     void AssetPreviewPanel::RefreshMaterialDecalEligibility(const std::filesystem::path& assetPath) {
@@ -303,6 +313,8 @@ namespace Kite {
             m_PreloadedTextureSignature.clear();
             m_HasAsset = false;
             m_IsPrefab = false;
+            m_HasValidPreviewFrame = false;
+            MarkPreviewDirty();
             m_CurrentPackage = {};
             m_CurrentPrefab = {};
             return;
@@ -323,6 +335,8 @@ namespace Kite {
         if (!is3D) {
             m_HasAsset = false;
             m_IsPrefab = false;
+            m_HasValidPreviewFrame = false;
+            MarkPreviewDirty();
             m_CurrentPackage = {};
             m_CurrentPrefab = {};
             return;
@@ -393,6 +407,8 @@ namespace Kite {
                 StartMaterialTexturePreload(mat);
                 RefreshMaterialDecalEligibility(assetPath);
                 m_SceneNeedsRebuild = true;
+                m_HasValidPreviewFrame = false;
+                MarkPreviewDirty();
                 return;
             }
         }
@@ -462,6 +478,8 @@ namespace Kite {
             m_Zoom = 1.0f;
             m_PanOffset = glm::vec3(0.0f);
             m_SceneNeedsRebuild = true;
+            m_HasValidPreviewFrame = false;
+            MarkPreviewDirty();
             return;
         }
 
@@ -469,6 +487,8 @@ namespace Kite {
         m_CurrentPackage = AssetSerializer::LoadPackage(assetPath);
         if (!m_CurrentPackage.Success || m_CurrentPackage.Parts.empty()) {
             m_HasAsset = false;
+            m_HasValidPreviewFrame = false;
+            MarkPreviewDirty();
             return;
         }
 
@@ -515,6 +535,8 @@ namespace Kite {
         m_Zoom = 1.0f;
         m_PanOffset = glm::vec3(0.0f);
         m_SceneNeedsRebuild = true;
+        m_HasValidPreviewFrame = false;
+        MarkPreviewDirty();
     }
 
     bool AssetPreviewPanel::IsMaterialPreview() const {
@@ -619,6 +641,7 @@ namespace Kite {
     void AssetPreviewPanel::SetPreviewMeshType(PreviewMeshType type) {
         m_PreviewMeshType = type;
         m_SceneNeedsRebuild = true;
+        MarkPreviewDirty();
         if (IsMaterialPreview()) {
             const bool isFlatPlane = (type == PreviewMeshType::Plane || type == PreviewMeshType::SubdividedPlane);
             m_ObjectYaw = isFlatPlane ? 0.0f : 30.0f;
@@ -649,6 +672,7 @@ namespace Kite {
         } else {
             m_SceneNeedsRebuild = true;
         }
+        MarkPreviewDirty();
 
         if (!m_CurrentPackage.Parts.empty()) {
             m_CurrentPackage.Parts[0].LoadedMesh.SourceData.ColorPrimary = mat.AlbedoColor;
@@ -676,6 +700,7 @@ namespace Kite {
         m_EnvironmentMode = mode;
         m_PendingHistoryReset = true;
         m_SceneNeedsRebuild = true;
+        MarkPreviewDirty();
     }
 
     void AssetPreviewPanel::SetPreviewPreset(MaterialPreviewPreset preset) {
@@ -685,6 +710,7 @@ namespace Kite {
             : PreviewEnvironmentMode::Studio;
         m_PendingHistoryReset = true;
         m_SceneNeedsRebuild = true;
+        MarkPreviewDirty();
     }
 
     void AssetPreviewPanel::SetTessellationEnabled(bool enabled) {
@@ -692,6 +718,7 @@ namespace Kite {
         m_LookDevConfig.EnableTessellation = enabled;
         m_LookDevConfig.AutoTessellation = false;
         m_PendingHistoryReset = true;
+        MarkPreviewDirty();
     }
 
     void AssetPreviewPanel::SetPreviewUVTiling(float tiling) {
@@ -716,11 +743,15 @@ namespace Kite {
         if (m_MatchSceneRenderPolicy == enabled) return;
         m_MatchSceneRenderPolicy = enabled;
         m_PendingHistoryReset = true;
+        MarkPreviewDirty();
     }
 
     void AssetPreviewPanel::SetSceneRenderSettings(const SceneRenderSettings& settings) {
         m_SceneRenderSettings = settings;
         m_HasSceneRenderSettings = true;
+        if (m_MatchSceneRenderPolicy || m_EnvironmentMode == PreviewEnvironmentMode::MatchScene) {
+            MarkPreviewDirty();
+        }
     }
 
     void AssetPreviewPanel::ClearMatchedSceneLighting() {

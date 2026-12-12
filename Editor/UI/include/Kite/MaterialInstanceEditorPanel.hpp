@@ -128,6 +128,9 @@ namespace Kite {
         MaterialPreviewLookDevConfig m_LookDevConfig{};
         bool m_ShowPreviewPane = true;
         bool m_PreviewSceneDirty = true;
+        bool m_PreviewRenderDirty = true;
+        bool m_HasValidPreviewFrame = false;
+        uint64_t m_LastPreviewDeviceEpoch = 0;
         bool m_PreviewTurntable = false;
         bool m_PreviewHistoryReset = true;
         uint32_t m_PreviewWidth = 280u;

@@ -289,7 +289,7 @@ namespace Kite {
         PreviewEnvironmentMode m_PreviewEnvironmentMode = PreviewEnvironmentMode::Studio;
         bool m_PreviewUseHDRISkybox = false;
         std::filesystem::path m_PreviewHDRIPath;
-        bool m_MatchSceneRenderPolicy = true;
+        bool m_MatchSceneRenderPolicy = false;
         bool m_HasSceneRenderSettings = false;
         SceneRenderSettings m_SceneRenderSettings{};
         SceneRenderSettings m_LastEffectivePreviewSettings{};

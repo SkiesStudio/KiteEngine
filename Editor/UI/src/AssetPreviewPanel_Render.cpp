@@ -254,7 +254,14 @@ namespace Kite {
         m_LastEffectiveRoute = result.EffectiveRoute;
         m_LastMicroTriangles = 0u;
         m_RenderDiagnostic = result.ErrorMessage;
-        if (result.Success) m_PendingHistoryReset = false;
+        if (result.Success) {
+            m_PendingHistoryReset = false;
+            if (colorTarget == (m_RHIViewport ? m_RHIViewport->GetColorTexture() : nullptr)) {
+                m_PreviewRenderDirty = false;
+                m_HasValidPreviewFrame = true;
+                m_LastPreviewDeviceEpoch = RHI::RHIDevice::Get().GetEpoch();
+            }
+        }
         std::vector<std::string> readiness;
         m_PreviewScene->ExtensionsReady(readiness);
         readiness.insert(readiness.end(), result.Fallbacks.begin(), result.Fallbacks.end());
@@ -304,6 +311,7 @@ namespace Kite {
         if (m_TurntableActive && !m_IsViewportHovered) {
             m_ObjectYaw += ImGui::GetIO().DeltaTime * m_TurntableSpeed * 30.0f;
             if (m_ObjectYaw > 360.0f) m_ObjectYaw -= 360.0f;
+            MarkPreviewDirty();
         }
 
         const bool isMaterial = IsMaterialPreview();
@@ -364,7 +372,10 @@ namespace Kite {
         const ImVec2 p1(p0.x + availW, p0.y + viewportH);
         ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-        // Render 3D Scene first so we know whether transparent checkerboard is needed
+        // Poll async texture decode before deciding whether the preview viewport needs a re-render.
+        PollMaterialTexturePreload();
+
+        // Render 3D Scene only when preview state/viewport/lighting/camera changed.
         if (RHI::RHIDevice::Get().IsNativeReady()) {
             if (!m_RHIViewport && m_ImGuiLayer) {
                 InitRHI(m_ImGuiLayer);
@@ -372,11 +383,23 @@ namespace Kite {
             if (m_RHIViewport && m_RHIViewport->IsValid()) {
                 const auto width = static_cast<uint32_t>(std::max(1.0f, availW));
                 const auto height = static_cast<uint32_t>(viewportH);
-                if ((width == m_RHIViewport->GetWidth() && height == m_RHIViewport->GetHeight()) ||
-                    m_RHIViewport->Resize(width, height)) {
+                const bool resized = (width != m_RHIViewport->GetWidth() || height != m_RHIViewport->GetHeight());
+                if (!resized || m_RHIViewport->Resize(width, height)) {
                     m_ViewportWidth = width;
                     m_ViewportHeight = height;
-                    RenderPreview(availW, viewportH);
+                    const uint64_t deviceEpoch = RHI::RHIDevice::Get().GetEpoch();
+                    const bool needsRender =
+                        m_PreviewRenderDirty ||
+                        !m_HasValidPreviewFrame ||
+                        m_SceneNeedsRebuild ||
+                        m_PendingHistoryReset ||
+                        resized ||
+                        (m_EnvironmentMode == PreviewEnvironmentMode::MatchScene) ||
+                        (m_RHIViewport->GetImTextureID() == 0) ||
+                        (deviceEpoch != m_LastPreviewDeviceEpoch);
+                    if (needsRender) {
+                        RenderPreview(availW, viewportH);
+                    }
                 } else {
                     m_RenderDiagnostic = "Preview target resize failed";
                 }
@@ -551,6 +574,7 @@ namespace Kite {
                 m_TessellationOverride.reset();
                 SetPreviewUVTiling(1.0f);
                 m_SceneNeedsRebuild = true;
+                MarkPreviewDirty();
             }
             ImGui::EndPopup();
         }
@@ -621,28 +645,35 @@ namespace Kite {
             const float wheel = ImGui::GetIO().MouseWheel;
             if (wheel != 0.0f) {
                 m_Zoom = std::clamp(m_Zoom - wheel * 0.12f, 0.25f, 4.0f);
+                MarkPreviewDirty();
             }
 
             if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
                 const ImVec2 delta = ImGui::GetIO().MouseDelta;
-                const bool orbitLight = ImGui::IsKeyDown(ImGuiKey_L) || ImGui::GetIO().KeyCtrl;
-                if (orbitLight && m_EnvironmentMode == PreviewEnvironmentMode::Studio) {
-                    SetSunAzimuth(m_SunAzimuth + delta.x * 0.75f);
-                    SetSunElevation(m_SunElevation - delta.y * 0.55f);
-                } else {
-                    m_ObjectYaw += delta.x * 0.75f;
-                    m_ObjectPitch = std::clamp(m_ObjectPitch + delta.y * 0.75f, -85.0f, 85.0f);
+                if (delta.x != 0.0f || delta.y != 0.0f) {
+                    const bool orbitLight = ImGui::IsKeyDown(ImGuiKey_L) || ImGui::GetIO().KeyCtrl;
+                    if (orbitLight && m_EnvironmentMode == PreviewEnvironmentMode::Studio) {
+                        SetSunAzimuth(m_SunAzimuth + delta.x * 0.75f);
+                        SetSunElevation(m_SunElevation - delta.y * 0.55f);
+                    } else {
+                        m_ObjectYaw += delta.x * 0.75f;
+                        m_ObjectPitch = std::clamp(m_ObjectPitch + delta.y * 0.75f, -85.0f, 85.0f);
+                    }
+                    MarkPreviewDirty();
                 }
             }
 
             if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
                 const ImVec2 delta = ImGui::GetIO().MouseDelta;
-                const float cameraYaw = glm::radians(m_Yaw);
-                const float cameraPitch = glm::radians(m_Pitch);
-                const glm::vec3 right(std::cos(cameraYaw), 0.0f, -std::sin(cameraYaw));
-                const glm::vec3 up(-std::sin(cameraPitch) * std::sin(cameraYaw), std::cos(cameraPitch),
-                                   -std::sin(cameraPitch) * std::cos(cameraYaw));
-                m_PanOffset += (right * delta.x - up * delta.y) * 0.005f * m_MaxDim;
+                if (delta.x != 0.0f || delta.y != 0.0f) {
+                    const float cameraYaw = glm::radians(m_Yaw);
+                    const float cameraPitch = glm::radians(m_Pitch);
+                    const glm::vec3 right(std::cos(cameraYaw), 0.0f, -std::sin(cameraYaw));
+                    const glm::vec3 up(-std::sin(cameraPitch) * std::sin(cameraYaw), std::cos(cameraPitch),
+                                       -std::sin(cameraPitch) * std::cos(cameraYaw));
+                    m_PanOffset += (right * delta.x - up * delta.y) * 0.005f * m_MaxDim;
+                    MarkPreviewDirty();
+                }
             }
         }
     }

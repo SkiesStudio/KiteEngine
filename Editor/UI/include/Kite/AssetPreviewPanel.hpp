@@ -110,6 +110,7 @@ namespace Kite {
         void PollMaterialTexturePreload();
         void ApplyPreviewMaterialToEntity();
         void RetirePendingPreloads(bool waitForCompletion);
+        void MarkPreviewDirty() noexcept { m_PreviewRenderDirty = true; }
         bool IsMaterialPreview() const;
         void SyncMatchedSceneLighting();
         void ClearMatchedSceneLighting();
@@ -154,11 +155,14 @@ namespace Kite {
         MaterialPreviewLookDevConfig m_LookDevConfig{};
         std::optional<bool> m_TessellationOverride;
         uint32_t m_LastMicroTriangles = 0u;
-        bool m_MatchSceneRenderPolicy = true;
+        bool m_MatchSceneRenderPolicy = false;
         bool m_HasSceneRenderSettings = false;
         SceneRenderSettings m_SceneRenderSettings{};
         SceneRenderSettings m_LastEffectiveSettings{};
         bool m_PendingHistoryReset = false;
+        bool m_PreviewRenderDirty = true;
+        bool m_HasValidPreviewFrame = false;
+        uint64_t m_LastPreviewDeviceEpoch = 0;
         std::string m_EnvironmentFallbackReason;
         std::vector<Entity> m_MatchedEnvEntities;
         bool m_HasMatchedSceneLights = false;

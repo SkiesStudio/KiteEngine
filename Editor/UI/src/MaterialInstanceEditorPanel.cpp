@@ -226,6 +226,8 @@ namespace Kite {
         m_PreviewGeneration.reset();
         m_PreviewGenerationKey.clear();
         m_PreviewSceneDirty = true;
+        m_PreviewRenderDirty = true;
+        m_HasValidPreviewFrame = false;
         m_PreviewHistoryReset = true;
         m_Loaded = true;
         RefreshResolved();
@@ -244,6 +246,8 @@ namespace Kite {
         m_PreviewGeneration.reset();
         m_PreviewGenerationKey.clear();
         m_PreviewSceneDirty = true;
+        m_PreviewRenderDirty = true;
+        m_HasValidPreviewFrame = false;
     }
 
     bool MaterialInstanceEditorPanel::Save(std::string* outError) {
@@ -274,6 +278,7 @@ namespace Kite {
             m_ResolvedValid = false;
             m_Diagnostic = diag.Code.empty() ? diag.Message : (diag.Code + ": " + diag.Message);
         }
+        m_PreviewRenderDirty = true;
     }
 
     void MaterialInstanceEditorPanel::PushUndoAndApply(std::string label, const MaterialInstanceDocument& nextDoc) {
@@ -384,6 +389,7 @@ namespace Kite {
             m_PreviewObjectPitch = flat ? 0.0f : -15.0f;
             m_PreviewZoom = 1.0f;
             m_PreviewSceneDirty = true;
+            m_PreviewRenderDirty = true;
         }
     }
 
@@ -665,6 +671,9 @@ namespace Kite {
         m_PreviewDiagnostic = m_LastPreviewResult.ErrorMessage;
         if (m_LastPreviewResult.Success) {
             m_PreviewHistoryReset = false;
+            m_PreviewRenderDirty = false;
+            m_HasValidPreviewFrame = true;
+            m_LastPreviewDeviceEpoch = RHI::RHIDevice::Get().GetEpoch();
             m_LastPreviewToken = m_LastPreviewResult.CompletionToken;
             m_LastTelemetry = MaterialPreviewEnvironment::BuildTelemetrySummary(
                 m_LookDevConfig, wantsTess, matPtr, m_LastPreviewResult.EffectiveRoute, false, 0u);
@@ -689,15 +698,20 @@ namespace Kite {
         if (ImGui::SmallButton(MaterialPreviewEnvironment::PresetLabel(m_LookDevConfig.Preset))) {
             m_LookDevConfig.Preset = MaterialPreviewEnvironment::NextPreset(m_LookDevConfig.Preset);
             m_PreviewHistoryReset = true;
+            m_PreviewRenderDirty = true;
         }
         ImGui::SameLine();
-        ImGui::Checkbox("Tess##MatInstTess", &m_LookDevConfig.EnableTessellation);
+        if (ImGui::Checkbox("Tess##MatInstTess", &m_LookDevConfig.EnableTessellation)) {
+            m_PreviewHistoryReset = true;
+            m_PreviewRenderDirty = true;
+        }
         ImGui::SameLine();
         ImGui::Checkbox("Auto##MatInstAuto", &m_PreviewTurntable);
 
         if (m_PreviewTurntable && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             m_PreviewObjectYaw += ImGui::GetIO().DeltaTime * 28.0f;
             if (m_PreviewObjectYaw > 360.0f) m_PreviewObjectYaw -= 360.0f;
+            m_PreviewRenderDirty = true;
         }
 
         const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -706,9 +720,25 @@ namespace Kite {
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
         const ImVec2 p1(p0.x + vpW, p0.y + vpH);
 
-        m_PreviewWidth = static_cast<uint32_t>(vpW);
-        m_PreviewHeight = static_cast<uint32_t>(vpH);
-        const bool rendered = RenderPreviewToTarget();
+        const uint32_t nextW = static_cast<uint32_t>(vpW);
+        const uint32_t nextH = static_cast<uint32_t>(vpH);
+        const bool sizeChanged = !m_PreviewRHIViewport ||
+                                 m_PreviewRHIViewport->GetWidth() != nextW ||
+                                 m_PreviewRHIViewport->GetHeight() != nextH ||
+                                 m_PreviewRHIViewport->GetImTextureID() == 0;
+        const bool deviceChanged = RHI::RHIDevice::Get().IsNativeReady() &&
+                                   (RHI::RHIDevice::Get().GetEpoch() != m_LastPreviewDeviceEpoch);
+        m_PreviewWidth = nextW;
+        m_PreviewHeight = nextH;
+        const bool needsRender =
+            m_PreviewRenderDirty ||
+            !m_HasValidPreviewFrame ||
+            m_PreviewSceneDirty ||
+            m_PreviewHistoryReset ||
+            sizeChanged ||
+            deviceChanged ||
+            (m_LookDevConfig.Preset == MaterialPreviewPreset::MatchScene);
+        const bool rendered = needsRender ? RenderPreviewToTarget() : m_HasValidPreviewFrame;
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
         drawList->AddRectFilled(p0, p1, IM_COL32(20, 22, 26, 255));
@@ -730,16 +760,20 @@ namespace Kite {
             const float wheel = ImGui::GetIO().MouseWheel;
             if (wheel != 0.0f) {
                 m_PreviewZoom = std::clamp(m_PreviewZoom - wheel * 0.12f, 0.35f, 3.0f);
+                m_PreviewRenderDirty = true;
             }
         }
         if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
             const ImVec2 d = ImGui::GetIO().MouseDelta;
-            if (ImGui::GetIO().KeyCtrl || ImGui::IsKeyDown(ImGuiKey_L)) {
-                m_LookDevConfig.KeyAzimuthDeg += d.x * 0.75f;
-                m_LookDevConfig.KeyElevationDeg = std::clamp(m_LookDevConfig.KeyElevationDeg - d.y * 0.55f, 5.0f, 85.0f);
-            } else {
-                m_PreviewObjectYaw += d.x * 0.75f;
-                m_PreviewObjectPitch = std::clamp(m_PreviewObjectPitch + d.y * 0.75f, -85.0f, 85.0f);
+            if (d.x != 0.0f || d.y != 0.0f) {
+                if (ImGui::GetIO().KeyCtrl || ImGui::IsKeyDown(ImGuiKey_L)) {
+                    m_LookDevConfig.KeyAzimuthDeg += d.x * 0.75f;
+                    m_LookDevConfig.KeyElevationDeg = std::clamp(m_LookDevConfig.KeyElevationDeg - d.y * 0.55f, 5.0f, 85.0f);
+                } else {
+                    m_PreviewObjectYaw += d.x * 0.75f;
+                    m_PreviewObjectPitch = std::clamp(m_PreviewObjectPitch + d.y * 0.75f, -85.0f, 85.0f);
+                }
+                m_PreviewRenderDirty = true;
             }
         }
 
