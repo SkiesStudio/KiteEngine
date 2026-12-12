@@ -1,4 +1,5 @@
 #include "SceneDrawListBuilderInternal.hpp"
+#include <Kite/MeshCulling.hpp>
 
 namespace Kite::Passes {
     using namespace RHI;
@@ -285,7 +286,8 @@ namespace Kite::Passes {
                                            SceneDrawList& outList,
                                            std::string* outFailureDiagnostic,
                                            const RenderViewOverrides* overrides,
-                                           const SkinningFrameData* skinning) {
+                                           const SkinningFrameData* skinning,
+                                           bool captureActive) {
         outList.OpaqueQueue.clear();
         outList.TransparentQueue.clear();
         outList.DDGIOpaqueCulledQueue.clear();
@@ -306,6 +308,18 @@ namespace Kite::Passes {
         std::unordered_map<std::string, std::string> graphFingerprints;
         const glm::vec3 camPos = camera.GetPosition();
         const glm::mat4 frustumVP = camera.GetViewProjectionMatrixZO();
+        MeshCullView cullView;
+        cullView.ClipZO = glm::dmat4(frustumVP);
+        cullView.Camera = glm::dvec3(camPos);
+        cullView.Viewport = {viewInput.Width, viewInput.Height};
+        cullView.Orthographic = camera.IsOrthographic();
+        cullView.PreserveContributors = captureActive;
+        if (viewInput.Settings.EnableSmallFeatureInstanceCull)
+            cullView.DefaultMinScreenSizePx = viewInput.Settings.DefaultMinScreenSizePx;
+        if (overrides) {
+            cullView.DistanceScale = overrides->MeshCulling.Distance;
+            cullView.ScreenSizeScale = overrides->MeshCulling.ScreenSize;
+        }
         uint32_t nextSubsurfaceKey = 0;
 
         std::vector<std::optional<ResolvedSurface>> resolvedMaterialCache(world.MaterialTable.size());
@@ -579,7 +593,19 @@ namespace Kite::Passes {
                     break;
                 }
             }
-            const bool frustumVisible = FrustumIntersectsBounds(frustumVP, worldMat, frustumMin, frustumMax);
+            MeshCullReason policy = MeshCullReason::Keep;
+            if (meshInst.MaxDrawDistance > 0 || meshInst.MinScreenSizePx > 0 ||
+                (meshInst.MinScreenSizePx == 0 && cullView.DefaultMinScreenSizePx > 0)) {
+                policy = EvaluateMeshCulling(cullView, TransformMeshBounds(frustumMin, frustumMax, worldMat),
+                                             meshInst.MaxDrawDistance, meshInst.MinScreenSizePx);
+            }
+            // Other passes can consume culled material records. Only bypass
+            // material work when no such pass needs this instance.
+            if (policy != MeshCullReason::Keep && !retainCulledForDDGI && !viewInput.Settings.EnableShadows &&
+                !viewInput.Settings.EnableRayTracing && world.ReflectionProbes.empty() && world.PlanarReflectors.empty())
+                continue;
+            const bool frustumVisible = policy == MeshCullReason::Keep &&
+                FrustumIntersectsBounds(frustumVP, worldMat, frustumMin, frustumMax);
             const float actorSubsurfaceKey = (useSSS && nextSubsurfaceKey < (1u << 22) - 1u)
                 ? static_cast<float>(++nextSubsurfaceKey)
                 : 0.0f;

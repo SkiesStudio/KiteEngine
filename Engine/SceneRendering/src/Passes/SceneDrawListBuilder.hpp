@@ -338,7 +338,8 @@ namespace Kite::Passes {
                          SceneDrawList& outList,
                          std::string* outFailureDiagnostic,
                          const RenderViewOverrides* overrides = nullptr,
-                         const SkinningFrameData* skinning = nullptr);
+                         const SkinningFrameData* skinning = nullptr,
+                         bool captureActive = false);
 
         static void SortOpaqueQueue(SceneDrawList& list);
         static void SortTransparentQueue(SceneDrawList& list);

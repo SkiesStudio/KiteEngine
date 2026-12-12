@@ -16,6 +16,7 @@
 
 #include <filesystem>
 #include <Kite/SceneSpatialGrid.hpp>
+#include <Kite/MeshCulling.hpp>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -366,6 +367,54 @@ namespace {
                 "Unbounded camera demand");
         std::cout << "[M50-03] PASS scratch exhaustion, no camera, shared capture\n";
     }
+
+    void TestProjectedBounds() {
+        const PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
+        MeshCullView view{glm::dmat4(camera.GetProjectionMatrixZO()), {}, {1920,1080}, 1.5};
+        constexpr auto keep = MeshCullReason::Keep;
+        constexpr auto tiny = MeshCullReason::ScreenSize;
+        constexpr auto farAway = MeshCullReason::Distance;
+        const double vertical = view.ClipZO[1][1] * 1080 * 0.09 / 100;
+        Require(std::abs(std::abs(vertical) - 1.684) < 0.001 &&
+                std::abs(vertical) * 100 / std::hypot(90., 100.) < 1.5, "Off-axis reference setup");
+        for (const auto sign : {-1., 1.}) {
+            const glm::dvec3 point(sign * 90., 0., -100.);
+            const MeshCullBounds sphere{point - 0.09, point + 0.09};
+            Require(EvaluateMeshCulling(view, sphere, 0, 0) == keep, "1.684 px off-axis sphere");
+            Require(EvaluateMeshCulling(view, sphere, 0, -1) == keep, "Disable inherited threshold");
+            Require(EvaluateMeshCulling(view, sphere, 0, 4) == tiny, "Explicit threshold");
+        }
+        MeshCullBounds small{{-0.01,-0.01,-100.01}, {0.01,0.01,-100}};
+        Require(EvaluateMeshCulling(view, small, 0, 0) == tiny, "Tiny inherited threshold");
+        Require(EvaluateMeshCulling(view, small, 99, 0) == farAway &&
+                EvaluateMeshCulling(view, small, 100, -1) == keep, "Distance priority and closest-point tie");
+        view.DistanceScale = 2;
+        Require(EvaluateMeshCulling(view, small, 51, -1) == keep, "View distance scaling");
+        view.ScreenSizeScale = 0.01;
+        Require(EvaluateMeshCulling(view, small, 0, 0) == keep, "Independent pixel scale");
+        view.ScreenSizeScale = 1;
+        view.DefaultMinScreenSizePx = 0;
+        Require(EvaluateMeshCulling(view, small, 0, 0) == keep, "Opt-out defaults");
+        const MeshCullBounds line{{-1.,0.,-100.}, {1.,0.,-100.}};
+        const double tie = std::abs(view.ClipZO[0][0]) * 1920. / 100.;
+        Require(EvaluateMeshCulling(view, line, 0, tie) == keep, "Long horizontal feature and tie");
+        view.Viewport /= 2u;
+        Require(EvaluateMeshCulling(view, line, 0, tie) == tiny, "Actual viewport");
+        Require(EvaluateMeshCulling(view, {{0,0,-0.11},{0,0,-0.09}}, 0, 5000) == keep &&
+                EvaluateMeshCulling(view, {{0,0,-1},{0,0,1}}, 0, 5000) == keep, "Near plane and camera crossings");
+        view.ClipZO = glm::dmat4(0.0);
+        Require(EvaluateMeshCulling(view, small, 0, 2) == keep, "Invalid projection");
+        view.Orthographic = true;
+        PerspectiveCamera ortho;
+        ortho.SetOrthographic(250, 1, 0.1f, 1000);
+        view.ClipZO = glm::dmat4(ortho.GetProjectionMatrixZO());
+        Require(EvaluateMeshCulling(view, small, 0, 2) == keep &&
+                EvaluateMeshCulling(view, small, 20, 2) == farAway, "Orthographic policy");
+        view.PreserveContributors = true;
+        Require(EvaluateMeshCulling(view, small, 20, 2) == keep, "Capture exemption");
+        std::cout << "[M50-04] PASS perspective, orthographic, captures, distance, near plane, ties, viewport, off-axis px="
+                  << std::abs(vertical) << '\n';
+    }
 }
 
 int main() {
@@ -382,6 +431,7 @@ int main() {
         TestMeshAndProxy();
         TestProjectAndTelemetry();
         TestCandidateUnion();
+        TestProjectedBounds();
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';
         result = 1;

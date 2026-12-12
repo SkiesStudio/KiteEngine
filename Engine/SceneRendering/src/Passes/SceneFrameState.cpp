@@ -151,7 +151,7 @@ namespace Kite::Passes {
 
         std::string buildDiag;
         if (!DrawListBuilder->BuildQueues(*World, *Camera, SceneConstants, UseSSS, UseDDGI,
-                                          *ProgramCache, *Device, *ViewCtx, DrawList, &buildDiag, ViewOverrides, &Skinning)) {
+                                          *ProgramCache, *Device, *ViewCtx, DrawList, &buildDiag, ViewOverrides, &Skinning, CaptureActive)) {
             QueuesPrepareError = buildDiag;
             return false;
         }

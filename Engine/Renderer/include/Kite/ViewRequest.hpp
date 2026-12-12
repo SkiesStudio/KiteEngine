@@ -62,6 +62,11 @@ namespace Kite {
         return { cx0, cy0, cx1 - cx0, cy1 - cy0 };
     }
 
+    struct MeshCullScales {
+        float Distance = 1.0f;
+        float ScreenSize = 1.0f;
+    };
+
     struct ViewRequest {
         RenderViewKind Kind = RenderViewKind::Main;
         uint32_t Width = 1280;
@@ -92,6 +97,7 @@ namespace Kite {
         float DeltaTime = 1.0f / 60.0f; // Real frame delta time in seconds for frame-rate invariant post passes.
         uint64_t ProfilerFrameIndex = 0;
         std::optional<RenderWorld::SceneIdentity> ReflectionCaptureSource;
+        MeshCullScales MeshCulling;
     };
 
     struct RenderViewOverrides {
@@ -107,6 +113,7 @@ namespace Kite {
         uint64_t ViewInstanceKey = 0;
         uint64_t ProfilerFrameIndex = 0;
         std::string SkipTargetTextureId;
+        MeshCullScales MeshCulling;
     };
 
     struct RenderResult {

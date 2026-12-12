@@ -286,6 +286,7 @@ namespace Kite {
         overrides.ClearMode = request.ClearMode;
         overrides.ViewInstanceKey = request.ViewInstanceKey;
         overrides.ProfilerFrameIndex = request.ProfilerFrameIndex;
+        overrides.MeshCulling = request.MeshCulling;
         overrides.SkipTargetTextureId = !request.SkipTargetTextureId.empty()
             ? RuntimeRenderTargetRegistry::NormalizeTargetId(request.SkipTargetTextureId)
             : sourceWorld.SkipTargetTextureId;
