@@ -361,6 +361,8 @@ using namespace Kite::MaterialGraphStudioInternal;
         m_LastQueuedSemanticFingerprint.clear();
         m_LastQueuedTarget = {};
         m_LastQueuedDeviceEpoch = 0;
+        m_PreviewingNodeID.reset();
+        m_PreviewingPinName.clear();
         m_PinnedDiagnosticRevision.reset();
         m_LastFailedRevision.reset();
         m_FocusedDiagnosticField.clear();
@@ -421,11 +423,236 @@ using namespace Kite::MaterialGraphStudioInternal;
         }
     }
 
+    std::string MaterialGraphStudioPanel::EffectiveSemanticFingerprint() const {
+        std::string semantic = MaterialGraphCompileQueue::ComputeSemanticFingerprint(m_Session.Document());
+        if (m_PreviewingNodeID && m_Session.FindNode(*m_PreviewingNodeID)) {
+            semantic += "|solo:" + std::to_string(*m_PreviewingNodeID) + "." + m_PreviewingPinName;
+        }
+        return semantic;
+    }
+
+    MaterialGraphDocument MaterialGraphStudioPanel::BuildNodePreviewDocument(const MaterialGraphDocument& source,
+                                                                             uint64_t nodeID,
+                                                                             std::string_view pinName) {
+        MaterialGraphDocument preview = source;
+        MaterialGraphNode* targetNode = nullptr;
+        MaterialGraphNode* outputNode = nullptr;
+        uint64_t maxNodeID = 0u;
+        for (auto& n : preview.Nodes) {
+            maxNodeID = std::max(maxNodeID, n.ID);
+            if (n.ID == nodeID) targetNode = &n;
+            if (n.Type == "PBRMasterOutput") outputNode = &n;
+        }
+        if (!targetNode || !outputNode || targetNode == outputNode || targetNode->Outputs.empty()) {
+            return preview;
+        }
+
+        const MaterialGraphPin* chosenPin = nullptr;
+        if (!pinName.empty()) {
+            for (const auto& p : targetNode->Outputs) {
+                if (p.Name == pinName) {
+                    chosenPin = &p;
+                    break;
+                }
+            }
+        }
+        if (!chosenPin) {
+            chosenPin = &targetNode->Outputs.front();
+        }
+        const std::string chosenPinName = chosenPin->Name;
+        const MaterialValueType chosenType = chosenPin->Type;
+
+        preview.SurfaceType = "Opaque";
+        preview.CullMode = "Back";
+        preview.DepthWrite = true;
+
+        preview.Connections.erase(
+            std::remove_if(preview.Connections.begin(), preview.Connections.end(),
+                [outID = outputNode->ID](const MaterialGraphConnection& c) {
+                    return c.To.NodeID == outID;
+                }),
+            preview.Connections.end());
+
+        auto makeVal = [](MaterialValueType t, std::initializer_list<float> comps) {
+            MaterialValue v{};
+            v.Type = t;
+            v.Components.assign(comps.begin(), comps.end());
+            return v;
+        };
+        outputNode->Inputs = {
+            {"BaseColor", MaterialValueType::Float3, makeVal(MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}), {}},
+            {"Metallic", MaterialValueType::Float, makeVal(MaterialValueType::Float, {0.0f}), {}},
+            {"Roughness", MaterialValueType::Float, makeVal(MaterialValueType::Float, {1.0f}), {}},
+            {"Normal", MaterialValueType::Float3, makeVal(MaterialValueType::Float3, {0.0f, 0.0f, 1.0f}), {}},
+            {"Emission", MaterialValueType::Float3, makeVal(MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}), {}},
+            {"AO", MaterialValueType::Float, makeVal(MaterialValueType::Float, {1.0f}), {}}
+        };
+
+        const uint64_t outID = outputNode->ID;
+        if (chosenType == MaterialValueType::Float || chosenType == MaterialValueType::Float3) {
+            preview.Connections.push_back({{nodeID, chosenPinName}, {outID, "Emission"}, {}});
+        } else if (chosenType == MaterialValueType::Float2) {
+            const uint64_t splitID = maxNodeID + 1u;
+            const uint64_t combineID = maxNodeID + 2u;
+            MaterialGraphNode splitNode{};
+            splitNode.ID = splitID;
+            splitNode.Type = "Split";
+            splitNode.Inputs = {{"in", MaterialValueType::Float2, makeVal(MaterialValueType::Float2, {0.0f, 0.0f}), {}}};
+            splitNode.Outputs = {{"r", MaterialValueType::Float, {}}, {"g", MaterialValueType::Float, {}}};
+
+            MaterialGraphNode combineNode{};
+            combineNode.ID = combineID;
+            combineNode.Type = "Combine";
+            combineNode.Inputs = {
+                {"r", MaterialValueType::Float, makeVal(MaterialValueType::Float, {0.0f}), {}},
+                {"g", MaterialValueType::Float, makeVal(MaterialValueType::Float, {0.0f}), {}},
+                {"b", MaterialValueType::Float, makeVal(MaterialValueType::Float, {0.0f}), {}},
+                {"a", MaterialValueType::Float, makeVal(MaterialValueType::Float, {1.0f}), {}}
+            };
+            combineNode.Outputs = {
+                {"rgba", MaterialValueType::Float4, {}},
+                {"rgb", MaterialValueType::Float3, {}},
+                {"rg", MaterialValueType::Float2, {}}
+            };
+            preview.Nodes.push_back(std::move(splitNode));
+            preview.Nodes.push_back(std::move(combineNode));
+            preview.Connections.push_back({{nodeID, chosenPinName}, {splitID, "in"}, {}});
+            preview.Connections.push_back({{splitID, "r"}, {combineID, "r"}, {}});
+            preview.Connections.push_back({{splitID, "g"}, {combineID, "g"}, {}});
+            preview.Connections.push_back({{combineID, "rgb"}, {outID, "Emission"}, {}});
+        } else if (chosenType == MaterialValueType::Float4) {
+            const uint64_t swizzleID = maxNodeID + 1u;
+            MaterialGraphNode swizzleNode{};
+            swizzleNode.ID = swizzleID;
+            swizzleNode.Type = "Swizzle";
+            swizzleNode.Properties = {{"mask", std::string("xyz"), {}}};
+            swizzleNode.Inputs = {{"in", MaterialValueType::Float4, makeVal(MaterialValueType::Float4, {0.0f, 0.0f, 0.0f, 1.0f}), {}}};
+            swizzleNode.Outputs = {{"out", MaterialValueType::Float3, {}}};
+            preview.Nodes.push_back(std::move(swizzleNode));
+            preview.Connections.push_back({{nodeID, chosenPinName}, {swizzleID, "in"}, {}});
+            preview.Connections.push_back({{swizzleID, "out"}, {outID, "Emission"}, {}});
+        } else if (chosenType == MaterialValueType::MaterialAttributes) {
+            const uint64_t breakID = maxNodeID + 1u;
+            MaterialGraphNode breakNode{};
+            breakNode.ID = breakID;
+            breakNode.Type = "BreakMaterialAttributes";
+            breakNode.Inputs = {{"attributes", MaterialValueType::MaterialAttributes, MaterialValue{MaterialValueType::MaterialAttributes, {}}, {}}};
+            breakNode.Outputs = {
+                {"BaseColor", MaterialValueType::Float3, {}},
+                {"Metallic", MaterialValueType::Float, {}},
+                {"Roughness", MaterialValueType::Float, {}},
+                {"Normal", MaterialValueType::Float3, {}},
+                {"Emission", MaterialValueType::Float3, {}},
+                {"AO", MaterialValueType::Float, {}},
+                {"Opacity", MaterialValueType::Float, {}},
+                {"WorldPositionOffset", MaterialValueType::Float3, {}},
+                {"Displacement", MaterialValueType::Float, {}},
+                {"PixelDepthOffset", MaterialValueType::Float, {}}
+            };
+            preview.Nodes.push_back(std::move(breakNode));
+            preview.Connections.push_back({{nodeID, chosenPinName}, {breakID, "attributes"}, {}});
+            for (const char* attrPin : {"BaseColor", "Metallic", "Roughness", "Normal", "Emission", "AO"}) {
+                preview.Connections.push_back({{breakID, attrPin}, {outID, attrPin}, {}});
+            }
+        }
+        return preview;
+    }
+
+    bool MaterialGraphStudioPanel::StartPreviewingNode(uint64_t nodeID, std::string pinName) {
+        const auto* node = m_Session.FindNode(nodeID);
+        if (!node || node->Type == "PBRMasterOutput" || node->Outputs.empty()) {
+            return false;
+        }
+        std::string resolvedPin;
+        if (!pinName.empty()) {
+            for (const auto& p : node->Outputs) {
+                if (p.Name == pinName) {
+                    resolvedPin = p.Name;
+                    break;
+                }
+            }
+        }
+        if (resolvedPin.empty()) {
+            resolvedPin = node->Outputs.front().Name;
+        }
+        m_PreviewingNodeID = nodeID;
+        m_PreviewingPinName = std::move(resolvedPin);
+        m_PreviewSceneDirty = true;
+        m_StatusBanner = "Solo previewing Node #" + std::to_string(nodeID) + "." + m_PreviewingPinName;
+        m_StatusIsError = false;
+        if (m_IsOpen && m_AutoCompile) {
+            RequestAsyncCompile(true);
+        }
+        return true;
+    }
+
+    void MaterialGraphStudioPanel::StopPreviewingNode() {
+        if (!m_PreviewingNodeID.has_value()) return;
+        m_PreviewingNodeID.reset();
+        m_PreviewingPinName.clear();
+        m_PreviewSceneDirty = true;
+        m_StatusBanner = "Stopped solo node preview";
+        m_StatusIsError = false;
+        if (m_IsOpen && m_AutoCompile) {
+            RequestAsyncCompile(true);
+        }
+    }
+
+    MaterialGraphShaderStats MaterialGraphStudioPanel::ComputeCurrentShaderStats() const {
+        MaterialGraphShaderStats stats{};
+        const auto& doc = m_Session.Document();
+        uint32_t switchCount = 0u;
+        for (const auto& n : doc.Nodes) {
+            if (n.Type == "StaticSwitch") ++switchCount;
+        }
+        stats.StaticSwitchCount = switchCount;
+        stats.StaticSwitchPermutations = (switchCount >= 16u) ? 65536u : (1u << switchCount);
+
+        if (!m_LastProgram) {
+            return stats;
+        }
+
+        const auto& prog = *m_LastProgram;
+        stats.HasCompiledProgram = true;
+        stats.TextureSamplerCount = static_cast<uint32_t>(prog.Graph.Textures.size());
+        stats.FragmentBytecodeBytes = prog.Fragment.GetSize();
+        stats.VisEvalBytecodeBytes = prog.VisMaterialEvalCS.GetSize();
+
+        uint32_t hlslOps = 0u;
+        for (char ch : prog.Graph.SurfaceFunction) {
+            if (ch == ';') ++hlslOps;
+        }
+        for (char ch : prog.Graph.WPOFunction) {
+            if (ch == ';') ++hlslOps;
+        }
+        const uint32_t sizeBased = static_cast<uint32_t>(prog.Fragment.GetSize() / 1200u);
+        stats.EstimatedFragmentInstructions = std::max(hlslOps * 2u + 36u, sizeBased);
+
+        uint32_t interps = 4u; // Position, Normal, Tangent, UV0
+        if (prog.HLSL.find("COLOR0") != std::string::npos) ++interps;
+        if (prog.HLSL.find("TEXCOORD1") != std::string::npos) ++interps;
+        stats.InterpolatorCount = interps;
+
+        stats.VisBufferEligible = prog.VisMaterialEvalEligibility.Eligible;
+        stats.VisBufferReason = prog.VisMaterialEvalEligibility.Eligible
+            ? std::string("Eligible (VisBuffer Compute)")
+            : (prog.VisMaterialEvalEligibility.Reason.empty()
+                ? std::string("Forward+ Fallback")
+                : prog.VisMaterialEvalEligibility.Reason);
+        stats.ActiveRootSignatureDwords = stats.VisBufferEligible ? 28u : 58u;
+        stats.MaxRootSignatureDwords = 64u;
+        return stats;
+    }
+
     uint64_t MaterialGraphStudioPanel::RequestAsyncCompile(bool force) {
+        if (m_PreviewingNodeID && !m_Session.FindNode(*m_PreviewingNodeID)) {
+            m_PreviewingNodeID.reset();
+            m_PreviewingPinName.clear();
+        }
         const auto target = EffectiveTarget();
         const uint64_t epoch = CurrentDeviceEpoch();
         const uint64_t rev = m_Session.WorkingRevision();
-        const std::string semantic = MaterialGraphCompileQueue::ComputeSemanticFingerprint(m_Session.Document());
+        const std::string semantic = EffectiveSemanticFingerprint();
 
         if (!force && m_LastQueuedSemanticFingerprint == semantic &&
             m_LastQueuedTarget == target && m_LastQueuedDeviceEpoch == epoch) {
@@ -440,7 +667,9 @@ using namespace Kite::MaterialGraphStudioInternal;
         request.WorkingRevision = rev;
         request.DeviceEpoch = epoch;
         request.Target = target;
-        request.Document = m_Session.Document();
+        request.Document = m_PreviewingNodeID
+            ? BuildNodePreviewDocument(m_Session.Document(), *m_PreviewingNodeID, m_PreviewingPinName)
+            : m_Session.Document();
         request.NodeRegistry = m_Session.Registry();
         request.HLSLRegistry = m_HLSLRegistry;
         request.ResolveResources = true;
@@ -550,6 +779,11 @@ using namespace Kite::MaterialGraphStudioInternal;
             {"InputUV", "Input", "texcoord uv0"},
             {"Constant", "Input", "literal scalar vector color"},
             {"ParameterRef", "Parameters", "parameter uniform"},
+            {"CollectionParameter", "Parameters", "mpc collection global weather"},
+            {"StaticSwitch", "Control", "branch permutation switch"},
+            {"NamedRerouteDeclaration", "Organization", "reroute portal declare"},
+            {"NamedRerouteUsage", "Organization", "reroute portal use"},
+            {"CommentBox", "Organization", "comment group note"},
             {"Add", "Math", "plus sum"},
             {"Subtract", "Math", "minus diff"},
             {"Multiply", "Math", "mul product"},
@@ -561,6 +795,12 @@ using namespace Kite::MaterialGraphStudioInternal;
             {"Combine", "Channel", "make float2 float3 float4"},
             {"TilingAndOffset", "UV", "scale pan repeat"},
             {"SampleTexture2D", "Texture", "image map albedo normal"},
+            {"TextureParameter2D", "Texture", "image map parameter override"},
+            {"ParallaxOcclusionMapping", "Relief", "pom parallax height depth"},
+            {"MakeMaterialAttributes", "Attributes", "struct layer bus"},
+            {"BreakMaterialAttributes", "Attributes", "struct break unpack"},
+            {"SetMaterialAttributes", "Attributes", "struct override mutate"},
+            {"BlendMaterialAttributes", "Attributes", "struct blend height lerp"},
             {"UnpackNormal", "Normal", "tangent"},
             {"BlendNormal", "Normal", "rnm detail strength"},
             {"Fresnel", "Surface", "rim view grazing"},
@@ -754,7 +994,7 @@ using namespace Kite::MaterialGraphStudioInternal;
             return;
         }
 
-        const std::string semantic = MaterialGraphCompileQueue::ComputeSemanticFingerprint(m_Session.Document());
+        const std::string semantic = EffectiveSemanticFingerprint();
         const bool semanticOrTargetChanged =
             semantic != m_LastQueuedSemanticFingerprint ||
             target != m_LastQueuedTarget ||

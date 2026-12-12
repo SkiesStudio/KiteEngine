@@ -1439,6 +1439,18 @@ namespace {
         };
         return true;
     }
+    bool CommentBoxNode(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission&, MaterialGraphDiagnostic&) {
+        return true;
+    }
+    bool NamedRerouteDeclarationNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["out"] = context.Inputs.at("in");
+        return true;
+    }
+    bool NamedRerouteUsageNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["out"] = MaterialGraphInternal::FormatHLSLScalarBroadcast(
+            context.Node.Outputs.empty() ? MaterialValueType::Float : context.Node.Outputs[0].second, 0.0f);
+        return true;
+    }
 }
 
     const MaterialHLSLRegistry& MaterialHLSLRegistry::Builtins() {
@@ -1557,6 +1569,9 @@ namespace {
             add({"BreakMaterialAttributes", 1, 1, BreakMaterialAttributesNode, {}, {}, {}});
             add({"SetMaterialAttributes", 1, 1, SetMaterialAttributesNode, {}, {}, {}});
             add({"BlendMaterialAttributes", 1, 1, BlendMaterialAttributesNode, {}, {}, {}});
+            add({"CommentBox", 1, 1, CommentBoxNode, {}, {}, {}});
+            add({"NamedRerouteDeclaration", 1, 1, NamedRerouteDeclarationNode, {}, {}, {}});
+            add({"NamedRerouteUsage", 1, 1, NamedRerouteUsageNode, {}, {}, {}});
             add({"PBRMasterOutput", 1, 1, Surface, {}, {}, {}});
             return result;
         }();

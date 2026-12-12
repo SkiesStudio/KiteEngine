@@ -33,6 +33,21 @@ namespace Kite {
         std::string Field;
     };
 
+    struct MaterialGraphShaderStats {
+        bool HasCompiledProgram = false;
+        uint32_t EstimatedFragmentInstructions = 0u;
+        uint32_t TextureSamplerCount = 0u;
+        uint32_t InterpolatorCount = 0u;
+        uint32_t ActiveRootSignatureDwords = 0u;
+        uint32_t MaxRootSignatureDwords = 64u;
+        uint32_t StaticSwitchCount = 0u;
+        uint32_t StaticSwitchPermutations = 1u;
+        bool VisBufferEligible = false;
+        std::string VisBufferReason;
+        size_t FragmentBytecodeBytes = 0u;
+        size_t VisEvalBytecodeBytes = 0u;
+    };
+
     // Standalone Unreal-style Material Graph Studio panel combining Toolbar,
     // Blackboard (Parameters), Node Palette, NodeCanvasWidget, Diagnostics,
     // collapsible floating 3D Preview via RenderService, and Graph Inspector.
@@ -149,6 +164,16 @@ namespace Kite {
         const std::vector<MaterialGraphStudioDiagnostic>& Diagnostics() const noexcept { return m_Diagnostics; }
         const std::optional<CompiledMaterialGraphProgram>& LastCompiledProgram() const noexcept { return m_LastProgram; }
 
+        // Solo node output preview & live shader complexity stats
+        bool StartPreviewingNode(uint64_t nodeID, std::string pinName = {});
+        void StopPreviewingNode();
+        std::optional<uint64_t> PreviewingNodeID() const noexcept { return m_PreviewingNodeID; }
+        const std::string& PreviewingPinName() const noexcept { return m_PreviewingPinName; }
+        static MaterialGraphDocument BuildNodePreviewDocument(const MaterialGraphDocument& source,
+                                                              uint64_t nodeID,
+                                                              std::string_view pinName = {});
+        MaterialGraphShaderStats ComputeCurrentShaderStats() const;
+
         void SetOnAppliedCallback(std::function<void(const CompiledMaterialGraphProgram&)> cb) { m_OnApplied = std::move(cb); }
         void SetOnPublishedCallback(std::function<void(const std::filesystem::path&)> cb) { m_OnPublished = std::move(cb); }
 
@@ -159,6 +184,7 @@ namespace Kite {
         };
 
         void RebuildCatalog();
+        std::string EffectiveSemanticFingerprint() const;
         void RefreshValidationIfNeeded();
         MaterialGraphTarget EffectiveTarget() const;
         uint64_t CurrentDeviceEpoch() const;
@@ -214,6 +240,8 @@ namespace Kite {
         std::vector<MaterialGraphInstance> m_PreviewInstances;
         std::vector<MaterialGraphStudioDiagnostic> m_Diagnostics;
         std::optional<CompiledMaterialGraphProgram> m_LastProgram;
+        std::optional<uint64_t> m_PreviewingNodeID;
+        std::string m_PreviewingPinName;
         std::string m_StatusBanner;
         bool m_StatusIsError = false;
         std::string m_FocusedDiagnosticField;

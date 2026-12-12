@@ -525,12 +525,65 @@ namespace {
             }
         }
         if (!ir.OutputNode) Fail("MG_OUTPUT", "Exactly one surface-output node is required", doc.Source);
+
+        struct RerouteDeclTarget {
+            uint64_t NodeID = 0;
+            ValueType OutputType = ValueType::Float;
+        };
+        std::map<std::string, RerouteDeclTarget> rerouteDecls;
+        std::map<uint64_t, RerouteDeclTarget> rerouteUsageMap;
+        auto getRerouteName = [&](const ResolvedNode& resolved) -> std::string {
+            for (const auto& [pname, pval] : resolved.Properties) {
+                if (pname == "name") {
+                    if (const auto* s = std::get_if<std::string>(&pval)) return *s;
+                }
+            }
+            return {};
+        };
+        for (const auto& node : doc.Nodes) {
+            if (node.Type == "NamedRerouteDeclaration") {
+                const std::string rname = getRerouteName(resolvedNodes.at(node.ID));
+                if (rname.empty()) {
+                    Fail("MG_REROUTE", "NamedRerouteDeclaration requires a nonempty name", node.Source, node.ID, "name");
+                }
+                const ValueType outType = node.Outputs.empty() ? ValueType::Float : node.Outputs.front().Type;
+                if (!rerouteDecls.emplace(rname, RerouteDeclTarget{node.ID, outType}).second) {
+                    Fail("MG_REROUTE", "Duplicate NamedRerouteDeclaration name '" + rname + "'", node.Source, node.ID, "name");
+                }
+            }
+        }
+        for (const auto& node : doc.Nodes) {
+            if (node.Type == "NamedRerouteUsage") {
+                const std::string rname = getRerouteName(resolvedNodes.at(node.ID));
+                const auto declIt = rerouteDecls.find(rname);
+                if (rname.empty() || declIt == rerouteDecls.end()) {
+                    Fail("MG_REROUTE", "NamedRerouteUsage references unknown declaration '" + rname + "'", node.Source, node.ID, "name");
+                }
+                const ValueType usageType = node.Outputs.empty() ? ValueType::Float : node.Outputs.front().Type;
+                if (usageType != declIt->second.OutputType) {
+                    Fail("MG_REROUTE", "NamedRerouteUsage output type does not match declaration '" + rname + "'", node.Source, node.ID, "name");
+                }
+                rerouteUsageMap.emplace(node.ID, declIt->second);
+            }
+        }
+
+        std::vector<MaterialGraphConnection> effectiveConnections = doc.Connections;
+        if (!rerouteUsageMap.empty()) {
+            for (auto& conn : effectiveConnections) {
+                auto it = rerouteUsageMap.find(conn.From.NodeID);
+                if (it != rerouteUsageMap.end()) {
+                    conn.From.NodeID = it->second.NodeID;
+                    conn.From.Pin = "out";
+                }
+            }
+        }
+
         using InputKey = std::pair<uint64_t, std::string>;
         std::map<InputKey, const MaterialGraphConnection*> incoming;
         std::map<uint64_t, size_t> degree;
         std::map<uint64_t, std::vector<uint64_t>> consumers, dependencies;
         for (const auto& [id, node] : nodes) degree[id] = 0;
-        for (const auto& connection : doc.Connections) {
+        for (const auto& connection : effectiveConnections) {
             auto from = nodes.find(connection.From.NodeID), to = nodes.find(connection.To.NodeID);
             if (from == nodes.end() || to == nodes.end()) Fail("MG_ENDPOINT", "Connection references missing node", connection.Source);
             const auto* output = FindPin(from->second->Outputs, connection.From.Pin);

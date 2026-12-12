@@ -1,14 +1,24 @@
 #pragma once
 
+#include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/MaterialGraphCompileQueue.hpp>
 #include <Kite/MaterialInstance.hpp>
+#include <Kite/MaterialPreviewEnvironment.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RHIViewportDescriptor.hpp>
+#include <Kite/Scene.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace Kite {
+
+    class ImGuiLayer;
 
     class MaterialInstanceEditorPanel {
     public:
@@ -19,7 +29,10 @@ namespace Kite {
         };
 
         MaterialInstanceEditorPanel() = default;
-        ~MaterialInstanceEditorPanel() = default;
+        ~MaterialInstanceEditorPanel();
+
+        void InitRHI(ImGuiLayer* imguiLayer);
+        void Shutdown();
 
         bool OpenFile(const std::filesystem::path& path);
         void SetDocument(const MaterialInstanceDocument& doc,
@@ -54,8 +67,22 @@ namespace Kite {
         const std::string& Diagnostic() const noexcept { return m_Diagnostic; }
         const std::optional<std::filesystem::path>& CurrentPath() const noexcept { return m_FilePath; }
 
+        // Embedded 3D Look-Dev Preview controls (reusing MaterialPreviewEnvironment)
+        bool RenderPreviewToTarget();
+        void SetPreviewMeshType(PreviewMeshType type);
+        PreviewMeshType GetPreviewMeshType() const noexcept { return m_PreviewMeshType; }
+        MaterialPreviewLookDevConfig& LookDevConfig() noexcept { return m_LookDevConfig; }
+        const MaterialPreviewLookDevConfig& LookDevConfig() const noexcept { return m_LookDevConfig; }
+        RHI::RHITexture* GetPreviewColorTexture() const;
+        const RenderResult& GetLastPreviewRenderResult() const noexcept { return m_LastPreviewResult; }
+        const MaterialPreviewTelemetrySummary& GetLastPreviewTelemetry() const noexcept { return m_LastTelemetry; }
+        const std::string& GetPreviewDiagnostic() const noexcept { return m_PreviewDiagnostic; }
+
         void SetOnOpenMasterCallback(std::function<void(const std::filesystem::path&)> callback) {
             m_OnOpenMasterCallback = std::move(callback);
+        }
+        void SetOnOpenParentCallback(std::function<void(const std::filesystem::path&)> callback) {
+            m_OnOpenParentCallback = std::move(callback);
         }
         void SetOnSavedCallback(std::function<void(const std::filesystem::path&)> callback) {
             m_OnSavedCallback = std::move(callback);
@@ -66,6 +93,12 @@ namespace Kite {
     private:
         void RefreshResolved();
         void PushUndoAndApply(std::string label, const MaterialInstanceDocument& nextDoc);
+        void EnsurePreviewResources(uint32_t width, uint32_t height);
+        void EnsurePreviewGeneration();
+        void RebuildPreviewScene();
+        void SyncPreviewMaterialComponent();
+        void SyncPreviewEnvironment();
+        void RenderPreviewPane(float paneWidth);
 
         bool m_Open = false;
         bool m_Loaded = false;
@@ -79,7 +112,37 @@ namespace Kite {
         std::vector<UndoCommand> m_UndoStack;
         std::vector<UndoCommand> m_RedoStack;
         std::function<void(const std::filesystem::path&)> m_OnOpenMasterCallback;
+        std::function<void(const std::filesystem::path&)> m_OnOpenParentCallback;
         std::function<void(const std::filesystem::path&)> m_OnSavedCallback;
+
+        // Embedded 3D Look-Dev Preview state
+        ImGuiLayer* m_ImGuiLayer = nullptr;
+        std::unique_ptr<RHIViewportDescriptor> m_PreviewRHIViewport;
+        std::shared_ptr<RHI::RHIViewTargets> m_HeadlessPreviewTargets;
+        std::shared_ptr<Scene> m_PreviewScene;
+        Entity m_PreviewEntity;
+        Entity m_PreviewLight;
+        Entity m_PreviewRimLight;
+        Entity m_PreviewSky;
+        PreviewMeshType m_PreviewMeshType = PreviewMeshType::Sphere;
+        MaterialPreviewLookDevConfig m_LookDevConfig{};
+        bool m_ShowPreviewPane = true;
+        bool m_PreviewSceneDirty = true;
+        bool m_PreviewTurntable = false;
+        bool m_PreviewHistoryReset = true;
+        uint32_t m_PreviewWidth = 280u;
+        uint32_t m_PreviewHeight = 280u;
+        float m_PreviewObjectYaw = 30.0f;
+        float m_PreviewObjectPitch = -15.0f;
+        float m_PreviewZoom = 1.0f;
+        std::shared_ptr<const MaterialGraphReadyGeneration> m_PreviewGeneration;
+        std::string m_PreviewGenerationKey;
+        uint64_t m_PreviewGenerationEpoch = 0ull;
+        RHI::RHIType m_PreviewGenerationBackend = RHI::RHIType::None;
+        RHI::RHICompletionToken m_LastPreviewToken{};
+        RenderResult m_LastPreviewResult{};
+        MaterialPreviewTelemetrySummary m_LastTelemetry{};
+        std::string m_PreviewDiagnostic;
     };
 
 } // namespace Kite

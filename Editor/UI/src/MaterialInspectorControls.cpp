@@ -321,6 +321,49 @@ namespace Kite {
             EndGroup();
         }
         if (BeginGroup("Shading")) {
+            const char* shadingModels[] = { "DefaultLit", "TwoSidedFoliage", "Subsurface", "ClearCoat", "Cloth", "Unlit" };
+            int smIdx = static_cast<int>(m.ShadingModelUE);
+            if (smIdx < 0 || smIdx > 5) smIdx = 0;
+            Row("Shading Model");
+            if (ImGui::Combo("##ShadingModelUE", &smIdx, shadingModels, 6)) {
+                m.ShadingModelUE = static_cast<MaterialShadingModel>(smIdx);
+                changed = true;
+            }
+            Tooltip("Surface reflectance model (DefaultLit, TwoSidedFoliage wrapped transmission, Subsurface, ClearCoat, Cloth, Unlit).");
+
+            Row("Specular (F0)");
+            if (ImGui::SliderFloat("##SpecularF0", &m.Specular,
+                                   MaterialParameterBounds::MinSpecular,
+                                   MaterialParameterBounds::MaxSpecular, "%.2f")) {
+                m.Specular = MaterialParameterBounds::ClampFinite(
+                    m.Specular, MaterialParameterBounds::MinSpecular,
+                    MaterialParameterBounds::MaxSpecular, MaterialParameterBounds::DefaultSpecular);
+                changed = true;
+            }
+            Tooltip("Dielectric F0 scale [0..1] (0.5 = standard 4% reflectance, F0 = 0.08 * Specular).");
+
+            Row("Micro-Shadow");
+            if (ImGui::SliderFloat("##MicroShadowStrength", &m.MicroShadowStrength,
+                                   MaterialParameterBounds::MinMicroShadowStrength,
+                                   MaterialParameterBounds::MaxMicroShadowStrength, "%.2f")) {
+                m.MicroShadowStrength = MaterialParameterBounds::ClampFinite(
+                    m.MicroShadowStrength, MaterialParameterBounds::MinMicroShadowStrength,
+                    MaterialParameterBounds::MaxMicroShadowStrength, MaterialParameterBounds::DefaultMicroShadowStrength);
+                changed = true;
+            }
+            Tooltip("Attenuates direct light inside AO cavities at grazing angles.");
+
+            Row("Specular AA");
+            if (ImGui::SliderFloat("##SpecularAAStrength", &m.SpecularAAStrength,
+                                   MaterialParameterBounds::MinSpecularAAStrength,
+                                   MaterialParameterBounds::MaxSpecularAAStrength, "%.2f")) {
+                m.SpecularAAStrength = MaterialParameterBounds::ClampFinite(
+                    m.SpecularAAStrength, MaterialParameterBounds::MinSpecularAAStrength,
+                    MaterialParameterBounds::MaxSpecularAAStrength, MaterialParameterBounds::DefaultSpecularAAStrength);
+                changed = true;
+            }
+            Tooltip("Normal-variance roughness boost reducing specular shimmer at grazing silhouettes.");
+
             Row("Specular Highlights"); changed|=ImGui::Checkbox("##Specular",&m.EnableSpecularHighlights);
             Tooltip("Enable direct GGX specular highlights from scene lights.");
             Row("Environment Reflections"); changed|=ImGui::Checkbox("##Environment",&m.EnableEnvironmentReflections);
@@ -398,6 +441,9 @@ namespace Kite {
             }
             Tooltip("Tangent-space normal map perturbation multiplier [0..5].");
             Row("Texture"); changed|=TextureSlot("Normal",m.NormalPath,m.UseNormalMap,[&](const auto& p){AssignTexture(m.NormalPath,m.UseNormalMap,p);});
+            Row("Flip Normal Y (DX)");
+            changed |= ImGui::Checkbox("##FlipNormalY", &m.FlipNormalY);
+            Tooltip("Invert green channel for DirectX-convention (-Y) tangent-space normal maps.");
             EndGroup();
         }
         if (BeginGroup("Ambient Occlusion")) {
@@ -728,6 +774,23 @@ namespace Kite {
                 changed = true;
             }
             Tooltip("Neutral height value [0..1] mapped to zero geometric displacement offset.");
+
+            Row("POM Pixel Depth Offset");
+            changed |= ImGui::Checkbox("##EnablePOMPDO", &m.EnablePOMPixelDepthOffset);
+            Tooltip("Push ray-marched POM pixel depth conservatively along view ray (SV_DepthLessEqual).");
+            if (m.EnablePOMPixelDepthOffset) {
+                Row("PDO Scale");
+                if (ImGui::SliderFloat("##PDOScale", &m.PixelDepthOffsetScale,
+                                       MaterialParameterBounds::MinPixelDepthOffsetScale,
+                                       MaterialParameterBounds::MaxPixelDepthOffsetScale, "%.2f")) {
+                    m.PixelDepthOffsetScale = MaterialParameterBounds::ClampFinite(
+                        m.PixelDepthOffsetScale, MaterialParameterBounds::MinPixelDepthOffsetScale,
+                        MaterialParameterBounds::MaxPixelDepthOffsetScale,
+                        MaterialParameterBounds::DefaultPixelDepthOffsetScale);
+                    changed = true;
+                }
+                Tooltip("Metric scale multiplier for POM Pixel Depth Offset intersection push.");
+            }
             ImGui::EndDisabled();
 
             EndGroup();

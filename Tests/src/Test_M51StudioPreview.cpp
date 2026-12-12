@@ -21,7 +21,14 @@
 #include <Kite/RHI/RHITexture.hpp>
 
 #ifdef KITE_HAS_EDITOR_UI
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphStudioPanel.hpp>
+#include <Kite/MaterialInstance.hpp>
+#include <Kite/MaterialInstanceEditorPanel.hpp>
 #include <Kite/MaterialPreviewEnvironment.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 #endif
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -204,7 +211,141 @@ namespace {
                     telem.MicroTriangles == 1234u,
                     "Telemetry summary mismatch");
 
-        std::cout << "[PASS] KiteM51StudioPreviewTests CPU checks passed.\n";
+        // Batch J0 CPU checks: Solo node preview graph building, non-mutating Studio solo preview, and Shader Stats
+        {
+            const auto shaderDir = PathFromUtf8(std::string(KITE_SOURCE_DIR) + "/Engine/Resources/Shaders");
+            RHIShaderLibrary::Get().SetShaderRootDirectory(shaderDir);
+            struct CompilerGuard {
+                bool Owns = false;
+                ~CompilerGuard() {
+                    if (Owns && RHIShaderCompiler::Get().IsInitialized()) {
+                        RHIShaderCompiler::Get().Shutdown();
+                    }
+                }
+            } compGuard;
+            if (!RHIShaderCompiler::Get().IsInitialized()) {
+                compGuard.Owns = RHIShaderCompiler::Get().Init();
+                ok &= Check(compGuard.Owns, "RHIShaderCompiler::Init failed in StudioPreview CPU test");
+            }
+
+            auto makePin = [](std::string name, MaterialValueType type, std::vector<float> comps = {}) {
+                MaterialGraphPin p;
+                p.Name = std::move(name);
+                p.Type = type;
+                if (!comps.empty()) p.Default = MaterialValue{type, std::move(comps)};
+                return p;
+            };
+
+            MaterialGraphDocument doc = MaterialGraph::Create("StudioPowerToolsTest");
+            doc.Nodes.clear();
+            {
+                MaterialGraphNode master;
+                master.ID = 1;
+                master.Type = "PBRMasterOutput";
+                master.Inputs = {
+                    makePin("BaseColor", MaterialValueType::Float3, {0.5f, 0.5f, 0.5f}),
+                    makePin("Metallic", MaterialValueType::Float, {0.0f}),
+                    makePin("Roughness", MaterialValueType::Float, {0.5f}),
+                    makePin("Normal", MaterialValueType::Float3, {0.0f, 0.0f, 1.0f}),
+                    makePin("Emission", MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}),
+                    makePin("AO", MaterialValueType::Float, {1.0f})
+                };
+                doc.Nodes.push_back(master);
+            }
+            {
+                MaterialGraphNode c1; c1.ID = 2; c1.Type = "Constant";
+                c1.Properties = {{"value", MaterialValue{MaterialValueType::Float, {0.35f}}}};
+                c1.Outputs = {makePin("value", MaterialValueType::Float)};
+                doc.Nodes.push_back(c1);
+            }
+            {
+                MaterialGraphNode uv; uv.ID = 3; uv.Type = "InputUV";
+                uv.Outputs = {makePin("uv", MaterialValueType::Float2)};
+                doc.Nodes.push_back(uv);
+            }
+            {
+                MaterialGraphNode c3; c3.ID = 4; c3.Type = "Constant";
+                c3.Properties = {{"value", MaterialValue{MaterialValueType::Float3, {0.2f, 0.7f, 0.4f}}}};
+                c3.Outputs = {makePin("value", MaterialValueType::Float3)};
+                doc.Nodes.push_back(c3);
+            }
+            {
+                MaterialGraphNode c4; c4.ID = 5; c4.Type = "Constant";
+                c4.Properties = {{"value", MaterialValue{MaterialValueType::Float4, {0.1f, 0.4f, 0.8f, 1.0f}}}};
+                c4.Outputs = {makePin("value", MaterialValueType::Float4)};
+                doc.Nodes.push_back(c4);
+            }
+            {
+                MaterialGraphNode makeAttr; makeAttr.ID = 6; makeAttr.Type = "MakeMaterialAttributes";
+                makeAttr.Inputs = {
+                    makePin("BaseColor", MaterialValueType::Float3, {0.3f, 0.6f, 0.8f}),
+                    makePin("Metallic", MaterialValueType::Float, {0.0f}),
+                    makePin("Roughness", MaterialValueType::Float, {0.4f}),
+                    makePin("Normal", MaterialValueType::Float3, {0.0f, 0.0f, 1.0f}),
+                    makePin("Emission", MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}),
+                    makePin("AO", MaterialValueType::Float, {1.0f}),
+                    makePin("Opacity", MaterialValueType::Float, {1.0f}),
+                    makePin("WorldPositionOffset", MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}),
+                    makePin("Displacement", MaterialValueType::Float, {0.0f}),
+                    makePin("PixelDepthOffset", MaterialValueType::Float, {0.0f})
+                };
+                makeAttr.Outputs = {makePin("attributes", MaterialValueType::MaterialAttributes)};
+                doc.Nodes.push_back(makeAttr);
+            }
+            {
+                MaterialGraphNode sw; sw.ID = 7; sw.Type = "StaticSwitch";
+                sw.Properties = {{"name", std::string("UseAttrColor")}, {"defaultValue", true}};
+                sw.Inputs = {
+                    makePin("true", MaterialValueType::Float3, {0.8f, 0.2f, 0.2f}),
+                    makePin("false", MaterialValueType::Float3, {0.2f, 0.2f, 0.8f})
+                };
+                sw.Outputs = {makePin("result", MaterialValueType::Float3)};
+                doc.Nodes.push_back(sw);
+            }
+            doc.Connections = {
+                {{7, "result"}, {1, "BaseColor"}},
+                {{2, "value"}, {1, "Roughness"}}
+            };
+
+            // Verify BuildNodePreviewDocument for Float(2), Float2(3), Float3(4), Float4(5), MaterialAttributes(6)
+            for (uint64_t soloId : {2ull, 3ull, 4ull, 5ull, 6ull}) {
+                const MaterialGraphDocument soloDoc = MaterialGraphStudioPanel::BuildNodePreviewDocument(doc, soloId);
+                MaterialHLSLSource hlsl;
+                MaterialGraphDiagnostic diag;
+                const bool lowered = MaterialGraphHLSL::Lower(soloDoc, hlsl, &diag);
+                ok &= Check(lowered, "BuildNodePreviewDocument solo node #" + std::to_string(soloId) + " lower failed: " + diag.Message);
+            }
+
+            MaterialGraphStudioPanel studioPanel;
+            ok &= Check(studioPanel.OpenSeededDocument(doc), "OpenSeededDocument failed in StudioPreview CPU test");
+            ok &= Check(!studioPanel.IsDirty(), "OpenSeededDocument should start clean");
+            std::string origSer;
+            ok &= Check(MaterialGraph::Serialize(studioPanel.Session().Document(), origSer),
+                        "Serialize original studio document failed");
+
+            ok &= Check(studioPanel.StartPreviewingNode(4ull), "StartPreviewingNode(Float3) failed");
+            ok &= Check(studioPanel.PreviewingNodeID() == 4ull && studioPanel.PreviewingPinName() == "value",
+                        "PreviewingNodeID/PinName mismatch");
+            std::string afterSer;
+            ok &= Check(MaterialGraph::Serialize(studioPanel.Session().Document(), afterSer),
+                        "Serialize studio document during solo preview failed");
+            ok &= Check(!studioPanel.IsDirty() && afterSer == origSer,
+                        "StartPreviewingNode must not mutate session document or dirty state");
+            studioPanel.StopPreviewingNode();
+            ok &= Check(!studioPanel.PreviewingNodeID().has_value(), "StopPreviewingNode did not clear preview state");
+
+            const bool applied = studioPanel.Apply(RHIShaderFormat::DXIL);
+            ok &= Check(applied, "MaterialGraphStudioPanel::Apply(DXIL) failed");
+            const MaterialGraphShaderStats stats = studioPanel.ComputeCurrentShaderStats();
+            ok &= Check(stats.HasCompiledProgram &&
+                        stats.EstimatedFragmentInstructions > 0u &&
+                        stats.ActiveRootSignatureDwords <= 64u &&
+                        stats.StaticSwitchCount >= 1u &&
+                        stats.StaticSwitchPermutations >= 2u,
+                        "ComputeCurrentShaderStats reported invalid metrics");
+        }
+
+        std::cout << "[PASS] KiteM51StudioPreviewTests CPU checks passed." << std::endl;
 #else
         ok &= Check(false, "KiteM51StudioPreviewTests requires KITE_HAS_EDITOR_UI");
 #endif
@@ -234,26 +375,29 @@ namespace {
         } devGuard;
 
         const uint64_t valStart = GetRHIValidationErrorCount();
-        RHISceneRenderer renderer;
-        if (!Check(renderer.Init(device, false), std::string(tag) + ": RHISceneRenderer::Init failed")) return false;
-        struct RendererGuard {
-            RHIDevice* D = nullptr; RHISceneRenderer* R = nullptr;
-            ~RendererGuard() { if (D) D->WaitIdle(); if (R) R->Shutdown(); }
-        } renGuard{ &device, &renderer };
+        bool ok = true;
 
-        if (!Check(RHIMeshRegistry::Get().Init(), std::string(tag) + ": RHIMeshRegistry::Init failed")) return false;
-        auto sphereMesh = RHIMeshRegistry::Get().GetSphere();
-        if (!Check(sphereMesh != nullptr, std::string(tag) + ": GetSphere failed")) return false;
+        {
+            RHISceneRenderer renderer;
+            if (!Check(renderer.Init(device, false), std::string(tag) + ": RHISceneRenderer::Init failed")) return false;
+            struct RendererGuard {
+                RHIDevice* D = nullptr; RHISceneRenderer* R = nullptr;
+                ~RendererGuard() { if (D) D->WaitIdle(); if (R) R->Shutdown(); }
+            } renGuard{ &device, &renderer };
 
-        constexpr uint32_t kW = 192u, kH = 192u;
-        RHITexture col, dep;
-        auto colDesc = RHITextureDesc::RenderTarget2D(kW, kH, RHITextureFormat::RGBA8_UNORM, "M51StudioPreviewCol");
-        colDesc.Usage = colDesc.Usage | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
-        if (!Check(col.Init(colDesc) &&
-                   dep.Init(RHITextureDesc::DepthStencil2D(kW, kH, RHITextureFormat::D32_FLOAT, "M51StudioPreviewDep")),
-                   std::string(tag) + ": RT creation failed")) {
-            return false;
-        }
+            if (!Check(RHIMeshRegistry::Get().Init(), std::string(tag) + ": RHIMeshRegistry::Init failed")) return false;
+            auto sphereMesh = RHIMeshRegistry::Get().GetSphere();
+            if (!Check(sphereMesh != nullptr, std::string(tag) + ": GetSphere failed")) return false;
+
+            constexpr uint32_t kW = 192u, kH = 192u;
+            RHITexture col, dep;
+            auto colDesc = RHITextureDesc::RenderTarget2D(kW, kH, RHITextureFormat::RGBA8_UNORM, "M51StudioPreviewCol");
+            colDesc.Usage = colDesc.Usage | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
+            if (!Check(col.Init(colDesc) &&
+                       dep.Init(RHITextureDesc::DepthStencil2D(kW, kH, RHITextureFormat::D32_FLOAT, "M51StudioPreviewDep")),
+                       std::string(tag) + ": RT creation failed")) {
+                return false;
+            }
 
         auto toByte = [](float v) { return static_cast<uint8_t>(std::clamp(std::lround(v * 255.0f), 0l, 255l)); };
         std::vector<uint8_t> albedoBytes(64u * 64u * 4u, 255u);
@@ -288,7 +432,6 @@ namespace {
             return false;
         }
 
-        bool ok = true;
         PerspectiveCamera cam(45.0f, 1.0f, 0.05f, 24.0f);
         const glm::vec3 camPos(0.0f, 0.0f, 3.0f);
         cam.SetViewMatrix(glm::lookAt(camPos, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)), camPos);
@@ -461,6 +604,111 @@ namespace {
                     std::string(tag) + ": Tess preview must execute through VisibilityBuffer");
         ok &= Check(fgTess > fgPOM + 20u,
                     std::string(tag) + ": Displaced tess preview silhouette must expand");
+        }
+
+        // 3. Batch J0: MaterialInstanceEditorPanel Embedded 3D Look-Dev Preview + live scalar override delta
+        {
+            if (!Check(RenderService::Get().Init(), std::string(tag) + ": RenderService::Init failed")) return false;
+            struct ServiceGuard {
+                RHIDevice* D = nullptr;
+                ~ServiceGuard() {
+                    if (D) D->WaitIdle();
+                    RenderService::Get().Shutdown();
+                }
+            } svcGuard{ &device };
+
+            MaterialGraphDocument masterDoc = MaterialGraph::Create("M_InstancePreviewMaster");
+            masterDoc.Identity = 519901ull;
+            masterDoc.Parameters = {
+                {"AlbedoTint", MaterialValue{MaterialValueType::Float3, {0.9f, 0.1f, 0.1f}}}
+            };
+            MaterialGraphNode paramNode;
+            paramNode.ID = 2ull;
+            paramNode.Type = "ParameterRef";
+            paramNode.Attributes = {{"parameter", std::string("AlbedoTint"), {}}};
+            paramNode.Outputs = {{"value", MaterialValueType::Float3, {}}};
+            masterDoc.Nodes.push_back(std::move(paramNode));
+            masterDoc.Connections = {
+                {{2ull, "value"}, {1ull, "BaseColor"}, {}}
+            };
+
+            MaterialInstanceLookupFn lookupFn = [&](std::string_view assetPath, UUID) -> MaterialInstanceLoadedAsset {
+                MaterialInstanceLoadedAsset loaded;
+                if (assetPath == "virtual://M_InstancePreviewMaster") {
+                    loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Graph;
+                    loaded.CanonicalPath = "virtual://M_InstancePreviewMaster";
+                    loaded.IdentityUUID = masterDoc.Identity;
+                    loaded.Graph = masterDoc;
+                }
+                return loaded;
+            };
+
+            MaterialInstanceDocument instDoc = MaterialInstanceCodec::Create(
+                "MI_PreviewTest", "virtual://M_InstancePreviewMaster", masterDoc.Identity);
+
+            MaterialInstanceEditorPanel instPanel;
+            struct PanelGuard {
+                RHIDevice* D = nullptr;
+                MaterialInstanceEditorPanel* P = nullptr;
+                ~PanelGuard() {
+                    if (D) D->WaitIdle();
+                    if (P) P->Shutdown();
+                }
+            } panelGuard{ &device, &instPanel };
+
+            instPanel.SetDocument(instDoc, std::nullopt, lookupFn);
+            ok &= Check(instPanel.IsResolvedValid(), std::string(tag) + ": Instance preview resolve failed: " + instPanel.Diagnostic());
+
+            bool renderedRed = false;
+            for (int f = 0; f < 2; ++f) {
+                renderedRed = instPanel.RenderPreviewToTarget();
+            }
+            auto* texRed = instPanel.GetPreviewColorTexture();
+            ok &= Check(renderedRed && texRed != nullptr && instPanel.GetLastPreviewRenderResult().Success,
+                        std::string(tag) + ": MaterialInstanceEditorPanel initial render failed: " + instPanel.GetPreviewDiagnostic());
+
+            std::vector<uint32_t> pxRed, pxBlue;
+            ok &= Check(texRed && device.WaitIdle() && ReadbackRGBA8(device, *texRed, pxRed),
+                        std::string(tag) + ": Instance red readback failed");
+
+            ok &= Check(instPanel.SetScalarOverride("AlbedoTint", MaterialValue{MaterialValueType::Float3, {0.1f, 0.2f, 0.95f}}),
+                        std::string(tag) + ": SetScalarOverride failed");
+            bool renderedBlue = false;
+            for (int f = 0; f < 2; ++f) {
+                renderedBlue = instPanel.RenderPreviewToTarget();
+            }
+            auto* texBlue = instPanel.GetPreviewColorTexture();
+            ok &= Check(renderedBlue && texBlue != nullptr && instPanel.GetLastPreviewRenderResult().Success,
+                        std::string(tag) + ": MaterialInstanceEditorPanel mutated render failed: " + instPanel.GetPreviewDiagnostic());
+            ok &= Check(texBlue && device.WaitIdle() && ReadbackRGBA8(device, *texBlue, pxBlue),
+                        std::string(tag) + ": Instance blue readback failed");
+
+            if (!pxRed.empty() && pxRed.size() == pxBlue.size()) {
+                const uint32_t pw = texBlue->GetWidth();
+                const uint32_t ph = texBlue->GetHeight();
+                double sumRedR = 0.0, sumRedB = 0.0, sumBlueR = 0.0, sumBlueB = 0.0;
+                uint32_t cnt = 0u;
+                for (uint32_t y = ph / 2u - 28u; y < ph / 2u + 28u; ++y) {
+                    for (uint32_t x = pw / 2u - 28u; x < pw / 2u + 28u; ++x) {
+                        const uint32_t pr = pxRed[size_t(y) * pw + x];
+                        const uint32_t pb = pxBlue[size_t(y) * pw + x];
+                        sumRedR += double(pr & 255u) / 255.0;
+                        sumRedB += double((pr >> 16u) & 255u) / 255.0;
+                        sumBlueR += double(pb & 255u) / 255.0;
+                        sumBlueB += double((pb >> 16u) & 255u) / 255.0;
+                        ++cnt;
+                    }
+                }
+                const double avgRedR = sumRedR / std::max(1u, cnt);
+                const double avgRedB = sumRedB / std::max(1u, cnt);
+                const double avgBlueR = sumBlueR / std::max(1u, cnt);
+                const double avgBlueB = sumBlueB / std::max(1u, cnt);
+                std::cout << "[INFO] " << tag << " InstancePreview Delta: RedAvg=(" << avgRedR << "," << avgRedB
+                          << ") -> BlueAvg=(" << avgBlueR << "," << avgBlueB << ")\n";
+                ok &= Check((avgRedR - avgBlueR) > 0.12 && (avgBlueB - avgRedB) > 0.12,
+                            std::string(tag) + ": Instance preview live AlbedoTint override did not produce expected color shift");
+            }
+        }
 
         const uint64_t valEnd = GetRHIValidationErrorCount();
         ok &= Check(valEnd == valStart,
@@ -482,6 +730,7 @@ namespace {
 } // namespace
 
 int main(int argc, char** argv) {
+    Log::Init();
     bool cpuOnly = false;
     bool gpuOnly = false;
     for (int i = 1; i < argc; ++i) {
@@ -494,7 +743,7 @@ int main(int argc, char** argv) {
     if (!cpuOnly) ok &= RunGPUTests();
 
     if (ok) {
-        std::cout << "[PASS] KiteM51StudioPreviewTests passed.\n";
+        std::cout << "[PASS] KiteM51StudioPreviewTests passed." << std::endl;
         return 0;
     }
     return 1;

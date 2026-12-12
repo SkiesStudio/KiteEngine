@@ -577,6 +577,141 @@ namespace {
         }
         return true;
     }
+
+    bool TestCommentAndNamedRerouteNodes() {
+        auto makeConstFloat3 = [](uint64_t id, std::vector<float> rgb) {
+            MaterialGraphNode c;
+            c.ID = id;
+            c.Type = "Constant";
+            c.Properties = {{"value", MaterialValue{MaterialValueType::Float3, std::move(rgb)}}};
+            c.Outputs = {MakePin("value", MaterialValueType::Float3)};
+            return c;
+        };
+
+        auto doc = MaterialGraph::Create("CommentAndRerouteGraph");
+        doc.Nodes.clear();
+        doc.Nodes.push_back(MakeMasterNode(1));
+        doc.Nodes.push_back(makeConstFloat3(2, {0.25f, 0.75f, 0.50f}));
+
+        MaterialGraphNode comment;
+        comment.ID = 3;
+        comment.Type = "CommentBox";
+        comment.Properties = {
+            {"title", std::string("Albedo Group")},
+            {"size", MaterialValue{MaterialValueType::Float2, {320.0f, 200.0f}}},
+            {"color", MaterialValue{MaterialValueType::Float4, {0.22f, 0.30f, 0.42f, 0.25f}}}
+        };
+        doc.Nodes.push_back(comment);
+
+        MaterialGraphNode decl;
+        decl.ID = 4;
+        decl.Type = "NamedRerouteDeclaration";
+        decl.Properties = {{"name", std::string("MainAlbedo")}};
+        decl.Inputs = {MakePin("in", MaterialValueType::Float3, {0.0f, 0.0f, 0.0f})};
+        decl.Outputs = {MakePin("out", MaterialValueType::Float3)};
+        doc.Nodes.push_back(decl);
+
+        MaterialGraphNode usage;
+        usage.ID = 5;
+        usage.Type = "NamedRerouteUsage";
+        usage.Properties = {{"name", std::string("MainAlbedo")}};
+        usage.Outputs = {MakePin("out", MaterialValueType::Float3)};
+        doc.Nodes.push_back(usage);
+
+        doc.Connections = {
+            {{2, "value"}, {4, "in"}},
+            {{5, "out"}, {1, "BaseColor"}}
+        };
+
+        std::string serialized;
+        MaterialGraphDiagnostic diag;
+        const bool okSer = MaterialGraph::Serialize(doc, serialized, &diag);
+        if (!Check(okSer, ("Comment/Reroute serialize failed: " + diag.Message).c_str())) {
+            return false;
+        }
+        MaterialGraphDocument parsed;
+        const bool okParse = MaterialGraph::Parse(serialized, parsed, &diag);
+        if (!Check(okParse, ("Comment/Reroute round-trip parse failed: " + diag.Message).c_str())) {
+            return false;
+        }
+
+        bool foundComment = false, foundDecl = false, foundUsage = false;
+        for (const auto& n : parsed.Nodes) {
+            if (n.Type == "CommentBox") {
+                for (const auto& p : n.Properties) {
+                    if (p.Name == "title") {
+                        if (const auto* s = std::get_if<std::string>(&p.Value)) {
+                            foundComment = (*s == "Albedo Group");
+                        }
+                    }
+                }
+            } else if (n.Type == "NamedRerouteDeclaration") {
+                foundDecl = true;
+            } else if (n.Type == "NamedRerouteUsage") {
+                foundUsage = true;
+            }
+        }
+        if (!Check(foundComment && foundDecl && foundUsage,
+                   "CommentBox and NamedRerouteDeclaration/Usage must round-trip cleanly")) {
+            return false;
+        }
+        if (!CompileBothBackends(parsed, "CommentAndNamedReroute")) {
+            return false;
+        }
+
+        // Negative checks: unknown usage, duplicate declaration, type mismatch must fail with MG_REROUTE
+        {
+            auto missingDoc = parsed;
+            for (auto& n : missingDoc.Nodes) {
+                if (n.ID == 5) n.Properties = {{"name", std::string("DoesNotExist")}};
+            }
+            MaterialGraphIR ir;
+            MaterialGraphDiagnostic d;
+            const bool okMissing = MaterialGraph::Validate(missingDoc, ir, &d);
+            if (!Check(!okMissing && d.Code == "MG_REROUTE",
+                       "Unknown NamedRerouteUsage must fail with MG_REROUTE")) {
+                return false;
+            }
+        }
+        {
+            auto dupDoc = parsed;
+            MaterialGraphNode dupDecl = decl;
+            dupDecl.ID = 6;
+            dupDoc.Nodes.push_back(dupDecl);
+            MaterialGraphIR ir;
+            MaterialGraphDiagnostic d;
+            const bool okDup = MaterialGraph::Validate(dupDoc, ir, &d);
+            if (!Check(!okDup && d.Code == "MG_REROUTE",
+                       "Duplicate NamedRerouteDeclaration name must fail with MG_REROUTE")) {
+                return false;
+            }
+        }
+        {
+            auto mismatchDoc = MaterialGraph::Create("MismatchReroute");
+            mismatchDoc.Nodes.clear();
+            mismatchDoc.Nodes.push_back(MakeMasterNode(1));
+            mismatchDoc.Nodes.push_back(makeConstFloat3(2, {1.0f, 0.0f, 0.0f}));
+            mismatchDoc.Nodes.push_back(decl);
+            MaterialGraphNode badUsage;
+            badUsage.ID = 5;
+            badUsage.Type = "NamedRerouteUsage";
+            badUsage.Properties = {{"name", std::string("MainAlbedo")}};
+            badUsage.Outputs = {MakePin("out", MaterialValueType::Float)};
+            mismatchDoc.Nodes.push_back(badUsage);
+            mismatchDoc.Connections = {
+                {{2, "value"}, {4, "in"}},
+                {{5, "out"}, {1, "Roughness"}}
+            };
+            MaterialGraphIR ir;
+            MaterialGraphDiagnostic d;
+            const bool okMismatch = MaterialGraph::Validate(mismatchDoc, ir, &d);
+            if (!Check(!okMismatch && d.Code == "MG_REROUTE",
+                       "Type-mismatched NamedRerouteUsage must fail with MG_REROUTE")) {
+                return false;
+            }
+        }
+        return true;
+    }
 }
 
 int main() {
@@ -595,6 +730,7 @@ int main() {
     ok &= TestStaticSwitchPruning();
     ok &= TestWPOValidationAndVisWPO();
     ok &= TestKiteDepthCommonCompilation();
+    ok &= TestCommentAndNamedRerouteNodes();
 
     RHI::RHIShaderCompiler::Get().Shutdown();
     if (!ok) return 1;

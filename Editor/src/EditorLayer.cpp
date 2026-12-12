@@ -188,6 +188,7 @@ void EditorLayer::OnAttach() {
     }
     m_AssetPreviewPanel.InitRHI(imguiLayer);
     m_PrefabStudioPanel.InitRHI(imguiLayer);
+    m_MaterialInstancePanel.InitRHI(imguiLayer);
     m_PrefabStudioPanel.SetOpenPrefabCallback([this](const std::filesystem::path& path) {
         OpenPrefabDocument(path);
     });
@@ -339,6 +340,9 @@ void EditorLayer::OnAttach() {
     });
     m_MaterialInstancePanel.SetOnOpenMasterCallback([this](const std::filesystem::path& path) {
         OpenMaterialGraphDocument(path);
+    });
+    m_MaterialInstancePanel.SetOnOpenParentCallback([this](const std::filesystem::path& path) {
+        m_MaterialInstancePanel.OpenFile(path);
     });
     m_MaterialInstancePanel.SetOnSavedCallback([this](const std::filesystem::path&) {
         m_ContentBrowserPanel.RefreshThumbnails();
@@ -553,6 +557,7 @@ void EditorLayer::OnDetach() {
     m_PrefabStudioPanel.SetSceneContext(nullptr, nullptr, nullptr);
     m_AssetPreviewPanel.ShutdownPreview();
     m_PrefabStudioPanel.ShutdownPreview();
+    m_MaterialInstancePanel.Shutdown();
     m_EditorCanvas.Shutdown();
     m_FpsOverlay.Shutdown();
     ShutdownWorkspaceTabs();

@@ -103,10 +103,39 @@ using namespace Kite::MaterialGraphStudioInternal;
                         }
                     }
                 }
+            } else if (node.Type == "CommentBox") {
+                for (const auto& p : node.Properties) {
+                    if (p.Name == "title") {
+                        if (const auto* s = std::get_if<std::string>(&p.Value); s && !s->empty()) {
+                            view.Title = "Comment: " + *s;
+                        }
+                    }
+                }
+            } else if (node.Type == "NamedRerouteDeclaration" || node.Type == "NamedRerouteUsage") {
+                for (const auto& p : node.Properties) {
+                    if (p.Name == "name") {
+                        if (const auto* s = std::get_if<std::string>(&p.Value); s && !s->empty()) {
+                            view.Title = (node.Type == "NamedRerouteDeclaration" ? "Reroute Decl: " : "Reroute Use: ") + *s;
+                        }
+                    }
+                }
+            } else if (node.Type == "CollectionParameter") {
+                for (const auto& p : node.Properties) {
+                    if (p.Name == "parameterName") {
+                        if (const auto* s = std::get_if<std::string>(&p.Value); s && !s->empty()) {
+                            view.Title = "MPC: " + *s;
+                        }
+                    }
+                }
+            }
+            if (m_PreviewingNodeID && *m_PreviewingNodeID == node.ID) {
+                view.Title = "[Solo] " + view.Title;
             }
 
             view.Position = node.EditorPosition;
-            view.HeaderColor = HeaderColorForNode(node, m_Session.Registry());
+            view.HeaderColor = (m_PreviewingNodeID && *m_PreviewingNodeID == node.ID)
+                ? IM_COL32(215, 145, 36, 255)
+                : HeaderColorForNode(node, m_Session.Registry());
             view.Selected = std::find(sel.begin(), sel.end(), node.ID) != sel.end();
 
             for (const auto& d : m_Diagnostics) {
@@ -330,6 +359,17 @@ using namespace Kite::MaterialGraphStudioInternal;
             ImGui::SameLine();
             ImGui::TextColored(m_StatusIsError ? ImVec4(0.95f, 0.42f, 0.42f, 1.0f) : ImVec4(0.68f, 0.82f, 0.96f, 1.0f),
                                "| %s", m_StatusBanner.c_str());
+        }
+        if (m_PreviewingNodeID) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.98f, 0.72f, 0.24f, 1.0f),
+                               "[Solo Preview: #%llu.%s]",
+                               static_cast<unsigned long long>(*m_PreviewingNodeID),
+                               m_PreviewingPinName.c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Stop Preview")) {
+                StopPreviewingNode();
+            }
         }
 
         if (m_OpenSaveAsPopup) {
@@ -608,6 +648,22 @@ using namespace Kite::MaterialGraphStudioInternal;
                 decalOk ? ImVec4(0.46f, 0.86f, 0.56f, 1.0f) : ImVec4(0.96f, 0.62f, 0.34f, 1.0f),
                 "Decal Eligibility: %s", decalSummary.c_str());
         }
+
+        if (ImGui::CollapsingHeader("Shader Stats", ImGuiTreeNodeFlags_DefaultOpen)) {
+            const MaterialGraphShaderStats stats = ComputeCurrentShaderStats();
+            ImGui::Text("StaticSwitch Nodes: %u (%u permutations)", stats.StaticSwitchCount, stats.StaticSwitchPermutations);
+            if (!stats.HasCompiledProgram) {
+                ImGui::TextDisabled("Compile graph to view instruction, sampler & Root DWORD stats.");
+            } else {
+                ImGui::Text("Est. Instructions: ~%u (DXC)", stats.EstimatedFragmentInstructions);
+                ImGui::Text("Texture Samplers: %u | Interpolators: %u", stats.TextureSamplerCount, stats.InterpolatorCount);
+                ImGui::Text("Root Signature: %u / %u DWORDs", stats.ActiveRootSignatureDwords, stats.MaxRootSignatureDwords);
+                ImGui::TextDisabled("Bytecode: PS=%zu B | VisCS=%zu B", stats.FragmentBytecodeBytes, stats.VisEvalBytecodeBytes);
+                ImGui::TextColored(
+                    stats.VisBufferEligible ? ImVec4(0.46f, 0.86f, 0.56f, 1.0f) : ImVec4(0.96f, 0.68f, 0.34f, 1.0f),
+                    "VisBuffer: %s", stats.VisBufferReason.c_str());
+            }
+        }
     }
 
     bool MaterialGraphStudioPanel::EvaluateCurrentDecalEligibility(DecalMaterialEligibility& outEligibility,
@@ -650,6 +706,27 @@ using namespace Kite::MaterialGraphStudioInternal;
         const auto* def = m_Session.Registry().Find(node->Type);
 
         ImGui::Text("Node #%llu (%s)", static_cast<unsigned long long>(node->ID), node->Type.c_str());
+        if (node->Type != "PBRMasterOutput" && !node->Outputs.empty()) {
+            const bool isPreviewingThis = m_PreviewingNodeID && *m_PreviewingNodeID == node->ID;
+            if (isPreviewingThis) {
+                if (ImGui::Button("Stop Previewing Node")) {
+                    StopPreviewingNode();
+                }
+            } else {
+                if (ImGui::Button("Start Previewing Node")) {
+                    StartPreviewingNode(node->ID, node->Outputs.front().Name);
+                }
+            }
+            if (node->Outputs.size() > 1u) {
+                for (size_t oi = 0; oi < node->Outputs.size(); ++oi) {
+                    const auto& op = node->Outputs[oi];
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton(op.Name.c_str())) {
+                        StartPreviewingNode(node->ID, op.Name);
+                    }
+                }
+            }
+        }
         ImGui::Separator();
 
         // Node Attributes (e.g. ParameterRef.parameter selector)

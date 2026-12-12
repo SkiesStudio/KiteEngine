@@ -1001,6 +1001,50 @@ namespace {
              {{"result", Type::MaterialAttributes, {}}}}
         };
         Add(registry, std::move(blendAttr));
+
+        // Studio documentation & graph organization nodes
+        MaterialNodeDefinition commentBox; commentBox.Type = "CommentBox"; commentBox.Revision = 1;
+        auto titleProp = StringProperty("title");
+        titleProp.Required = false;
+        titleProp.Default = std::string("Comment");
+        MaterialNodePropertyDefinition sizeProp;
+        sizeProp.Name = "size";
+        sizeProp.Kind = MaterialPropertyKind::Number;
+        sizeProp.NumberType = Type::Float2;
+        sizeProp.Required = false;
+        sizeProp.Default = MaterialValue{Type::Float2, {320.0f, 200.0f}};
+        MaterialNodePropertyDefinition colorProp;
+        colorProp.Name = "color";
+        colorProp.Kind = MaterialPropertyKind::Number;
+        colorProp.NumberType = Type::Float4;
+        colorProp.Required = false;
+        colorProp.Default = MaterialValue{Type::Float4, {0.22f, 0.30f, 0.42f, 0.25f}};
+        commentBox.Properties = {std::move(titleProp), std::move(sizeProp), std::move(colorProp)};
+        commentBox.Signatures = {{{}, {}}};
+        Add(registry, std::move(commentBox));
+
+        const std::vector<Type> rerouteTypes{Type::Float, Type::Float2, Type::Float3, Type::Float4, Type::MaterialAttributes};
+        MaterialNodeDefinition rerouteDecl; rerouteDecl.Type = "NamedRerouteDeclaration"; rerouteDecl.Revision = 1;
+        auto declNameProp = StringProperty("name");
+        declNameProp.Required = false;
+        declNameProp.Default = std::string("Reroute");
+        declNameProp.DiagnosticCode = "MG_REROUTE";
+        rerouteDecl.Properties = {std::move(declNameProp)};
+        for (auto t : rerouteTypes) {
+            rerouteDecl.Signatures.push_back({{Input("in", t, 0.0f)}, {{"out", t, {}}}});
+        }
+        Add(registry, std::move(rerouteDecl));
+
+        MaterialNodeDefinition rerouteUsage; rerouteUsage.Type = "NamedRerouteUsage"; rerouteUsage.Revision = 1;
+        auto usageNameProp = StringProperty("name");
+        usageNameProp.Required = false;
+        usageNameProp.Default = std::string("Reroute");
+        usageNameProp.DiagnosticCode = "MG_REROUTE";
+        rerouteUsage.Properties = {std::move(usageNameProp)};
+        for (auto t : rerouteTypes) {
+            rerouteUsage.Signatures.push_back({{}, {{"out", t, {}}}});
+        }
+        Add(registry, std::move(rerouteUsage));
     }
 }
 
