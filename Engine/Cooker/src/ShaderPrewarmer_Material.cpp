@@ -1,6 +1,10 @@
 #include <Kite/ShaderPrewarmer.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/MaterialParameterCollection.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
@@ -188,6 +192,86 @@ MaterialGraphDocument BuildCanonicalM51ReliefGraph() {
     return doc;
 }
 
+MaterialGraphDocument BuildCanonicalPartIIMaterialGraph() {
+    using T = MaterialValueType;
+    MaterialGraphDocument doc = MaterialGraph::Create("M51_PartII_AttributesAndMPC");
+    doc.Identity = 510002ull;
+    doc.Nodes.clear();
+
+    auto makeVal = [](T type, std::vector<float> comps) {
+        MaterialValue v{};
+        v.Type = type;
+        v.Components = std::move(comps);
+        return v;
+    };
+    auto makePin = [&](std::string name, T type, std::vector<float> def = {}) {
+        MaterialGraphPin p{};
+        p.Name = std::move(name);
+        p.Type = type;
+        if (!def.empty()) p.Default = makeVal(type, std::move(def));
+        return p;
+    };
+
+    MaterialGraphNode master{};
+    master.ID = 1u;
+    master.Type = "PBRMasterOutput";
+    master.Inputs = { makePin("MaterialAttributes", T::MaterialAttributes) };
+    doc.Nodes.push_back(std::move(master));
+
+    MaterialGraphNode makeAttr{};
+    makeAttr.ID = 2u;
+    makeAttr.Type = "MakeMaterialAttributes";
+    makeAttr.Inputs = {
+        makePin("BaseColor", T::Float3, { 0.45f, 0.55f, 0.35f }),
+        makePin("Metallic", T::Float, { 0.0f }),
+        makePin("Roughness", T::Float, { 0.5f }),
+        makePin("Normal", T::Float3, { 0.0f, 0.0f, 1.0f }),
+        makePin("Emission", T::Float3, { 0.0f, 0.0f, 0.0f }),
+        makePin("AO", T::Float, { 1.0f }),
+        makePin("Opacity", T::Float, { 1.0f }),
+        makePin("WorldPositionOffset", T::Float3, { 0.0f, 0.0f, 0.0f }),
+        makePin("Displacement", T::Float, { 0.0f }),
+        makePin("PixelDepthOffset", T::Float, { 0.0f })
+    };
+    makeAttr.Outputs = { makePin("attributes", T::MaterialAttributes) };
+    doc.Nodes.push_back(std::move(makeAttr));
+
+    MaterialGraphNode mpcNode{};
+    mpcNode.ID = 3u;
+    mpcNode.Type = "CollectionParameter";
+    mpcNode.Properties = {
+        { "collectionPath", std::string("virtual://M51Audit_MPC.kiteasset") },
+        { "parameterName", std::string("GlobalWetness") },
+        { "parameterKind", std::string("Scalar") },
+        { "slotIndex", MaterialValue{ T::Float, { 0.0f } } },
+        { "parameterIndex", MaterialValue{ T::Float, { 0.0f } } }
+    };
+    mpcNode.Outputs = {
+        makePin("value", T::Float),
+        makePin("rgb", T::Float3),
+        makePin("rgba", T::Float4)
+    };
+    doc.Nodes.push_back(std::move(mpcNode));
+
+    MaterialGraphNode setAttr{};
+    setAttr.ID = 4u;
+    setAttr.Type = "SetMaterialAttributes";
+    setAttr.Properties = { { "attribute", std::string("Roughness") } };
+    setAttr.Inputs = {
+        makePin("attributes", T::MaterialAttributes),
+        makePin("value", T::Float, { 0.25f })
+    };
+    setAttr.Outputs = { makePin("attributes", T::MaterialAttributes) };
+    doc.Nodes.push_back(std::move(setAttr));
+
+    doc.Connections = {
+        { { 2u, "attributes" }, { 4u, "attributes" } },
+        { { 3u, "value" }, { 4u, "value" } },
+        { { 4u, "attributes" }, { 1u, "MaterialAttributes" } }
+    };
+    return doc;
+}
+
 } // namespace
 
 bool ShaderPrewarmer::AuditM51MaterialShaders(const std::filesystem::path& shaderDirectory,
@@ -220,7 +304,29 @@ bool ShaderPrewarmer::AuditM51MaterialShaders(const std::filesystem::path& shade
             "ForwardPBR.hlsl",
             {
                 { "VSMain", RHI::RHIShaderStage::Vertex, "6_0", bindless64 },
-                { "PSMain", RHI::RHIShaderStage::Fragment, "6_0", bindless64 }
+                { "PSMain", RHI::RHIShaderStage::Fragment, "6_0", bindless64 },
+                { "PSMain", RHI::RHIShaderStage::Fragment, "6_0", {
+                    { "KITE_ENABLE_POM_PDO", "1" },
+                    { "KITE_BINDLESS_CUBE_CAPACITY", "64" }
+                } },
+                { "PSReflectionMain", RHI::RHIShaderStage::Fragment, "6_0", {
+                    { "KITE_ENABLE_POM_PDO", "1" },
+                    { "KITE_BINDLESS_CUBE_CAPACITY", "64" }
+                } },
+                { "PSSSSMain", RHI::RHIShaderStage::Fragment, "6_0", {
+                    { "KITE_ENABLE_POM_PDO", "1" },
+                    { "KITE_BINDLESS_CUBE_CAPACITY", "64" }
+                } },
+                { "PSReflectionSSSMain", RHI::RHIShaderStage::Fragment, "6_0", {
+                    { "KITE_ENABLE_POM_PDO", "1" },
+                    { "KITE_BINDLESS_CUBE_CAPACITY", "64" }
+                } }
+            }
+        },
+        {
+            "VSMClusterRasterSW.hlsl",
+            {
+                { "CSRasterSW", RHI::RHIShaderStage::Compute, "6_0", {} }
             }
         },
         {
@@ -400,6 +506,81 @@ bool ShaderPrewarmer::AuditM51MaterialShaders(const std::filesystem::path& shade
             auditShaderDesc("VisMaterialGraphEvaluate.hlsl", "CSMain", assembled, visGraphTmpl.IncludeDirs,
                             RHI::RHIShaderStage::Compute, "6_0", bindless64, false);
         }
+    }
+
+    // Also audit Part II built-in master graphs (M_StandardPBR, M_Foliage, M_Decal) + MaterialAttributes & CollectionParameter (DXIL+SPIR-V <= 64 DWORDs)
+    {
+        auto auditGraphProgram = [&](const char* graphLabel, const MaterialGraphDocument& graphDoc) {
+            for (const RHI::RHIShaderFormat fmt : kFormats) {
+                std::vector<RHI::RHIShaderCompileDesc> descs;
+                MaterialGraphDiagnostic diag{};
+                const char* backendTag = (fmt == RHI::RHIShaderFormat::SPIRV) ? "vulkan" : "dx12";
+                if (!MaterialGraphProgram::EnumerateCompileDescs(graphDoc, fmt, descs, &diag)) {
+                    outIssues.push_back(M37ShaderAuditIssue{
+                        graphLabel,
+                        "MaterialGraphProgram::EnumerateCompileDescs",
+                        "graph_lower_failed",
+                        "Failed enumerating M51 Part II graph '" + std::string(graphLabel) + "' (" + backendTag + "): " + diag.Message,
+                        0u
+                    });
+                    continue;
+                }
+                bool auditedPS = false;
+                bool auditedCS = false;
+                for (RHI::RHIShaderCompileDesc d : descs) {
+                    const bool wantPS = (!auditedPS && d.Stage == RHI::RHIShaderStage::Fragment && d.EntryPoint == "PSMain");
+                    const bool wantCS = (!auditedCS && d.Stage == RHI::RHIShaderStage::Compute && d.EntryPoint == "CSMain");
+                    if (!wantPS && !wantCS) continue;
+                    if (wantPS) auditedPS = true;
+                    if (wantCS) auditedCS = true;
+
+                    const RHI::RHIShaderCompileResult compRes = compiler.Compile(d);
+                    if (!compRes.Success || !compRes.Bytecode.IsValid()) {
+                        outIssues.push_back(M37ShaderAuditIssue{
+                            graphLabel,
+                            d.EntryPoint.empty() ? "MaterialGraph" : d.EntryPoint,
+                            "prewarm_compile_failed",
+                            "Failed compiling M51 Part II graph '" + std::string(graphLabel) + ":" + d.EntryPoint +
+                                "' (" + backendTag + "): " + compRes.ErrorMessage,
+                            0u
+                        });
+                        continue;
+                    }
+                    if (fmt == RHI::RHIShaderFormat::DXIL) {
+                        const uint32_t dwords = EstimateD3D12RootSignatureDwords(compRes.Reflection);
+                        if (dwords > 64u) {
+                            outIssues.push_back(M37ShaderAuditIssue{
+                                graphLabel,
+                                d.EntryPoint.empty() ? "MaterialGraph" : d.EntryPoint,
+                                "root_signature_overflow",
+                                "M51 Part II graph '" + std::string(graphLabel) + ":" + d.EntryPoint +
+                                    "' exceeds 64-DWORD root signature ceiling (" + std::to_string(dwords) + " DWORDs)",
+                                dwords
+                            });
+                        }
+                    }
+                }
+            }
+        };
+
+        for (const char* builtinPath : {
+                BuiltinMasterMaterials::kStandardPBR,
+                BuiltinMasterMaterials::kFoliage,
+                BuiltinMasterMaterials::kDecal }) {
+            if (const MaterialGraphDocument* doc = BuiltinMasterMaterials::FindBuiltin(builtinPath)) {
+                auditGraphProgram(builtinPath, *doc);
+            } else {
+                outIssues.push_back(M37ShaderAuditIssue{
+                    builtinPath,
+                    "",
+                    "missing_shader",
+                    "Missing built-in M51 master material: " + std::string(builtinPath),
+                    0u
+                });
+            }
+        }
+
+        auditGraphProgram("Canonical_MaterialAttributes_MPC", BuildCanonicalPartIIMaterialGraph());
     }
 
     return outIssues.empty();

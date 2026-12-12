@@ -1,5 +1,6 @@
 #include <Kite/AssetLinter.hpp>
 #include <Kite/AssetDSL.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
 #include <Kite/CookGraph.hpp>
 #include <Kite/DataComponents.hpp>
 #include <Kite/Entity.hpp>
@@ -7,6 +8,7 @@
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/MaterialInstance.hpp>
+#include <Kite/MaterialParameterCollection.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/RHI/RHIMaterialConstants.hpp>
 #include <Kite/SceneData.hpp>
@@ -24,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -128,6 +131,9 @@ struct ParsedMaterialReliefInfo {
     bool ValidDoc = false;
     std::string SurfaceType = "Opaque";
     std::string TextureMode = "SeparateMaps";
+    std::string NormalPath;
+    std::optional<bool> UseNormalMap;
+    bool FlipNormalY = false;
     std::string ORMPath;
     std::optional<bool> UseORMMap;
     std::string HeightPath;
@@ -170,6 +176,14 @@ ParsedMaterialReliefInfo ParseMaterialReliefInfo(const std::filesystem::path& ab
                 info.SurfaceType = v;
             } else if (k == "texturemode" && !v.empty()) {
                 info.TextureMode = v;
+            } else if (k == "normalmap" || k == "normalpath") {
+                info.NormalPath = v;
+            } else if (k == "usenormalmap") {
+                bool b = false;
+                if (TryParseBoolStrict(v, b)) info.UseNormalMap = b;
+            } else if (k == "flipnormaly") {
+                bool b = false;
+                if (TryParseBoolStrict(v, b)) info.FlipNormalY = b;
             } else if ((k == "ormmap" || k == "ormpath") && !v.empty()) {
                 info.ORMPath = v;
             } else if (k == "useormmap") {
@@ -269,6 +283,14 @@ bool ValidateReliefBoundsForMaterial(const std::string& relPath,
         info.DisplacementMagnitude > MaterialParameterBounds::MaxDisplacementMagnitude) {
         pushErr("M007", "DisplacementMagnitude", std::to_string(info.DisplacementMagnitude),
                 "Material DisplacementMagnitude exceeds [0, 2.0] meter safety bound or is non-finite");
+    } else if (info.DisplacementMagnitude > 0.5f) {
+        outDiagnostics.push_back(CookGraphDiagnostic{
+            CookGraphDiagnosticSeverity::Warning, "M011", relPath,
+            "DisplacementMagnitude", std::to_string(info.DisplacementMagnitude),
+            "Material DisplacementMagnitude > 0.5 m (" + std::to_string(info.DisplacementMagnitude) +
+                " m); verify cm->m unit calibration",
+            prov
+        });
     }
     if (info.BadDisplacementCenter ||
         info.DisplacementCenter < MaterialParameterBounds::MinDisplacementCenter ||
@@ -279,8 +301,17 @@ bool ValidateReliefBoundsForMaterial(const std::string& relPath,
     return !anyErr;
 }
 
+bool ContainsAnyToken(std::string_view lowerText, std::initializer_list<std::string_view> tokens) {
+    for (std::string_view tok : tokens) {
+        if (lowerText.find(tok) != std::string_view::npos) return true;
+    }
+    return false;
+}
+
 bool CheckMaterialGraphRelief(const std::string& relPath,
                               const std::filesystem::path& absPath,
+                              const CookSnapshot& snapshot,
+                              const std::filesystem::path& ownerDirRel,
                               const std::vector<std::string>& prov,
                               std::vector<CookGraphDiagnostic>& outDiagnostics) {
     const std::string text = FileSystem::ReadTextFile(absPath);
@@ -289,6 +320,14 @@ bool CheckMaterialGraphRelief(const std::string& relPath,
     if (!MaterialGraph::Parse(text, doc, &diag)) {
         return false; // Not a MaterialGraph document (or M001 handles syntax errors)
     }
+    auto getStringProp = [](const MaterialGraphNode& n, std::string_view key) -> std::string {
+        for (const auto& p : n.Properties) {
+            if (p.Name == key) {
+                if (const auto* s = std::get_if<std::string>(&p.Value)) return *s;
+            }
+        }
+        return {};
+    };
     for (const auto& node : doc.Nodes) {
         if (node.Type == "ParallaxOcclusionMapping") {
             for (const auto& prop : node.Properties) {
@@ -303,6 +342,35 @@ bool CheckMaterialGraphRelief(const std::string& relPath,
                                 prov
                             });
                         }
+                    }
+                }
+            }
+        } else if (node.Type == "CollectionParameter") {
+            const std::string collPath = getStringProp(node, "collectionPath");
+            const std::string paramName = getStringProp(node, "parameterName");
+            const std::string paramKind = getStringProp(node, "parameterKind");
+            const CookSnapshotFile* collFile = ResolveSnapshotAsset(snapshot, collPath, ownerDirRel);
+            if (!collFile || AssetDSL::PeekAssetKindFromFile(collFile->AbsolutePath) != AssetKind::MaterialParameterCollection) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error, "M012", relPath,
+                    "Node[" + std::to_string(node.ID) + "].collectionPath", collPath,
+                    "CollectionParameter references missing or invalid MaterialParameterCollection '" + collPath + "'",
+                    prov
+                });
+            } else if (!paramName.empty()) {
+                MaterialParameterCollectionDocument mpcDoc;
+                std::string mpcErr;
+                if (MaterialParameterCollectionCodec::Load(collFile->AbsolutePath, mpcDoc, &mpcErr)) {
+                    const bool expectVec = (LowerAscii(paramKind) == "vector");
+                    const auto idx = expectVec ? mpcDoc.FindVectorIndex(paramName) : mpcDoc.FindScalarIndex(paramName);
+                    if (!idx.has_value()) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "M012", relPath,
+                            "Node[" + std::to_string(node.ID) + "].parameterName", paramName,
+                            "CollectionParameter references unknown " + std::string(expectVec ? "Vector" : "Scalar") +
+                                " parameter '" + paramName + "' in '" + collPath + "'",
+                            prov
+                        });
                     }
                 }
             }
@@ -328,14 +396,23 @@ bool CheckMaterialGraphRelief(const std::string& relPath,
                 "MaterialGraph HeightScale must lie within [0, 0.25]",
                 prov
             });
-        } else if (param.Name == "DisplacementMagnitude" &&
-                   (val < MaterialParameterBounds::MinDisplacementMagnitude || val > MaterialParameterBounds::MaxDisplacementMagnitude)) {
-            outDiagnostics.push_back(CookGraphDiagnostic{
-                CookGraphDiagnosticSeverity::Error, "M007", relPath,
-                param.Name, std::to_string(val),
-                "MaterialGraph DisplacementMagnitude must lie within [0, 2.0] meters",
-                prov
-            });
+        } else if (param.Name == "DisplacementMagnitude") {
+            if (val < MaterialParameterBounds::MinDisplacementMagnitude || val > MaterialParameterBounds::MaxDisplacementMagnitude) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error, "M007", relPath,
+                    param.Name, std::to_string(val),
+                    "MaterialGraph DisplacementMagnitude must lie within [0, 2.0] meters",
+                    prov
+                });
+            } else if (val > 0.5f) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Warning, "M011", relPath,
+                    param.Name, std::to_string(val),
+                    "MaterialGraph DisplacementMagnitude > 0.5 m (" + std::to_string(val) +
+                        " m); verify cm->m unit calibration",
+                    prov
+                });
+            }
         }
     }
     return true;
@@ -375,7 +452,7 @@ void ValidateM51MaterialAssets(const CookSnapshot& snapshot,
         const std::vector<std::string> prov = findProv(normKey, file.RelativePath);
         const std::filesystem::path ownerDirRel = PathFromUtf8(file.RelativePath).parent_path();
 
-        if (CheckMaterialGraphRelief(file.RelativePath, file.AbsolutePath, prov, outDiagnostics)) {
+        if (CheckMaterialGraphRelief(file.RelativePath, file.AbsolutePath, snapshot, ownerDirRel, prov, outDiagnostics)) {
             continue;
         }
 
@@ -383,6 +460,28 @@ void ValidateM51MaterialAssets(const CookSnapshot& snapshot,
         if (!info.ValidDoc) continue;
 
         ValidateReliefBoundsForMaterial(file.RelativePath, info, prov, outDiagnostics);
+
+        // M009: Normal-Y convention consistency warning
+        if (!info.NormalPath.empty() && info.UseNormalMap.value_or(true)) {
+            const std::string nLower = LowerAscii(info.NormalPath);
+            const bool looksDX = ContainsAnyToken(nLower, {"_dx.", "_dx_", "normaldx", "normal_dx", "directx"});
+            const bool looksGL = ContainsAnyToken(nLower, {"_gl.", "_gl_", "normalgl", "normal_gl", "opengl"});
+            if (looksDX && !info.FlipNormalY) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Warning, "M009", file.RelativePath,
+                    "FlipNormalY", info.NormalPath,
+                    "DirectX-convention normal map '" + info.NormalPath + "' has FlipNormalY = false (suspected inverted green channel)",
+                    prov
+                });
+            } else if (looksGL && info.FlipNormalY) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Warning, "M009", file.RelativePath,
+                    "FlipNormalY", info.NormalPath,
+                    "OpenGL-convention normal map '" + info.NormalPath + "' has FlipNormalY = true (unintended green channel inversion)",
+                    prov
+                });
+            }
+        }
 
         const bool hasHeightPath = !info.HeightPath.empty() && info.UseHeightMap.value_or(true);
         const bool hasOrmFallback = info.PackORMHeightInAlpha && !info.ORMPath.empty() && info.UseORMMap.value_or(true);
@@ -570,6 +669,228 @@ void ValidateM51MaterialAssets(const CookSnapshot& snapshot,
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // 2B. M010 (+ M011): Reachable MaterialInstance parent/override validation
+    for (const auto& relPath : graph.ReachableRuntimeAssets) {
+        const std::string normKey = NormKey(relPath);
+        const auto idxIt = snapshot.FileIndexByKey.find(normKey);
+        if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) continue;
+        const CookSnapshotFile& file = snapshot.Files[idxIt->second];
+        if (LowerAscii(PathToUtf8(PathFromUtf8(file.RelativePath).extension())) != ".kiteasset") continue;
+        if (AssetDSL::PeekAssetKindFromFile(file.AbsolutePath) != AssetKind::MaterialInstance) continue;
+
+        const std::vector<std::string> prov = findProv(normKey, file.RelativePath);
+        const std::filesystem::path ownerDirRel = PathFromUtf8(file.RelativePath).parent_path();
+
+        MaterialInstanceDocument instDoc{};
+        MaterialGraphDiagnostic instDiag{};
+        if (!MaterialInstanceCodec::Load(file.AbsolutePath, instDoc, &instDiag)) {
+            outDiagnostics.push_back(CookGraphDiagnostic{
+                CookGraphDiagnosticSeverity::Error, "M010", file.RelativePath,
+                "MaterialInstance", file.RelativePath,
+                "Failed to parse MaterialInstance: " + instDiag.Message,
+                prov
+            });
+            continue;
+        }
+
+        if (const auto dispIt = instDoc.ScalarOverrides.find("DisplacementMagnitude");
+            dispIt != instDoc.ScalarOverrides.end() && !dispIt->second.Components.empty()) {
+            const float d = dispIt->second.Components[0];
+            if (!std::isfinite(d) || d < MaterialParameterBounds::MinDisplacementMagnitude ||
+                d > MaterialParameterBounds::MaxDisplacementMagnitude) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error, "M007", file.RelativePath,
+                    "DisplacementMagnitude", std::to_string(d),
+                    "MaterialInstance DisplacementMagnitude exceeds [0, 2.0] meter safety bound",
+                    prov
+                });
+            } else if (d > 0.5f) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Warning, "M011", file.RelativePath,
+                    "DisplacementMagnitude", std::to_string(d),
+                    "MaterialInstance DisplacementMagnitude > 0.5 m (" + std::to_string(d) +
+                        " m); verify cm->m unit calibration",
+                    prov
+                });
+            }
+        }
+
+        auto lookupFn = [&](std::string_view refPath, UUID) -> MaterialInstanceLoadedAsset {
+            MaterialInstanceLoadedAsset loaded{};
+            if (const MaterialGraphDocument* builtin = BuiltinMasterMaterials::FindBuiltin(refPath)) {
+                loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Graph;
+                loaded.CanonicalPath = std::string(refPath);
+                loaded.IdentityUUID = builtin->Identity;
+                loaded.Graph = *builtin;
+                return loaded;
+            }
+            const CookSnapshotFile* target = ResolveSnapshotAsset(snapshot, refPath, ownerDirRel);
+            if (!target) {
+                loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Missing;
+                loaded.ErrorMessage = "Missing parent asset: " + std::string(refPath);
+                return loaded;
+            }
+            const AssetKind tKind = AssetDSL::PeekAssetKindFromFile(target->AbsolutePath);
+            if (tKind == AssetKind::MaterialInstance) {
+                MaterialGraphDiagnostic d;
+                if (MaterialInstanceCodec::Load(target->AbsolutePath, loaded.Instance, &d)) {
+                    loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Instance;
+                    loaded.CanonicalPath = target->RelativePath;
+                    loaded.IdentityUUID = loaded.Instance.Identity;
+                } else {
+                    loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Invalid;
+                    loaded.ErrorMessage = d.Message;
+                }
+            } else if (tKind == AssetKind::Material) {
+                MaterialGraphDiagnostic d;
+                if (MaterialGraph::Load(target->AbsolutePath, loaded.Graph, &d)) {
+                    loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Graph;
+                    loaded.CanonicalPath = target->RelativePath;
+                    loaded.IdentityUUID = loaded.Graph.Identity;
+                } else {
+                    loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Invalid;
+                    loaded.ErrorMessage = d.Message;
+                }
+            } else {
+                loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Invalid;
+                loaded.ErrorMessage = "Parent asset is neither MaterialGraph nor MaterialInstance";
+            }
+            return loaded;
+        };
+
+        ResolvedMaterialInstance resolved{};
+        MaterialGraphDiagnostic resDiag{};
+        if (!MaterialInstanceResolver::Resolve(instDoc, file.RelativePath, lookupFn, resolved, &resDiag)) {
+            outDiagnostics.push_back(CookGraphDiagnostic{
+                CookGraphDiagnosticSeverity::Error, "M010", file.RelativePath,
+                "ParentMaterialPath", instDoc.ParentMaterialPath,
+                "MaterialInstance parent resolution failed: " + resDiag.Message,
+                prov
+            });
+            continue;
+        }
+
+        std::unordered_set<std::string> validScalars;
+        for (const auto& p : resolved.EffectiveMasterGraph.Parameters) validScalars.insert(p.Name);
+        std::unordered_set<std::string> validSwitches;
+        std::unordered_set<std::string> validTextures;
+        for (const auto& n : resolved.EffectiveMasterGraph.Nodes) {
+            for (const auto& prop : n.Properties) {
+                if (n.Type == "StaticSwitch" && prop.Name == "name") {
+                    if (const auto* s = std::get_if<std::string>(&prop.Value); s && !s->empty()) {
+                        validSwitches.insert(*s);
+                    }
+                } else if (prop.Name == "parameterName") {
+                    if (const auto* s = std::get_if<std::string>(&prop.Value); s && !s->empty()) {
+                        validTextures.insert(*s);
+                    }
+                }
+            }
+        }
+
+        for (const auto& [k, _] : instDoc.ScalarOverrides) {
+            if (!validScalars.contains(k)) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Warning, "M010", file.RelativePath,
+                    "ScalarOverrides." + k, k,
+                    "MaterialInstance scalar/vector override '" + k + "' is not exposed by Master '" + resolved.RootMasterPath + "'",
+                    prov
+                });
+            }
+        }
+        for (const auto& [k, _] : instDoc.StaticSwitchOverrides) {
+            if (!validSwitches.contains(k)) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Warning, "M010", file.RelativePath,
+                    "StaticSwitchOverrides." + k, k,
+                    "MaterialInstance StaticSwitch override '" + k + "' does not exist in Master '" + resolved.RootMasterPath + "'",
+                    prov
+                });
+            }
+        }
+        for (const auto& [slot, texPath] : instDoc.TextureOverrides) {
+            if (!validTextures.contains(slot)) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Warning, "M010", file.RelativePath,
+                    "TextureOverrides." + slot, slot,
+                    "MaterialInstance TextureOverride slot '" + slot + "' is not declared in Master '" + resolved.RootMasterPath + "'",
+                    prov
+                });
+            }
+            if (!texPath.empty() && texPath.rfind("builtin://", 0) != 0) {
+                if (!ResolveSnapshotAsset(snapshot, texPath, ownerDirRel)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error, "M010", file.RelativePath,
+                        "TextureOverrides." + slot, texPath,
+                        "MaterialInstance TextureOverride '" + slot + "' references missing asset '" + texPath + "'",
+                        prov
+                    });
+                }
+            }
+        }
+    }
+
+    // 2C. M012: Reachable MaterialParameterCollection slot & parameter checks
+    for (const auto& relPath : graph.ReachableRuntimeAssets) {
+        const std::string normKey = NormKey(relPath);
+        const auto idxIt = snapshot.FileIndexByKey.find(normKey);
+        if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) continue;
+        const CookSnapshotFile& file = snapshot.Files[idxIt->second];
+        if (LowerAscii(PathToUtf8(PathFromUtf8(file.RelativePath).extension())) != ".kiteasset") continue;
+        if (AssetDSL::PeekAssetKindFromFile(file.AbsolutePath) != AssetKind::MaterialParameterCollection) continue;
+
+        const std::vector<std::string> prov = findProv(normKey, file.RelativePath);
+        MaterialParameterCollectionDocument mpcDoc{};
+        std::string mpcErr;
+        if (!MaterialParameterCollectionCodec::Load(file.AbsolutePath, mpcDoc, &mpcErr)) {
+            outDiagnostics.push_back(CookGraphDiagnostic{
+                CookGraphDiagnosticSeverity::Error, "M012", file.RelativePath,
+                "MaterialParameterCollection", file.RelativePath,
+                "Failed to parse MaterialParameterCollection: " + mpcErr,
+                prov
+            });
+            continue;
+        }
+        if (mpcDoc.SlotIndex >= kMaxMaterialCollectionSlots) {
+            outDiagnostics.push_back(CookGraphDiagnostic{
+                CookGraphDiagnosticSeverity::Error, "M012", file.RelativePath,
+                "SlotIndex", std::to_string(mpcDoc.SlotIndex),
+                "MaterialParameterCollection SlotIndex must be < " + std::to_string(kMaxMaterialCollectionSlots),
+                prov
+            });
+        }
+        if (mpcDoc.Scalars.size() > kMaxMaterialCollectionScalars ||
+            mpcDoc.Vectors.size() > kMaxMaterialCollectionVectors) {
+            outDiagnostics.push_back(CookGraphDiagnostic{
+                CookGraphDiagnosticSeverity::Error, "M012", file.RelativePath,
+                "Parameters", std::to_string(mpcDoc.Scalars.size()) + "/" + std::to_string(mpcDoc.Vectors.size()),
+                "MaterialParameterCollection exceeds maximum 32 Scalar / 32 Vector4 parameter slots",
+                prov
+            });
+        }
+        std::unordered_set<std::string> scalarSeen, vectorSeen;
+        for (const auto& s : mpcDoc.Scalars) {
+            if (s.Name.empty() || !scalarSeen.insert(s.Name).second) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error, "M012", file.RelativePath,
+                    "Scalars." + s.Name, s.Name,
+                    "MaterialParameterCollection contains empty or duplicate Scalar parameter '" + s.Name + "'",
+                    prov
+                });
+            }
+        }
+        for (const auto& v : mpcDoc.Vectors) {
+            if (v.Name.empty() || !vectorSeen.insert(v.Name).second) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error, "M012", file.RelativePath,
+                    "Vectors." + v.Name, v.Name,
+                    "MaterialParameterCollection contains empty or duplicate Vector parameter '" + v.Name + "'",
+                    prov
+                });
             }
         }
     }

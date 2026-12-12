@@ -1,5 +1,9 @@
 #include <Kite/AssetLinter.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialInstance.hpp>
+#include <Kite/MaterialParameterCollection.hpp>
 #include <Kite/Project.hpp>
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
@@ -415,6 +419,142 @@ bool RunM51CookerAndLintTests() {
                     "Clean Shipping M51 live shader audit must pass with 0 M008 errors: " + passRep.FormatText());
     }
 
-    std::cout << (ok ? "[PASS]" : "[FAIL]") << " M51-D2.1 ShaderPrewarmer::AuditM51MaterialShaders & AssetLinter M005-M008 checks finished.\n";
+    // 5. M009 (Normal-Y convention) + M011 (Displacement unit-scale > 0.5m)
+    {
+        ScopedTempDirM51 tmp("M009_M011");
+        const auto projPath = tmp.Root / "m51_m009_m011.kiteproj";
+        ok &= Check(WriteValidTga4x4(tmp.Root / "assets/textures/albedo.tga"), "Write albedo.tga");
+        ok &= Check(WriteValidTga4x4(tmp.Root / "assets/textures/rock_normal_dx.tga"), "Write rock_normal_dx.tga");
+        ok &= Check(WriteValidTga4x4(tmp.Root / "assets/textures/rock_height.tga"), "Write rock_height.tga");
+        ok &= Check(FileSystem::WriteTextFileAtomically(
+                        tmp.Root / "assets/materials/Ground.kiteasset",
+                        "Material {\n"
+                        "  albedoMap: \"textures/albedo.tga\"\n"
+                        "  normalMap: \"textures/rock_normal_dx.tga\"\n"
+                        "  flipNormalY: false\n"
+                        "  heightMap: \"textures/rock_height.tga\"\n"
+                        "  useHeightMap: true\n"
+                        "  reliefMode: \"NaniteTessellation\"\n"
+                        "  displacementMagnitude: 0.75\n"
+                        "}\n"),
+                    "Write M009/M011 material");
+        ok &= Check(WriteProjectAndScene(tmp.Root, projPath), "Write M009/M011 project");
+
+        AssetLintOptions opts{};
+        opts.ProfileName = "Development";
+        opts.ValidateM37ShaderPrewarm = false;
+        const AssetLintReport warnRep = AssetLinter::LintProject(projPath, opts);
+        ok &= Check(HasDiag(warnRep, CookGraphDiagnosticSeverity::Warning, "M009") &&
+                        HasDiag(warnRep, CookGraphDiagnosticSeverity::Warning, "M011"),
+                    "DX normal with flipNormalY=false and >0.5m disp must emit Warnings M009 & M011: " + warnRep.FormatText());
+
+        ok &= Check(FileSystem::WriteTextFileAtomically(
+                        tmp.Root / "assets/materials/Ground.kiteasset",
+                        "Material {\n"
+                        "  albedoMap: \"textures/albedo.tga\"\n"
+                        "  normalMap: \"textures/rock_normal_dx.tga\"\n"
+                        "  flipNormalY: true\n"
+                        "  heightMap: \"textures/rock_height.tga\"\n"
+                        "  useHeightMap: true\n"
+                        "  reliefMode: \"NaniteTessellation\"\n"
+                        "  displacementMagnitude: 0.05\n"
+                        "}\n"),
+                    "Write calibrated DX normal material");
+        const AssetLintReport cleanRep = AssetLinter::LintProject(projPath, opts);
+        ok &= Check(!HasDiag(cleanRep, CookGraphDiagnosticSeverity::Warning, "M009") &&
+                        !HasDiag(cleanRep, CookGraphDiagnosticSeverity::Warning, "M011"),
+                    "Calibrated DX normal (flipNormalY=true) + 0.05m disp must emit 0 M009/M011 warnings: " + cleanRep.FormatText());
+    }
+
+    // 6. M010 MaterialInstance parent/override validation + M012 MPC slot & ref validation
+    {
+        ScopedTempDirM51 tmp("M010_M012");
+        const auto projPath = tmp.Root / "m51_m010_m012.kiteproj";
+        ok &= Check(WriteValidTga4x4(tmp.Root / "assets/textures/albedo.tga"), "Write albedo.tga");
+        {
+            std::error_code ec;
+            std::filesystem::create_directories(tmp.Root / "assets/collections", ec);
+            ok &= Check(!ec, "Create collections dir");
+        }
+
+        MaterialParameterCollectionDocument mpc = MaterialParameterCollectionCodec::Create("GlobalWeather", 4u); // invalid slot >= 4
+        mpc.Scalars.push_back({"GlobalWetness", 0.5f});
+        ok &= Check(MaterialParameterCollectionCodec::Save(tmp.Root / "assets/collections/BadSlot.kiteasset", mpc),
+                    "Save BadSlot MPC");
+
+        MaterialGraphDocument g = MaterialGraph::Create("M_MPCUser");
+        g.Nodes.clear();
+        {
+            MaterialGraphNode master;
+            master.ID = 1u;
+            master.Type = "PBRMasterOutput";
+            auto makePin = [](std::string n, MaterialValueType t, std::vector<float> v = {}) {
+                MaterialGraphPin p; p.Name = std::move(n); p.Type = t;
+                if (!v.empty()) p.Default = MaterialValue{t, std::move(v)};
+                return p;
+            };
+            master.Inputs = {
+                makePin("BaseColor", MaterialValueType::Float3, {0.5f, 0.5f, 0.5f}),
+                makePin("Metallic", MaterialValueType::Float, {0.0f}),
+                makePin("Roughness", MaterialValueType::Float, {0.5f}),
+                makePin("Normal", MaterialValueType::Float3, {0.0f, 0.0f, 1.0f}),
+                makePin("Emission", MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}),
+                makePin("AO", MaterialValueType::Float, {1.0f})
+            };
+            g.Nodes.push_back(master);
+        }
+        {
+            MaterialGraphNode cp;
+            cp.ID = 2u;
+            cp.Type = "CollectionParameter";
+            cp.Properties = {
+                {"collectionPath", std::string("collections/BadSlot.kiteasset")},
+                {"parameterName", std::string("MissingScalar")},
+                {"parameterKind", std::string("Scalar")},
+                {"slotIndex", MaterialValue{MaterialValueType::Float, {0.0f}}},
+                {"parameterIndex", MaterialValue{MaterialValueType::Float, {0.0f}}}
+            };
+            cp.Outputs = {
+                {"value", MaterialValueType::Float, {}},
+                {"rgb", MaterialValueType::Float3, {}},
+                {"rgba", MaterialValueType::Float4, {}}
+            };
+            g.Nodes.push_back(cp);
+        }
+        g.Connections = {{{2u, "value"}, {1u, "Roughness"}, {}}};
+        ok &= Check(MaterialGraph::Save(tmp.Root / "assets/materials/Ground.kiteasset", g), "Save M_MPCUser graph");
+
+        MaterialInstanceDocument inst = MaterialInstanceCodec::Create("MI_BadTest", BuiltinMasterMaterials::kStandardPBR, 0u);
+        inst.StaticSwitchOverrides["UseAlbedoMap"] = true;
+        inst.ScalarOverrides["NoSuchMasterParam"] = MaterialValue{MaterialValueType::Float, {1.0f}};
+        inst.TextureOverrides["AlbedoMap"] = "textures/missing_override.tga";
+        ok &= Check(MaterialInstanceCodec::Save(tmp.Root / "assets/materials/InstTest.kiteasset", inst), "Save InstTest");
+
+        const std::string extraEnt =
+            "  - Entity: 900003\n"
+            "    TagComponent:\n"
+            "      Tag: \"InstProp\"\n"
+            "    TransformComponent:\n"
+            "      Translation: [2.0, 0.0, 0.0]\n"
+            "      Rotation: [1.0, 0.0, 0.0, 0.0]\n"
+            "      Scale: [1.0, 1.0, 1.0]\n"
+            "    MeshInstance3D:\n"
+            "      AssetPath: \"builtin://cube\"\n"
+            "    MaterialComponent:\n"
+            "      AssetPath: \"materials/InstTest.kiteasset\"\n";
+        ok &= Check(WriteProjectAndScene(tmp.Root, projPath, extraEnt), "Write M010/M012 project");
+
+        AssetLintOptions opts{};
+        opts.ProfileName = "Development";
+        opts.ValidateM37ShaderPrewarm = false;
+        const AssetLintReport badRep = AssetLinter::LintProject(projPath, opts);
+        ok &= Check(!badRep.Passed() &&
+                        HasDiag(badRep, CookGraphDiagnosticSeverity::Warning, "M010") &&
+                        HasDiag(badRep, CookGraphDiagnosticSeverity::Error, "M010") &&
+                        HasDiag(badRep, CookGraphDiagnosticSeverity::Error, "M012"),
+                    "Bad MaterialInstance overrides and MPC slot/param errors must emit M010 & M012: " + badRep.FormatText());
+    }
+
+    std::cout << (ok ? "[PASS]" : "[FAIL]") << " M51-J1.1 ShaderPrewarmer::AuditM51MaterialShaders & AssetLinter M005-M012 checks finished.\n";
     return ok;
 }
