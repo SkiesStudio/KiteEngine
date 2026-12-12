@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/MaterialPreviewEnvironment.hpp>
 #include <Kite/MaterialGraphCompileQueue.hpp>
 #include <Kite/MaterialGraphProgram.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
@@ -272,8 +273,8 @@ namespace Kite {
         float m_PreviewObjectPitch = -15.0f;
         float m_PreviewZoom = 1.0f;
         glm::vec3 m_PreviewPanOffset{0.0f};
-        float m_PreviewSunAzimuth = 45.0f;
-        float m_PreviewSunElevation = 35.264f;
+        float m_PreviewSunAzimuth = 38.0f;
+        float m_PreviewSunElevation = 32.0f;
         bool m_PreviewTurntable = false;
         bool m_PreviewEnableTessellation = true;
         bool m_PreviewHistoryReset = true;

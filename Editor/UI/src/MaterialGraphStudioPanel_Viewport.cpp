@@ -144,16 +144,8 @@ using namespace Kite::MaterialGraphStudioInternal;
     }
 
     void MaterialGraphStudioPanel::ClearMatchedSceneLighting() {
-        if (m_PreviewScene) {
-            auto& reg = m_PreviewScene->GetRegistry();
-            for (Entity ent : m_MatchedEnvEntities) {
-                if (ent && reg.valid(static_cast<entt::entity>(ent))) {
-                    m_PreviewScene->DestroyEntity(ent);
-                }
-            }
-        }
-        m_MatchedEnvEntities.clear();
-        m_HasMatchedSceneLights = false;
+        MaterialPreviewEnvironment::ClearMatchedSceneLighting(
+            m_PreviewScene.get(), m_MatchedEnvEntities, m_HasMatchedSceneLights);
     }
 
     PerspectiveCamera MaterialGraphStudioPanel::BuildPreviewCamera(float aspect) const {
@@ -241,190 +233,52 @@ using namespace Kite::MaterialGraphStudioInternal;
 
     void MaterialGraphStudioPanel::SyncPreviewEnvironment() {
         if (!m_PreviewScene) return;
-        auto& dstReg = m_PreviewScene->GetRegistry();
 
-        auto ensureStudioLights = [&]() {
-            if (!m_PreviewFillLight || !dstReg.valid(static_cast<entt::entity>(m_PreviewFillLight))) {
-                m_PreviewFillLight = m_PreviewScene->CreateEntity("StudioPreviewFillLight");
-                auto& flc = m_PreviewFillLight.AddComponent<DirectionalLightComponent>();
-                flc.Azimuth = 0.0f;
-                flc.Elevation = -90.0f;
-                flc.Color = glm::vec3(0.7f);
-                flc.Intensity = 1.0f;
-                flc.AmbientIntensity = 0.65f;
-                flc.CastShadows = false;
+        auto makeLookDevConfig = [&]() {
+            MaterialPreviewLookDevConfig cfg{};
+            if (m_PreviewEnvironmentMode == PreviewEnvironmentMode::MatchScene) {
+                cfg.Preset = MaterialPreviewPreset::MatchScene;
+            } else if (m_PreviewUseHDRISkybox && m_PreviewHDRIPath.empty()) {
+                cfg.Preset = MaterialPreviewPreset::OutdoorSky;
+            } else if (IsPreviewBackdropActive()) {
+                cfg.Preset = MaterialPreviewPreset::Checkerboard;
+            } else {
+                cfg.Preset = MaterialPreviewPreset::DarkStudio;
             }
-            if (!m_PreviewLight || !dstReg.valid(static_cast<entt::entity>(m_PreviewLight))) {
-                m_PreviewLight = m_PreviewScene->CreateEntity("StudioPreviewSunLight");
-                auto& dlc = m_PreviewLight.AddComponent<DirectionalLightComponent>();
-                dlc.Color = glm::vec3(1.0f);
-                dlc.Intensity = 1.0f;
-                dlc.AmbientIntensity = 0.65f;
-                dlc.CastShadows = false;
-            }
-            if (m_PreviewLight && m_PreviewLight.HasComponent<DirectionalLightComponent>()) {
-                auto& dlc = m_PreviewLight.GetComponent<DirectionalLightComponent>();
-                dlc.Azimuth = m_PreviewSunAzimuth;
-                dlc.Elevation = m_PreviewSunElevation;
-            }
-        };
-
-        auto syncSkybox = [&]() {
-            if (!m_PreviewUseHDRISkybox) {
-                if (m_PreviewSky && dstReg.valid(static_cast<entt::entity>(m_PreviewSky))) {
-                    m_PreviewScene->DestroyEntity(m_PreviewSky);
-                }
-                m_PreviewSky = {};
-                return;
-            }
-            if (!m_PreviewSky || !dstReg.valid(static_cast<entt::entity>(m_PreviewSky))) {
-                m_PreviewSky = m_PreviewScene->CreateEntity("StudioPreviewSkybox");
-                m_PreviewSky.AddComponent<SkyboxComponent>();
-            }
-            auto& sb = m_PreviewSky.GetComponent<SkyboxComponent>();
-            sb.Enabled = true;
-            sb.EnvironmentLighting = true;
-            sb.SyncWithSun = true;
+            cfg.KeyAzimuthDeg = m_PreviewSunAzimuth;
+            cfg.KeyElevationDeg = m_PreviewSunElevation;
+            cfg.EnableTessellation = m_PreviewEnableTessellation;
+            cfg.ForceCheckerboardBackdrop = m_PreviewBackdropOverride;
             if (!m_PreviewHDRIPath.empty()) {
                 std::string rel;
                 if (!FileSystem::MakeAssetReference(m_PreviewHDRIPath, rel)) {
                     rel = PathToUtf8(m_PreviewHDRIPath);
                 }
-                sb.Type = SkyboxType::HDRCubemap;
-                sb.HDRPath = std::move(rel);
-            } else {
-                sb.Type = SkyboxType::PhysicalAtmosphere;
-                sb.HDRPath.clear();
+                cfg.CustomHDRIPath = std::move(rel);
             }
+            return cfg;
         };
 
-        auto destroyStudioEnv = [&]() {
-            if (m_PreviewLight && dstReg.valid(static_cast<entt::entity>(m_PreviewLight))) {
-                m_PreviewScene->DestroyEntity(m_PreviewLight);
-            }
-            if (m_PreviewFillLight && dstReg.valid(static_cast<entt::entity>(m_PreviewFillLight))) {
-                m_PreviewScene->DestroyEntity(m_PreviewFillLight);
-            }
-            if (m_PreviewSky && dstReg.valid(static_cast<entt::entity>(m_PreviewSky))) {
-                m_PreviewScene->DestroyEntity(m_PreviewSky);
-            }
-            m_PreviewLight = {};
-            m_PreviewFillLight = {};
-            m_PreviewSky = {};
+        auto applyStudio = [&]() {
+            const MaterialPreviewLookDevConfig cfg = makeLookDevConfig();
+            MaterialPreviewEnvironment::ApplyStudioEnvironmentToScene(
+                *m_PreviewScene, cfg, IsPreviewBackdropActive(), m_PreviewLight, m_PreviewFillLight, m_PreviewSky);
         };
 
         if (m_PreviewEnvironmentMode == PreviewEnvironmentMode::Studio) {
             ClearMatchedSceneLighting();
             m_PreviewEnvironmentFallbackReason.clear();
-            ensureStudioLights();
-            syncSkybox();
+            applyStudio();
             return;
         }
 
-        std::vector<entt::entity> sourceEnvEntities;
-        if (m_Scene && m_Scene->CanMutate()) {
-            auto& srcReg = m_Scene->GetRegistry();
-            auto maybeAdd = [&](entt::entity id) {
-                if (std::find(sourceEnvEntities.begin(), sourceEnvEntities.end(), id) == sourceEnvEntities.end()) {
-                    sourceEnvEntities.push_back(id);
-                }
-            };
-            for (auto id : srcReg.view<DirectionalLightComponent>()) maybeAdd(id);
-            for (auto id : srcReg.view<SkyboxComponent>()) maybeAdd(id);
-            for (auto id : srcReg.view<ReflectionProbeComponent>()) maybeAdd(id);
-            for (auto id : srcReg.view<VolumetricFogComponent>()) maybeAdd(id);
-            for (auto id : srcReg.view<DDGIProbeGridComponent>()) maybeAdd(id);
-            for (auto id : srcReg.view<PointLightComponent>()) maybeAdd(id);
-            for (auto id : srcReg.view<SpotLightComponent>()) maybeAdd(id);
-            for (auto id : srcReg.view<RectLightComponent>()) maybeAdd(id);
-        }
-
-        if (sourceEnvEntities.empty()) {
-            ClearMatchedSceneLighting();
-            m_PreviewEnvironmentFallbackReason = m_Scene
-                ? "Fallback: Studio lighting (active scene has no lights or skybox)"
-                : "Fallback: Studio lighting (no active scene)";
-            ensureStudioLights();
-            syncSkybox();
+        if (!MaterialPreviewEnvironment::SyncMatchedSceneLighting(
+                m_PreviewScene.get(), m_Scene, m_MatchedEnvEntities, m_HasMatchedSceneLights, m_PreviewEnvironmentFallbackReason)) {
+            applyStudio();
             return;
         }
-
-        m_PreviewEnvironmentFallbackReason.clear();
-        destroyStudioEnv();
-
-        auto& srcReg = m_Scene->GetRegistry();
-        auto computeMatchID = [&](entt::entity srcEnt) -> uint64_t {
-            const uint64_t base = srcReg.all_of<IDComponent>(srcEnt)
-                ? static_cast<uint64_t>(srcReg.get<IDComponent>(srcEnt).ID)
-                : static_cast<uint64_t>(entt::to_integral(srcEnt) + 1u);
-            return base ? base : 1ULL;
-        };
-
-        std::unordered_map<uint64_t, Entity> existingByID;
-        for (Entity prev : m_MatchedEnvEntities) {
-            if (prev && dstReg.valid(static_cast<entt::entity>(prev))) {
-                existingByID[static_cast<uint64_t>(prev.GetUUID())] = prev;
-            }
-        }
-
-        std::vector<Entity> nextMatched;
-        nextMatched.reserve(sourceEnvEntities.size());
-        for (entt::entity srcEnt : sourceEnvEntities) {
-            const uint64_t matchID = computeMatchID(srcEnt);
-            Entity dstEnt;
-            if (auto it = existingByID.find(matchID); it != existingByID.end()) {
-                dstEnt = it->second;
-                existingByID.erase(it);
-            } else {
-                const std::string tag = srcReg.all_of<TagComponent>(srcEnt)
-                    ? srcReg.get<TagComponent>(srcEnt).Tag
-                    : "MatchedStudioEnv";
-                dstEnt = m_PreviewScene->CreateEntityWithUUID(UUID(matchID), tag);
-            }
-
-            if (dstEnt && dstEnt.HasComponent<TransformComponent>()) {
-                const glm::mat4 worldMat = m_Scene->GetWorldTransform(srcEnt);
-                const glm::vec3 axisX(worldMat[0]);
-                const glm::vec3 axisY(worldMat[1]);
-                const glm::vec3 axisZ(worldMat[2]);
-                auto safeLen = [](const glm::vec3& v) {
-                    const float len = glm::length(v);
-                    return (std::isfinite(len) && len > 1e-5f) ? len : 1.0f;
-                };
-                const glm::vec3 scale(safeLen(axisX), safeLen(axisY), safeLen(axisZ));
-                auto& dstTc = dstEnt.GetComponent<TransformComponent>();
-                dstTc.Translation = glm::vec3(worldMat[3]);
-                dstTc.Scale = scale;
-                const glm::mat3 rotMat(axisX / scale.x, axisY / scale.y, axisZ / scale.z);
-                dstTc.Rotation = glm::normalize(glm::quat_cast(rotMat));
-            }
-
-            auto syncComp = [&]<typename T>() {
-                if (srcReg.all_of<T>(srcEnt)) {
-                    if (dstEnt.HasComponent<T>()) dstEnt.GetComponent<T>() = srcReg.get<T>(srcEnt);
-                    else dstEnt.AddComponent<T>(srcReg.get<T>(srcEnt));
-                } else if (dstEnt.HasComponent<T>()) {
-                    dstEnt.RemoveComponent<T>();
-                }
-            };
-            syncComp.template operator()<DirectionalLightComponent>();
-            syncComp.template operator()<SkyboxComponent>();
-            syncComp.template operator()<ReflectionProbeComponent>();
-            syncComp.template operator()<VolumetricFogComponent>();
-            syncComp.template operator()<DDGIProbeGridComponent>();
-            syncComp.template operator()<PointLightComponent>();
-            syncComp.template operator()<SpotLightComponent>();
-            syncComp.template operator()<RectLightComponent>();
-            nextMatched.push_back(dstEnt);
-        }
-        for (const auto& [staleID, staleEnt] : existingByID) {
-            (void)staleID;
-            if (staleEnt && dstReg.valid(static_cast<entt::entity>(staleEnt))) {
-                m_PreviewScene->DestroyEntity(staleEnt);
-            }
-        }
-        m_MatchedEnvEntities = std::move(nextMatched);
-        m_HasMatchedSceneLights = true;
+        MaterialPreviewEnvironment::DestroyStudioEnvironmentEntities(
+            *m_PreviewScene, m_PreviewLight, m_PreviewFillLight, m_PreviewSky);
     }
 
     namespace {
@@ -449,84 +303,34 @@ using namespace Kite::MaterialGraphStudioInternal;
     }
 
     SceneRenderSettings MaterialGraphStudioPanel::BuildEffectivePreviewSettings(bool wantsSSS) const {
-        SceneRenderSettings settings = (m_MatchSceneRenderPolicy && m_HasSceneRenderSettings)
-            ? m_SceneRenderSettings
-            : SceneRenderSettings{};
-
-        if (!m_MatchSceneRenderPolicy || !m_HasSceneRenderSettings) {
-            settings.EnableToneMapping = true;
-            settings.ToneMappingMode = 0;
-            settings.EnableFXAA = true;
-            settings.EnableTAA = false;
-            settings.EnableAutoExposure = false;
-            settings.EnableVirtualShadowMaps = false;
-            settings.EnableVolumetricFog = false;
-            settings.EnableGTAO = false;
-            settings.EnableContactShadows = false;
-            settings.EnableSSR = false;
-            settings.EnableBloom = false;
+        MaterialPreviewLookDevConfig cfg{};
+        if (m_PreviewEnvironmentMode == PreviewEnvironmentMode::MatchScene) {
+            cfg.Preset = MaterialPreviewPreset::MatchScene;
+        } else if (m_PreviewUseHDRISkybox && m_PreviewHDRIPath.empty()) {
+            cfg.Preset = MaterialPreviewPreset::OutdoorSky;
+        } else if (IsPreviewBackdropActive()) {
+            cfg.Preset = MaterialPreviewPreset::Checkerboard;
+        } else {
+            cfg.Preset = MaterialPreviewPreset::DarkStudio;
         }
+        cfg.KeyAzimuthDeg = m_PreviewSunAzimuth;
+        cfg.KeyElevationDeg = m_PreviewSunElevation;
+        cfg.EnableTessellation = m_PreviewEnableTessellation;
+        cfg.AutoTessellation = false;
+        cfg.ForceCheckerboardBackdrop = m_PreviewBackdropOverride;
+        const SceneRenderSettings* matched = m_HasSceneRenderSettings ? &m_SceneRenderSettings : nullptr;
+        SceneRenderSettings settings = MaterialPreviewEnvironment::BuildPreviewRenderSettings(
+            cfg,
+            true,
+            m_PreviewEnableTessellation,
+            wantsSSS,
+            IsPreviewBackdropActive(),
+            m_HasMatchedSceneLights,
+            m_MatchSceneRenderPolicy,
+            m_PreviewScene.get(),
+            matched);
         if (wantsSSS) {
             settings.EnableSubsurfaceScattering = true;
-        }
-
-        settings.ShowPhysicsDebug = false;
-        settings.EnablePlanarReflections = false;
-        settings.EnableStudioLightLobes = false;
-
-        const bool usingMatchedScene = (m_PreviewEnvironmentMode == PreviewEnvironmentMode::MatchScene && m_HasMatchedSceneLights);
-        if (!usingMatchedScene) {
-            bool hasSky = false;
-            if (m_PreviewScene && m_PreviewUseHDRISkybox) {
-                const auto& reg = m_PreviewScene->GetRegistry();
-                for (auto id : reg.view<SkyboxComponent>()) {
-                    if (reg.get<SkyboxComponent>(id).Enabled) { hasSky = true; break; }
-                }
-            }
-            settings.EnableShadows = false;
-            settings.EnableSkybox = hasSky;
-            settings.EnableVolumetricFog = false;
-            settings.EnableDDGI = false;
-            settings.ClearColor = hasSky ? glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)
-                                         : glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
-        } else {
-            bool hasSky = false, hasFog = false, hasDDGI = false;
-            if (m_PreviewScene) {
-                const auto& reg = m_PreviewScene->GetRegistry();
-                for (auto id : reg.view<SkyboxComponent>()) {
-                    if (reg.get<SkyboxComponent>(id).Enabled) { hasSky = true; break; }
-                }
-                for (auto id : reg.view<VolumetricFogComponent>()) {
-                    if (reg.get<VolumetricFogComponent>(id).Enabled) { hasFog = true; break; }
-                }
-                for (auto id : reg.view<DDGIProbeGridComponent>()) {
-                    if (reg.get<DDGIProbeGridComponent>(id).Enabled) { hasDDGI = true; break; }
-                }
-            }
-            if (!m_MatchSceneRenderPolicy || !m_HasSceneRenderSettings) {
-                settings.EnableShadows = true;
-                settings.EnableSkybox = hasSky;
-                settings.EnableVolumetricFog = hasFog;
-                settings.EnableDDGI = false;
-            } else {
-                settings.EnableSkybox = settings.EnableSkybox && hasSky;
-                settings.EnableVolumetricFog = settings.EnableVolumetricFog && hasFog;
-                settings.EnableDDGI = settings.EnableDDGI && hasDDGI;
-            }
-            settings.ClearColor = settings.EnableSkybox
-                ? glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)
-                : glm::vec4(0.06f, 0.07f, 0.09f, 1.0f);
-        }
-
-        const bool needsSingleSample = wantsSSS || IsPreviewBackdropActive();
-        settings.MSAASamples = needsSingleSample ? 1u : 4u;
-        if (!needsSingleSample && m_MatchSceneRenderPolicy && m_HasSceneRenderSettings) {
-            settings.MSAASamples = m_SceneRenderSettings.MSAASamples;
-        }
-        if (m_PreviewEnableTessellation) {
-            settings.EnableNaniteTessellation = true;
-            settings.NaniteTessellationMaxSubdiv = std::max(settings.NaniteTessellationMaxSubdiv, 4u);
-            settings.NaniteTessellationTargetEdgePx = std::min(settings.NaniteTessellationTargetEdgePx, 2.0f);
         }
         return settings;
     }
@@ -901,18 +705,23 @@ using namespace Kite::MaterialGraphStudioInternal;
                 const ImVec2 p1(p0.x + vpW, p0.y + vpH);
                 ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-                const float tile = 16.0f;
-                for (float y = p0.y; y < p1.y; y += tile) {
-                    for (float x = p0.x; x < p1.x; x += tile) {
-                        const int cx = static_cast<int>((x - p0.x) / tile);
-                        const int cy = static_cast<int>((y - p0.y) / tile);
-                        const ImU32 col = ((cx + cy) % 2 == 0) ? IM_COL32(118, 118, 118, 255) : IM_COL32(64, 64, 64, 255);
-                        drawList->AddRectFilled(ImVec2(x, y), ImVec2(std::min(x + tile, p1.x), std::min(y + tile, p1.y)), col);
-                    }
-                }
-
                 SetPreviewSize(static_cast<uint32_t>(vpW), static_cast<uint32_t>(vpH));
                 const bool rendered = (RenderService::Get().IsInitialized() && RenderPreviewToTarget());
+
+                if (m_LastEffectivePreviewSettings.ClearColor.a < 0.5f) {
+                    const float tile = 16.0f;
+                    for (float y = p0.y; y < p1.y; y += tile) {
+                        for (float x = p0.x; x < p1.x; x += tile) {
+                            const int cx = static_cast<int>((x - p0.x) / tile);
+                            const int cy = static_cast<int>((y - p0.y) / tile);
+                            const ImU32 col = ((cx + cy) % 2 == 0) ? IM_COL32(118, 118, 118, 255) : IM_COL32(64, 64, 64, 255);
+                            drawList->AddRectFilled(ImVec2(x, y), ImVec2(std::min(x + tile, p1.x), std::min(y + tile, p1.y)), col);
+                        }
+                    }
+                } else {
+                    drawList->AddRectFilled(p0, p1, IM_COL32(20, 22, 26, 255));
+                }
+
                 if (rendered && RHI::RHIDevice::Get().IsNativeReady() &&
                     m_PreviewRHIViewport && m_PreviewRHIViewport->IsValid() &&
                     m_PreviewRHIViewport->GetImTextureID() != 0) {
@@ -943,8 +752,13 @@ using namespace Kite::MaterialGraphStudioInternal;
                 }
                 if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
                     const ImVec2 delta = ImGui::GetIO().MouseDelta;
-                    m_PreviewObjectYaw += delta.x * 0.75f;
-                    m_PreviewObjectPitch = std::clamp(m_PreviewObjectPitch + delta.y * 0.75f, -85.0f, 85.0f);
+                    const bool orbitLight = ImGui::IsKeyDown(ImGuiKey_L) || ImGui::GetIO().KeyCtrl;
+                    if (orbitLight && m_PreviewEnvironmentMode == PreviewEnvironmentMode::Studio) {
+                        SetPreviewSun(m_PreviewSunAzimuth + delta.x * 0.75f, m_PreviewSunElevation - delta.y * 0.55f);
+                    } else {
+                        m_PreviewObjectYaw += delta.x * 0.75f;
+                        m_PreviewObjectPitch = std::clamp(m_PreviewObjectPitch + delta.y * 0.75f, -85.0f, 85.0f);
+                    }
                 }
                 if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
                     const ImVec2 delta = ImGui::GetIO().MouseDelta;
@@ -962,11 +776,17 @@ using namespace Kite::MaterialGraphStudioInternal;
                     ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.35f, 1.0f), "%s", statusNote.c_str());
                 } else {
                     const auto& er = m_LastPreviewResult.EffectiveRoute;
-                    ImGui::TextDisabled("%s | %s%s%s",
-                                        meshNames[std::clamp(static_cast<int>(m_PreviewMeshType), 0, 5)],
-                                        envNames[envIdx],
-                                        backdrop ? " | Backdrop" : "",
-                                        er.EffectiveGeometryRoute.empty() ? "" : (" | " + er.EffectiveGeometryRoute).c_str());
+                    MaterialPreviewLookDevConfig cfg{};
+                    cfg.Preset = (m_PreviewEnvironmentMode == PreviewEnvironmentMode::MatchScene)
+                        ? MaterialPreviewPreset::MatchScene
+                        : (m_PreviewUseHDRISkybox && m_PreviewHDRIPath.empty() ? MaterialPreviewPreset::OutdoorSky : MaterialPreviewPreset::DarkStudio);
+                    if (!m_PreviewHDRIPath.empty()) cfg.CustomHDRIPath = PathToUtf8(m_PreviewHDRIPath);
+                    const auto telem = MaterialPreviewEnvironment::BuildTelemetrySummary(
+                        cfg, m_PreviewEnableTessellation, nullptr, er, m_HasMatchedSceneLights, 0u);
+                    ImGui::TextDisabled("%s | %s | %s",
+                                        telem.RouteLabel.c_str(),
+                                        telem.IBLLabel.c_str(),
+                                        telem.ReliefLabel.c_str());
                 }
                 if (ImGui::IsItemHovered()) {
                     const auto& er = m_LastPreviewResult.EffectiveRoute;

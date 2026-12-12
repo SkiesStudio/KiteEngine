@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/Types.hpp>
 #include <Kite/AssetSerializer.hpp>
+#include <Kite/MaterialPreviewEnvironment.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/SceneSerializer.hpp>
@@ -61,12 +62,21 @@ namespace Kite {
         void SetSunElevation(float deg);
         void SetEnvironmentMode(PreviewEnvironmentMode mode);
         PreviewEnvironmentMode GetEnvironmentMode() const { return m_EnvironmentMode; }
+        void SetPreviewPreset(MaterialPreviewPreset preset);
+        MaterialPreviewPreset GetPreviewPreset() const { return m_LookDevConfig.Preset; }
+        void SetTessellationEnabled(bool enabled);
+        bool IsTessellationEnabled() const { return m_TessellationOverride.value_or(MaterialPreviewEnvironment::MaterialWantsAutoTessellation(m_ActiveMaterial)); }
+        void SetPreviewUVTiling(float tiling);
+        float GetPreviewUVTiling() const { return m_LookDevConfig.PreviewUVTiling; }
+        const MaterialPreviewLookDevConfig& GetLookDevConfig() const { return m_LookDevConfig; }
+        MaterialPreviewTelemetrySummary GetTelemetrySummary() const;
         void SetMatchSceneRenderPolicy(bool enabled);
         bool GetMatchSceneRenderPolicy() const { return m_MatchSceneRenderPolicy; }
         void SetSceneRenderSettings(const SceneRenderSettings& settings);
         const SceneRenderSettings& GetEffectivePreviewRenderSettings() const { return m_LastEffectiveSettings; }
         const std::string& GetEnvironmentFallbackReason() const { return m_EnvironmentFallbackReason; }
         RHIViewportDescriptor* GetRHIViewport() const { return m_RHIViewport.get(); }
+        bool RenderHeadlessPreview(uint32_t width, uint32_t height, RHI::RHITexture* colorTarget, RHI::RHITexture* depthTarget, const std::shared_ptr<RHI::RHIViewTargets>& viewTargets);
         Scene* GetPreviewScene() const { return m_PreviewScene.get(); }
         void ShutdownPreview();
         const std::string& GetRenderDiagnostic() const { return m_RenderDiagnostic; }
@@ -93,6 +103,7 @@ namespace Kite {
         bool m_LastMaterialDecalEligible = true;
         std::string m_LastMaterialDecalSummary;
         void RefreshMaterialDecalEligibility(const std::filesystem::path& assetPath);
+        bool RenderPreviewCore(float width, float height, RHI::RHITexture* colorTarget, RHI::RHITexture* depthTarget, const std::shared_ptr<RHI::RHIViewTargets>& viewTargets);
         void RenderPreview(float width, float height);
         void RebuildPreviewScene();
         void StartMaterialTexturePreload(const MaterialComponent& mat);
@@ -137,9 +148,12 @@ namespace Kite {
         bool m_ShowPedestal = true;
         PreviewMeshType m_PreviewMeshType = PreviewMeshType::Sphere;
         bool m_IsViewportHovered = false;
-        float m_SunAzimuth = 45.0f;
-        float m_SunElevation = 35.264f;
+        float m_SunAzimuth = 38.0f;
+        float m_SunElevation = 32.0f;
         PreviewEnvironmentMode m_EnvironmentMode = PreviewEnvironmentMode::Studio;
+        MaterialPreviewLookDevConfig m_LookDevConfig{};
+        std::optional<bool> m_TessellationOverride;
+        uint32_t m_LastMicroTriangles = 0u;
         bool m_MatchSceneRenderPolicy = true;
         bool m_HasSceneRenderSettings = false;
         SceneRenderSettings m_SceneRenderSettings{};
@@ -167,6 +181,7 @@ namespace Kite {
         Entity m_PreviewEntity;
         Entity m_PreviewLight;
         Entity m_PreviewFillLight;
+        Entity m_PreviewSky;
         float m_ObjectYaw = 0.0f;
         float m_ObjectPitch = 0.0f;
         MaterialComponent m_ActiveMaterial;

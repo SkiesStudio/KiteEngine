@@ -9,6 +9,10 @@
 #include <cmath>
 #include <cctype>
 #include <array>
+#include <cmath>
+#include <cctype>
+#include <cstring>
+#include <glm/gtc/constants.hpp>
 #include <iomanip>
 #include <sstream>
 
@@ -53,6 +57,49 @@ bool Upload(const BakedEnvironment& data,RHIEnvironmentGeneration& generation) {
         if(i<3)*targets[i]=std::move(texture);else generation.BRDF=std::move(texture);
     }
     return RHIDevice::Get().UploadData(uploads.data(),4,nullptr,0)==nri::Result::SUCCESS;
+}
+
+glm::vec3 DirectionFromAzEl(float azimuthDeg,float elevationDeg) {
+    const float az=glm::radians(azimuthDeg),el=glm::radians(elevationDeg);
+    const float ce=std::cos(el);
+    return glm::normalize(glm::vec3(std::sin(az)*ce,std::sin(el),std::cos(az)*ce));
+}
+
+bool GenerateBuiltinStudioHDRImage(const std::string& builtinId,uint32_t width,uint32_t height,DecodedImage& output) {
+    const bool neutral=(builtinId=="builtin://studio_neutral");
+    const glm::vec3 keyDir=DirectionFromAzEl(38.0f,42.0f);
+    const glm::vec3 fillDir=DirectionFromAzEl(-125.0f,22.0f);
+    const glm::vec3 rimDir=DirectionFromAzEl(-155.0f,62.0f);
+    const glm::vec3 topDir(0.0f,1.0f,0.0f);
+
+    DecodedImage candidate;candidate.HDR=true;candidate.SourceChannels=4;candidate.Options={};
+    ImageMipData mip{width,height};mip.Pixels.resize(size_t(width)*height*16);
+    auto softboxLobe=[](const glm::vec3& dir,const glm::vec3& center,float cosInner,float cosOuter) {
+        const float c=glm::dot(dir,center);
+        const float t=std::clamp((c-cosOuter)/std::max(cosInner-cosOuter,1e-4f),0.0f,1.0f);
+        return t*t*(3.0f-2.0f*t);
+    };
+    for(uint32_t y=0;y<height;++y) for(uint32_t x=0;x<width;++x) {
+        const float u=(float(x)+0.5f)/float(width),v=(float(y)+0.5f)/float(height);
+        const float phi=(u-0.5f)*glm::two_pi<float>(),theta=v*glm::pi<float>();
+        const glm::vec3 dir(std::cos(phi)*std::sin(theta),std::cos(theta),std::sin(phi)*std::sin(theta));
+        const float hemi=std::clamp(dir.y*0.5f+0.5f,0.0f,1.0f);
+        glm::vec3 rad=neutral
+            ? glm::mix(glm::vec3(0.05f,0.055f,0.065f),glm::vec3(0.20f,0.21f,0.23f),hemi)
+            : glm::mix(glm::vec3(0.012f,0.014f,0.018f),glm::vec3(0.042f,0.048f,0.060f),hemi);
+        // Key rectangular/octahedral overhead-3/4 softbox + cool fill + rim strip
+        const float keyLobe=softboxLobe(dir,keyDir,neutral?0.88f:0.90f,neutral?0.68f:0.74f);
+        const float fillLobe=softboxLobe(dir,fillDir,0.82f,0.52f);
+        const float rimLobe=softboxLobe(dir,rimDir,0.88f,0.68f);
+        const float domeLobe=softboxLobe(dir,topDir,0.92f,0.55f);
+        rad+=glm::vec3(1.00f,0.97f,0.92f)*keyLobe*(neutral?2.6f:4.8f);
+        rad+=glm::vec3(0.68f,0.80f,1.00f)*fillLobe*(neutral?1.0f:1.25f);
+        rad+=glm::vec3(0.84f,0.92f,1.05f)*rimLobe*(neutral?1.2f:2.4f);
+        rad+=glm::vec3(0.90f,0.92f,0.96f)*domeLobe*(neutral?0.8f:0.45f);
+        const float values[4]={rad.r,rad.g,rad.b,1.0f};
+        std::memcpy(mip.Pixels.data()+(size_t(y)*width+x)*16,values,16);
+    }
+    candidate.Mips.push_back(std::move(mip));output=std::move(candidate);return true;
 }
 }
 bool RHIEnvironmentGeneration::IsValid() const {
@@ -112,6 +159,25 @@ bool RHIEnvironment::Prepare(const RenderSkyboxData& sky) {
         return true;
     }
     if(sky.HDRPath.empty()){m_Diagnostic="ENV_SOURCE: empty authored HDR reference; using diffuse ambient";return true;}
+    if(sky.HDRPath=="builtin://studio_softbox"||sky.HDRPath=="builtin://studio_neutral") {
+        const std::string request="builtin:"+sky.HDRPath;
+        const std::string key=request+"|"+SettingsKey(m_Settings);
+        for(const auto& generation:m_Cache)if(generation->Key==key) {
+            m_Selected=generation;generation->Used=++m_Clock;return true;
+        }
+        if(key==m_FailedBakeKey)return Fallback(request,m_FailedBakeDiagnostic);
+        DecodedImage image;BakedEnvironment baked;std::string error;++m_BakeCount;
+        const uint32_t sourceWidth=std::max(32u,m_Settings.EnvironmentSize*2),sourceHeight=std::max(16u,m_Settings.EnvironmentSize);
+        if(!GenerateBuiltinStudioHDRImage(sky.HDRPath,sourceWidth,sourceHeight,image)||!BakeEnvironment(image,m_Settings,baked,&error)) {
+            m_FailedBakeKey=key;m_FailedBakeDiagnostic=error.empty()?"ENV_BUILTIN_STUDIO: bake failed":error;
+            return Fallback(request,m_FailedBakeDiagnostic);
+        }
+        auto candidate=std::make_shared<RHIEnvironmentGeneration>();candidate->Key=key;candidate->Request=request;
+        if(!Upload(baked,*candidate)){m_FailedBakeKey=key;m_FailedBakeDiagnostic="ENV_UPLOAD: native allocation/upload failed";return Fallback(request,m_FailedBakeDiagnostic);}
+        ++m_UploadCount;candidate->Used=++m_Clock;candidate->Sequence=++m_Sequence;m_Selected=candidate;m_Cache.push_back(std::move(candidate));
+        while(m_Cache.size()>kEnvironmentGenerationCacheLimit){auto oldest=std::min_element(m_Cache.begin(),m_Cache.end(),[](const auto& a,const auto& b){return a->Used<b->Used;});m_Cache.erase(oldest);}
+        return true;
+    }
     const auto path=FileSystem::ResolveAssetPath(PathFromUtf8(sky.HDRPath));
     std::string request=std::to_string(FileSystem::GetSourceGeneration())+":"+PathToUtf8(path.lexically_normal());
     auto sourcePath=path;

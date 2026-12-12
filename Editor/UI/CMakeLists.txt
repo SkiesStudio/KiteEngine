@@ -28,7 +28,9 @@ add_library(KiteEditorUI STATIC
     src/ContentBrowserCards.cpp
     src/ContentBrowserActions.cpp
     src/AssetThumbnailManager.cpp
+    src/MaterialPreviewEnvironment.cpp
     src/AssetPreviewPanel.cpp
+    src/AssetPreviewPanel_Render.cpp
     src/PrefabStudioPanel.cpp
     src/VFXEditorPanel.cpp
     src/VFXEditorPanel_Viewport.cpp
