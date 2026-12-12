@@ -363,6 +363,14 @@ namespace Kite {
         [[nodiscard]] KITE_API WaterSurfaceSample SampleWaterSurface(double worldX, double worldZ) const;
         [[nodiscard]] KITE_API WaterSurfaceSample SampleWaterSurface(const glm::vec3& worldPos) const;
 
+        // Non-virtual ABI v5 DynamicMaterialInstance & MaterialParameterCollection helpers
+        KITE_API bool CreateDynamicMaterialInstance(uint32_t slot = 0u);
+        KITE_API bool SetMaterialScalar(std::string_view name, float value, uint32_t slot = 0u);
+        KITE_API bool SetMaterialVector(std::string_view name, const glm::vec4& value, uint32_t slot = 0u);
+        KITE_API bool SetMaterialTexture(std::string_view name, std::string_view vfsPath, uint32_t slot = 0u);
+        KITE_API bool SetMaterialCollectionScalar(std::string_view collectionPath, std::string_view name, float value) const;
+        KITE_API bool SetMaterialCollectionVector(std::string_view collectionPath, std::string_view name, const glm::vec4& value) const;
+
         virtual void OnCreate() {}
         virtual void OnEnable() {}
         virtual void OnDisable() {}

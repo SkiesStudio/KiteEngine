@@ -36,6 +36,7 @@ add_library(KiteScene OBJECT
     src/PrefabComposer.cpp
     src/SceneTransactionHistory.cpp
     src/MaterialComponentCodec.cpp
+    src/DynamicMaterialInstance.cpp
     src/ScriptRegistry.cpp
     src/ScriptHotReloadManager.cpp
     src/CharacterVFX.cpp

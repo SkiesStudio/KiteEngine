@@ -307,7 +307,8 @@ namespace Kite::Passes {
     void VisibilityBufferScenePass::PruneBindlessCaches(RHIBindlessRegistry& reg, uint32_t reserveSlots) {
         const uint32_t maxMats = reg.GetTierBudget().MaxMaterials;
         const size_t softLimit = (maxMats > reserveSlots + 64u) ? static_cast<size_t>(maxMats - reserveSlots) : 32u;
-        if (m_ActiveCachedMaterials > softLimit) {
+        const uint64_t ttlFrames = (m_ActiveCachedMaterials > softLimit) ? 4ull : 16ull;
+        if (m_ActiveCachedMaterials > softLimit || m_GraphParamCache.size() > 16u || m_MaterialCache.size() > 64u) {
             for (auto& [hash, bucket] : m_MaterialCache) {
                 (void)hash;
                 (void)bucket;
@@ -316,7 +317,7 @@ namespace Kite::Passes {
                 auto& bucket = mapIt->second;
                 for (auto it = bucket.begin(); it != bucket.end(); ) {
                     if (m_CacheFrameCounter > it->LastUsedFrame &&
-                        (m_CacheFrameCounter - it->LastUsedFrame) >= 120ull) {
+                        (m_CacheFrameCounter - it->LastUsedFrame) >= ttlFrames) {
                         if (it->MatHandle.IsValid() && it->MatHandle.Index >= 1u) {
                             m_PendingMaterialRetirements.push_back(it->MatHandle);
                         }
@@ -339,7 +340,7 @@ namespace Kite::Passes {
                 auto& bucket = mapIt->second;
                 for (auto it = bucket.begin(); it != bucket.end(); ) {
                     if (m_CacheFrameCounter > it->LastUsedFrame &&
-                        (m_CacheFrameCounter - it->LastUsedFrame) >= 120ull) {
+                        (m_CacheFrameCounter - it->LastUsedFrame) >= ttlFrames) {
                         if (it->Handle.IsValid() && it->Handle.Index >= 1u) {
                             m_PendingMaterialRetirements.push_back(it->Handle);
                         }

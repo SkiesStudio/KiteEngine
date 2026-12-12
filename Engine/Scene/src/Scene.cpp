@@ -28,6 +28,7 @@
 #include <Kite/SceneNavigationBridge.hpp>
 #include <Kite/WindComponents.hpp>
 #include <Kite/WindField.hpp>
+#include <Kite/MaterialParameterCollection.hpp>
 #include <Kite/Navigation/NavigationWorld.hpp>
 #include <Kite/Navigation/NavMeshBaker.hpp>
 #include <Kite/SceneJointBridge.hpp>
@@ -1098,6 +1099,7 @@ namespace Kite {
             m_WindField->ClearAllWeatherOverrides();
             m_WindField->SyncFromScene(*this);
         }
+        MaterialParameterCollectionRegistry::Get().ResetOverridesToDefaults();
         if (activePhysics) {
             SceneJointBridge::TeardownAllJoints(*this, activePhysics, true);
             SceneRagdollBridge::TeardownAllRagdolls(*this, false);

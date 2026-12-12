@@ -215,9 +215,11 @@ namespace Kite {
         MaterialHash128 ComputeEffectiveMaterialHash(const MaterialComponent& comp, const MeshInstance3D& mc) {
             MaterialHash128 h;
             const bool isGraph = comp.UseMaterialGraph;
-            const bool fromAsset = !isGraph && comp.HasAsset() && comp.MaterialAsset;
+            const bool fromAsset = !isGraph && !comp.IsDynamicMaterialInstance && comp.HasAsset() && comp.MaterialAsset;
             MixBytes(h, isGraph);
             MixBytes(h, fromAsset);
+            MixBytes(h, comp.IsDynamicMaterialInstance);
+            MixBytes(h, comp.DynamicInstanceId);
             MixBytes(h, comp.MaterialHandle);
             MixString(h, comp.AssetPath);
             MixBytes(h, mc.TileScale);
@@ -238,6 +240,12 @@ namespace Kite {
                     for (float c : val.Components) {
                         MixBytes(h, c);
                     }
+                }
+                const size_t texOverrideCount = comp.GraphInstance.TextureOverrides.size();
+                MixBytes(h, texOverrideCount);
+                for (const auto& [name, texPath] : comp.GraphInstance.TextureOverrides) {
+                    MixString(h, name);
+                    MixString(h, texPath);
                 }
                 const bool isPrivatePreview = (comp.AssetPath == "__studio_private_preview__");
                 if (!comp.AssetPath.empty() && !isPrivatePreview) {
@@ -622,6 +630,8 @@ namespace Kite {
                     }
                 };
 
+                MaterialGraphDocument loadedDoc;
+                const MaterialGraphDocument* paramSchemaDoc = nullptr;
                 if (!matComp.AssetPath.empty() && matComp.AssetPath != "__studio_private_preview__") {
                     if (const auto* builtinDoc = BuiltinMasterMaterials::FindBuiltin(matComp.AssetPath)) {
                         matComp.SurfaceType = StringToSurfaceType(builtinDoc->SurfaceType);
@@ -630,20 +640,21 @@ namespace Kite {
                         matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
                             : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                             : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                        paramSchemaDoc = builtinDoc;
                         inspectDocDisplacement(*builtinDoc, &srcComp.GraphInstance.Overrides, nullptr);
                     } else {
                         const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(matComp.AssetPath));
                         const MaterialAssetFormat fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedPath);
                         if (fmt == MaterialAssetFormat::Graph) {
-                            MaterialGraphDocument doc;
-                            if (MaterialGraph::Load(resolvedPath, doc)) {
-                                matComp.SurfaceType = StringToSurfaceType(doc.SurfaceType);
-                                matComp.CullMode = StringToCullMode(doc.CullMode);
-                                matComp.DepthWrite = doc.DepthWrite;
+                            if (MaterialGraph::Load(resolvedPath, loadedDoc)) {
+                                matComp.SurfaceType = StringToSurfaceType(loadedDoc.SurfaceType);
+                                matComp.CullMode = StringToCullMode(loadedDoc.CullMode);
+                                matComp.DepthWrite = loadedDoc.DepthWrite;
                                 matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
                                     : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                                     : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
-                                inspectDocDisplacement(doc, &srcComp.GraphInstance.Overrides, nullptr);
+                                paramSchemaDoc = &loadedDoc;
+                                inspectDocDisplacement(loadedDoc, &srcComp.GraphInstance.Overrides, nullptr);
                             }
                         } else if (fmt == MaterialAssetFormat::Instance) {
                             if (MaterialInstanceResolver::ResolveFromPath(resolvedPath, resolvedInstance, &instanceDiag)) {
@@ -654,6 +665,7 @@ namespace Kite {
                                 matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
                                     : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                                     : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                                paramSchemaDoc = &resolvedInstance.EffectiveMasterGraph;
                                 inspectDocDisplacement(resolvedInstance.EffectiveMasterGraph, &srcComp.GraphInstance.Overrides, &resolvedInstance.EffectiveScalarOverrides);
                             } else {
                                 instanceFailed = true;
@@ -703,6 +715,19 @@ namespace Kite {
                         out.GraphTextureOverrides.push_back({name, texPath, 0ull});
                     }
                 }
+                for (const auto& [name, texPath] : srcComp.GraphInstance.TextureOverrides) {
+                    bool updated = false;
+                    for (auto& existing : out.GraphTextureOverrides) {
+                        if (existing.ParameterName == name) {
+                            existing.TexturePath = texPath;
+                            updated = true;
+                            break;
+                        }
+                    }
+                    if (!updated) {
+                        out.GraphTextureOverrides.push_back({name, texPath, 0ull});
+                    }
+                }
                 out.RHIMaterialAsset = matComp.RHIMaterialAsset;
                 out.UseMaterialGraph = true;
 
@@ -711,7 +736,28 @@ namespace Kite {
                     mergedScalars = resolvedInstance.EffectiveScalarOverrides;
                 }
                 for (const auto& [name, val] : srcComp.GraphInstance.Overrides) {
-                    mergedScalars[name] = val;
+                    MaterialValue coerced = val;
+                    if (paramSchemaDoc != nullptr) {
+                        for (const auto& p : paramSchemaDoc->Parameters) {
+                            if (p.Name == name && coerced.Type != p.Default.Type &&
+                                p.Default.Type != MaterialValueType::MaterialAttributes) {
+                                const size_t dstCount = static_cast<size_t>(p.Default.Type) + 1u;
+                                MaterialValue adjusted{};
+                                adjusted.Type = p.Default.Type;
+                                adjusted.Components.resize(dstCount, 0.0f);
+                                if (coerced.Type == MaterialValueType::Float && !coerced.Components.empty()) {
+                                    std::fill(adjusted.Components.begin(), adjusted.Components.end(), coerced.Components[0]);
+                                } else {
+                                    for (size_t i = 0; i < dstCount && i < coerced.Components.size(); ++i) {
+                                        adjusted.Components[i] = coerced.Components[i];
+                                    }
+                                }
+                                coerced = std::move(adjusted);
+                                break;
+                            }
+                        }
+                    }
+                    mergedScalars[name] = std::move(coerced);
                 }
                 out.GraphOverrides.reserve(mergedScalars.size());
                 for (const auto& [name, val] : mergedScalars) {
@@ -740,7 +786,7 @@ namespace Kite {
 
             MaterialComponent matComp = srcComp;
             matComp.RHIMaterialAsset.reset();
-            if (matComp.HasAsset() && matComp.MaterialAsset) matComp.SyncFromAsset();
+            if (!matComp.IsDynamicMaterialInstance && matComp.HasAsset() && matComp.MaterialAsset) matComp.SyncFromAsset();
             else matComp.SyncToRHI();
             matComp.MaterialAsset = std::make_shared<Material>("Render snapshot", matComp.MaterialHandle);
             matComp.SyncToAsset();

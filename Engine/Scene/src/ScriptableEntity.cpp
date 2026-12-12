@@ -11,6 +11,8 @@
 #include <Kite/SceneCommandBuffer.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/SceneScheduler.hpp>
+#include <Kite/DynamicMaterialInstance.hpp>
+#include <Kite/MaterialParameterCollection.hpp>
 #include <cassert>
 
 namespace Kite {
@@ -868,6 +870,43 @@ namespace Kite {
             m_Entity.GetSceneData()->GetInstanceId(),
             origin.x + static_cast<double>(worldPos.x),
             origin.z + static_cast<double>(worldPos.z));
+    }
+
+    bool ScriptableEntity::CreateDynamicMaterialInstance(uint32_t slot) {
+        return DynamicMaterialInstance::Create(m_Entity, slot).IsValid();
+    }
+
+    bool ScriptableEntity::SetMaterialScalar(std::string_view name, float value, uint32_t slot) {
+        DynamicMaterialInstance mid = DynamicMaterialInstance::Create(m_Entity, slot);
+        return mid.SetScalar(name, value);
+    }
+
+    bool ScriptableEntity::SetMaterialVector(std::string_view name, const glm::vec4& value, uint32_t slot) {
+        DynamicMaterialInstance mid = DynamicMaterialInstance::Create(m_Entity, slot);
+        return mid.SetVector(name, value);
+    }
+
+    bool ScriptableEntity::SetMaterialTexture(std::string_view name, std::string_view vfsPath, uint32_t slot) {
+        DynamicMaterialInstance mid = DynamicMaterialInstance::Create(m_Entity, slot);
+        return mid.SetTexture(name, vfsPath);
+    }
+
+    bool ScriptableEntity::SetMaterialCollectionScalar(std::string_view collectionPath, std::string_view name, float value) const {
+        if (collectionPath.empty() || name.empty()) return false;
+        auto& reg = MaterialParameterCollectionRegistry::Get();
+        if (reg.SetScalar(collectionPath, name, value)) {
+            return true;
+        }
+        return reg.RegisterOrLoad(collectionPath) && reg.SetScalar(collectionPath, name, value);
+    }
+
+    bool ScriptableEntity::SetMaterialCollectionVector(std::string_view collectionPath, std::string_view name, const glm::vec4& value) const {
+        if (collectionPath.empty() || name.empty()) return false;
+        auto& reg = MaterialParameterCollectionRegistry::Get();
+        if (reg.SetVector(collectionPath, name, value)) {
+            return true;
+        }
+        return reg.RegisterOrLoad(collectionPath) && reg.SetVector(collectionPath, name, value);
     }
 
 }

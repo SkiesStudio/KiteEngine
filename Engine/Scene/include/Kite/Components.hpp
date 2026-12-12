@@ -183,6 +183,10 @@ namespace Kite {
         // Dynamic Shader Properties (Phase 38.2)
         std::vector<ShaderPropertyInstance> CustomProperties;
 
+        // Transient runtime DynamicMaterialInstance state (never serialized)
+        bool IsDynamicMaterialInstance = false;
+        uint64_t DynamicInstanceId = 0ull;
+
         MaterialComponent() = default;
 
         MaterialComponent(UUID handle, const std::shared_ptr<Material>& asset)
@@ -197,6 +201,7 @@ namespace Kite {
             MaterialAsset = asset;
             UseMaterialGraph = false;
             GraphInstance.Overrides.clear();
+            GraphInstance.TextureOverrides.clear();
             SyncFromAsset();
         }
 
@@ -211,11 +216,13 @@ namespace Kite {
             CustomShaderDiagnostic.clear();
             CustomShaderGeneration = 0;
             GraphInstance.Overrides.clear();
+            GraphInstance.TextureOverrides.clear();
             SyncToRHI();
         }
 
         void ResetGraphOverridesToDefault() {
             GraphInstance.Overrides.clear();
+            GraphInstance.TextureOverrides.clear();
         }
 
         void SyncFromAsset() {

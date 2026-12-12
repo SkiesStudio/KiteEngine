@@ -182,6 +182,7 @@ namespace Kite {
     // Overrides retain authored, case-sensitive parameter names, never mg_pN symbols.
     struct MaterialGraphInstance {
         std::map<std::string, MaterialValue, std::less<>> Overrides;
+        std::map<std::string, std::string, std::less<>> TextureOverrides;
         bool Resolve(const CompiledMaterialGraphProgram& program, std::vector<ShaderPropertyInstance>& properties,
                      MaterialGraphDiagnostic* error = nullptr) const;
     };

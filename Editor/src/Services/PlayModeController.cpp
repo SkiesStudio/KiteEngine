@@ -1,4 +1,5 @@
 #include "EditorServicePreamble.hpp"
+#include <Kite/MaterialParameterCollection.hpp>
 
 void EditorLayer::OnScenePlay() {
     if (WorkFrozen()) return;
@@ -160,6 +161,7 @@ void EditorLayer::OnSceneStop() {
         m_RuntimeScene->Clear();
         m_RuntimeScene.reset();
     }
+    Kite::MaterialParameterCollectionRegistry::Get().ResetOverridesToDefaults();
     m_PhysicsScene.reset();
     m_PhysicsScene = std::move(m_EditorPhysicsScene);
 
