@@ -81,6 +81,11 @@ namespace Kite {
         void ShutdownPreview();
         const std::string& GetRenderDiagnostic() const { return m_RenderDiagnostic; }
         const EffectiveRouteReport& GetLastEffectiveRoute() const { return m_LastEffectiveRoute; }
+        uint32_t GetLastMaterialIndex() const { return m_LastMaterialIndex; }
+        const glm::mat4& GetLastPreviewProjection() const { return m_LastPreviewProjection; }
+        bool PreviewMapsPresent() const;
+        void EnableDepthVerification() { m_DepthVerification = true; }
+        SceneRenderSettings VerificationSettings() const;
         bool IsLastMaterialDecalEligible() const { return m_LastMaterialDecalEligible; }
         const std::string& GetLastMaterialDecalSummary() const { return m_LastMaterialDecalSummary; }
         void UpdateMaterialPreview(const MaterialComponent& mat);
@@ -155,6 +160,9 @@ namespace Kite {
         MaterialPreviewLookDevConfig m_LookDevConfig{};
         std::optional<bool> m_TessellationOverride;
         uint32_t m_LastMicroTriangles = 0u;
+        uint32_t m_LastMaterialIndex = UINT32_MAX;
+        bool m_DepthVerification = false;
+        glm::mat4 m_LastPreviewProjection{1.0f};
         bool m_MatchSceneRenderPolicy = false;
         bool m_HasSceneRenderSettings = false;
         SceneRenderSettings m_SceneRenderSettings{};

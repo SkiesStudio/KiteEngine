@@ -410,6 +410,9 @@ namespace Kite::Passes {
         bool WasLastSWRasterActive() const { return m_LastSWRasterActive; }
         bool WasLastMeshShaderUsed() const { return m_LastUsedMeshShader; }
         bool WasLastTessellationActive() const { return m_LastTessellationActive; }
+        bool ReadbackTessellation(VisBufferTessStats& stats) const {
+            return m_LastTessellationActive && m_SWRasterizer.ReadbackTessStats(stats);
+        }
         uint32_t GetLastTessellatedInstanceCount() const { return m_LastTessellatedInstanceCount; }
         uint64_t GetTessDiceQueueBytes() const { return m_SWRasterizer.GetTessDiceQueueBytes(); }
         bool PollInstanceTelemetry(uint64_t view, GPUInstanceTelemetry& out) {

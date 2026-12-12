@@ -324,7 +324,7 @@ namespace Kite {
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 
         const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(assetPath)) : AssetKind::Unknown;
-        bool isMaterial = (dslKind == AssetKind::Material);
+        bool isMaterial = dslKind == AssetKind::Material || dslKind == AssetKind::MaterialInstance;
         if (!isMaterial) {
             RetirePendingPreloads(false);
             m_PreloadedTextureSignature.clear();
@@ -344,7 +344,10 @@ namespace Kite {
 
         if (isMaterial) {
             MaterialComponent mat;
-            if (SceneHierarchyPanel::LoadMaterialAsset(assetPath, mat)) {
+            const bool loaded = dslKind == AssetKind::MaterialInstance
+                ? SceneHierarchyPanel::ApplyMaterialAssetToComponent(assetPath, mat, nullptr)
+                : SceneHierarchyPanel::LoadMaterialAsset(assetPath, mat);
+            if (loaded) {
                 m_IsPrefab = false;
                 m_CurrentPackage = {};
                 m_CurrentPackage.Name = PathToUtf8(assetPath.stem());
@@ -539,9 +542,17 @@ namespace Kite {
         MarkPreviewDirty();
     }
 
+    bool AssetPreviewPanel::PreviewMapsPresent() const {
+        const auto [maps, signature] = CollectPreviewTextures(m_ActiveMaterial);
+        for (const auto& map : maps)
+            if (!std::filesystem::is_regular_file(FileSystem::ResolveAssetPath(map.Path))) return false;
+        return !m_ActiveMaterial.UseHeightMap || !m_ActiveMaterial.HeightPath.empty();
+    }
+
     bool AssetPreviewPanel::IsMaterialPreview() const {
-        return !m_CurrentAssetPath.empty() && m_CurrentAssetPath.extension() == ".kiteasset"
-            && AssetDSL::PeekAssetKindFromFile(PathToUtf8(m_CurrentAssetPath)) == AssetKind::Material;
+        if (m_CurrentAssetPath.empty() || m_CurrentAssetPath.extension() != ".kiteasset") return false;
+        const auto kind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(m_CurrentAssetPath));
+        return kind == AssetKind::Material || kind == AssetKind::MaterialInstance;
     }
 
     glm::quat AssetPreviewPanel::GetPreviewRotation() const {

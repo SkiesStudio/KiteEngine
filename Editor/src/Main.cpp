@@ -219,6 +219,7 @@ int EditorMain(int argc, char** argv) {
     std::filesystem::path verifyPreviewAssetPath;
     std::filesystem::path verifyPreviewOutputPath = "build/m51_material_preview.png";
     std::optional<bool> verifyPreviewTess;
+    std::string verifyGeometryRoute;
     Kite::MaterialPreviewPreset verifyPreviewPreset = Kite::MaterialPreviewPreset::DarkStudio;
     bool emptyProject = false;
     bool verifyEmptyStartup = false;
@@ -272,6 +273,7 @@ int EditorMain(int argc, char** argv) {
         else if (argument == "--output" && i + 1 < argc) verifyPreviewOutputPath = Kite::PathFromUtf8(argv[++i]);
         else if (argument.rfind("--output=", 0) == 0) verifyPreviewOutputPath = Kite::PathFromUtf8(argument.substr(9));
         else if (argument == "--tess") verifyPreviewTess = true;
+        else if (argument == "--expect-geometry" && i + 1 < argc) verifyGeometryRoute = argv[++i];
         else if (argument == "--no-tess") verifyPreviewTess = false;
         else if (argument == "--preset" && i + 1 < argc) {
             const std::string p = argv[++i];
@@ -713,7 +715,8 @@ int EditorMain(int argc, char** argv) {
                 if (!capturePlanPath.empty()) app->PushLayer(Kite::CreateEditorVisualCaptureLayer(editorLayer, capturePlanPath, captureCompleted));
                 if (!verifyPreviewAssetPath.empty()) {
                     app->PushLayer(Kite::CreateMaterialPreviewVerifyLayer(
-                        verifyPreviewAssetPath, verifyPreviewOutputPath, verifyPreviewTess, verifyPreviewPreset, verifyPreviewCompleted));
+                        verifyPreviewAssetPath, verifyPreviewOutputPath, verifyPreviewTess, verifyPreviewPreset,
+                        verifyPreviewCompleted, verifyGeometryRoute));
                 }
                 if (!app->Run()) throw std::runtime_error("Editor rendering or presentation failed");
                 if (!capturePlanPath.empty() && !captureCompleted && !Kite::Application::IsExternalShutdownRequested())

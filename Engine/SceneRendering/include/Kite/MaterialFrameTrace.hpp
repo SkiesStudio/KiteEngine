@@ -27,6 +27,7 @@ namespace Kite {
         void Collect(size_t end);
         uint32_t m_Count, m_Width, m_Height;
         bool m_VSync, m_WasEnabled;
+        uint64_t m_DroppedBefore;
         size_t m_Collected = 0;
         std::vector<Sample> m_Samples;
     };

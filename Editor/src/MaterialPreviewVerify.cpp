@@ -7,6 +7,8 @@
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/Layer.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/MaterialGeometryCapture.hpp>
+#include <Kite/RHISceneRenderer.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderContracts.hpp>
@@ -34,13 +36,13 @@ namespace Kite {
                                        std::filesystem::path outputPngPath,
                                        std::optional<bool> tessOverride,
                                        MaterialPreviewPreset preset,
-                                       bool& completed)
+                                       bool& completed, const std::string& expectedGeometry)
                 : Layer("MaterialPreviewVerifyLayer"),
                   m_AssetPath(std::move(assetPath)),
                   m_OutputPath(std::move(outputPngPath)),
                   m_TessOverride(tessOverride),
                   m_Preset(preset),
-                  m_Completed(completed) {}
+                  m_Completed(completed), m_ExpectedGeometry(expectedGeometry) {}
 
             void OnUpdate(Timestep) override {
                 if (m_Done) return;
@@ -61,6 +63,7 @@ namespace Kite {
                     }
 
                     m_Panel.SetPreviewPreset(m_Preset);
+                    if (!m_ExpectedGeometry.empty()) m_Panel.EnableDepthVerification();
                     m_Panel.SetAsset(resolved);
                     if (!m_Panel.HasAsset()) {
                         throw std::runtime_error("VerifyMaterialPreview: failed to load preview asset: " + PathToUtf8(resolved));
@@ -73,10 +76,8 @@ namespace Kite {
                 }
 
                 // Configure offscreen targets matching the preview panel's current policy
-                MaterialPreviewLookDevConfig cfg = m_Panel.GetLookDevConfig();
                 const bool wantsTess = m_Panel.IsTessellationEnabled();
-                SceneRenderSettings settings = MaterialPreviewEnvironment::BuildPreviewRenderSettings(
-                    cfg, true, wantsTess, false, false, false, false, m_Panel.GetPreviewScene(), nullptr);
+                SceneRenderSettings settings = m_Panel.VerificationSettings();
 
                 const auto resolved = RenderBackendPolicy::FromDevice(RHI::RHIDevice::Get().GetCapabilities())
                     .ResolveSettings(settings);
@@ -127,10 +128,27 @@ namespace Kite {
                 }
 
                 const auto telem = m_Panel.GetTelemetrySummary();
+                const auto& route = m_Panel.GetLastEffectiveRoute().EffectiveGeometryRoute;
+                if (!m_ExpectedGeometry.empty()) {
+                    MaterialGeometryCapture capture;
+                    bool captured = false;
+                    auto read = [&] {
+                        auto* renderer = RenderService::Get().GetSceneRendererForTest();
+                        auto* depth = m_Targets->Get(RHI::RHIViewTarget::Depth);
+                        captured = renderer && depth && capture.Read(*renderer, *depth, wantsTess);
+                    };
+                    if (!ImGuiLayer::ExecuteOnActiveOwnerThread(read)) read();
+                    auto sidecar = m_OutputPath;
+                    sidecar.replace_extension(".geometry");
+                    if (!captured || !capture.Write(sidecar, m_Panel.GetLastPreviewProjection(), route,
+                            m_Panel.GetLastMaterialIndex(), m_Panel.PreviewMapsPresent()) ||
+                        route != m_ExpectedGeometry || (wantsTess && (!capture.HasCounters || !capture.Rasterized)))
+                        throw std::runtime_error("VerifyMaterialPreview: geometry or map check failed, actual=" + route);
+                }
                 KITE_INFO("VerifyMaterialPreview PASS: asset={0} output={1} route={2} ibl={3} relief={4} ({5})",
                           PathToUtf8(m_AssetPath),
                           PathToUtf8(m_OutputPath),
-                          telem.RouteLabel,
+                          route,
                           telem.IBLLabel,
                           telem.ReliefLabel,
                           stats);
@@ -148,6 +166,7 @@ namespace Kite {
             std::optional<bool> m_TessOverride;
             MaterialPreviewPreset m_Preset = MaterialPreviewPreset::DarkStudio;
             bool& m_Completed;
+            std::string m_ExpectedGeometry;
             AssetPreviewPanel m_Panel;
             std::shared_ptr<RHI::RHIViewTargets> m_Targets;
             bool m_Initialized = false;
@@ -162,8 +181,8 @@ namespace Kite {
         const std::filesystem::path& outputPngPath,
         std::optional<bool> tessOverride,
         MaterialPreviewPreset preset,
-        bool& completed) {
+        bool& completed, const std::string& expectedGeometry) {
         return std::make_shared<MaterialPreviewVerifyLayer>(
-            assetPath, outputPngPath, tessOverride, preset, completed);
+            assetPath, outputPngPath, tessOverride, preset, completed, expectedGeometry);
     }
 } // namespace Kite

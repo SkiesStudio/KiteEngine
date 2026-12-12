@@ -29,7 +29,8 @@ namespace Kite {
 
     MaterialFrameTrace::MaterialFrameTrace(uint32_t count, uint32_t width, uint32_t height, bool vsync)
         : m_Count(count), m_Width(width), m_Height(height), m_VSync(vsync),
-          m_WasEnabled(ProfilerSession::Get().IsEnabled()) {
+          m_WasEnabled(ProfilerSession::Get().IsEnabled()),
+          m_DroppedBefore(ProfilerSession::Get().GetTotalDroppedEvents()) {
         if (!count || count > 100000) throw std::invalid_argument("Invalid trace length");
         m_Samples.reserve(count);
         ProfilerSession::Get().SetEnabled(true);
@@ -50,7 +51,12 @@ namespace Kite {
     void MaterialFrameTrace::Collect(size_t end) {
         for (; m_Collected < end; ++m_Collected) {
             auto& sample = m_Samples[m_Collected];
-            ProfilerSession::Get().GetFrameByIndex(sample.Id, sample.Frame);
+            if (ProfilerSession::Get().GetFrameByIndex(sample.Id, sample.Frame)) {
+                // The profiler reports lifetime ring overflows, including startup.
+                const auto cumulative = sample.Frame.DroppedEvents;
+                sample.Frame.DroppedEvents = cumulative >= m_DroppedBefore ? cumulative - m_DroppedBefore : cumulative;
+                m_DroppedBefore = cumulative;
+            }
         }
     }
 

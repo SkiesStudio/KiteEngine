@@ -3,6 +3,7 @@
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialFrameTrace.hpp>
+#include <Kite/MaterialGeometryCapture.hpp>
 #include <Kite/ViewRequest.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/PerspectiveCamera.hpp>
@@ -63,6 +64,7 @@ namespace {
         bool EnableValidation = true;
         bool SoakMode = false;
         std::filesystem::path TraceDir;
+        std::filesystem::path GeometryDir;
         std::string Backend = "both";
         bool Serial = false;
         uint32_t Width = 1280u;
@@ -692,6 +694,9 @@ namespace {
         std::unique_ptr<MaterialFrameTrace> trace;
         if (!opts.TraceDir.empty()) {
             renderer.ConsumeReadyGPUTimestamps();
+            // Flush setup and warm-up events before measuring the first timed frame.
+            ProfilerSession::Get().BeginFrame(warm);
+            ProfilerSession::Get().EndFrame();
             trace = std::make_unique<MaterialFrameTrace>(opts.TimedFrames, opts.Width, opts.Height);
         }
 #endif
@@ -791,6 +796,38 @@ namespace {
         res.Passed &= Check(totalPx > 0ull && (nonBlack * 5ull) >= totalPx,
                             std::string(tag) + ": Scorecard rendered image is unexpectedly dark/empty");
 
+        if (!opts.GeometryDir.empty()) {
+            // Isolate the receiver. A mixed view cannot attribute dicer counters or depth to one material.
+            for (unsigned source : {1u, 2u}) {
+                RenderWorld single = buildWorld(false, 100ull);
+                auto instance = single.Meshes.at(source);
+                instance.WorldTransform = instance.PrevWorldTransform = glm::mat4(1.0f);
+                single.Meshes.assign(1, instance);
+                auto path = opts.GeometryDir / tag / (source == 1 ? "scene" : "terrain");
+                auto capture = [&](bool enabled, MaterialGeometryCapture& result) {
+                    auto control = settings;
+                    control.EnableNaniteTessellation = enabled;
+                    for (int i = 0; i < 4; ++i)
+                        renderer.RenderWorldView(single, cam, &col, &dep, control, nullptr, {}, i == 0);
+                    const auto& diag = renderer.GetDiagnostics().GetFrame();
+                    const auto& route = diag.EffectiveRoute.EffectiveGeometryRoute;
+                    const bool maps = source == 1 ? tex.ExplicitHeight && tex.ExplicitHeight->IsValid()
+                        : tex.TerrHeight && tex.TerrHeight->IsValid() && tex.Splat0 && tex.Splat1;
+                    const auto folder = path / (enabled ? "on" : "off");
+                    if (!renderer.WasLastRenderSuccessful() || !result.Read(renderer, dep, enabled)) return false;
+                    const bool wrote = result.Write(folder, cam.GetProjectionMatrixZO(), route, instance.MaterialIndex, maps);
+                    std::cout << "[geometry] " << tag << "/" << source << " tess=" << enabled << " route=" << route
+                              << " generated=" << result.Generated << " rasterized=" << result.Rasterized
+                              << " written=" << result.Written << "\n";
+                    return wrote && route.starts_with("Visibility") && diag.NaniteTelemetry.TessellationActive == enabled;
+                };
+                MaterialGeometryCapture off, on;
+                const bool baseOk = capture(false, off);
+                const bool tessOk = capture(true, on);
+                res.Passed &= Check(baseOk && tessOk && on.ProvesDisplacement(off),
+                                    std::string(tag) + ": missing route, counters or displaced depth on " + path.filename().string());
+            }
+        }
         const uint64_t valEnd = GetRHIValidationErrorCount();
         res.ValidationErrors = valEnd - valStart;
         res.Passed &= Check(res.ValidationErrors == 0ull,
@@ -822,6 +859,7 @@ int main(int argc, char** argv) {
         else if (arg == "--no-validation") opts.EnableValidation = false;
         else if (arg == "--serial") opts.Serial = true;
         else if (arg == "--trace-dir" && i + 1 < argc) opts.TraceDir = argv[++i];
+        else if (arg == "--geometry-dir" && i + 1 < argc) opts.GeometryDir = argv[++i];
         else if (arg == "--backend" && i + 1 < argc) opts.Backend = argv[++i];
         else if (arg == "--soak") opts.SoakMode = true;
         else if (arg == "--frames" && i + 1 < argc) {
@@ -833,6 +871,7 @@ int main(int argc, char** argv) {
             else { opts.Width = 1280u; opts.Height = 720u; }
         }
     }
+    if (!opts.GeometryDir.empty() && !opts.RunGPU) return 2;
     if (opts.Backend != "both" && opts.Backend != "dx12" && opts.Backend != "vulkan") return 2;
     if (!opts.TraceDir.empty() && (!opts.RunGPU || !KITE_ENABLE_PROFILER)) return 2;
     if (!opts.CpuOnly && !opts.RunGPU) {
@@ -854,7 +893,7 @@ int main(int argc, char** argv) {
         BackendScorecardResult d3d, vk;
         if (opts.Backend != "vulkan") d3d = RunBackendScorecard(RHIType::Direct3D12, "Direct3D12", opts);
         if (opts.Backend != "dx12") vk = RunBackendScorecard(RHIType::Vulkan, "Vulkan", opts);
-        if (!opts.TraceDir.empty())
+        if (!opts.TraceDir.empty() || !opts.GeometryDir.empty())
             ok &= (opts.Backend == "vulkan" || d3d.Executed) && (opts.Backend == "dx12" || vk.Executed);
         if (d3d.Executed) ok &= d3d.Passed;
         if (vk.Executed) ok &= vk.Passed;

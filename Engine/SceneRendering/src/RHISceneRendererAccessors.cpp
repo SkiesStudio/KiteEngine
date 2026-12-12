@@ -112,6 +112,11 @@ namespace Kite {
         return m_VisibilityBufferScenePass ? m_VisibilityBufferScenePass->GetLastDAGCandidateCount() : 0u;
     }
 
+    bool RHISceneRenderer::ReadbackLastTessellation(VisBufferTessStats& stats) const {
+        stats = {};
+        return m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->ReadbackTessellation(stats);
+    }
+
     bool RHISceneRenderer::ReadbackLastVisibilityBinnedTelemetry(VisBinTelemetry& outTelemetry) const {
         return m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->GetPass().ReadbackBinnedTelemetry(outTelemetry);
     }

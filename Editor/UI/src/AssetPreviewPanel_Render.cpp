@@ -35,7 +35,7 @@ namespace Kite {
                                  (MaterialPreviewEnvironment::MaterialIsTransparentOrRefractive(m_ActiveMaterial) ||
                                   UsesRefractionPreview(m_ActiveMaterial));
         const SceneRenderSettings* matched = m_HasSceneRenderSettings ? &m_SceneRenderSettings : nullptr;
-        return MaterialPreviewEnvironment::BuildPreviewRenderSettings(
+        auto settings = MaterialPreviewEnvironment::BuildPreviewRenderSettings(
             m_LookDevConfig,
             isMaterial,
             wantsTess,
@@ -45,6 +45,14 @@ namespace Kite {
             m_MatchSceneRenderPolicy,
             m_PreviewScene.get(),
             matched);
+        if (m_DepthVerification) settings.MSAASamples = 1;
+        return settings;
+    }
+
+    SceneRenderSettings AssetPreviewPanel::VerificationSettings() const {
+        auto settings = BuildEffectivePreviewSettings(true, false);
+        return BuildEffectivePreviewSettings(true, m_PreviewScene &&
+            SceneRequiresSubsurfacePass(*m_PreviewScene, settings, 1u));
     }
 
     void AssetPreviewPanel::RebuildPreviewScene() {
@@ -192,6 +200,7 @@ namespace Kite {
         PerspectiveCamera camera(45.0f, aspect, 0.05f, distance * 8.0f);
         const glm::mat4 view = glm::lookAt(camPos, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
         camera.SetViewMatrix(view, camPos);
+        m_LastPreviewProjection = camera.GetProjectionMatrixZO();
 
         SceneRenderSettings settings = BuildEffectivePreviewSettings(isMaterial, false);
         const uint32_t probeSampleCount = (settings.EnableNaniteTessellation || !m_MatchSceneRenderPolicy || !m_HasSceneRenderSettings || isMaterial)
@@ -238,6 +247,15 @@ namespace Kite {
 
         RenderWorld previewWorld;
         RenderService::ExtractViewWorld(*m_PreviewScene, request, previewWorld);
+        m_LastMaterialIndex = UINT32_MAX;
+        if (m_PreviewEntity && isMaterial) {
+            for (const auto& mesh : previewWorld.Meshes) {
+                if (mesh.StableUUID == static_cast<uint64_t>(m_PreviewEntity.GetUUID())) {
+                    m_LastMaterialIndex = mesh.MaterialIndex;
+                    break;
+                }
+            }
+        }
 
         RenderResult result{};
         auto renderFn = [&] {

@@ -1,6 +1,7 @@
 add_library(KiteSceneRendering OBJECT
     src/SceneViewDispatcher.cpp
     src/MaterialFrameTrace.cpp
+    src/MaterialGeometryCapture.cpp
     src/SceneExtraction.cpp
     src/StaticHLODResources.cpp
     src/WorldPartitionSystem_HLOD.cpp
