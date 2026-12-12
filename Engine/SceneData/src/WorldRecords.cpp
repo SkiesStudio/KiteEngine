@@ -34,8 +34,8 @@ bool WorldRecords::Parse(std::string_view text, std::string& error) {
             hierarchy = haveParent = false;
         } else if (line.starts_with("    ") && !line.starts_with("     ")) {
             hierarchy = line == "    HierarchyComponent:";
-        } else if (hierarchy && line.starts_with("      ParentUUID:")) {
-            if (haveParent || !number(line.substr(17), record->Parent)) return fail("Invalid parent UUID");
+        } else if (hierarchy && (line.starts_with("      Parent:") || line.starts_with("      ParentUUID:"))) {
+            if (haveParent || !number(line.substr(line.find(':') + 1), record->Parent)) return fail("Invalid parent UUID");
             haveParent = true;
         } else if (!line.empty() && !line.starts_with("    ") && !line.starts_with('#')) {
             return fail("Malformed world record");

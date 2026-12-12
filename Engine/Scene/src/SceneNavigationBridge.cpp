@@ -885,6 +885,17 @@ namespace Kite {
         }
     }
 
+    void SceneNavigationBridge::TeardownEntity(Scene& scene, entt::entity entity) {
+        auto& reg = scene.GetRegistry();
+        OnEntityDormancyChanged(scene, entity, true);
+        if (auto* obstacle = reg.try_get<NavObstacleComponent>(entity);
+            obstacle && obstacle->RegisteredInWorld && reg.all_of<IDComponent>(entity)) {
+            if (auto* world = scene.GetNavigationWorld())
+                world->RemoveObstacle(uint64_t(reg.get<IDComponent>(entity).ID));
+            obstacle->RegisteredInWorld = false;
+        }
+    }
+
     void SceneNavigationBridge::SyncDynamicObstacles(Scene& scene, float dt) {
         KITE_PROFILE_SCOPE_CAT("Navigation::SyncDynamicObstacles", "Navigation");
         Navigation::NavigationWorld* world = scene.GetNavigationWorld();

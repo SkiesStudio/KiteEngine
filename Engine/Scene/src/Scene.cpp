@@ -1,5 +1,6 @@
 #include <Kite/Scene.hpp>
 #include <Kite/WorldPartitionDocument.hpp>
+#include <Kite/WorldStream.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/Profiler.hpp>
 #include <Kite/SceneSpatialGrid.hpp>
@@ -152,6 +153,7 @@ namespace Kite {
 
         // 2. Concrete subsystem teardown
         DestroyExtensions(entity);
+        SceneNavigationBridge::TeardownEntity(*this, entityID);
         SceneJointBridge::TeardownEntityJoints(*this, entityID, pScene);
         SceneRagdollBridge::TeardownEntityRagdoll(*this, entityID);
         ScenePhysicsBridge::TeardownEntityPhysics(*this, entityID, pScene);
@@ -239,6 +241,7 @@ namespace Kite {
 
     void Scene::Clear() {
         if (!CanMutate()) return;
+        WorldStream::Detach(*this);
         ClearExtensions();
         m_RuntimeActive = false;
         if (m_RuntimePhysicsScene) {
@@ -1071,6 +1074,7 @@ namespace Kite {
 
     void Scene::OnRuntimeStop(PhysicsScene* physicsScene) {
         if (!CanMutate()) return;
+        WorldStream::Detach(*this);
         PhysicsScene* activePhysics = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         StopExtensions();
         m_RuntimeActive = false;

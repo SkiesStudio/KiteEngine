@@ -74,6 +74,7 @@ namespace Kite {
 
         KITE_API static void OnRuntimeStart(Scene& scene);
         KITE_API static void OnRuntimeStop(Scene& scene);
+        KITE_API static void TeardownEntity(Scene& scene, entt::entity entity);
 
         // Fixed-tick simulation & M22 simulation scale hooks (implemented cleanly for M31-C1.2a/b)
         KITE_API static void SyncDynamicObstacles(Scene& scene, float dt);

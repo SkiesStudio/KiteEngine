@@ -16,11 +16,15 @@ namespace Kite {
         WorldFailure Failure{};
         std::string Text, Reason;
     };
+    using WorldRelease = std::function<void()>;
     struct WorldServices {
         using Job = std::function<void()>;
         // Dispatchers own the job until it completes, including after cancellation.
         std::function<void(Job)> Dispatch;
         std::function<WorldRead(const WorldCellSpec&, uint64_t, uint64_t)> Read;
+        // Called on private records. Failure unwinds successful preparations in reverse order.
+        std::function<bool(WorldCellKey, uint64_t, Entity, WorldRelease&)> Prepare;
+        std::function<bool(WorldCellKey, uint64_t)> RenderReady;
     };
 
     class WorldStream {
@@ -31,6 +35,11 @@ namespace Kite {
         WorldStream& operator=(const WorldStream&) = delete;
         KITE_API bool Open(WorldManifest manifest, WorldServices services, WorldLimits limits = {});
         KITE_API void Stop();
+        KITE_API static WorldStream& Attach(Scene& scene);
+        KITE_API static WorldStream* Get(Scene& scene);
+        KITE_API static void Detach(Scene& scene);
+        KITE_API Entity Resolve(uint64_t world, uint64_t entity) const;
+        KITE_API bool Ready(WorldCellKey key, bool requireRender = true) const;
         KITE_API void Pump(std::span<const WorldSource> sources);
         KITE_API WorldStatus Status(WorldCellKey key) const;
         KITE_API WorldPartitionPlanner& Planner();

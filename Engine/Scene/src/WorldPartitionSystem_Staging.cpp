@@ -31,6 +31,7 @@ void WorldStream::Stop() {
     for (auto& job : m->Jobs) job.Wait();
     m->Jobs.clear();
     m->Results = std::make_shared<Impl::Inbox>();
+    for (auto& [key, slot] : m->Slots) m->Rollback(slot);
     m->Slots.clear();
     m->Services = {};
     m->Plan = {};
@@ -77,6 +78,7 @@ void WorldStream::Impl::Start(WorldCellKey key) {
 
 void WorldStream::Impl::Fail(WorldCellKey key, WorldFailure failure, std::string reason) {
     auto& slot = Slots.at(key);
+    Rollback(slot);
     slot.Records = {};
     slot.Status.State = WorldState::Failed;
     slot.Status.Failure = failure;
@@ -132,7 +134,10 @@ void WorldStream::Pump(std::span<const WorldSource> sources) {
         if (slot.Status.State == WorldState::Reading && !slot.RetryTick) {
             slot.Outgoing = true;
             slot.Cancel->store(true);
+        } else if (slot.Published) {
+            slot.Status.State = WorldState::Retiring;
         } else {
+            m->Rollback(slot);
             m->Plan.Release(key);
             m->Slots.erase(key);
         }
@@ -141,5 +146,6 @@ void WorldStream::Pump(std::span<const WorldSource> sources) {
     for (auto& [key, slot] : m->Slots)
         if (slot.RetryTick && slot.RetryTick <= m->Tick) m->Start(key);
     for (auto key : demand.Read) m->Start(key);
+    if (m->Owner) m->Mutate();
 }
 }

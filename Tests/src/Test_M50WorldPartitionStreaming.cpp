@@ -1,4 +1,7 @@
 #include <Kite/WorldStream.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/Log.hpp>
 #include <array>
 #include <iostream>
 #include <stdexcept>
@@ -111,12 +114,78 @@ void Staging() {
     Check(calls == 3 && !stream.Planner().Bytes(), "bounded retry");
     std::cout << "M50-16 reorder duplicate cancellation reload shutdown quarantine retry PASS\n";
 }
+
+void Lifecycle() {
+    Scene scene;
+    auto& stream = WorldStream::Attach(scene);
+    auto world = Fixture(1);
+    world.Cells[0].ExpandedBytes = 16000;
+    WorldLimits limits;
+    limits.Spawn = limits.Teardown = 2;
+    limits.MutationMicros = 500000;
+    int active = 0, released = 0;
+    bool render = false;
+    WorldServices services;
+    services.Dispatch = [](auto f) { f(); };
+    services.Read = [](auto&, auto, auto) {
+        return WorldRead{{}, "Entities:\n  - Entity: 50\n    HierarchyComponent:\n      Parent: 100\n"
+            "  - Entity: 100\n  - Entity: 200\n"};
+    };
+    services.Prepare = [&](auto, auto, Entity, WorldRelease& release) {
+        ++active;
+        release = [&] { --active; ++released; };
+        return true;
+    };
+    services.RenderReady = [&](auto, auto) { return render; };
+    std::array source{WorldSource{1}};
+    Check(stream.Open(world, services, limits), "lifecycle open");
+    stream.Pump(source);
+    Check(!scene.GetEntityByUUID(UUID(50)), "premature publish");
+    stream.Pump(source);
+    auto child = scene.GetEntityByUUID(UUID(50));
+    Check(child && child.GetComponent<HierarchyComponent>().Parent == scene.FindEntityHandleByUUID(UUID(100))
+        && !scene.GetEntityByUUID(UUID(200)) && active == 2, "two-pass atomic hierarchy");
+    stream.Pump(source);
+    Check(stream.Ready(Key(0), false) && !stream.Ready(Key(0)) && active == 3, "simulation vs render");
+    render = true;
+    Check(stream.Ready(Key(0)) && stream.Resolve(88, 50) && !stream.Resolve(89, 50), "world-scoped link");
+    source[0].Position.x = 1000;
+    stream.Pump(source);
+    Check(!stream.Resolve(88, 50) && active == 2, "bounded retirement");
+    stream.Pump(source);
+    Check(!scene.GetEntityByUUID(UUID(50)) && active == 0 && released == 3 && !stream.Planner().Bytes(), "drain");
+    auto root = scene.CreateEntityWithUUID(UUID(100));
+    source[0].Position.x = 0;
+    stream.Pump(source);
+    stream.Pump(source);
+    Check(stream.Status(Key(0)).Failure == WorldFailure::Duplicate && root && !active, "preserve unrelated");
+    scene.DestroyEntity(root);
+    services.Prepare = [&](auto, auto, Entity, WorldRelease& release) {
+        ++active;
+        release = [&] { --active; ++released; };
+        return active < 2;
+    };
+    Check(stream.Open(world, services, limits), "fault open");
+    stream.Pump(source);
+    stream.Pump(source);
+    Check(stream.Status(Key(0)).Failure == WorldFailure::Registration && !active && released == 5 &&
+          !scene.GetEntityByUUID(UUID(50)), "receipt rollback");
+    services.Prepare = {};
+    Check(stream.Open(world, services, limits), "shutdown open");
+    stream.Pump(source);
+    stream.Pump(source);
+    scene.Clear();
+    Check(!WorldStream::Get(scene) && !scene.GetEntityByUUID(UUID(100)), "shutdown during activation");
+    std::cout << "M50-17 two-pass, rollback, delayed render, teardown PASS\n";
+}
 }
 
 int main() {
     try {
+        Log::Init();
         Planner();
         Staging();
+        Lifecycle();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';

@@ -15,10 +15,17 @@ struct WorldStream::Impl {
         std::mutex Mutex;
         std::vector<Completion> Pending;
     };
+    struct Group {
+        std::vector<uint64_t> Ids;
+        std::vector<WorldRelease> Receipts;
+        std::map<uint64_t, entt::entity> Handles;
+    };
     struct Slot {
         WorldStatus Status;
         std::shared_ptr<std::atomic<bool>> Cancel;
         WorldRecords Records;
+        std::vector<Group> Groups;
+        size_t Published = 0;
         bool Outgoing = false;
         uint32_t Retries = 0;
         uint64_t RetryTick = 0;
@@ -28,6 +35,13 @@ struct WorldStream::Impl {
     WorldPartitionPlanner Plan;
     WorldServices Services;
     std::map<WorldCellKey, Slot> Slots;
+    Scene* Owner = nullptr;
+    std::map<uint64_t, WorldCellKey> Owners;
+    bool Prepare(WorldCellKey key, Slot& slot);
+    bool Publish(WorldCellKey key, Slot& slot, Group& group);
+    void Remove(Group& group);
+    void Rollback(Slot& slot);
+    void Mutate();
     uint64_t Epoch = 0, Serial = 0, Stale = 0, Tick = 0;
     bool Running = false;
     void Start(WorldCellKey key);
