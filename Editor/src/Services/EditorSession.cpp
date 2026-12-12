@@ -1,5 +1,5 @@
 #include "EditorServicePreamble.hpp"
-#include <Kite/WorldStream.hpp>
+#include "WorldRegionSession.hpp"
 
 void EditorLayer::CompileAndHotReloadAssets(bool forceRebakeAll) {
     if (WorkFrozen()) return;
@@ -317,7 +317,14 @@ bool EditorLayer::SaveScene(const std::filesystem::path& filepath) {
     Kite::SceneSerializer serializer(authored, EditorPhysics());
     serializer.SetContext(m_SerializerContext);
 
-    if (serializer.Serialize(targetPath)) {
+    bool saved = false;
+    if (Kite::WorldPartitionDocument::Get(*authored)) {
+        std::string error;
+        saved = serializer.SaveCanvasDocuments(error) &&
+                Kite::Editor::WorldRegionSession::Write(targetPath, serializer.SerializeToString(), error);
+        if (!saved) m_PluginsPanel.SetExternalError(error);
+    } else saved = serializer.Serialize(targetPath);
+    if (saved) {
         m_CurrentScenePath = targetPath;
         m_SceneSavedData = SerializeEditorScene();
         m_SceneHistory.MarkSaved();
