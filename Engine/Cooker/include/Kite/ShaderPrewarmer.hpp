@@ -94,6 +94,10 @@ namespace Kite {
                                            std::vector<M37ShaderAuditIssue>& outIssues,
                                            const std::unordered_set<std::string>* prewarmedVirtualPaths = nullptr);
 
+        static bool AuditM50OpenWorldShaders(const std::filesystem::path& directory,
+                                              std::vector<M37ShaderAuditIssue>& issues,
+                                              const std::unordered_set<std::string>* shipped = nullptr);
+
         static bool AuditM51MaterialShaders(const std::filesystem::path& shaderDirectory,
                                             std::vector<M37ShaderAuditIssue>& outIssues,
                                             const std::unordered_set<std::string>* prewarmedVirtualPaths = nullptr);

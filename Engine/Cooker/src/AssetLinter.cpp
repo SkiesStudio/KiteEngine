@@ -1,4 +1,5 @@
 #include <Kite/AssetLinter.hpp>
+#include <set>
 #include <Kite/AssetDSL.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/BuiltinMasterMaterials.hpp>
@@ -91,6 +92,8 @@ namespace Kite::Detail {
         const AssetLintOptions& options,
         bool isShippingProfile,
         std::vector<CookGraphDiagnostic>& outDiagnostics);
+    bool ValidateWorldSource(const std::string&,const std::string&,std::set<uint64_t>&,std::vector<CookGraphDiagnostic>&);
+    void ValidateWorldShaders(const AssetLintOptions&,std::vector<CookGraphDiagnostic>&);
     void ValidateM51MaterialAssets(
         const CookSnapshot& snapshot,
         const CookGraph& graph,
@@ -4440,6 +4443,17 @@ namespace Kite {
         Detail::ValidateM48WaterAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
         Detail::ValidateM49TerrainClipmapAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
         Detail::ValidateM51MaterialAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
+        std::set<uint64_t> worldIds;
+        bool hasWorld = false;
+        for (auto& path : graph.ReachableRuntimeAssets) {
+            if (!ToLowerAscii(path).ends_with(".kitescene")) continue;
+            auto it = snapshot.FileIndexByKey.find(NormalizeLookupKey(path));
+            if (it != snapshot.FileIndexByKey.end() && it->second < snapshot.Files.size())
+                hasWorld |= Detail::ValidateWorldSource(path,FileSystem::ReadTextFile(snapshot.Files[it->second].AbsolutePath),
+                                                        worldIds,report.Diagnostics);
+        }
+        if (hasWorld && isShippingProfile && options.ValidateM37ShaderPrewarm)
+            Detail::ValidateWorldShaders(options,report.Diagnostics);
 
         std::sort(report.Diagnostics.begin(), report.Diagnostics.end(),
                   [](const CookGraphDiagnostic& a, const CookGraphDiagnostic& b) {

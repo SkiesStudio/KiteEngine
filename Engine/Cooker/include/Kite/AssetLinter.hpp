@@ -52,8 +52,11 @@ namespace Kite {
         std::string FormatJsonV1() const;
     };
 
+    struct WorldBuild;
     class AssetLinter {
     public:
+        static void ValidateWorldBuild(const WorldBuild& build, std::vector<CookGraphDiagnostic>& diagnostics,
+                                       bool requireProxies);
         static bool ResolveProfile(const ProjectConfig& config,
                                    std::string_view requestedName,
                                    ProjectCookProfileConfig& outProfile,

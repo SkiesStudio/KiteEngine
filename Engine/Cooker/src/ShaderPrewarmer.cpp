@@ -654,11 +654,20 @@ namespace Kite {
         return pushToken(current);
     }
 
+    namespace Detail {
+        bool IsOpenWorldShader(std::string_view file);
+        ShaderPrewarmResult PrewarmImpl(const ShaderPrewarmRequest& request, bool openWorldOnly);
+    }
+
     ShaderPrewarmResult ShaderPrewarmer::Prewarm(const ShaderPrewarmRequest& request) {
+        return Detail::PrewarmImpl(request,false);
+    }
+
+    ShaderPrewarmResult Detail::PrewarmImpl(const ShaderPrewarmRequest& request, bool openWorldOnly) {
         ShaderPrewarmResult result;
 
         std::vector<ShaderPrewarmBackend> backends;
-        if (!ParseBackends(request.TargetBackends, backends, result.ErrorMessage)) {
+        if (!ShaderPrewarmer::ParseBackends(request.TargetBackends, backends, result.ErrorMessage)) {
             return result;
         }
 
@@ -691,6 +700,7 @@ namespace Kite {
                 return false;
             }
 
+            if (openWorldOnly && !IsOpenWorldShader(desc.SourcePath)) return true;
             const SHA256Digest contentKey = compiler.ComputeContentKey(desc);
             const std::string virtPath = "shaders/compiled/" + contentKey.ToHex() + ".kiteshader";
             const bool alreadyEmitted = !emittedVirtualPaths.insert(virtPath).second;
@@ -781,6 +791,7 @@ namespace Kite {
             auto& shaderLibrary = RHI::RHIShaderLibrary::Get();
             const auto specs = BuildCanonicalEngineShaderSpecs();
             for (const auto& fileSpec : specs) {
+                if (openWorldOnly && !IsOpenWorldShader(fileSpec.Filename)) continue;
                 RHI::LoadedShaderSource loaded;
                 std::string loadErr;
                 if (!shaderLibrary.LoadShader(fileSpec.Filename, loaded, &loadErr)) {
@@ -807,7 +818,7 @@ namespace Kite {
                         desc.IncludeDirs = loaded.IncludeDirs;
                         const std::string label = std::string(fileSpec.Filename) + ":" + entrySpec.EntryPoint;
                         if (!compileAndCollect(desc, label, &result.EngineShadersCompiled)) {
-                            if (entrySpec.OptionalSM66Fallback) {
+                            if (entrySpec.OptionalSM66Fallback && !openWorldOnly) {
                                 KITE_CORE_WARN("ShaderPrewarmer: Optional SM {} entry '{}' skipped (fallback path available): {}",
                                                entrySpec.ShaderModel, label, result.ErrorMessage);
                                 result.ErrorMessage.clear();

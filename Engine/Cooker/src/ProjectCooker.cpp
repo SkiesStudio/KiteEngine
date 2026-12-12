@@ -1199,6 +1199,13 @@ namespace Kite {
                                         return bool(settings.ValidatePluginDocument);
                                     }, derivedCache.get()))
                                     throw std::runtime_error(virtPath + ": " + error);
+                                std::vector<CookGraphDiagnostic> issues;
+                                AssetLinter::ValidateWorldBuild(built,issues,true);
+                                for (const auto& issue : issues) {
+                                    if (issue.Severity == CookGraphDiagnosticSeverity::Error)
+                                        throw std::runtime_error(issue.Code + " " + issue.SourcePath + " " + issue.Message);
+                                    KITE_WARN("{} {} {}", issue.Code, issue.SourcePath, issue.Message);
+                                }
                                 for (auto& [name, bytes] : built.Files) {
                                     if (IsCancelled(settings)) {
                                         result.Cancelled = true;
