@@ -467,6 +467,7 @@ void ValidateM51MaterialAssets(const CookSnapshot& snapshot,
         if (sceneText.find(kTerrainPluginPassiveSection) == std::string::npos) continue;
 
         SceneData sceneData;
+        sceneData.SetPassiveOnlyDocument(true);
         if (!SceneDataDocument::Deserialize(sceneText, sceneData)) continue;
         const std::vector<std::string> baseProv = findProv(normKey, sceneFile.RelativePath);
 

@@ -3686,6 +3686,7 @@ namespace Kite {
 
                 const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
                 SceneData sceneData;
+                sceneData.SetPassiveOnlyDocument(true);
                 if (!SceneDataDocument::Deserialize(text, sceneData)) continue;
 
                 const std::filesystem::path dirRel = PathFromUtf8(file.RelativePath).parent_path();

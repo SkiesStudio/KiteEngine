@@ -651,7 +651,11 @@ bool Test_AssetLinterW004W005W006(const std::filesystem::path& tempDir,
     opts.ValidateNaniteGeometry = false;
     opts.GraphOptions.ValidateScriptSymbols = false;
 
+    const auto lintStart = std::chrono::steady_clock::now();
     const auto report = Kite::AssetLinter::LintProject(projPath, opts);
+    const auto elapsed = std::chrono::steady_clock::now() - lintStart;
+    std::cout << "[M43-D1.3] Shipping project lint took "
+              << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms\n";
     int w004Count = 0;
     bool sawW005Err = false, sawW005Warn = false;
     int w006Count = 0;

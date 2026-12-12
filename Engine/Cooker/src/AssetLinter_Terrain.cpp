@@ -118,6 +118,7 @@ void ValidateM49TerrainClipmapAssets(const CookSnapshot& snapshot,
         if (sceneText.find(kTerrainPluginPassiveSection) == std::string::npos) continue;
 
         SceneData sceneData;
+        sceneData.SetPassiveOnlyDocument(true);
         if (!SceneDataDocument::Deserialize(sceneText, sceneData)) continue;
 
         const std::vector<std::string> fallbackProv = { file.RelativePath };

@@ -353,6 +353,7 @@ namespace {
 
             const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
             SceneData sceneData;
+            sceneData.SetPassiveOnlyDocument(true);
             if (!SceneDataDocument::Deserialize(text, sceneData)) continue;
 
             const std::vector<std::string> fallbackProv = { file.RelativePath };
