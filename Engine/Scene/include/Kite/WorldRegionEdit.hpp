@@ -11,11 +11,12 @@ namespace Kite {
         KITE_API std::string Region() const;
         KITE_API bool Apply(std::string_view edited, const std::set<uint64_t>& deleted, std::string& error);
         KITE_API bool Undo();
+        KITE_API bool Redo();
         std::string Complete() const { return m_Full.Write(); }
         bool Dirty() const { return !m_Undo.empty(); }
     private:
         WorldRecords m_Full;
         std::set<uint64_t> m_Visible;
-        std::vector<WorldRecords> m_Undo;
+        std::vector<WorldRecords> m_Undo, m_Redo;
     };
 }

@@ -30,15 +30,19 @@ namespace Kite::Editor {
             if (!m_Preview || WorldStream::Get(*m_Preview)) { error = "Invalid preview state"; return false; }
             return m_Edit.Apply(SceneSerializer(m_Preview.get()).SerializeToString(), removed, error);
         }
-        bool Undo(std::string& error) {
+        bool Undo(std::string& error) { return Restore(false,error); }
+        bool Redo(std::string& error) { return Restore(true,error); }
+    private:
+        bool Restore(bool redo,std::string& error) {
             auto next = m_Edit;
-            if (!next.Undo()) return false;
+            if (!(redo ? next.Redo() : next.Undo())) return false;
             auto preview = Decode(next.Region(), error);
             if (!preview) return false;
             m_Edit = std::move(next);
             m_Preview = std::move(preview);
             return true;
         }
+    public:
         bool SaveAs(const std::filesystem::path& target, std::string& error) {
             if (m_Base != SHA256Hasher::ComputeString(FileSystem::ReadTextFile(m_Source))) {
                 error = "World authoring revision conflict";

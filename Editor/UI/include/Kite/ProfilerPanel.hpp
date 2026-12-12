@@ -10,7 +10,8 @@ namespace Kite {
         CPUFlamegraph = 0,
         GPUPasses = 1,
         MemoryVRAM = 2,
-        PhysicsDiagnostics = 3
+        PhysicsDiagnostics = 3,
+        WorldPartition = 4
     };
 
     struct ProfilerTelemetryData {
@@ -18,6 +19,12 @@ namespace Kite {
         f32 FPS = 0.0f;
         glm::vec3 CameraPosition{ 0.0f };
         glm::vec3 CameraRotation{ 0.0f };
+
+        struct WorldProfile {
+            uint64_t Id = 0, Groups = 0, Live = 0, Resident = 0, Cells = 0, Pinned = 0;
+            uint64_t Bytes = 0, Reading = 0, Peak = 0, Failures = 0, Discarded = 0;
+            double PumpMs = 0, BuildMs = 0;
+        } World;
 
         // Physics telemetry (zero Jolt headers; all 17 M27 fields + TempAllocator + BroadPhase)
         bool HasPhysics = false;

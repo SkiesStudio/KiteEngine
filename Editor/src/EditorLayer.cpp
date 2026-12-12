@@ -1050,6 +1050,8 @@ void EditorLayer::OnImGuiRender() {
     }
     ImGui::BeginDisabled(WorkFrozen());
 
+    if (!materialWorkspaceActive) DrawWorldPartition();
+
     // 11. Profiler & Diagnostics Panel (M24-E2)
     if (!materialWorkspaceActive && m_ShowTelemetry) {
         const Kite::PhysicsStepTelemetry stepStats = m_PhysicsScene
@@ -1105,6 +1107,7 @@ void EditorLayer::OnImGuiRender() {
             .DebugLineCount = Kite::RenderService::Get().GetPhysicsDebugLineCount()
         };
 
+        ProfileWorldPartition(telemetry);
         m_ProfilerPanel.OnImGuiRender(telemetry, &m_ShowTelemetry);
 
         m_ShowPhysicsDebug = telemetry.ShowPhysicsWireframe;

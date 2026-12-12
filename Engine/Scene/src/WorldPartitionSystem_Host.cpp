@@ -84,6 +84,7 @@ bool WorldRegionEdit::Begin(std::string_view full, std::set<uint64_t> visible, s
     m_Full = std::move(doc);
     m_Visible = std::move(visible);
     m_Undo.clear();
+    m_Redo.clear();
     return true;
 }
 
@@ -112,13 +113,23 @@ bool WorldRegionEdit::Apply(std::string_view edited, const std::set<uint64_t>& d
     WorldRecords verified;
     if (!verified.Parse(next.Write(), error)) return false;
     if (verified.Entities.size() == m_Full.Entities.size() && verified.Write() == m_Full.Write()) return true;
+    m_Redo.clear();
     m_Undo.push_back(std::move(m_Full));
     m_Full = std::move(verified);
     return true;
 }
 
+bool WorldRegionEdit::Redo() {
+    if (m_Redo.empty()) return false;
+    m_Undo.push_back(std::move(m_Full));
+    m_Full = std::move(m_Redo.back());
+    m_Redo.pop_back();
+    return true;
+}
+
 bool WorldRegionEdit::Undo() {
     if (m_Undo.empty()) return false;
+    m_Redo.push_back(std::move(m_Full));
     m_Full = std::move(m_Undo.back());
     m_Undo.pop_back();
     return true;

@@ -1007,6 +1007,20 @@ namespace Kite {
             }
 
             m_RequestedTab = -1;
+            if (ImGui::BeginTabItem("World Partition",nullptr,tabFlagsFor(ProfilerPanelTab::WorldPartition))) {
+                const auto& w = telemetry.World;
+                if (!w.Id) ImGui::TextUnformatted("Build a preview from View > World Partition.");
+                else {
+                    ImGui::Text("Preview world %llu",w.Id);
+                    ImGui::Text("Resident cells %llu / %llu    Pinned %llu",w.Resident,w.Cells,w.Pinned);
+                    ImGui::Text("Authored roots %llu    Live entities %llu",w.Groups,w.Live);
+                    ImGui::Text("Reserved %.2f MiB    In flight %.2f MiB    Peak %.2f MiB",
+                                w.Bytes/1048576.,w.Reading/1048576.,w.Peak/1048576.);
+                    ImGui::Text("Last pump %.3f ms    Last build %.1f ms",w.PumpMs,w.BuildMs);
+                    ImGui::Text("Failed cells %llu    Stale results %llu",w.Failures,w.Discarded);
+                }
+                ImGui::EndTabItem();
+            }
             ImGui::EndTabBar();
         }
 

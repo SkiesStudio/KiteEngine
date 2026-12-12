@@ -26,6 +26,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <filesystem>
+namespace Kite::Editor { int VerifyWorldPartition(const std::filesystem::path&); }
 #include <exception>
 #include <csignal>
 #include <cstdio>
@@ -281,6 +283,13 @@ int EditorMain(int argc, char** argv) {
     // Headless CLI Cooker / Exporter
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
+        if (arg == "--verify-world-partition") {
+            if (i+2 >= argc || std::string_view(argv[i+1]) != "--output" || !argv[i+2][0]) {
+                fprintf(stderr,"--verify-world-partition requires --output <directory>\n");
+                return 2;
+            }
+            return Kite::Editor::VerifyWorldPartition(Kite::PathFromUtf8(argv[i+2]));
+        }
         if (arg == "--export" || arg == "--cook") {
             Kite::Log::Init();
             std::filesystem::path outDir = "Export";

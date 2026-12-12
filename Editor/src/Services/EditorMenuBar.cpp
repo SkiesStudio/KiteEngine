@@ -792,6 +792,7 @@ void EditorLayer::RenderMainMenuBar() {
                     m_SceneState != SceneState::Edit);
             }
             ImGui::MenuItem("FPS & Hardware Monitor", nullptr, &m_ShowFpsOverlay);
+            ImGui::MenuItem("World Partition", nullptr, &m_ShowWorldPartition);
             ImGui::MenuItem("Profiler & Diagnostics", nullptr, &m_ShowTelemetry);
             ImGui::MenuItem("NavMesh Baker", nullptr, &m_ShowNavMeshBaker);
             ImGui::MenuItem("Physics Wireframe", "F1", &m_ShowPhysicsDebug);

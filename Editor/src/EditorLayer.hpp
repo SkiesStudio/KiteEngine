@@ -481,6 +481,12 @@ private:
     bool m_ShowMaterialInstanceEditor = false;
     bool m_ShowUIPalette = true;
     bool m_ShowPluginsPanel = false;
+    struct PartitionPanel;
+    std::shared_ptr<PartitionPanel> m_PartitionPanel;
+    bool m_ShowWorldPartition = false;
+    void DrawWorldPartition();
+    void ProfileWorldPartition(Kite::ProfilerTelemetryData& telemetry);
+
     bool m_ShowTelemetry = false;
     bool m_ShowFpsOverlay = true;
     bool m_ShowNavMeshBaker = false;
