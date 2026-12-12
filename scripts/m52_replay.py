@@ -65,22 +65,24 @@ def camera(track, step):
     return dict(pose=pose, view_rows=view + [[0, 0, 0, 1]])
 
 
-def plan(track, warm, count, trace):
+def plan(track, warm, count, trace, serial=False):
     if count <= 0 or warm < 1:
         raise ValueError("invalid length")
     poses = [camera(track, i) for i in range((count+1)//2)]
     commands = ["vsync off", "camera " + " ".join(map(str, poses[0]["pose"])), f"wait {warm}"]
+    if serial:
+        commands.insert(1, "fx async_compute=off")
     if trace:
         commands.append(f"m52_begin {count}")
     for index, pose in enumerate(poses):
         commands.extend(["camera_continuous " + " ".join(map(str, pose["pose"])), "wait 1"])
         if not trace and (index + 1) % 10 == 0:
             commands.append("log_perf")
-    commands.extend(["wait 4", "log_perf", "quit"])
+    commands.extend(["wait 16", "log_perf", "quit"])
     return poses, ("\n".join(commands) + "\n").encode()
 
 
-def prepare(dest, track, warm, count, host, revision, config, backend, validation, trace):
+def prepare(dest, track, warm, count, host, revision, config, backend, validation, trace, serial=False):
     dest = dest.resolve()
     if dest.is_relative_to(ROOT / "Samples"):
         raise ValueError("Use an empty output directory outside Samples")
@@ -89,13 +91,13 @@ def prepare(dest, track, warm, count, host, revision, config, backend, validatio
     for field in ("gpu", "driver", "display", "power", "compiler", "cache"):
         if not host.get(field):
             raise ValueError("missing host setting " + field)
-    poses, script = plan(track, warm, count, trace)
+    poses, script = plan(track, warm, count, trace, serial)
     dest.mkdir(parents=True, exist_ok=False)
     unpack(dest / "Sandbox")
     files = inventory(dest / "Sandbox")
     inputs = dict(project=REVISIONS["pre"], scene=SCENE, scene_sha256=files[SCENE],
                   files=files, track=track, cameras_sha256=sha(canonical(poses)),
-                  warm=warm, frames=count, mode="edit", nominal_frames_per_pose=2,
+                  warm=warm, frames=count, mode="edit", nominal_frames_per_pose=2, serial=serial,
                   vsync=False, cap="engine default", scale="project default", quality="project default",
                   window="maximized", host=host, config=config, backend=backend, validation=validation)
     argv = ["--project", "Sandbox/Sandbox.kiteproj", "--capture-plan=plan.txt",
@@ -118,6 +120,7 @@ if __name__ == "__main__":
     parser.add_argument("--config", choices=["Debug", "Release"], default="Release")
     parser.add_argument("--backend", choices=["dx12", "vulkan"], default="dx12")
     parser.add_argument("--validation", action="store_true")
+    parser.add_argument("--serial", action="store_true", help="separate graphics-only control")
     parser.add_argument("--track", choices=["idle", "orbit", "cells"], default="idle")
     parser.add_argument("--warm", type=int, default=120)
     parser.add_argument("--frames", type=int, default=1000)
@@ -127,5 +130,5 @@ if __name__ == "__main__":
         if candidate else REVISIONS[args.revision]
     manifest = prepare(args.out, args.track, args.warm, args.frames,
                        json.loads(args.host.read_text(encoding="utf-8-sig")), rev, args.config,
-                       args.backend, args.validation, candidate)
+                       args.backend, args.validation, candidate, args.serial)
     print(manifest["inputs_sha256"], *manifest["argv"])

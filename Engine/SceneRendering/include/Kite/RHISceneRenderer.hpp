@@ -288,6 +288,8 @@ namespace Kite {
         double GetLastGPUTimestampMilliseconds() const { return m_LastGPUTimestampMilliseconds; }
         bool IsLastGPUTimestampValid() const { return m_LastGPUTimingFrame.Validity == DiagnosticValidity::Valid; }
         const GPUTimingFrame& GetLastGPUTimingFrame() const { return m_LastGPUTimingFrame; }
+        // For offscreen measurements after WaitIdle. Never stall a product frame for telemetry.
+        KITE_API void ConsumeReadyGPUTimestamps();
         const RenderDiagnostics& GetDiagnostics() const { return m_ProductViewContext->Diagnostics(); }
         uint64_t GetStreamedTransformBytes() const { return m_LastStreamedTransformBytes; }
 
@@ -670,7 +672,6 @@ namespace Kite {
             }
         }
 
-        void ConsumeReadyGPUTimestamps();
         void BeginGPUTimestampFrame(uint64_t profilerFrameIndex = 0);
         void BeginGPUTimestampPass(std::string_view name);
         void EndGPUTimestampPass(double cpuMs = 0.0,

@@ -1,4 +1,5 @@
 #include <Kite/RHI/RHIShader.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/RHI/RHIShaderCache.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <Kite/FileSystem.hpp>
@@ -46,6 +47,7 @@
 
 namespace Kite::RHI {
     RHIShaderCompileResult RHIShaderCompiler::Compile(const RHIShaderCompileDesc& desc) {
+        KITE_PROFILE_SCOPE_CAT("RHI::ShaderCompile", "Render");
         RHIShaderCompileResult result;
 
         if (desc.Source.empty()) {

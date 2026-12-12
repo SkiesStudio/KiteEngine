@@ -2,6 +2,8 @@
 #include <Kite/EngineSubsystem.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialFrameTrace.hpp>
+#include <Kite/ViewRequest.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
@@ -60,6 +62,9 @@ namespace {
         bool RunGPU = false;
         bool EnableValidation = true;
         bool SoakMode = false;
+        std::filesystem::path TraceDir;
+        std::string Backend = "both";
+        bool Serial = false;
         uint32_t Width = 1280u;
         uint32_t Height = 720u;
         uint32_t TimedFrames = 24u;
@@ -647,6 +652,7 @@ namespace {
         SceneRenderSettings settings = TestSupport::MakeMinimalRenderSettings();
         settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
         settings.EnableBindlessMaterials = true;
+        if (opts.Serial) settings.EnableAsyncCompute = false;
         settings.EnableNaniteTessellation = true;
         settings.NaniteTessellationTargetEdgePx = 2.5f;
         settings.NaniteTessellationMaxSubdiv = 5u;
@@ -662,7 +668,8 @@ namespace {
         const RenderWorld worldB = buildWorld(true, 101ull);
 
         // Warmup & pipeline/resource settle
-        for (uint32_t w = 0u; w < 6u; ++w) {
+        const uint32_t warm = opts.TraceDir.empty() ? 6u : 120u;
+        for (uint32_t w = 0u; w < warm; ++w) {
             renderer.RenderWorldView(w == 2u ? worldB : worldA, cam, &col, &dep, settings, nullptr, {}, w == 0u);
         }
         if (!Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
@@ -681,14 +688,32 @@ namespace {
         cpuSamplesMs.reserve(opts.TimedFrames);
         gpuSamplesMs.reserve(opts.TimedFrames);
 
+#if KITE_ENABLE_PROFILER
+        std::unique_ptr<MaterialFrameTrace> trace;
+        if (!opts.TraceDir.empty()) {
+            renderer.ConsumeReadyGPUTimestamps();
+            trace = std::make_unique<MaterialFrameTrace>(opts.TimedFrames, opts.Width, opts.Height);
+        }
+#endif
         for (uint32_t f = 0u; f < opts.TimedFrames; ++f) {
             // Exercise periodic terrain material sync toggle inside soak, settling on worldA for final frames
             const bool useVariantB = (f + 4u < opts.TimedFrames) && ((f % 16u) >= 8u);
             const RenderWorld& activeWorld = useVariantB ? worldB : worldA;
 
+            RenderViewOverrides overrides;
+#if KITE_ENABLE_PROFILER
+            if (trace) {
+                overrides.ProfilerFrameIndex = warm + 1ull + f + (backend == RHIType::Vulkan ? opts.TimedFrames : 0u);
+                ProfilerSession::Get().BeginFrame(overrides.ProfilerFrameIndex);
+            }
+#endif
             const auto t0 = std::chrono::steady_clock::now();
-            renderer.RenderWorldView(activeWorld, cam, &col, &dep, settings, nullptr, {}, false);
+            renderer.RenderWorldView(activeWorld, cam, &col, &dep, settings, nullptr, {}, false,
+                                     RenderViewKind::Main, 1.0f / 60.0f, overrides.ProfilerFrameIndex ? &overrides : nullptr);
             const auto t1 = std::chrono::steady_clock::now();
+#if KITE_ENABLE_PROFILER
+            if (trace) ProfilerSession::Get().EndFrame();
+#endif
             if (!renderer.WasLastRenderSuccessful()) {
                 res.Passed = false;
                 break;
@@ -697,7 +722,10 @@ namespace {
             cpuSamplesMs.push_back(wallMs);
 
             const auto& fd = renderer.GetDiagnostics().GetFrame();
-            if (fd.GPUValidity != DiagnosticValidity::Unknown && fd.GPUTimeMilliseconds > 0.0) {
+#if KITE_ENABLE_PROFILER
+            if (trace) trace->Record(overrides.ProfilerFrameIndex, fd, wallMs);
+#endif
+            if (fd.GPUValidity == DiagnosticValidity::Valid && fd.GPUTimeMilliseconds > 0.0) {
                 gpuSamplesMs.push_back(fd.GPUTimeMilliseconds);
             }
         }
@@ -707,6 +735,15 @@ namespace {
             return res;
         }
 
+#if KITE_ENABLE_PROFILER
+        if (trace) {
+            renderer.ConsumeReadyGPUTimestamps();
+            res.Passed &= Check(trace->Save(opts.TraceDir / tag) && device.GetBackend() == backend &&
+                                device.IsValidationEnabled() == opts.EnableValidation,
+                                std::string(tag) + ": Incomplete or mislabeled timing trace");
+            trace.reset();
+        }
+#endif
         const auto& lastDiag = renderer.GetDiagnostics().GetFrame();
         res.TessellationActive = lastDiag.NaniteTelemetry.TessellationActive;
         res.TessellatedInstances = lastDiag.NaniteTelemetry.TessellatedInstanceCount;
@@ -783,6 +820,9 @@ int main(int argc, char** argv) {
         if (arg == "--cpu-only") opts.CpuOnly = true;
         else if (arg == "--gpu") opts.RunGPU = true;
         else if (arg == "--no-validation") opts.EnableValidation = false;
+        else if (arg == "--serial") opts.Serial = true;
+        else if (arg == "--trace-dir" && i + 1 < argc) opts.TraceDir = argv[++i];
+        else if (arg == "--backend" && i + 1 < argc) opts.Backend = argv[++i];
         else if (arg == "--soak") opts.SoakMode = true;
         else if (arg == "--frames" && i + 1 < argc) {
             opts.TimedFrames = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
@@ -793,6 +833,8 @@ int main(int argc, char** argv) {
             else { opts.Width = 1280u; opts.Height = 720u; }
         }
     }
+    if (opts.Backend != "both" && opts.Backend != "dx12" && opts.Backend != "vulkan") return 2;
+    if (!opts.TraceDir.empty() && (!opts.RunGPU || !KITE_ENABLE_PROFILER)) return 2;
     if (!opts.CpuOnly && !opts.RunGPU) {
         opts.CpuOnly = true;
     }
@@ -809,8 +851,11 @@ int main(int argc, char** argv) {
         ok &= RunCPUChecks();
     }
     if (opts.RunGPU) {
-        const BackendScorecardResult d3d = RunBackendScorecard(RHIType::Direct3D12, "Direct3D12", opts);
-        const BackendScorecardResult vk = RunBackendScorecard(RHIType::Vulkan, "Vulkan", opts);
+        BackendScorecardResult d3d, vk;
+        if (opts.Backend != "vulkan") d3d = RunBackendScorecard(RHIType::Direct3D12, "Direct3D12", opts);
+        if (opts.Backend != "dx12") vk = RunBackendScorecard(RHIType::Vulkan, "Vulkan", opts);
+        if (!opts.TraceDir.empty())
+            ok &= (opts.Backend == "vulkan" || d3d.Executed) && (opts.Backend == "dx12" || vk.Executed);
         if (d3d.Executed) ok &= d3d.Passed;
         if (vk.Executed) ok &= vk.Passed;
 

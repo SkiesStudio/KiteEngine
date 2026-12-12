@@ -1,4 +1,5 @@
 #include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/RHI/RHIFaultInjection.hpp>
 #include <Kite/RHI/RHIDiagnostics.hpp>
@@ -40,6 +41,7 @@ namespace Kite::RHI {
     }
 
     bool RHIDevice::WaitForFence(nri::Fence* fence, uint64_t value, uint32_t timeoutMilliseconds) {
+        KITE_PROFILE_SCOPE_CAT("RHI::WaitForFence", "Render");
         if (!value) return true;
         if (!m_Resources.IsOwnerThread()) return false;
         if (!IsNativeReady() || !fence || GetState() == RHIDeviceState::Lost) return false;
@@ -238,6 +240,7 @@ namespace Kite::RHI {
                                     const std::vector<RHIQueueWaitDesc>& waits,
                                     RHICompletionToken* completion,
                                     RHIRecordingLease externalUses) {
+        KITE_PROFILE_SCOPE_CAT("RHI::SubmitWithWaits", "Render");
         if (completion) *completion = {};
         if (!queue) queue = m_GraphicsQueue;
         std::vector<nri::FenceSubmitDesc> nriWaits;

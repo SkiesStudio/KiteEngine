@@ -2,6 +2,7 @@
 #include "EditorLayer.hpp"
 #include <Kite/Application.hpp>
 #include <Kite/Profiler.hpp>
+#include <Kite/MaterialFrameTrace.hpp>
 #include <Kite/RenderQualityPreset.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/ApplicationUI.hpp>
@@ -266,6 +267,11 @@ public:
 
     void OnImGuiRender() override {
         if (m_Completed) return;
+#if KITE_ENABLE_PROFILER
+        if (m_Trace && !m_Trace->Full()) {
+            m_Trace->Record(Application::Get().GetProfilerFrameIndex(), RenderService::Get().GetLastFrameDiagnostics());
+        }
+#endif
         if (m_CaptureStatus) {
             if (*m_CaptureStatus == CaptureStatus::WriteFailed)
                 throw std::runtime_error("VisualCapture: failed writing Editor PNG to " + m_CapturePath.string());
@@ -468,6 +474,10 @@ public:
                 continue;
             }
             if (cmd.Op == "quit") {
+#if KITE_ENABLE_PROFILER
+                if (m_Trace && !m_Trace->Save(m_OutputBase / "trace"))
+                    throw std::runtime_error("VisualCapture: incomplete material trace (raw samples retained)");
+#endif
                 m_Completed = true;
                 Application::Get().Close();
                 return;
@@ -484,6 +494,9 @@ private:
     struct Command { std::string Op, Args; };
     std::shared_ptr<EditorLayer> m_Editor;
     std::filesystem::path m_PlanPath, m_OutputBase;
+#if KITE_ENABLE_PROFILER
+    std::unique_ptr<MaterialFrameTrace> m_Trace;
+#endif
     std::vector<Command> m_Commands;
     size_t m_Cursor = 0;
     int m_WaitFrames = 2;
@@ -535,7 +548,16 @@ private:
             const auto& cmd = m_Commands[m_Cursor];
             if (IsRenderPhaseCommand(cmd.Op)) break;
             ++m_Cursor;
-            if (cmd.Op == "output_dir") {
+            if (cmd.Op == "m52_begin") {
+#if KITE_ENABLE_PROFILER
+                auto* vp = m_Editor->GetRHIViewport();
+                if (!vp || m_Trace) throw std::runtime_error("VisualCapture: invalid trace start");
+                m_Trace = std::make_unique<MaterialFrameTrace>(std::stoul(cmd.Args), vp->GetWidth(),
+                    vp->GetHeight(), Application::Get().GetWindow().IsVSync());
+#else
+                throw std::runtime_error("VisualCapture: trace requires KITE_ENABLE_PROFILER");
+#endif
+            } else if (cmd.Op == "output_dir") {
                 m_OutputBase = ResolveOutput(cmd.Args);
             } else if (cmd.Op == "scene") {
                 auto p = std::filesystem::path(cmd.Args);

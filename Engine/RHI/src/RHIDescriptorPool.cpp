@@ -1,4 +1,5 @@
 #include <array>
+#include <Kite/Profiler.hpp>
 #include <Kite/RHI/RHIDescriptorPool.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/Log.hpp>
@@ -156,6 +157,7 @@ namespace Kite::RHI {
     }
 
     bool RHIDescriptorPool::UpdateDescriptorRangeSpan(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, nri::Descriptor* const* descriptors, uint32_t count) {
+        KITE_PROFILE_SCOPE_CAT("RHI::DescriptorUpdate", "Render");
         if (!IsValid() || !set || !descriptors || count == 0u) return false;
 
         auto& rhiDevice = RHIDevice::Get();

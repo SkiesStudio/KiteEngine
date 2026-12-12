@@ -4,6 +4,31 @@ from pathlib import Path
 from unittest.mock import patch
 
 import m52_replay as replay
+import m52_report as report
+
+
+class TimingTests(unittest.TestCase):
+    def test_join(self):
+        frames = [dict(frame="1", backend="dx12", validation="0", vsync="0", pso_pending="0", pso_created="0",
+                       dropped="0", width="1280", height="720", hz="1000000", gpu_valid="1", cpu_ms="4",
+                       wall_ms="5", gpu_ms="3", resident_bytes="192", vram_committed_bytes="900", queue_waits="0")]
+        passes = [dict(frame="1", queue="Graphics", name="Resolve", gpu_valid="1", gpu_ms="2")]
+        with patch.object(report, "read", lambda _, name: {"frames": frames, "passes": passes, "scopes": []}[name]):
+            def run(backend="dx12", validation=False):
+                return report.summarize(None, backend, validation, 1)
+            self.assertFalse(run()["errors"])
+            self.assertTrue(run("vulkan")["errors"])
+            self.assertTrue(run(validation=True)["errors"])
+            with self.assertRaises(ValueError):
+                report.aggregate([run()] * 3)
+            passes[0]["gpu_valid"] = "0"
+            self.assertTrue(run()["errors"])
+            passes.clear()
+            self.assertTrue(run()["errors"])
+            frames[0]["gpu_valid"] = "0"
+            self.assertEqual(run()["gpu_ms"]["valid"], 0)
+            frames.clear()
+            self.assertTrue(run()["errors"])
 
 
 class ReplayTests(unittest.TestCase):

@@ -1,4 +1,5 @@
 #include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/Log.hpp>
 
@@ -700,6 +701,7 @@ namespace Kite::RHI {
         m_LRUList.push_front(entry);
         m_Lookup[hash] = m_LRUList.begin();
 
+        KITE_PROFILE_COUNTER("PSO.GraphicsCreated", 1);
         KITE_CORE_INFO("RHIPipelineCache: Created and cached Graphics Pipeline [Hash: 0x{0:x}] (Total cached: {1})",
             hash, m_LRUList.size());
         return newPipeline;
@@ -852,6 +854,7 @@ namespace Kite::RHI {
         m_LRUList.push_front(entry);
         m_Lookup[hash] = m_LRUList.begin();
 
+        KITE_PROFILE_COUNTER("PSO.ComputeCreated", 1);
         KITE_CORE_INFO("RHIPipelineCache: Created and cached Compute Pipeline [Hash: 0x{0:x}] (Total cached: {1})",
             hash, m_LRUList.size());
         return newPipeline;
