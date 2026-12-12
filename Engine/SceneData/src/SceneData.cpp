@@ -1,4 +1,5 @@
 #include <Kite/SceneData.hpp>
+#include <Kite/WorldPartitionDocument.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/DataComponents.hpp>
 #include <Kite/ParallelECS.hpp>
@@ -99,6 +100,7 @@ namespace Kite {
         m_TransformRevision++;
         m_EffectiveTransformRevision++;
 
+        m_Registry.ctx().erase<WorldPartitionDocument>();
         m_Registry.clear();
         auto& propagation = m_Registry.ctx().get<TransformPropagationState>();
         propagation.Dirty.clear();
@@ -531,6 +533,8 @@ namespace Kite {
         for (auto entity : other->m_Registry.view<IDComponent>()) if (!other->CanCopyExtensions(Entity{entity, other.get()})) return nullptr;
 
         std::shared_ptr<SceneData> newScene = std::make_shared<SceneData>();
+        if (const auto* world = WorldPartitionDocument::Get(*other); world && !world->Apply(*newScene))
+            return nullptr;
 
         // Map old UUID to new Entity handle
         std::unordered_map<UUID, entt::entity> entMap;

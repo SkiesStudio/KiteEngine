@@ -3812,6 +3812,23 @@ add_test(
 )
 set_tests_properties(KiteM49TerrainScorecardTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m49;validation" TIMEOUT 600)
 
+add_executable(KiteM50CullingContractsAndBroadphaseTests
+    src/Test_M50CullingContractsAndBroadphase.cpp
+)
+target_link_libraries(KiteM50CullingContractsAndBroadphaseTests PRIVATE Kite::Engine)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM50CullingContractsAndBroadphaseTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM50CullingContractsAndBroadphaseTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM50CullingContractsAndBroadphaseTests
+    COMMAND KiteM50CullingContractsAndBroadphaseTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM50CullingContractsAndBroadphaseTests PROPERTIES LABELS "world;cpu;m50" TIMEOUT 120)
+
 add_executable(KiteM51MaterialContractsAndImporterTests
     src/Test_M51MaterialContractsAndImporter.cpp
 )

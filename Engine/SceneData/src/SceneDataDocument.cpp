@@ -1,4 +1,5 @@
 #include <Kite/SceneDataDocument.hpp>
+#include <Kite/WorldPartitionDocument.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/ComponentCodec.hpp>
 #include <Kite/DataComponents.hpp>
@@ -18,8 +19,8 @@ namespace {
     }
 }
     bool SceneDataDocument::Deserialize(const std::string& text, SceneData& scene) {
-        if (!scene.CanMutate() || text.find("Entities:") == std::string::npos) return false;
-        scene.Clear();
+        if (text.find("Entities:") == std::string::npos ||
+            !WorldPartitionDocument::BeginLoad(scene, text)) return false;
         Entity current;
         std::string section, line;
         std::vector<std::string> sectionLines;
@@ -110,7 +111,9 @@ namespace {
 
     std::string SceneDataDocument::Serialize(const SceneData& scene) {
         std::ostringstream out;
-        out << std::setprecision(9) << "# Kite Scene Definition File\nScene: Untitled\nEntities:\n";
+        out << std::setprecision(9) << "# Kite Scene Definition File\nScene: Untitled\n";
+        WorldPartitionDocument::WriteHeader(scene, out);
+        out << "Entities:\n";
         const auto& registry = scene.GetRegistry();
         auto& codecs = ComponentCodecRegistry::Get();
         const auto tagCodec = codecs.FindCodec("TagComponent");

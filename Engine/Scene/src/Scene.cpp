@@ -1,4 +1,5 @@
 #include <Kite/Scene.hpp>
+#include <Kite/WorldPartitionDocument.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/Profiler.hpp>
 #include <Kite/SceneSpatialGrid.hpp>
@@ -586,6 +587,8 @@ namespace Kite {
         for (auto entity : other->m_Registry.view<IDComponent>()) if (!other->CanCopyExtensions(Entity{entity, other.get()})) return nullptr;
 
         std::shared_ptr<Scene> newScene = std::make_shared<Scene>();
+        if (const auto* world = WorldPartitionDocument::Get(*other); world && !world->Apply(*newScene))
+            return nullptr;
 
         // Map old UUID to new Entity handle
         std::unordered_map<UUID, entt::entity> entMap;

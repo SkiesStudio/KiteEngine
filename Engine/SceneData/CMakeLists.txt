@@ -9,6 +9,7 @@ add_library(KiteSceneData OBJECT
     src/Entity.cpp
     src/SceneCommandBuffer.cpp
     src/SceneDataDocument.cpp
+    src/WorldPartitionDocument.cpp
 )
 add_library(Kite::SceneData ALIAS KiteSceneData)
 target_include_directories(KiteSceneData PUBLIC

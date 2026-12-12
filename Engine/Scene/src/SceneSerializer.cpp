@@ -4,6 +4,7 @@
 #include <map>
 #include <Kite/AnimationSceneBinding.hpp>
 #include <Kite/SceneSerializer.hpp>
+#include <Kite/WorldPartitionDocument.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneJointBridge.hpp>
 #include <Kite/SceneRagdollBridge.hpp>
@@ -107,6 +108,7 @@ namespace Kite {
 
         ss << "# Kite Scene Definition File\n";
         ss << "Scene: Untitled\n";
+        WorldPartitionDocument::WriteHeader(*m_Scene, ss);
         ss << "Entities:\n";
 
         auto& registry = m_Scene->GetRegistry();
@@ -227,7 +229,11 @@ namespace Kite {
         if (!m_Scene) return false;
         RegisterRuntimeComponentCodecs();
 
-        m_Scene->Clear();
+        std::string worldError;
+        if (!WorldPartitionDocument::BeginLoad(*m_Scene, data, &worldError)) {
+            KITE_ERROR("SceneSerializer: {0}", worldError);
+            return false;
+        }
 
         std::istringstream stream(data);
         std::string line;
