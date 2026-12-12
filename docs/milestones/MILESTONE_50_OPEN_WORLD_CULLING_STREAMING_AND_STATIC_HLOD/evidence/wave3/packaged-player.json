@@ -1,0 +1,111 @@
+{
+  "step": 30,
+  "cases": [
+    {
+      "case": "world_partition-export",
+      "exit": 0,
+      "expected": 0,
+      "logSha256": "7bb0ef18ed3a802058db3a78e5f98509fb7958e422915132e1390f16b2458031",
+      "observations": []
+    },
+    {
+      "case": "world_partition-packaged-preflight",
+      "exit": 0,
+      "expected": 0,
+      "logSha256": "35163018ad43f16d1801d2c3a180c7fb5663172da2799c3f45bebc8c04f30dea",
+      "observations": []
+    },
+    {
+      "case": "world_partition-imports",
+      "exit": 0,
+      "expected": 0,
+      "logSha256": "f1a148815d03451cb5e3bacf6b3516566028a401d1b7f45267bed332bf76be82",
+      "observations": []
+    },
+    {
+      "case": "world_partition-dx12",
+      "exit": 0,
+      "expected": 0,
+      "logSha256": "e95881acf7081902edc2fd4c64209a9941ea1068001fca74f1fcc761d4d158ac",
+      "observations": [
+        "Runtime frames presented: 5"
+      ]
+    },
+    {
+      "case": "world_partition-vulkan",
+      "exit": 0,
+      "expected": 0,
+      "logSha256": "bff837adb7b99811254ed0a89e671f8da25640017582e70589b05d6af33c5232",
+      "observations": [
+        "Runtime frames presented: 5"
+      ]
+    },
+    {
+      "case": "world_partition-cells-dx12",
+      "exit": 0,
+      "expected": 0,
+      "logSha256": "ad8d36c4c24fe0118ab2e2e7a1b1f485f31f850ddd9472151caf4afa25349001",
+      "observations": [
+        "WORLD_HLOD detail=2 proxy=1 reverse=2",
+        "WORLD_PARTITION strict=1 cells=25 store_only=1"
+      ]
+    },
+    {
+      "case": "world_partition-cells-vulkan",
+      "exit": 0,
+      "expected": 0,
+      "logSha256": "2887e01c92ef584936cb247b854b89fadbe7440fd7e9052027c9a916a188e499",
+      "observations": [
+        "WORLD_HLOD detail=2 proxy=1 reverse=2",
+        "WORLD_PARTITION strict=1 cells=25 store_only=1"
+      ]
+    },
+    {
+      "case": "world_partition-fault.kitetex",
+      "exit": 1,
+      "expected": 1,
+      "logSha256": "ddff9726576298bbc01bf7102aec8ba4e02a1a94b5020e8fc161f142063887ea",
+      "observations": [
+        "Unhandled Runtime Exception: Missing packaged proxy after successful detail fallback"
+      ]
+    },
+    {
+      "case": "world_partition-fault.kitecell",
+      "exit": 1,
+      "expected": 1,
+      "logSha256": "c6e1f3ec494f958bfb053601e004d38a96bf0d4ed7000a3be40c3610e552351a",
+      "observations": [
+        "Unhandled Runtime Exception: World read failed worlds/88/world_cells/0/cell_8_0.kitecell"
+      ]
+    },
+    {
+      "case": "world_partition-save",
+      "exit": 0,
+      "expected": 0,
+      "logSha256": "8bfb9973507865237a102e0c8f8075a91b3f6821c7e85eab278059040bd34c43",
+      "observations": [
+        "WORLD_RECOVERY visits=400 generation=1 drained=1 mode=2",
+        "WORLD_PARTITION strict=1 cells=400 store_only=1"
+      ]
+    },
+    {
+      "case": "world_partition-restore",
+      "exit": 0,
+      "expected": 0,
+      "logSha256": "ae9c45bc6c75de059cb4d8c2d83794311424fb793c712ffaace29402b0083fbd",
+      "observations": [
+        "WORLD_RECOVERY visits=400 generation=1 drained=1 mode=3",
+        "WORLD_PARTITION strict=1 cells=400 store_only=1"
+      ]
+    },
+    {
+      "case": "world_partition-missing-package",
+      "exit": 1,
+      "expected": 1,
+      "logSha256": "7df5800c0d1d85d1574778bae1ddfe259ac2225cb12ff4ba157a986166a302df",
+      "observations": []
+    }
+  ],
+  "editorTraceSha256": "3dfb891d149dc424121292e52bce825d4401a7e22993bc95bf6d28ff457ebf68",
+  "saveSha256": "eb3212382cce030717d69f7dc3b9cac0e37ec0c2a12055c86b2c658f5b292ae2"
+}

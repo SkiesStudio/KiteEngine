@@ -1,0 +1,2 @@
+world,cell_x,cell_z,layer,generation,entities,reserved_bytes,blocked_operation,reason,index_sha256,coverage_sha256,source_uuid,snapshot_uuid,reloaded_generation
+88,0,0,0,1,1,1056112,disable_layer,pinned,d3fcacbfd48e9408888a7bdfe4a4ff0a8093186a266af9c1a77dc7d048388239,01995aacba6ee03850bfc2fe83a8f8a6488f825e3734a748b2aea5bc80919ee9,1,1,3

@@ -1,0 +1,881 @@
+{
+  "schema": 1,
+  "trials": [
+    {
+      "backend": "d3d12",
+      "trial": 1,
+      "stats": {
+        "present_ms": {
+          "p50": 19.111,
+          "p95": 28.2003,
+          "p99": 30.8375,
+          "max": 47.1202
+        },
+        "pump_ms": {
+          "p50": 1.0418,
+          "p95": 4.283,
+          "p99": 4.731,
+          "max": 4.9201
+        },
+        "gpu_ms": {
+          "p50": 5.62074,
+          "p95": 7.46598,
+          "p99": 10.0076,
+          "max": 13.2372
+        },
+        "owner_ms": {
+          "p50": 18.6696,
+          "p95": 27.7539,
+          "p99": 30.3953,
+          "max": 46.7927
+        },
+        "extract_ms": {
+          "p50": 4.229,
+          "p95": 7.6415,
+          "p99": 8.6156,
+          "max": 26.8585
+        }
+      },
+      "failures": [
+        "frame p95",
+        "frame p99",
+        "pump p99"
+      ],
+      "unverified": [
+        "collision_deadlines",
+        "gpu_residency",
+        "independent_visibility",
+        "human_walkthrough"
+      ],
+      "frame_sha256": "234ceb3257ede6cceba7cfa02f6651353bf4b7e53d699de23fd16046ebd64c59",
+      "route_sha256": "a801b03b29b4b06b42a54860ade4603571040bf69dbc26fb14e145167c709804",
+      "cells_sha256": "3c1a70be3172cfccf193aa02979481919e4791eb1ea9cf990a2129bd5af49fbe",
+      "forward": 1,
+      "reverse": 1,
+      "peak_reserved_bytes": 59047884,
+      "drained_bytes": 0,
+      "remaining_entities": 0,
+      "grid_frames": 1000,
+      "over_50ms": [],
+      "categoryHistogram": {
+        "landmarks": 512,
+        "skyline": 15872,
+        "small_props": 246016,
+        "repeated": 737600
+      },
+      "coldStartMs": 18450.8,
+      "fixtureCookMs": 14160.9,
+      "presentedIncludingWarmup": 1120,
+      "warmup": 120,
+      "samples": 1000,
+      "scratchFallbacks": 0,
+      "netRetirements": 18719,
+      "segments": {
+        "street": {
+          "samples": 180,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 26.1837,
+            "pump_ms": 3.906,
+            "extract_ms": 5.9229,
+            "owner_ms": 25.6788,
+            "gpu_ms": 6.12762
+          }
+        },
+        "aerial": {
+          "samples": 120,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 23.7567,
+            "pump_ms": 0.0139,
+            "extract_ms": 5.926,
+            "owner_ms": 23.3531,
+            "gpu_ms": 7.07277
+          }
+        },
+        "boundary": {
+          "samples": 120,
+          "maxLiveEntities": 14281,
+          "p95": {
+            "present_ms": 30.1106,
+            "pump_ms": 4.7119,
+            "extract_ms": 8.1688,
+            "owner_ms": 29.6948,
+            "gpu_ms": 9.92256
+          }
+        },
+        "high_speed": {
+          "samples": 180,
+          "maxLiveEntities": 15628,
+          "p95": {
+            "present_ms": 29.6714,
+            "pump_ms": 4.5082,
+            "extract_ms": 8.5534,
+            "owner_ms": 29.3045,
+            "gpu_ms": 7.96365
+          }
+        },
+        "teleport": {
+          "samples": 200,
+          "maxLiveEntities": 8515,
+          "p95": {
+            "present_ms": 20.9702,
+            "pump_ms": 3.8294,
+            "extract_ms": 4.4142,
+            "owner_ms": 20.6414,
+            "gpu_ms": 6.62016
+          }
+        },
+        "revisit": {
+          "samples": 200,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 21.7114,
+            "pump_ms": 3.6885,
+            "extract_ms": 4.5747,
+            "owner_ms": 21.364,
+            "gpu_ms": 7.12397
+          }
+        }
+      },
+      "logSha256": "340f33201690ef97ba420bcc93092d505971e1c76ddc8187804c626a754f9a67",
+      "nriErrors": 0,
+      "nriWarnings": 1,
+      "watchdogExit": 1
+    },
+    {
+      "backend": "d3d12",
+      "trial": 2,
+      "stats": {
+        "present_ms": {
+          "p50": 19.1463,
+          "p95": 28.6653,
+          "p99": 32.7589,
+          "max": 51.4926
+        },
+        "pump_ms": {
+          "p50": 1.0805,
+          "p95": 4.3511,
+          "p99": 4.7973,
+          "max": 6.2012
+        },
+        "gpu_ms": {
+          "p50": 5.94842,
+          "p95": 9.49555,
+          "p99": 12.159,
+          "max": 15.1859
+        },
+        "owner_ms": {
+          "p50": 18.8126,
+          "p95": 28.2818,
+          "p99": 32.1874,
+          "max": 51.1223
+        },
+        "extract_ms": {
+          "p50": 3.9491,
+          "p95": 7.2695,
+          "p99": 8.6673,
+          "max": 31.0845
+        }
+      },
+      "failures": [
+        "frame p95",
+        "frame p99",
+        "pump p99"
+      ],
+      "unverified": [
+        "collision_deadlines",
+        "gpu_residency",
+        "independent_visibility",
+        "human_walkthrough"
+      ],
+      "frame_sha256": "47474b4cd776efc67b92205c6f30951dc2b69b86b6e3cceb7ec764dfac7114d3",
+      "route_sha256": "a801b03b29b4b06b42a54860ade4603571040bf69dbc26fb14e145167c709804",
+      "cells_sha256": "3c1a70be3172cfccf193aa02979481919e4791eb1ea9cf990a2129bd5af49fbe",
+      "forward": 1,
+      "reverse": 1,
+      "peak_reserved_bytes": 59047884,
+      "drained_bytes": 0,
+      "remaining_entities": 0,
+      "grid_frames": 1000,
+      "over_50ms": [
+        845
+      ],
+      "categoryHistogram": {
+        "landmarks": 512,
+        "skyline": 15872,
+        "small_props": 246016,
+        "repeated": 737600
+      },
+      "coldStartMs": 19047.5,
+      "fixtureCookMs": 14765,
+      "presentedIncludingWarmup": 1120,
+      "warmup": 120,
+      "samples": 1000,
+      "scratchFallbacks": 0,
+      "netRetirements": 19164,
+      "segments": {
+        "street": {
+          "samples": 180,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 24.9727,
+            "pump_ms": 3.853,
+            "extract_ms": 5.4424,
+            "owner_ms": 24.6434,
+            "gpu_ms": 6.10509
+          }
+        },
+        "aerial": {
+          "samples": 120,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 23.0529,
+            "pump_ms": 0.0137,
+            "extract_ms": 5.2736,
+            "owner_ms": 22.6846,
+            "gpu_ms": 8.18381
+          }
+        },
+        "boundary": {
+          "samples": 120,
+          "maxLiveEntities": 14153,
+          "p95": {
+            "present_ms": 32.0717,
+            "pump_ms": 4.7928,
+            "extract_ms": 8.2875,
+            "owner_ms": 31.6647,
+            "gpu_ms": 9.04397
+          }
+        },
+        "high_speed": {
+          "samples": 180,
+          "maxLiveEntities": 15628,
+          "p95": {
+            "present_ms": 31.8794,
+            "pump_ms": 4.7249,
+            "extract_ms": 8.1021,
+            "owner_ms": 31.5298,
+            "gpu_ms": 12.4703
+          }
+        },
+        "teleport": {
+          "samples": 200,
+          "maxLiveEntities": 8387,
+          "p95": {
+            "present_ms": 21.5069,
+            "pump_ms": 3.8025,
+            "extract_ms": 4.0154,
+            "owner_ms": 21.1531,
+            "gpu_ms": 7.65645
+          }
+        },
+        "revisit": {
+          "samples": 200,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 23.173,
+            "pump_ms": 3.5924,
+            "extract_ms": 4.4061,
+            "owner_ms": 22.8703,
+            "gpu_ms": 7.98413
+          }
+        }
+      },
+      "logSha256": "18cad89aec024d0fcb1a54c11df4181240628629a99d8e5f837fa510be11146d",
+      "nriErrors": 0,
+      "nriWarnings": 1,
+      "watchdogExit": 1
+    },
+    {
+      "backend": "d3d12",
+      "trial": 3,
+      "stats": {
+        "present_ms": {
+          "p50": 19.785,
+          "p95": 27.7168,
+          "p99": 30.6502,
+          "max": 52.0654
+        },
+        "pump_ms": {
+          "p50": 1.0703,
+          "p95": 4.4312,
+          "p99": 4.8261,
+          "max": 5.3817
+        },
+        "gpu_ms": {
+          "p50": 5.89414,
+          "p95": 8.84019,
+          "p99": 12.7642,
+          "max": 14.7927
+        },
+        "owner_ms": {
+          "p50": 19.4449,
+          "p95": 27.2316,
+          "p99": 29.971,
+          "max": 51.7243
+        },
+        "extract_ms": {
+          "p50": 4.0546,
+          "p95": 6.8446,
+          "p99": 7.6725,
+          "max": 31.7655
+        }
+      },
+      "failures": [
+        "frame p95",
+        "frame p99",
+        "pump p99"
+      ],
+      "unverified": [
+        "collision_deadlines",
+        "gpu_residency",
+        "independent_visibility",
+        "human_walkthrough"
+      ],
+      "frame_sha256": "e921e903031635f57728b4d01aefbf1cb36663dc48745fa606529e7bb54c430e",
+      "route_sha256": "a801b03b29b4b06b42a54860ade4603571040bf69dbc26fb14e145167c709804",
+      "cells_sha256": "3c1a70be3172cfccf193aa02979481919e4791eb1ea9cf990a2129bd5af49fbe",
+      "forward": 1,
+      "reverse": 1,
+      "peak_reserved_bytes": 59047884,
+      "drained_bytes": 0,
+      "remaining_entities": 0,
+      "grid_frames": 1000,
+      "over_50ms": [
+        843
+      ],
+      "categoryHistogram": {
+        "landmarks": 512,
+        "skyline": 15872,
+        "small_props": 246016,
+        "repeated": 737600
+      },
+      "coldStartMs": 18606.1,
+      "fixtureCookMs": 14264.2,
+      "presentedIncludingWarmup": 1120,
+      "warmup": 120,
+      "samples": 1000,
+      "scratchFallbacks": 0,
+      "netRetirements": 18592,
+      "segments": {
+        "street": {
+          "samples": 180,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 25.4493,
+            "pump_ms": 3.7244,
+            "extract_ms": 5.8174,
+            "owner_ms": 25.1044,
+            "gpu_ms": 6.35699
+          }
+        },
+        "aerial": {
+          "samples": 120,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 22.6061,
+            "pump_ms": 0.0118,
+            "extract_ms": 5.4123,
+            "owner_ms": 22.2315,
+            "gpu_ms": 8.47053
+          }
+        },
+        "boundary": {
+          "samples": 120,
+          "maxLiveEntities": 14473,
+          "p95": {
+            "present_ms": 28.5216,
+            "pump_ms": 4.8261,
+            "extract_ms": 6.8068,
+            "owner_ms": 28.0864,
+            "gpu_ms": 8.54221
+          }
+        },
+        "high_speed": {
+          "samples": 180,
+          "maxLiveEntities": 15628,
+          "p95": {
+            "present_ms": 29.5437,
+            "pump_ms": 4.5996,
+            "extract_ms": 7.5073,
+            "owner_ms": 29.0787,
+            "gpu_ms": 12.7642
+          }
+        },
+        "teleport": {
+          "samples": 200,
+          "maxLiveEntities": 8643,
+          "p95": {
+            "present_ms": 25.3233,
+            "pump_ms": 3.886,
+            "extract_ms": 5.234,
+            "owner_ms": 24.9481,
+            "gpu_ms": 8.15206
+          }
+        },
+        "revisit": {
+          "samples": 200,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 23.0031,
+            "pump_ms": 3.7582,
+            "extract_ms": 4.4366,
+            "owner_ms": 22.5875,
+            "gpu_ms": 8.69274
+          }
+        }
+      },
+      "logSha256": "15791cf5162530a64e5a48c2993d5a66d7b339a86206c8704d98e155ef365092",
+      "nriErrors": 0,
+      "nriWarnings": 1,
+      "watchdogExit": 1
+    },
+    {
+      "backend": "vulkan",
+      "trial": 1,
+      "stats": {
+        "present_ms": {
+          "p50": 19.9343,
+          "p95": 28.0055,
+          "p99": 32.5767,
+          "max": 35.9179
+        },
+        "pump_ms": {
+          "p50": 1.1092,
+          "p95": 4.3577,
+          "p99": 4.6955,
+          "max": 5.3898
+        },
+        "gpu_ms": {
+          "p50": 5.94698,
+          "p95": 7.90976,
+          "p99": 11.7862,
+          "max": 14.0773
+        },
+        "owner_ms": {
+          "p50": 15.4912,
+          "p95": 21.4722,
+          "p99": 23.3347,
+          "max": 31.6125
+        },
+        "extract_ms": {
+          "p50": 3.9299,
+          "p95": 6.6611,
+          "p99": 7.3155,
+          "max": 17.092
+        }
+      },
+      "failures": [
+        "frame p95",
+        "frame p99",
+        "pump p99"
+      ],
+      "unverified": [
+        "collision_deadlines",
+        "gpu_residency",
+        "independent_visibility",
+        "human_walkthrough"
+      ],
+      "frame_sha256": "80a119df2a5b904303cf329d565a7a887dce97471bd3c135b5ebc71ec6ebf072",
+      "route_sha256": "a801b03b29b4b06b42a54860ade4603571040bf69dbc26fb14e145167c709804",
+      "cells_sha256": "3c1a70be3172cfccf193aa02979481919e4791eb1ea9cf990a2129bd5af49fbe",
+      "forward": 1,
+      "reverse": 1,
+      "peak_reserved_bytes": 59047884,
+      "drained_bytes": 0,
+      "remaining_entities": 0,
+      "grid_frames": 1000,
+      "over_50ms": [],
+      "categoryHistogram": {
+        "landmarks": 512,
+        "skyline": 15872,
+        "small_props": 246016,
+        "repeated": 737600
+      },
+      "coldStartMs": 18681.6,
+      "fixtureCookMs": 14056.1,
+      "presentedIncludingWarmup": 1120,
+      "warmup": 120,
+      "samples": 1000,
+      "scratchFallbacks": 0,
+      "netRetirements": 18536,
+      "segments": {
+        "street": {
+          "samples": 180,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 26.3045,
+            "pump_ms": 3.8198,
+            "extract_ms": 5.1871,
+            "owner_ms": 22.641,
+            "gpu_ms": 5.9744
+          }
+        },
+        "aerial": {
+          "samples": 120,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 23.5963,
+            "pump_ms": 0.012,
+            "extract_ms": 4.6422,
+            "owner_ms": 19.1521,
+            "gpu_ms": 6.74438
+          }
+        },
+        "boundary": {
+          "samples": 120,
+          "maxLiveEntities": 14409,
+          "p95": {
+            "present_ms": 30.5749,
+            "pump_ms": 4.7328,
+            "extract_ms": 6.4972,
+            "owner_ms": 21.7834,
+            "gpu_ms": 8.72454
+          }
+        },
+        "high_speed": {
+          "samples": 180,
+          "maxLiveEntities": 15628,
+          "p95": {
+            "present_ms": 29.4391,
+            "pump_ms": 4.5924,
+            "extract_ms": 7.1947,
+            "owner_ms": 21.9981,
+            "gpu_ms": 10.8985
+          }
+        },
+        "teleport": {
+          "samples": 200,
+          "maxLiveEntities": 8707,
+          "p95": {
+            "present_ms": 23.5066,
+            "pump_ms": 3.7463,
+            "extract_ms": 3.779,
+            "owner_ms": 17.4612,
+            "gpu_ms": 7.71693
+          }
+        },
+        "revisit": {
+          "samples": 200,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 21.6404,
+            "pump_ms": 3.7723,
+            "extract_ms": 4.3266,
+            "owner_ms": 17.3048,
+            "gpu_ms": 6.67469
+          }
+        }
+      },
+      "logSha256": "4f5cd9c87f41ae697538ccdf20e2cdc4b8ab9dfbda853a0f5bedee2b9c02fcda",
+      "nriErrors": 0,
+      "nriWarnings": 0,
+      "watchdogExit": 1
+    },
+    {
+      "backend": "vulkan",
+      "trial": 2,
+      "stats": {
+        "present_ms": {
+          "p50": 19.5189,
+          "p95": 27.7584,
+          "p99": 32.6228,
+          "max": 37.5633
+        },
+        "pump_ms": {
+          "p50": 1.0648,
+          "p95": 4.3501,
+          "p99": 4.7685,
+          "max": 5.4176
+        },
+        "gpu_ms": {
+          "p50": 5.91763,
+          "p95": 7.68877,
+          "p99": 12.6326,
+          "max": 14.9306
+        },
+        "owner_ms": {
+          "p50": 14.9847,
+          "p95": 21.5121,
+          "p99": 22.5945,
+          "max": 31.5605
+        },
+        "extract_ms": {
+          "p50": 3.8753,
+          "p95": 6.7954,
+          "p99": 7.6869,
+          "max": 17.2921
+        }
+      },
+      "failures": [
+        "frame p95",
+        "frame p99",
+        "pump p99"
+      ],
+      "unverified": [
+        "collision_deadlines",
+        "gpu_residency",
+        "independent_visibility",
+        "human_walkthrough"
+      ],
+      "frame_sha256": "b868f0a402dbbc9d23e4d7cb9d807ce31bc8d09b23ff43d56ab3aaa372557352",
+      "route_sha256": "a801b03b29b4b06b42a54860ade4603571040bf69dbc26fb14e145167c709804",
+      "cells_sha256": "3c1a70be3172cfccf193aa02979481919e4791eb1ea9cf990a2129bd5af49fbe",
+      "forward": 1,
+      "reverse": 1,
+      "peak_reserved_bytes": 59047884,
+      "drained_bytes": 0,
+      "remaining_entities": 0,
+      "grid_frames": 1000,
+      "over_50ms": [],
+      "categoryHistogram": {
+        "landmarks": 512,
+        "skyline": 15872,
+        "small_props": 246016,
+        "repeated": 737600
+      },
+      "coldStartMs": 17806.5,
+      "fixtureCookMs": 14036.2,
+      "presentedIncludingWarmup": 1120,
+      "warmup": 120,
+      "samples": 1000,
+      "scratchFallbacks": 0,
+      "netRetirements": 18853,
+      "segments": {
+        "street": {
+          "samples": 180,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 23.5243,
+            "pump_ms": 3.745,
+            "extract_ms": 4.3989,
+            "owner_ms": 20.2062,
+            "gpu_ms": 5.51613
+          }
+        },
+        "aerial": {
+          "samples": 120,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 22.1253,
+            "pump_ms": 0.0121,
+            "extract_ms": 4.4497,
+            "owner_ms": 18.3366,
+            "gpu_ms": 6.42349
+          }
+        },
+        "boundary": {
+          "samples": 120,
+          "maxLiveEntities": 14409,
+          "p95": {
+            "present_ms": 30.4052,
+            "pump_ms": 4.7789,
+            "extract_ms": 6.7571,
+            "owner_ms": 22.1502,
+            "gpu_ms": 10.7419
+          }
+        },
+        "high_speed": {
+          "samples": 180,
+          "maxLiveEntities": 15628,
+          "p95": {
+            "present_ms": 30.9573,
+            "pump_ms": 4.6656,
+            "extract_ms": 7.6869,
+            "owner_ms": 22.3087,
+            "gpu_ms": 12.3524
+          }
+        },
+        "teleport": {
+          "samples": 200,
+          "maxLiveEntities": 8451,
+          "p95": {
+            "present_ms": 22.095,
+            "pump_ms": 3.6799,
+            "extract_ms": 3.7148,
+            "owner_ms": 17.0581,
+            "gpu_ms": 7.67075
+          }
+        },
+        "revisit": {
+          "samples": 200,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 22.8049,
+            "pump_ms": 3.7117,
+            "extract_ms": 4.566,
+            "owner_ms": 17.3407,
+            "gpu_ms": 7.3967
+          }
+        }
+      },
+      "logSha256": "fb3445ee48a744f2717fa8a89442639b190b9cbcc63c44eab191526e0ea8f8e1",
+      "nriErrors": 0,
+      "nriWarnings": 0,
+      "watchdogExit": 1
+    },
+    {
+      "backend": "vulkan",
+      "trial": 3,
+      "stats": {
+        "present_ms": {
+          "p50": 19.3233,
+          "p95": 28.0013,
+          "p99": 32.0468,
+          "max": 36.2257
+        },
+        "pump_ms": {
+          "p50": 0.9982,
+          "p95": 4.3458,
+          "p99": 4.7918,
+          "max": 5.5131
+        },
+        "gpu_ms": {
+          "p50": 5.87181,
+          "p95": 7.7719,
+          "p99": 11.2389,
+          "max": 14.8632
+        },
+        "owner_ms": {
+          "p50": 14.8157,
+          "p95": 21.5446,
+          "p99": 22.7271,
+          "max": 30.877
+        },
+        "extract_ms": {
+          "p50": 3.8109,
+          "p95": 6.7716,
+          "p99": 7.3028,
+          "max": 16.509
+        }
+      },
+      "failures": [
+        "frame p95",
+        "frame p99",
+        "pump p99"
+      ],
+      "unverified": [
+        "collision_deadlines",
+        "gpu_residency",
+        "independent_visibility",
+        "human_walkthrough"
+      ],
+      "frame_sha256": "db7082e5563897ac704e16315471fd4e97162eaf9489537e26024ad35a278d98",
+      "route_sha256": "a801b03b29b4b06b42a54860ade4603571040bf69dbc26fb14e145167c709804",
+      "cells_sha256": "3c1a70be3172cfccf193aa02979481919e4791eb1ea9cf990a2129bd5af49fbe",
+      "forward": 1,
+      "reverse": 1,
+      "peak_reserved_bytes": 59047884,
+      "drained_bytes": 0,
+      "remaining_entities": 0,
+      "grid_frames": 1000,
+      "over_50ms": [],
+      "categoryHistogram": {
+        "landmarks": 512,
+        "skyline": 15872,
+        "small_props": 246016,
+        "repeated": 737600
+      },
+      "coldStartMs": 17714.3,
+      "fixtureCookMs": 13955.8,
+      "presentedIncludingWarmup": 1120,
+      "warmup": 120,
+      "samples": 1000,
+      "scratchFallbacks": 0,
+      "netRetirements": 18659,
+      "segments": {
+        "street": {
+          "samples": 180,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 23.5858,
+            "pump_ms": 3.749,
+            "extract_ms": 4.5199,
+            "owner_ms": 20.7483,
+            "gpu_ms": 5.56592
+          }
+        },
+        "aerial": {
+          "samples": 120,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 21.6967,
+            "pump_ms": 0.0115,
+            "extract_ms": 4.3631,
+            "owner_ms": 17.7972,
+            "gpu_ms": 6.49293
+          }
+        },
+        "boundary": {
+          "samples": 120,
+          "maxLiveEntities": 14537,
+          "p95": {
+            "present_ms": 30.923,
+            "pump_ms": 4.7918,
+            "extract_ms": 6.8833,
+            "owner_ms": 22.3758,
+            "gpu_ms": 10.4255
+          }
+        },
+        "high_speed": {
+          "samples": 180,
+          "maxLiveEntities": 15628,
+          "p95": {
+            "present_ms": 30.8288,
+            "pump_ms": 4.6521,
+            "extract_ms": 7.3028,
+            "owner_ms": 22.447,
+            "gpu_ms": 10.7309
+          }
+        },
+        "teleport": {
+          "samples": 200,
+          "maxLiveEntities": 8515,
+          "p95": {
+            "present_ms": 22.9256,
+            "pump_ms": 3.8902,
+            "extract_ms": 3.8781,
+            "owner_ms": 17.6891,
+            "gpu_ms": 7.41507
+          }
+        },
+        "revisit": {
+          "samples": 200,
+          "maxLiveEntities": 7814,
+          "p95": {
+            "present_ms": 22.8701,
+            "pump_ms": 3.7559,
+            "extract_ms": 4.288,
+            "owner_ms": 17.2322,
+            "gpu_ms": 7.49123
+          }
+        }
+      },
+      "logSha256": "0ce88773c8c02024573494d4e2e8ceeb3b68c16fc77e9664a010a3d4d5a689a0",
+      "nriErrors": 0,
+      "nriWarnings": 0,
+      "watchdogExit": 1
+    }
+  ],
+  "errors": [],
+  "measured_pass": false,
+  "revision": "c6523b290332096c68e744a256ec89ba3e308b06",
+  "date": "2026-12-12",
+  "configuration": "Release",
+  "hardware": {
+    "os": "Microsoft Windows 11 Pro",
+    "version": "10.0.26300",
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13400",
+    "threads": 16,
+    "ramKiB": 16557928,
+    "gpu": "NVIDIA GeForce RTX 3070",
+    "driver": "32.0.16.1088",
+    "disk": "Samsung SSD 970 EVO Plus 500GB",
+    "bus": "NVMe"
+  },
+  "dataSha256": "ad3ba5184d524b00b9259d323cbf5b4a2aeea4eaabcd4a649a6639641c45f152",
+  "testTarget": "KiteM50OpenWorldScaleScorecardTests",
+  "validation": false,
+  "executableSha256": "7a1cf983c1896feafaf30e06a9ed7ad1be5c642325df7eda05b6737991d77d99"
+}

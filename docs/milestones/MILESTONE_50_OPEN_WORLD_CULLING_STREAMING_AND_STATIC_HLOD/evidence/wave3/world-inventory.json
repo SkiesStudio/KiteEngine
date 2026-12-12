@@ -1,0 +1,157 @@
+{
+  "worlds/88/hlod/00b5d752211455a5cb0e94e631e6e41e8f06f212506a97b9f101eaa887126579.kitetex": [
+    35396624,
+    350072,
+    "00b5d752211455a5cb0e94e631e6e41e8f06f212506a97b9f101eaa887126579"
+  ],
+  "worlds/88/hlod/151816745002a8d8604795fcfee5c26f76b673a86134f3503ed5ee58ef93569b.kitetex": [
+    35746696,
+    350072,
+    "151816745002a8d8604795fcfee5c26f76b673a86134f3503ed5ee58ef93569b"
+  ],
+  "worlds/88/hlod/24beda5bdc2867427b3bfbafda69f691e1e025a90a4efcbce2331ba0cfe4b2ab.kitetex": [
+    36096768,
+    350072,
+    "24beda5bdc2867427b3bfbafda69f691e1e025a90a4efcbce2331ba0cfe4b2ab"
+  ],
+  "worlds/88/hlod/4194833b51a963ea0fb45e6078c0e4437b7297dc007db4c5f61d3e44fd786ea4_d5f1eff44ff87363a37c07c9dcce14caa1cd411089f76b101c09c7e2abe9d683.kitehlod": [
+    36446840,
+    2960,
+    "c71eaf989c73fa6f46b74e1e08304080a47fac348b6d52d940ca2ea16cb608ee"
+  ],
+  "worlds/88/manifest.kiteworld": [
+    36449800,
+    5108,
+    "0fb6a0654324189d9f3a03a867fdf12e46e3b1997516750cdaf3b5bd7f0f85d2"
+  ],
+  "worlds/88/world_cells/0/cell_8_0.kitecell": [
+    36454908,
+    1624,
+    "35c476fded1bf757fc057edc3f28a0b3d4a7a3bcae3bf414db36d5d4e9d1c403"
+  ],
+  "worlds/88/world_cells/4/cell_-1_-1.kitecell": [
+    36456532,
+    1072,
+    "2564ef5e53d0d759282a5e5a04e853fa0a7f4d54c9fceb48b6e9fe996484a07a"
+  ],
+  "worlds/88/world_cells/4/cell_-1_1.kitecell": [
+    36457604,
+    1072,
+    "fa0c7575ffebf59fe7e30d53929804b9d34038e7d6fe605492da680667daaf8c"
+  ],
+  "worlds/88/world_cells/4/cell_-2_-2.kitecell": [
+    36458676,
+    1144,
+    "b9d5ec1007a461d2fb6cf90fcbf587da0c287aa406113987e076abdb5dca1aec"
+  ],
+  "worlds/88/world_cells/4/cell_-2_0.kitecell": [
+    36459820,
+    1072,
+    "4fa1e38f52bbe3241f95cdfe01217a5109458e584f1d80fde664214ab5e1981f"
+  ],
+  "worlds/88/world_cells/4/cell_-2_2.kitecell": [
+    36460892,
+    1072,
+    "c837c6928d4595d43b86a9463da824a69286ae98cdc7d24f6c82753613d2264f"
+  ],
+  "worlds/88/world_cells/4/cell_0_-2.kitecell": [
+    36461964,
+    1064,
+    "3f23783601be0efb0b7d4603b6f9929f73d84cfe2b030f2eac65ee5e233711eb"
+  ],
+  "worlds/88/world_cells/4/cell_0_0.kitecell": [
+    36463028,
+    1064,
+    "739d113492b384bdf423f4a6050bc38ab0cf1ae9e03c8a7b020d3d755867ad5f"
+  ],
+  "worlds/88/world_cells/4/cell_0_2.kitecell": [
+    36464092,
+    1064,
+    "78e84df3767f24b615e147766468ef6bb1bb91fed6e48ed757d1992b83367212"
+  ],
+  "worlds/88/world_cells/4/cell_1_-1.kitecell": [
+    36465156,
+    1072,
+    "3623fe2a0354037591100ad4a2adf4c924a1d6affc241dfc2f1e1a1f43ea23f0"
+  ],
+  "worlds/88/world_cells/4/cell_1_1.kitecell": [
+    36466228,
+    1064,
+    "df28df6be94b8a3797fb62cfa210d56372fecdc27ba559bbf6f4f571299861f1"
+  ],
+  "worlds/88/world_cells/4/cell_2_-2.kitecell": [
+    36467292,
+    1072,
+    "85569ef91cfbae3d91dc91fd189e5cd2add4ce4c9d6ae24795e2c9e314d46b63"
+  ],
+  "worlds/88/world_cells/4/cell_2_0.kitecell": [
+    36468364,
+    1064,
+    "de5925fdee86282dbbe55ef31a476cfac8ae84f689fe27900114b1ab00959148"
+  ],
+  "worlds/88/world_cells/4/cell_2_2.kitecell": [
+    36469428,
+    1064,
+    "80637a716ebbc0ec025c65ac3e8d1715f7b19cc026e917be4dd209d92c7bff82"
+  ],
+  "worlds/88/world_cells/5/cell_-1_-2.kitecell": [
+    36470492,
+    1072,
+    "1ae14ba380cb15fc50b7daa1dc82d55266984d14c0633509043ee09c1fdacfc0"
+  ],
+  "worlds/88/world_cells/5/cell_-1_0.kitecell": [
+    36471564,
+    1064,
+    "e45c56e0890ed9c1857f45861898b53542083702ba2d613ce839245b2469e8ec"
+  ],
+  "worlds/88/world_cells/5/cell_-1_2.kitecell": [
+    36472628,
+    1072,
+    "aeba20ad1bc652f0656904104a217e7c89e915550f417b688c634be7227a038e"
+  ],
+  "worlds/88/world_cells/5/cell_-2_-1.kitecell": [
+    36473700,
+    1072,
+    "7acc79e0157d2f0d531214afc3f817cd330bf7e6644f5bea174d3236d6500b88"
+  ],
+  "worlds/88/world_cells/5/cell_-2_1.kitecell": [
+    36474772,
+    1072,
+    "9657b0f140b19458074b00c85751c8fbd6ae704b0541d849284221898e7c85ba"
+  ],
+  "worlds/88/world_cells/5/cell_0_-1.kitecell": [
+    36475844,
+    1064,
+    "a968fb97cf649bb72c8fd50312c1bf6ac3dc42d44a4ce5221563123b590ff62d"
+  ],
+  "worlds/88/world_cells/5/cell_0_1.kitecell": [
+    36476908,
+    1064,
+    "b21b1488137b367004faa051a11ace3b90e6c6547f4a5701e892cf463813eecc"
+  ],
+  "worlds/88/world_cells/5/cell_1_-2.kitecell": [
+    36477972,
+    1064,
+    "7165023d648fc148641de25e063587f9a5c2b48e52e27fa2f89649cdba781c6a"
+  ],
+  "worlds/88/world_cells/5/cell_1_0.kitecell": [
+    36479036,
+    1064,
+    "03e21a0f062351784c335e3ff81197eaf6c1f330ca7ade759bc0069bac77d7dd"
+  ],
+  "worlds/88/world_cells/5/cell_1_2.kitecell": [
+    36480100,
+    1072,
+    "ba5993b846eef98d38410f7bfc97a2bc656b02e3f9b7e6db4c8e511b311aaebb"
+  ],
+  "worlds/88/world_cells/5/cell_2_-1.kitecell": [
+    36481172,
+    1072,
+    "ab2f515d754c9f5d4a6896020c6107afdc72825e072e950118bb0fc0c5778c3d"
+  ],
+  "worlds/88/world_cells/5/cell_2_1.kitecell": [
+    36482244,
+    1072,
+    "e2696d45f48cc4d4831a937090b932b7644d2d1c55a41e45b955f8377665dff9"
+  ]
+}

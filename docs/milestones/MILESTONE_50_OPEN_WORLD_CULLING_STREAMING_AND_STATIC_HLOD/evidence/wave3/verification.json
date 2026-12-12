@@ -1,0 +1,196 @@
+{
+  "date": "2026-12-12",
+  "platform": "Windows x64",
+  "configuration": "Debug CPU, Release GPU validation",
+  "steps": [
+    {
+      "step": 25,
+      "commit": "c02a26bf5869b78ba8bba0a19d4a1722f2baa3aa",
+      "logs": {
+        "m50_step25c.log": "2302e918b7bb3f01dd0f01865e6d61740980fee99e485b11a6d6f3e77c6be58c"
+      },
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50OpenWorldScaleScorecardTests": 0.05
+      },
+      "checks": []
+    },
+    {
+      "step": 26,
+      "commit": "8c29d63660741c3863f2d5cf334b7210ab31adae",
+      "logs": {
+        "m50_step26a.log": "783f3ab352de6fdb3472d0309a13c6883a095f2f849e208a04356afd4fd0fc2b"
+      },
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50OpenWorldScaleScorecardTests": 1.42,
+        "KiteM50OpenWorldScaleScorecardTests_GPU_D3D12": 7.23,
+        "KiteM50OpenWorldScaleScorecardTests_GPU_Vulkan": 10.69
+      },
+      "checks": [
+        "161: M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS",
+        "161: M50-26 BC7/BC5 pages, mips, cache and invalidation PASS",
+        "161: M50-26 pixels=109512 iou=1 mae=0.00136707 center=ffabccf3/ffaccdf3 right=fff1ebda/fff1ebda",
+        "161: M50-26 D3D12 PASS",
+        "162: M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS",
+        "162: M50-26 BC7/BC5 pages, mips, cache and invalidation PASS",
+        "162: M50-26 pixels=109512 iou=1 mae=0.0013671 center=ffabccf3/ffaccdf3 right=fff1ebda/fff1ebda",
+        "162: M50-26 Vulkan PASS"
+      ]
+    },
+    {
+      "step": 27,
+      "commit": "f706eeeeb663c023828b0f4898c1ca50b61a79fb",
+      "logs": {
+        "m50_step27c.log": "42d05bb83eaa4b0f083fb04912f2e1f7e5eddb9c6698900fb368082ce80d4349",
+        "m50_step27d.log": "5158e75dabf3c7c13b450afd42d3856ea434c104738c8bc174b8a93f5e091b93"
+      },
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50OpenWorldScaleScorecardTests": 1.82,
+        "KiteM50OpenWorldScaleScorecardTests_GPU_D3D12": 7.09,
+        "KiteM50OpenWorldScaleScorecardTests_GPU_Vulkan": 7.58,
+        "KiteM50CullingContractsAndBroadphaseTests": 1.87,
+        "KiteM50CullingContractsAndBroadphaseTests_dense": 32.44,
+        "KiteM50CullingContractsAndBroadphaseTests_sparse": 28.86,
+        "KiteM50CullingContractsAndBroadphaseTests_large": 29.19,
+        "KiteM50GPUInstancePreCullTests": 0.05,
+        "KiteM50GPUInstancePreCullTests_GPU_D3D12": 8.82,
+        "KiteM50GPUInstancePreCullTests_GPU_Vulkan": 8.3,
+        "KiteM51MaterialContractsAndImporterTests": 0.23,
+        "KiteM51MaterialParallaxParityTests": 2.16,
+        "KiteM51MaterialParallaxParityTests_GPU": 13.79,
+        "KiteM51UEFidelityTests": 2.58,
+        "KiteM51UEFidelityTests_GPU": 14.65,
+        "KiteM51TessellationAndTerrainSyncTests": 3.43,
+        "KiteM51TessellationAndTerrainSyncTests_GPU": 21.75,
+        "KiteM51MaterialScorecardTests": 0.88,
+        "KiteM51MaterialScorecardTests_GPU": 10.41
+      },
+      "checks": [
+        "161: M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS",
+        "161: M50-26 BC7/BC5 pages, mips, cache and invalidation PASS",
+        "161: M50-27 rejection, delayed coverage, hysteresis, stale receipt and leases PASS",
+        "161: M50-26 pixels=109512 iou=1 mae=0.00136707 center=ffabccf3/ffaccdf3 right=fff1ebda/fff1ebda",
+        "161: M50-27 streamed forward, reverse, edited group and layer eviction PASS",
+        "161: M50-26 D3D12 PASS",
+        "162: M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS",
+        "162: M50-26 BC7/BC5 pages, mips, cache and invalidation PASS",
+        "162: M50-27 rejection, delayed coverage, hysteresis, stale receipt and leases PASS",
+        "162: M50-26 pixels=109512 iou=1 mae=0.0013671 center=ffabccf3/ffaccdf3 right=fff1ebda/fff1ebda",
+        "162: M50-27 streamed forward, reverse, edited group and layer eviction PASS",
+        "162: M50-26 Vulkan PASS"
+      ]
+    },
+    {
+      "step": 28,
+      "commit": "50797039ae164bbd2d4c9ae735ad152928088c3a",
+      "logs": {
+        "m50_step28a.log": "dfa608a934bd4761a26ccb49573b95cf28f5a90ec02911c870e3d26c0c8bd1bc"
+      },
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50OpenWorldScaleScorecardTests": 1.69,
+        "KiteM50OpenWorldScaleScorecardTests_GPU_D3D12": 6.86,
+        "KiteM50OpenWorldScaleScorecardTests_GPU_Vulkan": 7.33
+      },
+      "checks": [
+        "161: M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS",
+        "161: M50-26 BC7/BC5 pages, mips, cache and invalidation PASS",
+        "161: M50-27 rejection, delayed coverage, hysteresis, stale receipt and leases PASS",
+        "161: M50-26 pixels=109512 iou=1 mae=0.00136707 center=ffabccf3/ffaccdf3 right=fff1ebda/fff1ebda",
+        "161: M50-27 streamed forward, reverse, edited group and layer eviction PASS",
+        "161: M50-26 D3D12 PASS",
+        "162: M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS",
+        "162: M50-26 BC7/BC5 pages, mips, cache and invalidation PASS",
+        "162: M50-27 rejection, delayed coverage, hysteresis, stale receipt and leases PASS",
+        "162: M50-26 pixels=109512 iou=1 mae=0.0013671 center=ffabccf3/ffaccdf3 right=fff1ebda/fff1ebda",
+        "162: M50-27 streamed forward, reverse, edited group and layer eviction PASS",
+        "162: M50-26 Vulkan PASS",
+        "[16:20:05.841] [APP] WORLD_EDITOR cells=2 cancel=1 cache=1 undo=1 headless_parity=1"
+      ]
+    },
+    {
+      "step": 29,
+      "commit": "7fa8cdec47ff8e1214a82fa75f119a1eeef05aca",
+      "logs": {
+        "m50_step29b.log": "d77859416074e9903fdd0bcc2d20120884d6292d3c5f5df5ad025113f5bafea5"
+      },
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50OpenWorldScaleScorecardTests": 1.67,
+        "KiteM50OpenWorldScaleScorecardTests_GPU_D3D12": 7.14,
+        "KiteM50OpenWorldScaleScorecardTests_GPU_Vulkan": 7.49,
+        "KiteM50CullingContractsAndBroadphaseTests": 1.74,
+        "KiteM50CullingContractsAndBroadphaseTests_dense": 32.07,
+        "KiteM50CullingContractsAndBroadphaseTests_sparse": 28.55,
+        "KiteM50CullingContractsAndBroadphaseTests_large": 28.33,
+        "KiteM50GPUInstancePreCullTests": 0.03,
+        "KiteM50GPUInstancePreCullTests_GPU_D3D12": 8.17,
+        "KiteM50GPUInstancePreCullTests_GPU_Vulkan": 7.87,
+        "KiteM51MaterialContractsAndImporterTests": 0.22,
+        "KiteM51MaterialParallaxParityTests": 1.91,
+        "KiteM51MaterialParallaxParityTests_GPU": 14.61,
+        "KiteM51UEFidelityTests": 2.31,
+        "KiteM51UEFidelityTests_GPU": 13.83,
+        "KiteM51TessellationAndTerrainSyncTests": 3.13,
+        "KiteM51TessellationAndTerrainSyncTests_GPU": 21.6,
+        "KiteM51MaterialScorecardTests": 0.72,
+        "KiteM51MaterialScorecardTests_GPU": 10.47,
+        "M43WorldPartitionAndGridTests": 0.27,
+        "KiteCookerLintTests": 38.4,
+        "M43InfiniteOpenWorldCPUTests": 1.41
+      },
+      "checks": [
+        "161: M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS",
+        "161: M50-26 BC7/BC5 pages, mips, cache and invalidation PASS",
+        "161: M50-27 rejection, delayed coverage, hysteresis, stale receipt and leases PASS",
+        "161: M50-26 pixels=109512 iou=1 mae=0.00136707 center=ffabccf3/ffaccdf3 right=fff1ebda/fff1ebda",
+        "161: M50-27 streamed forward, reverse, edited group and layer eviction PASS",
+        "161: M50-26 D3D12 PASS",
+        "162: M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS",
+        "162: M50-26 BC7/BC5 pages, mips, cache and invalidation PASS",
+        "162: M50-27 rejection, delayed coverage, hysteresis, stale receipt and leases PASS",
+        "162: M50-26 pixels=109512 iou=1 mae=0.0013671 center=ffabccf3/ffaccdf3 right=fff1ebda/fff1ebda",
+        "162: M50-27 streamed forward, reverse, edited group and layer eviction PASS",
+        "162: M50-26 Vulkan PASS"
+      ]
+    },
+    {
+      "step": 30,
+      "commit": "7b1100ff60da8f1efea996a70782850ff3aba36e",
+      "logs": {
+        "m50_step30a.log": "f5ce6e8ad9089bc561064de31a55005d14b3f05fdddb98c56faeb0836e8c8b4f"
+      },
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50OpenWorldScaleScorecardTests": 1.72,
+        "KiteM50OpenWorldScaleScorecardTests_GPU_D3D12": 6.42,
+        "KiteM50OpenWorldScaleScorecardTests_GPU_Vulkan": 6.85
+      },
+      "checks": [
+        "161: M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS",
+        "161: M50-26 BC7/BC5 pages, mips, cache and invalidation PASS",
+        "161: M50-27 rejection, delayed coverage, hysteresis, stale receipt and leases PASS",
+        "161: M50-26 pixels=109512 iou=1 mae=0.00136707 center=ffabccf3/ffaccdf3 right=fff1ebda/fff1ebda",
+        "161: M50-27 streamed forward, reverse, edited group and layer eviction PASS",
+        "161: M50-26 D3D12 PASS",
+        "162: M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS",
+        "162: M50-26 BC7/BC5 pages, mips, cache and invalidation PASS",
+        "162: M50-27 rejection, delayed coverage, hysteresis, stale receipt and leases PASS",
+        "162: M50-26 pixels=109512 iou=1 mae=0.0013671 center=ffabccf3/ffaccdf3 right=fff1ebda/fff1ebda",
+        "162: M50-27 streamed forward, reverse, edited group and layer eviction PASS",
+        "162: M50-26 Vulkan PASS",
+        "[16:30:26.596] [APP] WORLD_EDITOR cells=2 cancel=1 cache=1 undo=1 headless_parity=1",
+        "world_partition-export 0",
+        "world_partition-imports 0",
+        "world_partition-dx12 0",
+        "world_partition-vulkan 0",
+        "world_partition-save 0",
+        "world_partition-restore 0",
+        "Selected static Runtime exports and detached native startup: PASS"
+      ]
+    }
+  ],
+  "releaseApproved": false
+}
