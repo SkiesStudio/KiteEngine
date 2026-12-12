@@ -1,7 +1,7 @@
 # KiteEngine Master Development Roadmap
 
 This is the canonical master execution roadmap for KiteEngine.
-The engine lifecycle spans **Milestones 01 through 52 (including `29B`, `29C`, `29D`, `29E`, `36B`, and `37B`)**. Each milestone manages its sequential phases or execution checkpoints.
+The engine lifecycle spans **Milestones 01 through 53 (including `29B`, `29C`, `29D`, `29E`, `36B`, and `37B`)**. Each milestone manages its sequential phases or execution checkpoints.
 
 Task checklists, checkpoints and verification criteria live in each milestone's `PLAN.md` under [docs/milestones](docs/milestones/README.md). Its companion `ARCHITECTURE.md` establishes subsystem ownership, data contracts and platform limits.
 
@@ -69,6 +69,7 @@ Task checklists, checkpoints and verification criteria live in each milestone's 
 | **50** | **Open-World 5-Tier Culling, Live World Partition Streaming & Static Mesh HLOD** | **In progress ([scorecard](docs/reviews/M50_OPEN_WORLD_SCORECARD.md), release on hold, `4` Waves / `8` Batches `M50-A0`..`M50-D2` / `16` Checkpoints `M50-A0.1`..`M50-D2.2`; Phase 79 — Additive Non-Breaking Completion Post-M22/M29/M43/M44/M45/M49):** Adds `MaxDrawDistance`, `MinScreenSizePx`, `HLODParticipation`, `WorldPartitionLayer` & `HLODProxyComponent` (M25 codecs) + opt-in `SceneSpatialGrid::QueryFrustum` broadphase in `SceneExtraction` + LWC CPU distance/pixel-size pre-cull in `SceneDrawListBuilder`; introduces a parallel `16 B` `GPUInstanceCullMeta` SSBO in `space8` (preserving byte-locked `256 B` `GPUInstanceData` & `<= 64` DWORDs) driving GPU Instance Frustum + Two-Phase Reversed-Z Hi-Z + Distance + `MinScreenSizePx` pre-cull ahead of Nanite `ClusterDAGCutSelect` (`CSSelectCut`), `GPUFrustumLODCull`, and `VSMClusterCull` (`0` root clusters for sub-pixel/occluded instances) w/ optional Bayer dither fade; completes live time-sliced `WorldPartitionSystem::ActivateCompletedJob` entity spawning & `EvictSlot` teardown wired into `Scene`, `KiteRuntime`, `KiteEditor`, and `ProjectCooker` (`KTDC WPAR` v2 `.kitecell` in `KTPK` v2); and ships offline `StaticMeshHLODBaker` (`meshoptimizer` merge/simplify + proxy material atlas -> `KTDC HLOD` `.kitehlod`), atomic zero-Z-fighting Cell <-> HLOD swapping, Editor World Partition/HLOD tools & debug views, `ShaderPrewarmer::AuditM50OpenWorldShaders`, `AssetLinter` `H001`–`H004`, and `1M`-object / `16×16` cell D3D12/Vulkan scorecards (`0` arch violations). | [Plan](docs/milestones/MILESTONE_50_OPEN_WORLD_CULLING_STREAMING_AND_STATIC_HLOD/PLAN.md) · [Architecture](docs/milestones/MILESTONE_50_OPEN_WORLD_CULLING_STREAMING_AND_STATIC_HLOD/ARCHITECTURE.md) |
 | **51** | **Material System 3.0** | Waves 0–9 delivered. M51 covers surface relief, terrain sync, Nanite displacement, preview tools, master materials, runtime instances and collections. The original verification covers selected D3D12 and Vulkan workloads. See the [gap review](docs/reviews/M51_MATERIAL_GAP_REVIEW.md) for outstanding visual, performance and workflow checks. | [Plan](docs/milestones/MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md) · [Architecture](docs/milestones/MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md) · [Scorecard](docs/reviews/M51_MATERIAL_SYSTEM_SCORECARD.md) · [Closure Report](docs/reviews/M51_CLOSURE_REPORT.md) |
 | **52** | **Material quality, performance and authoring** | **Wave 0 · 4/24 commits · promotion on hold** · Phase 81 · 6 waves. Restore correct material inputs, calibrated appearance and frame budgets before extending layers and validating the M50 streaming path. | [Plan](docs/milestones/MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/PLAN.md) · [Architecture](docs/milestones/MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/ARCHITECTURE.md) · [Evidence](docs/reviews/M52_WAVE0.md) |
+| **53** | **Material expression, domains and shading fidelity** | **Proposed · 0/30 commits** · Phase 82 · 7 waves. Texture objects, custom HLSL, 16-texture budget, Subsurface Profile, Eye, Hair, Single Layer Water and Thin Translucent models, post-process, decal, light function, UI and volume domains. Visual and timing gates build on M52 calibration and instrumentation. | [Plan](docs/milestones/MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/PLAN.md) · [Architecture](docs/milestones/MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/ARCHITECTURE.md) |
 
 ---
 
@@ -161,6 +162,7 @@ flowchart LR
     subgraph Era13 ["Unified Surface Depth, Tessellation & Terrain Material Sync (M51)"]
         M51["M51: Material System 3.0<br/>Surface depth, preview and terrain sync"]
         M52["M52: Material quality and performance (Wave 0)<br/>Calibration, frame costs and authoring"]
+        M53["M53: Material expression, domains and shading (Proposed)<br/>Custom HLSL, skin, eye, hair and domains"]
     end
 
     M01_11 --> M12 --> M13 --> M14 --> M15
@@ -324,6 +326,9 @@ flowchart LR
     M49 --> M51
     M51 --> M52
     M50 -.-> M52
+    M52 --> M53
+    M37B -.-> M53
+    M48 -.-> M53
 ```
 
 ### 2.1. Historical Foundations (Milestones 01 through 11)
@@ -397,6 +402,7 @@ flowchart LR
 - **M50 Open-World 5-Tier Culling, Live World Partition Streaming & Static Mesh HLOD** (**Proposed** — `4` Waves / `8` Batches `M50-A0`..`M50-D2` / `16` Checkpoints `M50-A0.1`..`M50-D2.2`; Phase 79 — Additive non-breaking completion atop **M22/M29/M43/M44/M45/M49**) closes the three remaining open-world scale gaps across standalone static meshes without breaking existing `256 B` `GPUInstanceData` or non-partitioned scenes: adds `MaxDrawDistance`, `MinScreenSizePx`, `HLODParticipation`, `WorldPartitionLayer`, and `HLODProxyComponent` (M25 reflected codecs), opt-in `SceneSpatialGrid::QueryFrustum` broadphase in `SceneExtraction`, and LWC CPU distance/screen-size culling in `SceneDrawListBuilder`; introduces a parallel `16 B` `GPUInstanceCullMeta` SSBO in `space8` (`+0` graphics Root DWORDs) driving GPU Instance-Level Frustum, Two-Phase Reversed-Z Hi-Z, `MaxDrawDistance`, and `MinScreenSizePx` pre-culling ahead of Nanite `ClusterDAGCutSelect` (`CSSelectCut`), `GPUFrustumLODCull`, and `VSMClusterCull` (emitting `0` root clusters for occluded or sub-pixel instances) with optional Bayer dither fade; completes live time-sliced `WorldPartitionSystem::ActivateCompletedJob` entity spawning & `EvictSlot` teardown wired into `Scene`, `RuntimeLayer`, `EditorSession`/`PlayModeController`, and `ProjectCooker` (`KTDC WPAR` v2 `.kitecell` tiles in store-only `KTPK` v2); and delivers offline `StaticMeshHLODBaker` (`meshoptimizer` merge/simplify + proxy material atlas -> `KTDC HLOD` `.kitehlod`), atomic zero-Z-fighting Cell <-> HLOD swapping, Editor World Partition/HLOD tools & debug overlays, `ShaderPrewarmer::AuditM50OpenWorldShaders`, `AssetLinter` `H001`–`H004`, and `1M`-object / `16×16` cell D3D12/Vulkan scorecards (`<= 64` DWORDs, `<= 1,000`L/TU, `0` arch violations).
 - **M51 Material System 3.0** · [Feature closure](docs/reviews/M51_CLOSURE_REPORT.md) at `97ea4d23`. Subsequent preview changes at `c0b50b75` require their own comparison. The published scorecard reports backend agreement and a mixed workload.
 - **M52 Material quality, performance and authoring** · [Wave 0](docs/reviews/M52_WAVE0.md) records the baseline and outstanding checks for the [plan](docs/milestones/MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/PLAN.md). Track M50 release blockers independently.
+- **M53 Material expression, domains and shading fidelity** · [Proposed plan](docs/milestones/MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/PLAN.md). Contracts may start now. Compiler work follows M52 R17, and visual and timing acceptance follows M52 calibration. It cannot clear M50 or M52 blockers.
 - Each proposed implementation range requires an explicit release. See the [milestone index](docs/milestones/README.md) for the previous numbering.
 
 ---
