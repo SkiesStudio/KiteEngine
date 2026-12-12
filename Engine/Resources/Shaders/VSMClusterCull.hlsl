@@ -361,7 +361,8 @@ bool IsVSMClusterConeCulled(VSMViewDesc view,
                             float4 coneApexAndCutoff,
                             float3 localAxis) {
     uint cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
-    if ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_TWO_SIDED | KITE_GPU_INSTANCE_FLAG_HAS_WPO)) != 0u ||
+    if ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_TWO_SIDED | KITE_GPU_INSTANCE_FLAG_HAS_WPO |
+                               KITE_GPU_INSTANCE_FLAG_HAS_DISPLACEMENT)) != 0u ||
         inst.LocalBoundsMaxAndPad.w > 0.0 ||
         cullMode != 0u) {
         return false;

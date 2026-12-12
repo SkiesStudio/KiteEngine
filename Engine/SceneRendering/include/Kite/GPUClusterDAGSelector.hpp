@@ -31,6 +31,8 @@ namespace Kite {
         float DefaultMinScreenSizePx = 0.0f;
         float DistanceScale = 1.0f;
         float ScreenSizeScale = 1.0f;
+        bool RetestInstances = false;
+        uint32_t RetestCapacity = UINT32_MAX;
     };
 
     struct GPUClusterDAGSelectorDesc {
@@ -67,6 +69,7 @@ namespace Kite {
         uint32_t GetMaxOutputClusters() const { return m_Desc.MaxOutputClusters; }
         uint32_t GetMaxQueueNodes() const { return m_EffectiveMaxQueueNodes; }
         bool IsPrepared() const { return m_Prepared; }
+        bool UsesInstanceRetest() const { return m_Prepared && m_InstanceRetest; }
 
         KITE_API bool BeginFrame();
 
@@ -187,6 +190,7 @@ namespace Kite {
         size_t m_ActiveSlot = 0u;
         uint32_t m_PreparedInstanceCount = 0u;
         uint32_t m_ActiveBVHDepth = kClusterDAGBVHMaxDepth;
+        bool m_InstanceRetest = false;
         bool m_HasHistoryHiZ = false;
         bool m_HasCurrentHiZ = false;
 

@@ -342,7 +342,11 @@ namespace Kite {
         }
         flushBarriers();
 
-        const GPUBVHTraversePushConstants phase2Push{ 0u, 1u, 0u, m_EffectiveMaxQueueNodes, 1u, 0u, 0u, 0u };
+        GPUBVHTraversePushConstants phase2Push{ 0u, 1u, 0u, m_EffectiveMaxQueueNodes, 1u, 0u, 0u, 0u };
+        if (m_InstanceRetest) {
+            phase2Push = m_SeedPush;
+            phase2Push.Phase = 1u;
+        }
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Layout);
         pool->Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.Space2Set, nri::BindPoint::COMPUTE);
@@ -366,7 +370,7 @@ namespace Kite {
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_TraverseLayout);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.Space2TraverseSet, nri::BindPoint::COMPUTE);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.Space8Phase2TraverseSet, nri::BindPoint::COMPUTE);
-        commands.SetPipeline(m_SeedPhase2PSO);
+        commands.SetPipeline(m_InstanceRetest ? m_SeedRootsPSO : m_SeedPhase2PSO);
         commands.SetRootConstants(0u, &phase2Push, sizeof(phase2Push), nri::BindPoint::COMPUTE);
         commands.DispatchIndirect(
             slot.BVHDispatchArgsBuffer, 2ull * sizeof(GPUBVHDispatchArg));

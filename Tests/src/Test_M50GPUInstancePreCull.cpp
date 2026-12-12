@@ -2,6 +2,8 @@
 #include <Kite/GPUIndirectCuller.hpp>
 #include <Kite/GPUClusterDAGSelector.hpp>
 #include <Kite/GPUClusterCuller.hpp>
+#include <Kite/VSMPageCache.hpp>
+#include "../../Engine/SceneRendering/src/DAGAdmission.hpp"
 #include <array>
 #include <Kite/JobSystem.hpp>
 #include <Kite/RHI/RHIShader.hpp>
@@ -181,6 +183,138 @@ namespace {
         return result;
     }
 
+    bool UploadDepthMapAndBuildMaxHiZ(GPUClusterCuller& culler,
+                                         ConservativeHiZPyramid& pyramid,
+                                         uint32_t width,
+                                         uint32_t height,
+                                         const std::vector<float>& depthPixels) {
+        using namespace RHI;
+        auto& device = RHIDevice::Get();
+        if (depthPixels.size() != static_cast<size_t>(width) * height) return false;
+
+        auto texDesc = RHITextureDesc::StorageTexture2D(width, height, RHITextureFormat::R32_FLOAT, "M50SyntheticDepth");
+        texDesc.Usage = texDesc.Usage | RHITextureUsage::HostTransfer;
+        RHITexture depthTex;
+        if (!depthTex.Init(texDesc)) return false;
+
+        const uint32_t rowAlign = std::max<uint32_t>(
+            1u, device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment.uploadBufferTextureRow);
+        const uint32_t rowPitch = (width * static_cast<uint32_t>(sizeof(float)) + rowAlign - 1u) & ~(rowAlign - 1u);
+        const uint64_t uploadSize = static_cast<uint64_t>(rowPitch) * height;
+
+        RHIBuffer uploadBuf;
+        RHIBufferDesc bufDesc{};
+        bufDesc.Size = uploadSize;
+        bufDesc.MemoryLocation = RHIMemoryLocation::HostUpload;
+        bufDesc.Usage = RHIBufferUsage::ShaderResource;
+        bufDesc.DebugName = "M50SyntheticDepthUpload";
+        std::vector<uint8_t> staged(static_cast<size_t>(uploadSize), 0u);
+        for (uint32_t y = 0u; y < height; ++y) {
+            std::memcpy(staged.data() + static_cast<size_t>(y) * rowPitch,
+                        depthPixels.data() + static_cast<size_t>(y) * width,
+                        static_cast<size_t>(width) * sizeof(float));
+        }
+        if (!uploadBuf.Init(bufDesc, staged.data())) return false;
+
+        {
+            RHICommandBuffer upCmd;
+            if (!upCmd.Init(device.GetGraphicsQueue()) || !upCmd.Begin()) return false;
+            nri::TextureRegionDesc region{};
+            region.width = static_cast<nri::Dim_t>(width);
+            region.height = static_cast<nri::Dim_t>(height);
+            region.depth = 1u;
+            nri::TextureDataLayoutDesc dl{};
+            dl.rowPitch = rowPitch;
+            dl.slicePitch = static_cast<uint32_t>(uploadSize);
+            upCmd.KeepAlive(depthTex.AcquireLease());
+            upCmd.KeepAlive(uploadBuf.AcquireLease());
+            upCmd.UploadBufferToTexture(*depthTex.GetNative(), region, *uploadBuf.GetNative(), dl);
+            upCmd.TransitionTexture(depthTex.GetNative(), RHIResourceLayout::CopyDest, RHIResourceLayout::ShaderResource);
+            if (!upCmd.End() || !upCmd.Submit() || !device.WaitIdle()) return false;
+        }
+
+        RenderGraph graph;
+        const auto depthRes = graph.Import("M50SynDepth", depthTex.GetNative(), true);
+        std::vector<RenderGraph::Resource> hizRes;
+        auto curPtrs = pyramid.GetCurrentLevelPtrs();
+        hizRes.reserve(curPtrs.size());
+        for (size_t i = 0u; i < curPtrs.size(); ++i) {
+            hizRes.push_back(graph.Import("CurHiZ_" + std::to_string(i), curPtrs[i]->GetNative(), false));
+        }
+        if (!culler.DeclareCurrentMaxHiZPasses(graph, depthRes, hizRes, "M50HiZMax") ||
+            !graph.Compile(true, true)) {
+            return false;
+        }
+
+        RHICommandBuffer cmd;
+        if (!cmd.Init(device.GetGraphicsQueue()) || !cmd.Begin()) return false;
+        uint32_t dispCount = 0u;
+        const bool recOk = culler.RecordCurrentMaxHiZ(cmd, graph, &depthTex, pyramid, dispCount, "M50HiZMax", nullptr);
+        graph.EndRecording();
+        if (!recOk || !cmd.End() || !cmd.Submit() || !device.WaitIdle()) {
+            culler.StampCompletion({});
+            return false;
+        }
+        culler.StampCompletion({});
+        return true;
+    }
+
+    void CheckRetest(GPUClusterDAGSelector& selector, const RHIBuffer& arena, const RHIBuffer& instances,
+                     const RHIBuffer* meta, DAGCutConstants cut, std::span<const DAGInstanceInput> inputs) {
+        ConservativeHiZPyramid pyramid;
+        constexpr uint32_t n = 128;
+        Require(pyramid.EnsureResolution(n, n, 42, 7), "pyramid");
+        GPUClusterCuller builder;
+        GPUClusterCullerDesc cd{};
+        cd.MaxCandidates = cd.MaxDrawCount = 16;
+        Require(builder.Init(cd), "pyramid builder");
+        std::vector<float> wall(n * n, 0.8f), sky(n * n, 0.0f);
+        const glm::mat4 vp(cut.ViewProjCol0, cut.ViewProjCol1, cut.ViewProjCol2, cut.ViewProjCol3);
+        cut.FlagsAndArena.x |= kDAGCutFlagEnableHiZ;
+        cut.HiZParams = {n, n, float(pyramid.GetLevelCount()), 1.0f};
+        PackMatrixColumns(vp, cut.PrevViewProjCol0, cut.PrevViewProjCol1, cut.PrevViewProjCol2, cut.PrevViewProjCol3);
+        Require(UploadDepthMapAndBuildMaxHiZ(builder, pyramid, n, n, wall), "history wall");
+        pyramid.PromoteCurrentToHistory(vp, 42, 7);
+        for (bool reveal : {false, true}) {
+            Require(UploadDepthMapAndBuildMaxHiZ(builder, pyramid, n, n, reveal ? sky : wall), "current depth");
+            for (auto mode : {DAGSeedStrategy::Fused, DAGSeedStrategy::Compact}) {
+                DAGInstanceCullOptions opt{meta, mode};
+                opt.RetestInstances = true;
+                auto result = Select(selector, arena, instances, cut, inputs, opt, &pyramid);
+                auto& c = result.Counters;
+                std::cout << "M50 HiZ history=wall reveal=" << reveal << " deferred=" << c[6]
+                          << " recovered=" << c[7] << " hidden=" << c[8] << " draws=" << result.Draws.size() << '\n';
+                Require(c[6] == 44 && c[7] == (reveal ? 44 : 0) && c[8] == (reveal ? 0 : 44) &&
+                    c[4] == result.Draws.size() && c[4] + c[8] + c[1] == c[0],
+                    "deferred item must resolve exactly once on current frame");
+            }
+        }
+    }
+
+    void CheckShadowBounds() {
+        RenderWorld world;
+        auto& m = world.Meshes.emplace_back();
+        m.EntityID = 11;
+        m.WorldTransform[3].x = 100;
+        m.MaxDrawDistance = 2;
+        m.MaxWPOExtent = 1;
+        m.MaxDisplacementExtent = 3;
+        m.MaterialIndex = 0;
+        world.MaterialTable.emplace_back().MaxDisplacementExtent = 4;
+        Detail::DAGAdmission capacity{3, 3, 3};
+        Require(capacity.Reserve(2, 0, 3) && !capacity.Reserve(2, 0, 3) &&
+                capacity.Reserve(1, 0, 3) && capacity.Fallback == 2, "whole submesh group fallback");
+        VSMPageCache cache;
+        std::vector<uint32_t> table;
+        cache.DiffAndInvalidate(world, {}, table);
+        Require(cache.GetTrackedCasters().size() == 1, "offscreen caster");
+        const auto bounds = cache.GetTrackedCasters().begin()->second;
+        Require(bounds.Visible && bounds.CastsShadows && bounds.WorldMin.x <= 94.5f && bounds.WorldMax.x >= 105.5f,
+                "VSM displaced coverage");
+        m.IsHLODProxy = true;
+        Require(cache.DiffAndInvalidate(world, {}, table).SwappedCasters == 1, "old and new proxy coverage");
+    }
+
     void CheckSeeds() {
         GPUClusterDAGSelector selector;
         GPUClusterDAGSelectorDesc sd{};
@@ -203,6 +337,8 @@ namespace {
             m.EntityID = i + 1;
             m.MeshIndex = 0;
             m.WorldTransform[3].z = -10;
+            m.HasMotionHistory = true;
+            m.PrevWorldTransform = m.WorldTransform;
             m.MaxDrawDistance = i % 3 ? 8.0f : 12.0f;
             auto& input = inputs.emplace_back();
             input.InstanceIndex = 129 - i;
@@ -251,6 +387,7 @@ namespace {
                     counts[4] == expected.size() && counts[5] == 0 && counts[11] == (seeded + 63) / 64 &&
                     counts[13] == seeded && result.Args.size() == actual.size(), "seed parity and empty dispatch");
             }
+            if (!pass) CheckRetest(selector, *arena.GetBuffer(), *slice.Buffer, slice.CullMetaBuffer, cut, inputs);
             stream.AbandonSlice(slice);
         }
     }
@@ -339,6 +476,7 @@ int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--cpu-only") {
             CheckMetadata();
+            CheckShadowBounds();
             return 0;
         }
         if (argc == 3 && std::string_view(argv[1]) == "--gpu") {

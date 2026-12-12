@@ -286,7 +286,9 @@ namespace Kite {
         }
 
         TransformLocalAABBToWorld(localMin, localMax, mesh.WorldTransform, outMin, outMax);
-        const float wpoPad = std::max(0.0f, mesh.MaxWPOExtent);
+        const float wpoPad = std::max(0.0f, mesh.MaxWPOExtent) +
+            std::max({0.0f, mesh.MaxDisplacementExtent, world.GetMaterialRecord(mesh).MaxDisplacementExtent});
+        fp = HashMix64(fp, static_cast<uint64_t>(mesh.IsHLODProxy));
         if (wpoPad > 0.0f) {
             outMin -= glm::vec3(wpoPad);
             outMax += glm::vec3(wpoPad);
@@ -499,7 +501,8 @@ namespace Kite {
             const auto& mesh = world.Meshes[i];
             VSMTrackedCasterBounds bounds{};
             ComputeMeshWorldAABB(world, mesh, bounds.WorldMin, bounds.WorldMax, bounds.GeometryFingerprint);
-            bounds.MaxWPOExtent = std::max(0.0f, mesh.MaxWPOExtent);
+            bounds.MaxWPOExtent = std::max(0.0f, mesh.MaxWPOExtent) +
+                std::max({0.0f, mesh.MaxDisplacementExtent, world.GetMaterialRecord(mesh).MaxDisplacementExtent});
             bounds.CastsShadows = mesh.CastsShadows;
             bounds.Visible = true;
             bounds.IsDynamic = (bounds.MaxWPOExtent > 0.0f);

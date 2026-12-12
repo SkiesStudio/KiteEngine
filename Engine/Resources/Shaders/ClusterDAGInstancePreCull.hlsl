@@ -17,6 +17,8 @@
 #define M50_FOLIAGE 28u
 #define M50_SEED_THREADS 29u
 #define M50_GROUP_BASE 32u
+#define M50_INSTANCE_HIZ 1024u
+uint KiteDeferredBase(uint n) { return M50_GROUP_BASE + ((n + 63u) >> 6u) + 2u * n; }
 
 uint KiteRankBase(uint n) { return M50_GROUP_BASE + ((n + 63u) >> 6u); }
 uint KiteIDBase(uint n) { return KiteRankBase(n) + n; }
@@ -46,6 +48,21 @@ bool KiteAdmitInstance(DAGCutConstants cut, uint idx, DAGInstanceInput inp, GPUI
     if (!KiteBVHFrustumTestLocalAABB(cut, inst, inst.LocalBoundsMinAndScale.xyz, inst.LocalBoundsMaxAndPad.xyz)) {
         InterlockedAdd(g_QueueCounts[M50_FRUSTUM], 1u);
         return false;
+    }
+    // The history and current pyramids are different descriptor sets. History
+    // can transfer ownership to the retest queue but cannot drop a draw.
+    if ((cut.FlagsAndArena.x & M50_INSTANCE_HIZ) && cut.HiZParams.w > 0.5f &&
+        (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_MOTION_HISTORY) &&
+        !(inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA | KITE_GPU_INSTANCE_FLAG_IS_SKINNED)) &&
+        !(g_CullMeta[(u_SrcQueue & 2u) ? inp.InstanceIndex : 0u].CullFlags & GPU_CULL_DISABLE_HIZ) &&
+        KiteBVHIsOccludedByHiZ(cut, inst, inst.LocalBoundsMinAndScale.xyz, inst.LocalBoundsMaxAndPad.xyz, true)) {
+        uint pos;
+        InterlockedAdd(g_QueueCounts[M50_DEFERRED], 1u, pos);
+        if (pos < min(cut.Budgets.x, u_DstQueue)) {
+            g_QueueCounts[KiteDeferredBase(cut.Budgets.x) + pos] = idx;
+            return false;
+        }
+        InterlockedAdd(g_QueueCounts[M50_RETEST_OVERFLOW], 1u);
     }
     InterlockedAdd(g_QueueCounts[M50_VISIBLE], 1u);
     return true;

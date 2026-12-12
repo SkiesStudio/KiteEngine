@@ -1,4 +1,5 @@
 #include "VisibilityBufferScenePassInternal.hpp"
+#include "../DAGAdmission.hpp"
 #include <Kite/MaterialTextureCache.hpp>
 #include <Kite/ViewRequest.hpp>
 #include <cctype>
@@ -141,7 +142,11 @@ namespace Kite::Passes {
 
     void VisibilityBufferScenePass::DAGSelectStagePass::Declare(RenderGraph& graph) {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes) return;
-        graph.AddPass(GetName(), {});
+        const auto& b = *m_Owner->m_Binding;
+        const auto& view = *m_Owner->m_ActiveViewRes;
+        const bool history = view.OcclusionHiZ.IsHistoryValid(b.Width, b.Height, b.ViewKey, view.HiZTargetGeneration);
+        m_Owner->m_DAGSelector.DeclareSelectTextures(graph, GetName(), b.HistoryHiZResources,
+                                                    b.FailOpenHiZResource, history);
     }
 
     RenderPassResult VisibilityBufferScenePass::DAGSelectStagePass::Prepare(const RenderPassContext& context) {
@@ -220,6 +225,16 @@ namespace Kite::Passes {
         std::unordered_map<uint64_t, uint8_t> seenInstanceSubmesh;
         seenInstanceSubmesh.reserve(fs.DrawList.OpaqueQueue.size());
         const uint32_t maxInstances = m_Owner->m_DAGSelector.GetMaxInstances();
+        Kite::Detail::DAGAdmission capacity{maxInstances, m_Owner->m_DAGSelector.GetMaxQueueNodes(),
+                                            m_Owner->m_DAGSelector.GetMaxOutputClusters()};
+        struct Group { uint32_t Count = 0; bool Reserved = false, Accepted = false; };
+        std::vector<Group> groups(fs.InstanceSlice.InstanceCount);
+        for (const auto& item : fs.DrawList.OpaqueQueue) {
+            const auto& map = item.IsSkinned ? fs.InstanceSlice.WorldSkinToInstanceIndex :
+                                               fs.InstanceSlice.WorldMeshToInstanceIndex;
+            const size_t index = item.IsSkinned ? item.SkinIndex : item.WorldMeshIndex;
+            if (index < map.size() && map[index] < groups.size()) ++groups[map[index]].Count;
+        }
 
         const bool wantsMeshShader = b.EffectiveRoute &&
             (b.EffectiveRoute->GeometryRoute == EffectiveGeometryRoute::VisibilityTaskMesh);
@@ -384,7 +399,19 @@ namespace Kite::Passes {
             }
             seenInstanceSubmesh.emplace(submeshKey, 0u);
 
-            if (drawIndexCount == 0u || dagInputs.size() >= maxInstances) {
+            auto& group = groups[instIdx];
+            if (!group.Reserved) {
+                group.Reserved = true;
+                if (isDeformedGeom) {
+                    const auto& allocation = isDeformedSkin ? fs.DeformedSkinSlice.SkinAllocations[item.SkinIndex] :
+                        fs.DeformedSkinSlice.SplineMeshAllocations[item.WorldMeshIndex];
+                    group.Accepted = capacity.Reserve(group.Count, allocation.CBVHByteSize, allocation.TotalIndexCount);
+                } else {
+                    const auto& geo = fs.InstanceSlice.WorldMeshArenaHandles[item.WorldMeshIndex];
+                    group.Accepted = capacity.Reserve(group.Count, geo.HierarchyByteSize, geo.IndexCount);
+                }
+            }
+            if (drawIndexCount == 0u || !group.Accepted) {
                 if (isDeformedSkin) {
                     ++skeletalCount;
                 } else {
@@ -657,7 +684,7 @@ namespace Kite::Passes {
         }
 
         if (const auto res = m_Owner->PrepareInstancedBatches(
-                context, useMeshShaderForFrame, cutoutRasterReady, maxInstances,
+                context, useMeshShaderForFrame, cutoutRasterReady, capacity,
                 dagInputs, bucketPatches, eligibleCount, fallbackCount, visBindlessGraphCount); !res) return res;
 
         if (!fs.OpaqueBatchesPrepared || eligibleCount > 0u) {
@@ -724,7 +751,9 @@ namespace Kite::Passes {
             const float biasFactor = std::exp2(std::clamp(lodPolicy.LODBias, -8.0f, 8.0f));
             const float errThresh = std::max(0.1f, lodPolicy.MaxProjectedPixelError / biasFactor);
 
-            const bool histHiZValid = viewRes.OcclusionHiZ.IsHistoryValid(
+            const bool histHiZValid = !context.View->GetInput().CameraCut &&
+                b.FailOpenHiZResource != UINT32_MAX && !b.HistoryHiZResources.empty() &&
+                !b.CurrentHiZResources.empty() && viewRes.OcclusionHiZ.IsHistoryValid(
                 viewRes.OcclusionHiZ.GetWidth(), viewRes.OcclusionHiZ.GetHeight(), b.ViewKey, viewRes.HiZTargetGeneration);
 
             bool swActive = b.EnableSWRasterAndDepthExport && m_Owner->IsSWRasterAvailable() &&
@@ -769,6 +798,7 @@ namespace Kite::Passes {
                 m_Owner->m_DAGSelector.GetMaxOutputClusters(),
                 512u,
                 m_Owner->m_DAGSelector.GetMaxOutputClusters());
+            if (histHiZValid) cutFlags |= kDAGCutFlagEnableHiZ;
             cutCB.FlagsAndArena = glm::uvec4(
                 cutFlags,
                 static_cast<uint32_t>(fs.GeometryArena->GetBuffer()->GetSize()),
@@ -802,6 +832,7 @@ namespace Kite::Passes {
             const uint32_t maxActiveBVHDepth = std::clamp(std::max(arenaDepth + 1u, minDepth), 1u, kClusterDAGBVHMaxDepth);
             DAGInstanceCullOptions cull{};
             cull.Metadata = fs.InstanceSlice.CullMetaBuffer;
+            cull.RetestInstances = histHiZValid;
             if (context.Settings->EnableSmallFeatureInstanceCull)
                 cull.DefaultMinScreenSizePx = context.Settings->DefaultMinScreenSizePx;
             if (fs.ViewOverrides) {

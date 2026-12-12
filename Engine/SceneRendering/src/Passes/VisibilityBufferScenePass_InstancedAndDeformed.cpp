@@ -1,4 +1,5 @@
 #include "VisibilityBufferScenePassInternal.hpp"
+#include "../DAGAdmission.hpp"
 #include <Kite/MaterialTextureCache.hpp>
 #include <algorithm>
 #include <cctype>
@@ -186,7 +187,7 @@ namespace Kite::Passes {
         const RenderPassContext& context,
         bool useMeshShaderForFrame,
         bool cutoutRasterReady,
-        uint32_t maxInstances,
+        Kite::Detail::DAGAdmission& capacity,
         std::vector<DAGInstanceInput>& dagInputs,
         std::vector<GPUInstanceBucketPatch>& bucketPatches,
         uint32_t& eligibleCount,
@@ -331,7 +332,7 @@ namespace Kite::Passes {
                 (elig == MaterialVisibilityEligibility::EligibleSupportedMaterialGraph &&
                  batchSurfType == SurfaceType::Cutout && !itemIsCutoutGraph) ||
                 (wpoSlot == UINT32_MAX && (m_DeclaredCullMask & (1u << cullIdx)) == 0u) ||
-                (dagInputs.size() + range.InstanceCount > maxInstances)) {
+                !capacity.Reserve(range.InstanceCount, range.ArenaHandle.HierarchyByteSize, range.ArenaHandle.IndexCount)) {
                 ++fallbackCount;
                 continue;
             }

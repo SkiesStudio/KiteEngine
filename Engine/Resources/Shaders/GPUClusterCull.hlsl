@@ -282,6 +282,19 @@ bool KiteIsOccludedByHiZ(GPUClusterCullViewDesc view, GPUInstanceData inst, floa
     return objMaxZ < (hizMin - view.ProjParams.y);
 }
 
+// The instance retest appends newly selected draws. They are disjoint from
+// the original cluster queue. Preserve that queue's lookup indices.
+uint DAGRetestCount(GPUClusterCullViewDesc view) {
+    uint before = g_Phase1CountsSRV[7];
+    uint after = min(g_DAGMeshTaskArg[0].SelectedClusterCount, view.RangeParams.x);
+    return min(g_Phase1CountsSRV[3] + (after - min(after, before)), view.RangeParams.z);
+}
+
+uint DAGRetestIndex(uint i) {
+    if (i < g_Phase1CountsSRV[3]) return g_Candidates[i].MeshletIndex;
+    return g_Phase1CountsSRV[7] + (i - g_Phase1CountsSRV[3]);
+}
+
 [numthreads(256, 1, 1)]
 void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID) {
     uint blockIdx = groupId.x;
@@ -298,7 +311,7 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
     bool dagMode = (modeFlags & KITE_CLUSTER_CULL_DAG_SELECTED_MODE) != 0u;
     uint candCount = (u_Phase == 0u)
         ? (dagMode ? min(g_DAGMeshTaskArg[0].SelectedClusterCount, view.RangeParams.x) : view.RangeParams.x)
-        : min(g_Phase1CountsSRV[3], view.RangeParams.z);
+        : (dagMode ? DAGRetestCount(view) : min(g_Phase1CountsSRV[3], view.RangeParams.z));
 
     uint visible = 0u;
     uint deferred = 0u;
@@ -310,7 +323,7 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
         uint candMeshletIdx = 0xFFFFFFFFu;
         GPUSelectedCluster dagSC = (GPUSelectedCluster)0;
         if (dagMode) {
-            uint origIdx = (u_Phase == 0u) ? candIdx : g_Candidates[candIdx].MeshletIndex;
+            uint origIdx = (u_Phase == 0u) ? candIdx : DAGRetestIndex(candIdx);
             dagSC = g_DAGSelectedClusters[origIdx];
             instIdx = dagSC.InstanceIndex;
         } else {
@@ -541,7 +554,8 @@ void ClusterScanBlockSumsCS(uint3 groupThreadId : SV_GroupThreadID) {
         g_IndirectCounts[4] = 0u;
         g_IndirectCounts[5] = 0u;
         g_IndirectCounts[6] = 0u;
-        g_IndirectCounts[7] = 0u;
+        g_IndirectCounts[7] = (u_Phase == 0u && (u_ModeFlags & KITE_CLUSTER_CULL_DAG_SELECTED_MODE))
+            ? min(g_DAGMeshTaskArg[0].SelectedClusterCount, g_View[0].RangeParams.x) : 0u;
     }
 }
 
@@ -556,7 +570,7 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
     bool dagMode = ((view.FilterParams.w | u_ModeFlags) & KITE_CLUSTER_CULL_DAG_SELECTED_MODE) != 0u;
     uint candCount = (u_Phase == 0u)
         ? (dagMode ? min(g_DAGMeshTaskArg[0].SelectedClusterCount, view.RangeParams.x) : view.RangeParams.x)
-        : min(g_Phase1CountsSRV[3], view.RangeParams.z);
+        : (dagMode ? DAGRetestCount(view) : min(g_Phase1CountsSRV[3], view.RangeParams.z));
     uint argCap = view.RangeParams.y;
     uint defCap = view.RangeParams.z;
 
@@ -579,7 +593,7 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
             uint outIdx = g_BlockSums[blockIdx] + (visDec & 0xFFu);
             if (outIdx < argCap) {
                 if (dagMode) {
-                    uint origIdx = (u_Phase == 0u) ? candIdx : g_Candidates[candIdx].MeshletIndex;
+                    uint origIdx = (u_Phase == 0u) ? candIdx : DAGRetestIndex(candIdx);
                     GPUSelectedCluster sc = g_DAGSelectedClusters[origIdx];
                     DrawIndexedCommand cmd;
                     cmd.indexNum = sc.IndexCount;

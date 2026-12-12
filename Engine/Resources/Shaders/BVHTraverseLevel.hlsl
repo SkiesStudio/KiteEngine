@@ -129,7 +129,7 @@ bool KiteBVHIsOccludedByHiZ(DAGCutConstants cut, GPUInstanceData inst, float3 bM
             (i & 4u) != 0u ? bMax.z : bMin.z);
         float4 wp = usePrev ? KiteInstanceTransformPrevPoint(inst, lp) : KiteInstanceTransformPoint(inst, lp);
         float4 clip = c0 * wp.x + c1 * wp.y + c2 * wp.z + c3 * wp.w;
-        if (!all(isfinite(clip)) || clip.w <= 1e-4f || clip.z > clip.w) {
+        if (!all(isfinite(clip)) || clip.w <= 1e-4f || clip.z <= 0 || clip.z >= clip.w) {
             return false; // Near-plane cross or invalid projection fails open
         }
         float3 ndc = clip.xyz / clip.w;
@@ -160,6 +160,8 @@ bool KiteBVHIsOccludedByHiZ(DAGCutConstants cut, GPUInstanceData inst, float3 bM
         }
     }
 
+    if (((uint)maxPx >> mip) - ((uint)minPx >> mip) > 1u ||
+        ((uint)maxPy >> mip) - ((uint)minPy >> mip) > 1u) return false;
     uint2 mipDim = max(uint2(1u, 1u), uint2(W, H) >> mip);
     uint tx0 = min((uint)minPx >> mip, mipDim.x - 1u);
     uint tx1 = min((uint)maxPx >> mip, mipDim.x - 1u);
@@ -170,6 +172,7 @@ bool KiteBVHIsOccludedByHiZ(DAGCutConstants cut, GPUInstanceData inst, float3 bM
     float z10 = KiteLoadHiZMip(mip, uint2(tx1, ty0));
     float z01 = KiteLoadHiZMip(mip, uint2(tx0, ty1));
     float z11 = KiteLoadHiZMip(mip, uint2(tx1, ty1));
+    if (!all(isfinite(float4(z00, z10, z01, z11)))) return false;
     float hizMin = min(min(z00, z10), min(z01, z11));
     if (!isfinite(hizMin) || KiteIsSkyDepth(hizMin)) {
         return false;
@@ -423,21 +426,33 @@ void CSClear(uint3 tid : SV_DispatchThreadID) {
 void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
     DAGCutConstants cut = g_CutConstants[0];
     if ((tid.x & 63u) == 0u) InterlockedAdd(g_QueueCounts[M50_SEED_GROUPS], 1u);
-    const bool compacted = u_LevelPass == 1u;
-    if (tid.x >= (compacted ? g_QueueCounts[M50_COMPACTED] : cut.Budgets.x)) return;
+    const bool retest = u_Phase != 0u;
+    const bool compacted = !retest && u_LevelPass == 1u;
+    uint count = retest ? min(g_QueueCounts[M50_DEFERRED], u_DstQueue) :
+        (compacted ? g_QueueCounts[M50_COMPACTED] : cut.Budgets.x);
+    if (tid.x >= count) return;
     InterlockedAdd(g_QueueCounts[M50_SEED_THREADS], 1u);
     uint idx = tid.x;
+    if (retest) idx = g_QueueCounts[KiteDeferredBase(cut.Budgets.x) + tid.x];
     if (compacted) idx = g_QueueCounts[KiteIDBase(cut.Budgets.x) + tid.x];
     DAGInstanceInput inp = g_DAGInputs[idx];
     GPUInstanceData inst = g_Instances[inp.InstanceIndex];
-    if (!compacted && !KiteAdmitInstance(cut, idx, inp, inst)) return;
+    if (retest) {
+        if (KiteBVHIsOccludedByHiZ(cut, inst, inst.LocalBoundsMinAndScale.xyz, inst.LocalBoundsMaxAndPad.xyz, false)) {
+            InterlockedAdd(g_QueueCounts[M50_HIZ], 1u);
+            return;
+        }
+        InterlockedAdd(g_QueueCounts[M50_VISIBLE], 1u);
+        InterlockedAdd(g_QueueCounts[M50_RECOVERED], 1u);
+    } else if (!compacted && !KiteAdmitInstance(cut, idx, inp, inst)) return;
 
     uint hierOff = inst.ClusterAndReserved.y;
     uint hierSize = inst.ClusterAndReserved.z;
     bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
     bool hasHierFlag = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u;
     bool forceDiscrete = (inp.ForceDiscreteLOD != 0u);
-    bool enableHiZ = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_HIZ) != 0u;
+    bool enableHiZ = (cut.FlagsAndArena.x & (KITE_DAG_CUT_FLAG_ENABLE_HIZ | M50_INSTANCE_HIZ)) ==
+        KITE_DAG_CUT_FLAG_ENABLE_HIZ;
     bool inArenaBounds = isDeformed ? true : (hierOff + hierSize <= cut.FlagsAndArena.y);
 
     if (!forceDiscrete && hasHierFlag && hierSize >= 64u && inArenaBounds) {
@@ -616,14 +631,19 @@ void CSPreparePhase2() {
     g_QueueCounts[1] = 0u;
     g_QueueCounts[2] = 0u;
     g_QueueCounts[3] = 0u;
-    g_QueueCounts[6] = 0u;
-    g_QueueCounts[7] = 0u;
-    g_QueueCounts[8] = 0u;
+    // SW raster consumes both phases after the second hardware raster.
+    bool instanceRetest = (g_CutConstants[0].FlagsAndArena.x & M50_INSTANCE_HIZ) != 0u;
+    if (!instanceRetest) {
+        g_QueueCounts[6] = 0u;
+        g_QueueCounts[7] = 0u;
+        g_QueueCounts[8] = 0u;
+    }
     g_QueueCounts[13] = 0u;
     g_OutIndirectCounts[14] = 0u;
     g_OutIndirectCounts[15] = 0u;
 
-    uint deferredCount = min(g_QueueCounts[4], u_MaxQueueNodes);
+    uint deferredCount = instanceRetest ? min(g_QueueCounts[M50_DEFERRED], u_DstQueue) :
+        min(g_QueueCounts[4], u_MaxQueueNodes);
     GPUBVHDispatchArg disp;
     disp.DispatchX = (deferredCount > 0u) ? ((deferredCount + 63u) >> 6u) : 0u;
     disp.DispatchY = 1u;
@@ -718,7 +738,8 @@ void CSSeedPhase2Queue(uint3 tid : SV_DispatchThreadID) {
     bool hasVPAG = ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_VPAG_STREAMING) != 0u) &&
                    ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_VPAG_STREAMING) != 0u) &&
                    !isDeformed;
-    bool enableHiZ = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_HIZ) != 0u;
+    bool enableHiZ = (cut.FlagsAndArena.x & (KITE_DAG_CUT_FLAG_ENABLE_HIZ | M50_INSTANCE_HIZ)) ==
+        KITE_DAG_CUT_FLAG_ENABLE_HIZ;
 
     uint tagBits = item.BVHNodeOrTag & KITE_BVH_QUEUE_TAG_MASK;
     if (tagBits == 0u) {
@@ -946,7 +967,8 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
     bool filterSubmesh = (inp.Reserved1 & 0x80000000u) != 0u;
     uint filterSlot = inp.Reserved1 & 0x7FFFFFFFu;
     bool enableNormalCone = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_NORMAL_CONE) != 0u;
-    bool enableHiZ = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_HIZ) != 0u;
+    bool enableHiZ = (cut.FlagsAndArena.x & (KITE_DAG_CUT_FLAG_ENABLE_HIZ | M50_INSTANCE_HIZ)) ==
+        KITE_DAG_CUT_FLAG_ENABLE_HIZ;
 
     if ((item.BVHNodeOrTag & KITE_BVH_QUEUE_LEGACY_CDAG_BIT) != 0u) {
         GPUClusterDAGHeader hdr = KiteLoadDAGHeader(g_GeometryArena, hierOff);

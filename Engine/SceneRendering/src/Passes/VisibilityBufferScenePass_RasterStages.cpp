@@ -464,6 +464,8 @@ namespace Kite::Passes {
             return;
         }
         const auto& b = *m_Owner->m_Binding;
+        m_Owner->m_DAGSelector.DeclareSelectTextures(graph, "VisBufferInstanceRetest",
+            b.CurrentHiZResources, b.FailOpenHiZResource, true);
         for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);
@@ -489,6 +491,14 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VisBufferPhase2Retest: missing binding");
         }
         m_Recorder.Reset(&context);
+        const auto& b = *m_Owner->m_Binding;
+        if (m_Owner->m_HasEligibleDraws && m_Owner->m_DAGSelector.UsesInstanceRetest()) {
+            const auto& fs = *b.FrameState;
+            if (!m_Owner->m_DAGSelector.DeclarePhase2SelectReads(*context.Graph, "VisBufferInstanceRetest",
+                    *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, fs.DeformedSkinSlice.DeformedArenaBuffer,
+                    b.VGBindings.Active ? &b.VGBindings : nullptr, fs.InstanceSlice.FoliageMetaBuffer))
+                return RenderPassResult::Failed("VisBufferInstanceRetest resource declaration failed");
+        }
         for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
@@ -521,6 +531,11 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VisBufferPhase2Retest: missing record inputs");
         }
         m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass("VisBufferInstanceRetest"))
+            return RenderPassResult::Failed("VisBufferInstanceRetest begin failed");
+        if (m_Owner->m_HasEligibleDraws && m_Owner->m_DAGSelector.UsesInstanceRetest() &&
+            !m_Owner->m_DAGSelector.RecordSelectPhase2(*context.Commands))
+            return RenderPassResult::Failed(m_Owner->m_DAGSelector.GetDiagnostic());
         for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);

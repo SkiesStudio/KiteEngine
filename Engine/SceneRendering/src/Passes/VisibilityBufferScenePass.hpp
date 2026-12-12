@@ -28,6 +28,7 @@
 #include <unordered_map>
 #include <vector>
 
+namespace Kite::Detail { struct DAGAdmission; }
 namespace Kite::Passes {
 
     struct ViewVisibilityResources {
@@ -474,7 +475,7 @@ namespace Kite::Passes {
         RenderPassResult PrepareInstancedBatches(const RenderPassContext& context,
                                                  bool useMeshShaderForFrame,
                                                  bool cutoutRasterReady,
-                                                 uint32_t maxInstances,
+                                                 Kite::Detail::DAGAdmission& capacity,
                                                  std::vector<DAGInstanceInput>& dagInputs,
                                                  std::vector<GPUInstanceBucketPatch>& bucketPatches,
                                                  uint32_t& eligibleCount,

@@ -388,7 +388,7 @@ namespace Kite {
                     m_EffectiveMaxQueueNodes, sizeof(GPUBVHQueueNode), true, RHI::RHIMemoryLocation::Device,
                     m_Desc.DebugName + "_NodeQueueB_" + std::to_string(i))) ||
                 !s.QueueCountsBuffer.Init(RHI::RHIBufferDesc::Structured(
-                    32u + (m_Desc.MaxInstances + 63u) / 64u + 2u * m_Desc.MaxInstances,
+                    32u + (m_Desc.MaxInstances + 63u) / 64u + 3u * m_Desc.MaxInstances,
                     sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
                     m_Desc.DebugName + "_QueueCounts_" + std::to_string(i))) ||
                 !s.DeferredNodeQueueBuffer.Init(RHI::RHIBufferDesc::Structured(
@@ -483,6 +483,16 @@ namespace Kite {
         uploadConst.FlagsAndArena.y = static_cast<uint32_t>(geometryArena.GetSize());
         uploadConst.FlagsAndArena.w = m_IndirectBatch.GetMaxDrawCount();
 
+        constexpr uint32_t instanceHiZ = 1u << 10;
+        uploadConst.FlagsAndArena.x &= ~instanceHiZ;
+        m_InstanceRetest = cull.RetestInstances && (uploadConst.FlagsAndArena.x & kDAGCutFlagEnableHiZ) &&
+            hiZPyramid && hiZPyramid->IsValid() && uploadConst.HiZParams.w > 0.5f &&
+            uploadConst.HiZParams.x == float(hiZPyramid->GetWidth()) &&
+            uploadConst.HiZParams.y == float(hiZPyramid->GetHeight()) &&
+            uploadConst.HiZParams.z == float(hiZPyramid->GetLevelCount());
+        if (m_InstanceRetest) uploadConst.FlagsAndArena.x |= instanceHiZ;
+        else if (cull.RetestInstances) uploadConst.FlagsAndArena.x &= ~kDAGCutFlagEnableHiZ;
+
         if (!slot.CutConstantsBuffer.UpdateData(&uploadConst, sizeof(DAGCutConstants))) {
             m_Diagnostic = "CLUSTER_DAG_SELECTOR_PREPARE: failed updating CutConstantsBuffer.";
             return false;
@@ -556,7 +566,7 @@ namespace Kite {
         const auto& activeCull = hasCull ? *cull.Metadata : m_NeutralCullMeta;
         m_ActiveCullMetaLease = activeCull.AcquireLease();
         m_ActiveCullMetaNative = activeCull.GetNative();
-        m_SeedPush = { (hasFoliage ? 1u : 0u) | (hasCull ? 2u : 0u), 1u,
+        m_SeedPush = { (hasFoliage ? 1u : 0u) | (hasCull ? 2u : 0u), std::min(cull.RetestCapacity, uploadConst.Budgets.x),
             static_cast<uint32_t>(cull.Strategy), m_EffectiveMaxQueueNodes, 0u,
             std::bit_cast<uint32_t>(cull.DefaultMinScreenSizePx), std::bit_cast<uint32_t>(cull.DistanceScale),
             std::bit_cast<uint32_t>(cull.ScreenSizeScale) };
@@ -607,6 +617,12 @@ namespace Kite {
             }
         }
 
+        if (m_InstanceRetest && (m_ActiveHistoryHiZLeases.size() != size_t(uploadConst.HiZParams.z) ||
+                                 m_ActiveCurrentHiZLeases.size() != size_t(uploadConst.HiZParams.z))) {
+            m_InstanceRetest = false;
+            uploadConst.FlagsAndArena.x &= ~(instanceHiZ | kDAGCutFlagEnableHiZ);
+            if (!slot.CutConstantsBuffer.UpdateData(&uploadConst, sizeof(uploadConst))) return false;
+        }
         if (!pool->UpdateBufferRange(slot.Space2Set, 0u, 0u, space2UAVs) ||
             !pool->UpdateBufferRange(slot.Space2Set, 1u, 0u, space2SRVs) ||
             !pool->UpdateBufferRange(slot.Space2Set, 2u, 0u, space2VGUAVs) ||
