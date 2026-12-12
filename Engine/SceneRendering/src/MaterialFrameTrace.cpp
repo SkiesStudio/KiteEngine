@@ -2,9 +2,11 @@
 #if KITE_ENABLE_PROFILER
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
+#include <atomic>
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #ifdef _WIN32
 #include <windows.h>
@@ -13,6 +15,9 @@
 
 namespace Kite {
     namespace {
+        std::mutex s_PreviewMutex;
+        std::atomic<MaterialFrameTrace*> s_Trace{nullptr};
+
         uint64_t ResidentBytes() {
 #ifdef _WIN32
             PROCESS_MEMORY_COUNTERS info{};
@@ -33,11 +38,26 @@ namespace Kite {
           m_DroppedBefore(ProfilerSession::Get().GetTotalDroppedEvents()) {
         if (!count || count > 100000) throw std::invalid_argument("Invalid trace length");
         m_Samples.reserve(count);
+        std::lock_guard lock(s_PreviewMutex);
+        if (s_Trace.load()) throw std::logic_error("Material trace already active");
+        s_Trace.store(this);
         ProfilerSession::Get().SetEnabled(true);
     }
 
     MaterialFrameTrace::~MaterialFrameTrace() {
+        std::lock_guard lock(s_PreviewMutex);
+        s_Trace.store(nullptr);
         ProfilerSession::Get().SetEnabled(m_WasEnabled);
+    }
+
+    bool MaterialFrameTrace::WantsPreview() {
+        return s_Trace.load() != nullptr;
+    }
+
+    void MaterialFrameTrace::RecordPreview(ProfilerGPUTimingFrame&& timing) {
+        std::lock_guard lock(s_PreviewMutex);
+        if (auto* trace = s_Trace.load())
+            trace->m_Previews[timing.FrameIndex].push_back(std::move(timing));
     }
 
     void MaterialFrameTrace::Record(uint64_t id, const RenderFrameDiagnostics& render, double wallMs) {
@@ -62,11 +82,18 @@ namespace Kite {
 
     bool MaterialFrameTrace::Save(const std::filesystem::path& folder) {
         Collect(m_Samples.size());
+        decltype(m_Previews) previews;
+        {
+            std::lock_guard lock(s_PreviewMutex);
+            previews.swap(m_Previews);
+        }
         std::filesystem::create_directories(folder);
         std::ofstream frames(folder / "frames.csv"), passes(folder / "passes.csv"), scopes(folder / "scopes.csv");
         frames << "frame,render_frame,backend,validation,vsync,width,height,hz,wall_ms,cpu_ms,gpu_ms,gpu_valid,"
                   "resident_bytes,vram_committed_bytes,queue_waits,pso_pending,pso_created,dropped,async_overlap\n";
-        passes << "frame,name,group,queue,cpu_ms,gpu_ms,gpu_valid\n";
+        passes << "frame,name,group,queue,cpu_ms,gpu_ms,gpu_valid,view\n";
+        std::ofstream preview(folder / "previews.csv");
+        preview << "frame,view,gpu_ms,gpu_valid\n" << std::setprecision(12);
         scopes << "frame,name,cpu_ms,calls\n";
         frames << std::setprecision(12);
         const auto& device = RHI::RHIDevice::Get();
@@ -90,9 +117,21 @@ namespace Kite {
                    << ',' << f.TotalCPUMs << ',' << gpu.TotalGPUTimeMs << ',' << valid << ',' << sample.Resident
                    << ',' << gpu.VRAMCommittedBytes << ',' << sample.Waits << ',' << sample.Pending << ',' << created
                    << ',' << f.DroppedEvents << ',' << gpu.AsyncQueueOverlapRatio << '\n';
-            for (const auto& p : gpu.Passes)
-                passes << sample.Id << ',' << Escape(p.Name) << ',' << Escape(p.Group) << ',' << Escape(p.Queue)
-                       << ',' << p.CPUTimeMs << ',' << p.GPUTimeMs << ',' << p.GPUValid << '\n';
+            auto writePasses = [&](const ProfilerGPUTimingFrame& view, size_t index) {
+                for (const auto& p : view.Passes)
+                    passes << sample.Id << ',' << Escape(p.Name) << ',' << Escape(p.Group) << ',' << Escape(p.Queue)
+                           << ',' << p.CPUTimeMs << ',' << p.GPUTimeMs << ',' << p.GPUValid << ',' << index << '\n';
+            };
+            writePasses(gpu, 0);
+            size_t index = 0;
+            if (const auto it = previews.find(sample.Id); it != previews.end()) {
+                for (const auto& view : it->second) {
+                    ++index;
+                    ok &= view.Valid && view.TotalGPUTimeMs > 0 && !view.Passes.empty();
+                    preview << sample.Id << ',' << index << ',' << view.TotalGPUTimeMs << ',' << view.Valid << '\n';
+                    writePasses(view, index);
+                }
+            }
             std::map<std::string, std::pair<int64_t, unsigned>> totals;
             for (const auto& s : f.Scopes) {
                 if (!s.Name) continue;
@@ -102,11 +141,14 @@ namespace Kite {
             }
             for (const auto& [name, total] : totals)
                 scopes << sample.Id << ',' << Escape(name) << ',' << total.first / 1e6 << ',' << total.second << '\n';
+            const auto found = totals.find("Editor::AssetPreview");
+            ok &= index == (found == totals.end() ? 0u : found->second.second);
         }
         frames.close();
         scopes.close();
         passes.close();
-        return frames && scopes && passes && ok;
+        preview.close();
+        return frames && scopes && passes && preview && ok;
     }
 }
 #endif

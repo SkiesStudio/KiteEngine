@@ -45,6 +45,8 @@ The master POM instance versus flat synthetic fixture measured 120 dB on D3D12 a
 
 ## Follow-up before promotion
 
+The later [M52 Wave 0 investigation](M52_WAVE0.md#cooker-exit) reproduces the teardown failure, captures the stack and verifies the fix with empty and warm shader caches on the descendant branch. The original integration revision and its decision remain unchanged.
+
 1. **R01–R04 · Reproduce teardown.** Direct `KiteCookerLintTests.exe` ended with `0xC0000409` immediately after a shutdown rejection. The [guard](../../Engine/Scene/src/ScriptHotReloadManager.cpp#L395) also logged on successful Cooker, Studio, master import and collection/instance tests. This correlation is insufficient to attribute the crash. Capture first-failure stack and lifetime order with isolated empty and warm caches. Compare mainline, M50 and candidate before assigning ownership. Require clean exits, no shutdown error and repeatable cold and warm results.
 2. **R02 · Improve observation.** Verbose output separates shader compilation from silence. Investigate the CTest wall limit and cold shader workload independently of the watchdog. Keep failures visible. The GPU log includes pipeline cache misses, feature-query warnings and unused Vulkan vertex attributes. Check these separately from the zero NRI error count.
 3. **R16 and R21–R24 · Preserve scope.** Debug integration, cross-vendor hardware, interactive desktop review, matched UE5 rendering, the long M50 traversal and the full Shipping export matrix on this candidate were **NOT RUN**. Use the [M52 gates](../milestones/MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/ARCHITECTURE.md#5-performance-and-release-decisions) before any performance or release claim.

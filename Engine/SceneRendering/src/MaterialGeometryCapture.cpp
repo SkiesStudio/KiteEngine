@@ -1,5 +1,6 @@
 #include <Kite/MaterialGeometryCapture.hpp>
 #include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderService.hpp>
 #include <Kite/VisBufferSWRasterizer.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <cmath>
@@ -9,6 +10,11 @@
 #include <iomanip>
 
 namespace Kite {
+    bool MaterialGeometryCapture::Read(RenderService& service, RHI::RHITexture& target, bool tessellated) {
+        auto* renderer = service.GetSceneRendererForTest();
+        return renderer && Read(*renderer, target, tessellated);
+    }
+
     bool MaterialGeometryCapture::Read(RHISceneRenderer& renderer, RHI::RHITexture& target, bool tessellated) {
         using namespace RHI;
         *this = {};

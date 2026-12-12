@@ -5,6 +5,7 @@
 #include "Passes/VSMShadowRaster.hpp"
 
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/RHI/RHIQueueTiming.hpp>
 #include <Kite/Log.hpp>
 
 #include <chrono>
@@ -50,7 +51,15 @@ namespace Kite {
                     m_ScratchPassName.assign(passName);
                     m_ViewCtx->Diagnostics().BeginPass(m_ScratchPassName);
                 }
-                if (m_RecordTimestamps && m_BeginFn && commands.GetQueueType() == RHI::RHIQueueType::Graphics) {
+                // PrepareForQueueSwitch closes the observed pass before submitting
+                // its command buffer. The final graphics batch joins compute
+                // before Export copies the completed query range to readback.
+                m_TimedPass = m_RecordTimestamps && m_BeginFn && m_EndFn &&
+                    m_ViewCtx && m_ViewCtx->Commands() == &commands &&
+                    (commands.GetQueueType() == RHI::RHIQueueType::Graphics ||
+                     (commands.GetQueueType() == RHI::RHIQueueType::AsyncCompute &&
+                      m_Device && SupportsComputePassTimestamps(*m_Device)));
+                if (m_TimedPass) {
                     m_BeginFn(m_Ctx, passName);
                 }
             }
@@ -71,12 +80,11 @@ namespace Kite {
                 const uint64_t trianglesSub = deltaU64(endCounters.TrianglesSubmitted, m_StartCounters.TrianglesSubmitted);
                 const uint64_t primitivesSub = deltaU64(endCounters.PrimitivesSubmitted, m_StartCounters.PrimitivesSubmitted);
 
-                if (m_RecordTimestamps && m_EndFn && commands.GetQueueType() == RHI::RHIQueueType::Graphics) {
+                if (m_TimedPass) {
                     m_EndFn(m_Ctx, cpuMs, drawCalls, indirectDraws, dispatches, trianglesSub, primitivesSub);
-                } else if (m_RecordTimestamps && m_NonGfxFn && commands.GetQueueType() != RHI::RHIQueueType::Graphics) {
-                    const std::string_view queueName = (commands.GetQueueType() == RHI::RHIQueueType::AsyncCompute)
-                        ? std::string_view("AsyncCompute")
-                        : std::string_view("AsyncCopy");
+                } else if (m_RecordTimestamps && m_NonGfxFn) {
+                    const std::string_view queueName = commands.GetQueueType() == RHI::RHIQueueType::AsyncCompute
+                        ? "AsyncCompute" : commands.GetQueueType() == RHI::RHIQueueType::Graphics ? "Graphics" : "AsyncCopy";
                     m_NonGfxFn(m_Ctx, passName, queueName, cpuMs, dispatches);
                 }
                 if (m_Device) {
@@ -104,6 +112,7 @@ namespace Kite {
             ViewContext* m_ViewCtx = nullptr;
             uint64_t m_FrameIndex = 0;
             bool m_RecordTimestamps = false;
+            bool m_TimedPass = false;
             BeginFn m_BeginFn = nullptr;
             EndFn m_EndFn = nullptr;
             NonGfxFn m_NonGfxFn = nullptr;

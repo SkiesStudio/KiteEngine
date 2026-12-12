@@ -67,6 +67,7 @@ namespace {
         std::filesystem::path GeometryDir;
         std::string Backend = "both";
         bool Serial = false;
+        bool DisableTessellation = false;
         uint32_t Width = 1280u;
         uint32_t Height = 720u;
         uint32_t TimedFrames = 24u;
@@ -655,7 +656,7 @@ namespace {
         settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
         settings.EnableBindlessMaterials = true;
         if (opts.Serial) settings.EnableAsyncCompute = false;
-        settings.EnableNaniteTessellation = true;
+        settings.EnableNaniteTessellation = !opts.DisableTessellation;
         settings.NaniteTessellationTargetEdgePx = 2.5f;
         settings.NaniteTessellationMaxSubdiv = 5u;
         settings.NaniteTessellationFadeStart = 18.0f;
@@ -771,8 +772,9 @@ namespace {
         res.DeltaActiveParamBlocks = (bindlessEnd.ActiveParamBlocks >= bindlessStart.ActiveParamBlocks)
             ? (bindlessEnd.ActiveParamBlocks - bindlessStart.ActiveParamBlocks) : 0u;
 
-        res.Passed &= Check(res.TessellationActive && res.TessellatedInstances >= 1u,
-                            std::string(tag) + ": Nanite Tessellation must stay active during M51 scorecard");
+        res.Passed &= Check(opts.DisableTessellation ? !res.TessellationActive
+                            : res.TessellationActive && res.TessellatedInstances >= 1u,
+                            std::string(tag) + ": Nanite tessellation did not match the requested control");
         if (rayQueryReady) {
             res.Passed &= Check(lastDiag.RayTracingTelemetry.ShadowPassActive,
                                 std::string(tag) + ": RayQuery shadow pass must activate when hardware supports RayQuery");
@@ -819,13 +821,35 @@ namespace {
                     std::cout << "[geometry] " << tag << "/" << source << " tess=" << enabled << " route=" << route
                               << " generated=" << result.Generated << " rasterized=" << result.Rasterized
                               << " written=" << result.Written << "\n";
-                    return wrote && route.starts_with("Visibility") && diag.NaniteTelemetry.TessellationActive == enabled;
+                    return wrote && result.MatchesRoute(route, "VisibilityIndexedIndirect", enabled) &&
+                           diag.NaniteTelemetry.TessellationActive == enabled;
                 };
                 MaterialGeometryCapture off, on;
                 const bool baseOk = capture(false, off);
                 const bool tessOk = capture(true, on);
                 res.Passed &= Check(baseOk && tessOk && on.ProvesDisplacement(off),
                                     std::string(tag) + ": missing route, counters or displaced depth on " + path.filename().string());
+                if (source == 1) {
+                    // A thumbnail is ineligible for visibility rendering even
+                    // when the same mesh and backend support the requested route.
+                    auto thumb = settings;
+                    thumb.EnableNaniteTessellation = false;
+                    thumb.EnableRayTracing = thumb.EnableRTShadows = false;
+                    renderer.RenderWorldView(single, cam, &col, &dep, thumb, nullptr, {}, true, RenderViewKind::Thumbnail);
+                    const auto& actual = renderer.GetLastEffectiveViewRoute();
+                    const auto& route = renderer.GetDiagnostics().GetFrame().EffectiveRoute.EffectiveGeometryRoute;
+                    MaterialGeometryCapture fallback;
+                    const bool captured = renderer.WasLastRenderSuccessful() &&
+                        fallback.Read(renderer, dep, false) &&
+                        fallback.Write(path / "fallback", cam.GetProjectionMatrixZO(), route, instance.MaterialIndex,
+                                       tex.ExplicitHeight && tex.ExplicitHeight->IsValid());
+                    std::cout << "[geometry] " << tag << " thumbnail=" << route
+                              << " reason=" << actual.GeometryReason << "\n";
+                    res.Passed &= Check(captured && !actual.GeometryReason.empty() &&
+                        fallback.MatchesRoute(route, "GPUCulledIndexedIndirectLOD", false) &&
+                        !fallback.MatchesRoute(route, "VisibilityIndexedIndirect", false),
+                        std::string(tag) + ": thumbnail must reject the requested visibility route");
+                }
             }
         }
         const uint64_t valEnd = GetRHIValidationErrorCount();
@@ -858,6 +882,7 @@ int main(int argc, char** argv) {
         else if (arg == "--gpu") opts.RunGPU = true;
         else if (arg == "--no-validation") opts.EnableValidation = false;
         else if (arg == "--serial") opts.Serial = true;
+        else if (arg == "--control-no-tess") opts.DisableTessellation = true;
         else if (arg == "--trace-dir" && i + 1 < argc) opts.TraceDir = argv[++i];
         else if (arg == "--geometry-dir" && i + 1 < argc) opts.GeometryDir = argv[++i];
         else if (arg == "--backend" && i + 1 < argc) opts.Backend = argv[++i];
@@ -872,6 +897,7 @@ int main(int argc, char** argv) {
         }
     }
     if (!opts.GeometryDir.empty() && !opts.RunGPU) return 2;
+    if (opts.DisableTessellation && (opts.TraceDir.empty() || !opts.GeometryDir.empty())) return 2;
     if (opts.Backend != "both" && opts.Backend != "dx12" && opts.Backend != "vulkan") return 2;
     if (!opts.TraceDir.empty() && (!opts.RunGPU || !KITE_ENABLE_PROFILER)) return 2;
     if (!opts.CpuOnly && !opts.RunGPU) {

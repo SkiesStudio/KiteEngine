@@ -46,7 +46,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M49 GPU Heightfield Terrain, Staging Ring & Real-Time Deformation *(Completed & Verified — [Scorecard](../reviews/M49_GPU_TERRAIN_SCORECARD.md) · [Closure](../reviews/M49_CLOSURE_REPORT.md))* | 78 | [Plan](MILESTONE_49_GPU_TERRAIN_CLIPMAP_AND_DEFORM/PLAN.md) | [Architecture](MILESTONE_49_GPU_TERRAIN_CLIPMAP_AND_DEFORM/ARCHITECTURE.md) |
 | M50 Open-World 5-Tier Culling, Live World Partition Streaming & Static Mesh HLOD *(In progress — Post-`M22`/`M29`/`M43`/`M44`/`M45`/`M49`)* | 79 | [Plan](MILESTONE_50_OPEN_WORLD_CULLING_STREAMING_AND_STATIC_HLOD/PLAN.md) | [Architecture](MILESTONE_50_OPEN_WORLD_CULLING_STREAMING_AND_STATIC_HLOD/ARCHITECTURE.md) |
 | M51 Material System 3.0 · Waves 0–9 delivered · [Scorecard](../reviews/M51_MATERIAL_SYSTEM_SCORECARD.md) · [Closure](../reviews/M51_CLOSURE_REPORT.md) · [Gap review](../reviews/M51_MATERIAL_GAP_REVIEW.md) | 80 | [Plan](MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md) | [Architecture](MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md) |
-| M52 Material quality, performance and authoring · Proposed · 6 waves, 24 commits | 81 | [Plan](MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/PLAN.md) | [Architecture](MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/ARCHITECTURE.md) |
+| M52 Material quality, performance and authoring · [Wave 0 evidence](../reviews/M52_WAVE0.md) · 4/24 commits · promotion on hold | 81 | [Plan](MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/PLAN.md) | [Architecture](MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 

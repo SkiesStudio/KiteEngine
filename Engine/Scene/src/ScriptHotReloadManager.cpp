@@ -27,7 +27,9 @@ namespace Kite {
     }
 
     ScriptHotReloadManager::~ScriptHotReloadManager() {
-        Shutdown();
+        // The singleton can outlive the job system in tools that never load scripts.
+        // Only an actual unload needs the owner-thread checks in Shutdown().
+        if (m_ModuleHandle) Shutdown();
     }
 
     std::filesystem::path ScriptHotReloadManager::ResolveSourceDllPath(const std::filesystem::path& requestedPath) const {

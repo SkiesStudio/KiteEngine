@@ -30,6 +30,7 @@
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include <Kite/Log.hpp>
+#include <Kite/MaterialFrameTrace.hpp>
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/PhysicsScene.hpp>
@@ -105,11 +106,13 @@ namespace Kite {
                         result.Passes.push_back({meta.Name, 0.0, DiagnosticValidity::Unavailable});
                         continue;
                     }
+                    // A compute duration uses two ticks on its own queue. The
+                    // graphics frame boundaries have a different time origin.
                     const bool measured = result.Validity == DiagnosticValidity::Valid &&
                         meta.EndQuery < slot.QueryCount &&
-                        values[meta.StartQuery] >= values[0] &&
-                        values[meta.EndQuery] <= values[1] &&
-                        values[meta.EndQuery] >= values[meta.StartQuery];
+                        values[meta.EndQuery] >= values[meta.StartQuery] &&
+                        (meta.Queue == "AsyncCompute" ? values[meta.EndQuery] != 0 :
+                         values[meta.StartQuery] >= values[0] && values[meta.EndQuery] <= values[1]);
                     result.Passes.push_back({meta.Name,
                         measured ? duration(values[meta.StartQuery], values[meta.EndQuery]) : 0.0,
                         measured ? DiagnosticValidity::Valid : DiagnosticValidity::Unknown});
@@ -121,6 +124,7 @@ namespace Kite {
                     result.Passes.push_back({meta.Name, 0.0, DiagnosticValidity::Invalid});
                 }
             }
+            const bool preview = slot.Context && slot.Context->GetInput().Kind == RenderViewKind::AssetPreview;
             if (slot.Context) {
                 slot.Context->Diagnostics().SetFrameGPUTime(result.Milliseconds, result.Validity, slot.ProfilerFrameIndex);
             }
@@ -164,10 +168,11 @@ namespace Kite {
                     profPass.GPUValid = (timing.Validity == DiagnosticValidity::Valid);
                     profFrame.Passes.push_back(std::move(profPass));
                 }
-                ProfilerSession::Get().AttachGPUTimingFrame(profFrame);
+                if (preview) MaterialFrameTrace::RecordPreview(std::move(profFrame));
+                else ProfilerSession::Get().AttachGPUTimingFrame(profFrame);
             }
 #endif
-            if (!hasNewResult || result.Completion.Value > newest.Completion.Value) {
+            if (!preview && (!hasNewResult || result.Completion.Value > newest.Completion.Value)) {
                 newest = std::move(result);
                 hasNewResult = true;
             }
@@ -280,6 +285,7 @@ namespace Kite {
         auto& meta = slot.Passes.emplace_back();
         meta.Name = AcquireTimestampPassName(name);
         meta.Group = ClassifyRenderPassGroup(name);
+        if (Commands().GetQueueType() == RHIQueueType::AsyncCompute) meta.Queue = "AsyncCompute";
         if (slot.QueryCount + 2 <= MaxGPUTimestampQueries) {
             meta.HasQuery = true;
             meta.StartQuery = slot.QueryCount;
@@ -837,6 +843,11 @@ namespace Kite {
 
         if (!isSubCapture && viewKind == RenderViewKind::Main) {
             BeginGPUTimestampFrame(profilerFrameIndex);
+#if KITE_ENABLE_PROFILER
+        } else if (!isSubCapture && viewKind == RenderViewKind::AssetPreview &&
+                   overrides && overrides->ProfilerFrameIndex && MaterialFrameTrace::WantsPreview()) {
+            BeginGPUTimestampFrame(overrides->ProfilerFrameIndex);
+#endif
         } else {
             m_ActiveGPUTimestampSlot = static_cast<size_t>(-1);
             m_ActivePassEndQuery = UINT32_MAX;

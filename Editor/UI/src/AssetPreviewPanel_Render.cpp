@@ -9,8 +9,10 @@
 #include <Kite/LightingComponents.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MaterialPreviewEnvironment.hpp>
+#include <Kite/MaterialFrameTrace.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PlatformUtils.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/RHIMeshRegistry.hpp>
 #include <Kite/RenderService.hpp>
@@ -167,6 +169,7 @@ namespace Kite {
                                               RHI::RHITexture* depthTarget,
                                               const std::shared_ptr<RHI::RHIViewTargets>& viewTargets) {
         if (!m_HasAsset) return false;
+        KITE_PROFILE_SCOPE_CAT("Editor::AssetPreview", "Render");
         PollMaterialTexturePreload();
 
         if (m_SceneNeedsRebuild || !m_PreviewScene) {
@@ -212,6 +215,10 @@ namespace Kite {
 
         ViewRequest request;
         request.Kind = RenderViewKind::AssetPreview;
+#if KITE_ENABLE_PROFILER
+        if (MaterialFrameTrace::WantsPreview())
+            request.ProfilerFrameIndex = ProfilerSession::Get().GetCurrentFrameIndex();
+#endif
         request.Width = std::max(1u, static_cast<uint32_t>(width));
         request.Height = std::max(1u, static_cast<uint32_t>(height));
         request.Camera = camera;

@@ -1,6 +1,7 @@
 #include "EditorRenderContext.hpp"
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHIObjectPicker.hpp>
@@ -355,6 +356,7 @@ namespace Kite {
         constexpr uint32_t kMaxWaitMs = 120000u;
         uint32_t waitedMs = 0u;
         while (m_Worker->GetInFlightCount() >= 2u) {
+            KITE_PROFILE_SCOPE_CAT("Editor::WaitForRenderSlot", "Render");
             const bool slotAvailable = m_Worker->WaitForAvailableSlot(kWaitSliceMs);
             if (!PollCompletedResults(true)) return false;
             if (!m_Worker->IsRunning()) break;

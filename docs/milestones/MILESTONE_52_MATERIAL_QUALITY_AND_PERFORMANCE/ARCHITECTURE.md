@@ -1,8 +1,8 @@
 # M52 · Material quality, performance and authoring architecture
 
-**Proposed · Phase 81** · [Implementation plan](PLAN.md) · [Review and UE5 comparisons](../../reviews/M51_MATERIAL_GAP_REVIEW.md) · [M51 contracts](../MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md)
+**Phase 81 · Wave 0 baseline** · [Implementation plan](PLAN.md) · [First measurements](../../reviews/M52_WAVE0.md) · [Review and UE5 comparisons](../../reviews/M51_MATERIAL_GAP_REVIEW.md) · [M51 contracts](../MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md)
 
-The thresholds below are proposed engineering targets. The integration run checks existing behavior. It cannot establish these new gates. Record the final thresholds and fixture manifest at R04 before optimizing. Any subsequent threshold change needs a new revision and a comparison against the original target.
+R04 freezes the engineering targets in §4 and §5 at their original values. The [first evidence set](../../reviews/M52_WAVE0_EVIDENCE.json) identifies fixtures, configuration, trace hashes and exclusions. Any subsequent threshold change needs a new revision and a comparison against the original target. Missing comparisons remain open.
 
 ## 1. Ownership and boundaries
 
@@ -92,7 +92,7 @@ Exercise flat assets, graph masters and derived instances with identical map bin
 2. **UE5 comparison.** Pin engine version, render path, mesh and tangent basis, camera, UV, map hashes, world units, light geometry, environment, exposure, working space, display transform and output size. Record deviations and raw buffers where possible. Mark the comparison unavailable if the setup cannot be reproduced.
 3. **Kite regression set.** Publish approved lossless images with masks and depth. Keep per-route baselines for intentional differences. Review reference changes independently of code changes. Never promote the candidate image automatically.
 
-| Gate | Proposed measurement | Failure condition |
+| Gate | Frozen measurement | Failure condition |
 |---|---|---|
 | Source channels | Check known unlit inputs at texel centers before tonemapping. | Error above one 8-bit code value for uncompressed 8-bit source or above declared source quantization. |
 | Calibration | Uniform linear 18% gray and white reference cards under the locked unlit path. Check a gray ball and chrome sphere with the same HDRI and exposure in all views. | Linear gray differs by more than 0.005, or display transfer applied twice. Missing reference metadata blocks comparison. |
@@ -108,7 +108,7 @@ Ship the measured fixture deltas and reviewer decision separately. Quality accep
 
 **R13–R16 and R21–R24.** The following initial budgets apply to a matched machine and workload. Keep a quality comparison beside every time saving.
 
-| Profile | Proposed acceptance |
+| Profile | Frozen acceptance |
 |---|---|
 | Light editor, Release | For the agreed 180 FPS scene on the reference RTX 3070, uncap presentation, target median frame time ≤5.56 ms and p95 ≤6.94 ms. Require matched settings and report the capped run separately. |
 | Debug editor | Compare to the matched pre-change Debug baseline with the same validation and debugger state. Bound median and p95 regression to 10% each. Identify the dominant wait or pass if 23 ms at rest reproduces. Do not infer Debug targets from Release. |

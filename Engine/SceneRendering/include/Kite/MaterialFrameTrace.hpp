@@ -2,6 +2,7 @@
 #include <Kite/Profiler.hpp>
 #include <Kite/RenderDiagnostics.hpp>
 #include <filesystem>
+#include <map>
 #include <vector>
 
 #if KITE_ENABLE_PROFILER
@@ -16,6 +17,10 @@ namespace Kite {
         MaterialFrameTrace& operator=(const MaterialFrameTrace&) = delete;
         KITE_API void Record(uint64_t id, const RenderFrameDiagnostics& render, double wallMs = 0);
         KITE_API bool Save(const std::filesystem::path& folder);
+        // Called on the render owner. Secondary views must never overwrite the
+        // main GPU timing attached to the same profiler frame.
+        KITE_API static bool WantsPreview();
+        static void RecordPreview(ProfilerGPUTimingFrame&& timing);
         bool Full() const { return m_Samples.size() == m_Count; }
     private:
         struct Sample {
@@ -30,6 +35,7 @@ namespace Kite {
         uint64_t m_DroppedBefore;
         size_t m_Collected = 0;
         std::vector<Sample> m_Samples;
+        std::map<uint64_t, std::vector<ProfilerGPUTimingFrame>> m_Previews;
     };
 }
 #endif

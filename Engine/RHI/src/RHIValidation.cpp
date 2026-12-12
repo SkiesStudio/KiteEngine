@@ -1,4 +1,6 @@
 #include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIQueueTiming.hpp>
+#include <vector>
 #include <cstring>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -12,6 +14,49 @@
 #endif
 
 namespace Kite::RHI {
+    bool SupportsComputePassTimestamps(const RHIDevice& device) {
+        if (!device.IsNativeReady() || !device.HasHardwareComputeQueue() ||
+            !device.GetCapabilities().SupportsTimestampQueries) return false;
+#if defined(_WIN32)
+        const auto query = [&]() {
+            auto* queue = device.GetComputeQueue();
+            if (device.GetBackend() == RHIType::Direct3D12) {
+                auto* native = static_cast<ID3D12CommandQueue*>(device.GetNRICore().GetQueueNativeObject(queue));
+                UINT64 hz = 0;
+                return native && SUCCEEDED(native->GetTimestampFrequency(&hz)) && hz != 0 &&
+                       hz == device.GetCapabilities().TimestampFrequencyHz;
+            }
+            if (device.GetBackend() != RHIType::Vulkan) return false;
+            const auto& vk = device.GetNRIWrapperVK();
+            if (!vk.GetInstanceProcAddrVK || !vk.GetInstanceVK || !vk.GetPhysicalDeviceVK ||
+                !vk.GetQueueFamilyIndexVK) return false;
+            auto& dev = *device.GetNRIDevice();
+            auto loader = reinterpret_cast<PFN_vkGetInstanceProcAddr>(vk.GetInstanceProcAddrVK(dev));
+            if (!loader) return false;
+            auto props = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+                loader(static_cast<VkInstance>(vk.GetInstanceVK(dev)), "vkGetPhysicalDeviceQueueFamilyProperties"));
+            if (!props) return false;
+            auto physical = static_cast<VkPhysicalDevice>(vk.GetPhysicalDeviceVK(dev));
+            uint32_t count = 0;
+            props(physical, &count, nullptr);
+            std::vector<VkQueueFamilyProperties> families(count);
+            props(physical, &count, families.data());
+            const auto index = vk.GetQueueFamilyIndexVK(*queue);
+            // Narrow counters can wrap during a frame. Do not report them as 64-bit timings.
+            return index < count && families[index].timestampValidBits == 64;
+        };
+        thread_local uint64_t cachedEpoch = 0;
+        thread_local bool supported = false;
+        if (cachedEpoch != device.GetEpoch()) {
+            supported = query();
+            cachedEpoch = device.GetEpoch();
+        }
+        return supported;
+#else
+        return false;
+#endif
+    }
+
     nri::FormatSupportBits RHIDevice::GetTextureFormatSupport(nri::Format format) const {
         if (!IsNativeReady()) return nri::FormatSupportBits::UNSUPPORTED;
         auto support = m_NRI.Core.GetFormatSupport(*m_Device, format);

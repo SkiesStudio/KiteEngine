@@ -2,7 +2,7 @@
 
 **Phase 81** · [Roadmap](../../../ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [M51 feature ledger](../MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md#L133) · [Baseline review](../../reviews/M51_MATERIAL_GAP_REVIEW.md) · [M50/M51 integration results](../../reviews/M50_M51_INTEGRATION_CHECK.md)
 
-**Proposed only · 0/24 implementation commits · Waves 0–5**. The mainline review starts at `c0b50b75`. The integration candidate `a3efa81d` includes M50 at `6605f4c1` and ten M51 cherry-picks. M50 remains on hold under its [own scorecard](../../reviews/M50_OPEN_WORLD_SCORECARD.md). The [Part II closure](../../reviews/M51_CLOSURE_REPORT.md) describes the feature delivery at `97ea4d23`. The subsequent editor preview change and the checks below need independent evidence. [Architecture §2–5](ARCHITECTURE.md#2-reproducible-measurement) defines the pass criteria. No build, visual, compatibility or performance gate below is credited by this plan.
+**Wave 0 implemented · 4/24 commits · promotion on hold**. See the [measurement report](../../reviews/M52_WAVE0.md) and [per-run evidence](../../reviews/M52_WAVE0_EVIDENCE.json) for coverage and unresolved checks. The mainline review starts at `c0b50b75`. The integration candidate `a3efa81d` includes M50 at `6605f4c1` and ten M51 cherry-picks. M50 remains on hold under its [own scorecard](../../reviews/M50_OPEN_WORLD_SCORECARD.md). The [Part II closure](../../reviews/M51_CLOSURE_REPORT.md) describes feature delivery at `97ea4d23`. [Architecture §2–5](ARCHITECTURE.md#2-reproducible-measurement) defines the pass criteria. Commit counts track implementation only.
 
 **First deliverable.** Match the scale and depth of the Quixel Grass reference under controlled conditions with predictable cost. A good result on the sphere must carry over to a plane, a scene object, and terrain. The supplied storefront image is an art reference. A claim about matching UE requires a separately reproducible UE capture with the same content and documented setup.
 
@@ -15,7 +15,7 @@
 
 ## 1. Implementation order
 
-Each row is one proposed reviewable commit with its own test or evidence. The planning commit is excluded. An unproven optimization becomes a measurement report and regression test, with a documented decision to leave behavior unchanged. Finish the preceding wave before promoting the next. Independent experiments may share a frozen input manifest. Never commit licensed source packs, private screenshots, absolute workstation paths, or generated output directories.
+Each row is one reviewable commit with its own test or evidence. The planning commit is excluded. An unproven optimization becomes a measurement report and regression test, with a documented decision to leave behavior unchanged. Finish the preceding wave before promoting the next. Independent experiments may share a frozen input manifest. Never commit licensed source packs, private screenshots, absolute workstation paths, or generated output directories.
 
 | Wave | Priority | Checkpoints | Required outcome | Earlier requirements |
 |---|---|---|---|---|
@@ -26,9 +26,11 @@ Each row is one proposed reviewable commit with its own test or evidence. The pl
 | 4 · Authoring | P1 | R17–R20 | Reusable layers and trustworthy diagnostics | C51-22–29 |
 | 5 · Integration | P1 | R21–R24 | Streaming, shipping, adoption and final evidence | C51-07–12, 25–30 |
 
-## 2. Proposed commits and acceptance
+## 2. Commits and acceptance
 
 ### Wave 0 · Capture the baseline before changing behavior
+
+R01 `ceb90601`, R02 `4a6e9043`, R03 `bf8b840b` and R04 (the [evidence report](../../reviews/M52_WAVE0.md) commit) establish the first baseline. Keep the remaining checks in the report open before promotion. R05–R24 are pending.
 
 | ID | Commit scope | Evidence required before merge |
 |---|---|---|

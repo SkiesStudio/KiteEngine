@@ -16,6 +16,8 @@
 #include <Kite/Package.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/Project.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
 #include <Kite/ProjectCooker.hpp>
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/Scene.hpp>
@@ -1352,7 +1354,7 @@ namespace {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     bool ok = true;
     ok &= TestCleanBaselineAndProjectRoundTrip();
     ok &= TestG001InvalidAndNonManifoldGeometry();
@@ -1376,6 +1378,16 @@ int main() {
     extern bool RunModularImporterTests();
     ok &= RunModularImporterTests();
 
+    // A cache miss can leave a DXC worker alive until DLL teardown.
+    // Keep the comparison explicit, including the selected order in the log.
+    const bool defer = argc == 2 && std::string(argv[1]) == "--diagnose-deferred-dxc-exit";
+    std::cout << "[CookerLint] DXC shutdown=" << (defer ? "deferred" : "explicit") << std::endl;
+    if (!defer) {
+        auto& compiler = Kite::RHI::RHIShaderCompiler::Get();
+        if (compiler.IsInitialized()) compiler.Shutdown();
+        ok &= !compiler.IsInitialized();
+    }
+    ok &= !Kite::ScriptHotReloadManager::Get().IsLoaded();
     Kite::Log::Shutdown();
 
     if (!ok) {

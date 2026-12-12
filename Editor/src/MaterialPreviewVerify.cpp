@@ -8,7 +8,6 @@
 #include <Kite/Layer.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MaterialGeometryCapture.hpp>
-#include <Kite/RHISceneRenderer.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderContracts.hpp>
@@ -133,16 +132,15 @@ namespace Kite {
                     MaterialGeometryCapture capture;
                     bool captured = false;
                     auto read = [&] {
-                        auto* renderer = RenderService::Get().GetSceneRendererForTest();
                         auto* depth = m_Targets->Get(RHI::RHIViewTarget::Depth);
-                        captured = renderer && depth && capture.Read(*renderer, *depth, wantsTess);
+                        captured = depth && capture.Read(RenderService::Get(), *depth, wantsTess);
                     };
                     if (!ImGuiLayer::ExecuteOnActiveOwnerThread(read)) read();
                     auto sidecar = m_OutputPath;
                     sidecar.replace_extension(".geometry");
                     if (!captured || !capture.Write(sidecar, m_Panel.GetLastPreviewProjection(), route,
                             m_Panel.GetLastMaterialIndex(), m_Panel.PreviewMapsPresent()) ||
-                        route != m_ExpectedGeometry || (wantsTess && (!capture.HasCounters || !capture.Rasterized)))
+                        !capture.MatchesRoute(route, m_ExpectedGeometry, wantsTess))
                         throw std::runtime_error("VerifyMaterialPreview: geometry or map check failed, actual=" + route);
                 }
                 KITE_INFO("VerifyMaterialPreview PASS: asset={0} output={1} route={2} ibl={3} relief={4} ({5})",
