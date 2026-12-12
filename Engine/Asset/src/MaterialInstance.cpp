@@ -140,7 +140,12 @@ namespace {
     std::map<std::string, std::string> CollectMasterTextureParams(const MaterialGraphDocument& doc) {
         std::map<std::string, std::string> texParams;
         for (const auto& node : doc.Nodes) {
-            if (node.Type != "TextureParameter2D") continue;
+            if (node.Type != "TextureParameter2D" &&
+                node.Type != "ParallaxOcclusionMapping" &&
+                node.Type != "TriplanarSample" &&
+                node.Type != "SampleTexture2DLOD") {
+                continue;
+            }
             std::string paramName;
             if (const auto* prop = FindNodeProp(node.Properties, "parameterName")) {
                 if (const auto* s = std::get_if<std::string>(&prop->Value)) paramName = *s;

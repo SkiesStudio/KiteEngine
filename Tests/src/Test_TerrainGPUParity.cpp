@@ -213,8 +213,8 @@ bool Test_TerrainSplatBlendCompileAndGPUResolve() {
     const MaterialGraphDocument doc = BuildTerrainSplatGraph();
     ok &= VerifySplatDocumentLoweringAndCompile(doc, "CustomTerrainGraph");
 
-    ok &= Check(BuiltinMasterMaterials::ListBuiltinPaths().size() == 4u,
-                "Public BuiltinMasterMaterials catalog must remain 4 paths");
+    ok &= Check(BuiltinMasterMaterials::ListBuiltinPaths().size() == 6u,
+                "Public BuiltinMasterMaterials catalog must remain 6 paths");
     ok &= Check(BuiltinMasterMaterials::IsBuiltinPath(BuiltinMasterMaterials::kTerrainSplat),
                 "BuiltinMasterMaterials::IsBuiltinPath must recognize builtin://terrain/M_TerrainSplat");
     const MaterialGraphDocument* builtinTerrainDoc =

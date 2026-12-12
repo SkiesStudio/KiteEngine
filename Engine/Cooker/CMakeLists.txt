@@ -7,7 +7,7 @@ add_library(KiteCookerLib STATIC
     src/AssetLinter_Animation.cpp
     src/AssetLinter_Atmosphere.cpp
     src/AssetLinter_OpenWorld.cpp
-    src/AssetLinter_M51.cpp
+    src/AssetLinter_Material.cpp
     src/AssetLinter_Nanite.cpp
     src/AssetLinter_RayTracing.cpp
     src/AssetLinter_Terrain.cpp
@@ -32,7 +32,7 @@ add_library(KiteCookerLib STATIC
     src/StaticMeshHLODBaker.cpp
     src/ShaderPrewarmer.cpp
     src/ShaderPrewarmer_OpenWorld.cpp
-    src/ShaderPrewarmer_M51.cpp
+    src/ShaderPrewarmer_Material.cpp
     src/ShaderPrewarmer_RayTracing.cpp
     src/ShaderPrewarmer_Terrain.cpp
     src/ShaderPrewarmer_Water.cpp

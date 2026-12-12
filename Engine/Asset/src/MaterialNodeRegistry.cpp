@@ -76,7 +76,7 @@ namespace {
                 std::set<std::string> names;
                 for (const auto& pin : *pins) {
                     if (!Identifier(pin.Name) || !names.insert(pin.Name).second ||
-                        (pin.Type ? !MaterialGraphInternal::Width(*pin.Type) : !definition.ParameterAttribute) ||
+                        (pin.Type ? !MaterialGraphInternal::ValidPinType(*pin.Type) : !definition.ParameterAttribute) ||
                         (pin.Default && (!pin.Type || pin.Default->Type != *pin.Type || !MaterialGraphInternal::ValidValue(*pin.Default))) ||
                         (pins == &signature.Outputs && pin.Default))
                         return fail("Pin schema has invalid names, types or defaults");

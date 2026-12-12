@@ -13,7 +13,7 @@
 
 namespace Kite {
 
-    enum class MaterialValueType : uint8_t { Float, Float2, Float3, Float4 };
+    enum class MaterialValueType : uint8_t { Float, Float2, Float3, Float4, MaterialAttributes };
 
     struct MaterialValue {
         MaterialValueType Type = MaterialValueType::Float;

@@ -6,6 +6,9 @@ namespace Kite {
 namespace {
     using Type = MaterialValueType;
     MaterialNodePinDefinition Input(std::string name, Type type, float value) {
+        if (type == Type::MaterialAttributes) {
+            return {std::move(name), type, MaterialValue{Type::MaterialAttributes, {}}};
+        }
         return {std::move(name), type, MaterialValue{type, std::vector<float>(MaterialGraphInternal::Width(type), value)}};
     }
 
@@ -281,6 +284,7 @@ namespace {
         MaterialNodeDefinition branchNode; branchNode.Type = "Branch";
         for (auto type : types)
             branchNode.Signatures.push_back({{Input("condition", Type::Float, 0.0f), Input("true", type, 1.0f), Input("false", type, 0.0f)}, {{"result", type, {}}}});
+        branchNode.Signatures.push_back({{Input("condition", Type::Float, 0.0f), Input("true", Type::MaterialAttributes, 0.0f), Input("false", Type::MaterialAttributes, 0.0f)}, {{"result", Type::MaterialAttributes, {}}}});
         Add(registry, std::move(branchNode));
 
         MaterialNodeDefinition staticSwitch; staticSwitch.Type = "StaticSwitch";
@@ -288,6 +292,7 @@ namespace {
         staticSwitch.Properties = {std::move(switchName), BoolProperty("defaultValue", false)};
         for (auto type : types)
             staticSwitch.Signatures.push_back({{Input("true", type, 1.0f), Input("false", type, 0.0f)}, {{"result", type, {}}}});
+        staticSwitch.Signatures.push_back({{Input("true", Type::MaterialAttributes, 0.0f), Input("false", Type::MaterialAttributes, 0.0f)}, {{"result", Type::MaterialAttributes, {}}}});
         Add(registry, std::move(staticSwitch));
 
         MaterialNodeDefinition ditherTAA; ditherTAA.Type = "DitherTemporalAA";
@@ -384,12 +389,13 @@ namespace {
         Add(registry, std::move(texture));
 
         MaterialNodeDefinition textureLod; textureLod.Type = "SampleTexture2DLOD"; textureLod.Revision = 1;
+        auto lodParamName = StringProperty("parameterName"); lodParamName.Required = false; lodParamName.Default = std::string("");
         auto pathLod = StringProperty("texturePath"); pathLod.AssetPath = true; pathLod.DiagnosticCode = "MG_RESOURCE_PATH";
         auto spaceLod = StringProperty("colorSpace", {"sRGB", "Linear"}); spaceLod.DiagnosticCode = "MG_RESOURCE";
         auto samplerLod = StringProperty("sampler", {"LinearRepeat", "LinearClamp", "PointRepeat", "PointClamp"}); samplerLod.DiagnosticCode = "MG_RESOURCE";
         auto fallbackLod = StringProperty("fallback", {"Error", "White", "FlatNormal", "Magenta"});
         fallbackLod.Required = false; fallbackLod.Default = std::string("Error"); fallbackLod.DiagnosticCode = "MG_RESOURCE";
-        textureLod.Properties = {std::move(pathLod), std::move(spaceLod), std::move(samplerLod), std::move(fallbackLod)};
+        textureLod.Properties = {std::move(lodParamName), std::move(pathLod), std::move(spaceLod), std::move(samplerLod), std::move(fallbackLod)};
         textureLod.Signatures = {{{Input("uv", Type::Float2, 0.0f), Input("lod", Type::Float, 0.0f)}, {{"rgba", Type::Float4, {}}, {"rgb", Type::Float3, {}}, {"a", Type::Float, {}}}}};
         Add(registry, std::move(textureLod));
 
@@ -816,9 +822,15 @@ namespace {
         auto sigCoreCutoutWPOPDO = withPDO(sigCoreCutoutWPO);
         auto sigExtendedWPOPDO = withPDO(sigExtendedWPO);
         auto sigCoreDisplacementPDO = withPDO(sigCoreDisplacement);
+        auto sigCoreCutoutDisplacementPDO = withPDO(sigCoreCutoutDisplacement);
         auto sigCoreWPODisplacementPDO = withPDO(sigCoreWPODisplacement);
         auto sigExtendedWPODisplacementPDO = withPDO(sigExtendedWPODisplacement);
         auto sigOpticalRefractionWPODisplacementPDO = withPDO(sigOpticalRefractionWPODisplacement);
+        auto sigSheenOpticalCutoutWPO = withWPO(sigSheenOptical);
+        sigSheenOpticalCutoutWPO.push_back(Input("Opacity", Type::Float, 1.0f));
+        std::vector<MaterialNodePinDefinition> sigMaterialAttributes{
+            Input("MaterialAttributes", Type::MaterialAttributes, 0.0f)
+        };
 
         surface.Signatures = {
             {std::move(sigCore), {}},
@@ -850,16 +862,128 @@ namespace {
             {std::move(sigCoreDisplacementPDO), {}},
             {std::move(sigCoreWPODisplacementPDO), {}},
             {std::move(sigExtendedWPODisplacementPDO), {}},
-            {std::move(sigOpticalRefractionWPODisplacementPDO), {}}
+            {std::move(sigOpticalRefractionWPODisplacementPDO), {}},
+            {std::move(sigCoreCutoutDisplacementPDO), {}},
+            {std::move(sigSheenOpticalCutoutWPO), {}},
+            {std::move(sigMaterialAttributes), {}}
         };
         Add(registry, std::move(surface));
+    }
+
+    MaterialNodePinDefinition MakeAttrVec3(std::string name, float x, float y, float z) {
+        auto pin = Input(std::move(name), Type::Float3, 0.0f);
+        pin.Default->Components = {x, y, z};
+        return pin;
+    }
+
+    std::vector<MaterialNodePinDefinition> CoreMaterialAttributePins() {
+        return {
+            MakeAttrVec3("BaseColor", 1.0f, 1.0f, 1.0f),
+            Input("Metallic", Type::Float, 0.0f),
+            Input("Roughness", Type::Float, 0.5f),
+            MakeAttrVec3("Normal", 0.0f, 0.0f, 1.0f),
+            MakeAttrVec3("Emission", 0.0f, 0.0f, 0.0f),
+            Input("AO", Type::Float, 1.0f),
+            Input("Opacity", Type::Float, 1.0f),
+            MakeAttrVec3("WorldPositionOffset", 0.0f, 0.0f, 0.0f),
+            Input("Displacement", Type::Float, 0.0f),
+            Input("PixelDepthOffset", Type::Float, 0.0f)
+        };
+    }
+
+    std::vector<MaterialNodePinDefinition> ExtendedMaterialAttributePins() {
+        auto pins = CoreMaterialAttributePins();
+        pins.push_back(Input("Specular", Type::Float, 0.5f));
+        pins.push_back(Input("Clearcoat", Type::Float, 0.0f));
+        pins.push_back(Input("ClearcoatRoughness", Type::Float, 0.04f));
+        pins.push_back(MakeAttrVec3("SubsurfaceColor", 0.0f, 0.0f, 0.0f));
+        pins.push_back(Input("SubsurfaceRadius", Type::Float, 0.0f));
+        pins.push_back(Input("Anisotropy", Type::Float, 0.0f));
+        pins.push_back(Input("AnisotropyRotation", Type::Float, 0.0f));
+        pins.push_back(MakeAttrVec3("SheenColor", 0.0f, 0.0f, 0.0f));
+        pins.push_back(Input("SheenRoughness", Type::Float, -1.0f));
+        pins.push_back(MakeAttrVec3("AbsorptionColor", 0.0f, 0.0f, 0.0f));
+        pins.push_back(Input("IOR", Type::Float, 1.5f));
+        pins.push_back(Input("Dispersion", Type::Float, 0.0f));
+        pins.push_back(Input("RefractionStrength", Type::Float, 0.0f));
+        pins.push_back(Input("Thickness", Type::Float, 0.1f));
+        pins.push_back(MakeAttrVec3("RefractionTint", 1.0f, 1.0f, 1.0f));
+        pins.push_back(Input("MicroShadowStrength", Type::Float, 0.0f));
+        pins.push_back(Input("DisplacementMagnitude", Type::Float, 0.0f));
+        pins.push_back(Input("DisplacementCenter", Type::Float, 0.5f));
+        return pins;
+    }
+
+    void RegisterMaterialAttributes(MaterialNodeRegistry& registry) {
+        const auto corePins = CoreMaterialAttributePins();
+        const auto extPins = ExtendedMaterialAttributePins();
+        auto toOutputs = [](const std::vector<MaterialNodePinDefinition>& in) {
+            std::vector<MaterialNodePinDefinition> out;
+            out.reserve(in.size());
+            for (const auto& p : in) out.push_back({p.Name, p.Type, {}});
+            return out;
+        };
+
+        MaterialNodeDefinition makeAttr; makeAttr.Type = "MakeMaterialAttributes"; makeAttr.Revision = 1;
+        makeAttr.Signatures = {
+            {corePins, {{"attributes", Type::MaterialAttributes, {}}}},
+            {extPins, {{"attributes", Type::MaterialAttributes, {}}}}
+        };
+        Add(registry, std::move(makeAttr));
+
+        MaterialNodeDefinition breakAttr; breakAttr.Type = "BreakMaterialAttributes"; breakAttr.Revision = 1;
+        breakAttr.Signatures = {
+            {{Input("attributes", Type::MaterialAttributes, 0.0f)}, toOutputs(corePins)},
+            {{Input("attributes", Type::MaterialAttributes, 0.0f)}, toOutputs(extPins)}
+        };
+        Add(registry, std::move(breakAttr));
+
+        MaterialNodeDefinition setAttr; setAttr.Type = "SetMaterialAttributes"; setAttr.Revision = 1;
+        auto attrProp = StringProperty("attribute", {
+            "BaseColor", "Metallic", "Roughness", "Normal", "Emission", "AO",
+            "Specular", "Opacity", "Clearcoat", "ClearcoatRoughness",
+            "SubsurfaceColor", "SubsurfaceRadius", "Anisotropy", "AnisotropyRotation",
+            "SheenColor", "SheenRoughness", "AbsorptionColor", "IOR", "Dispersion",
+            "RefractionStrength", "Thickness", "RefractionTint", "MicroShadowStrength",
+            "WorldPositionOffset", "Displacement", "DisplacementMagnitude", "DisplacementCenter",
+            "PixelDepthOffset"
+        });
+        attrProp.Required = false;
+        attrProp.Default = std::string("BaseColor");
+        setAttr.Properties = {std::move(attrProp)};
+        setAttr.Signatures = {
+            {{Input("attributes", Type::MaterialAttributes, 0.0f), Input("value", Type::Float3, 0.0f)},
+             {{"attributes", Type::MaterialAttributes, {}}}},
+            {{Input("attributes", Type::MaterialAttributes, 0.0f), Input("value", Type::Float, 0.0f)},
+             {{"attributes", Type::MaterialAttributes, {}}}}
+        };
+        Add(registry, std::move(setAttr));
+
+        MaterialNodeDefinition blendAttr; blendAttr.Type = "BlendMaterialAttributes"; blendAttr.Revision = 1;
+        auto modeProp = StringProperty("blendMode", {"Linear", "HeightLerp"});
+        modeProp.Required = false;
+        modeProp.Default = std::string("Linear");
+        blendAttr.Properties = {std::move(modeProp), BoolProperty("blendNormalsRNM", false)};
+        blendAttr.Signatures = {
+            {{Input("a", Type::MaterialAttributes, 0.0f),
+              Input("b", Type::MaterialAttributes, 0.0f),
+              Input("alpha", Type::Float, 0.5f)},
+             {{"result", Type::MaterialAttributes, {}}}},
+            {{Input("a", Type::MaterialAttributes, 0.0f),
+              Input("b", Type::MaterialAttributes, 0.0f),
+              Input("alpha", Type::Float, 0.5f),
+              Input("height", Type::Float, 0.5f),
+              Input("contrast", Type::Float, 0.2f)},
+             {{"result", Type::MaterialAttributes, {}}}}
+        };
+        Add(registry, std::move(blendAttr));
     }
 }
 
     const MaterialNodeRegistry& MaterialNodeRegistry::Builtins() {
         static const MaterialNodeRegistry registry = [] {
             MaterialNodeRegistry result;
-            RegisterInputs(result); RegisterArithmetic(result); RegisterChannels(result); RegisterTexture(result); RegisterParticle(result); RegisterSurface(result);
+            RegisterInputs(result); RegisterArithmetic(result); RegisterChannels(result); RegisterTexture(result); RegisterParticle(result); RegisterSurface(result); RegisterMaterialAttributes(result);
             return result;
         }();
         return registry;

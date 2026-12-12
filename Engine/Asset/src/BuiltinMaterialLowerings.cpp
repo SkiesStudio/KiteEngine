@@ -530,6 +530,111 @@ namespace {
         output.Outputs = {{"rgba", context.Temporary}, {"rgb", context.Temporary + ".rgb"}, {"a", context.Temporary + ".a"}};
         return true;
     }
+    bool IsFloat3AttributeField(std::string_view field) {
+        return field == "BaseColor" || field == "Normal" || field == "Emission" ||
+               field == "SubsurfaceColor" || field == "SheenColor" ||
+               field == "AbsorptionColor" || field == "RefractionTint" ||
+               field == "WorldPositionOffset";
+    }
+    bool MakeMaterialAttributesNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const std::string& p = context.Temporary;
+        std::ostringstream ss;
+        ss << "    KiteMaterialAttributes " << p << " = KiteDefaultMaterialAttributes();\n";
+        for (const auto& [name, expr] : context.Inputs) {
+            if (name == "Normal") {
+                ss << "    " << p << ".Normal = KiteSafeNormal(" << expr << ", float3(0.0, 0.0, 1.0));\n";
+            } else {
+                ss << "    " << p << "." << name << " = " << expr << ";\n";
+            }
+        }
+        output.Statements = ss.str();
+        output.Outputs["attributes"] = p;
+        return true;
+    }
+    bool BreakMaterialAttributesNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const std::string& p = context.Temporary;
+        output.Statements = "    KiteMaterialAttributes " + p + " = " + context.Inputs.at("attributes") + ";\n";
+        for (const auto& [name, _] : context.Node.Outputs) {
+            output.Outputs[name] = p + "." + name;
+        }
+        return true;
+    }
+    bool SetMaterialAttributesNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic& error) {
+        const std::string attr = GetStringProp(context.Node, "attribute", "BaseColor");
+        MaterialValueType valueType = MaterialValueType::Float;
+        for (const auto& inPin : context.Node.Inputs) {
+            if (inPin.Name == "value") { valueType = inPin.Type; break; }
+        }
+        const bool expectsVec3 = IsFloat3AttributeField(attr);
+        if (expectsVec3 && valueType != MaterialValueType::Float3) {
+            error = {"MG_HLSL_TYPE", "SetMaterialAttributes field '" + attr + "' expects Float3 value input", {}, context.Node.ID, "value"};
+            return false;
+        }
+        if (!expectsVec3 && valueType != MaterialValueType::Float) {
+            error = {"MG_HLSL_TYPE", "SetMaterialAttributes field '" + attr + "' expects Float value input", {}, context.Node.ID, "value"};
+            return false;
+        }
+        const std::string& p = context.Temporary;
+        const std::string& valExpr = context.Inputs.at("value");
+        std::ostringstream ss;
+        ss << "    KiteMaterialAttributes " << p << " = " << context.Inputs.at("attributes") << ";\n";
+        if (attr == "Normal") {
+            ss << "    " << p << ".Normal = KiteSafeNormal(" << valExpr << ", float3(0.0, 0.0, 1.0));\n";
+        } else {
+            ss << "    " << p << "." << attr << " = " << valExpr << ";\n";
+        }
+        output.Statements = ss.str();
+        output.Outputs["attributes"] = p;
+        return true;
+    }
+    bool BlendMaterialAttributesNode(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const std::string& p = context.Temporary;
+        const std::string blendMode = GetStringProp(context.Node, "blendMode", "Linear");
+        const bool useRNM = GetBoolProp(context.Node, "blendNormalsRNM", false);
+        const std::string aVar = p + "_a";
+        const std::string bVar = p + "_b";
+        const std::string wVar = p + "_w";
+        const std::string& alphaExpr = context.Inputs.at("alpha");
+        std::ostringstream ss;
+        ss << "    KiteMaterialAttributes " << aVar << " = " << context.Inputs.at("a") << ";\n"
+           << "    KiteMaterialAttributes " << bVar << " = " << context.Inputs.at("b") << ";\n";
+        if (blendMode == "HeightLerp" || context.Inputs.contains("height")) {
+            const std::string contrastExpr = context.Inputs.contains("contrast") ? context.Inputs.at("contrast") : "0.2";
+            const std::string cVar = p + "_c";
+            ss << "    float " << cVar << " = max(" << contrastExpr << ", 1e-4);\n"
+               << "    float " << wVar << " = saturate((saturate(" << context.Inputs.at("height")
+               << ") + lerp(-1.0, " << cVar << ", saturate(" << alphaExpr << "))) / " << cVar << ");\n";
+        } else {
+            ss << "    float " << wVar << " = saturate(" << alphaExpr << ");\n";
+        }
+        ss << "    KiteMaterialAttributes " << p << " = KiteDefaultMaterialAttributes();\n";
+        static constexpr const char* kLerpFields[] = {
+            "BaseColor", "Metallic", "Roughness", "Emission", "AO", "Specular", "Opacity",
+            "Clearcoat", "ClearcoatRoughness", "SubsurfaceColor", "SubsurfaceRadius",
+            "Anisotropy", "AnisotropyRotation", "SheenColor", "SheenRoughness",
+            "AbsorptionColor", "IOR", "Dispersion", "RefractionStrength", "Thickness",
+            "RefractionTint", "MicroShadowStrength", "WorldPositionOffset",
+            "Displacement", "DisplacementMagnitude", "DisplacementCenter", "PixelDepthOffset"
+        };
+        for (const char* f : kLerpFields) {
+            ss << "    " << p << "." << f << " = lerp(" << aVar << "." << f << ", " << bVar << "." << f << ", " << wVar << ");\n";
+        }
+        if (useRNM) {
+            const std::string tVar = p + "_nt", uVar = p + "_nu", rnmVar = p + "_nrnm";
+            ss << "    float3 " << tVar << " = " << aVar << ".Normal + float3(0.0, 0.0, 1.0);\n"
+               << "    float3 " << uVar << " = " << bVar << ".Normal * float3(-1.0, -1.0, 1.0);\n"
+               << "    float3 " << rnmVar << " = KiteSafeNormal(" << tVar << " * dot(" << tVar << ", " << uVar
+               << ") / max(" << tVar << ".z, 1e-5) - " << uVar << ", float3(0.0, 0.0, 1.0));\n"
+               << "    " << p << ".Normal = KiteSafeNormal(lerp(" << aVar << ".Normal, " << rnmVar << ", " << wVar
+               << "), float3(0.0, 0.0, 1.0));\n";
+        } else {
+            ss << "    " << p << ".Normal = KiteSafeNormal(lerp(" << aVar << ".Normal, " << bVar << ".Normal, " << wVar
+               << "), float3(0.0, 0.0, 1.0));\n";
+        }
+        output.Statements = ss.str();
+        output.Outputs["result"] = p;
+        return true;
+    }
     bool Surface(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Surface = context.Inputs; return true;
     }
@@ -1366,7 +1471,7 @@ namespace {
             add({"VoronoiNoise", 1, 1, VoronoiNoiseNode, {}, {}, {}});
             add({"FBM", 1, 1, FBMNode, {}, {}, {}});
             add({"SampleTexture2D", 2, 2, Texture, "texturePath", "colorSpace", "sampler", "fallback"});
-            add({"SampleTexture2DLOD", 1, 1, TextureLOD, "texturePath", "colorSpace", "sampler", "fallback"});
+            add({"SampleTexture2DLOD", 1, 1, TextureLOD, "texturePath", "colorSpace", "sampler", "fallback", false, {}, std::string("parameterName")});
             add({"TextureParameter2D", 1, 1, Texture, "texturePath", "colorSpace", "sampler", "fallback", false, {}, std::string("parameterName")});
             add({"TriplanarSample", 1, 1, TriplanarSampleNode, "texturePath", "colorSpace", "sampler", "fallback", false, {}, std::string("parameterName")});
             add({"ParallaxOcclusionMapping", 1, 1, ParallaxOcclusionMappingNode, "texturePath", "colorSpace", "sampler", "fallback", false, {}, std::string("parameterName")});
@@ -1398,6 +1503,10 @@ namespace {
             }});
             add({"WaterRibbonSurface", 1, 1, WaterRibbonSurface, {}, {}, {}});
             add({"FoliageWindBend", 1, 1, FoliageWindBend, {}, {}, {}});
+            add({"MakeMaterialAttributes", 1, 1, MakeMaterialAttributesNode, {}, {}, {}});
+            add({"BreakMaterialAttributes", 1, 1, BreakMaterialAttributesNode, {}, {}, {}});
+            add({"SetMaterialAttributes", 1, 1, SetMaterialAttributesNode, {}, {}, {}});
+            add({"BlendMaterialAttributes", 1, 1, BlendMaterialAttributesNode, {}, {}, {}});
             add({"PBRMasterOutput", 1, 1, Surface, {}, {}, {}});
             return result;
         }();

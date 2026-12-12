@@ -60,6 +60,75 @@ namespace {
             "#endif\n";
     }
 
+    std::string BuildMaterialAttributesHelperHLSL() {
+        return
+            "#ifndef KITE_MATERIAL_ATTRIBUTES_DEFINED\n"
+            "#define KITE_MATERIAL_ATTRIBUTES_DEFINED 1\n"
+            "struct KiteMaterialAttributes {\n"
+            "    float3 BaseColor;\n"
+            "    float  Metallic;\n"
+            "    float  Roughness;\n"
+            "    float3 Normal;\n"
+            "    float3 Emission;\n"
+            "    float  AO;\n"
+            "    float  Specular;\n"
+            "    float  Opacity;\n"
+            "    float  Clearcoat;\n"
+            "    float  ClearcoatRoughness;\n"
+            "    float3 SubsurfaceColor;\n"
+            "    float  SubsurfaceRadius;\n"
+            "    float  Anisotropy;\n"
+            "    float  AnisotropyRotation;\n"
+            "    float3 SheenColor;\n"
+            "    float  SheenRoughness;\n"
+            "    float3 AbsorptionColor;\n"
+            "    float  IOR;\n"
+            "    float  Dispersion;\n"
+            "    float  RefractionStrength;\n"
+            "    float  Thickness;\n"
+            "    float3 RefractionTint;\n"
+            "    float  MicroShadowStrength;\n"
+            "    float3 WorldPositionOffset;\n"
+            "    float  Displacement;\n"
+            "    float  DisplacementMagnitude;\n"
+            "    float  DisplacementCenter;\n"
+            "    float  PixelDepthOffset;\n"
+            "};\n"
+            "KiteMaterialAttributes KiteDefaultMaterialAttributes() {\n"
+            "    KiteMaterialAttributes a;\n"
+            "    a.BaseColor = float3(1.0, 1.0, 1.0);\n"
+            "    a.Metallic = 0.0;\n"
+            "    a.Roughness = 0.5;\n"
+            "    a.Normal = float3(0.0, 0.0, 1.0);\n"
+            "    a.Emission = float3(0.0, 0.0, 0.0);\n"
+            "    a.AO = 1.0;\n"
+            "    a.Specular = 0.5;\n"
+            "    a.Opacity = 1.0;\n"
+            "    a.Clearcoat = 0.0;\n"
+            "    a.ClearcoatRoughness = 0.04;\n"
+            "    a.SubsurfaceColor = float3(0.0, 0.0, 0.0);\n"
+            "    a.SubsurfaceRadius = 0.0;\n"
+            "    a.Anisotropy = 0.0;\n"
+            "    a.AnisotropyRotation = 0.0;\n"
+            "    a.SheenColor = float3(0.0, 0.0, 0.0);\n"
+            "    a.SheenRoughness = -1.0;\n"
+            "    a.AbsorptionColor = float3(0.0, 0.0, 0.0);\n"
+            "    a.IOR = 1.5;\n"
+            "    a.Dispersion = 0.0;\n"
+            "    a.RefractionStrength = 0.0;\n"
+            "    a.Thickness = 0.1;\n"
+            "    a.RefractionTint = float3(1.0, 1.0, 1.0);\n"
+            "    a.MicroShadowStrength = 0.0;\n"
+            "    a.WorldPositionOffset = float3(0.0, 0.0, 0.0);\n"
+            "    a.Displacement = 0.0;\n"
+            "    a.DisplacementMagnitude = 0.0;\n"
+            "    a.DisplacementCenter = 0.5;\n"
+            "    a.PixelDepthOffset = 0.0;\n"
+            "    return a;\n"
+            "}\n"
+            "#endif\n";
+    }
+
     std::string BuildNoiseHelpersHLSL() {
         return
             "#ifndef KITE_M36_NOISE_HELPERS\n"
@@ -177,36 +246,88 @@ namespace {
         }
         if (!outNode) return false;
         const MaterialIRInput* wpoPin = nullptr;
+        const MaterialIRInput* attrPin = nullptr;
         for (const auto& pin : outNode->Inputs) {
             if (pin.Name == "WorldPositionOffset") {
                 wpoPin = &pin;
-                break;
+            } else if (pin.Name == "MaterialAttributes") {
+                attrPin = &pin;
             }
         }
-        if (!wpoPin) return false;
-        bool usesWPO = wpoPin->Connection.has_value();
-        if (!usesWPO && wpoPin->Default) {
-            for (float v : wpoPin->Default->Components) {
-                if (std::abs(v) > 1e-6f) {
-                    usesWPO = true;
-                    break;
+        auto getStrProp = [](const MaterialIRNode& n, std::string_view key, std::string defVal = {}) {
+            for (const auto& [pn, pv] : n.Properties) {
+                if (pn == key) {
+                    if (const auto* s = std::get_if<std::string>(&pv)) return *s;
                 }
             }
-        }
-        if (!usesWPO) return false;
+            return defVal;
+        };
+        auto pinHasNonZero = [](const MaterialIRInput* pin) {
+            if (!pin) return false;
+            if (pin->Connection.has_value()) return true;
+            if (pin->Default) {
+                for (float v : pin->Default->Components) {
+                    if (std::abs(v) > 1e-6f) return true;
+                }
+            }
+            return false;
+        };
 
-        if (wpoPin->Connection) {
-            std::vector<uint64_t> stack{ wpoPin->Connection->NodeID };
+        bool usesWPO = false;
+        if (wpoPin) {
+            usesWPO = pinHasNonZero(wpoPin);
+            if (!usesWPO) return false;
+            if (wpoPin->Connection) {
+                std::vector<uint64_t> stack{ wpoPin->Connection->NodeID };
+                while (!stack.empty()) {
+                    const uint64_t id = stack.back();
+                    stack.pop_back();
+                    if (!outNodeIds.insert(id).second) continue;
+                    auto it = nodeMap.find(id);
+                    if (it == nodeMap.end()) continue;
+                    for (const auto& pin : it->second->Inputs) {
+                        if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                    }
+                }
+            }
+        } else if (attrPin && attrPin->Connection) {
+            std::vector<uint64_t> stack{ attrPin->Connection->NodeID };
             while (!stack.empty()) {
                 const uint64_t id = stack.back();
                 stack.pop_back();
                 if (!outNodeIds.insert(id).second) continue;
                 auto it = nodeMap.find(id);
                 if (it == nodeMap.end()) continue;
-                for (const auto& pin : it->second->Inputs) {
-                    if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                const MaterialIRNode& n = *it->second;
+                if (n.Type == "MakeMaterialAttributes") {
+                    for (const auto& pin : n.Inputs) {
+                        if (pin.Name == "WorldPositionOffset") {
+                            if (pinHasNonZero(&pin)) usesWPO = true;
+                            if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                        }
+                    }
+                } else if (n.Type == "SetMaterialAttributes") {
+                    const bool setsWPO = (getStrProp(n, "attribute", "BaseColor") == "WorldPositionOffset");
+                    for (const auto& pin : n.Inputs) {
+                        if (pin.Name == "attributes") {
+                            if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                        } else if (pin.Name == "value" && setsWPO) {
+                            if (pinHasNonZero(&pin)) usesWPO = true;
+                            if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                        }
+                    }
+                } else {
+                    for (const auto& pin : n.Inputs) {
+                        if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                    }
                 }
             }
+            if (!usesWPO) {
+                outNodeIds.clear();
+                return false;
+            }
+        } else {
+            return false;
         }
         for (const auto& n : ir.Nodes) {
             if (!outNodeIds.contains(n.ID)) continue;
@@ -272,12 +393,14 @@ namespace {
         const MaterialIRInput* dispPin = nullptr;
         const MaterialIRInput* magPin = nullptr;
         const MaterialIRInput* centerPin = nullptr;
+        const MaterialIRInput* attrPin = nullptr;
         for (const auto& pin : outNode->Inputs) {
             if (pin.Name == "Displacement") dispPin = &pin;
             else if (pin.Name == "DisplacementMagnitude") magPin = &pin;
             else if (pin.Name == "DisplacementCenter") centerPin = &pin;
+            else if (pin.Name == "MaterialAttributes") attrPin = &pin;
         }
-        if (!dispPin && !magPin) return false;
+        if (!dispPin && !magPin && !attrPin) return false;
 
         auto hasNonZeroDefault = [](const MaterialIRInput* pin) {
             if (!pin || !pin->Default) return false;
@@ -286,21 +409,28 @@ namespace {
             }
             return false;
         };
-
-        const bool usesDisplacement =
-            (dispPin && (dispPin->Connection.has_value() || hasNonZeroDefault(dispPin))) ||
-            (magPin && (magPin->Connection.has_value() || hasNonZeroDefault(magPin)));
-        if (!usesDisplacement) return false;
-
-        auto tryConstScalar = [&](const MaterialIRInput* pin, float fallback) -> std::pair<bool, float> {
-            if (!pin) return { true, fallback };
-            if (!pin->Connection) {
-                const float v = (pin->Default && !pin->Default->Components.empty()) ? pin->Default->Components[0] : fallback;
-                return { true, v };
+        auto getStrProp = [](const MaterialIRNode& n, std::string_view key, std::string defVal = {}) {
+            for (const auto& [pn, pv] : n.Properties) {
+                if (pn == key) {
+                    if (const auto* s = std::get_if<std::string>(&pv)) return *s;
+                }
             }
-            if (auto it = nodeMap.find(pin->Connection->NodeID); it != nodeMap.end()) {
-                if (it->second->Type == "Constant") {
-                    for (const auto& prop : it->second->Properties) {
+            return defVal;
+        };
+
+        auto tryConstScalar = [&](const MaterialIRInput* pin, float fallback, bool* outIsParam = nullptr) -> std::pair<bool, float> {
+            if (outIsParam) *outIsParam = false;
+            auto evalNodePin = [&](auto& self, const MaterialIRInput* p, int depth) -> std::pair<bool, float> {
+                if (!p || depth > 16) return { false, fallback };
+                if (!p->Connection) {
+                    const float v = (p->Default && !p->Default->Components.empty()) ? p->Default->Components[0] : fallback;
+                    return { true, v };
+                }
+                auto it = nodeMap.find(p->Connection->NodeID);
+                if (it == nodeMap.end()) return { false, fallback };
+                const MaterialIRNode& n = *it->second;
+                if (n.Type == "Constant") {
+                    for (const auto& prop : n.Properties) {
                         if (prop.first == "value" && std::holds_alternative<MaterialValue>(prop.second)) {
                             const auto& mv = std::get<MaterialValue>(prop.second);
                             if (!mv.Components.empty()) {
@@ -308,54 +438,137 @@ namespace {
                             }
                         }
                     }
-                } else if (it->second->Type == "ParameterRef") {
-                    for (const auto& attr : it->second->Attributes) {
+                } else if (n.Type == "ParameterRef") {
+                    for (const auto& attr : n.Attributes) {
                         if (attr.first == "parameter" && std::holds_alternative<std::string>(attr.second)) {
                             const auto& paramName = std::get<std::string>(attr.second);
-                            for (const auto& p : ir.Parameters) {
-                                if (p.Name == paramName && !p.Default.Components.empty()) {
-                                    return { true, p.Default.Components[0] };
+                            for (const auto& param : ir.Parameters) {
+                                if (param.Name == paramName && !param.Default.Components.empty()) {
+                                    if (outIsParam) *outIsParam = true;
+                                    return { true, param.Default.Components[0] };
                                 }
                             }
                         }
                     }
-                }
-            }
-            return { false, fallback };
-        };
-
-        const auto [staticMag, magVal] = tryConstScalar(magPin, 0.0f);
-        if (outMagHint) {
-            if (staticMag) {
-                bool isParamZero = false;
-                if (std::abs(magVal) <= 1e-6f && magPin && magPin->Connection) {
-                    if (auto it = nodeMap.find(magPin->Connection->NodeID);
-                        it != nodeMap.end() && it->second->Type == "ParameterRef") {
-                        isParamZero = true;
+                } else if (n.Type == "StaticSwitch") {
+                    bool takeTrue = false;
+                    for (const auto& [pn, pv] : n.Properties) {
+                        if (pn == "defaultValue") {
+                            if (const auto* b = std::get_if<bool>(&pv)) takeTrue = *b;
+                            break;
+                        }
+                    }
+                    const std::string_view activeName = takeTrue ? "true" : "false";
+                    for (const auto& sp : n.Inputs) {
+                        if (sp.Name == activeName) return self(self, &sp, depth + 1);
                     }
                 }
-                *outMagHint = (std::abs(magVal) > 1e-6f) ? std::abs(magVal) : (isParamZero ? 0.0f : 0.25f);
-            } else {
-                *outMagHint = std::max(0.25f, std::abs(magVal));
-            }
-        }
-        const auto [staticCenter, centerVal] = tryConstScalar(centerPin, 0.5f);
-        if (outCenterHint) {
-            *outCenterHint = staticCenter ? centerVal : 0.5f;
-        }
+                return { false, fallback };
+            };
+            return evalNodePin(evalNodePin, pin, 0);
+        };
 
-        std::vector<uint64_t> stack;
-        if (dispPin && dispPin->Connection) stack.push_back(dispPin->Connection->NodeID);
-        if (magPin && magPin->Connection) stack.push_back(magPin->Connection->NodeID);
-        if (centerPin && centerPin->Connection) stack.push_back(centerPin->Connection->NodeID);
-        while (!stack.empty()) {
-            const uint64_t id = stack.back();
-            stack.pop_back();
-            if (!outNodeIds.insert(id).second) continue;
-            auto it = nodeMap.find(id);
-            if (it == nodeMap.end()) continue;
-            for (const auto& pin : it->second->Inputs) {
-                if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+        if (attrPin && !dispPin && !magPin) {
+            if (!attrPin->Connection) return false;
+            bool attrDispActive = false;
+            float magHint = 0.0f;
+            float centerHint = 0.5f;
+            std::vector<uint64_t> stack{ attrPin->Connection->NodeID };
+            while (!stack.empty()) {
+                const uint64_t id = stack.back();
+                stack.pop_back();
+                if (!outNodeIds.insert(id).second) continue;
+                auto it = nodeMap.find(id);
+                if (it == nodeMap.end()) continue;
+                const MaterialIRNode& n = *it->second;
+                if (n.Type == "MakeMaterialAttributes") {
+                    const MaterialIRInput* mDisp = nullptr;
+                    const MaterialIRInput* mMag = nullptr;
+                    const MaterialIRInput* mCen = nullptr;
+                    for (const auto& pin : n.Inputs) {
+                        if (pin.Name == "Displacement") mDisp = &pin;
+                        else if (pin.Name == "DisplacementMagnitude") mMag = &pin;
+                        else if (pin.Name == "DisplacementCenter") mCen = &pin;
+                    }
+                    if ((mDisp && (mDisp->Connection.has_value() || hasNonZeroDefault(mDisp))) ||
+                        (mMag && (mMag->Connection.has_value() || hasNonZeroDefault(mMag)))) {
+                        attrDispActive = true;
+                        const auto [sM, vM] = tryConstScalar(mMag, 0.0f);
+                        const auto [sC, vC] = tryConstScalar(mCen, 0.5f);
+                        magHint = std::max(magHint, sM ? std::abs(vM) : 0.25f);
+                        if (sC) centerHint = vC;
+                        if (mDisp && mDisp->Connection) stack.push_back(mDisp->Connection->NodeID);
+                        if (mMag && mMag->Connection) stack.push_back(mMag->Connection->NodeID);
+                        if (mCen && mCen->Connection) stack.push_back(mCen->Connection->NodeID);
+                    }
+                } else if (n.Type == "SetMaterialAttributes") {
+                    const std::string attrName = getStrProp(n, "attribute", "BaseColor");
+                    const bool isDispField = (attrName == "Displacement" || attrName == "DisplacementMagnitude" || attrName == "DisplacementCenter");
+                    for (const auto& pin : n.Inputs) {
+                        if (pin.Name == "attributes") {
+                            if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                        } else if (pin.Name == "value" && isDispField) {
+                            attrDispActive = true;
+                            if (attrName == "DisplacementMagnitude") {
+                                const auto [sM, vM] = tryConstScalar(&pin, 0.25f);
+                                magHint = std::max(magHint, sM ? std::abs(vM) : 0.25f);
+                            }
+                            if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                        }
+                    }
+                } else {
+                    for (const auto& pin : n.Inputs) {
+                        if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                    }
+                }
+            }
+            if (!attrDispActive) {
+                outNodeIds.clear();
+                return false;
+            }
+            if (outMagHint) *outMagHint = (magHint > 1e-6f) ? magHint : 0.25f;
+            if (outCenterHint) *outCenterHint = centerHint;
+        } else {
+            const bool usesDisplacement =
+                (dispPin && (dispPin->Connection.has_value() || hasNonZeroDefault(dispPin))) ||
+                (magPin && (magPin->Connection.has_value() || hasNonZeroDefault(magPin)));
+            if (!usesDisplacement) return false;
+
+            bool dispIsParam = false;
+            const auto [staticDisp, dispVal] = tryConstScalar(dispPin, 0.0f, &dispIsParam);
+            bool isParamZero = false;
+            const auto [staticMag, magVal] = tryConstScalar(magPin, 0.0f, &isParamZero);
+            isParamZero = isParamZero && (std::abs(magVal) <= 1e-6f);
+            if (staticDisp && !dispIsParam && std::abs(dispVal) <= 1e-6f &&
+                staticMag && !isParamZero && std::abs(magVal) <= 1e-6f) {
+                return false;
+            }
+
+            if (outMagHint) {
+                if (staticMag) {
+                    *outMagHint = (std::abs(magVal) > 1e-6f) ? std::abs(magVal) : (isParamZero ? 0.0f : 0.25f);
+                } else {
+                    *outMagHint = std::max(0.25f, std::abs(magVal));
+                }
+            }
+            const auto [staticCenter, centerVal] = tryConstScalar(centerPin, 0.5f);
+            if (outCenterHint) {
+                *outCenterHint = staticCenter ? centerVal : 0.5f;
+            }
+
+            std::vector<uint64_t> stack;
+            if (dispPin && dispPin->Connection) stack.push_back(dispPin->Connection->NodeID);
+            if (magPin && magPin->Connection) stack.push_back(magPin->Connection->NodeID);
+            if (centerPin && centerPin->Connection) stack.push_back(centerPin->Connection->NodeID);
+            while (!stack.empty()) {
+                const uint64_t id = stack.back();
+                stack.pop_back();
+                if (!outNodeIds.insert(id).second) continue;
+                auto it = nodeMap.find(id);
+                if (it == nodeMap.end()) continue;
+                for (const auto& pin : it->second->Inputs) {
+                    if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                }
             }
         }
 
@@ -570,7 +783,14 @@ namespace {
         bool usesDitherHelper = false;
         bool usesSceneDepth = false;
         bool usesGrassBendMap = false;
+        bool usesMaterialAttributes = false;
         for (const auto& node : ir.Nodes) {
+            for (const auto& pin : node.Inputs) {
+                if (pin.Type == MaterialValueType::MaterialAttributes) usesMaterialAttributes = true;
+            }
+            for (const auto& pin : node.Outputs) {
+                if (pin.second == MaterialValueType::MaterialAttributes) usesMaterialAttributes = true;
+            }
             const auto* l = lowerings.Find(node.Type);
             if (l && (l->TexturePathProperty || !l->TextureSlots.empty())) {
                 hasAnyTextureNode = true;
@@ -589,6 +809,9 @@ namespace {
             }
         }
         source.UsesSceneDepth = usesSceneDepth;
+        if (usesMaterialAttributes) {
+            declarations << BuildMaterialAttributesHelperHLSL();
+        }
         if (usesSceneDepth) {
             declarations << "#ifndef KITE_GRAPH_USES_SCENE_DEPTH\n#define KITE_GRAPH_USES_SCENE_DEPTH 1\n#endif\n";
         }
@@ -877,12 +1100,73 @@ namespace {
             if (node.ID == ir.OutputNode) {
                 const std::vector<std::string> requiredFields{"BaseColor", "Metallic", "Roughness", "Normal", "Emission", "AO"};
                 const std::vector<std::string> optionalFields{
+                    "Specular", "MicroShadowStrength",
                     "Clearcoat", "ClearcoatRoughness", "Anisotropy", "AnisotropyRotation",
                     "SheenColor", "SheenRoughness", "SubsurfaceColor", "SubsurfaceRadius",
                     "AbsorptionColor", "IOR", "Dispersion",
                     "Opacity", "RefractionStrength", "Thickness", "RefractionTint",
                     "PixelDepthOffset"
                 };
+                const bool singleAttrPin = (emission.Surface.size() == 1u && emission.Surface.contains("MaterialAttributes"));
+                if (singleAttrPin) {
+                    const bool isTransparent = (ir.SurfaceType == "Transparent");
+                    uint32_t surfaceTypeId = 0u;
+                    if (ir.SurfaceType == "Cutout" || ir.SurfaceType == "AlphaCutout") surfaceTypeId = 1u;
+                    else if (isTransparent) surfaceTypeId = 2u;
+                    else if (ir.SurfaceType == "Additive") surfaceTypeId = 3u;
+
+                    const std::string attrSym = "mg_surface_attr";
+                    function << "    KiteMaterialAttributes " << attrSym << " = " << emission.Surface.at("MaterialAttributes") << ";\n";
+                    function << "    MaterialSurface surface;\n";
+                    function << "    surface.SurfaceType = " << surfaceTypeId << "u;\n";
+                    function << "    surface.FeatureFlags = 0u;\n";
+                    for (const auto& field : requiredFields) {
+                        function << "    surface." << field << " = " << attrSym << "." << field << ";\n";
+                    }
+                    for (const auto& field : optionalFields) {
+                        function << "    surface." << field << " = " << attrSym << "." << field << ";\n";
+                    }
+                    function << "    if (surface.SheenRoughness >= 0.0 && any(surface.SheenColor > 0.0)) surface.FeatureFlags |= 1u;\n"
+                             << "    if (surface.SubsurfaceRadius > 0.0 && any(surface.SubsurfaceColor > 0.0)) surface.FeatureFlags |= 2u;\n"
+                             << "    if (any(surface.AbsorptionColor > 0.0) || surface.Dispersion > 0.0) surface.FeatureFlags |= 4u;\n"
+                             << "    if (surface.Clearcoat > 0.0) surface.FeatureFlags |= 8u;\n"
+                             << "    if (abs(surface.Anisotropy) > 0.0) surface.FeatureFlags |= 16u;\n";
+                    if (isTransparent) {
+                        function << "    if (surface.RefractionStrength > 0.0 || any(surface.AbsorptionColor > 0.0) || surface.Dispersion > 0.0) surface.FeatureFlags |= 32u;\n";
+                    }
+                    auto attrNodeUsesChannel = [&](std::string_view ch, float expected = 0.0f) {
+                        for (const auto& an : ir.Nodes) {
+                            if (an.Type == "MakeMaterialAttributes") {
+                                for (const auto& ap : an.Inputs) {
+                                    if (ap.Name != ch) continue;
+                                    if (ap.Connection.has_value()) return true;
+                                    if (ap.Default) {
+                                        for (float v : ap.Default->Components) {
+                                            if (std::abs(v - expected) > 1e-6f) return true;
+                                        }
+                                    }
+                                }
+                            } else if (an.Type == "SetMaterialAttributes") {
+                                for (const auto& [pn, pv] : an.Properties) {
+                                    if (pn == "attribute" && std::holds_alternative<std::string>(pv) &&
+                                        std::get<std::string>(pv) == ch) {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                        return false;
+                    };
+                    source.SurfaceType = ir.SurfaceType;
+                    source.UsesAbsorptionOrDispersion = isTransparent && (attrNodeUsesChannel("AbsorptionColor", 0.0f) || attrNodeUsesChannel("Dispersion", 0.0f));
+                    source.UsesRefraction = isTransparent && (attrNodeUsesChannel("RefractionStrength", 0.0f) || source.UsesAbsorptionOrDispersion);
+                    source.UsesSubsurface = !isTransparent && ir.SurfaceType != "Additive" && attrNodeUsesChannel("SubsurfaceRadius", 0.0f);
+                    const bool hasCoat = attrNodeUsesChannel("Clearcoat", 0.0f) || attrNodeUsesChannel("Anisotropy", 0.0f);
+                    const bool hasSheen = attrNodeUsesChannel("SheenColor", 0.0f);
+                    source.UsesDualCoatAndSheen = hasCoat && hasSheen;
+                    surfaceEmitted = true;
+                    continue;
+                }
                 auto isKnownSurfaceField = [&](const std::string& name) {
                     return std::find(requiredFields.begin(), requiredFields.end(), name) != requiredFields.end() ||
                            std::find(optionalFields.begin(), optionalFields.end(), name) != optionalFields.end() ||
@@ -1063,16 +1347,23 @@ namespace {
                     if (input.Connection) {
                         const auto found = wpoOutputs.find({input.Connection->NodeID, input.Connection->Pin});
                         if (found == wpoOutputs.end()) {
-                            Fail("MG_WPO_INPUT", "WPO input is unavailable in topological order", node.ID, input.Name);
-                        }
-                        expr = found->second;
-                        if (input.Conversion == MaterialInputConversion::ScalarSplat) {
-                            std::string comps;
-                            for (size_t i = 0; i < MaterialGraphInternal::Width(input.Type); ++i) {
-                                if (i) comps += ", ";
-                                comps += expr;
+                            if (node.Type == "MakeMaterialAttributes" || node.Type == "SetMaterialAttributes") {
+                                expr = input.Default
+                                    ? Literal(*input.Default)
+                                    : MaterialGraphInternal::FormatHLSLScalarBroadcast(input.Type, 0.0f);
+                            } else {
+                                Fail("MG_WPO_INPUT", "WPO input is unavailable in topological order", node.ID, input.Name);
                             }
-                            expr = TypeName(input.Type) + '(' + comps + ')';
+                        } else {
+                            expr = found->second;
+                            if (input.Conversion == MaterialInputConversion::ScalarSplat) {
+                                std::string comps;
+                                for (size_t i = 0; i < MaterialGraphInternal::Width(input.Type); ++i) {
+                                    if (i) comps += ", ";
+                                    comps += expr;
+                                }
+                                expr = TypeName(input.Type) + '(' + comps + ')';
+                            }
                         }
                     } else {
                         expr = Literal(*input.Default);
@@ -1112,6 +1403,10 @@ namespace {
             std::string wpoReturnExpr = "float3(0.0, 0.0, 0.0)";
             if (outNodePtr) {
                 for (const auto& pin : outNodePtr->Inputs) {
+                    if (pin.Name == "MaterialAttributes" && pin.Connection) {
+                        wpoReturnExpr = "(" + wpoOutputs.at({pin.Connection->NodeID, pin.Connection->Pin}) + ").WorldPositionOffset";
+                        break;
+                    }
                     if (pin.Name != "WorldPositionOffset") continue;
                     if (pin.Connection) {
                         wpoReturnExpr = wpoOutputs.at({pin.Connection->NodeID, pin.Connection->Pin});
@@ -1185,16 +1480,23 @@ namespace {
                     if (input.Connection) {
                         const auto found = dispOutputs.find({input.Connection->NodeID, input.Connection->Pin});
                         if (found == dispOutputs.end()) {
-                            Fail("MG_DISP_INPUT", "Displacement input is unavailable in topological order", node.ID, input.Name);
-                        }
-                        expr = found->second;
-                        if (input.Conversion == MaterialInputConversion::ScalarSplat) {
-                            std::string comps;
-                            for (size_t i = 0; i < MaterialGraphInternal::Width(input.Type); ++i) {
-                                if (i) comps += ", ";
-                                comps += expr;
+                            if (node.Type == "MakeMaterialAttributes" || node.Type == "SetMaterialAttributes") {
+                                expr = input.Default
+                                    ? Literal(*input.Default)
+                                    : MaterialGraphInternal::FormatHLSLScalarBroadcast(input.Type, 0.0f);
+                            } else {
+                                Fail("MG_DISP_INPUT", "Displacement input is unavailable in topological order", node.ID, input.Name);
                             }
-                            expr = TypeName(input.Type) + '(' + comps + ')';
+                        } else {
+                            expr = found->second;
+                            if (input.Conversion == MaterialInputConversion::ScalarSplat) {
+                                std::string comps;
+                                for (size_t i = 0; i < MaterialGraphInternal::Width(input.Type); ++i) {
+                                    if (i) comps += ", ";
+                                    comps += expr;
+                                }
+                                expr = TypeName(input.Type) + '(' + comps + ')';
+                            }
                         }
                     } else {
                         expr = Literal(*input.Default);
@@ -1249,10 +1551,24 @@ namespace {
                 }
                 return fallbackExpr;
             };
-            const std::string dispHeightExpr = resolveDispPin("Displacement", "0.0");
-            const std::string dispMagExpr = resolveDispPin("DisplacementMagnitude", "0.0");
-            const std::string dispCenterExpr = resolveDispPin("DisplacementCenter", "0.5");
-            dispStream << "    return (" << dispHeightExpr << " - " << dispCenterExpr << ") * " << dispMagExpr << ";\n}\n";
+            std::string attrDispSym;
+            if (outNodePtr) {
+                for (const auto& pin : outNodePtr->Inputs) {
+                    if (pin.Name == "MaterialAttributes" && pin.Connection) {
+                        attrDispSym = dispOutputs.at({pin.Connection->NodeID, pin.Connection->Pin});
+                        break;
+                    }
+                }
+            }
+            if (!attrDispSym.empty()) {
+                dispStream << "    return (" << attrDispSym << ".Displacement - " << attrDispSym
+                           << ".DisplacementCenter) * " << attrDispSym << ".DisplacementMagnitude;\n}\n";
+            } else {
+                const std::string dispHeightExpr = resolveDispPin("Displacement", "0.0");
+                const std::string dispMagExpr = resolveDispPin("DisplacementMagnitude", "0.0");
+                const std::string dispCenterExpr = resolveDispPin("DisplacementCenter", "0.5");
+                dispStream << "    return (" << dispHeightExpr << " - " << dispCenterExpr << ") * " << dispMagExpr << ";\n}\n";
+            }
         }
         source.DisplacementFunction = dispStream.str();
         function << source.DisplacementFunction;

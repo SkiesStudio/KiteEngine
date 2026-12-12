@@ -41,6 +41,8 @@ namespace Kite {
         static constexpr const char* kClearcoat = "builtin://materials/M_Clearcoat";
         static constexpr const char* kSubsurface = "builtin://materials/M_Subsurface";
         static constexpr const char* kGlassRefraction = "builtin://materials/M_GlassRefraction";
+        static constexpr const char* kFoliage = "builtin://materials/M_Foliage";
+        static constexpr const char* kDecal = "builtin://materials/M_Decal";
         // Internal terrain master graph bound when Terrain layers use authored textures without a custom MaterialPath.
         // Intentionally outside kBuiltinPrefix / ListBuiltinPaths() so user master-material catalogs stay unchanged.
         static constexpr const char* kTerrainSplat = "builtin://terrain/M_TerrainSplat";

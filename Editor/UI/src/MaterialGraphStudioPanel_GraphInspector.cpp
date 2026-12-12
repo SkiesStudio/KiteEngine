@@ -427,14 +427,16 @@ using namespace Kite::MaterialGraphStudioInternal;
                 MaterialValue editVal = param.Default;
                 bool edited = false;
                 ImGui::SetNextItemWidth(-1.0f);
-                if (editVal.Type == MaterialValueType::Float) {
+                if (editVal.Type == MaterialValueType::Float && editVal.Components.size() >= 1u) {
                     edited = ImGui::DragFloat("##ParamVal", &editVal.Components[0], 0.01f, -1e6f, 1e6f, "%.3f");
-                } else if (editVal.Type == MaterialValueType::Float2) {
+                } else if (editVal.Type == MaterialValueType::Float2 && editVal.Components.size() >= 2u) {
                     edited = ImGui::DragFloat2("##ParamVal", editVal.Components.data(), 0.01f, -1e6f, 1e6f, "%.3f");
-                } else if (editVal.Type == MaterialValueType::Float3) {
+                } else if (editVal.Type == MaterialValueType::Float3 && editVal.Components.size() >= 3u) {
                     edited = ImGui::DragFloat3("##ParamVal", editVal.Components.data(), 0.01f, -1e6f, 1e6f, "%.3f");
-                } else if (editVal.Type == MaterialValueType::Float4) {
+                } else if (editVal.Type == MaterialValueType::Float4 && editVal.Components.size() >= 4u) {
                     edited = ImGui::DragFloat4("##ParamVal", editVal.Components.data(), 0.01f, -1e6f, 1e6f, "%.3f");
+                } else if (editVal.Type == MaterialValueType::MaterialAttributes) {
+                    ImGui::TextDisabled("(MaterialAttributes)");
                 }
                 if (ImGui::IsItemActivated()) m_Session.BeginTransaction("Edit Parameter Default");
                 if (edited) m_Session.SetParameterDefault(param.Name, editVal);

@@ -334,9 +334,9 @@ namespace {
             }
         } envGuard(tempRoot);
 
-        // 1. All 4 builtin functions exist and parse
+        // 1. All 8 builtin functions exist and parse
         const auto builtinFuncs = MaterialFunctionRegistry::ListBuiltinPaths();
-        ok &= Check(builtinFuncs.size() == 4u, "Expected 4 built-in MaterialFunctions");
+        ok &= Check(builtinFuncs.size() == 8u, "Expected 8 built-in MaterialFunctions");
         for (const auto& fpath : builtinFuncs) {
             MaterialFunctionDocument fdoc{};
             MaterialGraphDiagnostic diag{};
@@ -608,7 +608,7 @@ namespace {
 
         // 3. Built-in Master Materials + lossless legacy Material migration parity
         const auto builtinMasters = BuiltinMasterMaterials::ListBuiltinPaths();
-        ok &= Check(builtinMasters.size() == 4u, "Expected 4 built-in Master Materials");
+        ok &= Check(builtinMasters.size() == 6u, "Expected 6 built-in Master Materials");
         for (const auto& mpath : builtinMasters) {
             const auto* mdoc = BuiltinMasterMaterials::FindBuiltin(mpath);
             ok &= Check(mdoc != nullptr, "FindBuiltin failed for '" + mpath + "'");

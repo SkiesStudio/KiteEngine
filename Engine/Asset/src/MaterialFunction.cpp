@@ -37,6 +37,7 @@ namespace {
             case MaterialValueType::Float2: return 2u;
             case MaterialValueType::Float3: return 3u;
             case MaterialValueType::Float4: return 4u;
+            case MaterialValueType::MaterialAttributes: return 0u;
         }
         return 1u;
     }
@@ -47,6 +48,7 @@ namespace {
             case MaterialValueType::Float2: return "Float2";
             case MaterialValueType::Float3: return "Float3";
             case MaterialValueType::Float4: return "Float4";
+            case MaterialValueType::MaterialAttributes: return "MaterialAttributes";
         }
         return "Float";
     }
@@ -56,6 +58,7 @@ namespace {
         if (text == "Float2") { outType = MaterialValueType::Float2; return true; }
         if (text == "Float3") { outType = MaterialValueType::Float3; return true; }
         if (text == "Float4") { outType = MaterialValueType::Float4; return true; }
+        if (text == "MaterialAttributes") { outType = MaterialValueType::MaterialAttributes; return true; }
         return false;
     }
 
@@ -69,6 +72,9 @@ namespace {
     }
 
     std::string FormatVal(const MaterialValue& v) {
+        if (v.Type == MaterialValueType::MaterialAttributes) {
+            return "[]";
+        }
         if (v.Type == MaterialValueType::Float) {
             return FormatFloat(v.Components.empty() ? 0.0f : v.Components[0]);
         }
@@ -95,6 +101,9 @@ namespace {
         outVal = {};
         outVal.Type = type;
         const size_t expected = ValueWidth(type);
+        if (type == MaterialValueType::MaterialAttributes) {
+            return text == "[]" || text == "default";
+        }
         if (type == MaterialValueType::Float) {
             if (!text.empty() && text.front() == '[') {
                 text.remove_prefix(1);
@@ -484,6 +493,267 @@ namespace {
         return doc;
     }
 
+    MaterialGraphNode MakeFnConst(uint64_t id, MaterialValueType type, std::initializer_list<float> comps) {
+        MaterialGraphNode n{};
+        n.ID = id;
+        n.Type = "Constant";
+        n.Properties.push_back({ "value", MakeVal(type, comps), {} });
+        n.Outputs.push_back({ "value", type, {} });
+        return n;
+    }
+
+    MaterialGraphNode MakeFnBuiltin(uint64_t id, const std::string& type, std::initializer_list<MaterialValueType> inputTypes) {
+        using T = MaterialValueType;
+        MaterialGraphNode out{};
+        out.ID = id;
+        out.Type = type;
+        const auto* def = MaterialNodeRegistry::Builtins().Find(type);
+        if (!def || def->Signatures.empty()) return out;
+
+        const MaterialNodeSignature* matched = &def->Signatures.front();
+        if (inputTypes.size() > 0u) {
+            std::vector<T> wanted(inputTypes.begin(), inputTypes.end());
+            for (const auto& sig : def->Signatures) {
+                if (sig.Inputs.size() != wanted.size()) continue;
+                bool ok = true;
+                for (size_t i = 0; i < wanted.size(); ++i) {
+                    if (sig.Inputs[i].Type.value_or(T::Float) != wanted[i]) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) {
+                    matched = &sig;
+                    break;
+                }
+            }
+        }
+        for (const auto& pin : matched->Inputs) {
+            out.Inputs.push_back({ pin.Name, pin.Type.value_or(T::Float), pin.Default, {} });
+        }
+        for (const auto& pin : matched->Outputs) {
+            out.Outputs.push_back({ pin.Name, pin.Type.value_or(T::Float), pin.Default, {} });
+        }
+        return out;
+    }
+
+    MaterialFunctionDocument BuildMF_WorldAlignedTexture() {
+        using T = MaterialValueType;
+        MaterialFunctionDocument doc{};
+        doc.Identity = 360205ull;
+        doc.Name = "MF_WorldAlignedTexture";
+        doc.Category = "Coordinates";
+        doc.Inputs = {
+            { "worldPos", T::Float3, MakeVal(T::Float3, { 0.0f, 0.0f, 0.0f }) },
+            { "worldNormal", T::Float3, MakeVal(T::Float3, { 0.0f, 1.0f, 0.0f }) },
+            { "textureSize", T::Float, MakeVal(T::Float, { 1.0f }) },
+            { "blendSharpness", T::Float, MakeVal(T::Float, { 4.0f }) }
+        };
+        doc.Outputs = {
+            { "uvXY", T::Float2 },
+            { "uvXZ", T::Float2 },
+            { "uvZY", T::Float2 },
+            { "weights", T::Float3 }
+        };
+
+        doc.Nodes.push_back(MakeFuncInputNode(1, "worldPos", T::Float3, MakeVal(T::Float3, { 0.0f, 0.0f, 0.0f })));
+        doc.Nodes.push_back(MakeFuncInputNode(2, "worldNormal", T::Float3, MakeVal(T::Float3, { 0.0f, 1.0f, 0.0f })));
+        doc.Nodes.push_back(MakeFuncInputNode(3, "textureSize", T::Float, MakeVal(T::Float, { 1.0f })));
+        doc.Nodes.push_back(MakeFuncInputNode(4, "blendSharpness", T::Float, MakeVal(T::Float, { 4.0f })));
+
+        doc.Nodes.push_back(MakeFnConst(5, T::Float, { 1e-4f }));
+        doc.Nodes.push_back(MakeFnBuiltin(6, "Max", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(7, "Divide", { T::Float3, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(8, "Split", { T::Float3 }));
+        doc.Nodes.push_back(MakeFnBuiltin(9, "Combine", { T::Float, T::Float, T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(10, "Combine", { T::Float, T::Float, T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(11, "Combine", { T::Float, T::Float, T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(12, "Abs", { T::Float3 }));
+        doc.Nodes.push_back(MakeFnBuiltin(13, "Max", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(14, "Power", { T::Float3, T::Float }));
+        doc.Nodes.push_back(MakeFnConst(15, T::Float3, { 1.0f, 1.0f, 1.0f }));
+        doc.Nodes.push_back(MakeFnBuiltin(16, "Dot", { T::Float3, T::Float3 }));
+        doc.Nodes.push_back(MakeFnConst(17, T::Float, { 1e-5f }));
+        doc.Nodes.push_back(MakeFnBuiltin(18, "Max", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(19, "Divide", { T::Float3, T::Float }));
+
+        doc.Nodes.push_back(MakeFuncOutputNode(20, "uvXY", T::Float2, MakeVal(T::Float2, { 0.0f, 0.0f })));
+        doc.Nodes.push_back(MakeFuncOutputNode(21, "uvXZ", T::Float2, MakeVal(T::Float2, { 0.0f, 0.0f })));
+        doc.Nodes.push_back(MakeFuncOutputNode(22, "uvZY", T::Float2, MakeVal(T::Float2, { 0.0f, 0.0f })));
+        doc.Nodes.push_back(MakeFuncOutputNode(23, "weights", T::Float3, MakeVal(T::Float3, { 0.0f, 1.0f, 0.0f })));
+
+        doc.Connections = {
+            { { 3, "value" }, { 6, "a" } }, { { 5, "value" }, { 6, "b" } },
+            { { 1, "value" }, { 7, "a" } }, { { 6, "result" }, { 7, "b" } },
+            { { 7, "result" }, { 8, "in" } },
+            { { 8, "r" }, { 9, "r" } }, { { 8, "g" }, { 9, "g" } },
+            { { 8, "r" }, { 10, "r" } }, { { 8, "b" }, { 10, "g" } },
+            { { 8, "b" }, { 11, "r" } }, { { 8, "g" }, { 11, "g" } },
+            { { 9, "rg" }, { 20, "value" } }, { { 10, "rg" }, { 21, "value" } }, { { 11, "rg" }, { 22, "value" } },
+            { { 2, "value" }, { 12, "x" } },
+            { { 4, "value" }, { 13, "a" } }, { { 5, "value" }, { 13, "b" } },
+            { { 12, "result" }, { 14, "base" } }, { { 13, "result" }, { 14, "exponent" } },
+            { { 14, "result" }, { 16, "a" } }, { { 15, "value" }, { 16, "b" } },
+            { { 16, "result" }, { 18, "a" } }, { { 17, "value" }, { 18, "b" } },
+            { { 14, "result" }, { 19, "a" } }, { { 18, "result" }, { 19, "b" } },
+            { { 19, "result" }, { 23, "value" } }
+        };
+        return doc;
+    }
+
+    MaterialFunctionDocument BuildMF_MacroVariation() {
+        using T = MaterialValueType;
+        MaterialFunctionDocument doc{};
+        doc.Identity = 360206ull;
+        doc.Name = "MF_MacroVariation";
+        doc.Category = "Texturing";
+        doc.Inputs = {
+            { "uv", T::Float2, MakeVal(T::Float2, { 0.0f, 0.0f }) },
+            { "baseColor", T::Float3, MakeVal(T::Float3, { 1.0f, 1.0f, 1.0f }) },
+            { "macroScale", T::Float, MakeVal(T::Float, { 0.15f }) },
+            { "macroContrast", T::Float, MakeVal(T::Float, { 0.35f }) }
+        };
+        doc.Outputs = { { "color", T::Float3 }, { "mask", T::Float } };
+
+        doc.Nodes.push_back(MakeFuncInputNode(1, "uv", T::Float2, MakeVal(T::Float2, { 0.0f, 0.0f })));
+        doc.Nodes.push_back(MakeFuncInputNode(2, "baseColor", T::Float3, MakeVal(T::Float3, { 1.0f, 1.0f, 1.0f })));
+        doc.Nodes.push_back(MakeFuncInputNode(3, "macroScale", T::Float, MakeVal(T::Float, { 0.15f })));
+        doc.Nodes.push_back(MakeFuncInputNode(4, "macroContrast", T::Float, MakeVal(T::Float, { 0.35f })));
+
+        doc.Nodes.push_back(MakeFnConst(5, T::Float, { 0.37f }));
+        doc.Nodes.push_back(MakeFnBuiltin(6, "Multiply", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(7, "SimplexNoise", {}));
+        doc.Nodes.push_back(MakeFnBuiltin(8, "SimplexNoise", {}));
+        doc.Nodes.push_back(MakeFnBuiltin(9, "Add", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnConst(10, T::Float, { 0.5f }));
+        doc.Nodes.push_back(MakeFnBuiltin(11, "Multiply", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(12, "Saturate", { T::Float }));
+        doc.Nodes.push_back(MakeFnConst(13, T::Float, { 1.0f }));
+        doc.Nodes.push_back(MakeFnBuiltin(14, "Subtract", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(15, "Add", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(16, "Lerp", { T::Float, T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(17, "Multiply", { T::Float3, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(18, "Saturate", { T::Float3 }));
+
+        doc.Nodes.push_back(MakeFuncOutputNode(19, "color", T::Float3, MakeVal(T::Float3, { 1.0f, 1.0f, 1.0f })));
+        doc.Nodes.push_back(MakeFuncOutputNode(20, "mask", T::Float, MakeVal(T::Float, { 0.5f })));
+
+        doc.Connections = {
+            { { 3, "value" }, { 6, "a" } }, { { 5, "value" }, { 6, "b" } },
+            { { 1, "value" }, { 7, "uv" } }, { { 3, "value" }, { 7, "scale" } },
+            { { 1, "value" }, { 8, "uv" } }, { { 6, "result" }, { 8, "scale" } },
+            { { 7, "value" }, { 9, "a" } }, { { 8, "value" }, { 9, "b" } },
+            { { 9, "result" }, { 11, "a" } }, { { 10, "value" }, { 11, "b" } },
+            { { 11, "result" }, { 12, "x" } },
+            { { 13, "value" }, { 14, "a" } }, { { 4, "value" }, { 14, "b" } },
+            { { 13, "value" }, { 15, "a" } }, { { 4, "value" }, { 15, "b" } },
+            { { 14, "result" }, { 16, "a" } }, { { 15, "result" }, { 16, "b" } }, { { 12, "result" }, { 16, "alpha" } },
+            { { 2, "value" }, { 17, "a" } }, { { 16, "result" }, { 17, "b" } },
+            { { 17, "result" }, { 18, "x" } },
+            { { 18, "result" }, { 19, "value" } }, { { 12, "result" }, { 20, "value" } }
+        };
+        return doc;
+    }
+
+    MaterialFunctionDocument BuildMF_DetailTexturing() {
+        using T = MaterialValueType;
+        MaterialFunctionDocument doc{};
+        doc.Identity = 360207ull;
+        doc.Name = "MF_DetailTexturing";
+        doc.Category = "Texturing";
+        doc.Inputs = {
+            { "baseColor", T::Float3, MakeVal(T::Float3, { 0.8f, 0.8f, 0.8f }) },
+            { "detailDiffuse", T::Float3, MakeVal(T::Float3, { 0.5f, 0.5f, 0.5f }) },
+            { "baseNormal", T::Float3, MakeVal(T::Float3, { 0.0f, 0.0f, 1.0f }) },
+            { "detailNormal", T::Float3, MakeVal(T::Float3, { 0.0f, 0.0f, 1.0f }) },
+            { "diffuseIntensity", T::Float, MakeVal(T::Float, { 0.5f }) },
+            { "normalIntensity", T::Float, MakeVal(T::Float, { 0.5f }) }
+        };
+        doc.Outputs = { { "baseColor", T::Float3 }, { "normal", T::Float3 } };
+
+        doc.Nodes.push_back(MakeFuncInputNode(1, "baseColor", T::Float3, MakeVal(T::Float3, { 0.8f, 0.8f, 0.8f })));
+        doc.Nodes.push_back(MakeFuncInputNode(2, "detailDiffuse", T::Float3, MakeVal(T::Float3, { 0.5f, 0.5f, 0.5f })));
+        doc.Nodes.push_back(MakeFuncInputNode(3, "baseNormal", T::Float3, MakeVal(T::Float3, { 0.0f, 0.0f, 1.0f })));
+        doc.Nodes.push_back(MakeFuncInputNode(4, "detailNormal", T::Float3, MakeVal(T::Float3, { 0.0f, 0.0f, 1.0f })));
+        doc.Nodes.push_back(MakeFuncInputNode(5, "diffuseIntensity", T::Float, MakeVal(T::Float, { 0.5f })));
+        doc.Nodes.push_back(MakeFuncInputNode(6, "normalIntensity", T::Float, MakeVal(T::Float, { 0.5f })));
+
+        doc.Nodes.push_back(MakeFnConst(7, T::Float3, { 2.0f, 2.0f, 2.0f }));
+        doc.Nodes.push_back(MakeFnBuiltin(8, "Multiply", { T::Float3, T::Float3 }));
+        doc.Nodes.push_back(MakeFnConst(9, T::Float3, { 1.0f, 1.0f, 1.0f }));
+        doc.Nodes.push_back(MakeFnBuiltin(10, "Saturate", { T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(11, "Lerp", { T::Float3, T::Float3, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(12, "Multiply", { T::Float3, T::Float3 }));
+        doc.Nodes.push_back(MakeFnBuiltin(13, "Saturate", { T::Float3 }));
+        doc.Nodes.push_back(MakeFnBuiltin(14, "BlendNormal", {}));
+
+        doc.Nodes.push_back(MakeFuncOutputNode(15, "baseColor", T::Float3, MakeVal(T::Float3, { 0.8f, 0.8f, 0.8f })));
+        doc.Nodes.push_back(MakeFuncOutputNode(16, "normal", T::Float3, MakeVal(T::Float3, { 0.0f, 0.0f, 1.0f })));
+
+        doc.Connections = {
+            { { 2, "value" }, { 8, "a" } }, { { 7, "value" }, { 8, "b" } },
+            { { 5, "value" }, { 10, "x" } },
+            { { 9, "value" }, { 11, "a" } }, { { 8, "result" }, { 11, "b" } }, { { 10, "result" }, { 11, "alpha" } },
+            { { 1, "value" }, { 12, "a" } }, { { 11, "result" }, { 12, "b" } },
+            { { 12, "result" }, { 13, "x" } }, { { 13, "result" }, { 15, "value" } },
+            { { 3, "value" }, { 14, "base" } }, { { 4, "value" }, { 14, "detail" } }, { { 6, "value" }, { 14, "strength" } },
+            { { 14, "normal" }, { 16, "value" } }
+        };
+        return doc;
+    }
+
+    MaterialFunctionDocument BuildMF_ParallaxOcclusion() {
+        using T = MaterialValueType;
+        MaterialFunctionDocument doc{};
+        doc.Identity = 360208ull;
+        doc.Name = "MF_ParallaxOcclusion";
+        doc.Category = "Coordinates";
+        doc.Inputs = {
+            { "uv", T::Float2, MakeVal(T::Float2, { 0.0f, 0.0f }) },
+            { "height", T::Float, MakeVal(T::Float, { 0.5f }) },
+            { "viewDirTS", T::Float3, MakeVal(T::Float3, { 0.0f, 0.0f, 1.0f }) },
+            { "heightScale", T::Float, MakeVal(T::Float, { 0.04f }) },
+            { "referencePlane", T::Float, MakeVal(T::Float, { 0.5f }) }
+        };
+        doc.Outputs = { { "offsetUV", T::Float2 }, { "parallaxDepth", T::Float } };
+
+        doc.Nodes.push_back(MakeFuncInputNode(1, "uv", T::Float2, MakeVal(T::Float2, { 0.0f, 0.0f })));
+        doc.Nodes.push_back(MakeFuncInputNode(2, "height", T::Float, MakeVal(T::Float, { 0.5f })));
+        doc.Nodes.push_back(MakeFuncInputNode(3, "viewDirTS", T::Float3, MakeVal(T::Float3, { 0.0f, 0.0f, 1.0f })));
+        doc.Nodes.push_back(MakeFuncInputNode(4, "heightScale", T::Float, MakeVal(T::Float, { 0.04f })));
+        doc.Nodes.push_back(MakeFuncInputNode(5, "referencePlane", T::Float, MakeVal(T::Float, { 0.5f })));
+
+        doc.Nodes.push_back(MakeFnBuiltin(6, "Split", { T::Float3 }));
+        doc.Nodes.push_back(MakeFnBuiltin(7, "Combine", { T::Float, T::Float, T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(8, "Abs", { T::Float }));
+        doc.Nodes.push_back(MakeFnConst(9, T::Float, { 0.15f }));
+        doc.Nodes.push_back(MakeFnBuiltin(10, "Max", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(11, "Subtract", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(12, "Multiply", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(13, "Divide", { T::Float, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(14, "Multiply", { T::Float2, T::Float }));
+        doc.Nodes.push_back(MakeFnBuiltin(15, "Add", { T::Float2, T::Float2 }));
+        doc.Nodes.push_back(MakeFnBuiltin(16, "Saturate", { T::Float }));
+
+        doc.Nodes.push_back(MakeFuncOutputNode(17, "offsetUV", T::Float2, MakeVal(T::Float2, { 0.0f, 0.0f })));
+        doc.Nodes.push_back(MakeFuncOutputNode(18, "parallaxDepth", T::Float, MakeVal(T::Float, { 0.5f })));
+
+        doc.Connections = {
+            { { 3, "value" }, { 6, "in" } },
+            { { 6, "r" }, { 7, "r" } }, { { 6, "g" }, { 7, "g" } },
+            { { 6, "b" }, { 8, "x" } },
+            { { 8, "result" }, { 10, "a" } }, { { 9, "value" }, { 10, "b" } },
+            { { 5, "value" }, { 11, "a" } }, { { 2, "value" }, { 11, "b" } },
+            { { 11, "result" }, { 12, "a" } }, { { 4, "value" }, { 12, "b" } },
+            { { 12, "result" }, { 13, "a" } }, { { 10, "result" }, { 13, "b" } },
+            { { 7, "rg" }, { 14, "a" } }, { { 13, "result" }, { 14, "b" } },
+            { { 1, "value" }, { 15, "a" } }, { { 14, "result" }, { 15, "b" } },
+            { { 2, "value" }, { 16, "x" } },
+            { { 15, "result" }, { 17, "value" } }, { { 16, "result" }, { 18, "value" } }
+        };
+        return doc;
+    }
+
     const std::unordered_map<std::string, MaterialFunctionDocument>& BuiltinFunctionMap() {
         static const std::unordered_map<std::string, MaterialFunctionDocument> map = [] {
             std::unordered_map<std::string, MaterialFunctionDocument> m;
@@ -491,6 +761,10 @@ namespace {
             m.emplace("builtin://functions/MF_DetailNormal", BuildMF_DetailNormal());
             m.emplace("builtin://functions/MF_WetnessPuddle", BuildMF_WetnessPuddle());
             m.emplace("builtin://functions/MF_WeatherSnow", BuildMF_WeatherSnow());
+            m.emplace("builtin://functions/MF_WorldAlignedTexture", BuildMF_WorldAlignedTexture());
+            m.emplace("builtin://functions/MF_MacroVariation", BuildMF_MacroVariation());
+            m.emplace("builtin://functions/MF_DetailTexturing", BuildMF_DetailTexturing());
+            m.emplace("builtin://functions/MF_ParallaxOcclusion", BuildMF_ParallaxOcclusion());
             return m;
         }();
         return map;
@@ -614,6 +888,25 @@ namespace {
                         }
                     }
                     MaterialValueType inType = n.Outputs.empty() ? MaterialValueType::Float : n.Outputs.front().Type;
+                    if (inType == MaterialValueType::MaterialAttributes) {
+                        if (auto inIt = incomingToCall.find(inName); inIt != incomingToCall.end()) {
+                            inputSubstitution[n.ID] = inIt->second;
+                        } else {
+                            MaterialGraphNode attrNode{};
+                            attrNode.ID = nextNodeID++;
+                            attrNode.Type = "MakeMaterialAttributes";
+                            if (const auto* def = MaterialNodeRegistry::Builtins().Find("MakeMaterialAttributes");
+                                def && !def->Signatures.empty()) {
+                                for (const auto& pdef : def->Signatures.front().Inputs) {
+                                    attrNode.Inputs.push_back({ pdef.Name, pdef.Type.value_or(MaterialValueType::Float), pdef.Default, {} });
+                                }
+                            }
+                            attrNode.Outputs.push_back({ "attributes", MaterialValueType::MaterialAttributes, {} });
+                            targetNodes.push_back(std::move(attrNode));
+                            inputSubstitution[n.ID] = { targetNodes.back().ID, "attributes" };
+                        }
+                        continue;
+                    }
                     if (defVal.Components.empty()) {
                         defVal = MaterialValue{ inType, std::vector<float>(ValueWidth(inType), 0.0f) };
                     }
@@ -990,12 +1283,16 @@ namespace {
     }
 
     bool MaterialFunctionRegistry::IsBuiltinPath(std::string_view path) {
-        return path.rfind(kBuiltinPrefix, 0) == 0;
+        return path.rfind(kBuiltinPrefix, 0) == 0 || path.rfind("builtin://MF_", 0) == 0;
     }
 
     const MaterialFunctionDocument* MaterialFunctionRegistry::FindBuiltin(std::string_view path) {
+        std::string lookupKey(path);
+        if (path.rfind("builtin://MF_", 0) == 0) {
+            lookupKey = std::string(kBuiltinPrefix) + std::string(path.substr(std::string_view("builtin://").size()));
+        }
         const auto& m = BuiltinFunctionMap();
-        auto it = m.find(std::string(path));
+        auto it = m.find(lookupKey);
         return (it != m.end()) ? &it->second : nullptr;
     }
 

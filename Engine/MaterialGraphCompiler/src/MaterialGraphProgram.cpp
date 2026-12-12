@@ -34,6 +34,7 @@ namespace {
                 case MaterialValueType::Float2: property.Desc.Type=ShaderPropertyType::Float2; break;
                 case MaterialValueType::Float3: property.Desc.Type=ShaderPropertyType::Float3; break;
                 case MaterialValueType::Float4: property.Desc.Type=ShaderPropertyType::Float4; break;
+                case MaterialValueType::MaterialAttributes: break;
             }
             property.FloatVal=parameter.Default.Components[0]; property.Desc.DefaultFloat=property.FloatVal;
             property.Vec4Val=glm::vec4(0);

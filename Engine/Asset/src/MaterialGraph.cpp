@@ -46,17 +46,24 @@ namespace {
             case ValueType::Float2: return 2;
             case ValueType::Float3: return 3;
             case ValueType::Float4: return 4;
+            case ValueType::MaterialAttributes: return 0;
         }
         Fail("MG_TYPE", "Unsupported value type");
     }
 
     std::string TypeName(ValueType type) {
-        static constexpr const char* names[] = {"Float", "Float2", "Float3", "Float4"};
-        return names[Width(type)-1];
+        switch (type) {
+            case ValueType::Float: return "Float";
+            case ValueType::Float2: return "Float2";
+            case ValueType::Float3: return "Float3";
+            case ValueType::Float4: return "Float4";
+            case ValueType::MaterialAttributes: return "MaterialAttributes";
+        }
+        Fail("MG_TYPE", "Unsupported value type");
     }
 
     ValueType ParseType(const std::string& text, Location source) {
-        for (auto type : {ValueType::Float, ValueType::Float2, ValueType::Float3, ValueType::Float4})
+        for (auto type : {ValueType::Float, ValueType::Float2, ValueType::Float3, ValueType::Float4, ValueType::MaterialAttributes})
             if (text == TypeName(type)) return type;
         Fail("MG_TYPE", "Unsupported value type '" + text + "'", source);
     }
@@ -87,6 +94,10 @@ namespace {
     MaterialValue Value(std::string_view text, ValueType type, Location source) {
         text = TrimValue(text);
         MaterialValue value{type, {}};
+        if (type == ValueType::MaterialAttributes) {
+            if (text == "[]" || text == "default") return value;
+            Fail("MG_VALUE", "Expected [] or default for MaterialAttributes", source);
+        }
         if (type == ValueType::Float) value.Components.push_back(Number(text, source));
         else {
             if (text.size() < 2 || text.front() != '[' || text.back() != ']')
@@ -496,6 +507,8 @@ namespace {
             CheckString(parameter.Name, parameter.Source);
             if (parameter.Name.empty() || !parameters.emplace(parameter.Name, &parameter).second)
                 Fail("MG_PARAMETER", "Parameter names must be nonempty unique case-sensitive keys", parameter.Source);
+            if (parameter.Default.Type == ValueType::MaterialAttributes)
+                Fail("MG_PARAMETER", "Parameters must have numeric type Float, Float2, Float3, or Float4", parameter.Source);
             CheckValue(parameter.Default, parameter.Default.Type, parameter.Source);
         }
         std::map<uint64_t, const MaterialGraphNode*> nodes;
@@ -523,7 +536,8 @@ namespace {
             const auto* output = FindPin(from->second->Outputs, connection.From.Pin);
             const auto* input = FindPin(to->second->Inputs, connection.To.Pin);
             if (!output || !input) Fail("MG_ENDPOINT", "Connection requires an existing output-to-input pin pair", connection.Source);
-            if (output->Type != input->Type && output->Type != ValueType::Float)
+            if (output->Type != input->Type &&
+                (output->Type != ValueType::Float || input->Type == ValueType::MaterialAttributes))
                 Fail("MG_CONNECTION_TYPE", "Only exact types and Float-to-vector splats are supported", connection.Source, to->first, input->Name);
             if (!incoming.emplace(InputKey{to->first, input->Name}, &connection).second)
                 Fail("MG_CONNECTION", "Input has multiple incoming connections", connection.Source, to->first, input->Name);
@@ -590,7 +604,8 @@ namespace {
                 } else {
                     input.Default = pin.Default
                         ? pin.Default
-                        : MaterialValue{pin.Type, std::vector<float>(MaterialGraphInternal::Width(pin.Type), 0.0f)};
+                        : MaterialValue{pin.Type, std::vector<float>(
+                              pin.Type == ValueType::MaterialAttributes ? 0u : MaterialGraphInternal::Width(pin.Type), 0.0f)};
                 }
                 node.Inputs.push_back(std::move(input));
             }

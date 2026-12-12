@@ -8,6 +8,7 @@ namespace MaterialGraphStudioInternal {
             case MaterialValueType::Float2: return "Float2";
             case MaterialValueType::Float3: return "Float3";
             case MaterialValueType::Float4: return "Float4";
+            case MaterialValueType::MaterialAttributes: return "MaterialAttributes";
         }
         return "Float";
     }
@@ -27,6 +28,7 @@ namespace MaterialGraphStudioInternal {
             case MaterialValueType::Float2: return 1;
             case MaterialValueType::Float3: return 2;
             case MaterialValueType::Float4: return 3;
+            case MaterialValueType::MaterialAttributes: return 4;
         }
         return 0;
     }
@@ -37,6 +39,7 @@ namespace MaterialGraphStudioInternal {
             case MaterialValueType::Float2: return 2;
             case MaterialValueType::Float3: return 3;
             case MaterialValueType::Float4: return 4;
+            case MaterialValueType::MaterialAttributes: return 0;
         }
         return 1;
     }
