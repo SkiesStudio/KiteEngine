@@ -527,6 +527,94 @@ namespace {
         }
     }
 
+    struct ScaleScene {
+        UnifiedGeometryArena Arena;
+        GPUInstanceStream Stream;
+        GPUInstanceStreamSlice Slice;
+        RenderWorld World;
+        std::vector<DAGInstanceInput> Inputs;
+        DAGCutConstants Cut{};
+        glm::mat4 Projection = glm::perspectiveZO(glm::radians(60.0f), 1920.f / 1080.f, 300.f, 0.1f);
+
+        explicit ScaleScene(uint32_t count) {
+            auto& mesh = World.MeshTable.emplace_back();
+            mesh.NativeMesh = MakeTriangle();
+            mesh.NativeView = mesh.NativeMesh->CaptureView();
+            UnifiedGeometryArenaDesc ad{};
+            ad.InitialCapacityBytes = 1024u * 1024u;
+            GPUInstanceStreamDesc sd{};
+            sd.InitialInstanceCapacity = count;
+            sd.MinSlots = sd.MaxSlots = 1;
+            Require(Arena.Init(ad) && Stream.Init(sd), "scale scene init");
+            Inputs.resize(count);
+            World.Meshes.resize(count);
+            for (uint32_t i = 0; i < count; ++i) {
+                auto& item = World.Meshes[i];
+                item.EntityID = i + 1;
+                item.MeshIndex = 0;
+                item.WorldTransform[3].z = -10;
+                Inputs[i].InstanceIndex = i;
+                Inputs[i].MaterialIndex = 500000u + i;
+                Inputs[i].ForceDiscreteLOD = 1;
+            }
+            PackMatrixColumns(Projection, Cut.ViewProjCol0, Cut.ViewProjCol1, Cut.ViewProjCol2, Cut.ViewProjCol3);
+            PackMatrixColumns(Projection, Cut.PrevViewProjCol0, Cut.PrevViewProjCol1,
+                              Cut.PrevViewProjCol2, Cut.PrevViewProjCol3);
+            Cut.CullThresholds.w = 1920;
+            Cut.ProjectionParams.z = 1080;
+            Cut.Budgets.y = count;
+            Cut.FlagsAndArena.x = kDAGCutFlagEnableFrustum;
+        }
+
+        void Upload() {
+            if (Slice.Valid) Stream.AbandonSlice(Slice);
+            RHICommandBuffer cmd;
+            Require(cmd.Init() && cmd.Begin(), "begin scale upload");
+            Slice = Stream.BeginUploadSlice(World, &Arena, nullptr, &cmd);
+            Require(Slice.Valid && Slice.InstanceCount == Inputs.size() && cmd.End() &&
+                cmd.Submit() && RHIDevice::Get().WaitIdle(), "scale upload");
+        }
+    };
+
+    void CheckCapacity() {
+        constexpr uint32_t limit = kClusterDAGMaxInstances;
+        static_assert(limit == 131072);
+        ScaleScene scene(limit + 1);
+        scene.Upload();
+        GPUClusterDAGSelector selector;
+        GPUClusterDAGSelectorDesc desc{};
+        desc.MaxInstances = desc.MaxOutputClusters = limit;
+        desc.FrameSlotCount = 2;
+        Require(selector.Init(desc), "capacity selector");
+        auto exercise = [&](uint32_t requested, uint32_t queues, uint32_t draws) {
+            Detail::DAGAdmission budget{limit, queues, draws};
+            std::vector<DAGInstanceInput> primary, recovery;
+            for (uint32_t i = 0; i < requested; ++i)
+                (budget.Reserve(1, 0, 3) ? primary : recovery).push_back(scene.Inputs[i]);
+            Require(budget.Requested == requested && budget.Fallback == recovery.size(), "capacity accounting");
+            std::vector<uint8_t> hits(requested);
+            auto dispatch = [&](const auto& batch, DAGSeedStrategy strategy) {
+                if (batch.empty()) return;
+                DAGInstanceCullOptions options{scene.Slice.CullMetaBuffer, strategy};
+                const auto result = Select(selector, *scene.Arena.GetBuffer(), *scene.Slice.Buffer,
+                                           scene.Cut, batch, options);
+                Require(result.Draws.size() == batch.size() && result.Counters[14] == 0 && result.Counters[15] == 0,
+                        "capacity overflow or lost work");
+                for (const auto& draw : result.Draws)
+                    Require(draw.InstanceIndex < requested && draw.MaterialIndex == 500000u + draw.InstanceIndex &&
+                        ++hits[draw.InstanceIndex] == 1, "duplicate draw or remapped material");
+            };
+            dispatch(primary, DAGSeedStrategy::Compact);
+            dispatch(recovery, DAGSeedStrategy::Fused);
+            Require(std::count(hits.begin(), hits.end(), uint8_t{1}) == requested, "missing visible IDs");
+            std::cout << "M50 capacity requested=" << requested << " primary=" << primary.size()
+                      << " recovery=" << recovery.size() << " unique=" << hits.size() << '\n';
+        };
+        for (auto count : {limit - 1, limit, limit + 1}) exercise(count, limit + 1, limit + 1);
+        exercise(259, 7, 259);
+        exercise(259, 259, 3);
+    }
+
     void RunGPU(std::string_view backend) {
         Require(backend == "D3D12" || backend == "Vulkan", "backend");
         JobSystem::Init(4);
@@ -548,6 +636,7 @@ namespace {
         CheckIndirect();
         CheckSeeds();
         CheckAtomicSwitch(backend);
+        CheckCapacity();
         std::cout << "M50 GPU " << backend << " PASS\n";
     }
 
