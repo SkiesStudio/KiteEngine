@@ -1,6 +1,6 @@
 # M52 · Material quality, performance and authoring
 
-**Phase 81** · [Roadmap](../../../ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [M51 feature ledger](../MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md#L133) · [Baseline review](../../reviews/M51_MATERIAL_GAP_REVIEW.md)
+**Phase 81** · [Roadmap](../../../ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [M51 feature ledger](../MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md#L133) · [Baseline review](../../reviews/M51_MATERIAL_GAP_REVIEW.md) · [M50/M51 integration results](../../reviews/M50_M51_INTEGRATION_CHECK.md)
 
 **Proposed only · 0/24 implementation commits · Waves 0–5**. The mainline review starts at `c0b50b75`. The integration candidate `a3efa81d` includes M50 at `6605f4c1` and ten M51 cherry-picks. M50 remains on hold under its [own scorecard](../../reviews/M50_OPEN_WORLD_SCORECARD.md). The [Part II closure](../../reviews/M51_CLOSURE_REPORT.md) describes the feature delivery at `97ea4d23`. The subsequent editor preview change and the checks below need independent evidence. [Architecture §2–5](ARCHITECTURE.md#2-reproducible-measurement) defines the pass criteria. No build, visual, compatibility or performance gate below is credited by this plan.
 
@@ -35,7 +35,7 @@ Each row is one proposed reviewable commit with its own test or evidence. The pl
 | R01 | Freeze the pre-M51, closure, current and candidate revisions, project copy, scene hashes, camera tracks, display and device settings. | Replay the idle camera and a deterministic movement path twice. Identical input manifests, no writes to the source project. Label unsupported feature combinations. |
 | R02 | Extend the scorecard and Editor diagnostics with CPU scopes, queue waits, GPU timestamps per pass, PSO events and peak resident memory. | Export machine-readable timings with valid sample counts and calibrated units. Reject missing GPU samples, skipped backends and mislabeled validation modes. |
 | R03 | Extend preview verification to flat, graph and instance assets with matching Scene and Terrain views. Export actual route, material ID, depth, normals, masks and micro-triangle counts. | Force one fallback and one missing map. Both must fail their expected-route check. Verify real tessellation with geometry counters and a depth change. |
-| R04 | Run the matrix in §2 of the architecture, isolate regressions and publish the first evidence set. | Report CPU versus GPU versus presentation costs by configuration. Identify the first reproducible regression interval, or record no reproduction and bounds. Freeze budgets before tuning. |
+| R04 | Run the matrix in §2 of the architecture, isolate regressions and publish the first evidence set. | Report CPU versus GPU versus presentation costs by configuration. Identify the first reproducible regression interval, or record no reproduction and bounds. Reproduce or isolate the Cooker exit failure on cold and warm caches. Capture a stack before assigning cause. Hold promotion on abnormal teardown. Freeze budgets before tuning. |
 
 ### Wave 1 · Repair data and shader invariants
 

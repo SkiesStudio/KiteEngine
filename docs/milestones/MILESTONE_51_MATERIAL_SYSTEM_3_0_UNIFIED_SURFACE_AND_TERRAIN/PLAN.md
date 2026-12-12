@@ -192,11 +192,11 @@ foreach ($cfg in @('Debug','Release')) {
     $base = @('ctest','--test-dir','build','-C',$cfg,'--output-on-failure','--no-tests=error')
     Invoke-MaterialCheck ($base + @('-N','-L','^m51$','-L','^cpu$'))
     Invoke-MaterialCheck ($base + @('-N','-L','^m51$','-L','^gpu$'))
-    Invoke-MaterialCheck ($base + @('-L','^m51$','-L','^cpu$','-j','8'))
-    Invoke-MaterialCheck ($base + @('-L','^cpu$','-j','8','-R','^(ArchitectureBoundaryChecks|KiteMaterialGraphNodesTests|KiteM41PluginPanelContractTests)$'))
-    Invoke-MaterialCheck ($base + @('-R','^KiteCookerLintTests$','-j','1'))
+    Invoke-MaterialCheck ($base + @('-V','-L','^m51$','-L','^cpu$','-j','8'))
+    Invoke-MaterialCheck ($base + @('-V','-L','^cpu$','-j','8','-R','^(ArchitectureBoundaryChecks|KiteMaterialGraphNodesTests|KiteM41PluginPanelContractTests)$'))
+    Invoke-MaterialCheck ($base + @('-V','-R','^KiteCookerLintTests$','-j','1'))
     Invoke-MaterialCheck ($base + @('-L','^m51$','-L','^gpu$','-j','1','-V'))
-    Invoke-MaterialCheck ($base + @('-R','^KiteMaterialInstanceTests$','-j','1'))
+    Invoke-MaterialCheck ($base + @('-V','-R','^KiteMaterialInstanceTests$','-j','1'))
     Invoke-MaterialCheck @("build/Editor/$cfg/KiteEditor.exe",'--verify-empty-startup')
 }
 ```
