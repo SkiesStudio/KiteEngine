@@ -3769,6 +3769,7 @@ set_tests_properties(KiteM49TerrainRealtimeDeformTests_GPU PROPERTIES LABELS "pl
 
 add_executable(KiteM49TerrainScorecardTests
     src/Test_M49TerrainScorecard.cpp
+    src/Test_M49TerrainScorecard_CPU.cpp
     ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
 )
 add_dependencies(KiteM49TerrainScorecardTests
