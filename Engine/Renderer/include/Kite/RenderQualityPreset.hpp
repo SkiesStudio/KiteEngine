@@ -61,6 +61,8 @@ namespace Kite {
         uint32_t MotionBlurSampleCount = 12u;
         WaterQualityTier WaterQuality = WaterQualityTier::High;
         TerrainQualityTier TerrainQuality = TerrainQualityTier::High;
+        int SpatialGridExtractionThreshold = 4096;
+        float DefaultMinScreenSizePx = 1.5f;
     };
 
     struct RenderQualityBudgetReport {

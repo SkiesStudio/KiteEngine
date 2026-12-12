@@ -3,6 +3,7 @@
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/RayTracingData.hpp>
+#include <Kite/MeshVisibility.hpp>
 #include <Kite/Material.hpp>
 #include <Kite/MaterialGraphProgram.hpp>
 #include <Kite/FileSystem.hpp>
@@ -45,6 +46,10 @@ namespace Kite {
         RTParticipationMode RTParticipation = RTParticipationMode::Default;
         bool CastRTShadows = true;
         bool VisibleInRTReflections = true;
+        float MaxDrawDistance = 0.0f;
+        float MinScreenSizePx = 0.0f;
+        uint32_t WorldPartitionLayer = 0;
+        HLODParticipationMode HLODParticipation = HLODParticipationMode::Include;
 
         MeshInstance3D() = default;
         MeshInstance3D(int patternMode, float tileScale, const glm::vec4& c1, const glm::vec4& c2)

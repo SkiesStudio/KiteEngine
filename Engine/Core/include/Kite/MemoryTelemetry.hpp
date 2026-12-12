@@ -44,6 +44,7 @@ namespace Kite {
         WaterClipmap,
         TerrainClipmap,
         TerrainDeformGrid,
+        StaticHLODCache,
 
         BuiltinCount
     };

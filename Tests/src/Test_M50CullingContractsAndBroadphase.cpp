@@ -2,11 +2,19 @@
 #include <Kite/EngineSubsystem.hpp>
 #include <Kite/EngineSubsystems.hpp>
 #include <Kite/Entity.hpp>
+#include <Kite/MemoryTelemetry.hpp>
+#include <Kite/ProjectRenderSettingsSync.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/RenderQualityPreset.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/WorldPartitionComponents.hpp>
+#include <Kite/WorldPartitionSystem.hpp>
 #include <Kite/SceneDataDocument.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/WorldPartitionDocument.hpp>
 
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -149,6 +157,142 @@ namespace {
         Require(codec.DeserializeFromString(legacy) && !WorldPartitionDocument::Get(scene), "Legacy replaces world");
         std::cout << "[M50-01] PASS legacy and disabled defaults, invalid IDs, radii, paths and atomic header rejection\n";
     }
+
+    void TestMeshAndProxy() {
+        constexpr auto legacy = "Scene: Legacy\nEntities:\n  - Entity: 30\n"
+                                "    MeshComponent:\n      AssetPath: builtin:cube\n";
+        Scene old;
+        Require(SceneSerializer(&old).DeserializeFromString(legacy), "Load legacy MeshComponent");
+        const auto& defaults = old.GetEntityByUUID(UUID(30)).GetComponent<MeshInstance3D>();
+        Require(defaults.MaxDrawDistance == 0 && defaults.MinScreenSizePx == 0 &&
+                defaults.WorldPartitionLayer == 0 && defaults.HLODParticipation == HLODParticipationMode::Include,
+                "Legacy mesh defaults");
+
+        const auto scene = MakeTwoCells();
+        auto root = scene->GetEntityByUUID(UUID(101));
+        auto& group = root.AddComponent<WorldPartitionGroupComponent>();
+        group.WorldPartitionLayer = 4;
+        group.SavePolicy = WorldSavePolicy::Persistent;
+        auto& source = root.AddComponent<WorldStreamingSourceComponent>();
+        source.FollowMainCamera = false;
+        source.Priority = 42;
+        source.RadiusScale = 1.75f;
+        auto& mesh = scene->GetEntityByUUID(UUID(102)).AddComponent<MeshInstance3D>();
+        mesh.AssetPath = "builtin:cube";
+        mesh.WorldPartitionLayer = 4;
+        mesh.MaxDrawDistance = 123.5f;
+        mesh.MinScreenSizePx = -1.0f;
+        mesh.HLODParticipation = HLODParticipationMode::Exclude;
+        const HLODProxyComponent expected{
+            101, {-196, 12}, 2, {-50000.123456789, 0.0, 3072.0000001},
+            {-5.0f, -3.0f, -1.0f}, {5.0f, 3.0f, 1.0f}, "proxies/west.shld", 0xfedcba9876543210ull
+        };
+        auto proxy = scene->CreateEntityWithUUID(UUID(104), "West proxy");
+        proxy.AddComponent<HLODProxyComponent>(expected);
+        proxy.AddComponent<MeshInstance3D>().HLODParticipation = HLODParticipationMode::ProxyOnly;
+        const auto text = SceneSerializer(scene.get()).SerializeToString();
+        SceneData passive;
+        passive.SetPassiveOnlyDocument(true);
+        Require(SceneDataDocument::Deserialize(text, passive), "Read M50 sections in Cooker");
+        auto loaded = std::make_shared<Scene>();
+        Require(SceneSerializer(loaded.get()).DeserializeFromString(SceneDataDocument::Serialize(passive)), "Read M50 sections in Scene");
+        const auto play = Scene::Copy(loaded);
+        Require(play != nullptr, "Play copy");
+        for (auto* world : {loaded.get(), play.get()}) {
+            CheckTwoCells(*world);
+            auto owner = world->GetEntityByUUID(UUID(101));
+            const auto& policy = owner.GetComponent<WorldPartitionGroupComponent>();
+            const auto& anchor = owner.GetComponent<WorldStreamingSourceComponent>();
+            Require(policy.WorldPartitionLayer == 4 && policy.SavePolicy == WorldSavePolicy::Persistent &&
+                    anchor.Priority == 42 && anchor.RadiusScale == 1.75f && !anchor.FollowMainCamera, "Group and source");
+            const auto& detail = world->GetEntityByUUID(UUID(102)).GetComponent<MeshInstance3D>();
+            Require(detail.MaxDrawDistance == 123.5f && detail.MinScreenSizePx == -1.0f &&
+                    detail.HLODParticipation == HLODParticipationMode::Exclude && detail.WorldPartitionLayer == 4,
+                    "Mesh visibility overrides");
+            auto generated = world->GetEntityByUUID(UUID(104));
+            Require(generated.GetComponent<HLODProxyComponent>() == expected &&
+                    generated.GetComponent<MeshInstance3D>().HLODParticipation == HLODParticipationMode::ProxyOnly,
+                    "Lossless generated proxy identity and bounds");
+        }
+
+        const auto snapshot = ExtractRenderWorld(*play);
+        bool found = false;
+        for (const auto& instance : snapshot.Meshes) {
+            if (uint64_t(instance.StableUUID) != 102) continue;
+            Require(!found && instance.MaxDrawDistance == 123.5f && instance.MinScreenSizePx == -1.0f &&
+                    instance.HLODParticipation == HLODParticipationMode::Exclude && instance.WorldPartitionLayer == 4,
+                    "Policy on extracted mesh");
+            found = true;
+        }
+        Require(found, "Extract the authored mesh");
+        for (const auto& bad : {
+                Replace(text, "MaxDrawDistance: 123.5", "MaxDrawDistance: -123.5"),
+                Replace(text, "MinScreenSizePx: -1.000000", "MinScreenSizePx: nan"),
+                Replace(text, "HLODParticipation: Exclude", "HLODParticipation: Invalid"),
+                Replace(text, "WorldPartitionLayer: 4", "WorldPartitionLayer: 5"),
+                Replace(text, "WorldPartitionLayer: 4", "WorldPartitionLayer: 4294967300"),
+                Replace(text, "SourceGroup: 101", "SourceGroup: 0"),
+                Replace(text, "RadiusScale: 1.750000", "RadiusScale: 0"),
+                Replace(text, "Tier: 2", "Tier: -1") }) {
+            Scene invalid;
+            Require(!SceneSerializer(&invalid).DeserializeFromString(bad), "Reject invalid mesh, group or proxy");
+        }
+        mesh.MaxDrawDistance = -1.0f;
+        Require(SceneSerializer(scene.get()).SerializeToString().empty(), "Block invalid in-memory mesh on save");
+        mesh.MaxDrawDistance = 0.0f;
+        source.RadiusScale = 0.0f;
+        Require(SceneSerializer(scene.get()).SerializeToString().empty(), "Block invalid source on save");
+        std::cout << "[M50-02] PASS legacy mesh, group, source, proxy, passive, Play, extraction and invalid fields\n";
+    }
+
+    void TestProjectAndTelemetry() {
+        SceneRenderSettings settings;
+        for (const auto preset : { RenderQualityPreset::Low, RenderQualityPreset::Medium,
+                                   RenderQualityPreset::High, RenderQualityPreset::Ultra }) {
+            ApplyRenderQualityPreset(settings, preset);
+            Require(!settings.EnableSpatialGridExtraction && !settings.EnableSmallFeatureInstanceCull &&
+                    settings.SpatialGridExtractionThreshold == 4096 && settings.DefaultMinScreenSizePx == 1.5f,
+                    "Presets preserve opt-out");
+        }
+        settings.EnableSpatialGridExtraction = true;
+        settings.EnableSmallFeatureInstanceCull = true;
+        settings.SpatialGridExtractionThreshold = 8192;
+        settings.DefaultMinScreenSizePx = 2.25f;
+        auto project = std::make_shared<Project>();
+        project->GetConfig().Name = "M50";
+        project->GetConfig().HasAuthoredRenderSettings = true;
+        RenderSettingsSync::SyncFromSceneSettings(settings, project->GetConfig().RenderSettings);
+        const auto path = std::filesystem::temp_directory_path() / ("kite_m50_" + std::to_string(uint64_t(UUID())) + ".kiteproj");
+        Require(ProjectSerializer(project).Serialize(path), "Save visibility settings");
+        auto copy = std::make_shared<Project>();
+        const bool read = ProjectSerializer(copy).Deserialize(path);
+        std::filesystem::remove(path);
+        Require(read, "Read visibility settings");
+        SceneRenderSettings restored;
+        RenderSettingsSync::ApplyToSceneSettings(copy->GetConfig().RenderSettings, restored);
+        Require(restored.EnableSpatialGridExtraction && restored.EnableSmallFeatureInstanceCull &&
+                restored.SpatialGridExtractionThreshold == 8192 && restored.DefaultMinScreenSizePx == 2.25f,
+                "Project to Scene settings");
+        ApplyRenderQualityPreset(restored, RenderQualityPreset::High);
+        Require(restored.EnableSpatialGridExtraction && restored.EnableSmallFeatureInstanceCull &&
+                restored.SpatialGridExtractionThreshold == 4096 && restored.DefaultMinScreenSizePx == 1.5f,
+                "Presets preserve explicit opt-in");
+
+        for (int i = 0; i < 2; ++i) {
+            WorldPartitionSystem system;
+            system.Configure(MakeWorld().Streaming);
+            system.UpdateWithAnchors(nullptr, nullptr, {});
+        }
+        int cells = 0, proxies = 0;
+        for (const auto& domain : MemoryTelemetryRegistry::Get().GetSnapshot().Domains) {
+            if (domain.Name != "WorldPartitionCells" && domain.Name != "StaticHLODCache") continue;
+            Require(domain.Kind == MemoryDomainKind::LogicalBreakdown && domain.CurrentBytes == 0, "Idle logical gauge");
+            if (domain.Name == "WorldPartitionCells") ++cells;
+            else ++proxies;
+        }
+        Require(cells == 1 && proxies == 1, "Unique cell and proxy domains");
+        std::cout << "[M50-02] PASS project and preset round trip, single cell gauge and proxy cache domain\n";
+    }
 }
 
 int main() {
@@ -162,6 +306,8 @@ int main() {
     try {
         TestWorldRoundTrip();
         TestLegacyAndInvalidWorlds();
+        TestMeshAndProxy();
+        TestProjectAndTelemetry();
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';
         result = 1;

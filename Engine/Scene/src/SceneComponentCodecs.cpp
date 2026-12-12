@@ -1,4 +1,5 @@
 #include "SceneCodecUserContext.hpp"
+#include "WorldPartitionCodecs.hpp"
 #include "SceneAnimationInternal.hpp"
 #include "ActorStatePersistence.hpp"
 #include "ScriptStackPersistence.hpp"
@@ -322,7 +323,7 @@ namespace Kite {
                 MakeProperty<MeshInstance3D, &MeshInstance3D::CastRTShadows>("CastRTShadows", PropertyType::Bool),
                 MakeProperty<MeshInstance3D, &MeshInstance3D::VisibleInRTReflections>("VisibleInRTReflections", PropertyType::Bool)
             };
-            RegisterReflectedCodec<MeshInstance3D>(codecs, std::move(desc));
+            RegisterWorldPartitionCodecs(codecs, std::move(desc));
         }
 
         // 2. MaterialComponent (Tier 3 CustomCodec + metadata descriptor)

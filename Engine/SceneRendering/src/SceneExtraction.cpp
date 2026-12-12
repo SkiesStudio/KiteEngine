@@ -830,6 +830,10 @@ namespace Kite {
             rmi.DecalReceiverMask = mc.ReceiveDecals ? (mc.DecalReceiverMask & entityLayerBit) : 0u;
             rmi.LightChannelMask = mc.LightChannelMask;
             rmi.MaxWPOExtent = std::max(0.0f, mc.MaxWPOExtent);
+            rmi.MaxDrawDistance = mc.MaxDrawDistance;
+            rmi.MinScreenSizePx = mc.MinScreenSizePx;
+            rmi.WorldPartitionLayer = mc.WorldPartitionLayer;
+            rmi.HLODParticipation = mc.HLODParticipation;
             rmi.MaxDisplacementExtent = std::max(0.0f, world.GetMaterialRecord(rmi).MaxDisplacementExtent);
             rmi.RTParticipation = mc.RTParticipation;
             rmi.CastRTShadows = mc.CastRTShadows;

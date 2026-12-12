@@ -92,6 +92,9 @@ namespace Kite {
         cfg.ContactShadowSteps = std::clamp(cfg.ContactShadowSteps, 8, 32);
         cfg.SSRMaxSteps = std::clamp(cfg.SSRMaxSteps, 16, 96);
         cfg.RenderScale = ClampFiniteFloat(cfg.RenderScale, 0.50f, 1.00f, 1.0f);
+        cfg.SpatialGridExtractionThreshold = std::max(0, cfg.SpatialGridExtractionThreshold);
+        if (!std::isfinite(cfg.DefaultMinScreenSizePx) || cfg.DefaultMinScreenSizePx < 0.0f)
+            cfg.DefaultMinScreenSizePx = 1.5f;
         cfg.VSMFilterMode = std::clamp(cfg.VSMFilterMode, 0, 3);
         cfg.VSMDirectionalClipmapCount = std::clamp(cfg.VSMDirectionalClipmapCount, 1, 6);
         cfg.VSMPhysicalPoolBudgetMB = std::clamp(cfg.VSMPhysicalPoolBudgetMB, 16, 256);
@@ -179,6 +182,10 @@ namespace Kite {
         out << "    ContactShadowSteps: " << rs.ContactShadowSteps << "\n";
         out << "    SSRMaxSteps: " << rs.SSRMaxSteps << "\n";
         out << "    RenderScale: " << rs.RenderScale << "\n";
+        out << "    EnableSpatialGridExtraction: " << (rs.EnableSpatialGridExtraction ? "true" : "false") << "\n";
+        out << "    SpatialGridExtractionThreshold: " << rs.SpatialGridExtractionThreshold << "\n";
+        out << "    EnableSmallFeatureInstanceCull: " << (rs.EnableSmallFeatureInstanceCull ? "true" : "false") << "\n";
+        out << "    DefaultMinScreenSizePx: " << rs.DefaultMinScreenSizePx << "\n";
         out << "    EnableVirtualShadowMaps: " << (rs.EnableVirtualShadowMaps ? "true" : "false") << "\n";
         out << "    VSMFilterMode: " << rs.VSMFilterMode << "\n";
         out << "    VSMDirectionalClipmapCount: " << rs.VSMDirectionalClipmapCount << "\n";
@@ -362,6 +369,10 @@ namespace Kite {
         intField("ContactShadowSteps", rs.ContactShadowSteps, def.ContactShadowSteps);
         intField("SSRMaxSteps", rs.SSRMaxSteps, def.SSRMaxSteps);
         floatField("RenderScale", rs.RenderScale, def.RenderScale);
+        boolField("EnableSpatialGridExtraction", rs.EnableSpatialGridExtraction, def.EnableSpatialGridExtraction);
+        intField("SpatialGridExtractionThreshold", rs.SpatialGridExtractionThreshold, def.SpatialGridExtractionThreshold);
+        boolField("EnableSmallFeatureInstanceCull", rs.EnableSmallFeatureInstanceCull, def.EnableSmallFeatureInstanceCull);
+        floatField("DefaultMinScreenSizePx", rs.DefaultMinScreenSizePx, def.DefaultMinScreenSizePx);
         boolField("EnableVirtualShadowMaps", rs.EnableVirtualShadowMaps, def.EnableVirtualShadowMaps);
         intField("VSMFilterMode", rs.VSMFilterMode, def.VSMFilterMode);
         intField("VSMDirectionalClipmapCount", rs.VSMDirectionalClipmapCount, def.VSMDirectionalClipmapCount);
@@ -955,7 +966,13 @@ namespace Kite {
                             else if (key == "GTAOStepCount") rs.GTAOStepCount = std::stoi(val);
                             else if (key == "ContactShadowSteps") rs.ContactShadowSteps = std::stoi(val);
                             else if (key == "SSRMaxSteps") rs.SSRMaxSteps = std::stoi(val);
-                            else if (key == "RenderScale") rs.RenderScale = std::stof(val);
+
+                            // Keep render policy in a separate chain to stay below MSVC's nesting limit.
+                            if (key == "RenderScale") rs.RenderScale = std::stof(val);
+                            else if (key == "EnableSpatialGridExtraction") rs.EnableSpatialGridExtraction = parseBool(val);
+                            else if (key == "SpatialGridExtractionThreshold") rs.SpatialGridExtractionThreshold = std::stoi(val);
+                            else if (key == "EnableSmallFeatureInstanceCull") rs.EnableSmallFeatureInstanceCull = parseBool(val);
+                            else if (key == "DefaultMinScreenSizePx") rs.DefaultMinScreenSizePx = std::stof(val);
                             else if (key == "EnableVirtualShadowMaps") rs.EnableVirtualShadowMaps = parseBool(val);
                             else if (key == "VSMFilterMode") rs.VSMFilterMode = std::stoi(val);
                             else if (key == "VSMDirectionalClipmapCount") rs.VSMDirectionalClipmapCount = std::stoi(val);

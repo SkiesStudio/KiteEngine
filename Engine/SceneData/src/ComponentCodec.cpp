@@ -4,6 +4,7 @@
 #include <Kite/ReflectedComponentCodec.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <vector>
 
@@ -928,11 +929,25 @@ namespace Kite {
             desc.CanAddInInspector = true;
             desc.Properties = {
                 MakeProperty<WorldStreamingSourceComponent, &WorldStreamingSourceComponent::Enabled>("Enabled", PropertyType::Bool),
-                MakeProperty<WorldStreamingSourceComponent, &WorldStreamingSourceComponent::RadiusScale>("RadiusScale", PropertyType::Float),
+                MakeProperty<WorldStreamingSourceComponent, &WorldStreamingSourceComponent::RadiusScale>(
+                    "RadiusScale", PropertyType::Float, kDefaultPropertyFlags | PropertyFlags::StrictYaml),
                 MakeProperty<WorldStreamingSourceComponent, &WorldStreamingSourceComponent::Priority>("Priority", PropertyType::Int32),
                 MakeProperty<WorldStreamingSourceComponent, &WorldStreamingSourceComponent::FollowMainCamera>("FollowMainCamera", PropertyType::Bool)
             };
-            RegisterReflectedCodec<WorldStreamingSourceComponent>(*this, std::move(desc));
+            ReflectedCodecOverrides overrides;
+            overrides.CustomReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& tree) {
+                const auto* type = ReflectionRegistry::Get().FindType("WorldStreamingSourceComponent");
+                if (!type || !ReflectedCodecDetail::ReadYamlLinesToDescriptor(*type, lines, tree)) return false;
+                const auto radius = tree.Properties.find("RadiusScale");
+                return radius == tree.Properties.end() || radius->second.AsFloat(0.0f) > 0.0f;
+            };
+            overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& tree) {
+                const auto* type = ReflectionRegistry::Get().FindType("WorldStreamingSourceComponent");
+                const auto* source = ctx.Registry.try_get<WorldStreamingSourceComponent>(ctx.Entity);
+                return type && source && std::isfinite(source->RadiusScale) && source->RadiusScale > 0.0f &&
+                       ReflectedCodecDetail::WritePropertyTreeFromDescriptor(*type, source, tree);
+            };
+            RegisterReflectedCodec<WorldStreamingSourceComponent>(*this, std::move(desc), std::move(overrides));
         }
 
         // Transient & Passive Level 0 components (CopyComponent only; SupportsPropertyTree() == false)

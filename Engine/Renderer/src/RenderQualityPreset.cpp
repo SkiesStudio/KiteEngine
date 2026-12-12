@@ -131,6 +131,8 @@ namespace Kite {
                 s.ReflectionCaptureMaxFacesPerFrame != b.ReflectionMaxFacesPerFrame ||
                 s.ReflectionCaptureCacheBudgetBytes != b.ReflectionCacheBudgetBytes ||
                 s.GeometryRouteMode != b.GeometryRouteMode ||
+                s.SpatialGridExtractionThreshold != b.SpatialGridExtractionThreshold ||
+                std::abs(s.DefaultMinScreenSizePx - b.DefaultMinScreenSizePx) > 1e-3f ||
                 s.EnableClusteredLighting != b.EnableClusteredLighting ||
                 s.EnableBindlessMaterials != b.EnableBindlessMaterials ||
                 s.EnableDecals != b.EnableDecals ||
@@ -238,6 +240,9 @@ namespace Kite {
         settings.ToneMappingMode = b.ToneMappingMode;
         settings.EnableVirtualShadowMaps = b.EnableVirtualShadowMaps;
         settings.RenderScale = b.RenderScale;
+        // Presets tune the thresholds without implicitly enabling either feature.
+        settings.SpatialGridExtractionThreshold = b.SpatialGridExtractionThreshold;
+        settings.DefaultMinScreenSizePx = b.DefaultMinScreenSizePx;
         settings.VSMDirectionalClipmapCount = b.VSMDirectionalClipmapCount;
         settings.VSMPhysicalPoolBudgetMB = b.VSMPhysicalPoolBudgetMB;
         settings.VSMFilter = b.VSMFilter;

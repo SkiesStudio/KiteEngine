@@ -2,6 +2,7 @@
 #include <Kite/Types.hpp>
 #include <Kite/LocalShadowSettings.hpp>
 #include <Kite/RayTracingData.hpp>
+#include <Kite/MeshVisibility.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/BuiltinMesh.hpp>
@@ -205,6 +206,10 @@ namespace Kite {
         RTParticipationMode RTParticipation = RTParticipationMode::Default;
         bool CastRTShadows = true;
         bool VisibleInRTReflections = true;
+        float MaxDrawDistance = 0.0f;
+        float MinScreenSizePx = 0.0f;
+        uint32_t WorldPartitionLayer = 0;
+        HLODParticipationMode HLODParticipation = HLODParticipationMode::Include;
         bool Selected = false;
     };
     static_assert(std::is_trivially_copyable_v<RenderMeshInstance>,

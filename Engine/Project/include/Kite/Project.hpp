@@ -87,6 +87,11 @@ namespace Kite {
         int GTAOStepCount = 7;
         int ContactShadowSteps = 16;
         int SSRMaxSteps = 64;
+        // Opt-in. Legacy projects keep the full scan and no inherited screen threshold.
+        bool EnableSpatialGridExtraction = false;
+        int SpatialGridExtractionThreshold = 4096;
+        bool EnableSmallFeatureInstanceCull = false;
+        float DefaultMinScreenSizePx = 1.5f;
         float RenderScale = 1.0f; // [0.50, 1.00] Dynamic internal resolution scale
 
         // M29 Virtual Shadow Maps & M23/M28 Tier-A Capabilities

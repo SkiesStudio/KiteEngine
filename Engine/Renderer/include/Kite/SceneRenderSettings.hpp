@@ -421,6 +421,11 @@ namespace Kite {
 
         // M29B Multi-Queue & Dynamic Resolution Scaling Controls
         bool EnableAsyncCompute = true;
+        // Opt-in. Legacy projects keep the full scan and no inherited screen threshold.
+        bool EnableSpatialGridExtraction = false;
+        int SpatialGridExtractionThreshold = 4096;
+        bool EnableSmallFeatureInstanceCull = false;
+        float DefaultMinScreenSizePx = 1.5f;
         float RenderScale = 1.0f; // Dynamic internal render scale [0.50f, 1.00f] (OutputDisplayExtent stays native)
 
         // M37 Wave 0 / M46 Wave 2: Physical Atmosphere, Quality Tier, Dynamic Sky IBL & Volumetric Clouds

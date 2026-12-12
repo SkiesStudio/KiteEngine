@@ -101,6 +101,9 @@ namespace Kite::RenderSettingsSync {
         cfg.RayTracingMaxDistance = ClampFinite(cfg.RayTracingMaxDistance, 16.0f, 4000.0f, 250.0f);
         cfg.WaterQuality = std::clamp(cfg.WaterQuality, 0, 3);
         cfg.TerrainQuality = std::clamp(cfg.TerrainQuality, 0, 3);
+        cfg.SpatialGridExtractionThreshold = std::max(0, cfg.SpatialGridExtractionThreshold);
+        if (!std::isfinite(cfg.DefaultMinScreenSizePx) || cfg.DefaultMinScreenSizePx < 0.0f)
+            cfg.DefaultMinScreenSizePx = 1.5f;
     }
 
     template<typename TProjectRenderSettings>
@@ -194,6 +197,10 @@ namespace Kite::RenderSettingsSync {
         dst.ContactShadowSteps = static_cast<uint32_t>(clamped.ContactShadowSteps);
         dst.SSRMaxSteps = static_cast<uint32_t>(clamped.SSRMaxSteps);
         dst.RenderScale = clamped.RenderScale;
+        dst.EnableSpatialGridExtraction = clamped.EnableSpatialGridExtraction;
+        dst.SpatialGridExtractionThreshold = clamped.SpatialGridExtractionThreshold;
+        dst.EnableSmallFeatureInstanceCull = clamped.EnableSmallFeatureInstanceCull;
+        dst.DefaultMinScreenSizePx = clamped.DefaultMinScreenSizePx;
         dst.EnableVirtualShadowMaps = clamped.EnableVirtualShadowMaps;
         dst.VSMFilter = static_cast<VSMFilterMode>(clamped.VSMFilterMode);
         dst.VSMDirectionalClipmapCount = static_cast<uint32_t>(clamped.VSMDirectionalClipmapCount);
@@ -288,6 +295,10 @@ namespace Kite::RenderSettingsSync {
         dst.ContactShadowSteps = static_cast<int>(src.ContactShadowSteps);
         dst.SSRMaxSteps = static_cast<int>(src.SSRMaxSteps);
         dst.RenderScale = src.RenderScale;
+        dst.EnableSpatialGridExtraction = src.EnableSpatialGridExtraction;
+        dst.SpatialGridExtractionThreshold = src.SpatialGridExtractionThreshold;
+        dst.EnableSmallFeatureInstanceCull = src.EnableSmallFeatureInstanceCull;
+        dst.DefaultMinScreenSizePx = src.DefaultMinScreenSizePx;
         dst.EnableVirtualShadowMaps = src.EnableVirtualShadowMaps;
         dst.VSMFilterMode = static_cast<int>(src.VSMFilter);
         dst.VSMDirectionalClipmapCount = static_cast<int>(src.VSMDirectionalClipmapCount);
