@@ -3,13 +3,22 @@
 
 #include "SurfaceNormalCommon.hlsli"
 
-#define KITE_VIS_SHADING_MODEL_EMPTY_OR_FORWARD 0u
-#define KITE_VIS_SHADING_MODEL_STANDARD_PBR     1u
-#define KITE_VIS_SHADING_MODEL_CLEARCOAT_ANISO  2u
-#define KITE_VIS_SHADING_MODEL_SHEEN            3u
+#define KITE_VIS_SHADING_MODEL_EMPTY_OR_FORWARD   0u
+#define KITE_VIS_SHADING_MODEL_STANDARD_PBR       1u
+#define KITE_VIS_SHADING_MODEL_CLEARCOAT_ANISO    2u
+#define KITE_VIS_SHADING_MODEL_SHEEN              3u
+#define KITE_VIS_SHADING_MODEL_TWO_SIDED_FOLIAGE  4u
+#define KITE_VIS_SHADING_MODEL_EXTENDED_PBR       5u
 
-#define KITE_VIS_GBUFFER_FLAG_HAS_REFLECTION    8u
-#define KITE_VIS_GBUFFER_FLAG_ANISO_SIGN_NEG    16u
+#define KITE_VIS_GBUFFER_FLAG_HAS_REFLECTION      8u
+#define KITE_VIS_GBUFFER_FLAG_ANISO_SIGN_NEG      16u
+#define KITE_VIS_GBUFFER_FLAG_DISABLE_MICRO_SHADOW 32u
+
+#ifndef KITE_SURFACE_FLAG_HAS_EXPLICIT_SPECULAR
+#define KITE_SURFACE_FLAG_HAS_EXPLICIT_SPECULAR 256u
+#define KITE_SURFACE_FLAG_HAS_MICRO_SHADOW      512u
+#define KITE_SURFACE_FLAG_TWO_SIDED_FOLIAGE     1024u
+#endif
 
 #ifndef KITE_OCT_NORMAL_HELPERS_DEFINED
 #define KITE_OCT_NORMAL_HELPERS_DEFINED
@@ -61,13 +70,13 @@ void KiteDecodeAnisoTangentFrame(float3 N, float angle, bool negBitangent, out f
 }
 
 float KitePackGBufferShadingMeta(uint modelID, uint flags) {
-    return float((modelID & 7u) | (flags & 0x18u));
+    return float((modelID & 7u) | (flags & 0x38u));
 }
 
 void KiteUnpackGBufferShadingMeta(float encoded, out uint outModelID, out uint outFlags) {
     uint bits = uint(round(max(encoded, 0.0)));
     outModelID = bits & 7u;
-    outFlags = bits & 0x18u;
+    outFlags = bits & 0x38u;
 }
 
 #endif // KITE_VIS_GBUFFER_COMMON_INCLUDED

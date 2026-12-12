@@ -396,6 +396,50 @@ namespace Kite {
         bool& GetPackORMHeightInAlphaRef() { return m_PackORMHeightInAlpha; }
         void SetPackORMHeightInAlpha(bool enable) { m_PackORMHeightInAlpha = enable; }
 
+        // M51 Part II UE5 PBR Fidelity & Normal Convention
+        bool GetFlipNormalY() const { return m_FlipNormalY; }
+        bool& GetFlipNormalYRef() { return m_FlipNormalY; }
+        void SetFlipNormalY(bool flip) { m_FlipNormalY = flip; }
+
+        float GetSpecular() const { return m_Specular; }
+        float& GetSpecularRef() { return m_Specular; }
+        void SetSpecular(float val) {
+            m_Specular = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinSpecular, MaterialParameterBounds::MaxSpecular,
+                MaterialParameterBounds::DefaultSpecular);
+        }
+
+        float GetMicroShadowStrength() const { return m_MicroShadowStrength; }
+        float& GetMicroShadowStrengthRef() { return m_MicroShadowStrength; }
+        void SetMicroShadowStrength(float val) {
+            m_MicroShadowStrength = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinMicroShadowStrength, MaterialParameterBounds::MaxMicroShadowStrength,
+                MaterialParameterBounds::DefaultMicroShadowStrength);
+        }
+
+        float GetSpecularAAStrength() const { return m_SpecularAAStrength; }
+        float& GetSpecularAAStrengthRef() { return m_SpecularAAStrength; }
+        void SetSpecularAAStrength(float val) {
+            m_SpecularAAStrength = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinSpecularAAStrength, MaterialParameterBounds::MaxSpecularAAStrength,
+                MaterialParameterBounds::DefaultSpecularAAStrength);
+        }
+
+        bool GetEnablePOMPixelDepthOffset() const { return m_EnablePOMPixelDepthOffset; }
+        bool& GetEnablePOMPixelDepthOffsetRef() { return m_EnablePOMPixelDepthOffset; }
+        void SetEnablePOMPixelDepthOffset(bool enable) { m_EnablePOMPixelDepthOffset = enable; }
+
+        float GetPixelDepthOffsetScale() const { return m_PixelDepthOffsetScale; }
+        float& GetPixelDepthOffsetScaleRef() { return m_PixelDepthOffsetScale; }
+        void SetPixelDepthOffsetScale(float val) {
+            m_PixelDepthOffsetScale = MaterialParameterBounds::ClampFinite(
+                val, MaterialParameterBounds::MinPixelDepthOffsetScale, MaterialParameterBounds::MaxPixelDepthOffsetScale,
+                MaterialParameterBounds::DefaultPixelDepthOffsetScale);
+        }
+
+        MaterialShadingModel GetMaterialShadingModel() const { return m_MaterialShadingModel; }
+        void SetMaterialShadingModel(MaterialShadingModel model) { m_MaterialShadingModel = model; }
+
         KITE_API void ResetTextures();
         KITE_API void ResetToDefault();
 
@@ -514,6 +558,13 @@ namespace Kite {
         float m_DisplacementMagnitude = MaterialParameterBounds::DefaultDisplacementMagnitude;
         float m_DisplacementCenter = MaterialParameterBounds::DefaultDisplacementCenter;
         bool m_PackORMHeightInAlpha = false;
+        bool m_FlipNormalY = false;
+        float m_Specular = MaterialParameterBounds::DefaultSpecular;
+        float m_MicroShadowStrength = MaterialParameterBounds::DefaultMicroShadowStrength;
+        float m_SpecularAAStrength = MaterialParameterBounds::DefaultSpecularAAStrength;
+        bool m_EnablePOMPixelDepthOffset = false;
+        float m_PixelDepthOffsetScale = MaterialParameterBounds::DefaultPixelDepthOffsetScale;
+        MaterialShadingModel m_MaterialShadingModel = MaterialShadingModel::DefaultLit;
     };
 
 }

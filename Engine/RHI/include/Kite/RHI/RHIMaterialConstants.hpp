@@ -96,6 +96,22 @@ namespace Kite::MaterialParameterBounds {
     inline constexpr float MaxDisplacementCenter = 1.0f;
     inline constexpr float DefaultDisplacementCenter = 0.5f;
 
+    inline constexpr float MinSpecular = 0.0f;
+    inline constexpr float MaxSpecular = 1.0f;
+    inline constexpr float DefaultSpecular = 0.5f;
+
+    inline constexpr float MinMicroShadowStrength = 0.0f;
+    inline constexpr float MaxMicroShadowStrength = 1.0f;
+    inline constexpr float DefaultMicroShadowStrength = 0.75f;
+
+    inline constexpr float MinSpecularAAStrength = 0.0f;
+    inline constexpr float MaxSpecularAAStrength = 1.0f;
+    inline constexpr float DefaultSpecularAAStrength = 0.5f;
+
+    inline constexpr float MinPixelDepthOffsetScale = 0.0f;
+    inline constexpr float MaxPixelDepthOffsetScale = 4.0f;
+    inline constexpr float DefaultPixelDepthOffsetScale = 1.0f;
+
     inline float ClampFinite(float v, float lo, float hi, float fallback) {
         return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
     }
@@ -141,6 +157,13 @@ namespace Kite::RHI {
     inline constexpr uint32_t kMaterialReliefFlagHasHeightTex       = 1u << 20;
     inline constexpr uint32_t kMaterialReliefFlagPackORMHeightAlpha = 1u << 21;
     inline constexpr uint32_t kMaterialReliefFlagUsePOMSelfShadow   = 1u << 22;
+    inline constexpr uint32_t kMaterialReliefFlagFlipNormalY        = 1u << 23;
+    inline constexpr uint32_t kMaterialReliefFlagEnablePOMPDO       = 1u << 24;
+    inline constexpr uint32_t kMaterialReliefFlagEnableMicroShadow  = 1u << 25;
+    inline constexpr uint32_t kMaterialReliefFlagEnableSpecularAA   = 1u << 26;
+    inline constexpr uint32_t kMaterialReliefFlagTwoSidedFoliage    = 1u << 27;
+    inline constexpr uint32_t kMaterialReliefFlagTerrainAtlas       = 1u << 28;
+    inline constexpr uint32_t kMaterialReliefFlagHasFidelityParams  = 1u << 29;
 
     inline constexpr uint32_t PackMaterialReliefMeta(
         uint32_t reliefMode,
@@ -148,7 +171,14 @@ namespace Kite::RHI {
         uint32_t maxSteps,
         bool hasHeightTex,
         bool packOrmHeightInAlpha,
-        bool usePomSelfShadow) {
+        bool usePomSelfShadow,
+        bool flipNormalY = false,
+        bool enablePomPdo = false,
+        bool enableMicroShadow = true,
+        bool enableSpecularAA = true,
+        bool twoSidedFoliage = false,
+        bool terrainAtlas = false,
+        bool hasFidelityParams = false) {
         const uint32_t modeClamped = std::min(reliefMode, 3u);
         const uint32_t minClamped = std::clamp(minSteps, 1u, 64u);
         const uint32_t maxClamped = std::clamp(maxSteps, minClamped, 64u);
@@ -158,7 +188,32 @@ namespace Kite::RHI {
         if (hasHeightTex) packed |= kMaterialReliefFlagHasHeightTex;
         if (packOrmHeightInAlpha) packed |= kMaterialReliefFlagPackORMHeightAlpha;
         if (usePomSelfShadow) packed |= kMaterialReliefFlagUsePOMSelfShadow;
+        if (flipNormalY) packed |= kMaterialReliefFlagFlipNormalY;
+        if (enablePomPdo) packed |= kMaterialReliefFlagEnablePOMPDO;
+        if (enableMicroShadow) packed |= kMaterialReliefFlagEnableMicroShadow;
+        if (enableSpecularAA) packed |= kMaterialReliefFlagEnableSpecularAA;
+        if (twoSidedFoliage) packed |= kMaterialReliefFlagTwoSidedFoliage;
+        if (terrainAtlas) packed |= kMaterialReliefFlagTerrainAtlas;
+        if (hasFidelityParams) packed |= kMaterialReliefFlagHasFidelityParams;
         return packed;
+    }
+
+    inline uint32_t PackMaterialFidelityParams(
+        float specular,
+        float microShadowStrength,
+        float specularAAStrength,
+        float pixelDepthOffsetScale) {
+        auto toUnorm8 = [](float v) -> uint32_t {
+            const float c = std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
+            return static_cast<uint32_t>(std::lround(c * 255.0f)) & 0xFFu;
+        };
+        const float pdoNorm = std::isfinite(pixelDepthOffsetScale)
+            ? std::clamp(pixelDepthOffsetScale, MaterialParameterBounds::MinPixelDepthOffsetScale, MaterialParameterBounds::MaxPixelDepthOffsetScale) / 4.0f
+            : (MaterialParameterBounds::DefaultPixelDepthOffsetScale / 4.0f);
+        return toUnorm8(specular) |
+               (toUnorm8(microShadowStrength) << 8u) |
+               (toUnorm8(specularAAStrength) << 16u) |
+               (toUnorm8(pdoNorm) << 24u);
     }
 
     inline uint32_t FloatToRawUint(float value) {
@@ -175,7 +230,8 @@ namespace Kite::RHI {
         glm::vec4 DetailUVTransform{1.0f,1.0f,0.0f,0.0f};
         glm::vec4 DetailParameters{1.0f,0.03f,0.5f,0.65f}; // x: detail normal strength, y: heightScale, z: parallaxRefPlane, w: pomSelfShadowStrength
         glm::vec4 Refraction{1.0f,1.5f,0.1f,0.0f}; // strength, IOR, thickness, enabled
-        glm::vec4 RefractionTint{1.0f};
+        glm::vec3 RefractionTint{1.0f};
+        uint32_t PackedFidelityParams = 0u;
         glm::vec4 RefractionFrame{0.0f, 0.0f, 0.0f, 0.5f}; // width, height, color/depth snapshot ready, w: DisplacementCenter
         glm::vec4 Sheen{0.0f, 0.0f, 0.0f, -1.0f}; // rgb: sheen color, w: sheen roughness (>= 0 enabled)
         glm::vec4 Subsurface{0.0f, 0.0f, 0.0f, 0.0f}; // rgb: subsurface color, w: scatter radius / scale (> 0 enabled)

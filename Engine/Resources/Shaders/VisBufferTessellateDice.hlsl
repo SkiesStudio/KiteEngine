@@ -231,7 +231,7 @@ struct TessMicroVertex
 
 float TessEvaluateReliefDisplacement(float2 rawUV, float3 worldPos, float effDispCenter)
 {
-    if ((gs_ReliefExtra & KITE_RELIEF_EXTRA_TERRAIN_ATLAS_BIT) != 0u)
+    if (KiteReliefUsesTerrainAtlas(gs_ReliefMeta))
     {
         const float2 splatUV = saturate(rawUV) * gs_TerrainChunkRect.zw + gs_TerrainChunkRect.xy;
         const float4 sw0 = g_BindlessTextures2D[NonUniformResourceIndex(gs_MatTexIdx)].SampleLevel(

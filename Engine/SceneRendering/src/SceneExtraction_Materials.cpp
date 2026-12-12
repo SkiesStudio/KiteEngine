@@ -315,6 +315,23 @@ namespace Kite {
                 MixBytes(h, m.GetUseCustomShader());
                 MixString(h, m.GetCustomShaderPath());
                 MixProperties(h, m.GetCustomProperties());
+                MixTexture(h, m.GetHeightPath(), m.IsHeightMapEnabled());
+                MixBytes(h, m.GetReliefMode());
+                MixBytes(h, m.GetHeightScale());
+                MixBytes(h, m.GetParallaxMinSteps());
+                MixBytes(h, m.GetParallaxMaxSteps());
+                MixBytes(h, m.GetParallaxReferencePlane());
+                MixBytes(h, m.GetPOMSelfShadowStrength());
+                MixBytes(h, m.GetDisplacementMagnitude());
+                MixBytes(h, m.GetDisplacementCenter());
+                MixBytes(h, m.GetPackORMHeightInAlpha());
+                MixBytes(h, m.GetFlipNormalY());
+                MixBytes(h, m.GetSpecular());
+                MixBytes(h, m.GetMicroShadowStrength());
+                MixBytes(h, m.GetSpecularAAStrength());
+                MixBytes(h, m.GetEnablePOMPixelDepthOffset());
+                MixBytes(h, m.GetPixelDepthOffsetScale());
+                MixBytes(h, m.GetMaterialShadingModel());
             } else {
                 MixBytes(h, comp.TextureMode);
                 MixTexture(h, comp.ORMPath, comp.UseORMMap);
@@ -368,6 +385,23 @@ namespace Kite {
                 MixBytes(h, comp.UseCustomShader);
                 MixString(h, comp.CustomShaderPath);
                 MixProperties(h, comp.CustomProperties);
+                MixTexture(h, comp.HeightPath, comp.UseHeightMap);
+                MixBytes(h, comp.ReliefMode);
+                MixBytes(h, comp.HeightScale);
+                MixBytes(h, comp.ParallaxMinSteps);
+                MixBytes(h, comp.ParallaxMaxSteps);
+                MixBytes(h, comp.ParallaxReferencePlane);
+                MixBytes(h, comp.POMSelfShadowStrength);
+                MixBytes(h, comp.DisplacementMagnitude);
+                MixBytes(h, comp.DisplacementCenter);
+                MixBytes(h, comp.PackORMHeightInAlpha);
+                MixBytes(h, comp.FlipNormalY);
+                MixBytes(h, comp.Specular);
+                MixBytes(h, comp.MicroShadowStrength);
+                MixBytes(h, comp.SpecularAAStrength);
+                MixBytes(h, comp.EnablePOMPixelDepthOffset);
+                MixBytes(h, comp.PixelDepthOffsetScale);
+                MixBytes(h, comp.ShadingModelUE);
             }
             return h;
         }

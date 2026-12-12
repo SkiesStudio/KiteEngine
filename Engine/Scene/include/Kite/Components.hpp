@@ -161,6 +161,15 @@ namespace Kite {
         float DisplacementCenter = MaterialParameterBounds::DefaultDisplacementCenter;
         bool PackORMHeightInAlpha = false;
 
+        // M51 Part II UE5 PBR Fidelity & Normal Convention
+        bool FlipNormalY = false;
+        float Specular = MaterialParameterBounds::DefaultSpecular;
+        float MicroShadowStrength = MaterialParameterBounds::DefaultMicroShadowStrength;
+        float SpecularAAStrength = MaterialParameterBounds::DefaultSpecularAAStrength;
+        bool EnablePOMPixelDepthOffset = false;
+        float PixelDepthOffsetScale = MaterialParameterBounds::DefaultPixelDepthOffsetScale;
+        MaterialShadingModel ShadingModelUE = MaterialShadingModel::DefaultLit;
+
         glm::vec3 EmissionColor{ 0.0f, 0.0f, 0.0f };
         float EmissionIntensity = 0.0f;
 
@@ -331,6 +340,21 @@ namespace Kite {
                 MaterialAsset->GetDisplacementCenter(), MaterialParameterBounds::MinDisplacementCenter,
                 MaterialParameterBounds::MaxDisplacementCenter, MaterialParameterBounds::DefaultDisplacementCenter);
             PackORMHeightInAlpha = MaterialAsset->GetPackORMHeightInAlpha();
+            FlipNormalY = MaterialAsset->GetFlipNormalY();
+            Specular = MaterialParameterBounds::ClampFinite(
+                MaterialAsset->GetSpecular(), MaterialParameterBounds::MinSpecular,
+                MaterialParameterBounds::MaxSpecular, MaterialParameterBounds::DefaultSpecular);
+            MicroShadowStrength = MaterialParameterBounds::ClampFinite(
+                MaterialAsset->GetMicroShadowStrength(), MaterialParameterBounds::MinMicroShadowStrength,
+                MaterialParameterBounds::MaxMicroShadowStrength, MaterialParameterBounds::DefaultMicroShadowStrength);
+            SpecularAAStrength = MaterialParameterBounds::ClampFinite(
+                MaterialAsset->GetSpecularAAStrength(), MaterialParameterBounds::MinSpecularAAStrength,
+                MaterialParameterBounds::MaxSpecularAAStrength, MaterialParameterBounds::DefaultSpecularAAStrength);
+            EnablePOMPixelDepthOffset = MaterialAsset->GetEnablePOMPixelDepthOffset();
+            PixelDepthOffsetScale = MaterialParameterBounds::ClampFinite(
+                MaterialAsset->GetPixelDepthOffsetScale(), MaterialParameterBounds::MinPixelDepthOffsetScale,
+                MaterialParameterBounds::MaxPixelDepthOffsetScale, MaterialParameterBounds::DefaultPixelDepthOffsetScale);
+            ShadingModelUE = MaterialAsset->GetMaterialShadingModel();
             RenderQueue = std::clamp(
                 MaterialAsset->GetRenderQueue(), MaterialParameterBounds::MinRenderQueue, MaterialParameterBounds::MaxRenderQueue);
             UseCustomShader = MaterialAsset->GetUseCustomShader();
@@ -425,6 +449,21 @@ namespace Kite {
             desc.DisplacementMagnitude = DisplacementMagnitude;
             desc.DisplacementCenter = DisplacementCenter;
             desc.PackORMHeightInAlpha = PackORMHeightInAlpha;
+            desc.FlipNormalY = FlipNormalY;
+            desc.Specular = MaterialParameterBounds::ClampFinite(
+                Specular, MaterialParameterBounds::MinSpecular,
+                MaterialParameterBounds::MaxSpecular, MaterialParameterBounds::DefaultSpecular);
+            desc.MicroShadowStrength = MaterialParameterBounds::ClampFinite(
+                MicroShadowStrength, MaterialParameterBounds::MinMicroShadowStrength,
+                MaterialParameterBounds::MaxMicroShadowStrength, MaterialParameterBounds::DefaultMicroShadowStrength);
+            desc.SpecularAAStrength = MaterialParameterBounds::ClampFinite(
+                SpecularAAStrength, MaterialParameterBounds::MinSpecularAAStrength,
+                MaterialParameterBounds::MaxSpecularAAStrength, MaterialParameterBounds::DefaultSpecularAAStrength);
+            desc.EnablePOMPixelDepthOffset = EnablePOMPixelDepthOffset;
+            desc.PixelDepthOffsetScale = MaterialParameterBounds::ClampFinite(
+                PixelDepthOffsetScale, MaterialParameterBounds::MinPixelDepthOffsetScale,
+                MaterialParameterBounds::MaxPixelDepthOffsetScale, MaterialParameterBounds::DefaultPixelDepthOffsetScale);
+            desc.MaterialShadingModel = ShadingModelUE;
             desc.ORMPath = UseORMMap ? ORMPath : "";
             bool hasMaps = !desc.DetailMaskPath.empty() || !desc.DetailNormalPath.empty() || !desc.AnisotropyFlowPath.empty() || !desc.ClearcoatPath.empty() || !desc.AlbedoPath.empty() || !desc.NormalPath.empty() || !desc.RoughnessPath.empty() ||
                 !desc.MetallicPath.empty() || !desc.AOPath.empty() || !desc.EmissivePath.empty() || !desc.HeightPath.empty();
@@ -518,6 +557,13 @@ namespace Kite {
             MaterialAsset->SetDisplacementMagnitude(DisplacementMagnitude);
             MaterialAsset->SetDisplacementCenter(DisplacementCenter);
             MaterialAsset->SetPackORMHeightInAlpha(PackORMHeightInAlpha);
+            MaterialAsset->SetFlipNormalY(FlipNormalY);
+            MaterialAsset->SetSpecular(Specular);
+            MaterialAsset->SetMicroShadowStrength(MicroShadowStrength);
+            MaterialAsset->SetSpecularAAStrength(SpecularAAStrength);
+            MaterialAsset->SetEnablePOMPixelDepthOffset(EnablePOMPixelDepthOffset);
+            MaterialAsset->SetPixelDepthOffsetScale(PixelDepthOffsetScale);
+            MaterialAsset->SetMaterialShadingModel(ShadingModelUE);
         }
 
         void MakeUnique() {

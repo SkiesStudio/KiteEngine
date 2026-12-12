@@ -125,7 +125,8 @@ namespace {
                     std::abs(mc.RefractionFrame.w - 0.42f) < 1e-5f,
                     "RHIMaterialConstants Flags.w / RefractionFrame.w must carry displacementMag & center");
         const uint32_t expectedMeta = PackMaterialReliefMeta(
-            static_cast<uint32_t>(MaterialReliefMode::Auto), 10u, 44u, true, true, true);
+            static_cast<uint32_t>(MaterialReliefMode::Auto), 10u, 44u, true, true, true,
+            false, false, true, true, false, false, true);
         ok &= Check(mc.Flags.z == expectedMeta,
                     "RHIMaterialConstants Flags.z must match PackMaterialReliefMeta");
 

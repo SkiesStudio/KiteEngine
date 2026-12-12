@@ -113,6 +113,37 @@ namespace Kite {
         return MaterialReliefMode::None;
     }
 
+    // M51 Part II UE5-Aligned Material Shading Model
+    enum class MaterialShadingModel : uint32_t {
+        DefaultLit       = 0,
+        TwoSidedFoliage  = 1,
+        Subsurface       = 2,
+        ClearCoat        = 3,
+        Cloth            = 4,
+        Unlit            = 5
+    };
+
+    inline const char* MaterialShadingModelToString(MaterialShadingModel model) {
+        switch (model) {
+            case MaterialShadingModel::TwoSidedFoliage: return "TwoSidedFoliage";
+            case MaterialShadingModel::Subsurface:      return "Subsurface";
+            case MaterialShadingModel::ClearCoat:       return "ClearCoat";
+            case MaterialShadingModel::Cloth:           return "Cloth";
+            case MaterialShadingModel::Unlit:           return "Unlit";
+            case MaterialShadingModel::DefaultLit:
+            default:                                    return "DefaultLit";
+        }
+    }
+
+    inline MaterialShadingModel StringToMaterialShadingModel(std::string_view str) {
+        if (str == "TwoSidedFoliage" || str == "twosidedfoliage" || str == "Foliage") return MaterialShadingModel::TwoSidedFoliage;
+        if (str == "Subsurface" || str == "subsurface") return MaterialShadingModel::Subsurface;
+        if (str == "ClearCoat" || str == "Clearcoat" || str == "clearcoat") return MaterialShadingModel::ClearCoat;
+        if (str == "Cloth" || str == "cloth" || str == "Sheen") return MaterialShadingModel::Cloth;
+        if (str == "Unlit" || str == "unlit") return MaterialShadingModel::Unlit;
+        return MaterialShadingModel::DefaultLit;
+    }
+
     // Dynamic reflection probe capture scheduling policy
     enum class ReflectionProbeCaptureMode : uint8_t {
         Automatic = 0, // Re-captures automatically on tracked domain invalidations

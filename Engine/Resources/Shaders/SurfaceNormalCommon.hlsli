@@ -62,4 +62,27 @@ float3 KiteEvaluateGrazingNormalSoftening(float3 N, float3 rawGeomN, float3 V) {
     return (bLenSq > 1e-12) ? (blended * rsqrt(bLenSq)) : geomN;
 }
 
+// Decodes a tangent-space normal map sample with optional DirectX/OpenGL Y-channel flip.
+float3 KiteDecodeTangentNormal(float2 rg, float strength, bool flipY) {
+    float2 xy = rg * 2.0 - 1.0;
+    if (flipY) {
+        xy.y = -xy.y;
+    }
+    float z = sqrt(saturate(1.0 - dot(xy, xy)));
+    return normalize(float3(xy * max(0.0, strength), max(z, 1e-4)));
+}
+
+// Analytical geometric specular anti-aliasing (Kaplanyan & Hill variance filter).
+// Safe across PS, CS, and RT shader profiles (caller supplies spatial dNdx/dNdy derivatives).
+float KiteApplyAnalyticalSpecularAA(float3 dNdx, float3 dNdy, float roughness, float strength) {
+    float s = saturate(strength);
+    if (s <= 1e-4) {
+        return roughness;
+    }
+    float variance = dot(dNdx, dNdx) + dot(dNdy, dNdy);
+    float kernelRoughness2 = min(variance * (0.5 * s), 0.18 * s);
+    float r2 = roughness * roughness;
+    return clamp(sqrt(saturate(r2 + kernelRoughness2)), 0.04, 1.0);
+}
+
 #endif // KITE_SURFACE_NORMAL_COMMON_INCLUDED

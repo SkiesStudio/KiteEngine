@@ -51,6 +51,20 @@ static const float SUN_MAX_ANGULAR_RADIUS = 0.25;
 static const float BRDF_DIFFUSE_NORMALIZATION = 0.31830988618379067154; // 1.0 / PI
 static const float BRDF_SPECULAR_DENOMINATOR_SCALE = 4.0;
 
+#ifndef KITE_SURFACE_FLAG_HAS_EXPLICIT_SPECULAR
+#define KITE_SURFACE_FLAG_HAS_EXPLICIT_SPECULAR 256u
+#define KITE_SURFACE_FLAG_HAS_MICRO_SHADOW      512u
+#define KITE_SURFACE_FLAG_TWO_SIDED_FOLIAGE     1024u
+#endif
+
+// Evaluates thin-leaf back-lit diffuse + forward-scatter transmission for TwoSidedFoliage surfaces.
+float3 KiteEvaluateTwoSidedFoliageTransmission(float3 N, float3 V, float3 L, float3 foliageTint) {
+    float backNdotL = saturate(dot(-N, L));
+    float wrapScatter = saturate((-dot(N, L) + 0.5) / 1.5);
+    float viewBackScatter = pow(saturate(dot(V, -L)), 4.0) * 0.65 + 0.35;
+    return foliageTint * (backNdotL * 0.65 + wrapScatter * 0.35) * viewBackScatter * BRDF_DIFFUSE_NORMALIZATION;
+}
+
 struct MaterialSurface {
     float3 BaseColor;
     float Metallic;
@@ -75,6 +89,8 @@ struct MaterialSurface {
     float Thickness;
     float3 RefractionTint;
     uint SurfaceType; // 0: Opaque, 1: Cutout, 2: Transparent, 3: Additive
+    float Specular;
+    float MicroShadowStrength;
 };
 
 struct ForwardSurfaceEval {
@@ -359,6 +375,10 @@ struct KiteLocalLightEvalContext {
     bool   HasSSS;
     float3 SSSTint;
     float  SSSGain;
+    float  AO;
+    float  MicroShadowStrength;
+    bool   IsTwoSidedFoliage;
+    float3 FoliageTint;
     float2 ScreenPx;
     uint   LightChannelMask;
     float4 RTShadowMask;
@@ -511,6 +531,8 @@ void KiteAccumulatePointOrDir(
 #if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     if (ctx.HasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
+    if (ctx.IsTwoSidedFoliage)
+        diffLo += KiteEvaluateTwoSidedFoliageTransmission(ctx.N, ctx.V, L, ctx.FoliageTint) * radiance;
 #endif
     if (NdotL <= 0.0 && NdotL_Diff <= 0.0) return;
 
@@ -538,8 +560,9 @@ void KiteAccumulatePointOrDir(
     ApplyClearcoatSplit(pointDiff, pointSpec, ctx.N, ctx.V, L, NdotL, ctx.CoatStrength, ctx.CoatRoughness, ctx.SpecularToggle);
     ApplyCharlieSheenDirectSplit(pointDiff, pointSpec, ctx.N, H, NdotL, ctx.NdotV, ctx.SheenColor, ctx.SheenRoughness, ctx.SpecularToggle);
 #endif
-    diffLo += pointDiff * radiance;
-    specLo += pointSpec * radiance;
+    float pointMicroShadow = KiteComputeMicroShadowing(ctx.AO, NdotL, ctx.MicroShadowStrength);
+    diffLo += pointDiff * (radiance * pointMicroShadow);
+    specLo += pointSpec * (radiance * pointMicroShadow);
 }
 
 void KiteAccumulateSpotLight(
@@ -608,6 +631,8 @@ void KiteAccumulateSpotLight(
 #if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     if (ctx.HasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
+    if (ctx.IsTwoSidedFoliage)
+        diffLo += KiteEvaluateTwoSidedFoliageTransmission(ctx.N, ctx.V, L, ctx.FoliageTint) * radiance;
 #endif
     if (NdotL <= 0.0) return;
 
@@ -635,8 +660,9 @@ void KiteAccumulateSpotLight(
     ApplyClearcoatSplit(spotDiff, spotSpec, ctx.N, ctx.V, L, NdotL, ctx.CoatStrength, ctx.CoatRoughness, ctx.SpecularToggle);
     ApplyCharlieSheenDirectSplit(spotDiff, spotSpec, ctx.N, H, NdotL, ctx.NdotV, ctx.SheenColor, ctx.SheenRoughness, ctx.SpecularToggle);
 #endif
-    diffLo += spotDiff * radiance;
-    specLo += spotSpec * radiance;
+    float spotMicroShadow = KiteComputeMicroShadowing(ctx.AO, NdotL, ctx.MicroShadowStrength);
+    diffLo += spotDiff * (radiance * spotMicroShadow);
+    specLo += spotSpec * (radiance * spotMicroShadow);
 }
 
 void KiteAccumulateRectLight(
@@ -715,6 +741,9 @@ void KiteAccumulateRectLight(
     if (ctx.HasSSS) {
         diffLo += ltc.DiffuseFormFactor * ctx.SSSTint * ctx.SSSGain * (1.0 - ctx.Metallic) * shadowedRadiance;
     }
+    if (ctx.IsTwoSidedFoliage) {
+        diffLo += ctx.FoliageTint * (1.0 - ctx.Metallic) * 0.25 * (1.0 - ltc.DiffuseFormFactor * 0.5) * shadowedRadiance;
+    }
 }
 
 #ifdef KITE_CLUSTERED_LIGHTING_COMMON_INCLUDED
@@ -790,8 +819,12 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     float3 tangent = input.Tangent;
     float3 bitangent = input.Bitangent;
 
-    // 5. Base Reflectivity F0 (Dielectric = 0.04, Metal = Albedo)
-    float3 F0 = float3(0.04, 0.04, 0.04);
+    // 5. Base Reflectivity F0 (Dielectric = 0.08 * Specular [0.04 default], Metal = Albedo)
+    float effSpecular = ((surface.FeatureFlags & KITE_SURFACE_FLAG_HAS_EXPLICIT_SPECULAR) != 0u)
+        ? clamp(surface.Specular, 0.0, 1.0)
+        : 0.5;
+    float dielectricF0 = 0.08 * effSpecular;
+    float3 F0 = float3(dielectricF0, dielectricF0, dielectricF0);
     F0 = lerp(F0, albedo.rgb, metallic);
 
     // M14-U1.1: Kulla-Conty/Filament GGX energy compensation.
@@ -811,11 +844,16 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         ? KiteSampleRTShadowMask(input.PositionCS.xyz, u_Projection, rtShadowMeta.x)
         : float4(1.0, 1.0, 1.0, 0.0);
     float ao = saturate(surface.AO) * screenVisibility.x;
+    float effMicroShadowStrength = ((surface.FeatureFlags & KITE_SURFACE_FLAG_HAS_MICRO_SHADOW) != 0u)
+        ? saturate(surface.MicroShadowStrength)
+        : 0.0;
     float3 diffLo = float3(0.0, 0.0, 0.0);
     float3 specLo = float3(0.0, 0.0, 0.0);
     const bool hasSSS = (input.IsOpaqueSurface && surface.SubsurfaceRadius > 0.001);
     const float sssGain = hasSSS ? min(surface.SubsurfaceRadius, 1.0) * 0.25 : 0.0;
     const float3 sssTint = saturate(surface.SubsurfaceColor);
+    const bool isTwoSidedFoliage = ((surface.FeatureFlags & KITE_SURFACE_FLAG_TWO_SIDED_FOLIAGE) != 0u);
+    const float3 foliageTint = (dot(sssTint, float3(1.0, 1.0, 1.0)) > 1e-4) ? sssTint : (albedo.rgb * 0.75);
 
     // 6. Primary Directional Sun Light (Physical Illuminance in Lux)
 #ifdef KITE_VSM_ENABLED
@@ -863,6 +901,8 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
 #if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
     if (sunChannelMatch && hasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, sunDir, metallic, sssTint, sssGain) * sunRadiance;
+    if (sunChannelMatch && isTwoSidedFoliage)
+        diffLo += KiteEvaluateTwoSidedFoliageTransmission(N, V, sunDir, foliageTint) * sunRadiance;
 #endif
     if (sunChannelMatch && (NdotL_Sun > 0.0 || NdotL_Sun_Diff > 0.0)) {
         float3 H = KiteSafeNormal(V + sunDir, N);
@@ -891,8 +931,9 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         ApplyClearcoatSplit(sunDiff, sunSpec, N, V, sunDir, NdotL_Sun, coatStrength, coatRoughness, specularToggle);
         ApplyCharlieSheenDirectSplit(sunDiff, sunSpec, N, H, NdotL_Sun, NdotV, surface.SheenColor, surface.SheenRoughness, specularToggle);
 #endif
-        diffLo += sunDiff * sunRadiance;
-        specLo += sunSpec * sunRadiance;
+        float sunMicroShadow = KiteComputeMicroShadowing(ao, NdotL_Sun, effMicroShadowStrength);
+        diffLo += sunDiff * (sunRadiance * sunMicroShadow);
+        specLo += sunSpec * (sunRadiance * sunMicroShadow);
     }
 
     // 7/8/8b. Local Lights (Clustered Forward+ space3 when active; legacy fixed arrays otherwise)
@@ -917,6 +958,10 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     localCtx.HasSSS = hasSSS;
     localCtx.SSSTint = sssTint;
     localCtx.SSSGain = sssGain;
+    localCtx.AO = ao;
+    localCtx.MicroShadowStrength = effMicroShadowStrength;
+    localCtx.IsTwoSidedFoliage = isTwoSidedFoliage;
+    localCtx.FoliageTint = foliageTint;
     localCtx.ScreenPx = input.PositionCS.xy;
     localCtx.LightChannelMask = input.LightChannelMask;
     localCtx.RTShadowMask = rtShadowMask;

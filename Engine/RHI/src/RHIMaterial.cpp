@@ -161,8 +161,21 @@ namespace Kite::RHI {
 
     RHIMaterialConstants RHIMaterial::BuildConstants() const {
         RHIMaterialConstants data;
-        data.Refraction=glm::vec4(std::clamp(m_Desc.RefractionStrength,0.0f,1.0f),std::clamp(m_Desc.RefractionIOR,1.0f,3.0f),std::max(0.0f,m_Desc.RefractionThickness),m_Desc.RefractionEnabled?1.0f:0.0f);
-        data.RefractionTint=glm::vec4(glm::clamp(m_Desc.RefractionTint,glm::vec3(0),glm::vec3(1)),1.0f);
+        data.Refraction = glm::vec4(std::clamp(m_Desc.RefractionStrength,0.0f,1.0f),std::clamp(m_Desc.RefractionIOR,1.0f,3.0f),std::max(0.0f,m_Desc.RefractionThickness),m_Desc.RefractionEnabled?1.0f:0.0f);
+        data.RefractionTint = glm::clamp(m_Desc.RefractionTint, glm::vec3(0), glm::vec3(1));
+        const float clampedSpec = MaterialParameterBounds::ClampFinite(
+            m_Desc.Specular, MaterialParameterBounds::MinSpecular,
+            MaterialParameterBounds::MaxSpecular, MaterialParameterBounds::DefaultSpecular);
+        const float clampedMicroShadow = MaterialParameterBounds::ClampFinite(
+            m_Desc.MicroShadowStrength, MaterialParameterBounds::MinMicroShadowStrength,
+            MaterialParameterBounds::MaxMicroShadowStrength, MaterialParameterBounds::DefaultMicroShadowStrength);
+        const float clampedSpecAA = MaterialParameterBounds::ClampFinite(
+            m_Desc.SpecularAAStrength, MaterialParameterBounds::MinSpecularAAStrength,
+            MaterialParameterBounds::MaxSpecularAAStrength, MaterialParameterBounds::DefaultSpecularAAStrength);
+        const float clampedPdoScale = MaterialParameterBounds::ClampFinite(
+            m_Desc.PixelDepthOffsetScale, MaterialParameterBounds::MinPixelDepthOffsetScale,
+            MaterialParameterBounds::MaxPixelDepthOffsetScale, MaterialParameterBounds::DefaultPixelDepthOffsetScale);
+        data.PackedFidelityParams = PackMaterialFidelityParams(clampedSpec, clampedMicroShadow, clampedSpecAA, clampedPdoScale);
         data.DetailUVTransform=glm::vec4(m_Desc.DetailUVScale,m_Desc.DetailUVOffset);
         data.DetailParameters = glm::vec4(
             m_Desc.DetailNormalStrength,
@@ -215,7 +228,14 @@ namespace Kite::RHI {
             static_cast<uint32_t>(m_Desc.ParallaxMaxSteps),
             hasHeightTex,
             packOrmHeight,
-            usePomShadow);
+            usePomShadow,
+            m_Desc.FlipNormalY,
+            m_Desc.EnablePOMPixelDepthOffset,
+            clampedMicroShadow > 1e-4f,
+            clampedSpecAA > 1e-4f,
+            m_Desc.MaterialShadingModel == Kite::MaterialShadingModel::TwoSidedFoliage,
+            false,
+            true);
         const float clampedDispMag = MaterialParameterBounds::ClampFinite(
             m_Desc.DisplacementMagnitude, MaterialParameterBounds::MinDisplacementMagnitude,
             MaterialParameterBounds::MaxDisplacementMagnitude, MaterialParameterBounds::DefaultDisplacementMagnitude);

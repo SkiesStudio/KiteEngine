@@ -66,7 +66,7 @@ namespace Kite::RHI {
     /// Parallel 32-byte relief & displacement record read via `StructuredBuffer<GPUMaterialReliefRecord>` at `t2, space9`.
     struct alignas(16) GPUMaterialReliefRecord {
         glm::vec4  ReliefParams{ 0.03f, 0.5f, 0.65f, 0.0f };     // x=HeightScale, y=ParallaxReferencePlane, z=POMSelfShadowStrength, w=DisplacementMagnitude
-        glm::uvec4 HeightMapAndMeta{ 2u, 0x3F000000u, 0u, 0u };  // x=HeightMapTexIdx (space9), y=DisplacementCenterBits (asfloat), z=PackedReliefMeta, w=Reserved
+        glm::uvec4 HeightMapAndMeta{ 2u, 0x3F000000u, 0u, 0u };  // x=HeightMapTexIdx (space9), y=DisplacementCenterBits (asfloat), z=PackedReliefMeta, w=PackedFidelityParams
     };
     static_assert(sizeof(GPUMaterialReliefRecord) == 32, "GPUMaterialReliefRecord must be 32 bytes");
 

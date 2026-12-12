@@ -673,7 +673,7 @@ namespace Kite::Passes {
                     outMatRec.TextureIndices0.x = s0Idx;
                     outMatRec.TextureIndices0.y = s1Idx;
                     reliefRec.HeightMapAndMeta.x = hIdx;
-                    reliefRec.HeightMapAndMeta.w |= 1u;
+                    reliefRec.HeightMapAndMeta.z |= RHI::kMaterialReliefFlagTerrainAtlas;
                     outMatRec.BaseColor = srcMatRec->HasTerrainTessMetadata
                         ? srcMatRec->TerrainLayerTiling0 : glm::vec4(0.25f);
                     outMatRec.SecondaryColor = srcMatRec->HasTerrainTessMetadata

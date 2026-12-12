@@ -181,6 +181,8 @@ struct MaterialSurface {
     float Thickness;
     float3 RefractionTint;
     uint SurfaceType;
+    float Specular;
+    float MicroShadowStrength;
 };
 
 static float3 g_KiteGraphWorldNormal = float3(0.0, 1.0, 0.0);
@@ -634,6 +636,20 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     bool hasCoatOrAniso = (surf.Clearcoat > 0.001) || (abs(surf.Anisotropy) > 0.001);
     bool hasSheen = (surf.SheenRoughness >= 0.0) && any(surf.SheenColor > 1e-4);
 
+    const GPUMaterialReliefRecord graphRelief = g_MaterialReliefRecords[rec.MaterialIndex];
+    const uint graphReliefMeta = graphRelief.HeightMapAndMeta.z;
+    const uint graphFidelityPacked = graphRelief.HeightMapAndMeta.w;
+    const float graphSpecular = ((surf.FeatureFlags & KITE_SURFACE_FLAG_HAS_EXPLICIT_SPECULAR) != 0u)
+        ? saturate(surf.Specular)
+        : KiteUnpackFidelitySpecular(graphReliefMeta, graphFidelityPacked);
+    const float graphMicroShadow = ((surf.FeatureFlags & KITE_SURFACE_FLAG_HAS_MICRO_SHADOW) != 0u)
+        ? saturate(surf.MicroShadowStrength)
+        : KiteUnpackFidelityMicroShadow(graphReliefMeta, graphFidelityPacked);
+    const bool isTwoSidedFoliage = ((surf.FeatureFlags & KITE_SURFACE_FLAG_TWO_SIDED_FOLIAGE) != 0u) ||
+                                   KiteReliefIsTwoSidedFoliage(graphReliefMeta);
+    const bool hasCustomSpecular = (abs(graphSpecular - 0.5) >= 0.01);
+    const bool hasCustomMicroShadow = (graphMicroShadow > 1e-4) && (abs(graphMicroShadow - 0.75) >= 0.015);
+
     uint shadingModelID = KITE_VIS_SHADING_MODEL_STANDARD_PBR;
     uint gbufferFlags = KITE_VIS_GBUFFER_FLAG_HAS_REFLECTION | (negBitangent ? KITE_VIS_GBUFFER_FLAG_ANISO_SIGN_NEG : 0u);
     float4 gb3 = float4(0.0, 0.0, 0.0, 0.0);
@@ -649,6 +665,17 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         gb3 = float4(
             surf.SheenColor,
             clamp(surf.SheenRoughness, 0.04, 1.0));
+    } else if (isTwoSidedFoliage) {
+        shadingModelID = KITE_VIS_SHADING_MODEL_TWO_SIDED_FOLIAGE;
+        gb3 = float4(surf.SubsurfaceColor, saturate(graphSpecular));
+        if (graphMicroShadow <= 1e-4) {
+            gbufferFlags |= KITE_VIS_GBUFFER_FLAG_DISABLE_MICRO_SHADOW;
+        }
+    } else if (hasCustomSpecular || hasCustomMicroShadow) {
+        shadingModelID = KITE_VIS_SHADING_MODEL_EXTENDED_PBR;
+        gb3 = float4(saturate(graphSpecular), saturate(graphMicroShadow), 0.0, 0.0);
+    } else if (graphMicroShadow <= 1e-4) {
+        gbufferFlags |= KITE_VIS_GBUFFER_FLAG_DISABLE_MICRO_SHADOW;
     }
 
     out_GBuffer0[px] = float4(saturate(albedo), ao);

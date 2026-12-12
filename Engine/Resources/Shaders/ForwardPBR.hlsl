@@ -57,7 +57,8 @@ cbuffer MaterialConstants : register(b3, space0) {
     float4 u_DetailUV;
     float4 u_DetailParameters; // x: detail normal strength, y: heightScale, z: parallaxRefPlane, w: pomSelfShadowStrength
     float4 u_Refraction;
-    float4 u_RefractionTint;
+    float3 u_RefractionTint;
+    uint   u_MaterialFidelityParams;
     float4 u_RefractionFrame;  // width, height, color/depth snapshot ready, w: DisplacementCenter
     float4 u_Sheen;            // rgb: sheen color, w: sheen roughness (>= 0 enabled)
     float4 u_Subsurface;       // rgb: subsurface color, w: scatter radius / scale (> 0 enabled)
@@ -465,6 +466,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     float alphaCutoff = saturate(matExtra.z);
 
     uint reliefMeta = u_MaterialFlags.z;
+    const bool flipNormalY = KiteReliefFlipNormalY(reliefMeta);
     float pomShadowFactor = 1.0;
     bool pomApplied = false;
     float2 pomUV = uv0;
@@ -589,12 +591,12 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         float3 baseNormal=float3(0,0,1);
         if (HasMaterialMap(1)) {
             float2 nmRG=pomApplied ? u_NormalMap.SampleGrad(u_Sampler,normalUV,uvDX,uvDY).rg : u_NormalMap.Sample(u_Sampler,normalUV).rg;
-            baseNormal=DecodeMaterialNormal(nmRG,u_MaterialSurface.x);
+            baseNormal=KiteDecodeTangentNormal(nmRG,u_MaterialSurface.x,flipNormalY);
         }
         if (HasMaterialMap(8)) {
             float2 detailUV=input.TexCoord*u_DetailUV.xy+u_DetailUV.zw;
             float mask=HasMaterialMap(9)?u_DetailMaskMap.Sample(u_Sampler,detailUV).r:1.0;
-            float3 detail=DecodeMaterialNormal(u_DetailNormalMap.Sample(u_Sampler,detailUV).rg,u_DetailParameters.x*saturate(mask));
+            float3 detail=KiteDecodeTangentNormal(u_DetailNormalMap.Sample(u_Sampler,detailUV).rg,u_DetailParameters.x*saturate(mask),flipNormalY);
             // Reoriented normal mapping: either flat input preserves the other layer.
             float3 t=baseNormal+float3(0,0,1);
             float3 u=detail*float3(-1,-1,1);
@@ -602,7 +604,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         }
         N=normalize(mul(baseNormal,float3x3(T,B,N)));
     } else if (abs(input.TangentWS.w) > 0.1) {
-        uint reliefMetaH = asuint(u_DetailUV.z);
+        uint reliefMetaH = reliefMeta;
         bool wantsH = (KiteUnpackReliefMode(reliefMetaH) == 2u) || KiteReliefWantsPOM(reliefMetaH);
         bool hasExplicitH = KiteReliefHasExplicitHeightMap(reliefMetaH);
         bool useOrmH = !hasExplicitH && (shadingMode == 6) && KiteReliefUseORMAlphaHeight(reliefMetaH) && HasMaterialMap(2);
@@ -611,7 +613,8 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
             float3 fallbackT = abs(N.z) < 0.99 ? cross(float3(0,0,1), N) : cross(float3(0,1,0), N);
             T = dot(T, T) > 1e-12 ? normalize(T) : normalize(fallbackT);
             float3 B = cross(N, T) * (input.TangentWS.w < 0.0 ? -1.0 : 1.0);
-            float slopeScale = (KiteUnpackReliefMode(reliefMetaH) == 2u) ? max(u_MaterialUV.z, 0.02) : max(u_DetailParameters.y, 0.02);
+            float dispMag = max(asfloat(u_MaterialFlags.w), 0.0);
+            float slopeScale = (KiteUnpackReliefMode(reliefMetaH) == 2u) ? max(dispMag, 0.02) : max(u_DetailParameters.y, 0.02);
             float3 hNormTS = hasExplicitH
                 ? KiteComputeHeightDerivedNormalTS_Tex2D(u_HeightMap, u_Sampler, uv, false, slopeScale * u_MaterialSurface.x)
                 : KiteComputeHeightDerivedNormalTS_Tex2D(u_RoughnessMap, u_Sampler, uv, true, slopeScale * u_MaterialSurface.x);
@@ -626,10 +629,12 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         KiteApplyDecalDBuffer(int2(input.PositionCS.xy), geomN, albedo.rgb, N, roughness, metallic);
     }
 
-    // 4. Grazing Normal Softening & Hemisphere Clamping
+    // 4. Grazing Normal Softening, Hemisphere Clamping & Specular AA
     N = KiteEvaluateGrazingNormalSoftening(N, input.NormalWS, V);
     N = KiteClampShadingNormalToView(N, V, input.NormalWS);
     float NdotV = max(dot(N, V), 0.001);
+    const float specAAStr = KiteUnpackFidelitySpecularAA(reliefMeta, u_MaterialFidelityParams);
+    roughness = KiteApplyAnalyticalSpecularAA(ddx(N), ddy(N), roughness, specAAStr);
 
     float3 tangent = input.TangentWS.xyz - N * dot(N, input.TangentWS.xyz);
     if (dot(tangent, tangent) < 1e-8) tangent = cross(abs(N.y) < 0.99 ? float3(0,1,0) : float3(1,0,0), N);
@@ -681,6 +686,11 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     surface.SheenRoughness = u_Sheen.w;
     surface.SubsurfaceColor = u_Subsurface.rgb;
     surface.SubsurfaceRadius = u_Subsurface.w;
+    surface.Specular = KiteUnpackFidelitySpecular(reliefMeta, u_MaterialFidelityParams);
+    surface.MicroShadowStrength = KiteUnpackFidelityMicroShadow(reliefMeta, u_MaterialFidelityParams);
+    surface.FeatureFlags = KITE_SURFACE_FLAG_HAS_EXPLICIT_SPECULAR |
+                           ((surface.MicroShadowStrength > 1e-4) ? KITE_SURFACE_FLAG_HAS_MICRO_SHADOW : 0u) |
+                           (KiteReliefIsTwoSidedFoliage(reliefMeta) ? KITE_SURFACE_FLAG_TWO_SIDED_FOLIAGE : 0u);
 
     float viewDepth = -mul(u_View, float4(input.WorldPos, 1.0)).z;
     const bool hasRefractionBackground = (surfaceType == 2 && u_Refraction.w > 0.5 && u_RefractionFrame.z > 0.5);
@@ -718,7 +728,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         eval = KiteEvaluateScreenRefraction(
             eval, input.PositionCS, input.WorldPos, V, N, viewDepth,
             u_RefractionFrame.xy, u_Refraction.x, u_Refraction.y, u_Refraction.z,
-            saturate(u_RefractionTint.rgb), u_Absorption.rgb, u_Absorption.w);
+            saturate(u_RefractionTint), u_Absorption.rgb, u_Absorption.w);
     }
     return eval;
 }

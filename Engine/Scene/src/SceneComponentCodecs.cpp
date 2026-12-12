@@ -407,6 +407,13 @@ namespace Kite {
                 out.Properties["CullMode"] = PropertyValue::FromString(CullModeToString(mat.CullMode));
                 out.Properties["AlphaCutoff"] = PropertyValue::FromFloat(mat.AlphaCutoff);
                 out.Properties["DepthWrite"] = PropertyValue::FromBool(mat.DepthWrite);
+                out.Properties["FlipNormalY"] = PropertyValue::FromBool(mat.FlipNormalY);
+                out.Properties["Specular"] = PropertyValue::FromFloat(mat.Specular);
+                out.Properties["MicroShadowStrength"] = PropertyValue::FromFloat(mat.MicroShadowStrength);
+                out.Properties["SpecularAAStrength"] = PropertyValue::FromFloat(mat.SpecularAAStrength);
+                out.Properties["EnablePOMPixelDepthOffset"] = PropertyValue::FromBool(mat.EnablePOMPixelDepthOffset);
+                out.Properties["PixelDepthOffsetScale"] = PropertyValue::FromFloat(mat.PixelDepthOffsetScale);
+                out.Properties["MaterialShadingModel"] = PropertyValue::FromString(MaterialShadingModelToString(mat.ShadingModelUE));
 
                 std::vector<std::string> customNames;
                 customNames.reserve(mat.CustomProperties.size());
@@ -605,6 +612,13 @@ namespace Kite {
                     if (std::isfinite(v)) mat.AlphaCutoff = std::clamp(v, 0.0f, 1.0f);
                 }
                 if (const auto* p = FindProp(tree, "DepthWrite")) mat.DepthWrite = p->AsBool(mat.DepthWrite);
+                if (const auto* p = FindProp(tree, "FlipNormalY")) mat.FlipNormalY = p->AsBool(mat.FlipNormalY);
+                if (const auto* p = FindProp(tree, "Specular")) mat.Specular = MaterialParameterBounds::ClampFinite(p->AsFloat(mat.Specular), MaterialParameterBounds::MinSpecular, MaterialParameterBounds::MaxSpecular, MaterialParameterBounds::DefaultSpecular);
+                if (const auto* p = FindProp(tree, "MicroShadowStrength")) mat.MicroShadowStrength = MaterialParameterBounds::ClampFinite(p->AsFloat(mat.MicroShadowStrength), MaterialParameterBounds::MinMicroShadowStrength, MaterialParameterBounds::MaxMicroShadowStrength, MaterialParameterBounds::DefaultMicroShadowStrength);
+                if (const auto* p = FindProp(tree, "SpecularAAStrength")) mat.SpecularAAStrength = MaterialParameterBounds::ClampFinite(p->AsFloat(mat.SpecularAAStrength), MaterialParameterBounds::MinSpecularAAStrength, MaterialParameterBounds::MaxSpecularAAStrength, MaterialParameterBounds::DefaultSpecularAAStrength);
+                if (const auto* p = FindProp(tree, "EnablePOMPixelDepthOffset")) mat.EnablePOMPixelDepthOffset = p->AsBool(mat.EnablePOMPixelDepthOffset);
+                if (const auto* p = FindProp(tree, "PixelDepthOffsetScale")) mat.PixelDepthOffsetScale = MaterialParameterBounds::ClampFinite(p->AsFloat(mat.PixelDepthOffsetScale), MaterialParameterBounds::MinPixelDepthOffsetScale, MaterialParameterBounds::MaxPixelDepthOffsetScale, MaterialParameterBounds::DefaultPixelDepthOffsetScale);
+                if (const auto* p = FindProp(tree, "MaterialShadingModel")) mat.ShadingModelUE = StringToMaterialShadingModel(p->AsString());
 
                 if (const auto* order = FindProp(tree, "CustomProperties.__Order")) {
                     mat.CustomProperties.clear();

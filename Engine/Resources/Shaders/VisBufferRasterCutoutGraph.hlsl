@@ -90,6 +90,8 @@ struct MaterialSurface {
     float Thickness;
     float3 RefractionTint;
     uint SurfaceType;
+    float Specular;
+    float MicroShadowStrength;
 };
 
 static float3 g_KiteGraphWorldNormal = float3(0.0, 1.0, 0.0);

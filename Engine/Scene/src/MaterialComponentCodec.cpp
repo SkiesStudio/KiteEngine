@@ -90,6 +90,13 @@ namespace Kite {
         ss << "      DisplacementMagnitude: " << mat.DisplacementMagnitude << "\n";
         ss << "      DisplacementCenter: " << mat.DisplacementCenter << "\n";
         ss << "      PackORMHeightInAlpha: " << (mat.PackORMHeightInAlpha ? "true" : "false") << "\n";
+        ss << "      FlipNormalY: " << (mat.FlipNormalY ? "true" : "false") << "\n";
+        ss << "      Specular: " << mat.Specular << "\n";
+        ss << "      MicroShadowStrength: " << mat.MicroShadowStrength << "\n";
+        ss << "      SpecularAAStrength: " << mat.SpecularAAStrength << "\n";
+        ss << "      EnablePOMPixelDepthOffset: " << (mat.EnablePOMPixelDepthOffset ? "true" : "false") << "\n";
+        ss << "      PixelDepthOffsetScale: " << mat.PixelDepthOffsetScale << "\n";
+        ss << "      MaterialShadingModel: " << MaterialShadingModelToString(mat.ShadingModelUE) << "\n";
         ss << "      CustomShaderPath: " << mat.CustomShaderPath << "\n";
         ss << "      TextureMode: " << TextureModeToString(mat.TextureMode) << "\n";
         ss << "      UseAOMap: " << (mat.UseAOMap ? "true" : "false") << "\n";
@@ -425,6 +432,36 @@ namespace Kite {
             } catch (...) {}
         } else if (trimmed.rfind("PackORMHeightInAlpha:", 0) == 0) {
             mat.PackORMHeightInAlpha = (Trim(trimmed.substr(21)) == "true");
+        } else if (trimmed.rfind("FlipNormalY:", 0) == 0) {
+            mat.FlipNormalY = (Trim(trimmed.substr(12)) == "true");
+        } else if (trimmed.rfind("Specular:", 0) == 0) {
+            try {
+                mat.Specular = MaterialParameterBounds::ClampFinite(
+                    std::stof(Trim(trimmed.substr(9))), MaterialParameterBounds::MinSpecular,
+                    MaterialParameterBounds::MaxSpecular, MaterialParameterBounds::DefaultSpecular);
+            } catch (...) {}
+        } else if (trimmed.rfind("MicroShadowStrength:", 0) == 0) {
+            try {
+                mat.MicroShadowStrength = MaterialParameterBounds::ClampFinite(
+                    std::stof(Trim(trimmed.substr(20))), MaterialParameterBounds::MinMicroShadowStrength,
+                    MaterialParameterBounds::MaxMicroShadowStrength, MaterialParameterBounds::DefaultMicroShadowStrength);
+            } catch (...) {}
+        } else if (trimmed.rfind("SpecularAAStrength:", 0) == 0) {
+            try {
+                mat.SpecularAAStrength = MaterialParameterBounds::ClampFinite(
+                    std::stof(Trim(trimmed.substr(19))), MaterialParameterBounds::MinSpecularAAStrength,
+                    MaterialParameterBounds::MaxSpecularAAStrength, MaterialParameterBounds::DefaultSpecularAAStrength);
+            } catch (...) {}
+        } else if (trimmed.rfind("EnablePOMPixelDepthOffset:", 0) == 0) {
+            mat.EnablePOMPixelDepthOffset = (Trim(trimmed.substr(26)) == "true");
+        } else if (trimmed.rfind("PixelDepthOffsetScale:", 0) == 0) {
+            try {
+                mat.PixelDepthOffsetScale = MaterialParameterBounds::ClampFinite(
+                    std::stof(Trim(trimmed.substr(22))), MaterialParameterBounds::MinPixelDepthOffsetScale,
+                    MaterialParameterBounds::MaxPixelDepthOffsetScale, MaterialParameterBounds::DefaultPixelDepthOffsetScale);
+            } catch (...) {}
+        } else if (trimmed.rfind("MaterialShadingModel:", 0) == 0) {
+            mat.ShadingModelUE = StringToMaterialShadingModel(Trim(trimmed.substr(21)));
         } else return false;
         return true;
     }

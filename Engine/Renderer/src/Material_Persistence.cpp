@@ -115,7 +115,14 @@ namespace Kite {
             fout << "    pomSelfShadowStrength: " << m_POMSelfShadowStrength << "\n";
             fout << "    displacementMagnitude: " << m_DisplacementMagnitude << "\n";
             fout << "    displacementCenter: " << m_DisplacementCenter << "\n";
-            fout << "    packORMHeightInAlpha: " << (m_PackORMHeightInAlpha ? "true" : "false") << "\n\n";
+            fout << "    packORMHeightInAlpha: " << (m_PackORMHeightInAlpha ? "true" : "false") << "\n";
+            fout << "    flipNormalY: " << (m_FlipNormalY ? "true" : "false") << "\n";
+            fout << "    specular: " << m_Specular << "\n";
+            fout << "    microShadowStrength: " << m_MicroShadowStrength << "\n";
+            fout << "    specularAAStrength: " << m_SpecularAAStrength << "\n";
+            fout << "    enablePOMPixelDepthOffset: " << (m_EnablePOMPixelDepthOffset ? "true" : "false") << "\n";
+            fout << "    pixelDepthOffsetScale: " << m_PixelDepthOffsetScale << "\n";
+            fout << "    materialShadingModel: \"" << MaterialShadingModelToString(m_MaterialShadingModel) << "\"\n\n";
             fout << "    // Emission & UV Scaling\n";
             fout << "    emissionColor: [ " << m_EmissionColor.r << " , " << m_EmissionColor.g << " , " << m_EmissionColor.b << " ]\n";
             fout << "    emissionIntensity: " << m_EmissionIntensity << "\n";
@@ -193,6 +200,13 @@ namespace Kite {
         fout << "  DisplacementMagnitude: " << m_DisplacementMagnitude << "\n";
         fout << "  DisplacementCenter: " << m_DisplacementCenter << "\n";
         fout << "  PackORMHeightInAlpha: " << (m_PackORMHeightInAlpha ? "true" : "false") << "\n";
+        fout << "  FlipNormalY: " << (m_FlipNormalY ? "true" : "false") << "\n";
+        fout << "  Specular: " << m_Specular << "\n";
+        fout << "  MicroShadowStrength: " << m_MicroShadowStrength << "\n";
+        fout << "  SpecularAAStrength: " << m_SpecularAAStrength << "\n";
+        fout << "  EnablePOMPixelDepthOffset: " << (m_EnablePOMPixelDepthOffset ? "true" : "false") << "\n";
+        fout << "  PixelDepthOffsetScale: " << m_PixelDepthOffsetScale << "\n";
+        fout << "  MaterialShadingModel: " << MaterialShadingModelToString(m_MaterialShadingModel) << "\n";
         fout << "  EmissionColor: [ " << m_EmissionColor.r << " , " << m_EmissionColor.g << " , " << m_EmissionColor.b << " ]\n";
         fout << "  EmissionIntensity: " << m_EmissionIntensity << "\n";
         fout << "  UVScale: [ " << m_UVScale.x << " , " << m_UVScale.y << " ]\n";
@@ -277,6 +291,13 @@ namespace Kite {
                 else if (trimmed.rfind("displacementMagnitude:", 0) == 0) { try { SetDisplacementMagnitude(std::stof(Trim(trimmed.substr(22)))); } catch (...) {} }
                 else if (trimmed.rfind("displacementCenter:", 0) == 0) { try { SetDisplacementCenter(std::stof(Trim(trimmed.substr(19)))); } catch (...) {} }
                 else if (trimmed.rfind("packORMHeightInAlpha:", 0) == 0) m_PackORMHeightInAlpha = parseBool(trimmed.substr(21));
+                else if (trimmed.rfind("flipNormalY:", 0) == 0) m_FlipNormalY = parseBool(trimmed.substr(12));
+                else if (trimmed.rfind("specular:", 0) == 0) { try { SetSpecular(std::stof(Trim(trimmed.substr(9)))); } catch (...) {} }
+                else if (trimmed.rfind("microShadowStrength:", 0) == 0) { try { SetMicroShadowStrength(std::stof(Trim(trimmed.substr(20)))); } catch (...) {} }
+                else if (trimmed.rfind("specularAAStrength:", 0) == 0) { try { SetSpecularAAStrength(std::stof(Trim(trimmed.substr(19)))); } catch (...) {} }
+                else if (trimmed.rfind("enablePOMPixelDepthOffset:", 0) == 0) m_EnablePOMPixelDepthOffset = parseBool(trimmed.substr(26));
+                else if (trimmed.rfind("pixelDepthOffsetScale:", 0) == 0) { try { SetPixelDepthOffsetScale(std::stof(Trim(trimmed.substr(22)))); } catch (...) {} }
+                else if (trimmed.rfind("materialShadingModel:", 0) == 0) m_MaterialShadingModel = StringToMaterialShadingModel(Unquote(Trim(trimmed.substr(21))));
                 else if (trimmed.rfind("roughnessMap:", 0) == 0) {
                     std::string value = Unquote(Trim(trimmed.substr(13)));
                     loadRoughnessPath(value);
@@ -488,6 +509,13 @@ namespace Kite {
             else if (trimmed.rfind("DisplacementMagnitude:", 0) == 0) { try { SetDisplacementMagnitude(std::stof(Trim(trimmed.substr(22)))); } catch (...) {} }
             else if (trimmed.rfind("DisplacementCenter:", 0) == 0) { try { SetDisplacementCenter(std::stof(Trim(trimmed.substr(19)))); } catch (...) {} }
             else if (trimmed.rfind("PackORMHeightInAlpha:", 0) == 0) m_PackORMHeightInAlpha = (Trim(trimmed.substr(21)) == "true");
+            else if (trimmed.rfind("FlipNormalY:", 0) == 0) m_FlipNormalY = (Trim(trimmed.substr(12)) == "true");
+            else if (trimmed.rfind("Specular:", 0) == 0) { try { SetSpecular(std::stof(Trim(trimmed.substr(9)))); } catch (...) {} }
+            else if (trimmed.rfind("MicroShadowStrength:", 0) == 0) { try { SetMicroShadowStrength(std::stof(Trim(trimmed.substr(20)))); } catch (...) {} }
+            else if (trimmed.rfind("SpecularAAStrength:", 0) == 0) { try { SetSpecularAAStrength(std::stof(Trim(trimmed.substr(19)))); } catch (...) {} }
+            else if (trimmed.rfind("EnablePOMPixelDepthOffset:", 0) == 0) m_EnablePOMPixelDepthOffset = (Trim(trimmed.substr(26)) == "true");
+            else if (trimmed.rfind("PixelDepthOffsetScale:", 0) == 0) { try { SetPixelDepthOffsetScale(std::stof(Trim(trimmed.substr(22)))); } catch (...) {} }
+            else if (trimmed.rfind("MaterialShadingModel:", 0) == 0) m_MaterialShadingModel = StringToMaterialShadingModel(Trim(trimmed.substr(21)));
             else if (trimmed.rfind("ClearcoatStrength:", 0) == 0) { try { m_ClearcoatStrength = std::clamp(std::stof(Trim(trimmed.substr(18))), 0.0f, 1.0f); } catch (...) {} }
             else if (trimmed.rfind("ClearcoatRoughness:", 0) == 0) { try { m_ClearcoatRoughness = std::clamp(std::stof(Trim(trimmed.substr(19))), 0.001f, 1.0f); } catch (...) {} }
             else if (trimmed.rfind("AnisotropyStrength:", 0) == 0) { try { m_AnisotropyStrength = std::clamp(std::stof(Trim(trimmed.substr(19))), -1.0f, 1.0f); } catch (...) {} }

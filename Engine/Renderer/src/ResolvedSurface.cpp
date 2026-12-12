@@ -48,20 +48,40 @@ namespace Kite {
         const bool hasHeightTex = (TextureFlags & (1u << static_cast<uint32_t>(RHI::RHITextureSlot::Height))) != 0u;
         const bool ormSlotEnabled = (ShadingModel == RHI::RHIShadingModel::PackedORMTexturedPBR) &&
             ((TextureFlags & (1u << static_cast<uint32_t>(RHI::RHITextureSlot::Roughness))) != 0u);
+        const float clampedSpec = MaterialParameterBounds::ClampFinite(
+            Specular, MaterialParameterBounds::MinSpecular,
+            MaterialParameterBounds::MaxSpecular, MaterialParameterBounds::DefaultSpecular);
+        const float clampedMicroShadow = MaterialParameterBounds::ClampFinite(
+            MicroShadowStrength, MaterialParameterBounds::MinMicroShadowStrength,
+            MaterialParameterBounds::MaxMicroShadowStrength, MaterialParameterBounds::DefaultMicroShadowStrength);
+        const float clampedSpecAA = MaterialParameterBounds::ClampFinite(
+            SpecularAAStrength, MaterialParameterBounds::MinSpecularAAStrength,
+            MaterialParameterBounds::MaxSpecularAAStrength, MaterialParameterBounds::DefaultSpecularAAStrength);
+        const float clampedPdoScale = MaterialParameterBounds::ClampFinite(
+            PixelDepthOffsetScale, MaterialParameterBounds::MinPixelDepthOffsetScale,
+            MaterialParameterBounds::MaxPixelDepthOffsetScale, MaterialParameterBounds::DefaultPixelDepthOffsetScale);
         const uint32_t reliefMeta = RHI::PackMaterialReliefMeta(
             static_cast<uint32_t>(ReliefMode),
             static_cast<uint32_t>(std::clamp(ParallaxMinSteps, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps)),
             static_cast<uint32_t>(std::clamp(ParallaxMaxSteps, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps)),
             hasHeightTex,
             PackORMHeightInAlpha || ormSlotEnabled,
-            POMSelfShadowStrength > 1e-4f);
+            POMSelfShadowStrength > 1e-4f,
+            FlipNormalY,
+            EnablePOMPixelDepthOffset,
+            clampedMicroShadow > 1e-4f,
+            clampedSpecAA > 1e-4f,
+            ShadingModelUE == MaterialShadingModel::TwoSidedFoliage,
+            false,
+            true);
         const float clampedDispMag = MaterialParameterBounds::ClampFinite(
             DisplacementMagnitude, MaterialParameterBounds::MinDisplacementMagnitude,
             MaterialParameterBounds::MaxDisplacementMagnitude, MaterialParameterBounds::DefaultDisplacementMagnitude);
         data.Flags = glm::uvec4(TextureFlags, 1u, reliefMeta, RHI::FloatToRawUint(clampedDispMag));
         data.Refraction = glm::vec4(std::clamp(RefractionStrength, 0.0f, 1.0f),
             std::clamp(RefractionIOR, 1.0f, 3.0f), std::max(0.0f, RefractionThickness), RefractionEnabled ? 1.0f : 0.0f);
-        data.RefractionTint = glm::vec4(glm::clamp(RefractionTint, glm::vec3(0.0f), glm::vec3(1.0f)), 1.0f);
+        data.RefractionTint = glm::clamp(RefractionTint, glm::vec3(0.0f), glm::vec3(1.0f));
+        data.PackedFidelityParams = RHI::PackMaterialFidelityParams(clampedSpec, clampedMicroShadow, clampedSpecAA, clampedPdoScale);
         data.RefractionFrame.w = MaterialParameterBounds::ClampFinite(
             DisplacementCenter, MaterialParameterBounds::MinDisplacementCenter,
             MaterialParameterBounds::MaxDisplacementCenter, MaterialParameterBounds::DefaultDisplacementCenter);
@@ -99,6 +119,18 @@ namespace Kite {
             MaterialParameterBounds::MaxDisplacementCenter, MaterialParameterBounds::DefaultDisplacementCenter);
         const bool ormSlotEnabled = (ShadingModel == RHI::RHIShadingModel::PackedORMTexturedPBR) &&
             ((TextureFlags & (1u << static_cast<uint32_t>(RHI::RHITextureSlot::Roughness))) != 0u);
+        const float clampedSpec = MaterialParameterBounds::ClampFinite(
+            Specular, MaterialParameterBounds::MinSpecular,
+            MaterialParameterBounds::MaxSpecular, MaterialParameterBounds::DefaultSpecular);
+        const float clampedMicroShadow = MaterialParameterBounds::ClampFinite(
+            MicroShadowStrength, MaterialParameterBounds::MinMicroShadowStrength,
+            MaterialParameterBounds::MaxMicroShadowStrength, MaterialParameterBounds::DefaultMicroShadowStrength);
+        const float clampedSpecAA = MaterialParameterBounds::ClampFinite(
+            SpecularAAStrength, MaterialParameterBounds::MinSpecularAAStrength,
+            MaterialParameterBounds::MaxSpecularAAStrength, MaterialParameterBounds::DefaultSpecularAAStrength);
+        const float clampedPdoScale = MaterialParameterBounds::ClampFinite(
+            PixelDepthOffsetScale, MaterialParameterBounds::MinPixelDepthOffsetScale,
+            MaterialParameterBounds::MaxPixelDepthOffsetScale, MaterialParameterBounds::DefaultPixelDepthOffsetScale);
         relief.ReliefParams = glm::vec4(hScale, refPlane, shadowStrength, dispMag);
         relief.HeightMapAndMeta = glm::uvec4(
             heightTexIndex,
@@ -109,8 +141,15 @@ namespace Kite {
                 static_cast<uint32_t>(std::clamp(ParallaxMaxSteps, MaterialParameterBounds::MinParallaxSteps, MaterialParameterBounds::MaxParallaxSteps)),
                 hasExplicitHeightMap,
                 PackORMHeightInAlpha || ormSlotEnabled,
-                shadowStrength > 1e-4f),
-            0u);
+                shadowStrength > 1e-4f,
+                FlipNormalY,
+                EnablePOMPixelDepthOffset,
+                clampedMicroShadow > 1e-4f,
+                clampedSpecAA > 1e-4f,
+                ShadingModelUE == MaterialShadingModel::TwoSidedFoliage,
+                false,
+                true),
+            RHI::PackMaterialFidelityParams(clampedSpec, clampedMicroShadow, clampedSpecAA, clampedPdoScale));
         return relief;
     }
 
@@ -142,6 +181,9 @@ namespace Kite {
         mix(desc.ReliefMode); mix(desc.HeightScale); mix(desc.ParallaxMinSteps); mix(desc.ParallaxMaxSteps);
         mix(desc.ParallaxReferencePlane); mix(desc.POMSelfShadowStrength); mix(desc.DisplacementMagnitude);
         mix(desc.DisplacementCenter); mix(desc.PackORMHeightInAlpha); mix(desc.UseHeightMap);
+        mix(desc.FlipNormalY); mix(desc.Specular); mix(desc.MicroShadowStrength);
+        mix(desc.SpecularAAStrength); mix(desc.EnablePOMPixelDepthOffset);
+        mix(desc.PixelDepthOffsetScale); mix(desc.MaterialShadingModel);
         const auto mixPath = [&](const std::string& path) {
             const auto size = path.size();
             mix(size);
@@ -178,7 +220,9 @@ namespace Kite {
             !finite(desc.SubsurfaceRadius) || !finite(desc.AbsorptionColor) || !finite(desc.Dispersion) ||
             !finite(desc.RefractionStrength) || !finite(desc.RefractionIOR) || !finite(desc.RefractionThickness) || !finite(desc.RefractionTint) ||
             !finite(desc.HeightScale) || !finite(desc.ParallaxReferencePlane) || !finite(desc.POMSelfShadowStrength) ||
-            !finite(desc.DisplacementMagnitude) || !finite(desc.DisplacementCenter)) {
+            !finite(desc.DisplacementMagnitude) || !finite(desc.DisplacementCenter) ||
+            !finite(desc.Specular) || !finite(desc.MicroShadowStrength) ||
+            !finite(desc.SpecularAAStrength) || !finite(desc.PixelDepthOffsetScale)) {
             result.Valid = false;
             result.Diagnostic = "SURFACE_NONFINITE_INPUT: canonical material values must be finite";
             return result;
@@ -218,6 +262,13 @@ namespace Kite {
         result.DisplacementMagnitude = std::clamp(desc.DisplacementMagnitude, MaterialParameterBounds::MinDisplacementMagnitude, MaterialParameterBounds::MaxDisplacementMagnitude);
         result.DisplacementCenter = std::clamp(desc.DisplacementCenter, MaterialParameterBounds::MinDisplacementCenter, MaterialParameterBounds::MaxDisplacementCenter);
         result.PackORMHeightInAlpha = desc.PackORMHeightInAlpha;
+        result.FlipNormalY = desc.FlipNormalY;
+        result.Specular = std::clamp(desc.Specular, MaterialParameterBounds::MinSpecular, MaterialParameterBounds::MaxSpecular);
+        result.MicroShadowStrength = std::clamp(desc.MicroShadowStrength, MaterialParameterBounds::MinMicroShadowStrength, MaterialParameterBounds::MaxMicroShadowStrength);
+        result.SpecularAAStrength = std::clamp(desc.SpecularAAStrength, MaterialParameterBounds::MinSpecularAAStrength, MaterialParameterBounds::MaxSpecularAAStrength);
+        result.EnablePOMPixelDepthOffset = desc.EnablePOMPixelDepthOffset;
+        result.PixelDepthOffsetScale = std::clamp(desc.PixelDepthOffsetScale, MaterialParameterBounds::MinPixelDepthOffsetScale, MaterialParameterBounds::MaxPixelDepthOffsetScale);
+        result.ShadingModelUE = desc.MaterialShadingModel;
         result.RefractionEnabled = desc.RefractionEnabled; result.RefractionStrength = std::clamp(desc.RefractionStrength, 0.0f, 1.0f); result.RefractionIOR = std::clamp(desc.RefractionIOR, 1.0f, 3.0f);
         result.RefractionThickness = std::clamp(desc.RefractionThickness, 0.0f, 100.0f); result.RefractionTint = glm::clamp(desc.RefractionTint, glm::vec3(0.0f), glm::vec3(1.0f));
         result.Surface = desc.SurfaceType; result.Cull = desc.CullMode; result.DepthWrite = desc.DepthWrite;

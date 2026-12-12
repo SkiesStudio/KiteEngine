@@ -405,16 +405,27 @@ float3 ApplyVisTangentNormal(
     float2 uvDY,
     float3 nrmWS,
     float4 tangentWS,
-    bool uniformHandles) {
+    bool uniformHandles,
+    bool flipNormalY,
+    float specAAStr,
+    inout float roughness) {
     float3 N = nrmWS;
     if ((texFlags & KITE_VIS_MAT_FLAG_HAS_NORMAL) != 0u && abs(tangentWS.w) > 0.1) {
         float3 T = tangentWS.xyz - N * dot(N, tangentWS.xyz);
         float3 fallbackTangent = abs(N.z) < 0.99 ? cross(float3(0.0, 0.0, 1.0), N) : cross(float3(0.0, 1.0, 0.0), N);
         T = dot(T, T) > 1e-12 ? normalize(T) : normalize(fallbackTangent);
         float3 B = cross(N, T) * (tangentWS.w < 0.0 ? -1.0 : 1.0);
+        float3x3 tbn = float3x3(T, B, N);
         float2 nmRG = SampleVisBindless2D(mat.TextureIndices0.y, samplerIdx, uv, uvDX, uvDY, uniformHandles).rg;
-        float3 baseNormal = DecodeVisMaterialNormal(nmRG, mat.PBRParams.w);
-        N = normalize(mul(baseNormal, float3x3(T, B, N)));
+        float3 baseNormal = KiteDecodeTangentNormal(nmRG, mat.PBRParams.w, flipNormalY);
+        N = normalize(mul(baseNormal, tbn));
+        if (specAAStr > 1e-4) {
+            float2 nmRGx = SampleVisBindless2D(mat.TextureIndices0.y, samplerIdx, uv + uvDX, uvDX, uvDY, uniformHandles).rg;
+            float2 nmRGy = SampleVisBindless2D(mat.TextureIndices0.y, samplerIdx, uv + uvDY, uvDX, uvDY, uniformHandles).rg;
+            float3 nx = normalize(mul(KiteDecodeTangentNormal(nmRGx, mat.PBRParams.w, flipNormalY), tbn));
+            float3 ny = normalize(mul(KiteDecodeTangentNormal(nmRGy, mat.PBRParams.w, flipNormalY), tbn));
+            roughness = KiteApplyAnalyticalSpecularAA(nx - N, ny - N, roughness, specAAStr);
+        }
     }
     return N;
 }
@@ -430,11 +441,14 @@ float3 ApplyVisTangentOrHeightNormal(
     float2 uvDY,
     float3 nrmWS,
     float4 tangentWS,
-    bool uniformHandles) {
-    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_NORMAL) != 0u || abs(tangentWS.w) <= 0.1) {
-        return ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
-    }
+    bool uniformHandles,
+    float specAAStr,
+    inout float roughness) {
     const uint reliefMeta = relief.HeightMapAndMeta.z;
+    const bool flipNormalY = KiteReliefFlipNormalY(reliefMeta);
+    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_NORMAL) != 0u || abs(tangentWS.w) <= 0.1) {
+        return ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, flipNormalY, specAAStr, roughness);
+    }
     const bool wantsH = (KiteUnpackReliefMode(reliefMeta) == 2u) || KiteReliefWantsPOM(reliefMeta);
     const bool hasExplicitH = KiteReliefHasExplicitHeightMap(reliefMeta);
     const bool useOrmH = !hasExplicitH && (shadingMode == 6u) && KiteReliefUseORMAlphaHeight(reliefMeta) &&
@@ -545,7 +559,10 @@ void EvalVisMaterialProperties(
         albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
         ao *= lerp(1.0, pomShadowFactor, 0.5);
     }
-    N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
+    const uint reliefMetaBase = relief.HeightMapAndMeta.z;
+    const bool flipNormalY = KiteReliefFlipNormalY(reliefMetaBase);
+    const float specAAStr = KiteUnpackFidelitySpecularAA(reliefMetaBase, relief.HeightMapAndMeta.w);
+    N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, flipNormalY, specAAStr, roughness);
 #elif defined(KITE_VIS_FIXED_FAMILY) && (KITE_VIS_FIXED_FAMILY == 3)
     EvalVisPackedORMTexturedPBR(mat, samplerIdx, texFlags, uv, uvDX, uvDY, uniformHandles,
                                 albedo, roughness, metallic, ao, emissive);
@@ -554,7 +571,8 @@ void EvalVisMaterialProperties(
         albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
         ao *= lerp(1.0, pomShadowFactor, 0.5);
     }
-    N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
+    const float specAAStr = KiteUnpackFidelitySpecularAA(relief.HeightMapAndMeta.z, relief.HeightMapAndMeta.w);
+    N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, specAAStr, roughness);
 #else
     if (shadingMode <= 2u) {
         EvalVisProceduralPBR(mat, shadingMode, worldPos, localPos, v0Pos, v1Pos, v2Pos,
@@ -573,7 +591,8 @@ void EvalVisMaterialProperties(
         albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
         ao *= lerp(1.0, pomShadowFactor, 0.5);
     }
-    N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
+    const float specAAStr = KiteUnpackFidelitySpecularAA(relief.HeightMapAndMeta.z, relief.HeightMapAndMeta.w);
+    N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, specAAStr, roughness);
 #endif
 }
 
@@ -774,11 +793,12 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float3 emissive;
     float3 N;
     GPUBindlessMaterialRecord shadingMat = mat;
+    GPUMaterialReliefRecord shadingRelief = (GPUMaterialReliefRecord)0;
 
 #if defined(KITE_VIS_WAVE_FAST_PATH) && (KITE_VIS_WAVE_FAST_PATH == 1)
     if (waveSameMat) {
         shadingMat = g_BindlessMaterials[waveMatIdx];
-        GPUMaterialReliefRecord shadingRelief = g_MaterialReliefRecords[waveMatIdx];
+        shadingRelief = g_MaterialReliefRecords[waveMatIdx];
         EvalVisMaterialProperties(
             shadingMat, shadingRelief, wavePackedMeta, waveRecFlags,
             worldPos, localPos, v0.Position, v1.Position, v2.Position,
@@ -788,7 +808,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     } else
 #endif
     {
-        GPUMaterialReliefRecord shadingRelief = g_MaterialReliefRecords[rec.MaterialIndex];
+        shadingRelief = g_MaterialReliefRecords[rec.MaterialIndex];
         EvalVisMaterialProperties(
             shadingMat, shadingRelief, shadingMat.TextureIndices1AndMeta.z, rec.MaterialFlags,
             worldPos, localPos, v0.Position, v1.Position, v2.Position,
@@ -813,6 +833,17 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     N = KiteEvaluateGrazingNormalSoftening(N, nrmWS, V);
     N = KiteClampShadingNormalToView(N, V, nrmWS);
 
+    const uint shadingReliefMeta = shadingRelief.HeightMapAndMeta.z;
+    const uint shadingFidelityPacked = shadingRelief.HeightMapAndMeta.w;
+    const float specAAGeomStr = KiteUnpackFidelitySpecularAA(shadingReliefMeta, shadingFidelityPacked);
+    if (specAAGeomStr > 1e-4) {
+        float3 dLocalNdx = dLambdaDX.x * v0.Normal + dLambdaDX.y * v1.Normal + dLambdaDX.z * v2.Normal;
+        float3 dLocalNdy = dLambdaDY.x * v0.Normal + dLambdaDY.y * v1.Normal + dLambdaDY.z * v2.Normal;
+        float3 dGeomNdx = (cross(bCol, cCol) * dLocalNdx.x + cross(cCol, aCol) * dLocalNdx.y + cross(aCol, bCol) * dLocalNdx.z) * handedness;
+        float3 dGeomNdy = (cross(bCol, cCol) * dLocalNdy.x + cross(cCol, aCol) * dLocalNdy.y + cross(aCol, bCol) * dLocalNdy.z) * handedness;
+        roughness = KiteApplyAnalyticalSpecularAA(dGeomNdx, dGeomNdy, roughness, specAAGeomStr);
+    }
+
     float3 tangent = tangentWS.xyz - N * dot(N, tangentWS.xyz);
     if (dot(tangent, tangent) < 1e-8) {
         tangent = cross(abs(N.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0), N);
@@ -822,6 +853,11 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
 
     bool hasCoatOrAniso = (shadingMat.ExtraMaterial.x > 0.001) || (abs(shadingMat.ExtraMaterial.z) > 0.001);
     bool hasSheen = (shadingMat.ExtraMaterial.w >= 0.0) && (dot(shadingMat.SheenAndSSS.rgb, shadingMat.SheenAndSSS.rgb) > 1e-6);
+    const float matSpecular = KiteUnpackFidelitySpecular(shadingReliefMeta, shadingFidelityPacked);
+    const float matMicroShadow = KiteUnpackFidelityMicroShadow(shadingReliefMeta, shadingFidelityPacked);
+    const bool isTwoSidedFoliage = KiteReliefIsTwoSidedFoliage(shadingReliefMeta);
+    const bool hasCustomSpecular = (abs(matSpecular - 0.5) >= 0.01);
+    const bool hasCustomMicroShadow = (matMicroShadow > 1e-4) && (abs(matMicroShadow - 0.75) >= 0.015);
 
     uint shadingModelID = KITE_VIS_SHADING_MODEL_STANDARD_PBR;
     uint gbufferFlags = KITE_VIS_GBUFFER_FLAG_HAS_REFLECTION | (negBitangent ? KITE_VIS_GBUFFER_FLAG_ANISO_SIGN_NEG : 0u);
@@ -838,6 +874,17 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         gb3 = float4(
             shadingMat.SheenAndSSS.rgb,
             clamp(shadingMat.ExtraMaterial.w, 0.04, 1.0));
+    } else if (isTwoSidedFoliage) {
+        shadingModelID = KITE_VIS_SHADING_MODEL_TWO_SIDED_FOLIAGE;
+        gb3 = float4(shadingMat.SheenAndSSS.rgb, saturate(matSpecular));
+        if (matMicroShadow <= 1e-4) {
+            gbufferFlags |= KITE_VIS_GBUFFER_FLAG_DISABLE_MICRO_SHADOW;
+        }
+    } else if (hasCustomSpecular || hasCustomMicroShadow) {
+        shadingModelID = KITE_VIS_SHADING_MODEL_EXTENDED_PBR;
+        gb3 = float4(saturate(matSpecular), saturate(matMicroShadow), 0.0, 0.0);
+    } else if (matMicroShadow <= 1e-4) {
+        gbufferFlags |= KITE_VIS_GBUFFER_FLAG_DISABLE_MICRO_SHADOW;
     }
 
     out_GBuffer0[px] = float4(saturate(albedo.rgb), saturate(ao));

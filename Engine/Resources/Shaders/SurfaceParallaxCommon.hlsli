@@ -13,6 +13,13 @@
 #define KITE_RELIEF_META_FLAG_HAS_HEIGHT_TEX       0x100000u
 #define KITE_RELIEF_META_FLAG_USE_ORM_ALPHA_HEIGHT 0x200000u
 #define KITE_RELIEF_META_FLAG_POM_SELF_SHADOW      0x400000u
+#define KITE_RELIEF_META_FLAG_FLIP_NORMAL_Y        0x800000u
+#define KITE_RELIEF_META_FLAG_ENABLE_POM_PDO       0x1000000u
+#define KITE_RELIEF_META_FLAG_ENABLE_MICRO_SHADOW  0x2000000u
+#define KITE_RELIEF_META_FLAG_ENABLE_SPECULAR_AA   0x4000000u
+#define KITE_RELIEF_META_FLAG_TWO_SIDED_FOLIAGE    0x8000000u
+#define KITE_RELIEF_META_FLAG_TERRAIN_ATLAS        0x10000000u
+#define KITE_RELIEF_META_FLAG_HAS_FIDELITY_PARAMS  0x20000000u
 
 // ORM.a convention: height payload packed in [0..250]/255 (<= 0.980392);
 // 255/255 (= 1.0 >= 0.992) serves as sentinel for un-packed RGB ORM textures.
@@ -56,6 +63,67 @@ bool KiteReliefUseORMAlphaHeight(uint packedMeta) {
 
 bool KiteReliefUsesSelfShadow(uint packedMeta) {
     return (packedMeta & KITE_RELIEF_META_FLAG_POM_SELF_SHADOW) != 0u;
+}
+
+bool KiteReliefFlipNormalY(uint packedMeta) {
+    return (packedMeta & KITE_RELIEF_META_FLAG_FLIP_NORMAL_Y) != 0u;
+}
+
+bool KiteReliefUsesPOMPDO(uint packedMeta) {
+    return (packedMeta & KITE_RELIEF_META_FLAG_ENABLE_POM_PDO) != 0u;
+}
+
+bool KiteReliefUsesMicroShadow(uint packedMeta) {
+    return (packedMeta & KITE_RELIEF_META_FLAG_ENABLE_MICRO_SHADOW) != 0u;
+}
+
+bool KiteReliefUsesSpecularAA(uint packedMeta) {
+    return (packedMeta & KITE_RELIEF_META_FLAG_ENABLE_SPECULAR_AA) != 0u;
+}
+
+bool KiteReliefIsTwoSidedFoliage(uint packedMeta) {
+    return (packedMeta & KITE_RELIEF_META_FLAG_TWO_SIDED_FOLIAGE) != 0u;
+}
+
+bool KiteReliefUsesTerrainAtlas(uint packedMeta) {
+    return (packedMeta & KITE_RELIEF_META_FLAG_TERRAIN_ATLAS) != 0u;
+}
+
+float KiteUnpackFidelitySpecular(uint packedMeta, uint packedFidelity) {
+    if ((packedMeta & KITE_RELIEF_META_FLAG_HAS_FIDELITY_PARAMS) == 0u) {
+        return 0.5;
+    }
+    return float(packedFidelity & 0xFFu) / 255.0;
+}
+
+float KiteUnpackFidelityMicroShadow(uint packedMeta, uint packedFidelity) {
+    if ((packedMeta & KITE_RELIEF_META_FLAG_ENABLE_MICRO_SHADOW) == 0u) {
+        return 0.0;
+    }
+    if ((packedMeta & KITE_RELIEF_META_FLAG_HAS_FIDELITY_PARAMS) == 0u) {
+        return 0.75;
+    }
+    return float((packedFidelity >> 8u) & 0xFFu) / 255.0;
+}
+
+float KiteUnpackFidelitySpecularAA(uint packedMeta, uint packedFidelity) {
+    if ((packedMeta & KITE_RELIEF_META_FLAG_ENABLE_SPECULAR_AA) == 0u) {
+        return 0.0;
+    }
+    if ((packedMeta & KITE_RELIEF_META_FLAG_HAS_FIDELITY_PARAMS) == 0u) {
+        return 0.5;
+    }
+    return float((packedFidelity >> 16u) & 0xFFu) / 255.0;
+}
+
+float KiteUnpackFidelityPDOScale(uint packedMeta, uint packedFidelity) {
+    if ((packedMeta & KITE_RELIEF_META_FLAG_ENABLE_POM_PDO) == 0u) {
+        return 0.0;
+    }
+    if ((packedMeta & KITE_RELIEF_META_FLAG_HAS_FIDELITY_PARAMS) == 0u) {
+        return 1.0;
+    }
+    return (float((packedFidelity >> 24u) & 0xFFu) / 255.0) * 4.0;
 }
 
 float KiteDecodeORMAlphaHeight(float rawAlpha) {
@@ -462,6 +530,7 @@ bool KiteEvaluateTerrainArrayLayerPOM(
     return true;
 }
 
+// Legacy alias retained only for compatibility; packed terrain-atlas flag now lives in PackedReliefMeta bit 28.
 #define KITE_RELIEF_EXTRA_TERRAIN_ATLAS_BIT 1u
 
 // Unpack TessellationFadeStart / FadeEnd encoded as 16-bit 4-fractional-bit meters (`* 16`).

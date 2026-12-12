@@ -43,7 +43,8 @@ cbuffer MaterialConstants : register(b3, space0) {
     float4 u_DetailUV;
     float4 u_DetailParameters;
     float4 u_Refraction;
-    float4 u_RefractionTint;
+    float3 u_RefractionTint;
+    uint u_MaterialFidelityParams;
     float4 u_RefractionFrame;
     float4 u_Sheen;
     float4 u_Subsurface;

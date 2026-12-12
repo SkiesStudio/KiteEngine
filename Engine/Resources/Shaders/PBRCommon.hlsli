@@ -706,4 +706,15 @@ float2 ProjectSnellRefractedUV(
     return clamp(screenUV + offset, halfPixel, 1.0 - halfPixel);
 }
 
+// Micro-shadowing (Chan 2018 / Jimenez): attenuates grazing NdotL inside high-AO micro-crevices.
+float KiteComputeMicroShadowing(float ao, float NdotL, float strength) {
+    float s = saturate(strength);
+    if (s <= 1e-4) {
+        return 1.0;
+    }
+    float aperture = 2.0 * ao * ao;
+    float microShadow = saturate(saturate(NdotL) + aperture - 1.0);
+    return lerp(1.0, microShadow, s);
+}
+
 #endif

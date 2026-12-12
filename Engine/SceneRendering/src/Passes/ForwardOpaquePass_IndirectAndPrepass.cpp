@@ -91,7 +91,8 @@ namespace Kite::Passes {
             glm::vec4 DetailUV{ 1.0f, 1.0f, 0.0f, 0.0f };
             glm::vec4 DetailParameters{ 0.0f };
             glm::vec4 Refraction{ 0.0f };
-            glm::vec4 RefractionTint{ 1.0f };
+            glm::vec3 RefractionTint{ 1.0f };
+            uint32_t PackedFidelityParams = 0u;
             glm::vec4 Sheen{ 0.0f };
             glm::vec4 Subsurface{ 0.0f };
             glm::vec4 Absorption{ 0.0f };
@@ -102,6 +103,7 @@ namespace Kite::Passes {
                 if (Surface != o.Surface || Cull != o.Cull || DepthWrite != o.DepthWrite) return false;
                 if (std::memcmp(&SubsurfaceObjectKey, &o.SubsurfaceObjectKey, sizeof(float)) != 0) return false;
                 if (Flags != o.Flags) return false;
+                if (PackedFidelityParams != o.PackedFidelityParams) return false;
                 if (std::memcmp(&UV, &o.UV, sizeof(UV)) != 0 ||
                     std::memcmp(&MaterialSurface, &o.MaterialSurface, sizeof(MaterialSurface)) != 0 ||
                     std::memcmp(&CoatAnisotropy, &o.CoatAnisotropy, sizeof(CoatAnisotropy)) != 0 ||
@@ -142,6 +144,7 @@ namespace Kite::Passes {
             k.DetailParameters = mc.DetailParameters;
             k.Refraction = mc.Refraction;
             k.RefractionTint = mc.RefractionTint;
+            k.PackedFidelityParams = mc.PackedFidelityParams;
             k.Sheen = mc.Sheen;
             k.Subsurface = mc.Subsurface;
             k.Absorption = mc.Absorption;

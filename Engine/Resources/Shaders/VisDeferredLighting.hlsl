@@ -253,6 +253,11 @@ void EvaluateDeferredPixel(uint2 pixelCoord, uint width, uint height) {
     surface.Normal = N;
     surface.Emission = emissive;
     surface.AO = ao;
+    const float defaultMicroShadow = ((gbFlags & KITE_VIS_GBUFFER_FLAG_DISABLE_MICRO_SHADOW) != 0u) ? 0.0 : 0.75;
+    surface.Specular = 0.5;
+    surface.MicroShadowStrength = defaultMicroShadow;
+    surface.FeatureFlags = KITE_SURFACE_FLAG_HAS_EXPLICIT_SPECULAR |
+                           ((defaultMicroShadow > 1e-4) ? KITE_SURFACE_FLAG_HAS_MICRO_SHADOW : 0u);
 
     uint lightChannelMask = 0xFFFFFFFFu;
 #if !defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) || (KITE_VIS_SIMPLE_PBR_FAST_PATH == 0)
@@ -269,6 +274,20 @@ void EvaluateDeferredPixel(uint2 pixelCoord, uint width, uint height) {
             float4 gb3 = g_GBuffer3.Load(int3(px, 0));
             surface.SheenColor = gb3.rgb;
             surface.SheenRoughness = clamp(gb3.w, 0.04, 1.0);
+        } else if (shadingModelID == KITE_VIS_SHADING_MODEL_TWO_SIDED_FOLIAGE) {
+            float4 gb3 = g_GBuffer3.Load(int3(px, 0));
+            surface.SubsurfaceColor = gb3.rgb;
+            surface.Specular = saturate(gb3.a);
+            surface.FeatureFlags |= KITE_SURFACE_FLAG_TWO_SIDED_FOLIAGE;
+        } else if (shadingModelID == KITE_VIS_SHADING_MODEL_EXTENDED_PBR) {
+            float4 gb3 = g_GBuffer3.Load(int3(px, 0));
+            surface.Specular = saturate(gb3.x);
+            surface.MicroShadowStrength = saturate(gb3.y);
+            if (surface.MicroShadowStrength > 1e-4) {
+                surface.FeatureFlags |= KITE_SURFACE_FLAG_HAS_MICRO_SHADOW;
+            } else {
+                surface.FeatureFlags &= ~KITE_SURFACE_FLAG_HAS_MICRO_SHADOW;
+            }
         }
     }
 

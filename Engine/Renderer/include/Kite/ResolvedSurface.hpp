@@ -79,6 +79,15 @@ namespace Kite {
         float DisplacementCenter = MaterialParameterBounds::DefaultDisplacementCenter;
         bool PackORMHeightInAlpha = false;
 
+        // M51 Part II UE5 PBR Fidelity & Normal Convention
+        bool FlipNormalY = false;
+        float Specular = MaterialParameterBounds::DefaultSpecular;
+        float MicroShadowStrength = MaterialParameterBounds::DefaultMicroShadowStrength;
+        float SpecularAAStrength = MaterialParameterBounds::DefaultSpecularAAStrength;
+        bool EnablePOMPixelDepthOffset = false;
+        float PixelDepthOffsetScale = MaterialParameterBounds::DefaultPixelDepthOffsetScale;
+        MaterialShadingModel ShadingModelUE = MaterialShadingModel::DefaultLit;
+
         bool RefractionEnabled = false;
         float RefractionStrength = 1.0f;
         float RefractionIOR = 1.5f;
