@@ -3839,6 +3839,19 @@ foreach(layout IN ITEMS dense sparse large)
         PROPERTIES LABELS "world;cpu;m50;scale" RUN_SERIAL TRUE TIMEOUT 120)
 endforeach()
 
+add_executable(KiteM50GPUInstancePreCullTests src/Test_M50GPUInstancePreCull.cpp)
+target_link_libraries(KiteM50GPUInstancePreCullTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteM50GPUInstancePreCullTests PRIVATE KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM50GPUInstancePreCullTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM50GPUInstancePreCullTests PRIVATE /FS)
+endif()
+add_test(NAME KiteM50GPUInstancePreCullTests COMMAND KiteM50GPUInstancePreCullTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(KiteM50GPUInstancePreCullTests PROPERTIES LABELS "world;cpu;m50" TIMEOUT 120)
+
 add_executable(KiteM51MaterialContractsAndImporterTests
     src/Test_M51MaterialContractsAndImporter.cpp
 )

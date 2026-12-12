@@ -224,6 +224,9 @@ namespace Kite {
         HLODParticipationMode HLODParticipation = HLODParticipationMode::Include;
         uint32_t CandidateViewMask = UINT32_MAX;
         bool Selected = false;
+        bool IsHLODProxy = false;
+        bool DisableHiZInstanceCull = false;
+        bool DisableShadowDistanceCull = false;
     };
     static_assert(std::is_trivially_copyable_v<RenderMeshInstance>,
                   "RenderMeshInstance must remain trivially copyable with zero heap allocations");

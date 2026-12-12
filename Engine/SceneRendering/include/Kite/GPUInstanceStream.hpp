@@ -56,6 +56,8 @@ namespace Kite {
         RHI::RHIResourceLease BufferLease;
         const RHI::RHIBuffer* FoliageMetaBuffer = nullptr;
         RHI::RHIResourceLease FoliageMetaLease;
+        const RHI::RHIBuffer* CullMetaBuffer = nullptr;
+        RHI::RHIResourceLease CullMetaLease;
         std::vector<uint32_t> WorldMeshToInstanceIndex;
         std::vector<ArenaGeometryHandle> WorldMeshArenaHandles;
         std::vector<uint32_t> WorldSkinToInstanceIndex;
@@ -83,6 +85,8 @@ namespace Kite {
         uint64_t FoliageBatchCacheMisses = 0ull;
         uint64_t PatchMapCalls           = 0ull;
         uint64_t PatchUploadedBytes      = 0ull;
+        uint64_t CullMetaCapacityBytes = 0ull;
+        uint64_t LastCullMetaUploadedBytes = 0ull;
         std::string LastDiagnostic;
     };
 
@@ -138,6 +142,7 @@ namespace Kite {
         struct Slot {
             RHI::RHIBuffer Buffer;
             RHI::RHIBuffer FoliageMetaBuffer;
+            RHI::RHIBuffer CullMetaBuffer;
             RHI::RHICompletionToken InFlightToken{};
             uint64_t SliceGeneration = 0ull;
             uint32_t InstanceCapacity = 0u;
@@ -175,6 +180,7 @@ namespace Kite {
         uint64_t m_LastUploadedInstanceCount = 0ull;
         uint64_t m_LastTotalInstanceCount = 0ull;
         uint64_t m_LastUploadedBytes = 0ull;
+        uint64_t m_LastCullMetaUploadedBytes = 0ull;
         uint64_t m_LastTotalBytes = 0ull;
         uint64_t m_FoliageBatchCacheHits = 0ull;
         uint64_t m_FoliageBatchCacheMisses = 0ull;

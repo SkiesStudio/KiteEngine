@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Kite/GPUInstanceStream.hpp>
+#include "GPUInstanceCullMirror.hpp"
 #include <Kite/ComputeSkinningArena.hpp>
 #include <Kite/LODSelection.hpp>
 #include <Kite/ResolvedSurface.hpp>
@@ -20,6 +21,7 @@ namespace Kite::Detail {
         bool CastsShadows = true;
         bool UseCustomShader = false;
         bool UsesDisplacement = false;
+        bool WasSplineDeformed = false;
         uint32_t DecalMask = 0u;
         uint32_t LightChannelMask = 0xFFFFFFFFu;
         uint32_t MaxWPOBits = 0u;
@@ -84,6 +86,7 @@ namespace Kite::Detail {
     };
 
     struct InstanceStreamViewMirror {
+        InstanceCullMirror CullMirror;
         std::vector<GPUInstanceData> ShadowInstances;
         std::vector<GPUFoliageInstanceMeta> ShadowFoliageMeta;
         std::vector<uint64_t> SlotChangedEpoch;
@@ -109,6 +112,9 @@ namespace Kite::Detail {
                                           RHI::RHICommandBuffer* uploadCmd);
 
     uint64_t ComputeFoliageBatchVisibilityHash(const RenderInstancedBatch& batch);
+
+    bool UploadCullMeta(RHI::RHIBuffer& buffer, const InstanceCullMirror& mirror,
+                        uint64_t syncedEpoch, uint64_t& bytes);
 
     bool UploadDirtyRuns(RHI::RHIBuffer& buffer,
                          RHI::RHIBuffer* foliageMetaBuffer,

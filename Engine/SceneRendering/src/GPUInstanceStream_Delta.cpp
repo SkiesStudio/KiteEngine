@@ -176,6 +176,17 @@ namespace Kite::Detail {
         }
     }
 
+    bool UploadCullMeta(RHI::RHIBuffer& buffer, const InstanceCullMirror& mirror,
+                        uint64_t syncedEpoch, uint64_t& bytes) {
+        bytes = 0;
+        return mirror.Upload(syncedEpoch, [&](size_t index, const GPUInstanceCullMeta* src, size_t count) {
+            const uint64_t size = count * sizeof(*src);
+            if (!buffer.UpdateData(src, size, index * sizeof(*src))) return false;
+            bytes += size;
+            return true;
+        });
+    }
+
     bool UploadDirtyRuns(RHI::RHIBuffer& buffer,
                          RHI::RHIBuffer* foliageMetaBuffer,
                          const std::vector<GPUInstanceData>& shadow,

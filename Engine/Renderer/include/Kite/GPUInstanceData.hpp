@@ -100,6 +100,24 @@ namespace Kite {
     static_assert(offsetof(GPUMeshletDescriptor, ConeAxisAndFlags) == 32);
     static_assert(offsetof(GPUMeshletDescriptor, IndexRangeAndMeta) == 48);
 
+    inline constexpr uint32_t kGPUCullIsHLODProxy = 1u << 0;
+    inline constexpr uint32_t kGPUCullDisableHiZ = 1u << 1;
+    inline constexpr uint32_t kGPUCullDisableShadowDistance = 1u << 2;
+
+    // Indexed by the original stream index. Negative size opts out of inheritance.
+    struct alignas(16) GPUInstanceCullMeta {
+        float MaxDrawDistance = 0.0f;
+        float MinScreenSizePx = -1.0f;
+        float FadeStartDistance = 0.0f; // Atomic handoff until all depth writers support fades.
+        uint32_t CullFlags = 0u;
+        bool operator==(const GPUInstanceCullMeta&) const = default;
+    };
+    static_assert(sizeof(GPUInstanceCullMeta) == 16 && alignof(GPUInstanceCullMeta) == 16);
+    static_assert(offsetof(GPUInstanceCullMeta, MaxDrawDistance) == 0);
+    static_assert(offsetof(GPUInstanceCullMeta, MinScreenSizePx) == 4);
+    static_assert(offsetof(GPUInstanceCullMeta, FadeStartDistance) == 8);
+    static_assert(offsetof(GPUInstanceCullMeta, CullFlags) == 12);
+
     inline constexpr uint32_t kGPUFoliageMetaFlagActive         = 1u << 0;
     inline constexpr uint32_t kGPUFoliageMetaFlagShadowNearOnly = 1u << 1;
 

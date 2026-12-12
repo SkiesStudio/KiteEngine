@@ -30,6 +30,17 @@
 #define KITE_GPU_PIPELINE_BUCKET_WILDCARD          0xFFFFFFFEu
 #define KITE_GPU_PIPELINE_BUCKET_FALLBACK_DIRECT   0xFFFFFFFFu
 
+#define GPU_CULL_IS_HLOD_PROXY 1u
+#define GPU_CULL_DISABLE_HIZ 2u
+#define GPU_CULL_DISABLE_SHADOW_DISTANCE 4u
+
+struct GPUInstanceCullMeta {
+    float MaxDrawDistance;    // 0
+    float MinScreenSizePx;    // 4
+    float FadeStartDistance;  // 8
+    uint CullFlags;           // 12
+};
+
 struct GPUInstanceData {
     float4 WorldCol0;
     float4 WorldCol1;
