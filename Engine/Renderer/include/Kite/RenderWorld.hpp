@@ -875,10 +875,17 @@ namespace Kite {
         bool DepthTest = true;
     };
 
+    // A discarded frame never acknowledges a pending coverage change.
+    struct RenderCoverageReceipt {
+        virtual ~RenderCoverageReceipt() = default;
+        virtual void Accept() const = 0;
+    };
+
     // Immutable extracted snapshot of a scene ready for rendering.
     // Retains zero mutable references to the ECS registry or Scene.
     class RenderWorld {
     public:
+        std::shared_ptr<const RenderCoverageReceipt> CoverageReceipt;
         RenderWorld() = default;
         ~RenderWorld() = default;
 
@@ -888,6 +895,7 @@ namespace Kite {
         RenderWorld& operator=(RenderWorld&&) noexcept = default;
 
         void Clear() {
+            CoverageReceipt.reset();
             MeshExtraction = {};
             Meshes.clear();
             MeshTable.clear();

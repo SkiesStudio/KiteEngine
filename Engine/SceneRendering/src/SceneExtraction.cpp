@@ -1,4 +1,5 @@
 #include <Kite/SceneExtraction.hpp>
+#include <Kite/WorldHLOD.hpp>
 #include <Kite/PersistentGrassBendMap.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/LocalShadowMap.hpp>
@@ -972,6 +973,7 @@ namespace Kite {
         if (!scene.CanMutate()) { outWorld.ResetForReuse(); outWorld.ErrorMessage = "Extraction requires the scene owner boundary"; return; }
         if (options.UpdateTransforms) scene.UpdateWorldTransforms();
         ExtractInternalInto(scene, outWorld, options);
+        ApplyWorldHLOD(scene,outWorld);
     }
 
     void ExtractRenderWorldInto(const Scene& scene, RenderWorld& outWorld, const SceneExtractionOptions& options) {

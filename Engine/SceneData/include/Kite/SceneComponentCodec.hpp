@@ -136,11 +136,11 @@ namespace Kite {
         KITE_API bool TrySplitKeyValue(std::string_view line, std::string& outKey, std::string& outValue, std::string_view* outRawAfterColon = nullptr);
         bool ParseVec2(std::string_view raw, glm::vec2& out);
         bool ParseVec3(std::string_view raw, glm::vec3& out);
-        bool ParseVec4(std::string_view raw, glm::vec4& out);
+        KITE_API bool ParseVec4(std::string_view raw, glm::vec4& out);
         bool ParseQuat(std::string_view raw, glm::quat& out);
         bool ParseIVec3(std::string_view raw, glm::ivec3& out);
         std::string EscapeQuotedString(std::string_view value);
-        std::string UnescapeQuotedString(std::string_view rawAfterColon);
+        KITE_API std::string UnescapeQuotedString(std::string_view rawAfterColon);
         void WriteVec2(std::ostream& out, std::string_view key, const glm::vec2& v);
         void WriteVec3(std::ostream& out, std::string_view key, const glm::vec3& v);
         void WriteVec4(std::ostream& out, std::string_view key, const glm::vec4& v);

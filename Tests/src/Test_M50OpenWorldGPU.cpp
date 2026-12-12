@@ -1,5 +1,11 @@
 #include <Kite/StaticMeshHLODBaker.hpp>
 #include <Kite/StaticHLODResources.hpp>
+#include <Kite/WorldHLOD.hpp>
+#include <Kite/WorldStream.hpp>
+#include <Kite/WorldPartitionBuilder.hpp>
+#include <Kite/WorldCellContainer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Components.hpp>
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
@@ -13,6 +19,8 @@
 
 using namespace Kite;
 using namespace Kite::RHI;
+
+WorldBuild BuildHLODTestWorld();
 namespace {
     void Require(bool pass, const std::string& why) {
         if (!pass) throw std::runtime_error(why);
@@ -45,6 +53,60 @@ namespace {
             local[3] -= glm::dvec4(req.Origin,0);
             m.WorldTransform = m.PrevWorldTransform = view * glm::mat4(local);
         }
+    }
+
+    void StreamedHandoff() {
+        auto built = BuildHLODTestWorld();
+        auto key = built.Manifest.Cells.front().Key;
+        Scene scene;
+        auto& stream = WorldStream::Attach(scene);
+        WorldServices services;
+        services.Dispatch = [](auto job){ job(); };
+        services.Read = [&](auto& spec, auto, auto) {
+            LiveWorldCell cell;
+            std::string error;
+            StaticHLOD proxy;
+            Require(WorldCellContainer::Decode(built.Files.at(spec.Path),cell,error),error);
+            auto data = std::make_shared<WorldProxyInput>();
+            data->Key = key;
+            data->Mesh = built.Files.at(cell.HLODAssetPath);
+            Require(StaticHLODContainer::Decode(data->Mesh,proxy,error),error);
+            for (size_t i=0;i<3;++i) data->Pages[i] = built.Files.at(proxy.PagePath(i));
+            return WorldRead{{},cell.Payload.SceneDeltaText,{},std::move(data)};
+        };
+        Require(stream.Open(built.Manifest, services),"open authored district");
+        std::array sources{WorldSource{1}};
+        for (int i=0; i<6 && !stream.Ready(key); ++i) stream.Pump(sources);
+        Require(stream.Ready(key) && stream.ProxyFor(1) && stream.ProxyFor(2),"district residency");
+        auto snapshot = [&](double z) {
+            RenderWorld w;
+            w.Camera.WorldPositionD = {0,0,z};
+            for (int id : {1,2}) {
+                auto& instance = w.Meshes.emplace_back();
+                instance.StableUUID = id;
+                instance.EntityID = id;
+                instance.HasMotionHistory = true;
+            }
+            ApplyWorldHLOD(scene,w);
+            return w;
+        };
+        auto warm = snapshot(305);
+        Require(RHIDevice::Get().WaitIdle(),"uploads");
+        auto far = snapshot(305);
+        Require(far.Meshes.size()==1 && far.Meshes[0].IsHLODProxy && far.CoverageReceipt,"forward switch");
+        far.CoverageReceipt->Accept();
+        auto near = snapshot(100);
+        Require(near.Meshes.size()==2 && !near.Meshes[0].HasMotionHistory && near.CoverageReceipt,"reverse switch");
+        near.CoverageReceipt->Accept();
+        scene.GetEntityByUUID(UUID(1)).GetComponent<MeshInstance3D>().Color1.x = 0.9f;
+        Require(snapshot(305).Meshes.size() == 2,"stale proxy after edit");
+        Require(stream.Planner().SetLayers({{key.Layer,false}}),"disable layer");
+        stream.Pump(sources);
+        far.CoverageReceipt->Accept();
+        Require(!stream.ProxyFor(1) && !stream.Ready(key) && far.MeshTable[0].NativeMesh,
+                "eviction retired a live snapshot or late receipt revived cell");
+        stream.Stop();
+        std::cout << "M50-27 streamed forward, reverse, edited group and layer eviction PASS\n";
     }
 
     void Compare(const HLODBakeRequest& req, const HLODBakeResult& product) {
@@ -94,8 +156,11 @@ namespace {
             Require(ReadbackFrameTexture(device,color,pixels),"readback");
             return pixels;
         };
+        auto state = std::make_shared<WorldHLODState>();
+        TrackWorldCoverage(proxy,state,true);
         auto full = render(detail);
         auto low = render(proxy);
+        Require(state->Proxy(),"no acknowledgement from scene renderer");
         size_t intersection = 0, total = 0;
         double sum = 0;
         for (size_t i=0; i<full.size(); ++i) {
@@ -137,6 +202,7 @@ void CheckProxyGPU(std::string_view backend, const HLODBakeRequest& request, con
         Require(RHIShaderCompiler::Get().Init(), "compiler init");
         const auto errors = GetRHIValidationErrorCount();
         Compare(request,product);
+        StreamedHandoff();
         Require(errors == GetRHIValidationErrorCount(),"RHI validation error");
         std::cout << "M50-26 " << backend << " PASS\n";
 }

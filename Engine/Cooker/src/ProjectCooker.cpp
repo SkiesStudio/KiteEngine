@@ -1193,7 +1193,11 @@ namespace Kite {
                                 if (!worldIds.insert(doc->WorldUUID).second)
                                     throw std::runtime_error("Repeated world identity in " + virtPath);
                                 WorldBuild built;
-                                if (!WorldPartitionBuilder::Build(authored, built, error))
+                                if (!WorldPartitionBuilder::Build(authored, built, error,
+                                    [&](std::string_view) {
+                                        // The composition preflight already validated all required extensions in this document.
+                                        return bool(settings.ValidatePluginDocument);
+                                    }, derivedCache.get()))
                                     throw std::runtime_error(virtPath + ": " + error);
                                 for (auto& [name, bytes] : built.Files) {
                                     if (IsCancelled(settings)) {

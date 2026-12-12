@@ -437,6 +437,17 @@ namespace Kite {
         const uint64_t viewInstanceKey = (!isSubCapture && overrides)
             ? overrides->ViewInstanceKey : 0u;
         const ViewPixelRect pixelRect = ResolveViewportPixelRect(viewportRect, width, height);
+        struct AcceptCoverage {
+            const RHISceneRenderer& Renderer;
+            const RenderWorld& Snapshot;
+            bool Main;
+            int Exceptions = std::uncaught_exceptions();
+            ~AcceptCoverage() {
+                if (Main && Snapshot.CoverageReceipt && std::uncaught_exceptions() == Exceptions &&
+                    Renderer.WasLastRenderSuccessful() && Renderer.GetLastCompletion())
+                    Snapshot.CoverageReceipt->Accept();
+            }
+        } coverage{*this, world, !isSubCapture && !pixelRect.IsEmpty()};
         if (!isSubCapture && pixelRect.IsEmpty()) {
             m_LastRenderSucceeded = true;
             m_LastCompletion = {};

@@ -17,9 +17,19 @@ namespace Kite {
         size_t Prepared = 0, Count = 0;
         std::string Reason;
     };
+    struct WorldProxyRuntime { virtual ~WorldProxyRuntime() = default; };
+    struct WorldProxyInput {
+        mutable std::shared_ptr<WorldProxyRuntime> Runtime;
+        std::map<uint64_t,SHA256Digest> Authored;
+        std::vector<uint8_t> Mesh;
+        std::array<std::vector<uint8_t>,3> Pages;
+        WorldCellKey Key;
+        uint64_t Generation = 0;
+    };
     struct WorldRead {
         WorldFailure Failure{};
         std::string Text, Reason;
+        std::shared_ptr<WorldProxyInput> Proxy;
     };
     using WorldRelease = std::function<void()>;
     struct WorldServices {
@@ -45,6 +55,7 @@ namespace Kite {
         KITE_API static WorldRead ReadPackage(const WorldCellSpec& spec, uint64_t world, uint64_t revision);
         KITE_API static WorldStream* Get(Scene& scene);
         KITE_API static void Detach(Scene& scene);
+        KITE_API std::shared_ptr<const WorldProxyInput> ProxyFor(uint64_t id) const;
         KITE_API Entity Resolve(uint64_t world, uint64_t entity) const;
         KITE_API bool Ready(WorldCellKey key, bool requireRender = true) const;
         KITE_API void Pump(std::span<const WorldSource> sources);

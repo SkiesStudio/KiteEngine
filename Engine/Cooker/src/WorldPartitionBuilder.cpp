@@ -7,6 +7,8 @@
 #include <Kite/DataComponents.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/ExtensionDocument.hpp>
+#include <Kite/BuiltinMesh.hpp>
+#include "WorldProxyBuilder.hpp"
 #include <charconv>
 #include <iomanip>
 #include <algorithm>
@@ -43,7 +45,7 @@ bool RootSection(std::string_view name) {
 }
 
 bool WorldPartitionBuilder::Build(std::string_view input, WorldBuild& result, std::string& error,
-                                  const std::function<bool(std::string_view)>& pluginAvailable) {
+                                  const std::function<bool(std::string_view)>& pluginAvailable, DerivedCacheStore* cache) {
     auto fail = [&](std::string why) { error = std::move(why); return false; };
     WorldRecords source;
     if (!source.Parse(input, error)) return false;
@@ -124,7 +126,7 @@ bool WorldPartitionBuilder::Build(std::string_view input, WorldBuild& result, st
                     auto path = value;
                     if (value.starts_with('"') && !(std::istringstream(value) >> std::quoted(path)))
                         return fail("Invalid quoted dependency path");
-                    if (!path.empty()) member.Dependencies.insert(path);
+                    if (!path.empty() && !ParseBuiltinMesh(path)) member.Dependencies.insert(path);
                 }
             }
         }
@@ -190,8 +192,9 @@ bool WorldPartitionBuilder::Build(std::string_view input, WorldBuild& result, st
         cell.Revision = c.ContentRevision;
         std::sort(c.Roots.begin(), c.Roots.end());
         cell.Roots = c.Roots;
-        cell.Dependencies.assign(batch.Paths.begin(), batch.Paths.end());
         for (auto& path : batch.Paths) c.Dependencies.push_back({path, 0, true});
+        if (!BuildWorldProxy(data, batch.Records, c, cell, next, cache, error)) return false;
+        for (auto& dep : c.Dependencies) cell.Dependencies.push_back(dep.Path);
         c.Path = WorldManifestCodec::CellPath(doc->WorldUUID, key);
         auto& bytes = next.Files[c.Path];
         if (!WorldCellContainer::Encode(cell, bytes, error)) return false;

@@ -1,5 +1,6 @@
 add_library(KiteAsset OBJECT
     src/AssetSerializer.cpp
+    src/BuiltinMeshSource.cpp
     src/AssetMetadataSerializer.cpp
     src/AssetManager.cpp
     src/AssetDSL.cpp

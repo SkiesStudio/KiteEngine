@@ -2,6 +2,10 @@
 #include <Kite/SectionedBinaryContainer.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/DerivedCacheStore.hpp>
+#include <Kite/WorldHLOD.hpp>
+#include <Kite/RenderSnapshotQueue.hpp>
+#include <Kite/WorldPartitionBuilder.hpp>
+#include <Kite/WorldCellContainer.hpp>
 #include <Kite/CookedTexture.hpp>
 #include <chrono>
 #include <Kite/Log.hpp>
@@ -119,6 +123,58 @@ HLODBakeResult Atlas() {
     std::cout << "M50-26 BC7/BC5 pages, mips, cache and invalidation PASS\n";
     return first;
 }
+void Snapshots() {
+    auto state = std::make_shared<WorldHLODState>();
+    Check(!state->Select(300,230,260,500,false,true) &&
+          !state->Select(240,230,260,500,true,true) &&
+          state->Select(300,230,260,500,true,true), "delay and approach");
+    RenderSnapshotQueue queue(1);
+    RenderSnapshotTicket first, dropped;
+    auto asset = std::make_shared<int>(23);
+    std::weak_ptr<int> lease = asset;
+    first.ProtectedRequest = true;
+    first.LeaseAnchor = std::move(asset);
+    TrackWorldCoverage(first.World,state,true);
+    TrackWorldCoverage(dropped.World,state,false);
+    Check(queue.Push(std::move(first)) == RenderSnapshotPushResult::Accepted &&
+          queue.Push(std::move(dropped)) == RenderSnapshotPushResult::RejectedFull &&
+          !state->Proxy() && !lease.expired(), "queue rejection");
+    auto accepted = queue.Pop();
+    Check(bool(accepted) && !state->Proxy(), "pop is not submission");
+    accepted->World.CoverageReceipt->Accept();
+    Check(state->Proxy() && state->Select(240,230,260,500,true,true) &&
+          !state->Select(220,230,260,500,true,true) && state->Select(220,230,260,500,true,false) &&
+          !state->Select(600,230,260,500,true,true), "hysteresis and draw limit");
+    RenderWorld reverse;
+    TrackWorldCoverage(reverse,state,false);
+    reverse.CoverageReceipt->Accept();
+    accepted->World.CoverageReceipt->Accept();
+    Check(!state->Proxy() && !lease.expired(), "out-of-order retirement");
+    accepted.reset();
+    Check(lease.expired(), "release old frame lease");
+    state.reset();
+    reverse.CoverageReceipt->Accept();
+    std::cout << "M50-27 rejection, delayed coverage, hysteresis, stale receipt and leases PASS\n";
+}
+}
+
+WorldBuild BuildHLODTestWorld() {
+    std::string text = "Scene: District\nWorldPartition:\n  Version: 1\n  WorldUUID: 88\n  Enabled: true\nEntities:\n";
+    for (int i=1; i<=2; ++i)
+        text += "  - Entity: " + std::to_string(i) +
+            "\n    TransformComponent:\n      Translation: [" + std::to_string(i*2) +
+            ", 0, 0]\n      Scale: [1, 1, 1]\n      Rotation: [1, 0, 0, 0]\n"
+            "    MeshInstance3D:\n      AssetPath: builtin://cube\n      PatternMode: 3\n"
+            "      Color1: [0.25, 0.5, 0.75, 1]\n      HLODParticipation: Include\n";
+    WorldBuild built;
+    std::string error;
+    Check(WorldPartitionBuilder::Build(text,built,error),error);
+    Check(built.Manifest.Cells.size() == 1 && built.Manifest.Cells.front().Dependencies.size() == 4,
+          "expected three pages and one static geometry dependency");
+    LiveWorldCell cell;
+    Check(WorldCellContainer::Decode(built.Files.at(built.Manifest.Cells.front().Path),cell,error) &&
+          !cell.HLODAssetPath.empty() && built.Files.contains(cell.HLODAssetPath),"cell HLOD path");
+    return built;
 }
 
 void CheckProxyGPU(std::string_view backend, const HLODBakeRequest&, const HLODBakeResult&);
@@ -130,6 +186,8 @@ int main(int argc, char** argv) {
         struct StopJobs { ~StopJobs() { JobSystem::Shutdown(); } } stop;
         Geometry();
         auto product = Atlas();
+        Snapshots();
+        BuildHLODTestWorld();
         if (argc == 3 && std::string_view(argv[1]) == "--gpu") {
             auto district = District();
             for (auto& s : district.Sources) {

@@ -42,6 +42,41 @@ bool WorldStream::Ready(WorldCellKey key, bool render) const {
         (!render || !m->Services.RenderReady || m->Services.RenderReady(key, it->second.Status.Generation));
 }
 
+namespace {
+    SHA256Digest SurfaceStamp(Entity e) {
+        if (!e || !e.HasComponent<TransformComponent>() || !e.HasComponent<MeshInstance3D>()) return {};
+        auto& t = e.GetComponent<TransformComponent>();
+        auto& m = e.GetComponent<MeshInstance3D>();
+        auto pos = t.GetWorldTranslationD();
+        SHA256Hasher hash;
+        hash.Update(&pos,sizeof(pos));
+        hash.Update(&t.WorldMatrix,sizeof(t.WorldMatrix));
+        hash.UpdateLengthFramed(m.AssetPath);
+        hash.Update(&m.Color1,sizeof(m.Color1));
+        hash.UpdateU32(m.PatternMode);
+        hash.UpdateU32(uint32_t(m.HLODParticipation));
+        hash.UpdateU32(m.WorldPartitionLayer);
+        hash.UpdateU32(m.LightChannelMask);
+        hash.Update(&m.MaxWPOExtent,sizeof(float));
+        hash.Update(&m.MaxDrawDistance,sizeof(float));
+        hash.Update(&m.MinScreenSizePx,sizeof(float));
+        hash.UpdateU64(reinterpret_cast<uintptr_t>(m.RHIMaterialAsset.get()));
+        hash.UpdateU64(reinterpret_cast<uintptr_t>(m.Source.get()));
+        return hash.Finalize();
+    }
+}
+
+std::shared_ptr<const WorldProxyInput> WorldStream::ProxyFor(uint64_t id) const {
+    auto it = m->Owners.find(id);
+    if (it == m->Owners.end() || !Ready(it->second,false) || m->Journal.contains(id)) return {};
+    auto& slot = m->Slots.at(it->second);
+    if (!slot.Proxy || !m->Plan.Layers().at(it->second.Layer).Enabled) return {};
+    auto original = slot.Proxy->Authored.find(id);
+    if (original == slot.Proxy->Authored.end() ||
+        original->second != SurfaceStamp(Resolve(m->Plan.Manifest().Document.WorldUUID,id))) return {};
+    return slot.Proxy;
+}
+
 Entity WorldStream::Resolve(uint64_t world, uint64_t entity) const {
     if (!m->Owner || m->Plan.Manifest().Document.WorldUUID != world) return {};
     auto it = m->Owners.find(entity);
@@ -138,6 +173,8 @@ bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group) {
             if (body->RuntimeBodyID.IsInvalid() || !physics->IsBodyAlive(body->RuntimeBodyID)) return false;
         }
         if (Owner->IsRuntimeActive()) SceneAudioBridge::SyncEntityState(*Owner, entity);
+        if (slot.Proxy && !group.Persistent && live.all_of<MeshInstance3D>(entity))
+            slot.Proxy->Authored.emplace(id, SurfaceStamp(Owner->GetEntityByUUID(UUID(id))));
     }
     return true;
 }

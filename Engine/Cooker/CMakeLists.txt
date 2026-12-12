@@ -27,6 +27,7 @@ add_library(KiteCookerLib STATIC
     src/PoseSearchCooker.cpp
     src/ProjectCooker.cpp
     src/WorldPartitionBuilder.cpp
+    src/WorldProxyBuilder.cpp
     src/StaticMeshHLODBaker.cpp
     src/ShaderPrewarmer.cpp
     src/ShaderPrewarmer_M51.cpp

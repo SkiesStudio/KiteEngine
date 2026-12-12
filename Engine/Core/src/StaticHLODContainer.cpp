@@ -62,7 +62,7 @@ SHA256Digest StaticHLOD::CoverageKey() const {
 }
 
 std::string StaticHLOD::Path() const {
-    return "worlds/" + std::to_string(World) + "/hlod/" + Coverage.ToHex() + ".kitehlod";
+    return "worlds/" + std::to_string(World) + "/hlod/" + Coverage.ToHex() + "_" + Revision.ToHex() + ".kitehlod";
 }
 
 std::string StaticHLOD::PagePath(size_t page) const {

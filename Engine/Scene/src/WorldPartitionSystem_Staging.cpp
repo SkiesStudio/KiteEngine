@@ -4,6 +4,7 @@
 #include <Kite/FileSystem.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/Package.hpp>
+#include <Kite/StaticHLODContainer.hpp>
 #include <algorithm>
 #include <stdexcept>
 
@@ -26,7 +27,31 @@ WorldRead WorldStream::ReadPackage(const WorldCellSpec& spec, uint64_t world, ui
     for (size_t i = 0; i < spec.Dependencies.size(); ++i)
         if (cell.Dependencies[i] != spec.Dependencies[i].Path)
             return {WorldFailure::Corrupt, {}, "Dependency mismatch " + spec.Path};
-    return {{}, std::move(cell.Payload.SceneDeltaText)};
+    WorldRead result{{}, std::move(cell.Payload.SceneDeltaText)};
+    // Optional proxy data is read on the same worker. Missing or stale coverage
+    // must leave the verified simulation payload and its detail route usable.
+    if (!cell.HLODAssetPath.empty()) {
+        auto input = std::make_shared<WorldProxyInput>();
+        input->Key = spec.Key;
+        auto read = [&](const std::string& path, std::vector<uint8_t>& dst) {
+            auto entry = std::find_if(spec.Dependencies.begin(), spec.Dependencies.end(),
+                [&](const auto& d) { return !d.Required && d.Path == path; });
+            if (entry == spec.Dependencies.end() || !entry->Bytes || entry->Bytes > (2u << 20)) return false;
+            auto* package = FileSystem::GetMountedPackage();
+            auto* meta = package ? package->GetEntry(path) : nullptr;
+            if (!meta || meta->Compression || meta->Size != entry->Bytes) return false;
+            dst = FileSystem::ReadBinaryFile(path);
+            return dst.size() == entry->Bytes;
+        };
+        StaticHLOD p;
+        if (!read(cell.HLODAssetPath,input->Mesh) || !StaticHLODContainer::Decode(input->Mesh,p,error) ||
+            p.Path() != cell.HLODAssetPath || p.World != world || p.Layer != spec.Key.Layer ||
+            p.X != spec.Key.Tile.X || p.Z != spec.Key.Tile.Z) return result;
+        for (size_t i = 0; i < p.Pages.size(); ++i)
+            if (!read(p.PagePath(i),input->Pages[i]) || SHA256Hasher::Compute(input->Pages[i]) != p.Pages[i]) return result;
+        result.Proxy = std::move(input);
+    }
+    return result;
 }
 
 bool WorldStream::Mount(Scene& scene, std::string& error, WorldServices services) {
@@ -112,6 +137,7 @@ void WorldStream::Impl::Start(WorldCellKey key) {
         try {
             if (!cancel->load()) {
                 auto result = read(spec, worldId, revision);
+                done.Proxy = std::move(result.Proxy);
                 done.Failure = result.Failure;
                 done.Reason = std::move(result.Reason);
                 if (done.Failure == WorldFailure::None && !cancel->load()) {
@@ -183,6 +209,8 @@ void WorldStream::Impl::Collect() {
         slot.Status.State = WorldState::Staged;
         slot.Status.Count = c.Records.Entities.size();
         slot.Records = std::move(c.Records);
+        slot.Proxy = std::move(c.Proxy);
+        if (slot.Proxy) slot.Proxy->Generation = c.Generation;
     }
 }
 

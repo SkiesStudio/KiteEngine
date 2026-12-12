@@ -10,6 +10,7 @@ struct WorldStream::Impl {
         WorldFailure Failure{};
         std::string Reason;
         WorldRecords Records;
+        std::shared_ptr<WorldProxyInput> Proxy;
     };
     struct Inbox {
         std::mutex Mutex;
@@ -25,6 +26,7 @@ struct WorldStream::Impl {
         WorldStatus Status;
         std::shared_ptr<std::atomic<bool>> Cancel;
         WorldRecords Records;
+        std::shared_ptr<WorldProxyInput> Proxy;
         std::vector<Group> Groups;
         size_t Published = 0;
         bool Outgoing = false;
