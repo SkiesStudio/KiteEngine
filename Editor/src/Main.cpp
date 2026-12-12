@@ -22,6 +22,7 @@
 #include "EditorLayer.hpp"
 #include "EditorRenderContext.hpp"
 #include "VisualCapture.hpp"
+#include "MaterialPreviewVerify.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -215,6 +216,10 @@ int EditorMain(int argc, char** argv) {
     // Explicit projects override the build-configured development sample.
     std::filesystem::path requestedProject;
     std::filesystem::path capturePlanPath;
+    std::filesystem::path verifyPreviewAssetPath;
+    std::filesystem::path verifyPreviewOutputPath = "build/m51_material_preview.png";
+    std::optional<bool> verifyPreviewTess;
+    Kite::MaterialPreviewPreset verifyPreviewPreset = Kite::MaterialPreviewPreset::DarkStudio;
     bool emptyProject = false;
     bool verifyEmptyStartup = false;
     bool verifyStartup = false;
@@ -262,6 +267,19 @@ int EditorMain(int argc, char** argv) {
         else if (argument == "--project" && i + 1 < argc) requestedProject = Kite::PathFromUtf8(argv[++i]);
         else if (argument.rfind("--project=", 0) == 0) requestedProject = Kite::PathFromUtf8(argument.substr(10));
         else if (argument.rfind("--capture-plan=", 0) == 0) capturePlanPath = Kite::PathFromUtf8(argument.substr(15));
+        else if (argument == "--verify-material-preview" && i + 1 < argc) verifyPreviewAssetPath = Kite::PathFromUtf8(argv[++i]);
+        else if (argument.rfind("--verify-material-preview=", 0) == 0) verifyPreviewAssetPath = Kite::PathFromUtf8(argument.substr(26));
+        else if (argument == "--output" && i + 1 < argc) verifyPreviewOutputPath = Kite::PathFromUtf8(argv[++i]);
+        else if (argument.rfind("--output=", 0) == 0) verifyPreviewOutputPath = Kite::PathFromUtf8(argument.substr(9));
+        else if (argument == "--tess") verifyPreviewTess = true;
+        else if (argument == "--no-tess") verifyPreviewTess = false;
+        else if (argument == "--preset" && i + 1 < argc) {
+            const std::string p = argv[++i];
+            if (p == "neutral") verifyPreviewPreset = Kite::MaterialPreviewPreset::NeutralGrey;
+            else if (p == "outdoor") verifyPreviewPreset = Kite::MaterialPreviewPreset::OutdoorSky;
+            else if (p == "checker") verifyPreviewPreset = Kite::MaterialPreviewPreset::Checkerboard;
+            else verifyPreviewPreset = Kite::MaterialPreviewPreset::DarkStudio;
+        }
         else {
             const auto candidate = Kite::PathFromUtf8(argument);
             if (candidate.extension() == ".kiteproj" || candidate.extension() == ".kiteproject")
@@ -433,6 +451,7 @@ int EditorMain(int argc, char** argv) {
             }
         };
 
+        bool verifyPreviewCompleted = false;
         const bool noSplashEnv = []() {
             if (const char* v = std::getenv("KITE_NO_SPLASH")) {
                 return std::string_view(v) == "1";
@@ -450,6 +469,7 @@ int EditorMain(int argc, char** argv) {
                                     verifyPluginRecovery ||
                                     verifyRestartExit ||
                                     verifyRestartFrameFailure ||
+                                    !verifyPreviewAssetPath.empty() ||
                                     !capturePlanPath.empty() ||
                                     !startupRejection.empty();
 
@@ -691,9 +711,15 @@ int EditorMain(int argc, char** argv) {
             else if (verifySimulation) editorLayer->VerifySimulationContract();
             else {
                 if (!capturePlanPath.empty()) app->PushLayer(Kite::CreateEditorVisualCaptureLayer(editorLayer, capturePlanPath, captureCompleted));
+                if (!verifyPreviewAssetPath.empty()) {
+                    app->PushLayer(Kite::CreateMaterialPreviewVerifyLayer(
+                        verifyPreviewAssetPath, verifyPreviewOutputPath, verifyPreviewTess, verifyPreviewPreset, verifyPreviewCompleted));
+                }
                 if (!app->Run()) throw std::runtime_error("Editor rendering or presentation failed");
                 if (!capturePlanPath.empty() && !captureCompleted && !Kite::Application::IsExternalShutdownRequested())
                     throw std::runtime_error("Editor closed before the capture plan completed");
+                if (!verifyPreviewAssetPath.empty() && !verifyPreviewCompleted && !Kite::Application::IsExternalShutdownRequested())
+                    throw std::runtime_error("Editor closed before --verify-material-preview completed");
             }
             KITE_INFO("Main: Application run loop completed, now destroying app object...");
         }

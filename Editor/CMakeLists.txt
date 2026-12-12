@@ -19,6 +19,7 @@ add_executable(KiteEditor
     src/EditorRenderContext.cpp
     src/EditorSplashScreen.cpp
     src/VisualCapture.cpp
+    src/MaterialPreviewVerify.cpp
     src/RuntimeBuild.cpp
     src/PluginBuild.cpp
     src/OwnedProcess.cpp

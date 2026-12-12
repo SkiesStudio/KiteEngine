@@ -137,7 +137,7 @@ namespace Kite {
             } else {
                 sb.Type = SkyboxType::HDRCubemap;
                 sb.HDRPath = "builtin://studio_softbox";
-                sb.Intensity = 0.35f;
+                sb.Intensity = 0.18f;
             }
         }
     }
