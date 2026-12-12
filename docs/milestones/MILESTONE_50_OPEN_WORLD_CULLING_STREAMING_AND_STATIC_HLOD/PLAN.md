@@ -1,6 +1,6 @@
 # Milestone 50 — Open-World 5-Tier Culling, Live World Partition Streaming & Static Mesh HLOD Plan
 
-**Status — In progress.** Phase 79.0–79.3 · 4 release waves · 8 batches · 16 checkpoints · [32 planned commits](#implementation-commits) · 12 canonical requirements. The [implementation log](IMPLEMENTATION_LOG.md) records all six Wave 0 changes and their four checkpoints. Wave 1 starts at M50-COMMIT-07. Release gates remain open. The [architecture](ARCHITECTURE.md) specifies behavior. The [release decision](#release-decision) defines when M50 can be called complete.
+**Status — In progress.** Phase 79.0–79.3 · 4 release waves · 8 batches · 16 checkpoints · [32 planned commits](#implementation-commits) · 12 canonical requirements. The [implementation log](IMPLEMENTATION_LOG.md) records Wave 0 and Wave 1 through M50-COMMIT-14. Wave 2 starts at M50-COMMIT-15. Release gates remain open. The [architecture](ARCHITECTURE.md) specifies behavior. The [release decision](#release-decision) defines when M50 can be called complete.
 
 ## 1. Outcome and scope
 
@@ -47,10 +47,11 @@ Each checkpoint has one accountable subsystem, a measurable exit and a reproduci
 
 ### Wave 1 — GPU admission, occlusion and fallback
 
-- [ ] **M50-B1.1** · C50-04 · [GPUInstanceStream](../../../Engine/SceneRendering/src/GPUInstanceStream.cpp), delta upload and indirect culler. Add `GPUInstanceCullMeta` with a 16 B stride alongside unchanged 256 B instances. Add explicit layout reflection, neutral bindings, graph declarations and `GPUFrustumLODCull` tests. Compare full versus delta bytes after metadata-only edits, instance reorder, growth, slot reuse and removal. Verify foliage and legacy scenes remain unchanged.
-- [ ] **M50-B1.2** · C50-05 · [DAG selection](../../../Engine/SceneRendering/src/Passes/VisibilityBufferScenePass_DAGSelect.cpp), [BVH traversal](../../../Engine/Resources/Shaders/BVHTraverseLevel.hlsl) and [VSM](../../../Engine/Resources/Shaders/VSMClusterCull.hlsl). Implement and compare rejection inside `CSSeedRootQueue` and a compacted `DispatchIndirect` path. Wire the instance history/current Hi-Z retest in the real frame graph. Test legacy CDAG, discrete, multi-submesh, shadow, forward and overflow routes. Verify recovery on the first frame after disocclusion. Capture actual queue counters and root writes.
-- [ ] **M50-B2.1** · C50-06 · Rendering telemetry. Export delayed per-view, per-generation counters, queue depth, admitted and fallback work, timestamps and rejection reasons without a synchronous readback. Prototype the optional Bayer transition only at coverage-writing stages. Verify depth, velocity and object IDs for the atomic fallback when any path lacks coverage support.
-- [ ] **M50-B2.2** · C50-04–06 · Tests. Complete `KiteM50GPUInstancePreCullTests` and its GPU cases introduced in 07–08. Run the 100K rejection, all-visible and capacity fixtures below on D3D12 and Vulkan. Archive an A/B comparison including barriers, transfers and fallback work. Select the safe path with the lowest measured end-to-end cost. No final reject may emit traversal roots, selected clusters or fallback draws. Pass the ABI, shader and image gates.
+- [x] **M50-B1.1** · C50-04 · [GPUInstanceStream](../../../Engine/SceneRendering/src/GPUInstanceStream.cpp), delta upload and indirect culler. Add `GPUInstanceCullMeta` with a 16 B stride alongside unchanged 256 B instances. Add explicit layout reflection, neutral bindings, graph declarations and `GPUFrustumLODCull` tests. Compare full versus delta bytes after metadata-only edits, instance reorder, growth, slot reuse and removal. Verify foliage and legacy scenes remain unchanged.
+- [x] **M50-B1.2** · C50-05 · [DAG selection](../../../Engine/SceneRendering/src/Passes/VisibilityBufferScenePass_DAGSelect.cpp), [BVH traversal](../../../Engine/Resources/Shaders/BVHTraverseLevel.hlsl) and [VSM](../../../Engine/Resources/Shaders/VSMClusterCull.hlsl). Implement and compare rejection inside `CSSeedRootQueue` and a compacted `DispatchIndirect` path. Wire the instance history/current Hi-Z retest in the real frame graph. Test legacy CDAG, discrete, multi-submesh, shadow, forward and overflow routes. Verify recovery on the first frame after disocclusion. Capture actual queue counters and root writes.
+- [x] **M50-B2.1** · C50-06 · Rendering telemetry. Export delayed per-view, per-generation counters, queue depth, admitted and fallback work, timestamps and rejection reasons without a synchronous readback. Prototype the optional Bayer transition only at coverage-writing stages. Verify depth, velocity and object IDs for the atomic fallback when any path lacks coverage support.
+  - **Verified scope.** The renderer uses the atomic switch. The optional Bayer fade remains disabled because the required passes lack a common coverage mask. The synthetic test covers matching silhouettes and the motion reset. Live partition handoff and dissimilar proxy silhouettes still require suite D.
+- [x] **M50-B2.2** · C50-04–06 · Tests. Complete `KiteM50GPUInstancePreCullTests` and its GPU cases introduced in 07–08. Run the 100K rejection, all-visible and capacity fixtures below on D3D12 and Vulkan. Archive an A/B comparison including barriers, transfers and fallback work. Select the safe path with the lowest measured end-to-end cost. No final reject may emit traversal roots, selected clusters or fallback draws. Pass the ABI, shader and image gates.
 
 ### Wave 2 — Live streaming, saves, cooking and Editor safety
 
@@ -121,19 +122,19 @@ Keep the checklist and checkpoint status together. Check a box only after record
 
 **GPU records and admission**
 
-- [ ] **M50-COMMIT-07** · M50-B1.1 · Requires 06 · `Invoke-KiteM50Step 7`
+- [x] **M50-COMMIT-07** · M50-B1.1 · Requires 06 · `Invoke-KiteM50Step 7`
   - `feat(m50): upload versioned culling metadata per instance`
   - Renderer and SceneRendering — `GPUInstanceData.hpp`, `GPUInstanceStream.cpp`, `GPUInstanceStream_Delta.cpp`, `Tests/CMakeLists.txt`
   - **Acceptance.** Create suite B. Assert 256/32/16 B layouts and matching offsets. Full and delta output must agree after edits, reordering, growth, removal and reuse.
-- [ ] **M50-COMMIT-08** · M50-B1.1 · Requires 07 · `Invoke-KiteM50Step 8`
+- [x] **M50-COMMIT-08** · M50-B1.1 · Requires 07 · `Invoke-KiteM50Step 8`
   - `feat(m50): bind culling metadata on indirect paths`
   - SceneRendering and shaders — `GPUIndirectCuller.cpp`, `GPUInstanceCommon.hlsli`, `GPUFrustumLODCull.hlsl`
   - **Acceptance.** Register B GPU cases. Compare indirect survivors to the oracle on both backends, including neutral bindings and foliage. Require valid graph barriers, zero new graphics root DWORDs and ≤64 total.
-- [ ] **M50-COMMIT-09** · M50-B1.2 · Requires 08 · `Invoke-KiteM50Step 9`
+- [x] **M50-COMMIT-09** · M50-B1.2 · Requires 08 · `Invoke-KiteM50Step 9`
   - `feat(m50): compare fused BVH seeding and compacted dispatch`
   - SceneRendering and shaders — `GPUClusterDAGSelector.cpp`, `GPUClusterDAGSelector_RecordAndQueries.cpp`, `BVHTraverseLevel.hlsl`, `ClusterDAGInstancePreCull.hlsl`
   - **Acceptance.** Both strategies preserve instance, material and submesh identities. Empty compacted inputs schedule no traversal. Hard rejects in the live seed path admit no roots or draws.
-- [ ] **M50-COMMIT-10** · M50-B1.2 · Requires 09 · `Invoke-KiteM50Step 10`
+- [x] **M50-COMMIT-10** · M50-B1.2 · Requires 09 · `Invoke-KiteM50Step 10`
   - `feat(m50): retest deferred instances and protect shadow coverage`
   - SceneRendering and shaders — `VisibilityBufferScenePass_DAGSelect.cpp`, `VisibilityBufferScenePass_RasterStages.cpp`, `VSMClusterCull.hlsl`, `VSMPageCache.cpp`
   - **Acceptance.** Trace both Hi-Z phases. Reveal a previously hidden object on its first visible frame. Off-camera and displaced shadow casters survive. Route excess inputs through a verified split or fallback.
@@ -142,19 +143,19 @@ Keep the checklist and checkpoint status together. Check a box only after record
 
 **Retests, telemetry and validation**
 
-- [ ] **M50-COMMIT-11** · M50-B2.1 · Requires 10 · `Invoke-KiteM50Step 11`
+- [x] **M50-COMMIT-11** · M50-B2.1 · Requires 10 · `Invoke-KiteM50Step 11`
   - `feat(m50): trace instance retests and queue pressure`
   - SceneRendering — `GPUClusterDAGSelector_RecordAndQueries.cpp`, `RHISceneRenderer.hpp`, `RHISceneRendererPasses_FinalizeTelemetry.cpp`
   - **Acceptance.** Counters reconcile per view and generation after delayed readback. Camera cuts, stale history and retest overflow keep uncertain candidates. Confirm no blocking frame-path readback.
-- [ ] **M50-COMMIT-12** · M50-B2.1 · Requires 11 · `Invoke-KiteM50Step 12`
+- [x] **M50-COMMIT-12** · M50-B2.1 · Requires 11 · `Invoke-KiteM50Step 12`
   - `feat(m50): guard depth and motion during visibility transitions`
   - Shaders and SceneRendering — `ForwardPBR.hlsl`, `VisibilityBufferScenePass_RasterStages.cpp`, coverage-writing raster variants
   - **Acceptance.** Test atomic transitions with a synthetic proxy on both APIs. If fades are enabled, require complementary depth-writing coverage. Unsupported variants must select the atomic switch with correct motion and IDs.
-- [ ] **M50-COMMIT-13** · M50-B2.2 · Requires 12 · `Invoke-KiteM50Step 13`
+- [x] **M50-COMMIT-13** · M50-B2.2 · Requires 12 · `Invoke-KiteM50Step 13`
   - `test(m50): exercise instance capacity and fallback routes`
   - Tests — `Test_M50GPUInstancePreCull.cpp`
   - **Acceptance.** Capture 131,071, 131,072 and 131,073 input cases plus forced queue limits. Match safe reference IDs with zero drops and zero double draws. Report all fallback work.
-- [ ] **M50-COMMIT-14** · M50-B2.2 · Requires 13 · `Invoke-KiteM50Step 14`
+- [x] **M50-COMMIT-14** · M50-B2.2 · Requires 13 · `Invoke-KiteM50Step 14`
   - `perf(m50): select the measured instance rejection path`
   - SceneRendering and Tests — `VisibilityBufferScenePass_DAGSelect.cpp`, `Test_M50GPUInstancePreCull.cpp`
   - **Acceptance.** Archive both 100K layouts, both backends and the M51 integration check. Require ≥10× selected-cluster reduction in the rejection case, a measured GPU gain, ≤5% all-visible regression and the image gate.
@@ -266,10 +267,10 @@ The labels below map to the four planned executable targets. Each target has a C
 |---|---|---|---|---|---|
 | `C50-01` | Backward-compatible metadata, world settings and codecs | M50-A0.1, M50-A1.2 | §3, §4.1 | A, C | A passed, C pending |
 | `C50-02` | Multi-view grid parity and bounded scratch | M50-A0.2, M50-A1.2 | §4.1 | A, D | A passed, D pending |
-| `C50-03` | Conservative LWC distance and screen thresholds, CPU counters | M50-A1.1, M50-A1.2 | §4.1 | A, B | A passed, B pending |
-| `C50-04` | GPU ABI, full/delta parity and indirect instance culling | M50-B1.1, M50-B2.2 | §4.2 | B | Proposed |
-| `C50-05` | Real BVH seed rejection, two-phase recovery, VSM and overflow | M50-B1.2, M50-B2.2 | §4.2 | B, D | Proposed |
-| `C50-06` | Reconciled GPU counters and safe optional transitions | M50-B2.1, M50-B2.2 | §4.2, §4.4 | B, D | Proposed |
+| `C50-03` | Conservative LWC distance and screen thresholds, CPU counters | M50-A1.1, M50-A1.2 | §4.1 | A, B | A and B passed |
+| `C50-04` | GPU ABI, full/delta parity and indirect instance culling | M50-B1.1, M50-B2.2 | §4.2 | B | B passed |
+| `C50-05` | Real BVH seed rejection, two-phase recovery, VSM and overflow | M50-B1.2, M50-B2.2 | §4.2 | B, D | B passed, D pending |
+| `C50-06` | Reconciled GPU counters and safe optional transitions | M50-B2.1, M50-B2.2 | §4.2, §4.4 | B, D | B passed, D pending |
 | `C50-07` | Bounded activation, failure recovery and complete retirement | M50-C1.1, M50-C2.2 | §4.3.2–4.3.3 | C, D | Proposed |
 | `C50-08` | Live sources, layer control, plugins, persistence, Runtime and Editor | M50-C1.2, M50-C2.2 | §4.3–4.5 | C, Editor walkthrough | Proposed |
 | `C50-09` | Deterministic ownership, WPAR v2, compatibility and packaged VFS | M50-C2.1, M50-C2.2 | §4.3.1 | C, export | Proposed |
@@ -296,7 +297,7 @@ Store fixture generators, expected IDs and scripted camera paths under version c
 
 ### Desktop reference profile
 
-The following are **proposed release targets**, with no measured M50 results yet. Use the [M49 reference class](../../reviews/M49_GPU_TERRAIN_SCORECARD.md) of RTX 3070, 8 GiB VRAM and 16 hardware threads with local SSD storage. Record the exact CPU, RAM, disk, OS and driver. Publish a versioned settings manifest for 1920 × 1080 native High, 60 Hz simulation, fixed resolution, fixed exposure and random seeds, VSync off, temporal history policy and a fixed camera trace. Export the effective settings for both backends. Fix any profile change in a reviewed revision before measuring it. Never adjust gates after seeing a result without reporting both runs.
+The following are **proposed release targets**. The [Wave 1 measurements](IMPLEMENTATION_LOG.md#measurement-setup) cover visibility stages and deterministic frame captures. Release traversal remains open. Use the [M49 reference class](../../reviews/M49_GPU_TERRAIN_SCORECARD.md) of RTX 3070, 8 GiB VRAM and 16 hardware threads with local SSD storage. Record the exact CPU, RAM, disk, OS and driver. Publish a versioned settings manifest for 1920 × 1080 native High, 60 Hz simulation, fixed resolution, fixed exposure and random seeds, VSync off, temporal history policy and a fixed camera trace. Export the effective settings for both backends. Fix any profile change in a reviewed revision before measuring it. Never adjust gates after seeing a result without reporting both runs.
 
 | Metric | Proposed gate on the frozen reference |
 |---|---|
@@ -419,6 +420,18 @@ function Invoke-KiteM50Step {
         }
     }
 }
+```
+
+**Wave 1 reproduction.** The registered backend checks use validation. For the full comparison, run the following after Step 14 in the same PowerShell session, serially on an idle GPU. Each benchmark cycles the order of bypass, fused and compacted dispatch. It warms up each mode for 120 frames per layout, then measures three consecutive 1,000-frame blocks. Frame captures use the renderer with the minimal deterministic test settings. The performance trace measures the visibility stages on a frozen GPU feed. The release scorecard separately measures complete frames at High.
+
+```powershell
+Invoke-KiteM50Checked python scripts/check_m50_cull_layout.py
+foreach ($backend in 'D3D12','Vulkan') {
+    Invoke-KiteM50Checked build/Tests/Release/KiteM50GPUInstancePreCullTests.exe --frame $backend
+    Invoke-KiteM50Checked build/Tests/Release/KiteM50GPUInstancePreCullTests.exe --benchmark $backend
+}
+Invoke-KiteM50Checked python scripts/report_m50_visibility.py --frames
+Invoke-KiteM50Checked python scripts/report_m50_visibility.py --benchmark --frames
 ```
 
 **Additional evidence.** At 13–14 include the capacity and 100K comparison in the B backend cases. At 22 the export case must exercise the real partitioned player. At 24 it must include save/restore and the delayed test proxy. At 30 it must use baked proxies and the full release assertions. At 31 run the Editor walkthrough in addition to the automated release function. At 32 inspect the artifact contents, verify the diff against the tested SHA contains documentation only and reconcile the release table. File existence alone cannot close M50.

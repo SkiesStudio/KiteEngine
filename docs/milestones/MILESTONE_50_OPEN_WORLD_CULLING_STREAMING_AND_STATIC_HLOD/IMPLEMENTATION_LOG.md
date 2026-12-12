@@ -86,3 +86,102 @@ Invoke-KiteM50Checked ctest --test-dir build -C Debug -L cpu -j 8 --no-tests=err
 All ten CPU regression cases passed in 30.49 s. M43-D1.3 took 767 ms, the ±50 km integration test reached D1.4, and the M44 spline and both M51 checks passed at the recorded M51 baseline.
 
 **Decision.** Accept A0.2, A1.1 and A1.2. Wave 0 is complete. The next change is M50-COMMIT-07. GPU visibility, Release performance and compatibility with later M51 revisions remain unverified.
+
+## 2026-12-12 · Wave 1 · GPU visibility
+
+The parent is `8955156e` on the isolated M50 checkout. The toolchain and hardware match Wave 0. Each row ran `Invoke-KiteM50Step <number>` from [the plan](PLAN.md#implementation-commits), including the architecture check. Times are CTest seconds for suite B in Debug CPU and Release GPU. Both backends requested native hardware with validation and no backend substitution. The two GPU tests ran serially. Raw logs live under the ignored worktree `build/`. The fixture column records the Git blob for `Tests/src/Test_M50GPUInstancePreCull.cpp`.
+
+| Step | Parent | Commit | Fixture | CPU | D3D12 | Vulkan | Log |
+|---|---|---|---|---:|---:|---:|---|
+| 07 | 8955156e | 840067c1 | e9f58c3d15ec | 0.15 | — | — | m50_step7.log |
+| 08 | 840067c1 | f3c98cb9 | 6ceb1af4c654 | 0.15 | 3.56 | 3.33 | m50_step8a.log |
+| 09 | f3c98cb9 | d76ee238 | 1b34759be56c | 0.15 | 5.16 | 7.77 | m50_step9a.log |
+| 10 | d76ee238 | 7af8f168 | 88124185ef91 | 0.21 | 6.16 | 9.15 | m50_step10.log |
+| 11 | 7af8f168 | e1d657a6 | 7ac46ced66ce | 0.16 | 5.80 | 8.91 | m50_step11.log |
+| 12 | e1d657a6 | 7c4899c7 | 3e8215aa15c2 | 0.21 | 4.63 | 6.09 | m50_step12.log |
+| 13 | 7c4899c7 | c44684a5 | 41ee1594e307 | 0.05 | 3.69 | 3.69 | m50_step13.log |
+| 14 | c44684a5 | fe888e37 | ea02bb0fcdf3 | 0.20 | 8.74 | 8.03 | m50_step14c.log |
+
+### Checks and interpretation
+
+- Run `python scripts/check_m50_cull_layout.py` with DXC from the Vulkan SDK. DXIL and SPIR-V report offsets 0, 4, 8, 12 and stride 16 at space8 t3 for indirect culling and t25 for both DAG strategies. No graphics root signatures changed. A single threshold edit transferred 16 bytes. Full upload, delta, reordering, neutral descriptors, slot retirement, removal and foliage produced the expected IDs on both APIs.
+- Reversed 130-input discrete fixture with slot filtering and different material IDs. Both strategies emitted 44 matching draws. With all inputs rejected, the compacted path dispatched zero seed groups and the fused path dispatched three groups. Both emitted zero draws. The discrete fixture alone does not measure CBVH traversal cost.
+- A previous-frame wall deferred 44 candidates. The current wall rejected all 44. Clearing the wall restored all 44 in that frame. One retest slot retained 43 excess candidates. A stale resolution or a camera cut retained all 44. Asynchronous samples for view 42, frames 1–10 and generations 101–110 reconciled. The test waits for the fence outside submission. The renderer polls completed tokens.
+- Shadow cache assertions check conservative off-camera bounds, combined WPO and displacement and proxy replacement. The synthetic switch chose detail, proxy, detail before draw packing. IDs 101, 202, 101 each covered 1,568 pixels. The two 128 × 128 packed depth/ID buffers shared SHA-256 `7f6e51553bacb9b2c2b5981bc5811f031d5262c0044c337c6f2af03dd17caaf6`. This tests identical silhouettes and the motion-history reset, with fades disabled.
+- Capacity cases 131,071 and 131,072 required one pass. The 131,073 case recovered one item. Forced budgets of 7 and 3 recovered 252 and 256 of 259 IDs. The fixture checks a second bounded GPU batch against original IDs. In the scene pass an unreserved group remains unhandled for forward rendering. These are different recovery mechanisms.
+
+
+### Integration results
+
+[Step 14](PLAN.md#batch-b2) ran the architecture check and 16 CTest cases. The seven M50 cases and nine M51 cases passed on the isolated baseline, including the four M51 GPU targets for parallax, fidelity, tessellation/terrain synchronization and the material scorecard. The dense, sparse and large CPU layouts took 32.65 s, 31.62 s and 38.64 s. All reported zero missed candidates and zero warmed grid heap allocations. No test skipped a backend. The D3D12 driver reported an options22 query warning and cold pipeline cache misses. No NRI errors occurred in the final runs. Recheck M51 after integrating its independent worktree.
+
+- Each CDAG and CBVH test used two material slots on the same instance, plus a second, rejected instance. For each strategy two successful root writes produced two distinct clusters and the expected pair of materials. Replaying just the rejected inputs produced zero roots and zero draws. The foliage test now also lends a cached batch's slot to a mesh, then returns it to the same batch.
+- The programmable queue test first wrote 131,072 cutout records, then 65,535 and 65,537. Indirect dimensions were 64 × 2,048, 65,535 × 1 and 64 × 1,025. All 63 padding entries in the final row contained the invalid marker. The finalize, software, programmable and tessellation compute shaders compiled for DXIL and SPIR-V.
+- The additional Release regressions ran under the watchdog on the build with the row split, before the neutral-binding optimization. `KiteM26RasterAndCullTests` passed on both backends with 100% coverage agreement and no holes for hardware, software or mixed raster. `KiteM29VSMTests` passed the 256-page pressure test and reported 1,538 surviving clusters in the sphere fixture on each API. `KiteM44LiveVPAGAndLWCTests_GPU` passed live page streaming, the >65K cluster test and the origin jump with 50.1755 dB at 100 km. Logs are `m50_m26gpu.log`, `m50_m29gpu.log` and `m50_m44gpu.log`.
+
+### Real-frame checks
+
+The [renderer fixture](../../../Tests/src/Test_M50GPUInstancePreCull.cpp) uses the same placement, a physical occluding wall, the indexed visibility route, bindless materials and clustered lighting at 1920 × 1080. It uses the deterministic minimal test preset with automatic exposure, tone mapping and temporal filtering off. Both APIs submitted 100,000 visible candidates. In the rejection layout CPU filtering left 30,001 DAG inputs including the wall. The delayed GPU sample reconciled 25,000 hidden, 5,001 drawn and zero capacity fallback. Removing the wall recovered all 25,000 objects. The very first image was byte-identical to the settled image on each backend. The detail → proxy → detail switch produced zero velocity, invalidated history and positive depth at the center sample on both handoffs.
+
+Cross-API normalized RGB PSNR was 109.08 dB for the all-visible frame and 108.29 dB for the wall frame. Both exceed 45 dB. The GPU feed matched depth and original IDs at every pixel across strategies and backends. The archive includes four raw RGBA8 frames, depth planes as float32 and original IDs as uint32, all row-major with zero reserved for the background. The test logs contain five validation frames per layout. Their final reported GPU times were 51.02 / 38.26 ms for D3D12 and 36.62 / 33.67 ms for Vulkan (visible / wall). These short validation runs are unsuitable for a 60 Hz claim.
+
+
+### Measurement setup
+
+The [GPU fixture](../../../Tests/src/Test_M50GPUInstancePreCull.cpp) places 400 × 250 identical single-submesh instances. Every 20 consecutive inputs in the rejection layout contain one survivor, five beyond the configured distance, five below the minimum projected size, four outside the frustum and five behind the same left-side wall. The all-visible grid uses the full viewport. Both use a 60° vertical field of view, 0.1–300 m reversed-Z projection, a fixed camera and 1920 × 1080 output. No random input or presentation is involved.
+
+The isolated GPU feed starts with the stream uploaded and both depth pyramids populated. The simulation, CPU scene extraction, initial stream upload, pyramid construction, material shading, final host readback and presentation are outside the timestamps. `phase1_ms` measures selector clear, input reads, seeding, optional compaction, indirect transitions, traversal and finalize. `visibility_ms` also includes both cluster phases, lookup-driven software raster, the retest of deferred instances and the associated barriers. Raster uses a fixed dispatch count derived from the independent oracle for each layout. The test verifies both hardware counts and all original IDs. Each fixed-wall trial must yield zero second-phase draws. The 100K feed requires no capacity fallback. Each slot holds 1,600,000 B of culling metadata. The trace reports reserved capacity. Only edits require delta copies after the initial upload.
+
+- Mode 0 bypasses M50 instance policy and history. It still frustum-tests seeds and runs both downstream cluster passes. For the rejection layout it selects 80,000, defers 25,000 at cluster level and rasterizes 55,000.
+- Mode 1 fuses rejection with seed generation. Mode 2 compacts a stable list and dispatches indirectly. Each selects and rasterizes 5,000 in the rejection layout. The 25,000 occluded instances are resolved before any draw enters the final selection. All modes select and rasterize 100,000 in the visible layout.
+- CPU-synchronized readback is confined to the fixture. Validation checks 24 rotating samples per layout and mode after three warmups. The unvalidated run records all 120 warmups and three consecutive blocks of 1,000 samples per layout and mode. P95 and p99 are nearest ranks. Noise is the larger median absolute deviation of the two matched samples. Each block must pass separately. The comparison is specific to these stages. A High preset traversal and frame presentation remain release checks.
+
+Hardware for the visibility run was an i5-13400 with 16 GiB RAM, RTX 3070 8 GiB and driver 32.0.16.1088, Windows 11 Pro build 26300, local NVMe storage (Samsung 970 EVO Plus and MSI M450). The [first complete downstream run](evidence/wave1/before-row-split.zip) used Release executable SHA-256 `fad7fe6e618681393566b3636763eeeca01f41df8393e2ec31f4eef9550f1f94`, engine DLL `a180979f0f68ac4469eb8cfd2fbe38dab089c8951ed2c1ad8bb29d07f362112d`. All three trials on each API passed the visibility-stage thresholds on this build. The separate scene-frame, large-queue and capacity-growth fixes followed this run. The GPU feed allocates the full budget before declaration and does not resize the cluster culler.
+
+### Diagnostics retained
+
+The [exploratory traces](evidence/wave1/exploratory/) used validation and direct raster without downstream cluster tests. Those 24 samples showed slower rejection despite 16× fewer selected clusters. Fused and compacted strategies agreed within each API, but the 1080p masks differed by 14 visible-layout pixels and three rejection-layout pixels across APIs. These timings do not measure the planned comparison. The revised setup keeps the same objects, budgets and thresholds, runs the downstream culler and uses precise raster coordinates before subpixel rounding. Packed draw indices vary with emission order, so the test compares original instance IDs at every pixel.
+
+The first downstream run exposed an unordered-access layout on the last Hi-Z mip in the bypass case. The builder now declares a final read of all levels. A stale D3D12 phase-one readback then showed a previous count of 100,000 while phase two reported 25,000 occlusions. An explicit compute-write to copy barrier orders test readback across both phases. The standalone and live runs exercise different ownership paths. Growing a live culler after graph declaration replaced the Hi-Z constant buffers and caused an undeclared resource at `VisHiZMax0`. The culler now preserves the capacity-independent Hi-Z pass for the current device generation.
+
+
+The [next run](evidence/wave1/row-split.zip) included the large-queue and Hi-Z fixes. Its executable SHA-256 was `d2d874416c262bbf21397857aec080bb725316fa183c6971307851d4462ba5b4` and its DLL was `3d6edb2291af5eb9da4dee65cfe00e804c28a00fc90bbd31398c3007c26e361a`. D3D12 visible trial 1 **failed** the 5% limit. P95 rose from 22.5863 to 23.7341 ms (+5.08%). The other five visible trials ranged from +0.23% to +1.33%. All rejection trials reduced selections 16× and beat the noise estimate. The image comparisons passed. The timing check still returns a failure for this archive.
+
+The final build keeps the ring data and lease synchronized but binds a neutral record when the entire slice opts out. This avoids reading a per-instance policy buffer for the visible grid. Frustum, history, current-depth retest and cluster checks remain enabled. A zero size inherits the global setting and still needs the full binding. The comparison repeats both layouts with the original thresholds and all outliers. The timing spread between runs precludes attributing every difference to the binding change.
+
+Final Release executable SHA-256 `8e8423d6b0abd9fd02248bb38cb74e063d07ad4a1f14c768e4d599891b1dd14b` and engine DLL SHA-256 `eb2c1b1ade48ac8d617c3ea02e777837939c96d21a93d9c612b0253d74871810`.
+
+### GPU comparison
+
+All values are in milliseconds except the percentage change. The first three numbers in each row are p95 for the bypass, fused and compacted paths. The last two columns show the median gain from using fused and the larger of the two median absolute deviations. The gain must exceed this noise estimate on the rejection layout.
+
+| API | Layout | Trial | Bypass | Fused | Compact | Fused p95 change | Median gain | Noise |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| D3D12 | visible | 1 | 16.2253 | 16.0358 | 23.2243 | -1.17% | -0.0011 | 0.6185 |
+| D3D12 | visible | 2 | 15.3324 | 15.5873 | 21.2265 | +1.66% | -0.0051 | 0.5478 |
+| D3D12 | visible | 3 | 16.1229 | 16.0236 | 22.2781 | -0.62% | 0.0400 | 0.5919 |
+| D3D12 | reject | 1 | 15.7297 | 10.1233 | 9.5918 | -35.64% | 5.0437 | 0.5534 |
+| D3D12 | reject | 2 | 15.3743 | 10.1181 | 9.5437 | -34.19% | 5.0857 | 0.4951 |
+| D3D12 | reject | 3 | 15.9396 | 10.1786 | 9.7290 | -36.14% | 5.1220 | 0.5689 |
+| Vulkan | visible | 1 | 21.1313 | 21.4876 | 30.4691 | +1.69% | 0.0461 | 0.9411 |
+| Vulkan | visible | 2 | 23.1168 | 23.8684 | 33.7050 | +3.25% | 0.1207 | 2.4832 |
+| Vulkan | visible | 3 | 16.3594 | 16.1167 | 23.0676 | -1.48% | -0.0373 | 0.5689 |
+| Vulkan | reject | 1 | 13.5363 | 8.6548 | 8.1777 | -36.06% | 4.7472 | 0.4157 |
+| Vulkan | reject | 2 | 13.8834 | 8.8085 | 8.1705 | -36.55% | 4.7247 | 0.4557 |
+| Vulkan | reject | 3 | 15.4542 | 9.7280 | 9.0870 | -37.05% | 4.8773 | 0.5227 |
+
+### Reproducing the final checks
+
+The [Wave 1 archive](evidence/wave1/visibility.zip) contains the CTest results for M50 and M51, validation and performance CSVs, the four renderer captures, depth and ID buffers for both strategies on both APIs, plus the frame and benchmark summaries. The ZIP SHA-256 is `40ce4d0d2d2b7a66f7dacb96031b57e6ea075847433584e82cc75a712c538f23`. Use the PowerShell helper in [PLAN.md](PLAN.md) from the repository root. Both commands operate on the archive without a GPU. Use `--benchmark --traces-only` for either earlier timing archive.
+
+```powershell
+$archive = 'docs/milestones/MILESTONE_50_OPEN_WORLD_CULLING_STREAMING_AND_STATIC_HLOD/evidence/wave1/visibility.zip'
+Invoke-KiteM50Checked python scripts/report_m50_visibility.py --root $archive --frames
+Invoke-KiteM50Checked python scripts/report_m50_visibility.py --root $archive --benchmark --frames
+```
+
+### Scope of the decision
+
+The fused strategy is the scene default. It reduced selections from 80,000 to 5,000 and lowered visibility p95 by 34.19–37.05% on the rejection layout. Its worst visible-layout increase was 1.66% on D3D12 and 3.25% on Vulkan. Compaction was faster on the rejection layout but exceeded the 5% visible-layout cap in every trial. Both paths remain exercised. Fades are disabled, so representation changes publish one owner in a frame. This milestone has no production proxy generation or live partition handoff yet. Independent shadow-distance and shadow-texel policies beyond the conservative caster path, full-scene shadow and probe reference masks, a complete High-preset frame-pacing comparison, and performance on the merged M51 revision remain open for release. No claim about 60 Hz or the 1M traversal follows from these results.
+
+**Decision.** Accept suite B for the Wave 1 GPU visibility scope. Wave 2 starts at M50-COMMIT-15. The partition scheduler and live world lifecycle have not started on this branch.
