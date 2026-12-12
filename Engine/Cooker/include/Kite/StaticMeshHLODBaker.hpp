@@ -34,8 +34,10 @@ namespace Kite {
         bool Reused = false;
     };
 
+    class DerivedCacheStore;
     class StaticMeshHLODBaker {
     public:
+        static bool Bake(const HLODBakeRequest&, HLODBakeResult&, std::string&, DerivedCacheStore* = nullptr);
         static bool Geometry(const HLODBakeRequest&, HLODBakeResult&, std::string&);
     };
 }

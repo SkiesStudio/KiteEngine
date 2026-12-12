@@ -3839,7 +3839,15 @@ foreach(layout IN ITEMS dense sparse large)
         PROPERTIES LABELS "world;cpu;m50;scale" RUN_SERIAL TRUE TIMEOUT 120)
 endforeach()
 
-add_executable(KiteM50OpenWorldScaleScorecardTests src/Test_M50OpenWorldScaleScorecard.cpp)
+add_executable(KiteM50OpenWorldScaleScorecardTests src/Test_M50OpenWorldScaleScorecard.cpp
+    src/Test_M50OpenWorldGPU.cpp)
+foreach(backend IN ITEMS D3D12 Vulkan)
+    add_test(NAME KiteM50OpenWorldScaleScorecardTests_GPU_${backend}
+        COMMAND KiteM50OpenWorldScaleScorecardTests --gpu ${backend}
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(KiteM50OpenWorldScaleScorecardTests_GPU_${backend}
+        PROPERTIES LABELS "world;gpu;m50;validation" TIMEOUT 360 RUN_SERIAL TRUE)
+endforeach()
 target_link_libraries(KiteM50OpenWorldScaleScorecardTests PRIVATE Kite::Engine Kite::Cooker)
 if(COMMAND kite_stage_runtime_dlls)
     kite_stage_runtime_dlls(KiteM50OpenWorldScaleScorecardTests WITH_DXC)

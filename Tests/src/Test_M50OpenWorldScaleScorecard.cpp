@@ -1,6 +1,9 @@
 #include <Kite/StaticMeshHLODBaker.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
 #include <Kite/JobSystem.hpp>
+#include <Kite/DerivedCacheStore.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <chrono>
 #include <Kite/Log.hpp>
 #include <algorithm>
 #include <cstring>
@@ -77,7 +80,48 @@ void Geometry() {
     Check(!StaticMeshHLODBaker::Geometry(req,b,error), "duplicate ownership");
     std::cout << "M50-25 SHLD mirrored geometry, borders, coverage and exclusions PASS\n";
 }
+
+HLODBakeResult Atlas() {
+    auto req = District();
+    const auto temp = std::filesystem::temp_directory_path() / ("kite-shld-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    DerivedCacheStore cache(temp);
+    HLODBakeResult first, again;
+    std::string error;
+    Check(StaticMeshHLODBaker::Bake(req,first,error,&cache),error);
+    Check(!first.Reused && first.Files.size() == 4, "missing page");
+    for (size_t i = 0; i < 3; ++i) {
+        auto& bytes = first.Files.at(first.Proxy.PagePath(i));
+        std::shared_ptr<DecodedImage> image;
+        auto expected = i == 0 ? CookedPixelFormat::BC7_SRGB :
+                        i == 1 ? CookedPixelFormat::BC5_UNORM : CookedPixelFormat::BC7_UNORM;
+        Check(SHA256Hasher::Compute(bytes) == first.Proxy.Pages[i] &&
+              CookedTextureCodec::Deserialize(bytes,image,&error) && image->Format == expected &&
+              image->Mips.size() == 10 && image->Mips[0].Width == 512, "atlas mips and color space");
+    }
+    std::swap(req.Sources[0],req.Sources[1]);
+    Check(StaticMeshHLODBaker::Bake(req,again,error,&cache),error);
+    Check(again.Reused && again.Files == first.Files, "no-op reuse");
+    req.Sources[0].Model[3].z -= 0.25;
+    Check(StaticMeshHLODBaker::Bake(req,again,error,&cache) && !again.Reused &&
+          again.Proxy.Coverage == first.Proxy.Coverage && again.Proxy.Revision != first.Proxy.Revision &&
+          again.Proxy.Pages == first.Proxy.Pages, "transform invalidation");
+    auto prior = again.Proxy;
+    req.Sources[0].LinearColor.x += 0.15f;
+    Check(StaticMeshHLODBaker::Bake(req,again,error,&cache) && !again.Reused &&
+          again.Proxy.Pages[0] != prior.Pages[0] && again.Proxy.Pages[1] == prior.Pages[1] &&
+          again.Proxy.Pages[2] == prior.Pages[2], "material invalidation");
+    prior = again.Proxy;
+    req.Sources[0].Vertices[0].Position.z += 0.125f;
+    Check(StaticMeshHLODBaker::Bake(req,again,error,&cache) && !again.Reused &&
+          again.Proxy.Revision != prior.Revision && again.Proxy.Pages == prior.Pages, "mesh invalidation");
+    std::filesystem::remove_all(temp);
+    std::cout << "M50-26 BC7/BC5 pages, mips, cache and invalidation PASS\n";
+    return first;
 }
+}
+
+void CheckProxyGPU(std::string_view backend, const HLODBakeRequest&, const HLODBakeResult&);
 
 int main(int argc, char** argv) {
     try {
@@ -85,6 +129,17 @@ int main(int argc, char** argv) {
         JobSystem::Init(4);
         struct StopJobs { ~StopJobs() { JobSystem::Shutdown(); } } stop;
         Geometry();
+        auto product = Atlas();
+        if (argc == 3 && std::string_view(argv[1]) == "--gpu") {
+            auto district = District();
+            for (auto& s : district.Sources) {
+                s.Model[3] = glm::dvec4(district.Origin + 64.0 * (glm::dvec3(s.Model[3]) - district.Origin),1);
+                for (int i = 0; i < 3; ++i) s.Model[i] *= 64;
+            }
+            std::string error;
+            Check(StaticMeshHLODBaker::Bake(district,product,error),error);
+            CheckProxyGPU(argv[2],district,product);
+        } else Check(argc == 1,"unsupported arguments");
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';

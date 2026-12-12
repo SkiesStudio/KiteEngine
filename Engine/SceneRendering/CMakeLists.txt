@@ -1,6 +1,7 @@
 add_library(KiteSceneRendering OBJECT
     src/SceneViewDispatcher.cpp
     src/SceneExtraction.cpp
+    src/StaticHLODResources.cpp
     src/SceneExtraction_Visibility.cpp
     src/MeshCulling.cpp
     src/SceneExtraction_Materials.cpp
