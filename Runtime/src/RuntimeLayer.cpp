@@ -566,6 +566,9 @@ namespace Kite {
                 const PerspectiveCamera mainCam = hasDirectorCam ? director.GetBlendedCamera() : m_Camera;
                 SceneExtractionOptions extractOpts{};
                 extractOpts.CameraOverride = &mainCam;
+                extractOpts.Settings = &settings;
+                extractOpts.SharedCameraSnapshot = !director.GetTargetTextureViews().empty() ||
+                    !director.GetViewportOverlayViews().empty();
                 extractOpts.UpdateTransforms = false;
                 extractOpts.FallbackAspectRatio = aspect;
                 extractOpts.CullingMask = hasDirectorCam ? director.GetMainCullingMask() : 0xFFFFFFFFu;

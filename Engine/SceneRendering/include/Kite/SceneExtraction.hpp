@@ -3,11 +3,18 @@
 #include <Kite/RenderWorld.hpp>
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/ViewportDebugDrawSettings.hpp>
+#include <span>
 #include <unordered_set>
 
 namespace Kite {
     class Scene;
     struct SceneRenderSettings;
+    struct SpatialView;
+
+    namespace MeshView {
+        inline constexpr uint32_t Main = 1u, Shadow = 2u, Probe = 4u, Reflection = 8u,
+            Capture = 16u, RayTracing = 32u, Selection = 1u << 31;
+    }
 
     enum class CameraRelativeOriginMode : uint8_t {
         AutoTileSnapped = 0, // Uses ViewOriginOverrideD, else Scene WorldOriginFrame if non-zero, else round(camPosD/1024)*1024
@@ -33,6 +40,14 @@ namespace Kite {
         std::optional<glm::dvec3> PrevViewOriginOverrideD;
         std::string SkipTargetTextureId;
         ViewportDebugDrawSettings DebugDraw{};
+        // Borrowed only during extraction. Explicit views describe the full
+        // demand of a shared snapshot. Empty uses the active camera and passes.
+        const SceneRenderSettings* Settings = nullptr;
+        std::span<const SpatialView> MeshViews{};
+        size_t MeshScratchBudget = SIZE_MAX;
+        bool ForceMeshReferenceScan = false;
+        bool SharedCameraSnapshot = false;
+        uint32_t EditorSelection = UINT32_MAX;
     };
 
     KITE_API bool ResolveRenderWorldResources(RenderWorld& world);

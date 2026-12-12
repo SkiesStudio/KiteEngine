@@ -414,6 +414,10 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
 
         Kite::SceneExtractionOptions extOpts;
         extOpts.CameraOverride = &mainReq.Camera;
+        extOpts.Settings = &mainReq.Settings;
+        extOpts.SharedCameraSnapshot = !frame.PreMainViews.empty() || !frame.PostMainViews.empty();
+        if (const auto selected = m_SceneHierarchyPanel.GetSelectedEntity())
+            extOpts.EditorSelection = static_cast<uint32_t>(selected);
         extOpts.UpdateTransforms = !mainReq.TransformsCurrent;
         extOpts.FallbackAspectRatio = viewportAspect;
         extOpts.CullingMask = mainReq.CullingMask;

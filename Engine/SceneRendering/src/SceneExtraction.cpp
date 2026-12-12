@@ -58,6 +58,7 @@
 #include <unordered_map>
 
 #include "SceneExtractionInternal.hpp"
+#include "SceneExtraction_Visibility.hpp"
 
 namespace Kite {
     using namespace Detail::SceneExtract;
@@ -700,15 +701,16 @@ namespace Kite {
             return h;
         };
 
+        MeshVisibilityQuery visibility(options, motionResolver, isGameplayView,
+            hasFrustumCullMatrix ? &cameraFrustumVPZO : nullptr, world, scratch);
         for (auto entity : meshView) {
-            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
-            if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
             const auto& mc = meshView.get<MeshInstance3D>(entity);
-            // An empty component has no geometry assignment. It must not abort
-            // otherwise valid meshes; nonempty missing references still fail.
-            if (mc.AssetPath.empty() && !mc.RHIMeshAsset && !mc.Source) continue;
+            if (!visibility.Eligible(entity, mc)) continue;
+            const auto mask = visibility.Next(entity, mc);
+            if (!mask) continue;
 
             RenderMeshInstance rmi{};
+            rmi.CandidateViewMask = mask;
             rmi.EntityID = static_cast<uint32_t>(entity);
             if (registry.all_of<IDComponent>(entity)) {
                 rmi.StableUUID = registry.get<IDComponent>(entity).ID;

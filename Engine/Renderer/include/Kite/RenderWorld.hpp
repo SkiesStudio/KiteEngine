@@ -187,6 +187,18 @@ namespace Kite {
         std::shared_ptr<const std::vector<RenderSplineSampleGPU>> Samples;
     };
 
+    struct MeshExtractionStats {
+        uint32_t Active = 0;
+        uint32_t Candidates = 0;
+        uint32_t AlwaysIncluded = 0;
+        uint32_t RequestedMask = 0;
+        uint32_t ScratchBytes = 0;
+        uint64_t BoundsTimeNs = 0;
+        uint64_t QueryTimeNs = 0;
+        bool UsedGrid = false;
+        bool ScratchFallback = false;
+    };
+
     struct RenderMeshInstance {
         uint32_t EntityID = 0;
         UUID StableUUID = 0;
@@ -210,6 +222,7 @@ namespace Kite {
         float MinScreenSizePx = 0.0f;
         uint32_t WorldPartitionLayer = 0;
         HLODParticipationMode HLODParticipation = HLODParticipationMode::Include;
+        uint32_t CandidateViewMask = UINT32_MAX;
         bool Selected = false;
     };
     static_assert(std::is_trivially_copyable_v<RenderMeshInstance>,
@@ -872,6 +885,7 @@ namespace Kite {
         RenderWorld& operator=(RenderWorld&&) noexcept = default;
 
         void Clear() {
+            MeshExtraction = {};
             Meshes.clear();
             MeshTable.clear();
             MaterialTable.clear();
@@ -1024,6 +1038,7 @@ namespace Kite {
 
     public:
         RenderCamera Camera;
+        MeshExtractionStats MeshExtraction;
         std::vector<RenderMeshInstance> Meshes;
         std::vector<RenderMeshRecord> MeshTable;
         std::vector<RenderMaterialRecord> MaterialTable;

@@ -4,6 +4,7 @@
 #include <Kite/UUID.hpp>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -28,6 +29,26 @@ namespace Kite {
         }
     };
 
+    // Planes face inward in the camera-relative frame at Origin. A missing
+    // volume is unbounded. A bit can name a view or a family of consumers.
+    struct SpatialView {
+        uint32_t Mask = 0;
+        glm::dvec3 Origin{};
+        std::array<glm::dvec4, 6> Planes{};
+        KITE_API static SpatialView FromClipZO(uint32_t mask, const glm::dmat4& clip, glm::dvec3 origin);
+    };
+
+    // Frame-local presentation bounds. Entries stay in extraction order.
+    struct SpatialMeshEntry {
+        SpatialBounds Bounds;
+        uint32_t Mask = 0;
+        uint32_t Next = UINT32_MAX;
+    };
+    struct SpatialMeshBucket {
+        SpatialBounds Bounds;
+        uint32_t Head = UINT32_MAX;
+    };
+
     class SceneSpatialGrid {
     public:
         KITE_API explicit SceneSpatialGrid(float cellSize = 64.0f);
@@ -45,6 +66,13 @@ namespace Kite {
         // Inward-facing world-space planes and a finite world-space enclosing box.
         KITE_API void QueryFrustum(const SpatialBounds& enclosingBox, std::span<const glm::vec4> planes,
             std::vector<SpatialEntity>& output) const;
+
+        // This scratch grid indexes presentation poses without republishing
+        // interpolated positions to the simulation's fixed-tick spatial index.
+        KITE_API static uint32_t QueryViewMask(const SpatialBounds& bounds, glm::dvec3 origin,
+            std::span<const SpatialView> views, uint32_t wanted = UINT32_MAX);
+        KITE_API static void GatherViewMasks(std::span<SpatialMeshEntry> entries,
+            std::span<SpatialMeshBucket> buckets, glm::dvec3 origin, std::span<const SpatialView> views);
 
         size_t GetEntityCount() const { return m_Locations.size(); }
         uint64_t GetRevision() const { return m_Revision; }

@@ -341,6 +341,7 @@ namespace Kite {
         if (!scene) return;
         SceneExtractionOptions options;
         options.CameraOverride = &camera;
+        options.Settings = &settings;
         auto world = ExtractRenderWorld(*scene, options);
         if (!ResolveRenderWorldResources(world)) return;
         RenderWorldView(world, camera, colorTarget, colorRTV, depthTarget, depthDSV,

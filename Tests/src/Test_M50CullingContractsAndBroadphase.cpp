@@ -15,6 +15,7 @@
 #include <Kite/WorldPartitionDocument.hpp>
 
 #include <filesystem>
+#include <Kite/SceneSpatialGrid.hpp>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -293,6 +294,78 @@ namespace {
         Require(cells == 1 && proxies == 1, "Unique cell and proxy domains");
         std::cout << "[M50-02] PASS project and preset round trip, single cell gauge and proxy cache domain\n";
     }
+
+    SpatialView BoxView(uint32_t mask, glm::dvec3 center, double halfWidth) {
+        auto clip = glm::dmat4(1.0 / halfWidth);
+        clip[2][2] *= 0.5;
+        clip[3] = { 0.0, 0.0, 0.5, 1.0 };
+        return SpatialView::FromClipZO(mask, clip, center);
+    }
+
+    void TestCandidateUnion() {
+        Scene scene;
+        SceneRenderSettings settings;
+        settings.EnableSpatialGridExtraction = true;
+        constexpr uint32_t all = 63;
+        const auto views = std::array{
+            BoxView(MeshView::Main, {0,0,0}, 10), BoxView(MeshView::Shadow, {0,0,100}, 10),
+            BoxView(MeshView::Probe, {0,0,200}, 10), BoxView(MeshView::Reflection, {0,0,300}, 10),
+            BoxView(MeshView::Capture, {0,0,400}, 10), BoxView(MeshView::RayTracing, {0,0,500}, 10)
+        };
+        SceneExtractionOptions options;
+        options.Settings = &settings;
+        options.MeshViews = views;
+        options.ViewOriginOverrideD = glm::dvec3(0, 0, 1024);
+        RenderWorld reference, indexed;
+        for (uint32_t n = 1; n <= 4097; ++n) {
+            auto entity = scene.CreateEntityWithUUID(UUID(n));
+            entity.GetComponent<TransformComponent>().SetTranslationD({0, 0, 100.0 * (n % 8)});
+            entity.AddComponent<MeshInstance3D>().AssetPath = n == 7 ? "missing.mesh" : "builtin:cube";
+            if (n == 6) options.EditorSelection = static_cast<uint32_t>(entity);
+            if (n < 4095) continue;
+            options.ForceMeshReferenceScan = true;
+            ExtractRenderWorldInto(scene, reference, options);
+            options.ForceMeshReferenceScan = false;
+            ExtractRenderWorldInto(scene, indexed, options);
+            const auto& stats = indexed.MeshExtraction;
+            Require(stats.Active == n && stats.UsedGrid == (n > 4096) && stats.AlwaysIncluded == 1, "Active mesh threshold");
+            Require(indexed.Meshes.size() == reference.Meshes.size() && indexed.Meshes.size() == stats.Candidates,
+                    "Grid and reference count");
+            std::vector<uint32_t> actual(n + 1);
+            for (size_t i = 0; i < indexed.Meshes.size(); ++i) {
+                const auto& item = indexed.Meshes[i];
+                const auto id = uint64_t(item.StableUUID);
+                Require(id && id <= n && !actual[id] && item.StableUUID == reference.Meshes[i].StableUUID &&
+                        item.CandidateViewMask == reference.Meshes[i].CandidateViewMask, "Stable extraction order and masks");
+                actual[id] = item.CandidateViewMask;
+            }
+            for (uint32_t id = 1; id <= n; ++id) {
+                const auto expected = id == 6 ? MeshView::Selection : id == 7 ? all :
+                    (id % 8 < 6 ? (1u << (id % 8)) : 0u);
+                Require(actual[id] == expected, "Independent per-view IDs");
+            }
+            std::cout << "[M50-03] PASS active=" << n << " grid=" << stats.UsedGrid
+                      << " union=" << stats.Candidates << " views=6 unknown=1 selected=1\n";
+        }
+        options.MeshScratchBudget = 1;
+        ExtractRenderWorldInto(scene, indexed, options);
+        Require(indexed.MeshExtraction.ScratchFallback && !indexed.MeshExtraction.UsedGrid &&
+                indexed.Meshes.size() == reference.Meshes.size(), "Budget fallback");
+        for (size_t i = 0; i < indexed.Meshes.size(); ++i)
+            Require(indexed.Meshes[i].StableUUID == reference.Meshes[i].StableUUID &&
+                    indexed.Meshes[i].CandidateViewMask == reference.Meshes[i].CandidateViewMask, "Fallback masks");
+        options.MeshViews = {};
+        options.MeshScratchBudget = SIZE_MAX;
+        ExtractRenderWorldInto(scene, indexed, options);
+        Require(indexed.Meshes.size() == 4097 && !indexed.MeshExtraction.UsedGrid, "No camera preserves all");
+        PerspectiveCamera camera;
+        options.CameraOverride = &camera;
+        options.SharedCameraSnapshot = true;
+        ExtractRenderWorldInto(scene, indexed, options);
+        Require(indexed.Meshes.size() == 4097 && (indexed.MeshExtraction.RequestedMask & MeshView::Capture),
+                "Unbounded camera demand");
+        std::cout << "[M50-03] PASS scratch exhaustion, no camera, shared capture\n";
+    }
 }
 
 int main() {
@@ -308,6 +381,7 @@ int main() {
         TestLegacyAndInvalidWorlds();
         TestMeshAndProxy();
         TestProjectAndTelemetry();
+        TestCandidateUnion();
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';
         result = 1;

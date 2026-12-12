@@ -498,6 +498,7 @@ namespace Kite {
         const ViewPixelRect pixelRect = ResolveViewportPixelRect(request.ViewportRect, request.Width, request.Height);
         SceneExtractionOptions options;
         options.CameraOverride = &request.Camera;
+        options.Settings = &request.Settings;
         options.UpdateTransforms = !request.TransformsCurrent;
         options.FallbackAspectRatio = (pixelRect.Height > 0)
             ? (static_cast<float>(pixelRect.Width) / static_cast<float>(pixelRect.Height))

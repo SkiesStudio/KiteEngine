@@ -236,6 +236,78 @@ namespace Kite {
         SortCandidates(output);
     }
 
+    SpatialView SpatialView::FromClipZO(uint32_t mask, const glm::dmat4& clip, glm::dvec3 origin) {
+        const auto rows = glm::transpose(clip);
+        SpatialView view{mask, origin, { rows[3] + rows[0], rows[3] - rows[0],
+            rows[3] + rows[1], rows[3] - rows[1], rows[2], rows[3] - rows[2] }};
+        for (const auto& plane : view.Planes) {
+            if (!IsFiniteD(glm::dvec3(plane)) || !std::isfinite(plane.w))
+                return SpatialView{mask};
+        }
+        return view;
+    }
+
+    uint32_t SceneSpatialGrid::QueryViewMask(const SpatialBounds& bounds, glm::dvec3 origin,
+                                            std::span<const SpatialView> views, uint32_t wanted) {
+        uint32_t result = 0;
+        for (const auto& view : views) {
+            if (!(wanted & view.Mask)) continue;
+            const auto offset = origin - view.Origin;
+            bool outside = false;
+            for (const auto& p : view.Planes) {
+                const glm::dvec3 corner(p.x >= 0 ? bounds.Max.x : bounds.Min.x,
+                    p.y >= 0 ? bounds.Max.y : bounds.Min.y, p.z >= 0 ? bounds.Max.z : bounds.Min.z);
+                const auto relative = corner + offset;
+                const auto normal = glm::dvec3(p);
+                const double error = 8.0 * std::numeric_limits<float>::epsilon() *
+                    (glm::dot(glm::abs(normal), glm::abs(relative)) + std::abs(p.w));
+                if (glm::dot(normal, relative) + p.w < -error) {
+                    outside = true;
+                    break;
+                }
+            }
+            if (!outside) result |= view.Mask & wanted;
+        }
+        return result;
+    }
+
+    void SceneSpatialGrid::GatherViewMasks(std::span<SpatialMeshEntry> entries,
+                                           std::span<SpatialMeshBucket> buckets,
+                                           glm::dvec3 origin, std::span<const SpatialView> views) {
+        uint32_t all = 0;
+        for (const auto& view : views) all |= view.Mask;
+        if (buckets.empty() || entries.size() >= UINT32_MAX) {
+            for (auto& e : entries) e.Mask |= QueryViewMask(e.Bounds, origin, views);
+            return;
+        }
+        for (auto& bucket : buckets) bucket.Head = UINT32_MAX;
+        // Hash collisions enlarge a bucket's box but never replace an entry.
+        // Unioning actual bounds handles large meshes without replicating them.
+        for (uint32_t i = 0; i < entries.size(); ++i) {
+            auto& e = entries[i];
+            if (!IsValidBounds(e.Bounds)) e.Mask |= all;
+            if ((e.Mask & all) == all) continue;
+            const auto center = 0.5 * (glm::dvec3(e.Bounds.Min) + glm::dvec3(e.Bounds.Max));
+            const auto cell = glm::ivec3(glm::clamp(glm::floor(center / 64.0),
+                glm::dvec3(INT32_MIN), glm::dvec3(INT32_MAX)));
+            auto& bucket = buckets[CellHash{}(cell) % buckets.size()];
+            if (bucket.Head == UINT32_MAX) bucket.Bounds = e.Bounds;
+            else {
+                bucket.Bounds.Min = glm::min(bucket.Bounds.Min, e.Bounds.Min);
+                bucket.Bounds.Max = glm::max(bucket.Bounds.Max, e.Bounds.Max);
+            }
+            e.Next = bucket.Head;
+            bucket.Head = i;
+        }
+        for (const auto& bucket : buckets) {
+            if (bucket.Head == UINT32_MAX) continue;
+            const auto wanted = QueryViewMask(bucket.Bounds, origin, views);
+            if (!wanted) continue;
+            for (uint32_t i = bucket.Head; i != UINT32_MAX; i = entries[i].Next)
+                entries[i].Mask |= QueryViewMask(entries[i].Bounds, origin, views, wanted);
+        }
+    }
+
     void SceneSpatialGrid::QueryFrustum(const SpatialBounds& enclosingBox, std::span<const glm::vec4> planes,
         std::vector<SpatialEntity>& output) const {
         output.clear();
