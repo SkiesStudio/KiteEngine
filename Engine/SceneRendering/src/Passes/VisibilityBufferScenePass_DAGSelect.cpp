@@ -1,5 +1,6 @@
 #include "VisibilityBufferScenePassInternal.hpp"
 #include <Kite/MaterialTextureCache.hpp>
+#include <Kite/ViewRequest.hpp>
 #include <cctype>
 #include <cstring>
 
@@ -799,7 +800,16 @@ namespace Kite::Passes {
             const uint32_t arenaDepth = fs.GeometryArena->GetMaxAdmittedBVHDepth();
             const uint32_t minDepth = fs.DeformedSkinSlice.DeformedArenaBuffer ? 5u : 1u;
             const uint32_t maxActiveBVHDepth = std::clamp(std::max(arenaDepth + 1u, minDepth), 1u, kClusterDAGBVHMaxDepth);
-            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, &viewRes.OcclusionHiZ, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr, maxActiveBVHDepth, fs.InstanceSlice.FoliageMetaBuffer) ||
+            DAGInstanceCullOptions cull{};
+            cull.Metadata = fs.InstanceSlice.CullMetaBuffer;
+            if (context.Settings->EnableSmallFeatureInstanceCull)
+                cull.DefaultMinScreenSizePx = context.Settings->DefaultMinScreenSizePx;
+            if (fs.ViewOverrides) {
+                cull.DistanceScale = fs.ViewOverrides->MeshCulling.Distance;
+                cull.ScreenSizeScale = fs.ViewOverrides->MeshCulling.ScreenSize;
+            }
+            if (fs.CaptureActive || fs.PlanarActive) cull.DistanceScale = cull.ScreenSizeScale = 0;
+            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, &viewRes.OcclusionHiZ, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr, maxActiveBVHDepth, fs.InstanceSlice.FoliageMetaBuffer, cull) ||
                 !m_Owner->m_DAGSelector.DeclareSelectReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr, fs.InstanceSlice.FoliageMetaBuffer)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: GPUClusterDAGSelector prepare failed: " + m_Owner->m_DAGSelector.GetDiagnostic());
             }

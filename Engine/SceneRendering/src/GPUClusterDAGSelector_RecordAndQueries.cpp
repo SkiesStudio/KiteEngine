@@ -21,6 +21,7 @@ namespace Kite {
         }
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveFoliageMetaLease);
+        commands.KeepAlive(m_ActiveCullMetaLease);
         for (const auto& vgLease : m_ActiveVGLeases) {
             commands.KeepAlive(vgLease);
         }
@@ -85,6 +86,7 @@ namespace Kite {
         addSRVRead(m_ActiveDeformedArenaNative);
         addSRVRead(m_ActiveInstancesNative);
         addSRVRead(m_ActiveFoliageMetaNative);
+        addSRVRead(m_ActiveCullMetaNative);
         if (!RHI::RHIDevice::Get().GetResources().HasAccessValidator(commands.GetNative())) {
             for (nri::Texture* tex : m_ActiveHistoryHiZNatives) {
                 if (tex) {
@@ -150,12 +152,36 @@ namespace Kite {
             addUAV(slot.BVHDispatchArgsBuffer);
             flushBarriers();
 
+            const uint32_t seedGroups = (m_PreparedInstanceCount + 63u) / 64u;
+            const bool compact = m_SeedPush.LevelPass == static_cast<uint32_t>(DAGSeedStrategy::Compact);
+            if (compact) {
+                commands.SetRootConstants(0u, &m_SeedPush, sizeof(m_SeedPush), nri::BindPoint::COMPUTE);
+                for (auto* pso : {m_PreCullPSO, m_PrefixPSO, m_ScatterPSO}) {
+                    commands.SetPipeline(pso);
+                    commands.Dispatch(pso == m_PrefixPSO ? 1u : seedGroups, 1u, 1u);
+                    group.Clear();
+                    addUAV(slot.QueueCountsBuffer);
+                    if (pso == m_PreCullPSO) addUAV(*cntBuf);
+                    if (pso == m_ScatterPSO)
+                        group.AddBuffer(slot.BVHDispatchArgsBuffer.GetNative(),
+                            RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ArgumentBuffer,
+                            RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::Indirect);
+                    flushBarriers();
+                }
+            }
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_TraverseLayout);
+            RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.Space2TraverseSet, nri::BindPoint::COMPUTE);
+            RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.Space8TraverseSet, nri::BindPoint::COMPUTE);
             commands.SetPipeline(m_SeedRootsPSO);
-            commands.SetRootConstants(0u, &zeroPush, sizeof(zeroPush), nri::BindPoint::COMPUTE);
-            const uint32_t seedGroups = std::max(1u, (m_PreparedInstanceCount + 63u) / 64u);
-            commands.Dispatch(seedGroups, 1u, 1u);
+            commands.SetRootConstants(0u, &m_SeedPush, sizeof(m_SeedPush), nri::BindPoint::COMPUTE);
+            if (compact) commands.DispatchIndirect(slot.BVHDispatchArgsBuffer, 2ull * sizeof(GPUBVHDispatchArg));
+            else commands.Dispatch(seedGroups, 1u, 1u);
 
             group.Clear();
+            if (compact)
+                group.AddBuffer(slot.BVHDispatchArgsBuffer.GetNative(),
+                    RHI::RHIAccess::ArgumentBuffer, RHI::RHIAccess::ShaderResourceStorage,
+                    RHI::RHIPipelineStage::Indirect, RHI::RHIPipelineStage::ComputeShader);
             addUAV(slot.NodeQueueABuffer);
             addUAV(slot.DeferredNodeQueueBuffer);
             addUAV(slot.QueueCountsBuffer);
@@ -210,6 +236,7 @@ namespace Kite {
         }
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveFoliageMetaLease);
+        commands.KeepAlive(m_ActiveCullMetaLease);
         for (const auto& vgLease : m_ActiveVGLeases) {
             commands.KeepAlive(vgLease);
         }
@@ -274,6 +301,7 @@ namespace Kite {
         addSRVRead(m_ActiveDeformedArenaNative);
         addSRVRead(m_ActiveInstancesNative);
         addSRVRead(m_ActiveFoliageMetaNative);
+        addSRVRead(m_ActiveCullMetaNative);
         if (!RHI::RHIDevice::Get().GetResources().HasAccessValidator(commands.GetNative())) {
             for (nri::Texture* tex : m_ActiveCurrentHiZNatives) {
                 if (tex) {

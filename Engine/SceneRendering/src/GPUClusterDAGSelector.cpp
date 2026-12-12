@@ -1,4 +1,5 @@
 #include "GPUClusterDAGSelectorInternal.hpp"
+#include <bit>
 
 namespace Kite {
     using namespace Kite::Detail;
@@ -76,6 +77,9 @@ namespace Kite {
         const GPUPageTableEntry dummyPT{};
         const uint32_t dummyUint = 0u;
         const GPUInstanceStreamingDesc dummyInst{};
+        const GPUInstanceCullMeta neutral{};
+        if (!m_NeutralCullMeta.Init(RHI::RHIBufferDesc::Structured(1u, sizeof(neutral), false,
+                RHI::RHIMemoryLocation::HostUpload, "DAGNeutralCullMeta"), &neutral)) return false;
         const GPUFoliageInstanceMeta dummyFoliageMeta{};
         if (!m_DummyVGPageTableBuf.Init(RHI::RHIBufferDesc::Structured(
                 1u, sizeof(GPUPageTableEntry), false, RHI::RHIMemoryLocation::HostUpload,
@@ -158,6 +162,9 @@ namespace Kite {
         m_DescriptorRing.Shutdown();
         m_IndirectBatch.Shutdown();
         m_FailOpenHiZTex.Shutdown();
+        m_ActiveCullMetaLease.Reset();
+        m_ActiveCullMetaNative = nullptr;
+        m_NeutralCullMeta.Shutdown();
         m_DummyFoliageMetaBuf.Shutdown();
         m_DummyVGUAVBuf.Shutdown();
         m_DummyVGInstDescBuf.Shutdown();
@@ -165,6 +172,10 @@ namespace Kite {
         m_DummyVGPageTableBuf.Shutdown();
         m_ClearPSO = nullptr;
         m_SeedRootsPSO = nullptr;
+        m_PreCullPSO = m_PrefixPSO = m_ScatterPSO = nullptr;
+        m_PreCullCS = {};
+        m_PrefixCS = {};
+        m_ScatterCS = {};
         m_PreparePhase2PSO = nullptr;
         m_SeedPhase2PSO = nullptr;
         m_PrepArgsPSO = nullptr;
@@ -197,7 +208,7 @@ namespace Kite {
             std::array<nri::DescriptorRangeDesc, 3> space8Ranges{};
             space8Ranges[0] = { 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // t0..t1
             space8Ranges[1] = { 2u, 16u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::ARRAY };        // t2..t17 Hi-Z levels
-            space8Ranges[2] = { 18u, 7u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // t18 DeformedArena + t19..t23 VPAG tables + t24 FoliageMeta
+            space8Ranges[2] = { 18u, 8u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // t18 DeformedArena + t19..t23 VPAG tables + t24 FoliageMeta + t25 CullMeta
 
             std::array<nri::DescriptorSetDesc, 2> sets{};
             sets[0] = { 2u, space2Ranges.data(), static_cast<uint32_t>(space2Ranges.size()) };
@@ -276,6 +287,9 @@ namespace Kite {
         };
 
         if (!compile("CSClear", m_ClearCS, false) ||
+            !compile("ClusterDAGInstancePreCullCS", m_PreCullCS, false) ||
+            !compile("CSInstancePrefix", m_PrefixCS, false) ||
+            !compile("CSInstanceScatter", m_ScatterCS, false) ||
             !compile("CSSeedRootQueue", m_SeedRootsCS, false) ||
             !compile("CSPreparePhase2", m_PreparePhase2CS, false) ||
             !compile("CSSeedPhase2Queue", m_SeedPhase2CS, true) ||
@@ -293,14 +307,19 @@ namespace Kite {
         };
 
         m_ClearPSO = createPSO(m_Layout, m_ClearCS);
-        m_SeedRootsPSO = createPSO(m_Layout, m_SeedRootsCS);
+        m_PreCullPSO = createPSO(m_Layout, m_PreCullCS);
+        m_PrefixPSO = createPSO(m_Layout, m_PrefixCS);
+        m_ScatterPSO = createPSO(m_Layout, m_ScatterCS);
+        // Exclude u13 while the argument buffer is bound for DispatchIndirect.
+        m_SeedRootsPSO = createPSO(m_TraverseLayout, m_SeedRootsCS);
         m_PreparePhase2PSO = createPSO(m_Layout, m_PreparePhase2CS);
         m_SeedPhase2PSO = createPSO(m_TraverseLayout, m_SeedPhase2CS);
         m_PrepArgsPSO = createPSO(m_Layout, m_PrepArgsCS);
         m_TraverseLevelPSO = createPSO(m_TraverseLayout, m_TraverseLevelCS);
         m_FinalizeMeshTaskPSO = createPSO(m_Layout, m_FinalizeMeshTaskCS);
 
-        if (!m_ClearPSO || !m_SeedRootsPSO || !m_PreparePhase2PSO || !m_SeedPhase2PSO ||
+        if (!m_PreCullPSO || !m_PrefixPSO || !m_ScatterPSO ||
+            !m_ClearPSO || !m_SeedRootsPSO || !m_PreparePhase2PSO || !m_SeedPhase2PSO ||
             !m_PrepArgsPSO || !m_TraverseLevelPSO || !m_FinalizeMeshTaskPSO) {
             m_Diagnostic = "CLUSTER_DAG_SELECTOR_INIT: failed creating compute PSOs.";
             return false;
@@ -369,7 +388,8 @@ namespace Kite {
                     m_EffectiveMaxQueueNodes, sizeof(GPUBVHQueueNode), true, RHI::RHIMemoryLocation::Device,
                     m_Desc.DebugName + "_NodeQueueB_" + std::to_string(i))) ||
                 !s.QueueCountsBuffer.Init(RHI::RHIBufferDesc::Structured(
-                    16u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
+                    32u + (m_Desc.MaxInstances + 63u) / 64u + 2u * m_Desc.MaxInstances,
+                    sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
                     m_Desc.DebugName + "_QueueCounts_" + std::to_string(i))) ||
                 !s.DeferredNodeQueueBuffer.Init(RHI::RHIBufferDesc::Structured(
                     m_EffectiveMaxQueueNodes, sizeof(GPUBVHQueueNode), true, RHI::RHIMemoryLocation::Device,
@@ -427,7 +447,8 @@ namespace Kite {
                                         const RHI::RHIBuffer* deformedArena,
                                         const VirtualGeometrySceneBindings* vgBindings,
                                         uint32_t maxActiveBVHDepth,
-                                        const RHI::RHIBuffer* foliageMeta) {
+                                        const RHI::RHIBuffer* foliageMeta,
+                                        const DAGInstanceCullOptions& cull) {
         if (!IsValid()) return false;
         if (!geometryArena.IsValid() || !instancesBuffer.IsValid()) {
             m_Diagnostic = "CLUSTER_DAG_SELECTOR_PREPARE: invalid arena or instances buffer.";
@@ -438,6 +459,13 @@ namespace Kite {
             return false;
         }
 
+        uint64_t needed = 0;
+        for (const auto& input : inputs)
+            needed = std::max(needed, uint64_t(input.InstanceIndex) + uint64_t{1});
+        if (needed * sizeof(GPUInstanceData) > instancesBuffer.GetSize()) {
+            m_Diagnostic = "CLUSTER_DAG_SELECTOR_PREPARE: invalid original instance index.";
+            return false;
+        }
         if (!BeginFrame()) return false;
         m_ActiveBVHDepth = std::clamp(maxActiveBVHDepth, 1u, kClusterDAGBVHMaxDepth);
         auto& slot = m_Slots[m_ActiveSlot];
@@ -519,17 +547,28 @@ namespace Kite {
             vgReqKeys.GetUAV(),
             vgReqPrio.GetUAV()
         };
-        const RHI::RHIBuffer& activeFoliageMeta =
-            (foliageMeta && foliageMeta->IsValid()) ? *foliageMeta : m_DummyFoliageMetaBuf;
+        auto coversInputs = [&](const RHI::RHIBuffer* b, size_t stride) {
+            return b && b->IsValid() && b->GetDesc().StructureStride == stride && b->GetSize() >= needed * stride;
+        };
+        const bool hasFoliage = coversInputs(foliageMeta, sizeof(GPUFoliageInstanceMeta));
+        const bool hasCull = coversInputs(cull.Metadata, sizeof(GPUInstanceCullMeta));
+        const auto& activeFoliageMeta = hasFoliage ? *foliageMeta : m_DummyFoliageMetaBuf;
+        const auto& activeCull = hasCull ? *cull.Metadata : m_NeutralCullMeta;
+        m_ActiveCullMetaLease = activeCull.AcquireLease();
+        m_ActiveCullMetaNative = activeCull.GetNative();
+        m_SeedPush = { (hasFoliage ? 1u : 0u) | (hasCull ? 2u : 0u), 1u,
+            static_cast<uint32_t>(cull.Strategy), m_EffectiveMaxQueueNodes, 0u,
+            std::bit_cast<uint32_t>(cull.DefaultMinScreenSizePx), std::bit_cast<uint32_t>(cull.DistanceScale),
+            std::bit_cast<uint32_t>(cull.ScreenSizeScale) };
         const std::array<nri::Descriptor*, 2> space8SRVs = { instancesBuffer.GetSRV(), geometryArena.GetSRV() };
-        const std::array<nri::Descriptor*, 7> space8DefSRVs = {
+        const std::array<nri::Descriptor*, 8> space8DefSRVs = {
             activeDeformedArena.GetSRV(),
             vgPageTable.GetSRV(),
             vgGroupMask.GetSRV(),
             vgClusterMap.GetSRV(),
             vgGroupMap.GetSRV(),
             vgInstStream.GetSRV(),
-            activeFoliageMeta.GetSRV()
+            activeFoliageMeta.GetSRV(), activeCull.GetSRV()
         };
 
         nri::Descriptor* failSRV = m_FailOpenHiZTex.GetSRV();
@@ -728,8 +767,10 @@ namespace Kite {
             const RHI::RHIBuffer& activeFoliageMeta =
                 (foliageMeta && foliageMeta->IsValid()) ? *foliageMeta : m_DummyFoliageMetaBuf;
             ok = graph.DeclareBuffer(
-                passName, activeFoliageMeta.AcquireLease(),
-                RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+                passName, m_ActiveFoliageMetaLease.IsLive() ? m_ActiveFoliageMetaLease : activeFoliageMeta.AcquireLease(),
+                RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
+                graph.DeclareBuffer(passName, m_ActiveCullMetaLease.IsLive() ? m_ActiveCullMetaLease :
+                    m_NeutralCullMeta.AcquireLease(), RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
         }
         if (ok) {
             auto declVGRead = [&](const RHI::RHIBuffer& buf) -> bool {

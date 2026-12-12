@@ -40,3 +40,5 @@ def check(shader, entry, binding):
 
 if __name__ == "__main__":
     check("GPUFrustumLODCull.hlsl", "EvaluateAndBlockScanCS", 3)
+    check("BVHTraverseLevel.hlsl", "CSSeedRootQueue", 25)
+    check("BVHTraverseLevel.hlsl", "ClusterDAGInstancePreCullCS", 25)

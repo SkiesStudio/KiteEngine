@@ -1,5 +1,8 @@
 #include <Kite/ClusterDAGData.hpp>
 #include <Kite/GPUIndirectCuller.hpp>
+#include <Kite/GPUClusterDAGSelector.hpp>
+#include <Kite/GPUClusterCuller.hpp>
+#include <array>
 #include <Kite/JobSystem.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -139,6 +142,119 @@ namespace {
         check(false, {0, 1, 2, 4, 5});
     }
 
+    struct DAGResult {
+        std::array<uint32_t, 16> Counters{};
+        DAGCutTelemetry Cut{};
+        std::vector<VisDrawRecord> Draws;
+        std::vector<GPUSelectedCluster> Clusters;
+        std::vector<nri::DrawIndexedDesc> Args;
+    };
+
+    DAGResult Select(GPUClusterDAGSelector& selector, const RHIBuffer& arena, const RHIBuffer& instances,
+                     const DAGCutConstants& cut, std::span<const DAGInstanceInput> inputs,
+                     const DAGInstanceCullOptions& cull, ConservativeHiZPyramid* pyramid = nullptr) {
+        if (!selector.Prepare(cut, inputs, arena, instances, pyramid, nullptr, nullptr, 2, nullptr, cull))
+            throw std::runtime_error(selector.GetDiagnostic());
+        RHICommandBuffer cmd;
+        Require(cmd.Init() && cmd.Begin(), "begin DAG");
+        if (!selector.RecordSelect(cmd) || (pyramid && !selector.RecordSelectPhase2(cmd)))
+            throw std::runtime_error(selector.GetDiagnostic());
+        DAGResult result;
+        RHIBuffer readback;
+        RHIBufferDesc desc{};
+        desc.Size = sizeof(result.Counters);
+        desc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        Require(readback.Init(desc), "DAG counters readback");
+        auto* counts = selector.GetQueueCountsBuffer()->GetNative();
+        cmd.TransitionBuffer(counts, RHIAccess::ShaderResourceStorage, RHIAccess::CopySource,
+                             RHIPipelineStage::ComputeShader, RHIPipelineStage::Copy);
+        cmd.CopyBuffer(*readback.GetNative(), 0, *counts, sizeof(DAGQueueRoutingTelemetry), desc.Size);
+        cmd.TransitionBuffer(counts, RHIAccess::CopySource, RHIAccess::ShaderResourceStorage,
+                             RHIPipelineStage::Copy, RHIPipelineStage::ComputeShader);
+        Require(cmd.End() && cmd.Submit() && RHIDevice::Get().WaitIdle(), "submit DAG");
+        selector.StampCompletion({});
+        auto* src = static_cast<const uint32_t*>(readback.Map());
+        Require(src, "map seed telemetry");
+        std::copy_n(src, result.Counters.size(), result.Counters.data());
+        readback.Unmap();
+        Require(selector.ReadbackSelection(result.Cut, result.Clusters, result.Draws, result.Args), "DAG readback");
+        return result;
+    }
+
+    void CheckSeeds() {
+        GPUClusterDAGSelector selector;
+        GPUClusterDAGSelectorDesc sd{};
+        sd.MaxInstances = 256;
+        sd.MaxOutputClusters = 256;
+        if (!selector.Init(sd)) throw std::runtime_error(selector.GetDiagnostic());
+        UnifiedGeometryArena arena;
+        UnifiedGeometryArenaDesc desc{};
+        desc.InitialCapacityBytes = 1024u * 1024u;
+        Require(arena.Init(desc), "DAG arena");
+        auto mesh = MakeTriangle();
+        RenderWorld world;
+        auto& rec = world.MeshTable.emplace_back();
+        rec.NativeMesh = mesh;
+        rec.NativeView = mesh->CaptureView();
+        std::vector<DAGInstanceInput> inputs;
+        std::vector<uint32_t> expected;
+        for (uint32_t i = 0; i < 130; ++i) {
+            auto& m = world.Meshes.emplace_back();
+            m.EntityID = i + 1;
+            m.MeshIndex = 0;
+            m.WorldTransform[3].z = -10;
+            m.MaxDrawDistance = i % 3 ? 8.0f : 12.0f;
+            auto& input = inputs.emplace_back();
+            input.InstanceIndex = 129 - i;
+            input.MaterialIndex = 1000 + i;
+            input.PartitionBase = 2000 + i;
+            input.ForceDiscreteLOD = 1;
+            input.Reserved1 = 0x80000000u;
+            if (input.InstanceIndex % 3 == 0) expected.push_back(input.InstanceIndex);
+        }
+        std::sort(expected.begin(), expected.end());
+        GPUInstanceStream stream;
+        Require(stream.Init(), "DAG stream");
+        DAGCutConstants cut{};
+        cut.FlagsAndArena.x = kDAGCutFlagEnableFrustum;
+        const auto vp = glm::perspectiveZO(glm::radians(60.0f), 1.0f, 300.f, 0.1f);
+        PackMatrixColumns(vp, cut.ViewProjCol0, cut.ViewProjCol1, cut.ViewProjCol2, cut.ViewProjCol3);
+        for (int pass = 0; pass < 2; ++pass) {
+            if (pass) {
+                for (auto& m : world.Meshes) m.MaxDrawDistance = 2;
+                expected.clear();
+            }
+            RHICommandBuffer cmd;
+            Require(cmd.Init() && cmd.Begin(), "begin upload");
+            const auto slice = stream.BeginUploadSlice(world, &arena, nullptr, &cmd);
+            Require(slice.Valid && slice.InstanceCount == 130 && cmd.End() && cmd.Submit() &&
+                    RHIDevice::Get().WaitIdle(), "upload DAG instances");
+            for (auto mode : {DAGSeedStrategy::Fused, DAGSeedStrategy::Compact}) {
+                DAGInstanceCullOptions opt{slice.CullMetaBuffer, mode};
+                auto result = Select(selector, *arena.GetBuffer(), *slice.Buffer, cut, inputs, opt);
+                auto& counts = result.Counters;
+                std::vector<uint32_t> actual;
+                for (size_t i = 0; i < result.Draws.size(); ++i) {
+                    const auto& d = result.Draws[i];
+                    actual.push_back(d.InstanceIndex);
+                    Require(d.MaterialIndex == 1129 - d.InstanceIndex &&
+                        d.PartitionID == 2129 - d.InstanceIndex + i &&
+                        result.Clusters.at(i).InstanceIndex == d.InstanceIndex, "lost original DAG identity");
+                }
+                std::sort(actual.begin(), actual.end());
+                const bool compact = mode == DAGSeedStrategy::Compact;
+                std::cout << "M50 seed compact=" << compact << " inputs=" << counts[0]
+                          << " distance=" << counts[1] << " roots=" << counts[5]
+                          << " seedGroups=" << counts[11] << " draws=" << actual.size() << '\n';
+                const uint32_t seeded = uint32_t(compact ? expected.size() : inputs.size());
+                Require(actual == expected && counts[0] == 130 && counts[1] == 130 - expected.size() &&
+                    counts[4] == expected.size() && counts[5] == 0 && counts[11] == (seeded + 63) / 64 &&
+                    counts[13] == seeded && result.Args.size() == actual.size(), "seed parity and empty dispatch");
+            }
+            stream.AbandonSlice(slice);
+        }
+    }
+
     void RunGPU(std::string_view backend) {
         Require(backend == "D3D12" || backend == "Vulkan", "backend");
         JobSystem::Init(4);
@@ -158,6 +274,7 @@ namespace {
         } cleanup;
         Require(RHIShaderCompiler::Get().Init(), "compiler init");
         CheckIndirect();
+        CheckSeeds();
         std::cout << "M50 GPU " << backend << " PASS\n";
     }
 

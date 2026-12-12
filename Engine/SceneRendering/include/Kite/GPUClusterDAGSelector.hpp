@@ -23,6 +23,16 @@ namespace Kite {
 
     class ConservativeHiZPyramid;
 
+    enum class DAGSeedStrategy : uint32_t { Fused, Compact };
+
+    struct DAGInstanceCullOptions {
+        const RHI::RHIBuffer* Metadata = nullptr;
+        DAGSeedStrategy Strategy = DAGSeedStrategy::Fused;
+        float DefaultMinScreenSizePx = 0.0f;
+        float DistanceScale = 1.0f;
+        float ScreenSizeScale = 1.0f;
+    };
+
     struct GPUClusterDAGSelectorDesc {
         uint32_t MaxInstances = 4096u;
         uint32_t MaxOutputClusters = 16384u;
@@ -68,7 +78,8 @@ namespace Kite {
                               const RHI::RHIBuffer* deformedArena = nullptr,
                               const VirtualGeometrySceneBindings* vgBindings = nullptr,
                               uint32_t maxActiveBVHDepth = kClusterDAGBVHMaxDepth,
-                              const RHI::RHIBuffer* foliageMeta = nullptr);
+                              const RHI::RHIBuffer* foliageMeta = nullptr,
+                              const DAGInstanceCullOptions& cull = {});
 
         KITE_API bool DeclareSelectTextures(RenderGraph& graph,
                                             std::string_view passName,
@@ -184,6 +195,14 @@ namespace Kite {
         RHI::RHIPipelineLayout m_TraverseLayout;
         RHI::RHIShaderBytecode m_ClearCS;
         RHI::RHIShaderBytecode m_SeedRootsCS;
+        RHI::RHIShaderBytecode m_PreCullCS, m_PrefixCS, m_ScatterCS;
+        nri::Pipeline* m_PreCullPSO = nullptr;
+        nri::Pipeline* m_PrefixPSO = nullptr;
+        nri::Pipeline* m_ScatterPSO = nullptr;
+        GPUBVHTraversePushConstants m_SeedPush{};
+        RHI::RHIBuffer m_NeutralCullMeta;
+        RHI::RHIResourceLease m_ActiveCullMetaLease;
+        nri::Buffer* m_ActiveCullMetaNative = nullptr;
         RHI::RHIShaderBytecode m_PreparePhase2CS;
         RHI::RHIShaderBytecode m_SeedPhase2CS;
         RHI::RHIShaderBytecode m_PrepArgsCS;

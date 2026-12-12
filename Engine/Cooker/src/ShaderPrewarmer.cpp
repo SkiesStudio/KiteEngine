@@ -396,6 +396,9 @@ namespace Kite {
                 } },
                 { "BVHTraverseLevel.hlsl", {
                     { "CSClear", S::Compute },
+                    { "ClusterDAGInstancePreCullCS", S::Compute },
+                    { "CSInstancePrefix", S::Compute },
+                    { "CSInstanceScatter", S::Compute },
                     { "CSSeedRootQueue", S::Compute },
                     { "CSPreparePhase2", S::Compute },
                     { "CSSeedPhase2Queue", S::Compute, { { "KITE_BVH_TRAVERSE_PASS", "1" } } },

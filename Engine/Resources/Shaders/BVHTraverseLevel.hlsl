@@ -1,5 +1,5 @@
 #include "KiteDepthCommon.hlsli"
-#include "GPUInstanceCommon.hlsli"
+#include "GPUInstancePreCull.hlsli"
 #include "ClusterDAGCommon.hlsli"
 #include "VirtualGeometryStreamingCommon.hlsli"
 
@@ -32,6 +32,9 @@ struct BVHTraversePushConstants_t {
 #define u_LevelPass     (g_BVHPush.LevelPass)
 #define u_MaxQueueNodes (g_BVHPush.MaxQueueNodes)
 #define u_Phase         (g_BVHPush.Phase)
+#define u_Pad0          (g_BVHPush.Pad0)
+#define u_Pad1          (g_BVHPush.Pad1)
+#define u_Pad2          (g_BVHPush.Pad2)
 #else
 cbuffer BVHTraversePushConstants : register(b0, space0) {
     uint u_SrcQueue;
@@ -76,6 +79,8 @@ StructuredBuffer<uint>                   g_VGClusterPageMap    : register(t21, s
 StructuredBuffer<uint>                   g_VGGroupPageMap      : register(t22, space8);
 StructuredBuffer<GPUInstanceStreamingDesc> g_VGInstanceStreaming : register(t23, space8);
 StructuredBuffer<GPUFoliageInstanceMeta>   g_FoliageMeta         : register(t24, space8);
+
+StructuredBuffer<GPUInstanceCullMeta> g_CullMeta : register(t25, space8);
 
 float KiteLoadHiZMip(uint mip, uint2 coord) {
     int3 p = int3(int2(coord), 0);
@@ -381,6 +386,7 @@ void CSClear(uint3 tid : SV_DispatchThreadID) {
         g_OutIndirectCounts[idx] = 0u;
         g_QueueCounts[idx] = 0u;
     }
+    if (idx >= 16u && idx < 32u) g_QueueCounts[idx] = 0u;
     if (idx < 6u) {
         GPUBVHDispatchArg zeroDisp;
         zeroDisp.DispatchX = 0u;
@@ -410,34 +416,21 @@ void CSClear(uint3 tid : SV_DispatchThreadID) {
     }
 }
 
+#endif
+#include "ClusterDAGInstancePreCull.hlsl"
+
 [numthreads(64, 1, 1)]
 void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
-    uint idx = tid.x;
     DAGCutConstants cut = g_CutConstants[0];
-    if (idx >= cut.Budgets.x) {
-        return;
-    }
-
-    InterlockedAdd(g_OutIndirectCounts[1], 1u);
+    if ((tid.x & 63u) == 0u) InterlockedAdd(g_QueueCounts[M50_SEED_GROUPS], 1u);
+    const bool compacted = u_LevelPass == 1u;
+    if (tid.x >= (compacted ? g_QueueCounts[M50_COMPACTED] : cut.Budgets.x)) return;
+    InterlockedAdd(g_QueueCounts[M50_SEED_THREADS], 1u);
+    uint idx = tid.x;
+    if (compacted) idx = g_QueueCounts[KiteIDBase(cut.Budgets.x) + tid.x];
     DAGInstanceInput inp = g_DAGInputs[idx];
     GPUInstanceData inst = g_Instances[inp.InstanceIndex];
-
-    if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
-        GPUFoliageInstanceMeta fmeta = g_FoliageMeta[inp.InstanceIndex];
-        if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u) {
-            float maxDist = (fmeta.NaniteMaxDistance > 0.0f) ? fmeta.NaniteMaxDistance : fmeta.CullDistance;
-            if (maxDist > 0.0f) {
-                float dist = length(inst.WorldBoundsSphere.xyz - cut.CameraPosAndNear.xyz);
-                if (dist >= maxDist) {
-                    return;
-                }
-            }
-        }
-    }
-
-    if (!KiteBVHFrustumTestLocalAABB(cut, inst, inst.LocalBoundsMinAndScale.xyz, inst.LocalBoundsMaxAndPad.xyz)) {
-        return;
-    }
+    if (!compacted && !KiteAdmitInstance(cut, idx, inp, inst)) return;
 
     uint hierOff = inst.ClusterAndReserved.y;
     uint hierSize = inst.ClusterAndReserved.z;
@@ -472,6 +465,7 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
                     return;
                 }
                 PushQueueNode(0u, idx, bh.RootBVHNodeIndex, u_MaxQueueNodes);
+                InterlockedAdd(g_QueueCounts[M50_ROOTS], 1u);
                 return;
             }
         } else if (magic == KITE_CDAG_MAGIC && hierSize >= 192u) {
@@ -489,6 +483,7 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
             if (validHier) {
                 InterlockedAdd(g_OutIndirectCounts[2], 1u);
                 uint chunkCount = (hdr.NodeCount + 3u) >> 2u;
+                InterlockedAdd(g_QueueCounts[M50_ROOTS], chunkCount);
                 for (uint c = 0u; c < chunkCount; ++c) {
                     PushQueueNode(0u, idx, KITE_BVH_QUEUE_LEGACY_CDAG_BIT | (c * 4u), u_MaxQueueNodes);
                 }
@@ -614,6 +609,7 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
     }
 }
 
+#if !defined(KITE_BVH_TRAVERSE_PASS)
 [numthreads(1, 1, 1)]
 void CSPreparePhase2() {
     g_QueueCounts[0] = 0u;
