@@ -3814,6 +3814,7 @@ set_tests_properties(KiteM49TerrainScorecardTests_GPU PROPERTIES LABELS "plugins
 
 add_executable(KiteM50CullingContractsAndBroadphaseTests
     src/Test_M50CullingContractsAndBroadphase.cpp
+    src/Test_M50CullingScale.cpp
 )
 target_link_libraries(KiteM50CullingContractsAndBroadphaseTests PRIVATE Kite::Engine)
 if(KITE_BUILD_SHARED_ENGINE)
@@ -3828,6 +3829,15 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM50CullingContractsAndBroadphaseTests PROPERTIES LABELS "world;cpu;m50" TIMEOUT 120)
+foreach(layout IN ITEMS dense sparse large)
+    add_test(
+        NAME KiteM50CullingContractsAndBroadphaseTests_${layout}
+        COMMAND KiteM50CullingContractsAndBroadphaseTests --scale ${layout}
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(KiteM50CullingContractsAndBroadphaseTests_${layout}
+        PROPERTIES LABELS "world;cpu;m50;scale" RUN_SERIAL TRUE TIMEOUT 120)
+endforeach()
 
 add_executable(KiteM51MaterialContractsAndImporterTests
     src/Test_M51MaterialContractsAndImporter.cpp

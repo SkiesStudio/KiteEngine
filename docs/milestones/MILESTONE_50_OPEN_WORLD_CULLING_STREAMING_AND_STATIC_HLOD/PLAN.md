@@ -253,7 +253,7 @@ Keep the checklist and checkpoint status together. Check a box only after record
 
 ## 3. Requirement traceability
 
-The labels below map to the four planned executable targets. Each target has a CPU entry. GPU-capable executables also register distinct validation cases for D3D12 and Vulkan. Use CTest labels `m50` plus `cpu` or `gpu`. CPU test names equal their executable names. B and D each register the suffixes `_GPU_D3D12` and `_GPU_Vulkan`. Keep routine smoke runs short and opt into the full release workloads separately.
+The labels below map to the four planned executable targets. Each target has a CPU entry. GPU-capable executables also register distinct validation cases for D3D12 and Vulkan. Use CTest labels `m50` plus `cpu` or `gpu`. The base CPU test names equal their executable names. From commit 06, suite A also has three mandatory serial CPU cases with suffixes `_dense`, `_sparse` and `_large`. Each creates 100,000 mesh entities and exercises all three camera positions. B and D each register the suffixes `_GPU_D3D12` and `_GPU_Vulkan`. Keep routine smoke runs short and opt into the full release workloads separately.
 
 | Suite | Executable | Fixture owner |
 |---|---|---|
@@ -340,6 +340,11 @@ function Invoke-KiteM50Suite {
     param([string]$Target, [switch]$Gpu)
     Invoke-KiteM50Checked cmake --build build --config Debug -j 8 --target $Target
     Invoke-KiteM50Checked ctest --test-dir build -C Debug -L '^cpu$' -j 8 --no-tests=error --output-on-failure -R "^${Target}$"
+    if ($Target -eq 'KiteM50CullingContractsAndBroadphaseTests') {
+        foreach ($layout in 'dense','sparse','large') {
+            Invoke-KiteM50Checked ctest --test-dir build -C Debug -L '^cpu$' -j 8 --no-tests=error --output-on-failure -V -R "^${Target}_${layout}$"
+        }
+    }
     if ($Gpu) {
         Invoke-KiteM50Checked cmake --build build --config Release -j 8 --target $Target
         $suffixes = if ($Target -like 'KiteM50*') { '_GPU_D3D12','_GPU_Vulkan' } else { '_GPU' }
@@ -432,6 +437,9 @@ function Invoke-KiteM50Release {
             'KiteM50GPUInstancePreCullTests'
             'KiteM50WorldPartitionStreamingTests'
             'KiteM50OpenWorldScaleScorecardTests'
+            'KiteM50CullingContractsAndBroadphaseTests_dense'
+            'KiteM50CullingContractsAndBroadphaseTests_sparse'
+            'KiteM50CullingContractsAndBroadphaseTests_large'
         )
         $gpu = foreach ($suite in $cpu[1],$cpu[3]) {
             "${suite}_GPU_D3D12"

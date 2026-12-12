@@ -500,7 +500,9 @@ namespace {
     }
 }
 
-int main() {
+void RunM50Scale(std::string_view layout);
+
+int main(int argc, char** argv) {
     Kite::RegisterCoreEngineSubsystems();
     std::string error;
     if (!Kite::EngineSubsystemRegistry::Get().InitAll(&error)) {
@@ -509,13 +511,18 @@ int main() {
     }
     int result = 0;
     try {
-        TestWorldRoundTrip();
-        TestLegacyAndInvalidWorlds();
-        TestMeshAndProxy();
-        TestProjectAndTelemetry();
-        TestCandidateUnion();
-        TestProjectedBounds();
-        TestConservativeDeformation();
+        if (argc == 3 && std::string_view(argv[1]) == "--scale") {
+            RunM50Scale(argv[2]);
+        } else {
+            Require(argc == 1, "Expected --scale dense, sparse or large");
+            TestWorldRoundTrip();
+            TestLegacyAndInvalidWorlds();
+            TestMeshAndProxy();
+            TestProjectAndTelemetry();
+            TestCandidateUnion();
+            TestProjectedBounds();
+            TestConservativeDeformation();
+        }
     } catch (const std::exception& e) {
         std::cerr << "[M50] FAIL " << e.what() << '\n';
         result = 1;
