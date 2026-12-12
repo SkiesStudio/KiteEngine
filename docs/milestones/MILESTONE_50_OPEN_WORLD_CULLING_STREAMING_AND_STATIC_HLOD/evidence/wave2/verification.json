@@ -1,0 +1,211 @@
+{
+  "date": "2026-12-12",
+  "platform": "Windows x64",
+  "configuration": "Debug CTest and Release static Runtime",
+  "steps": [
+    {
+      "step": 15,
+      "commit": "e6e8aa76",
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50WorldPartitionStreamingTests": 0.17
+      }
+    },
+    {
+      "step": 16,
+      "commit": "d0ad911f",
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50WorldPartitionStreamingTests": 0.24
+      }
+    },
+    {
+      "step": 17,
+      "commit": "cf014629",
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50WorldPartitionStreamingTests": 0.29
+      }
+    },
+    {
+      "step": 18,
+      "commit": "c7944d45",
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50WorldPartitionStreamingTests": 0.23
+      }
+    },
+    {
+      "step": 19,
+      "commit": "289b1326",
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50WorldPartitionStreamingTests": 0.35
+      }
+    },
+    {
+      "step": 20,
+      "commit": "41c74743",
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50WorldPartitionStreamingTests": 0.31,
+        "M43WorldPartitionAndGridTests": 0.33
+      }
+    },
+    {
+      "step": 21,
+      "commit": "a1f540bc",
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50WorldPartitionStreamingTests": 0.18
+      }
+    },
+    {
+      "step": 22,
+      "commit": "3bcc0125",
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50WorldPartitionStreamingTests": 1.19
+      },
+      "receipt": {
+        "packageEntryCount": 993,
+        "packageSizeBytes": 35552791,
+        "shadersPrewarmed": 839,
+        "derivedCacheHits": 833,
+        "derivedCacheMisses": 6,
+        "verifiedPackageIntegrity": true,
+        "verifiedRuntimeContent": true,
+        "packageSHA256": "d9697f3754df52ef2267971c964d441a1442d85b2fdd0e4f7981d23b74c714a6",
+        "runtimeExeSHA256": "60b06e5876d55d98ee6582eb1b27a1dd9c1956ad1b31a7aeab0678b53c75cbf1",
+        "cookManifestSHA256": ""
+      },
+      "processes": [
+        {
+          "case": "world_partition-export",
+          "exit": 0,
+          "expected": 0
+        },
+        {
+          "case": "world_partition-packaged-preflight",
+          "exit": 0,
+          "expected": 0
+        },
+        {
+          "case": "world_partition-imports",
+          "exit": 0,
+          "expected": 0
+        },
+        {
+          "case": "world_partition-dx12",
+          "exit": 0,
+          "expected": 0
+        },
+        {
+          "case": "world_partition-vulkan",
+          "exit": 0,
+          "expected": 0
+        },
+        {
+          "case": "world_partition-cells",
+          "exit": 0,
+          "expected": 0,
+          "output": [
+            "WORLD_PARTITION strict=1 cells=25 store_only=1"
+          ]
+        },
+        {
+          "case": "world_partition-missing-package",
+          "exit": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "step": 23,
+      "commit": "62cf3d6e",
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50WorldPartitionStreamingTests": 0.3
+      }
+    },
+    {
+      "step": 24,
+      "commit": "f08e5d9b",
+      "architecture": "PASS",
+      "testsPassedSeconds": {
+        "KiteM50WorldPartitionStreamingTests": 0.38,
+        "M43WorldPartitionAndGridTests": 0.33
+      },
+      "receipt": {
+        "packageEntryCount": 993,
+        "packageSizeBytes": 35553544,
+        "shadersPrewarmed": 839,
+        "derivedCacheHits": 839,
+        "derivedCacheMisses": 0,
+        "verifiedPackageIntegrity": true,
+        "verifiedRuntimeContent": true,
+        "packageSHA256": "e95131716626db2f1c8ed5280cc8e6d801c5dc39707aacbfa60250599cbec654",
+        "runtimeExeSHA256": "7f8a214c23a3cec119de5fbcfb85cfdeb81700804f85c51c47671327c2060052",
+        "cookManifestSHA256": ""
+      },
+      "processes": [
+        {
+          "case": "world_partition-export",
+          "exit": 0,
+          "expected": 0
+        },
+        {
+          "case": "world_partition-packaged-preflight",
+          "exit": 0,
+          "expected": 0
+        },
+        {
+          "case": "world_partition-imports",
+          "exit": 0,
+          "expected": 0
+        },
+        {
+          "case": "world_partition-dx12",
+          "exit": 0,
+          "expected": 0
+        },
+        {
+          "case": "world_partition-vulkan",
+          "exit": 0,
+          "expected": 0
+        },
+        {
+          "case": "world_partition-cells",
+          "exit": 0,
+          "expected": 0,
+          "output": [
+            "WORLD_PARTITION strict=1 cells=25 store_only=1"
+          ]
+        },
+        {
+          "case": "world_partition-save",
+          "exit": 0,
+          "expected": 0,
+          "output": [
+            "WORLD_RECOVERY visits=400 generation=1 drained=1 mode=2",
+            "WORLD_PARTITION strict=1 cells=400 store_only=1"
+          ]
+        },
+        {
+          "case": "world_partition-restore",
+          "exit": 0,
+          "expected": 0,
+          "output": [
+            "WORLD_RECOVERY visits=400 generation=1 drained=1 mode=3",
+            "WORLD_PARTITION strict=1 cells=400 store_only=1"
+          ]
+        },
+        {
+          "case": "world_partition-missing-package",
+          "exit": 1,
+          "expected": 1
+        }
+      ]
+    }
+  ]
+}

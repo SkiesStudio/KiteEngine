@@ -1,6 +1,6 @@
 # Milestone 50 — Open-World 5-Tier Culling, Live World Partition Streaming & Static Mesh HLOD Plan
 
-**Status — In progress.** Phase 79.0–79.3 · 4 release waves · 8 batches · 16 checkpoints · [32 planned commits](#implementation-commits) · 12 canonical requirements. The [implementation log](IMPLEMENTATION_LOG.md) records Wave 0 and Wave 1 through M50-COMMIT-14. Wave 2 starts at M50-COMMIT-15. Release gates remain open. The [architecture](ARCHITECTURE.md) specifies behavior. The [release decision](#release-decision) defines when M50 can be called complete.
+**Status — In progress.** Phase 79.0–79.3 · 4 release waves · 8 batches · 16 checkpoints · [32 planned commits](#implementation-commits) · 12 canonical requirements. The [implementation log](IMPLEMENTATION_LOG.md) records Waves 0–2 through M50-COMMIT-24, including the [Strict VFS verification](evidence/wave2/verification.json). Wave 3 starts at M50-COMMIT-25. Release gates remain open. The [architecture](ARCHITECTURE.md) specifies behavior. The [release decision](#release-decision) defines when M50 can be called complete.
 
 ## 1. Outcome and scope
 
@@ -54,6 +54,13 @@ Each checkpoint has one accountable subsystem, a measurable exit and a reproduci
 - [x] **M50-B2.2** · C50-04–06 · Tests. Complete `KiteM50GPUInstancePreCullTests` and its GPU cases introduced in 07–08. Run the 100K rejection, all-visible and capacity fixtures below on D3D12 and Vulkan. Archive an A/B comparison including barriers, transfers and fallback work. Select the safe path with the lowest measured end-to-end cost. No final reject may emit traversal roots, selected clusters or fallback draws. Pass the ABI, shader and image gates.
 
 ### Wave 2 — Live streaming, saves, cooking and Editor safety
+
+**Implementation and acceptance.** The ten commits below deliver the current implementation. [Suite C and the packaged fixture](IMPLEMENTATION_LOG.md#wave-2-verification) cover cell discovery, hierarchy publication, edits, eviction and recovery. The checklist for individual commits tracks delivery. Checkpoints remain open wherever a required integration or release workload still needs evidence.
+
+- C1.1 covers complete hierarchies and injected failures. Production subsystem receipt coverage and the mutation time budget still need a full-scene run.
+- C1.2 covers the source API, keyed region edits and a disposable Play copy. A driven vehicle, actual plugin unload, the Editor walkthrough and per-user save controls remain open.
+- C2.1 covers the deterministic fixtures, v1 regression, cancellation at the final publication boundary and Strict VFS. Complete dependency closure across production content and mandatory plugin providers remain open.
+- C2.2 covers the packaged grid with two layers, an unavailable optional plugin, rigid bodies and fresh-process restore. The delayed representation test uses an injected provider. A continuous high-speed route with the complete subsystem inventory remains open.
 
 - [ ] **M50-C1.1** · C50-07 · [WorldPartitionSystem](../../../Engine/Scene/src/WorldPartitionSystem.cpp). Build the sparse index, multi-source scheduler, reservations, cancellable worker reads and transaction state machine. Land inactive staging, two-pass UUID binding, readiness receipts and bounded teardown separately. Use synthetic two-cell payloads before Cooker integration. Inject failure at every transition, including duplicate UUIDs, scene reload, out-of-order reads and shutdown during activation. Verify exactly-once subsystem cleanup and no partial publication.
 - [ ] **M50-C1.2** · C50-08 · Scene, Runtime and Editor. Wire one tick owner, CameraDirector fallback, source and layer controls, destination readiness, pins and plugin adapters. Add persistence codecs, movement between owners, tombstones, save generations and restore. Isolate Play and preview state. Test a vehicle crossing a loading boundary, two distant sources, persistent and resettable objects, a soft reference losing its target, partial-region Save As, failed save, undo and Play Exit.
@@ -164,23 +171,23 @@ Keep the checklist and checkpoint status together. Check a box only after record
 
 **Live ownership and persistence**
 
-- [ ] **M50-COMMIT-15** · M50-C1.1 · Requires 02 · `Invoke-KiteM50Step 15`
+- [x] **M50-COMMIT-15** · M50-C1.1 · Requires 02 · `Invoke-KiteM50Step 15`
   - `feat(m50): schedule sources and reserve cell budgets`
   - Scene — `WorldPartitionSystem.hpp`, `WorldPartitionSystem.cpp`, `Tests/CMakeLists.txt`
   - **Acceptance.** Create suite C with synthetic cells. Two sources, pins, layer changes and pressure produce the expected stable priority order. No pinned eviction, double charging or repeated load loop.
-- [ ] **M50-COMMIT-16** · M50-C1.1 · Requires 15 · `Invoke-KiteM50Step 16`
+- [x] **M50-COMMIT-16** · M50-C1.1 · Requires 15 · `Invoke-KiteM50Step 16`
   - `feat(m50): stage cancellable world partition reads`
   - Scene — `WorldPartitionSystem.cpp`, `WorldPartitionSystem_Staging.cpp`
   - **Acceptance.** Inject reordered reads, duplicate callbacks, corruption, reload and shutdown. Reject stale completions, release every reservation and prove the live registry is unchanged before publication.
-- [ ] **M50-COMMIT-17** · M50-C1.1 · Requires 16 · `Invoke-KiteM50Step 17`
+- [x] **M50-COMMIT-17** · M50-C1.1 · Requires 16 · `Invoke-KiteM50Step 17`
   - `feat(m50): publish and retire owned groups transactionally`
   - Scene — `WorldPartitionSystem_Lifecycle.cpp`, `Scene.cpp`, `ScenePhysicsBridge.cpp`, `SceneNavigationBridge.cpp`, `SceneAudioBridge.cpp`
   - **Acceptance.** Exercise every failure boundary including duplicate UUIDs. Verify two-pass binding, capped spawns and retirements, zero partial publication and one matching release for each subsystem registration.
-- [ ] **M50-COMMIT-18** · M50-C1.2 · Requires 17 · `Invoke-KiteM50Step 18`
+- [x] **M50-COMMIT-18** · M50-C1.2 · Requires 17 · `Invoke-KiteM50Step 18`
   - `feat(m50): connect runtime streaming and isolated editor preview`
   - Runtime, Scene and Editor — `RuntimeLayer.cpp`, `CameraDirector.cpp`, `EditorSession.cpp`, `PlayModeController.cpp`
   - **Acceptance.** One tick owner handles camera fallback, source removal and teleport rollback. Check vehicle support, plugin leases, soft links and Play Exit. Save As and undo must preserve unedited regions in the two-cell fixture.
-- [ ] **M50-COMMIT-19** · M50-C1.2 · Requires 18 · `Invoke-KiteM50Step 19`
+- [x] **M50-COMMIT-19** · M50-C1.2 · Requires 18 · `Invoke-KiteM50Step 19`
   - `feat(m50): journal world changes across ownership transfers`
   - Scene and Runtime — `WorldPartitionSystem_Persistence.cpp`, `SceneSerializer.cpp`, `RuntimeLayer.cpp`
   - **Acceptance.** Move an actor, destroy a collectible, evict, save and restart. Verify one owner, retained tombstone and resettable defaults. Simulate full storage, an interrupted write and an incompatible save without losing the last good generation.
@@ -189,23 +196,23 @@ Keep the checklist and checkpoint status together. Check a box only after record
 
 **Files, cooking and recovery**
 
-- [ ] **M50-COMMIT-20** · M50-C2.1 · Requires 15 · `Invoke-KiteM50Step 20`
+- [x] **M50-COMMIT-20** · M50-C2.1 · Requires 15 · `Invoke-KiteM50Step 20`
   - `feat(m50): version cell records and retain legacy readers`
   - Core — `WorldPartitionContainer.hpp`, `WorldPartitionContainer.cpp`
   - **Acceptance.** Round-trip WPAR v2 with checked bounds and hashes. Read the original v1 payload without auto-spawning. Reject bad lengths, unknown mandatory sections and mismatched identities before publication.
-- [ ] **M50-COMMIT-21** · M50-C2.1 · Requires 20 · `Invoke-KiteM50Step 21`
+- [x] **M50-COMMIT-21** · M50-C2.1 · Requires 20 · `Invoke-KiteM50Step 21`
   - `feat(m50): partition authored groups into deterministic manifests`
   - Cooker — `WorldPartitionBuilder.cpp`, `CookGraphBuilder.cpp`, `ProjectCooker.cpp`
   - **Acceptance.** Shuffle enumeration twice and require identical canonical hashes. Test negative boundaries, spanning prefab, hard-reference promotion, duplicate ownership, missing plugins and two worlds with equal coordinates.
-- [ ] **M50-COMMIT-22** · M50-C2.1 · Requires 21 and 19 · `Invoke-KiteM50Step 22`
+- [x] **M50-COMMIT-22** · M50-C2.1 · Requires 21 and 19 · `Invoke-KiteM50Step 22`
   - `feat(m50): package revisioned worlds for strict VFS`
   - Cooker and export tools — `ProjectCooker.cpp`, `scripts/verify_runtime_export.py`
   - **Acceptance.** Add the world_partition export case. Inspect KTPK v2 store-only entries, dependencies and actual player reads without loose sources. A cancelled publish leaves the previous generation bootable.
-- [ ] **M50-COMMIT-23** · M50-C2.2 · Requires 22 · `Invoke-KiteM50Step 23`
+- [x] **M50-COMMIT-23** · M50-C2.2 · Requires 22 · `Invoke-KiteM50Step 23`
   - `test(m50): verify state recovery and partial editing under faults`
   - Tests and Editor — `Test_M50WorldPartitionStreaming.cpp`, `EditorSession.cpp`, `PlayModeController.cpp`
   - **Acceptance.** Replay load failures, half budgets, pins and save conflicts on cooked content. Compare UUIDs, links, passive sections, undo, dirty flags and handles across unload, partial Save As and Play Exit.
-- [ ] **M50-COMMIT-24** · M50-C2.2 · Requires 23 · `Invoke-KiteM50Step 24`
+- [x] **M50-COMMIT-24** · M50-C2.2 · Requires 23 · `Invoke-KiteM50Step 24`
   - `test(m50): verify packaged traversal and fresh-process recovery`
   - Tests and export tools — `Test_M50WorldPartitionStreaming.cpp`, `scripts/verify_runtime_export.py`
   - **Acceptance.** Finish the 5 × 5 packaged loop, remote jumps and restart with real subsystem inventory. Require no leaked receipts, no lost state and no unsafe spawn. Exercise delayed readiness using a test proxy.
@@ -271,9 +278,9 @@ The labels below map to the four planned executable targets. Each target has a C
 | `C50-04` | GPU ABI, full/delta parity and indirect instance culling | M50-B1.1, M50-B2.2 | §4.2 | B | B passed |
 | `C50-05` | Real BVH seed rejection, two-phase recovery, VSM and overflow | M50-B1.2, M50-B2.2 | §4.2 | B, D | B passed, D pending |
 | `C50-06` | Reconciled GPU counters and safe optional transitions | M50-B2.1, M50-B2.2 | §4.2, §4.4 | B, D | B passed, D pending |
-| `C50-07` | Bounded activation, failure recovery and complete retirement | M50-C1.1, M50-C2.2 | §4.3.2–4.3.3 | C, D | Proposed |
-| `C50-08` | Live sources, layer control, plugins, persistence, Runtime and Editor | M50-C1.2, M50-C2.2 | §4.3–4.5 | C, Editor walkthrough | Proposed |
-| `C50-09` | Deterministic ownership, WPAR v2, compatibility and packaged VFS | M50-C2.1, M50-C2.2 | §4.3.1 | C, export | Proposed |
+| `C50-07` | Bounded activation, failure recovery and complete retirement | M50-C1.1, M50-C2.2 | §4.3.2–4.3.3 | C, D | C passed for hierarchy fixtures, D pending |
+| `C50-08` | Live sources, layer control, plugins, persistence, Runtime and Editor | M50-C1.2, M50-C2.2 | §4.3–4.5 | C, Editor walkthrough | C passed for source, journal and preview fixtures, walkthrough pending |
+| `C50-09` | Deterministic ownership, WPAR v2, compatibility and packaged VFS | M50-C2.1, M50-C2.2 | §4.3.1 | C, export | C and packaged grid passed, production dependency coverage pending |
 | `C50-10` | Static HLOD baking, appearance and incremental invalidation | M50-D1.1, M50-D2.1 | §4.4 | D, lint | Proposed |
 | `C50-11` | Render-ready coverage, editing, diagnostics and recovery | M50-D1.2, M50-D2.1 | §4.4–4.5 | D, Editor walkthrough | Proposed |
 | `C50-12` | Shader and lint checks, dual-backend scorecard, export and closure | M50-D2.1, M50-D2.2 | §4.5 | D, lint, architecture, export | Proposed |
