@@ -19,6 +19,7 @@ add_library(KiteAsset OBJECT
     src/TerrainAsset.cpp
     src/FoliageSpeciesAsset.cpp
     src/StaticMeshLODBuilder.cpp
+    src/StaticHLODSimplifier.cpp
     src/StaticMeshletBuilder.cpp
     src/StaticClusterDAGBuilder.cpp
     src/StaticClusterDAGBuilder_Foliage.cpp

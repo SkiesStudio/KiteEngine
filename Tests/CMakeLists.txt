@@ -3839,6 +3839,15 @@ foreach(layout IN ITEMS dense sparse large)
         PROPERTIES LABELS "world;cpu;m50;scale" RUN_SERIAL TRUE TIMEOUT 120)
 endforeach()
 
+add_executable(KiteM50OpenWorldScaleScorecardTests src/Test_M50OpenWorldScaleScorecard.cpp)
+target_link_libraries(KiteM50OpenWorldScaleScorecardTests PRIVATE Kite::Engine Kite::Cooker)
+if(COMMAND kite_stage_runtime_dlls)
+    kite_stage_runtime_dlls(KiteM50OpenWorldScaleScorecardTests WITH_DXC)
+endif()
+add_test(NAME KiteM50OpenWorldScaleScorecardTests COMMAND KiteM50OpenWorldScaleScorecardTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(KiteM50OpenWorldScaleScorecardTests PROPERTIES LABELS "world;cpu;m50" TIMEOUT 120)
+
 add_executable(KiteM50WorldPartitionStreamingTests src/Test_M50WorldPartitionStreaming.cpp)
 target_link_libraries(KiteM50WorldPartitionStreamingTests PRIVATE Kite::Engine Kite::Cooker)
 if(COMMAND kite_stage_runtime_dlls)
