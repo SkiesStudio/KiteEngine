@@ -222,7 +222,8 @@ namespace Kite::Passes {
                                            bool reverseWinding = false,
                                            bool sssTerms = false,
                                            bool skinned = false,
-                                           bool depthEqual = false);
+                                           bool depthEqual = false,
+                                           bool enablePDO = false);
         nri::Pipeline* GetOrCreateStage1Pipeline(nri::Format depthFormat = nri::Format::D32_SFLOAT,
                                                  uint8_t sampleCount = 1,
                                                  Kite::CullMode cullMode = Kite::CullMode::None,
@@ -361,7 +362,8 @@ namespace Kite::Passes {
                                                       bool sssTerms,
                                                       bool skinned,
                                                       bool indirectArena,
-                                                      bool depthEqual = false);
+                                                      bool depthEqual = false,
+                                                      bool enablePDO = false);
         bool DeclareForwardSceneReads(RenderGraph& graph, const char* passName, const SceneFrameState& fs);
         uint32_t SyncGrassBendBindlessTexture(const RenderGrassBendMapState& bendMap);
         bool BindCameraIndirectAndDraw(RHI::RHICommandBuffer& commands,
@@ -412,6 +414,10 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_ReflectionPixelShader;
         RHI::RHIShaderBytecode m_SSSPixelShader;
         RHI::RHIShaderBytecode m_ReflectionSSSPixelShader;
+        RHI::RHIShaderBytecode m_PixelShaderPDO;
+        RHI::RHIShaderBytecode m_ReflectionPixelShaderPDO;
+        RHI::RHIShaderBytecode m_SSSPixelShaderPDO;
+        RHI::RHIShaderBytecode m_ReflectionSSSPixelShaderPDO;
         RHI::RHIShaderBytecode m_PixelShaderIndirect;
         RHI::RHIShaderBytecode m_ReflectionPixelShaderIndirect;
         RHI::RHIShaderBytecode m_SSSPixelShaderIndirect;

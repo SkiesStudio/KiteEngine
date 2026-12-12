@@ -242,6 +242,23 @@ bool KiteSetupParallaxShadowRay(
     return true;
 }
 
+// Computes conservative world-space Pixel Depth Offset push-back along -V for POM crevices.
+float KiteComputePOMWorldDepthOffset(
+    float parallaxDepth,
+    float heightScale,
+    float pdoScale,
+    float NdotV,
+    float worldPerUV) {
+    float effScale = max(pdoScale, 0.0);
+    float effHeight = clamp(heightScale, 0.0, 0.25);
+    if (effScale <= 1e-4 || effHeight <= 1e-5 || parallaxDepth <= 1e-5) {
+        return 0.0;
+    }
+    float safeCos = max(abs(NdotV), 0.18);
+    float safeWpu = clamp(worldPerUV, 0.05, 50.0);
+    return clamp((saturate(parallaxDepth) * effHeight * safeWpu * effScale) / safeCos, 0.0, 2.0);
+}
+
 bool KiteEvaluateParallaxOcclusionTex2D(
     Texture2D heightOrOrmTex,
     SamplerState smp,

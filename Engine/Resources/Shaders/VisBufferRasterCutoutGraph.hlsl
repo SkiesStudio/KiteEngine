@@ -92,6 +92,7 @@ struct MaterialSurface {
     uint SurfaceType;
     float Specular;
     float MicroShadowStrength;
+    float PixelDepthOffset;
 };
 
 static float3 g_KiteGraphWorldNormal = float3(0.0, 1.0, 0.0);

@@ -450,7 +450,9 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace = true
 #endif
 
     KiteSurfaceLightingInput lightInput;
-    lightInput.WorldPos = input.WorldPos;
+    lightInput.WorldPos = (surface.PixelDepthOffset > 1e-5)
+        ? (input.WorldPos - view * max(surface.PixelDepthOffset, 0.0))
+        : input.WorldPos;
     lightInput.PositionCS = input.Position;
     lightInput.Normal = normal;
     lightInput.ViewDir = view;

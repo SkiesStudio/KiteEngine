@@ -880,7 +880,8 @@ namespace {
                     "Clearcoat", "ClearcoatRoughness", "Anisotropy", "AnisotropyRotation",
                     "SheenColor", "SheenRoughness", "SubsurfaceColor", "SubsurfaceRadius",
                     "AbsorptionColor", "IOR", "Dispersion",
-                    "Opacity", "RefractionStrength", "Thickness", "RefractionTint"
+                    "Opacity", "RefractionStrength", "Thickness", "RefractionTint",
+                    "PixelDepthOffset"
                 };
                 auto isKnownSurfaceField = [&](const std::string& name) {
                     return std::find(requiredFields.begin(), requiredFields.end(), name) != requiredFields.end() ||
@@ -909,6 +910,7 @@ namespace {
                 function << "    surface.SubsurfaceColor = float3(0.0, 0.0, 0.0); surface.SubsurfaceRadius = 0.0;\n";
                 function << "    surface.AbsorptionColor = float3(0.0, 0.0, 0.0); surface.IOR = 1.5; surface.Dispersion = 0.0; surface.FeatureFlags = 0u;\n";
                 function << "    surface.Specular = 0.5; surface.MicroShadowStrength = 0.0;\n";
+                function << "    surface.PixelDepthOffset = 0.0;\n";
                 for (const auto& field : requiredFields) {
                     const auto expression = emission.Surface.find(field);
                     if (expression == emission.Surface.end() || expression->second.empty()) Fail("MG_HLSL_SURFACE", "Missing surface field", node.ID, field);

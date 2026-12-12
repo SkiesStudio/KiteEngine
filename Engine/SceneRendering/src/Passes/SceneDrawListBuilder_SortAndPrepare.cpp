@@ -201,7 +201,11 @@ namespace Kite::Passes {
             item.Stage1PipelineLease = {};
             item.Stage1FallbackBuiltinResourceIndex = UINT32_MAX;
             item.SkipStage1OrDepthPrepass = false;
-            const bool useStage1Item = stage1PassActive && item.DepthWrite;
+            const bool enablePDO = !item.UseCustomShader &&
+                                   item.Surface.EnablePOMPixelDepthOffset &&
+                                   (item.SurfaceType == SurfaceType::Opaque) &&
+                                   item.DepthWrite;
+            const bool useStage1Item = stage1PassActive && item.DepthWrite && !enablePDO;
 
             if (item.IsSkinned) {
                 if (!item.SkinnedMesh || !DeclareSkinnedMesh(graph, *ctx.Device, passName, *item.SkinnedMesh) ||
@@ -835,18 +839,18 @@ namespace Kite::Passes {
             const bool mainDepthWrite = useStage1Item ? false : item.DepthWrite;
             const bool mainStage1Equal = useStage1Item;
             nri::Pipeline* needed =
-                (!useStage1Item && !item.IsSkinned && !ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA16_SFLOAT &&
+                (!useStage1Item && !enablePDO && !item.IsSkinned && !ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA16_SFLOAT &&
                  item.SurfaceType == Kite::SurfaceType::Opaque && item.CullMode == Kite::CullMode::None && item.DepthWrite &&
                  ctx.SampleCount == 1 && ctx.DefaultPipelineHDR)
                     ? ctx.DefaultPipelineHDR
-                    : (!useStage1Item && !item.IsSkinned && !ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA8_UNORM &&
+                    : (!useStage1Item && !enablePDO && !item.IsSkinned && !ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA8_UNORM &&
                        item.SurfaceType == Kite::SurfaceType::Opaque && item.CullMode == Kite::CullMode::None && item.DepthWrite &&
                        ctx.SampleCount == 1 && ctx.DefaultPipelineSDR)
                         ? ctx.DefaultPipelineSDR
                         : ctx.CreateBuiltinPipeline(ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
                               item.SurfaceType, item.CullMode, mainDepthWrite,
                               reflectionMRT && item.SurfaceType < SurfaceType::Transparent, ctx.ReverseWinding, sssMRT, item.IsSkinned,
-                              mainStage1Equal);
+                              mainStage1Equal, enablePDO);
 
             if (!needed) {
                 if (outError) *outError = "built-in pipeline creation failed";

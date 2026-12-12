@@ -473,7 +473,7 @@ void EvalVisMaterialProperties(
     GPUMaterialReliefRecord relief,
     uint packedMeta,
     uint recMaterialFlags,
-    float3 worldPos,
+    inout float3 worldPos,
     float3 localPos,
     float3 v0Pos,
     float3 v1Pos,
@@ -536,6 +536,19 @@ void EvalVisMaterialProperties(
                     pomUV, pomDepth, pomShadowFactor);
                 if (pomApplied) {
                     uv = pomUV;
+                    if (KiteReliefUsesPOMPDO(reliefMeta)) {
+                        const float3 dPdx = dLambdaDX.x * wPos0 + dLambdaDX.y * wPos1 + dLambdaDX.z * wPos2;
+                        const float3 dPdy = dLambdaDY.x * wPos0 + dLambdaDY.y * wPos1 + dLambdaDY.z * wPos2;
+                        const float worldSpan = sqrt(max(dot(dPdx, dPdx), dot(dPdy, dPdy)));
+                        const float uvSpan = sqrt(max(dot(uvDX, uvDX), dot(uvDY, uvDY)));
+                        const float worldPerUV = (uvSpan > 1e-5) ? clamp(worldSpan / uvSpan, 0.05, 50.0) : 1.0;
+                        const float pdoScale = KiteUnpackFidelityPDOScale(reliefMeta, relief.HeightMapAndMeta.w);
+                        const float worldDepthOffset = KiteComputePOMWorldDepthOffset(
+                            pomDepth, relief.ReliefParams.x, pdoScale, dot(nrmWS, viewDirWS), worldPerUV);
+                        if (worldDepthOffset > 1e-5) {
+                            worldPos -= viewDirWS * worldDepthOffset;
+                        }
+                    }
                 }
             }
         }

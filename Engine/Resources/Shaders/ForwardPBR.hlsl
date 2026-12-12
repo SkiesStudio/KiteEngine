@@ -232,7 +232,11 @@ struct VSInput {
 // Pixel / Interpolator Input
 // -----------------------------------------------------------------------------
 struct PSInput {
+#ifdef KITE_ENABLE_POM_PDO
+    noperspective centroid float4 PositionCS : SV_Position;
+#else
     float4 PositionCS  : SV_Position;
+#endif
     float3 WorldPos    : POSITION;
     float3 NormalWS    : NORMAL;
     float4 TangentWS   : TANGENT;
@@ -433,7 +437,9 @@ float4 EvaluateForwardBaseAlbedo(PSInput input,
     return albedo;
 }
 
-ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = false) {
+ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture, out float outWorldDepthOffset, out float3 outViewDir) {
+    outWorldDepthOffset = 0.0;
+    outViewDir = float3(0.0, 0.0, 1.0);
     // 1. Unpack Shading Controls from Object Push Constants / Per-Instance Material Table
 #ifdef KITE_INDIRECT_ARENA_FORWARD
     const GPUForwardIndirectMaterial fwdMat = g_ForwardIndirectMaterials[input.InstanceIndex];
@@ -468,6 +474,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     uint reliefMeta = u_MaterialFlags.z;
     const bool flipNormalY = KiteReliefFlipNormalY(reliefMeta);
     float pomShadowFactor = 1.0;
+    float pomDepth = 0.0;
     bool pomApplied = false;
     float2 pomUV = uv0;
     if (!ddgiCapture && (surfaceType != 1) && (shadingMode == 5 || shadingMode == 6) && KiteReliefWantsPOM(reliefMeta)) {
@@ -475,7 +482,6 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         bool useOrmHeight = !hasExplicitHeight && (shadingMode == 6) && KiteReliefUseORMAlphaHeight(reliefMeta) && HasMaterialMap(2);
         if (hasExplicitHeight || useOrmHeight) {
             float3 sunDirWS = (length(u_SunDirection.xyz) > 0.01) ? normalize(u_SunDirection.xyz) : normalize(float3(0.45, 0.85, 0.25));
-            float pomDepth = 0.0;
             if (hasExplicitHeight) {
                 pomApplied = KiteEvaluateParallaxOcclusionTex2D(
                     u_HeightMap, u_Sampler, false,
@@ -692,11 +698,23 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
                            ((surface.MicroShadowStrength > 1e-4) ? KITE_SURFACE_FLAG_HAS_MICRO_SHADOW : 0u) |
                            (KiteReliefIsTwoSidedFoliage(reliefMeta) ? KITE_SURFACE_FLAG_TWO_SIDED_FOLIAGE : 0u);
 
+    float3 dPdx = ddx(input.WorldPos);
+    float3 dPdy = ddy(input.WorldPos);
+    float worldSpan = sqrt(max(dot(dPdx, dPdx), dot(dPdy, dPdy)));
+    float uvSpan = sqrt(max(dot(uvDX, uvDX), dot(uvDY, uvDY)));
+    float worldPerUV = (uvSpan > 1e-5) ? clamp(worldSpan / uvSpan, 0.05, 50.0) : 1.0;
+    if (!ddgiCapture && pomApplied && KiteReliefUsesPOMPDO(reliefMeta)) {
+        const float pdoScale = KiteUnpackFidelityPDOScale(reliefMeta, u_MaterialFidelityParams);
+        outWorldDepthOffset = KiteComputePOMWorldDepthOffset(
+            pomDepth, u_DetailParameters.y, pdoScale, dot(normalize(input.NormalWS), V), worldPerUV);
+    }
+    outViewDir = V;
+
     float viewDepth = -mul(u_View, float4(input.WorldPos, 1.0)).z;
     const bool hasRefractionBackground = (surfaceType == 2 && u_Refraction.w > 0.5 && u_RefractionFrame.z > 0.5);
 
     KiteSurfaceLightingInput lightInput;
-    lightInput.WorldPos = input.WorldPos;
+    lightInput.WorldPos = (outWorldDepthOffset > 1e-5) ? (input.WorldPos - V * outWorldDepthOffset) : input.WorldPos;
     lightInput.PositionCS = input.PositionCS;
     lightInput.Normal = N;
     lightInput.ViewDir = V;
@@ -733,6 +751,97 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     return eval;
 }
 
+ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = false) {
+    float unusedPdo = 0.0;
+    float3 unusedV = float3(0.0, 0.0, 1.0);
+    return EvaluateForwardSurface(input, ddgiCapture, unusedPdo, unusedV);
+}
+
+float KiteComputeForwardPDODepth(PSInput input, float3 V, float worldDepthOffset) {
+    if (worldDepthOffset <= 1e-5) {
+        return input.PositionCS.z;
+    }
+    float4 clipPDO = mul(u_ViewProjection, float4(input.WorldPos - V * worldDepthOffset, 1.0));
+    float pdoDepthZO = (clipPDO.w > 1e-6) ? saturate(clipPDO.z / clipPDO.w) : input.PositionCS.z;
+    return min(input.PositionCS.z, pdoDepthZO);
+}
+
+#ifdef KITE_ENABLE_POM_PDO
+struct ForwardPDOColorOutput {
+    float4 Color : SV_Target0;
+    float Depth : SV_DepthLessEqual;
+};
+struct ForwardPDOReflectionOutput {
+    float4 Color : SV_Target0;
+    float4 Environment : SV_Target1;
+    float4 Response : SV_Target2;
+    float Depth : SV_DepthLessEqual;
+};
+struct ForwardPDOSubsurfaceOutput {
+    float4 Color : SV_Target0;
+    float4 SubsurfaceDiffuse : SV_Target1;
+    float4 SubsurfaceControl : SV_Target2;
+    float4 SubsurfaceCrisp : SV_Target3;
+    float Depth : SV_DepthLessEqual;
+};
+struct ForwardPDOReflectionSubsurfaceOutput {
+    float4 Color : SV_Target0;
+    float4 Environment : SV_Target1;
+    float4 Response : SV_Target2;
+    float4 SubsurfaceDiffuse : SV_Target3;
+    float4 SubsurfaceControl : SV_Target4;
+    float4 SubsurfaceCrisp : SV_Target5;
+    float Depth : SV_DepthLessEqual;
+};
+
+ForwardPDOColorOutput PSMain(PSInput input) {
+    float pdo = 0.0; float3 V = float3(0.0, 0.0, 1.0);
+    ForwardSurfaceEval eval = EvaluateForwardSurface(input, false, pdo, V);
+    ForwardPDOColorOutput outPdo;
+    outPdo.Color = eval.Color;
+    outPdo.Depth = KiteComputeForwardPDODepth(input, V, pdo);
+    return outPdo;
+}
+ForwardPDOReflectionOutput PSReflectionMain(PSInput input) {
+    float pdo = 0.0; float3 V = float3(0.0, 0.0, 1.0);
+    ForwardSurfaceEval eval = EvaluateForwardSurface(input, false, pdo, V);
+    ReflectionSurfaceOutput r = MakeMaterialReflectionSurfaceOutput(eval.Color, eval.Environment, eval.Response, eval.Roughness, eval.ReflectionEnabled);
+    ForwardPDOReflectionOutput outPdo;
+    outPdo.Color = r.Color;
+    outPdo.Environment = r.Environment;
+    outPdo.Response = r.Response;
+    outPdo.Depth = KiteComputeForwardPDODepth(input, V, pdo);
+    return outPdo;
+}
+ForwardPDOSubsurfaceOutput PSSSSMain(PSInput input) {
+    float pdo = 0.0; float3 V = float3(0.0, 0.0, 1.0);
+    ForwardSurfaceEval eval = EvaluateForwardSurface(input, false, pdo, V);
+    SubsurfaceSurfaceOutput s = MakeSubsurfaceSurfaceOutput(eval.Color, eval.DiffuseSSS, eval.ControlSSS,
+        eval.CrispSpecularAndEmissive, u_MaterialReserved[2].w);
+    ForwardPDOSubsurfaceOutput outPdo;
+    outPdo.Color = s.Color;
+    outPdo.SubsurfaceDiffuse = s.SubsurfaceDiffuse;
+    outPdo.SubsurfaceControl = s.SubsurfaceControl;
+    outPdo.SubsurfaceCrisp = s.SubsurfaceCrisp;
+    outPdo.Depth = KiteComputeForwardPDODepth(input, V, pdo);
+    return outPdo;
+}
+ForwardPDOReflectionSubsurfaceOutput PSReflectionSSSMain(PSInput input) {
+    float pdo = 0.0; float3 V = float3(0.0, 0.0, 1.0);
+    ForwardSurfaceEval eval = EvaluateForwardSurface(input, false, pdo, V);
+    ReflectionSubsurfaceSurfaceOutput rs = MakeReflectionSubsurfaceSurfaceOutput(eval.Color, eval.Environment, eval.Response, eval.Roughness,
+        eval.ReflectionEnabled, eval.DiffuseSSS, eval.ControlSSS, eval.CrispSpecularAndEmissive, u_MaterialReserved[2].w);
+    ForwardPDOReflectionSubsurfaceOutput outPdo;
+    outPdo.Color = rs.Color;
+    outPdo.Environment = rs.Environment;
+    outPdo.Response = rs.Response;
+    outPdo.SubsurfaceDiffuse = rs.SubsurfaceDiffuse;
+    outPdo.SubsurfaceControl = rs.SubsurfaceControl;
+    outPdo.SubsurfaceCrisp = rs.SubsurfaceCrisp;
+    outPdo.Depth = KiteComputeForwardPDODepth(input, V, pdo);
+    return outPdo;
+}
+#else
 float4 PSMain(PSInput input) : SV_Target0 { return EvaluateForwardSurface(input).Color; }
 ReflectionSurfaceOutput PSReflectionMain(PSInput input) {
     ForwardSurfaceEval eval = EvaluateForwardSurface(input);
@@ -748,6 +857,7 @@ ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input) {
     return MakeReflectionSubsurfaceSurfaceOutput(eval.Color, eval.Environment, eval.Response, eval.Roughness,
         eval.ReflectionEnabled, eval.DiffuseSSS, eval.ControlSSS, eval.CrispSpecularAndEmissive, u_MaterialReserved[2].w);
 }
+#endif
 float4 PSDDGICapture(PSInput input, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     const bool cutout = (int)(u_SurfaceType + 0.5) == 1;
     if (!isFrontFace && !cutout) return 0.0;

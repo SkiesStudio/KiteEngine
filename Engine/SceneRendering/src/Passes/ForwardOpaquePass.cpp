@@ -685,6 +685,10 @@ namespace Kite::Passes {
         m_ReflectionPixelShader = {};
         m_SSSPixelShader = {};
         m_ReflectionSSSPixelShader = {};
+        m_PixelShaderPDO = {};
+        m_ReflectionPixelShaderPDO = {};
+        m_SSSPixelShaderPDO = {};
+        m_ReflectionSSSPixelShaderPDO = {};
         m_PixelShaderIndirect = {};
         m_ReflectionPixelShaderIndirect = {};
         m_SSSPixelShaderIndirect = {};
@@ -750,9 +754,10 @@ namespace Kite::Passes {
 
         const std::vector<RHIShaderMacro> skinnedMacros = { { "KITE_SKINNED_VERTEX", "1" } };
         const std::vector<RHIShaderMacro> indirectMacros = { { "KITE_INDIRECT_ARENA_FORWARD", "1" } };
+        const std::vector<RHIShaderMacro> pdoMacros = { { "KITE_ENABLE_POM_PDO", "1" } };
 
         std::vector<SceneShaderBatchItem> batch;
-        batch.reserve(16);
+        batch.reserve(20);
         const std::string cubeCapacityStr = std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube));
         auto addItem = [&](const char* entry,
                            RHIShaderStage stage,
@@ -778,6 +783,10 @@ namespace Kite::Passes {
         addItem("PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShader, "ForwardOpaquePass ReflectionPS");
         addItem("PSSSSMain", RHIShaderStage::Fragment, m_SSSPixelShader, "ForwardOpaquePass SSSPS");
         addItem("PSReflectionSSSMain", RHIShaderStage::Fragment, m_ReflectionSSSPixelShader, "ForwardOpaquePass ReflectionSSSPS");
+        addItem("PSMain", RHIShaderStage::Fragment, m_PixelShaderPDO, "ForwardOpaquePass PDO PS", pdoMacros);
+        addItem("PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShaderPDO, "ForwardOpaquePass PDO ReflectionPS", pdoMacros);
+        addItem("PSSSSMain", RHIShaderStage::Fragment, m_SSSPixelShaderPDO, "ForwardOpaquePass PDO SSSPS", pdoMacros);
+        addItem("PSReflectionSSSMain", RHIShaderStage::Fragment, m_ReflectionSSSPixelShaderPDO, "ForwardOpaquePass PDO ReflectionSSSPS", pdoMacros);
         addItem("PSMain", RHIShaderStage::Fragment, m_PixelShaderIndirect, "ForwardOpaquePass Indirect PS", indirectMacros);
         addItem("PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShaderIndirect, "ForwardOpaquePass Indirect ReflectionPS", indirectMacros);
         addItem("PSSSSMain", RHIShaderStage::Fragment, m_SSSPixelShaderIndirect, "ForwardOpaquePass Indirect SSSPS", indirectMacros);

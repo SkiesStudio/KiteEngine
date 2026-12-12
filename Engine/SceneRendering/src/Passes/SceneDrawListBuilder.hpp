@@ -206,7 +206,7 @@ namespace Kite::Passes {
         RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
         nri::Pipeline* DefaultPipelineSDR = nullptr;
         nri::Pipeline* DefaultPipelineHDR = nullptr;
-        std::function<nri::Pipeline*(nri::Format, nri::Format, uint8_t, SurfaceType, CullMode, bool, bool, bool, bool, bool, bool)> CreateBuiltinPipeline;
+        std::function<nri::Pipeline*(nri::Format, nri::Format, uint8_t, SurfaceType, CullMode, bool, bool, bool, bool, bool, bool, bool)> CreateBuiltinPipeline;
         std::function<nri::Pipeline*(nri::Format, uint8_t, CullMode, bool, bool)> Stage1CreateBuiltinPipeline;
         std::function<nri::Pipeline*(nri::Format, uint8_t, CullMode, bool, bool)> DepthOnlyCreateBuiltinPipeline;
         bool Stage1PreOpaqueActive = false;

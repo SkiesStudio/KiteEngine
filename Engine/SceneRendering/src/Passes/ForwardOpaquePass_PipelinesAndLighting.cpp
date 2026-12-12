@@ -17,10 +17,11 @@ namespace Kite::Passes {
         bool reverseWinding,
         bool sssTerms,
         bool skinned,
-        bool depthEqual) {
+        bool depthEqual,
+        bool enablePDO) {
         return CreateGraphicsPipelineInternal(
             colorFormat, depthFormat, sampleCount, surfaceType, cullMode,
-            depthWrite, reflectionTerms, reverseWinding, sssTerms, skinned, false, depthEqual);
+            depthWrite, reflectionTerms, reverseWinding, sssTerms, skinned, false, depthEqual, enablePDO);
     }
 
     nri::Pipeline* ForwardOpaquePass::GetOrCreateStage1Pipeline(
@@ -141,7 +142,8 @@ namespace Kite::Passes {
         bool sssTerms,
         bool skinned,
         bool indirectArena,
-        bool depthEqual) {
+        bool depthEqual,
+        bool enablePDO) {
         if (indirectArena) {
             if (!m_IndirectPipelineLayout.IsValid() || !m_VertexShaderIndirect.IsValid()) {
                 return nullptr;
@@ -169,7 +171,8 @@ namespace Kite::Passes {
             (sssTerms ? (1ull << 41u) : 0ull) |
             (skinned ? (1ull << 42u) : 0ull) |
             (indirectArena ? (1ull << 43u) : 0ull) |
-            (depthEqual ? (1ull << 44u) : 0ull);
+            (depthEqual ? (1ull << 44u) : 0ull) |
+            ((enablePDO && !indirectArena) ? (1ull << 45u) : 0ull);
         if (const auto it = m_LocalPipelineCache.find(cacheKey); it != m_LocalPipelineCache.end()) {
             if (auto* cached = it->second.Get()) {
                 return cached;
@@ -181,9 +184,13 @@ namespace Kite::Passes {
             ? ((sssTerms && reflectionTerms) ? m_ReflectionSSSPixelShaderIndirect :
                sssTerms ? m_SSSPixelShaderIndirect :
                reflectionTerms ? m_ReflectionPixelShaderIndirect : m_PixelShaderIndirect)
-            : ((sssTerms && reflectionTerms) ? m_ReflectionSSSPixelShader :
-               sssTerms ? m_SSSPixelShader :
-               reflectionTerms ? m_ReflectionPixelShader : m_PixelShader);
+            : (enablePDO
+                ? ((sssTerms && reflectionTerms) ? m_ReflectionSSSPixelShaderPDO :
+                   sssTerms ? m_SSSPixelShaderPDO :
+                   reflectionTerms ? m_ReflectionPixelShaderPDO : m_PixelShaderPDO)
+                : ((sssTerms && reflectionTerms) ? m_ReflectionSSSPixelShader :
+                   sssTerms ? m_SSSPixelShader :
+                   reflectionTerms ? m_ReflectionPixelShader : m_PixelShader));
         const auto& vertexShader = indirectArena
             ? m_VertexShaderIndirect
             : (skinned ? m_VertexShaderSkinned : m_VertexShader);

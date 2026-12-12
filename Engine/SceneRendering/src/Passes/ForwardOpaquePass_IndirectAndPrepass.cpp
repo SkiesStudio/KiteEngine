@@ -198,6 +198,7 @@ namespace Kite::Passes {
             for (size_t qi = 0u; qi < fs.DrawList.OpaqueQueue.size() && totalEligible < kMaxIndirectDraws; ++qi) {
                 const auto& item = fs.DrawList.OpaqueQueue[qi];
                 if (item.IsSkinned || item.UseCustomShader || item.HandledByVisibilityBuffer) continue;
+                if (item.Surface.EnablePOMPixelDepthOffset) continue;
                 if (item.SurfaceType != SurfaceType::Opaque && item.SurfaceType != SurfaceType::Cutout) continue;
                 if (item.WorldMeshIndex >= fs.InstanceSlice.WorldMeshToInstanceIndex.size() ||
                     item.WorldMeshIndex >= fs.InstanceSlice.WorldMeshArenaHandles.size() ||
@@ -270,6 +271,9 @@ namespace Kite::Passes {
                     continue;
                 }
                 if (folSurf.Surface != SurfaceType::Opaque && folSurf.Surface != SurfaceType::Cutout) {
+                    continue;
+                }
+                if (folSurf.EnablePOMPixelDepthOffset) {
                     continue;
                 }
                 const IndirectMaterialCompatKey batchKey = makeCompatKeyFromSurface(folSurf, folPush);

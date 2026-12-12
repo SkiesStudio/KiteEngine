@@ -183,6 +183,7 @@ struct MaterialSurface {
     uint SurfaceType;
     float Specular;
     float MicroShadowStrength;
+    float PixelDepthOffset;
 };
 
 static float3 g_KiteGraphWorldNormal = float3(0.0, 1.0, 0.0);
@@ -611,6 +612,9 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     g_KiteGraphIsFrontFace = frontFacing ? 1.0 : 0.0;
 
     MaterialSurface surf = KiteEvaluateMaterialCompute(rawUV, dUVdx, dUVdy, mat.TextureIndices1AndMeta.x);
+    if (surf.PixelDepthOffset > 1e-5) {
+        worldPos -= V * max(surf.PixelDepthOffset, 0.0);
+    }
 
     float3 N = KiteEvaluateWorldNormalFromTBN(nrmWS, tangentWS, surf.Normal);
     float3 albedo = surf.BaseColor;

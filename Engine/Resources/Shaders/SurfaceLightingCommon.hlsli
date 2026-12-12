@@ -91,6 +91,7 @@ struct MaterialSurface {
     uint SurfaceType; // 0: Opaque, 1: Cutout, 2: Transparent, 3: Additive
     float Specular;
     float MicroShadowStrength;
+    float PixelDepthOffset;
 };
 
 struct ForwardSurfaceEval {
@@ -250,6 +251,19 @@ float2 AnisotropicAxes(float roughness, float anisotropy) {
     float aspect = sqrt(1.0 - 0.9 * abs(clamp(anisotropy, -1.0, 1.0)));
     float a = max(roughness * roughness, 0.001);
     return anisotropy >= 0 ? float2(a / aspect, a * aspect) : float2(a * aspect, a / aspect);
+}
+
+// Isotropic height-correlated Smith-GGX (matches MaterialGeometry at anisotropy == 0 with zero T/B registers).
+float GeometrySmithCorrelatedGGX(float NdotV, float NdotL, float roughness) {
+    float a = max(roughness * roughness, 0.001);
+    float a2 = a * a;
+    float nv = max(abs(NdotV), 0.001);
+    float nl = max(abs(NdotL), 0.001);
+    float nv2 = nv * nv;
+    float nl2 = nl * nl;
+    float lambdaV = 0.5 * (sqrt(1.0 + a2 * max(1.0 - nv2, 0.0) / nv2) - 1.0);
+    float lambdaL = 0.5 * (sqrt(1.0 + a2 * max(1.0 - nl2, 0.0) / nl2) - 1.0);
+    return 1.0 / (1.0 + lambdaV + lambdaL);
 }
 
 float MaterialDistribution(float3 N, float3 H, float3 T, float3 B, float roughness, float anisotropy) {
@@ -539,7 +553,7 @@ void KiteAccumulatePointOrDir(
     float3 H = KiteSafeNormal(ctx.V + L, ctx.N);
 #if defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) && (KITE_VIS_SIMPLE_PBR_FAST_PATH != 0)
     float  NDF = DistributionGGX(ctx.N, H, ctx.Roughness);
-    float  G   = GeometrySmith(ctx.N, ctx.V, L, ctx.Roughness);
+    float  G   = GeometrySmithCorrelatedGGX(ctx.NdotV, NdotL, ctx.Roughness);
 #else
     float  NDF = MaterialDistribution(ctx.N, H, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
     float  G   = MaterialGeometry(ctx.N, ctx.V, L, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
@@ -639,7 +653,7 @@ void KiteAccumulateSpotLight(
     float3 H = KiteSafeNormal(ctx.V + L, ctx.N);
 #if defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) && (KITE_VIS_SIMPLE_PBR_FAST_PATH != 0)
     float  NDF = DistributionGGX(ctx.N, H, ctx.Roughness);
-    float  G   = GeometrySmith(ctx.N, ctx.V, L, ctx.Roughness);
+    float  G   = GeometrySmithCorrelatedGGX(ctx.NdotV, NdotL, ctx.Roughness);
 #else
     float  NDF = MaterialDistribution(ctx.N, H, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
     float  G   = MaterialGeometry(ctx.N, ctx.V, L, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
@@ -910,7 +924,7 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         float sunConvolvedRoughness = sqrt(saturate(roughness * roughness + sunAngularRadius * sunAngularRadius));
 #if defined(KITE_VIS_SIMPLE_PBR_FAST_PATH) && (KITE_VIS_SIMPLE_PBR_FAST_PATH != 0)
         float  NDF = DistributionGGX(N, H, sunConvolvedRoughness);
-        float  G   = GeometrySmith(N, V, sunDir, sunConvolvedRoughness);
+        float  G   = GeometrySmithCorrelatedGGX(NdotV, NdotL_Sun, sunConvolvedRoughness);
 #else
         float  NDF = MaterialDistribution(N, H, tangent, bitangent, sunConvolvedRoughness, anisotropy);
         float  G   = MaterialGeometry(N, V, sunDir, tangent, bitangent, sunConvolvedRoughness, anisotropy);

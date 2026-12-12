@@ -756,6 +756,15 @@ namespace {
                << "        }\n"
                << "    }\n";
         }
+        const std::string wpDx = context.UseBindlessCompute ? "g_KiteGraphWorldPosDX" : "ddx(g_KiteGraphWorldPos)";
+        const std::string wpDy = context.UseBindlessCompute ? "g_KiteGraphWorldPosDY" : "ddy(g_KiteGraphWorldPos)";
+        ss << "    float3 " << p << "_wdx = " << wpDx << ";\n"
+           << "    float3 " << p << "_wdy = " << wpDy << ";\n"
+           << "    float  " << p << "_wSpan = sqrt(max(dot(" << p << "_wdx, " << p << "_wdx), dot(" << p << "_wdy, " << p << "_wdy)));\n"
+           << "    float  " << p << "_uSpan = sqrt(max(dot(" << p << "_dx, " << p << "_dx), dot(" << p << "_dy, " << p << "_dy)));\n"
+           << "    float  " << p << "_wpu = (" << p << "_uSpan > 1e-5) ? clamp(" << p << "_wSpan / " << p << "_uSpan, 0.05, 50.0) : 1.0;\n"
+           << "    float  " << p << "_outWorldDepthOffset = KiteComputePOMWorldDepthOffset(" << p << "_outDepth, "
+           << context.Inputs.at("heightScale") << ", 1.0, dot(g_KiteGraphWorldNormal, g_KiteGraphViewDir), " << p << "_wpu);\n";
         output.Statements = ss.str();
         output.Outputs.clear();
         for (const auto& [outName, _] : context.Node.Outputs) {
@@ -765,6 +774,8 @@ namespace {
                 output.Outputs.emplace("parallaxDepth", p + "_outDepth");
             } else if (outName == "shadowFactor") {
                 output.Outputs.emplace("shadowFactor", p + "_outShadow");
+            } else if (outName == "worldDepthOffset") {
+                output.Outputs.emplace("worldDepthOffset", p + "_outWorldDepthOffset");
             }
         }
         return true;

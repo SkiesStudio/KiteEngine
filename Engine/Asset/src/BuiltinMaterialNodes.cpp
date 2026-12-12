@@ -439,6 +439,14 @@ namespace {
                 Input("maxSteps", Type::Float, 16.0f),
                 Input("referencePlane", Type::Float, 0.5f),
                 Input("selfShadowStrength", Type::Float, 0.65f)
+            }, {{"uv", Type::Float2, {}}, {"parallaxDepth", Type::Float, {}}, {"shadowFactor", Type::Float, {}}, {"worldDepthOffset", Type::Float, {}}}},
+            {{
+                Input("uv", Type::Float2, 0.0f),
+                Input("heightScale", Type::Float, 0.05f),
+                Input("minSteps", Type::Float, 4.0f),
+                Input("maxSteps", Type::Float, 16.0f),
+                Input("referencePlane", Type::Float, 0.5f),
+                Input("selfShadowStrength", Type::Float, 0.65f)
             }, {{"uv", Type::Float2, {}}, {"parallaxDepth", Type::Float, {}}, {"shadowFactor", Type::Float, {}}}},
             {{
                 Input("uv", Type::Float2, 0.0f),
@@ -780,6 +788,10 @@ namespace {
             pins.push_back(Input("DisplacementCenter", Type::Float, 0.5f));
             return pins;
         };
+        auto withPDO = [](std::vector<MaterialNodePinDefinition> pins) {
+            pins.push_back(Input("PixelDepthOffset", Type::Float, 0.0f));
+            return pins;
+        };
 
         auto sigCoreWPO = withWPO(sigCore);
         auto sigCoreCutoutWPO = withWPO(sigCoreCutout);
@@ -794,6 +806,19 @@ namespace {
         auto sigCoreCutoutWPODisplacement = withDisplacement(sigCoreCutoutWPO);
         auto sigExtendedWPODisplacement = withDisplacement(sigExtendedWPO);
         auto sigOpticalRefractionWPODisplacement = withDisplacement(sigOpticalRefractionWPO);
+
+        auto sigCorePDO = withPDO(sigCore);
+        auto sigCoreCutoutPDO = withPDO(sigCoreCutout);
+        auto sigSheenOpticalPDO = withPDO(sigSheenOptical);
+        auto sigCoatAnisoPDO = withPDO(sigCoatAniso);
+        auto sigExtendedPDO = withPDO(sigExtended);
+        auto sigCoreWPOPDO = withPDO(sigCoreWPO);
+        auto sigCoreCutoutWPOPDO = withPDO(sigCoreCutoutWPO);
+        auto sigExtendedWPOPDO = withPDO(sigExtendedWPO);
+        auto sigCoreDisplacementPDO = withPDO(sigCoreDisplacement);
+        auto sigCoreWPODisplacementPDO = withPDO(sigCoreWPODisplacement);
+        auto sigExtendedWPODisplacementPDO = withPDO(sigExtendedWPODisplacement);
+        auto sigOpticalRefractionWPODisplacementPDO = withPDO(sigOpticalRefractionWPODisplacement);
 
         surface.Signatures = {
             {std::move(sigCore), {}},
@@ -813,7 +838,19 @@ namespace {
             {std::move(sigCoreWPODisplacement), {}},
             {std::move(sigCoreCutoutWPODisplacement), {}},
             {std::move(sigExtendedWPODisplacement), {}},
-            {std::move(sigOpticalRefractionWPODisplacement), {}}
+            {std::move(sigOpticalRefractionWPODisplacement), {}},
+            {std::move(sigCorePDO), {}},
+            {std::move(sigCoreCutoutPDO), {}},
+            {std::move(sigSheenOpticalPDO), {}},
+            {std::move(sigCoatAnisoPDO), {}},
+            {std::move(sigExtendedPDO), {}},
+            {std::move(sigCoreWPOPDO), {}},
+            {std::move(sigCoreCutoutWPOPDO), {}},
+            {std::move(sigExtendedWPOPDO), {}},
+            {std::move(sigCoreDisplacementPDO), {}},
+            {std::move(sigCoreWPODisplacementPDO), {}},
+            {std::move(sigExtendedWPODisplacementPDO), {}},
+            {std::move(sigOpticalRefractionWPODisplacementPDO), {}}
         };
         Add(registry, std::move(surface));
     }

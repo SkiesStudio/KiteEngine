@@ -3863,6 +3863,34 @@ add_test(
 )
 set_tests_properties(KiteM51MaterialParallaxParityTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 360)
 
+add_executable(KiteM51UEFidelityTests
+    src/Test_M51UEFidelity.cpp
+)
+target_link_libraries(KiteM51UEFidelityTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM51UEFidelityTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM51UEFidelityTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM51UEFidelityTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM51UEFidelityTests
+    COMMAND KiteM51UEFidelityTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM51UEFidelityTests PROPERTIES LABELS "material;cpu;m51" TIMEOUT 180)
+add_test(
+    NAME KiteM51UEFidelityTests_GPU
+    COMMAND KiteM51UEFidelityTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM51UEFidelityTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 360)
+
 add_executable(KiteM51TessellationAndTerrainSyncTests
     src/Test_M51TessellationAndTerrainSync.cpp
     src/Test_M51TessellationAndTerrainSync_GPU.cpp
