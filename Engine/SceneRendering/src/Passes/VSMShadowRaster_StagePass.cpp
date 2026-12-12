@@ -6,6 +6,7 @@
 #include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/MaterialTextureCache.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/ResolvedSurface.hpp>
 #include <Kite/RHI/RHIBarrier.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
 
@@ -22,7 +23,8 @@ namespace Kite::Passes {
 
     using namespace Kite::Passes::Detail;
 
-    uint32_t VSMShadowRaster::ResolveCutoutMaterialIndex(const RHI::RHIMaterial& mat) {
+    uint32_t VSMShadowRaster::ResolveCutoutMaterialIndex(const RHI::RHIMaterial& mat, bool& outDisplaced) {
+        outDisplaced = false;
         auto& reg = RHI::RHIBindlessRegistry::Get();
         if (!reg.IsInitialized()) {
             return 0u;
@@ -32,10 +34,22 @@ namespace Kite::Passes {
             m_BindlessGeneration = reg.GetInitGeneration();
         }
 
+        outDisplaced = MaterialWantsVSMDisplacement(mat);
+        const auto& desc = mat.GetDesc();
         const auto albedo = mat.GetTexture(RHI::RHITextureSlot::Albedo);
         const RHI::RHITexture* albedoPtr = (albedo && albedo->IsValid() && albedo->GetSRV()) ? albedo.get() : nullptr;
         const RHI::RHIResourceHandle albedoHandle = albedoPtr ? albedoPtr->GetHandle() : RHI::RHIResourceHandle{};
-        const uint64_t matGen = ComputeCutoutMaterialGen(mat);
+
+        const auto heightSlot = mat.GetTexture(RHI::RHITextureSlot::Height);
+        const auto ormSlot = mat.GetTexture(RHI::RHITextureSlot::Roughness);
+        const bool hasExplicitHeight = (heightSlot && heightSlot->IsValid() && heightSlot->GetSRV());
+        const bool useOrmHeight = !hasExplicitHeight && outDisplaced &&
+                                  (desc.TextureMode == TextureMode::PackedORM || desc.PackORMHeightInAlpha ||
+                                   desc.ShadingModel == RHI::RHIShadingModel::PackedORMTexturedPBR) &&
+                                  (ormSlot && ormSlot->IsValid() && ormSlot->GetSRV());
+        const RHI::RHITexture* heightPtr = hasExplicitHeight ? heightSlot.get() : (useOrmHeight ? ormSlot.get() : nullptr);
+        const RHI::RHIResourceHandle heightHandle = heightPtr ? heightPtr->GetHandle() : RHI::RHIResourceHandle{};
+        const uint64_t matGen = ComputeSpace9CasterMaterialGen(mat, outDisplaced);
 
         const uintptr_t key = reinterpret_cast<uintptr_t>(&mat);
         if (auto it = m_CutoutMaterialCache.find(key); it != m_CutoutMaterialCache.end()) {
@@ -44,6 +58,9 @@ namespace Kite::Passes {
                 entry.AlbedoTex == albedoPtr &&
                 entry.AlbedoTexHandle.Slot == albedoHandle.Slot &&
                 entry.AlbedoTexHandle.Generation == albedoHandle.Generation &&
+                entry.HeightTex == heightPtr &&
+                entry.HeightTexHandle.Slot == heightHandle.Slot &&
+                entry.HeightTexHandle.Generation == heightHandle.Generation &&
                 entry.MaterialBindless.IsValid()) {
                 return reg.ResolveMaterialIndex(entry.MaterialBindless);
             }
@@ -53,6 +70,9 @@ namespace Kite::Passes {
             if (entry.AlbedoBindless.IsValid()) {
                 (void)reg.UnregisterTextureDeferred(entry.AlbedoBindless, {});
             }
+            if (entry.HeightBindless.IsValid()) {
+                (void)reg.UnregisterTextureDeferred(entry.HeightBindless, {});
+            }
             m_CutoutMaterialCache.erase(it);
         }
 
@@ -60,8 +80,12 @@ namespace Kite::Passes {
         entry.Generation = matGen;
         entry.AlbedoTex = albedoPtr;
         entry.AlbedoTexHandle = albedoHandle;
+        entry.HeightTex = heightPtr;
+        entry.HeightTexHandle = heightHandle;
 
         uint32_t albedoIdx = reg.GetFallbackWhiteIndex();
+        uint32_t ormIdx = reg.GetFallbackHalfRoughnessIndex();
+        uint32_t heightIdx = 0u;
         uint16_t texFlags = 0u;
         if (albedoPtr) {
             entry.AlbedoBindless = reg.RegisterTextureHandle(*albedoPtr);
@@ -70,24 +94,47 @@ namespace Kite::Passes {
                 texFlags |= 8u; // kVisMaterialFlagHasAlbedoTex
             }
         }
+        if (heightPtr) {
+            entry.HeightBindless = reg.RegisterTextureHandle(*heightPtr);
+            if (entry.HeightBindless.IsValid()) {
+                const uint32_t resolvedHIdx = reg.ResolveTexture2DIndex(entry.HeightBindless);
+                if (hasExplicitHeight) {
+                    heightIdx = resolvedHIdx;
+                } else {
+                    ormIdx = resolvedHIdx;
+                    heightIdx = resolvedHIdx;
+                    texFlags |= 512u; // kVisMaterialFlagPackedORM
+                }
+            }
+        }
 
-        const auto& desc = mat.GetDesc();
-        const uint8_t shadingMode = static_cast<uint8_t>(std::min<uint32_t>(static_cast<uint32_t>(desc.ShadingModel), 6u));
+        const uint8_t shadingMode = (desc.TextureMode == TextureMode::PackedORM)
+            ? 6u
+            : static_cast<uint8_t>(std::min<uint32_t>(static_cast<uint32_t>(desc.ShadingModel), 6u));
         RHI::GPUBindlessMaterialRecord rec{};
         rec.BaseColor = desc.BaseColor;
         rec.UVAndCoat = glm::vec4(desc.UVScale.x, desc.UVScale.y, desc.UVOffset.x, desc.UVOffset.y);
         rec.SheenAndSSS.w = std::clamp(desc.AlphaCutoff, 0.0f, 1.0f);
-        rec.TextureIndices0 = { albedoIdx, reg.GetFallbackFlatNormalIndex(), reg.GetFallbackHalfRoughnessIndex(), reg.GetFallbackBlackIndex() };
+        rec.TextureIndices0 = { albedoIdx, reg.GetFallbackFlatNormalIndex(), ormIdx, reg.GetFallbackBlackIndex() };
         rec.TextureIndices1AndMeta = {
             reg.GetFallbackWhiteIndex(),
             reg.GetFallbackBlackIndex(),
             RHI::PackBindlessMaterialMeta(RHI::RHIBindlessRegistry::SamplerAniso16xIndex, shadingMode, texFlags),
             1u
         };
-        entry.MaterialBindless = reg.RegisterMaterialRecord(rec);
+        if (outDisplaced) {
+            const ResolvedSurface resolved = MaterialResolver::Resolve(mat);
+            const RHI::GPUMaterialReliefRecord reliefRec = resolved.ToBindlessReliefRecord(heightIdx, hasExplicitHeight && heightIdx >= 4u);
+            entry.MaterialBindless = reg.RegisterMaterialRecord(rec, reliefRec);
+        } else {
+            entry.MaterialBindless = reg.RegisterMaterialRecord(rec);
+        }
         if (!entry.MaterialBindless.IsValid()) {
             if (entry.AlbedoBindless.IsValid()) {
                 (void)reg.UnregisterTextureDeferred(entry.AlbedoBindless, {});
+            }
+            if (entry.HeightBindless.IsValid()) {
+                (void)reg.UnregisterTextureDeferred(entry.HeightBindless, {});
             }
             return 0u;
         }
@@ -98,8 +145,10 @@ namespace Kite::Passes {
 
     uint32_t VSMShadowRaster::ResolveGraphMaterialIndex(const RenderMaterialData& matData,
                                                         bool& outHasWPO,
+                                                        bool& outHasDisplacement,
                                                         ActiveVSMWPOGraphPass& outPass) {
         outHasWPO = false;
+        outHasDisplacement = false;
         outPass = {};
         if (!matData.UseMaterialGraph || !m_Frame || !m_Frame->ProgramCache || !m_Device || matData.MaterialPath.empty()) {
             return 0u;
@@ -124,11 +173,13 @@ namespace Kite::Passes {
         const bool hasWPO = (native.HasVisWPOPass || gen.Program.Graph.UsesWPO) &&
                             native.VisMaterialEvalLayoutHash32 != 0u &&
                             native.VSMWPORasterVSBytecode.IsValid();
-        if (!hasWPO && !isCutout) {
+        const bool hasDisp = matData.UsesDisplacement || (matData.MaxDisplacementExtent > 1e-5f);
+        if (!hasWPO && !isCutout && !hasDisp) {
             return 0u;
         }
 
         outHasWPO = hasWPO;
+        outHasDisplacement = hasDisp;
         if (hasWPO) {
             outPass.LayoutHash32 = native.VisMaterialEvalLayoutHash32;
             outPass.WPOVS = native.VSMWPORasterVSBytecode;
@@ -240,6 +291,8 @@ namespace Kite::Passes {
             paramHash *= 1099511628211ull;
         }
         mixU64(std::bit_cast<uint32_t>(alphaCutoff));
+        mixU64(hasDisp ? std::bit_cast<uint32_t>(matData.MaxDisplacementExtent) : 0u);
+        mixU64(hasDisp ? std::bit_cast<uint32_t>(matData.DisplacementCenter) : 0u);
 
         const uintptr_t key = reinterpret_cast<uintptr_t>(&matData);
         if (auto it = m_CutoutMaterialCache.find(key); it != m_CutoutMaterialCache.end()) {
@@ -306,7 +359,20 @@ namespace Kite::Passes {
             RHI::PackBindlessMaterialMeta(RHI::RHIBindlessRegistry::SamplerAniso16xIndex, 5u, texFlags),
             1u
         };
-        entry.MaterialBindless = reg.RegisterMaterialRecord(rec);
+        entry.MaterialBindless = hasDisp
+            ? [&]() {
+                  const uint32_t hIdx = FindVSMGraphHeightTexIdx(surface->Textures, header, 8u);
+                  RHI::GPUMaterialReliefRecord reliefRec = surface->Surface.ToBindlessReliefRecord(hIdx, hIdx >= 4u);
+                  if (matData.MaxDisplacementExtent > 1e-5f) {
+                      reliefRec.ReliefParams.w = matData.MaxDisplacementExtent;
+                      std::memcpy(&reliefRec.HeightMapAndMeta.y, &matData.DisplacementCenter, sizeof(float));
+                  }
+                  if ((reliefRec.HeightMapAndMeta.z & 0xFu) == 0u) {
+                      reliefRec.HeightMapAndMeta.z = (reliefRec.HeightMapAndMeta.z & ~0xFu) | 2u;
+                  }
+                  return reg.RegisterMaterialRecord(rec, reliefRec);
+              }()
+            : reg.RegisterMaterialRecord(rec);
         if (!entry.MaterialBindless.IsValid()) {
             (void)reg.FreeMaterialGraphParamBlock(entry.ParamBlockBindless, {});
             for (const auto& th : entry.ExtraTexBindless) {
@@ -317,6 +383,39 @@ namespace Kite::Passes {
         const uint32_t matIdx = reg.ResolveMaterialIndex(entry.MaterialBindless);
         m_CutoutMaterialCache.emplace(key, std::move(entry));
         return matIdx;
+    }
+
+    void VSMShadowRaster::RegisterSpace9CasterForMaterial(const RenderMaterialData& matData, uint32_t& outEntry) {
+        outEntry = 0u;
+        if (matData.UseMaterialGraph) {
+            bool hasWPO = false;
+            bool hasDisp = false;
+            ActiveVSMWPOGraphPass pass{};
+            const uint32_t matIdx = ResolveGraphMaterialIndex(matData, hasWPO, hasDisp, pass);
+            if (matIdx != 0u) {
+                outEntry = matIdx | (hasWPO ? kVSMInstMatFlagGraphWPO : 0u) | (hasDisp ? kVSMInstMatFlagDisplaced : 0u);
+                m_FrameHasSpace9Casters = true;
+                if (hasWPO && pass.LayoutHash32 != 0u) {
+                    const bool found = std::any_of(
+                        m_FrameWPOGraphPasses.begin(), m_FrameWPOGraphPasses.end(),
+                        [&](const auto& existing) { return existing.LayoutHash32 == pass.LayoutHash32; });
+                    if (!found) {
+                        m_FrameWPOGraphPasses.push_back(std::move(pass));
+                    }
+                }
+            }
+        } else if (const auto& rhiMat = matData.RHIMaterialAsset) {
+            const bool wantsDisp = matData.UsesDisplacement || (matData.MaxDisplacementExtent > 1e-5f) ||
+                                   MaterialWantsVSMDisplacement(*rhiMat);
+            if (rhiMat->GetSurfaceType() == SurfaceType::Cutout || wantsDisp) {
+                bool isDisplaced = false;
+                const uint32_t matIdx = ResolveCutoutMaterialIndex(*rhiMat, isDisplaced);
+                if (matIdx != 0u) {
+                    outEntry = matIdx | (isDisplaced ? kVSMInstMatFlagDisplaced : 0u);
+                    m_FrameHasSpace9Casters = true;
+                }
+            }
+        }
     }
 
     RenderPassResult VSMShadowRaster::ShadowRasterStagePass::Configure(const RenderPassContext& context) {
@@ -403,37 +502,8 @@ namespace Kite::Passes {
                 for (size_t mi = 0u; mi < f.World->Meshes.size() && mi < map.size(); ++mi) {
                     const uint32_t gpuInst = map[mi];
                     if (gpuInst >= f.InstanceCount) continue;
-                    const auto& matData = f.World->GetMaterialRecord(f.World->Meshes[mi]);
-                    if (matData.UseMaterialGraph) {
-                        bool hasWPO = false;
-                        ActiveVSMWPOGraphPass pass{};
-                        const uint32_t matIdx = m_Owner->ResolveGraphMaterialIndex(matData, hasWPO, pass);
-                        if (matIdx != 0u) {
-                            m_Owner->m_FrameInstMatIndices[gpuInst] = matIdx | (hasWPO ? 0x40000000u : 0u);
-                            m_Owner->m_FrameHasSpace9Casters = true;
-                            if (hasWPO && pass.LayoutHash32 != 0u) {
-                                bool found = false;
-                                for (const auto& existing : m_Owner->m_FrameWPOGraphPasses) {
-                                    if (existing.LayoutHash32 == pass.LayoutHash32) {
-                                        found = true;
-                                        break;
-                                    }
-                                }
-                                if (!found) {
-                                    m_Owner->m_FrameWPOGraphPasses.push_back(std::move(pass));
-                                }
-                            }
-                        }
-                    } else {
-                        const auto& rhiMat = matData.RHIMaterialAsset;
-                        if (rhiMat && rhiMat->GetSurfaceType() == SurfaceType::Cutout) {
-                            const uint32_t cutoutIdx = m_Owner->ResolveCutoutMaterialIndex(*rhiMat);
-                            m_Owner->m_FrameInstMatIndices[gpuInst] = cutoutIdx;
-                            if (cutoutIdx != 0u) {
-                                m_Owner->m_FrameHasSpace9Casters = true;
-                            }
-                        }
-                    }
+                    m_Owner->RegisterSpace9CasterForMaterial(
+                        f.World->GetMaterialRecord(f.World->Meshes[mi]), m_Owner->m_FrameInstMatIndices[gpuInst]);
                 }
                 const auto& instRanges = f.InstanceSlice->WorldInstancedBatchRanges;
                 for (size_t bi = 0u; bi < f.World->InstancedBatches.size() && bi < instRanges.size(); ++bi) {
@@ -445,32 +515,7 @@ namespace Kite::Passes {
                         continue;
                     }
                     uint32_t batchEntry = 0u;
-                    const auto& matData = batch.Material;
-                    if (matData.UseMaterialGraph) {
-                        bool hasWPO = false;
-                        ActiveVSMWPOGraphPass pass{};
-                        const uint32_t matIdx = m_Owner->ResolveGraphMaterialIndex(matData, hasWPO, pass);
-                        if (matIdx != 0u) {
-                            batchEntry = matIdx | (hasWPO ? 0x40000000u : 0u);
-                            m_Owner->m_FrameHasSpace9Casters = true;
-                            if (hasWPO && pass.LayoutHash32 != 0u) {
-                                const bool found = std::any_of(
-                                    m_Owner->m_FrameWPOGraphPasses.begin(),
-                                    m_Owner->m_FrameWPOGraphPasses.end(),
-                                    [&](const auto& existing) { return existing.LayoutHash32 == pass.LayoutHash32; });
-                                if (!found) {
-                                    m_Owner->m_FrameWPOGraphPasses.push_back(std::move(pass));
-                                }
-                            }
-                        }
-                    } else if (matData.RHIMaterialAsset &&
-                               matData.RHIMaterialAsset->GetSurfaceType() == SurfaceType::Cutout) {
-                        const uint32_t cutoutIdx = m_Owner->ResolveCutoutMaterialIndex(*matData.RHIMaterialAsset);
-                        batchEntry = cutoutIdx;
-                        if (cutoutIdx != 0u) {
-                            m_Owner->m_FrameHasSpace9Casters = true;
-                        }
-                    }
+                    m_Owner->RegisterSpace9CasterForMaterial(batch.Material, batchEntry);
                     if (batchEntry != 0u) {
                         for (uint32_t ii = 0u; ii < range.InstanceCount; ++ii) {
                             m_Owner->m_FrameInstMatIndices[range.FirstInstance + ii] = batchEntry;
@@ -483,32 +528,8 @@ namespace Kite::Passes {
                     if (gpuInst >= f.InstanceCount) continue;
                     const auto& skin = f.World->Skins[si];
                     if (!skin.Visible || skin.SubmeshMaterials.empty()) continue;
-                    const auto& matData = skin.SubmeshMaterials[0];
-                    if (matData.UseMaterialGraph) {
-                        bool hasWPO = false;
-                        ActiveVSMWPOGraphPass pass{};
-                        const uint32_t matIdx = m_Owner->ResolveGraphMaterialIndex(matData, hasWPO, pass);
-                        if (matIdx != 0u) {
-                            m_Owner->m_FrameInstMatIndices[gpuInst] = matIdx | (hasWPO ? 0x40000000u : 0u);
-                            m_Owner->m_FrameHasSpace9Casters = true;
-                            if (hasWPO && pass.LayoutHash32 != 0u) {
-                                const bool found = std::any_of(
-                                    m_Owner->m_FrameWPOGraphPasses.begin(),
-                                    m_Owner->m_FrameWPOGraphPasses.end(),
-                                    [&](const auto& existing) { return existing.LayoutHash32 == pass.LayoutHash32; });
-                                if (!found) {
-                                    m_Owner->m_FrameWPOGraphPasses.push_back(std::move(pass));
-                                }
-                            }
-                        }
-                    } else if (matData.RHIMaterialAsset &&
-                               matData.RHIMaterialAsset->GetSurfaceType() == SurfaceType::Cutout) {
-                        const uint32_t cutoutIdx = m_Owner->ResolveCutoutMaterialIndex(*matData.RHIMaterialAsset);
-                        m_Owner->m_FrameInstMatIndices[gpuInst] = cutoutIdx;
-                        if (cutoutIdx != 0u) {
-                            m_Owner->m_FrameHasSpace9Casters = true;
-                        }
-                    }
+                    m_Owner->RegisterSpace9CasterForMaterial(
+                        skin.SubmeshMaterials[0], m_Owner->m_FrameInstMatIndices[gpuInst]);
                 }
             }
             if (m_Owner->m_FrameHasSpace9Casters) {

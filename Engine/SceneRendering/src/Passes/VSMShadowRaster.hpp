@@ -142,6 +142,9 @@ namespace Kite::Passes {
             const RHI::RHITexture* AlbedoTex = nullptr;
             RHI::RHIResourceHandle AlbedoTexHandle{};
             RHI::BindlessResourceHandle AlbedoBindless{};
+            const RHI::RHITexture* HeightTex = nullptr;
+            RHI::RHIResourceHandle HeightTexHandle{};
+            RHI::BindlessResourceHandle HeightBindless{};
             std::vector<RHI::BindlessResourceHandle> ExtraTexBindless;
             RHI::BindlessResourceHandle MaterialBindless{};
             RHI::BindlessResourceHandle ParamBlockBindless{};
@@ -156,10 +159,12 @@ namespace Kite::Passes {
         bool EnsureSlotMaterialBufferCapacity(RasterSlot& slot, uint32_t instanceCount);
         bool AcquireSlot(size_t& outSlot);
         void ClearCutoutMaterialCache();
-        uint32_t ResolveCutoutMaterialIndex(const RHI::RHIMaterial& mat);
+        uint32_t ResolveCutoutMaterialIndex(const RHI::RHIMaterial& mat, bool& outDisplaced);
         uint32_t ResolveGraphMaterialIndex(const RenderMaterialData& matData,
                                            bool& outHasWPO,
+                                           bool& outHasDisplacement,
                                            ActiveVSMWPOGraphPass& outPass);
+        void RegisterSpace9CasterForMaterial(const RenderMaterialData& matData, uint32_t& outEntry);
 
         ShadowRasterStagePass m_StagePass;
         RHI::RHIDevice* m_Device = nullptr;

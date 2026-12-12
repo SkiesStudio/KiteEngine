@@ -85,6 +85,9 @@ namespace Kite::Passes {
                 if (kv.second.AlbedoBindless.IsValid()) {
                     (void)reg.UnregisterTextureDeferred(kv.second.AlbedoBindless, retireToken);
                 }
+                if (kv.second.HeightBindless.IsValid()) {
+                    (void)reg.UnregisterTextureDeferred(kv.second.HeightBindless, retireToken);
+                }
                 for (const auto& th : kv.second.ExtraTexBindless) {
                     if (th.IsValid()) {
                         (void)reg.UnregisterTextureDeferred(th, retireToken);

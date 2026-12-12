@@ -157,11 +157,11 @@ namespace Kite::RHI {
         void SetDebugName(const std::string& name) { m_DebugName = name; }
 
         // --- Procedural Geometry Generators (Vertices & Indices) ---
-        static void GenerateCube(float size, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
-        static void GenerateSphere(float radius, uint32_t stacks, uint32_t sectors, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
-        static void GenerateCylinder(float radius, float height, uint32_t segments, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
-        static void GenerateCone(float radius, float height, uint32_t segments, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
-        static void GeneratePlane(float sizeX, float sizeZ, uint32_t resX, uint32_t resZ, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
+        KITE_API static void GenerateCube(float size, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
+        KITE_API static void GenerateSphere(float radius, uint32_t stacks, uint32_t sectors, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
+        KITE_API static void GenerateCylinder(float radius, float height, uint32_t segments, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
+        KITE_API static void GenerateCone(float radius, float height, uint32_t segments, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
+        KITE_API static void GeneratePlane(float sizeX, float sizeZ, uint32_t resX, uint32_t resZ, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
         static void GenerateTerrainHeightfield(uint32_t resX, uint32_t resZ, const std::vector<float>& heights, const glm::vec3& scale, const glm::vec3& origin,
                                               const std::vector<glm::vec4>& splatWeights, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
 

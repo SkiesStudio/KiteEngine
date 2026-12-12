@@ -410,7 +410,7 @@ bool IsVSMClusterConeCulled(VSMViewDesc view,
 }
 
 bool IsSWClusterCandidate(GPUInstanceData inst, float maxExtentPages) {
-    if ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_CUTOUT | KITE_GPU_INSTANCE_FLAG_HAS_WPO)) != 0u ||
+    if ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_CUTOUT | KITE_GPU_INSTANCE_FLAG_HAS_WPO | KITE_GPU_INSTANCE_FLAG_HAS_DISPLACEMENT)) != 0u ||
         inst.LocalBoundsMaxAndPad.w > 0.0) {
         return false;
     }

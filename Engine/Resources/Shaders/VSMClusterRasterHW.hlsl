@@ -15,6 +15,7 @@
 #define VSM_HW_HASH_SLOTS 128u
 #define VSM_HW_FLAG_USE_SPACE9 1u
 #define VSM_INST_MAT_FLAG_GRAPH_WPO 0x40000000u
+#define VSM_INST_MAT_FLAG_DISPLACED 0x20000000u
 
 struct VSMViewDesc {
     float4x4 LightViewProjection;
@@ -79,12 +80,18 @@ struct GPUBindlessMaterialRecord {
     uint4  TextureIndices1AndMeta;
 };
 
+struct GPUMaterialReliefRecord {
+    float4 ReliefParams;     // x=HeightScale, y=ParallaxReferencePlane, z=POMSelfShadowStrength, w=DisplacementMagnitude
+    uint4  HeightMapAndMeta; // x=HeightMapTexIdx (space9), y=DisplacementCenterBits, z=PackedReliefMeta, w=PackedFidelityParams
+};
+
 #ifndef KITE_BINDLESS_CUBE_CAPACITY
 #define KITE_BINDLESS_CUBE_CAPACITY 64
 #endif
 
-StructuredBuffer<GPUBindlessMaterialRecord> g_BindlessMaterials    : register(t0, space9);
+StructuredBuffer<GPUBindlessMaterialRecord> g_BindlessMaterials      : register(t0, space9);
 ByteAddressBuffer                           g_MaterialGraphParamHeap : register(t1, space9);
+StructuredBuffer<GPUMaterialReliefRecord>   g_MaterialReliefRecords  : register(t2, space9);
 TextureCube                                 g_BindlessTexturesCube[KITE_BINDLESS_CUBE_CAPACITY] : register(t16, space9);
 Texture2D                                   g_BindlessTextures2D[]   : register(t2048, space9);
 SamplerState                                g_BindlessSamplers[]     : register(s2600, space9);
@@ -108,6 +115,62 @@ float VSMHashInstanceRandom(uint2 identityXY) {
     h *= 0x7FEB352Du;
     h ^= h >> 15u;
     return float(h & 0x00FFFFFFu) / 16777216.0;
+}
+
+float3 VSMApplyOptionalDisplacement(GPUInstanceData inst,
+                                    uint matIdx,
+                                    float3 localNormal,
+                                    float2 texCoord,
+                                    float3 worldPos) {
+#ifdef KITE_VSM_HW_USE_SPACE9
+    if ((u_HWRast.Flags & VSM_HW_FLAG_USE_SPACE9) == 0u || matIdx == 0u) {
+        return worldPos;
+    }
+    GPUBindlessMaterialRecord mat = g_BindlessMaterials[matIdx];
+    GPUMaterialReliefRecord relief = g_MaterialReliefRecords[matIdx];
+    float dispMag = relief.ReliefParams.w;
+    uint reliefMode = relief.HeightMapAndMeta.z & 0xFu;
+    if (dispMag <= 1e-5 || (reliefMode != 2u && reliefMode != 3u)) {
+        return worldPos;
+    }
+
+    uint packedMeta = mat.TextureIndices1AndMeta.z;
+    uint smpIdx = min(packedMeta & 0xFFu, 15u);
+    uint shadingMode = (packedMeta >> 8u) & 0xFFu;
+    uint texFlags = (packedMeta >> 16u) & 0xFFFFu;
+    float2 uv = (shadingMode >= 5u)
+        ? (texCoord * mat.UVAndCoat.xy + mat.UVAndCoat.zw)
+        : (texCoord * max(0.01, mat.UVAndCoat.x));
+
+    float dispCenter = asfloat(relief.HeightMapAndMeta.y);
+    bool hasExplicitH = (relief.HeightMapAndMeta.z & 0x100000u) != 0u;
+    bool useOrmH = (relief.HeightMapAndMeta.z & 0x200000u) != 0u;
+    float h = dispCenter;
+    if (hasExplicitH && relief.HeightMapAndMeta.x != 0u) {
+        h = saturate(g_BindlessTextures2D[NonUniformResourceIndex(relief.HeightMapAndMeta.x)].SampleLevel(
+            g_BindlessSamplers[NonUniformResourceIndex(smpIdx)], uv, 0.0).r);
+    } else if (useOrmH && mat.TextureIndices0.z != 0u) {
+        float ormA = g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.z)].SampleLevel(
+            g_BindlessSamplers[NonUniformResourceIndex(smpIdx)], uv, 0.0).a;
+        h = (ormA >= 0.992) ? dispCenter : saturate(ormA / (250.0 / 255.0));
+    } else if ((texFlags & 8u) != 0u) {
+        h = saturate(g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.x)].SampleLevel(
+            g_BindlessSamplers[NonUniformResourceIndex(smpIdx)], uv, 0.0).r);
+    }
+
+    float3 aCol = inst.WorldCol0.xyz;
+    float3 bCol = inst.WorldCol1.xyz;
+    float3 cCol = inst.WorldCol2.xyz;
+    float detSign = dot(aCol, cross(bCol, cCol)) < 0.0 ? -1.0 : 1.0;
+    float3 nrmWS = (cross(bCol, cCol) * localNormal.x +
+                    cross(cCol, aCol) * localNormal.y +
+                    cross(aCol, bCol) * localNormal.z) * detSign;
+    float nLenSq = dot(nrmWS, nrmWS);
+    nrmWS = (nLenSq > 1e-12) ? (nrmWS * rsqrt(nLenSq)) : float3(0.0, 1.0, 0.0);
+    return worldPos + nrmWS * ((h - dispCenter) * dispMag);
+#else
+    return worldPos;
+#endif
 }
 
 float3 VSMApplyOptionalWPO(GPUInstanceData inst,
@@ -181,9 +244,13 @@ float4 VSMRemapClipToPhysicalTile(float4 clipPos,
     return float4(s * clipPos.x + ox * clipPos.w, s * clipPos.y + oy * clipPos.w, clipPos.z, clipPos.w);
 }
 
-uint VSMResolveMaterialIndexAndFlags(GPUInstanceData inst, GPUSelectedCluster sc, out bool outHasGraphWPO) {
+uint VSMResolveMaterialIndexAndFlags(GPUInstanceData inst,
+                                       GPUSelectedCluster sc,
+                                       out bool outHasGraphWPO,
+                                       out bool outHasDisplacement) {
     uint rawInstMat = g_VSMInstanceMaterialIndices[sc.InstanceIndex];
     outHasGraphWPO = (rawInstMat & VSM_INST_MAT_FLAG_GRAPH_WPO) != 0u;
+    outHasDisplacement = (rawInstMat & VSM_INST_MAT_FLAG_DISPLACED) != 0u;
     uint instMatIdx = rawInstMat & 0x00FFFFFFu;
     uint matIdx = (instMatIdx != 0u) ? instMatIdx : sc.MaterialIndex;
     uint isCutout = ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_CUTOUT) != 0u && matIdx != 0u) ? 0x80000000u : 0u;
@@ -250,11 +317,15 @@ void MSMain(uint3 gid : SV_GroupID,
     uint tileOriginPacked = (tileX & 0xFFFFu) | ((tileY & 0xFFFFu) << 16u);
     float dimF = float(max(view.TableLayoutAndFlags.y, 1u));
     bool hasGraphWPO = false;
-    uint matAndFlags = validBin ? VSMResolveMaterialIndexAndFlags(inst, sc, hasGraphWPO) : 0u;
+    bool hasDisplacement = false;
+    uint matAndFlags = validBin ? VSMResolveMaterialIndexAndFlags(inst, sc, hasGraphWPO, hasDisplacement) : 0u;
+    bool isCloseRangeView = (bin.VSMViewIndex <= 1u) || (view.TableLayoutAndFlags.z != 0u);
     bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
     bool isVPAG = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL) != 0u);
     bool isQuantized = !isDeformed && !isVPAG && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
-    bool needsFullDecode = ((matAndFlags & 0x80000000u) != 0u) || ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) != 0u);
+    bool needsFullDecode = ((matAndFlags & 0x80000000u) != 0u) ||
+                           ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) != 0u) ||
+                           (hasDisplacement && isCloseRangeView);
 
     if (gtid == 0u) {
         gs_OutTriCount = 0u;
@@ -325,6 +396,9 @@ void MSMain(uint3 gid : SV_GroupID,
                             g_VGPagePool, sc.FirstIndex, qCluster, gtid);
                     }
                     float4 wp = KiteInstanceTransformPoint(inst, localPos);
+                    if (hasDisplacement && isCloseRangeView) {
+                        wp.xyz = VSMApplyOptionalDisplacement(inst, matAndFlags & 0x00FFFFFFu, localNormal, uv, wp.xyz);
+                    }
                     if (needsFullDecode) {
                         wp.xyz = VSMApplyOptionalWPO(inst, matAndFlags & 0x00FFFFFFu, localPos, localNormal, uv, float4(1.0, 1.0, 1.0, 1.0), wp.xyz, view.LightPositionOrDir.xyz);
                     }
@@ -365,6 +439,9 @@ void MSMain(uint3 gid : SV_GroupID,
                             g_GeometryArena, sc.FirstIndex, qCluster, gtid);
                     }
                     float4 wp = KiteInstanceTransformPoint(inst, localPos);
+                    if (hasDisplacement && isCloseRangeView) {
+                        wp.xyz = VSMApplyOptionalDisplacement(inst, matAndFlags & 0x00FFFFFFu, localNormal, uv, wp.xyz);
+                    }
                     if (needsFullDecode) {
                         wp.xyz = VSMApplyOptionalWPO(inst, matAndFlags & 0x00FFFFFFu, localPos, localNormal, uv, float4(1.0, 1.0, 1.0, 1.0), wp.xyz, view.LightPositionOrDir.xyz);
                     }
@@ -419,6 +496,9 @@ void MSMain(uint3 gid : SV_GroupID,
             float2 uv = asfloat(isDeformed ? g_DeformedArena.Load2(posByte + 40u) : g_GeometryArena.Load2(posByte + 40u));
             float4 vertColor = asfloat(isDeformed ? g_DeformedArena.Load4(posByte + 48u) : g_GeometryArena.Load4(posByte + 48u));
             float4 wp = KiteInstanceTransformPoint(inst, localPos);
+            if (hasDisplacement && isCloseRangeView) {
+                wp.xyz = VSMApplyOptionalDisplacement(inst, matAndFlags & 0x00FFFFFFu, localNormal, uv, wp.xyz);
+            }
             wp.xyz = VSMApplyOptionalWPO(inst, matAndFlags & 0x00FFFFFFu, localPos, localNormal, uv, vertColor, wp.xyz, view.LightPositionOrDir.xyz);
             float4 cp = mul(view.LightViewProjection, wp);
             gs_ClipPos[gtid] = VSMRemapClipToPhysicalTile(cp, dimF, pageX, pageY, tileX, tileY, tilesPerAxis);
@@ -535,8 +615,12 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     GPUInstanceData inst = g_Instances[sc.InstanceIndex];
 
     bool hasGraphWPO = false;
-    uint matAndFlags = VSMResolveMaterialIndexAndFlags(inst, sc, hasGraphWPO);
-    bool needsFullDecode = ((matAndFlags & 0x80000000u) != 0u) || ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) != 0u);
+    bool hasDisplacement = false;
+    uint matAndFlags = VSMResolveMaterialIndexAndFlags(inst, sc, hasGraphWPO, hasDisplacement);
+    bool isCloseRangeView = (bin.VSMViewIndex <= 1u) || (view.TableLayoutAndFlags.z != 0u);
+    bool needsFullDecode = ((matAndFlags & 0x80000000u) != 0u) ||
+                           ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) != 0u) ||
+                           (hasDisplacement && isCloseRangeView);
 
     uint triIdx = vid / 3u;
     uint corner = vid - triIdx * 3u;
@@ -638,6 +722,9 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     }
 #endif
     float4 wp = KiteInstanceTransformPoint(inst, localPos);
+    if (hasDisplacement && isCloseRangeView) {
+        wp.xyz = VSMApplyOptionalDisplacement(inst, matIdx, localNormal, uv, wp.xyz);
+    }
     if (needsFullDecode) {
         wp.xyz = VSMApplyOptionalWPO(inst, matIdx, localPos, localNormal, uv, vertColor, wp.xyz, view.LightPositionOrDir.xyz);
     }

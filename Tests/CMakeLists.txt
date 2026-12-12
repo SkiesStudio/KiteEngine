@@ -4050,3 +4050,31 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM51MaterialScorecardTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 600)
+
+add_executable(KiteM51NaniteDisplacementSilhouetteTests
+    src/Test_M51NaniteDisplacementSilhouette.cpp
+)
+target_link_libraries(KiteM51NaniteDisplacementSilhouetteTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM51NaniteDisplacementSilhouetteTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM51NaniteDisplacementSilhouetteTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM51NaniteDisplacementSilhouetteTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM51NaniteDisplacementSilhouetteTests
+    COMMAND KiteM51NaniteDisplacementSilhouetteTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM51NaniteDisplacementSilhouetteTests PROPERTIES LABELS "material;cpu;m51" TIMEOUT 180)
+add_test(
+    NAME KiteM51NaniteDisplacementSilhouetteTests_GPU
+    COMMAND KiteM51NaniteDisplacementSilhouetteTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM51NaniteDisplacementSilhouetteTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 360)

@@ -548,12 +548,30 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         return;
     }
 
-    if (depthOwnerCheck && baryOk) {
-        const float3 ownerApproxWorld = lambda.x * wPos0.xyz + lambda.y * wPos1.xyz + lambda.z * wPos2.xyz;
+    float3 dispWorldPos = float3(0.0, 0.0, 0.0);
+    float3 projLambda = lambda;
+    float3 projDLambdaDX = dLambdaDX;
+    float3 projDLambdaDY = dLambdaDY;
+    if (isTessDisplaced) {
+        KiteProjectDisplacedPointOntoTriangle(
+            pixelCenter, float2(width, height), rawSceneZ, u_ResolveInvViewProjection,
+            wPos0.xyz, wPos1.xyz, wPos2.xyz,
+            dispWorldPos, projLambda, projDLambdaDX, projDLambdaDY);
+    }
+
+    if (depthOwnerCheck) {
+        const float3 ownerApproxWorld = isTessDisplaced
+            ? (projLambda.x * wPos0.xyz + projLambda.y * wPos1.xyz + projLambda.z * wPos2.xyz)
+            : (lambda.x * wPos0.xyz + lambda.y * wPos1.xyz + lambda.z * wPos2.xyz);
+        float baseOwnerDepth = visDepthZO;
+        if (isTessDisplaced) {
+            const float4 ownerClip = mul(u_ResolveViewProjection, float4(ownerApproxWorld, 1.0));
+            baseOwnerDepth = (ownerClip.w > 1e-6) ? saturate(ownerClip.z / ownerClip.w) : 0.0;
+        }
         const float3 ownerCamPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
         const float ownerRefDepthZO = KiteAdjustDepthOwnerRefForTessellation(
-            visDepthZO, ownerApproxWorld, ownerCamPos, u_ResolveViewProjection,
-            graphReliefMeta, graphRelief.ReliefParams.w);
+            baseOwnerDepth, ownerApproxWorld, ownerCamPos, u_ResolveViewProjection,
+            graphReliefMeta, graphRelief.ReliefParams.w * 1.2);
         if (ownerRefDepthZO < rawSceneZ - 5e-4) {
             WriteEmptyOrSkippedPixel(px, writeReceivers);
             return;
@@ -562,11 +580,6 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
 
     float3 worldPos = lambda.x * wPos0.xyz + lambda.y * wPos1.xyz + lambda.z * wPos2.xyz;
     if (isTessDisplaced) {
-        float3 dispWorldPos, projLambda, projDLambdaDX, projDLambdaDY;
-        KiteProjectDisplacedPointOntoTriangle(
-            pixelCenter, float2(width, height), rawSceneZ, u_ResolveInvViewProjection,
-            wPos0.xyz, wPos1.xyz, wPos2.xyz,
-            dispWorldPos, projLambda, projDLambdaDX, projDLambdaDY);
         const bool grazingOrOutside = !baryOk ||
             (min(lambda.x, min(lambda.y, lambda.z)) < -0.02) ||
             (max(max(abs(dLambdaDX.x), abs(dLambdaDX.y)), max(abs(dLambdaDY.x), abs(dLambdaDY.y))) > 0.5);
