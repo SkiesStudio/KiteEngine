@@ -144,6 +144,20 @@ void WorldStream::Impl::Start(WorldCellKey key) {
                     if (result.Text.size() > spec.ExpandedBytes) done.Failure = WorldFailure::Budget;
                     else if (!done.Records.Parse(result.Text, done.Reason) || done.Records.Entities.empty())
                         done.Failure = WorldFailure::Corrupt;
+                    else if (done.Proxy) {
+                        // Only members of this exact product need per-frame mutation checks.
+                        StaticHLOD p;
+                        std::string error;
+                        if (!StaticHLODContainer::Decode(done.Proxy->Mesh,p,error) || p.World!=worldId ||
+                            p.X!=spec.Key.Tile.X || p.Z!=spec.Key.Tile.Z || p.Layer!=spec.Key.Layer ||
+                            std::any_of(p.Members.begin(),p.Members.end(),[&](auto& m) {
+                                return m.Submesh || !done.Records.Entities.contains(m.Entity);
+                            })) done.Proxy.reset();
+                        else {
+                            done.Proxy->Authored.clear();
+                            for (auto& m : p.Members) done.Proxy->Authored.try_emplace(m.Entity);
+                        }
+                    }
                 }
             }
         } catch (const std::exception& e) {

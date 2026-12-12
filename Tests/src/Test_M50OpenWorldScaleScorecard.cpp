@@ -179,11 +179,14 @@ WorldBuild BuildHLODTestWorld() {
 
 void CheckProxyGPU(std::string_view backend, const HLODBakeRequest&, const HLODBakeResult&);
 
+int RunWorldTrial(int argc, char** argv);
+
 int main(int argc, char** argv) {
     try {
         Log::Init();
         JobSystem::Init(4);
         struct StopJobs { ~StopJobs() { JobSystem::Shutdown(); } } stop;
+        if (argc>3) return RunWorldTrial(argc,argv);
         Geometry();
         auto product = Atlas();
         Snapshots();

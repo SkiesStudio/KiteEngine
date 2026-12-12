@@ -3841,7 +3841,8 @@ foreach(layout IN ITEMS dense sparse large)
 endforeach()
 
 add_executable(KiteM50OpenWorldScaleScorecardTests src/Test_M50OpenWorldScaleScorecard.cpp
-    src/Test_M50OpenWorldGPU.cpp)
+    src/Test_M50OpenWorldGPU.cpp
+    src/Test_M50WorldTrial.cpp)
 foreach(backend IN ITEMS D3D12 Vulkan)
     add_test(NAME KiteM50OpenWorldScaleScorecardTests_GPU_${backend}
         COMMAND KiteM50OpenWorldScaleScorecardTests --gpu ${backend}

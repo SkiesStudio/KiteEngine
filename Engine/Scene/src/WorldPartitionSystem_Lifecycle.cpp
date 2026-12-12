@@ -72,7 +72,7 @@ std::shared_ptr<const WorldProxyInput> WorldStream::ProxyFor(uint64_t id) const 
     auto& slot = m->Slots.at(it->second);
     if (!slot.Proxy || !m->Plan.Layers().at(it->second.Layer).Enabled) return {};
     auto original = slot.Proxy->Authored.find(id);
-    if (original == slot.Proxy->Authored.end() ||
+    if (original == slot.Proxy->Authored.end() || original->second.IsZero() ||
         original->second != SurfaceStamp(Resolve(m->Plan.Manifest().Document.WorldUUID,id))) return {};
     return slot.Proxy;
 }
@@ -173,8 +173,11 @@ bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group) {
             if (body->RuntimeBodyID.IsInvalid() || !physics->IsBodyAlive(body->RuntimeBodyID)) return false;
         }
         if (Owner->IsRuntimeActive()) SceneAudioBridge::SyncEntityState(*Owner, entity);
-        if (slot.Proxy && !group.Persistent && live.all_of<MeshInstance3D>(entity))
-            slot.Proxy->Authored.emplace(id, SurfaceStamp(Owner->GetEntityByUUID(UUID(id))));
+        if (slot.Proxy && !group.Persistent && live.all_of<MeshInstance3D>(entity)) {
+            auto member = slot.Proxy->Authored.find(id);
+            if (member != slot.Proxy->Authored.end())
+                member->second = SurfaceStamp(Owner->GetEntityByUUID(UUID(id)));
+        }
     }
     return true;
 }

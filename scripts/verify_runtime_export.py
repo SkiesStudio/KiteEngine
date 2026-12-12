@@ -12,11 +12,53 @@ import tempfile
 import time
 import uuid
 import shutil
+import struct
+import zlib
 from create_project_plugin import create
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = {"world_partition": [], "empty": [], "vehicle": ["kite.vehicle"], "spline": ["kite.spline"],
          "terrain": ["kite.terrain"], "project": ["kite.vehicle", "project.mover"]}
+
+def verify_partition_archive(pak: Path):
+    """Read the KTPK v2 directory independently of the player, including store-only payload CRCs."""
+    entries = {}
+    with pak.open("rb") as stream:
+        magic, version, flags, count, offset, size, start, length, crc, reserved = struct.unpack(
+            "<4sIIIQQQQII", stream.read(56))
+        assert (magic, version, flags, reserved) == (b"KTPK", 2, 0, 0)
+        assert 56 <= start <= start + length <= offset and offset + size <= pak.stat().st_size
+        stream.seek(offset)
+        toc = stream.read(size)
+        assert zlib.crc32(toc) == crc
+        cursor = 0
+        for _ in range(count):
+            _, _, n = struct.unpack_from("<QHH", toc, cursor)
+            cursor += 12
+            name = toc[cursor:cursor+n].decode("utf8")
+            cursor += n
+            pos, expanded, stored, codec, checksum = struct.unpack_from("<QQQII", toc, cursor)
+            cursor += 32
+            assert start <= pos <= pos + stored <= start + length
+            if not name.startswith("worlds/88/"):
+                continue
+            assert name not in entries and codec == 0 and expanded == stored and stored
+            stream.seek(pos)
+            payload = stream.read(stored)
+            assert zlib.crc32(payload) == checksum, name
+            entries[name] = (pos, stored, hashlib.sha256(payload).hexdigest())
+            if name.endswith(".kitetex"):
+                assert name.endswith(entries[name][2] + ".kitetex")
+            if name.endswith(".kiteworld"):
+                digest, body = payload.split(b"\n", 1)
+                assert hashlib.sha256(body).hexdigest().encode() == digest
+                assert body.splitlines()[0].endswith(b" 256 26")
+        assert cursor == len(toc)
+    assert len(entries) == 31 and "worlds/88/manifest.kiteworld" in entries
+    for ext, count in [(".kitecell", 26), (".kitehlod", 1), (".kitetex", 3)]:
+        assert sum(path.endswith(ext) for path in entries) == count
+    return entries
+
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
@@ -90,6 +132,12 @@ def main():
                     if uid == 100:
                         scene += ("    KitePlugin_746573742f41:\n      Schema: 1\n      Required: false\n"
                                   "      EntityReferences: false\n      Payload: 41\n")
+            for uid in (200, 201):
+                scene += (f"  - Entity: {uid}\n    TransformComponent:\n"
+                          f"      Translation: [{2050+2*(uid-200)}, 0, 5]\n"
+                          "      Rotation: [1, 0, 0, 0]\n      Scale: [1, 1, 1]\n"
+                          "    MeshInstance3D:\n      AssetPath: builtin://cube\n      PatternMode: 3\n"
+                          "      HLODParticipation: Include\n")
         if "kite.vehicle" in CASES[case]:
             scene = (ROOT / "Plugins/Vehicle/Content/Scenes/SampleVehicle.kitescene").read_text(encoding="utf-8")
         if "project.mover" in CASES[case]:
@@ -219,10 +267,31 @@ def main():
                 assert "Static cpp export script created" in text
         if case == "world_partition":
             assert not list(exported.rglob("*.kitecell")) and not list(exported.rglob("*.kitescene"))
-            assert (exported / "Data.kitepak").read_bytes()[:8] == b"KTPK\x02\x00\x00\x00"
-            text = run(case + "-cells", [player, "--rhi=dx12", "--no-fallback", "--verify-world-partition"],
-                       exported, timeout=100)
-            assert "WORLD_PARTITION strict=1 cells=25 store_only=1" in text
+            pak = exported / "Data.kitepak"
+            entries = verify_partition_archive(pak)
+            (output / "world-inventory.json").write_text(json.dumps(entries, indent=2), encoding="utf8")
+            for backend in ("dx12", "vulkan"):
+                args_cells = [player, "--rhi=" + backend, "--no-fallback", "--sync-render", "--verify-world-partition"]
+                text = run(case + "-cells-" + backend, args_cells, exported, timeout=120)
+                assert "WORLD_PARTITION strict=1 cells=25 store_only=1" in text
+                assert "WORLD_HLOD detail=2 proxy=1 reverse=2" in text
+            # Corrupt only a byte in this disposable fixture. Restore even on timeout.
+            for ext, expected in [(".kitetex", "Missing packaged proxy"), (".kitecell", "World read failed")]:
+                pos, _, _ = next(entries[name] for name in sorted(entries) if name.endswith(ext))
+                with pak.open("r+b") as f:
+                    f.seek(pos)
+                    original = f.read(1)
+                try:
+                    with pak.open("r+b") as f:
+                        f.seek(pos)
+                        f.write(bytes([original[0] ^ 1]))
+                    text = run(case + "-fault" + ext, args_cells, exported, expected=1, timeout=120)
+                    assert expected in text, text[-2000:]
+                finally:
+                    with pak.open("r+b") as f:
+                        f.seek(pos)
+                        f.write(original)
+            assert verify_partition_archive(pak) == entries
             for operation, mode, backend in [("save", 2, "dx12"), ("restore", 3, "vulkan")]:
                 text = run(case + "-" + operation, [player, "--rhi=" + backend, "--no-fallback",
                            "--verify-world-" + operation], exported, timeout=100)

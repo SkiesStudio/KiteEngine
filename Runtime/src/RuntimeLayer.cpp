@@ -856,7 +856,7 @@ namespace Kite {
 namespace Kite {
 void RuntimeLayer::VerifyWorldPartition(int mode) {
     auto* stream = WorldStream::Get(*m_Scene);
-    if (!stream || !FileSystem::IsStrictPackageMode() || stream->Planner().Manifest().Cells.size() != 25)
+    if (!stream || !FileSystem::IsStrictPackageMode() || stream->Planner().Manifest().Cells.size() != 26)
         throw std::runtime_error("Expected the packaged 5 by 5 fixture");
     const auto file = Project::GetSavedDirectory() / "PartitionVerification" / "fixture-88.kws";
     std::string error;
@@ -908,6 +908,48 @@ void RuntimeLayer::VerifyWorldPartition(int mode) {
                 throw std::runtime_error("Partition did not drain");
         }
         KITE_INFO("WORLD_RECOVERY visits={0} generation={1} drained=1 mode={2}", visits, stream->SaveGeneration(), mode);
+    }
+    if (mode == 1) {
+        const auto key = cells.back().Key;
+        if (key.Tile.X != 8 || !stream->SetSource({8001,{2051,0,5}}))
+            throw std::runtime_error("Missing HLOD district");
+        for (int i=0; i<5000 && !stream->Ready(key); ++i) {
+            stream->FixedTick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (!stream->Ready(key)) throw std::runtime_error("World read failed " + stream->Status(key).Reason);
+        if (!stream->Resolve(88,200) || !stream->Resolve(88,201))
+            throw std::runtime_error("Missing detail fallback");
+        const bool hasProxy = stream->ProxyFor(200) && stream->ProxyFor(201);
+        ViewRequest request;
+        request.Name = "PartitionVerification";
+        request.IsGameplayView = true;
+        request.Width = m_WindowWidth;
+        request.Height = m_WindowHeight;
+        request.Camera = PerspectiveCamera(60.f,float(m_WindowWidth)/m_WindowHeight,0.1f,1000.f);
+        auto submit = [&](double z,bool proxy) {
+            request.Camera.SetPositionD({2051,0,z});
+            SceneExtractionOptions options;
+            options.CameraOverride = &request.Camera;
+            options.Settings = &request.Settings;
+            auto frame = ExtractRenderWorld(*m_Scene,options);
+            if (frame.Meshes.size()!=(proxy ? 1 : 2) ||
+                std::any_of(frame.Meshes.begin(),frame.Meshes.end(),[&](auto& m){return m.IsHLODProxy!=proxy;}) ||
+                (hasProxy && !frame.CoverageReceipt))
+                throw std::runtime_error("Wrong HLOD coverage at z=" + std::to_string(z) +
+                                         " count=" + std::to_string(frame.Meshes.size()));
+            auto result = RenderService::Get().RenderView(std::move(frame),request);
+            if (!result.Success || !RHI::RHIDevice::Get().WaitIdle())
+                throw std::runtime_error("Partition frame failed " + result.ErrorMessage);
+        };
+        submit(15,false);
+        if (!hasProxy) throw std::runtime_error("Missing packaged proxy after successful detail fallback");
+        submit(115,true);
+        // The hysteresis band holds the submitted representation in both directions.
+        submit(87,true);
+        submit(15,false);
+        submit(87,false);
+        KITE_INFO("WORLD_HLOD detail=2 proxy=1 reverse=2");
     }
     KITE_INFO("WORLD_PARTITION strict=1 cells={0} store_only=1", visits);
 }

@@ -57,6 +57,7 @@ void ApplyWorldHLOD(Scene& scene, RenderWorld& world) {
     struct Group {
         std::shared_ptr<const WorldProxyInput> Data;
         std::map<uint64_t,size_t> Slots;
+        bool Duplicate = false;
     };
     std::map<WorldCellKey, Group> groups;
     const auto count = world.Meshes.size();
@@ -67,7 +68,7 @@ void ApplyWorldHLOD(Scene& scene, RenderWorld& world) {
         if (!input || item.IsHLODProxy || item.HLODParticipation != HLODParticipationMode::Include) continue;
         auto& group = groups[input->Key];
         group.Data = input;
-        group.Slots.emplace(id,i);
+        if (!group.Slots.emplace(id,i).second) group.Duplicate = true;
     }
     if (groups.empty()) return;
     auto receipt = std::make_shared<Receipt>();
@@ -89,13 +90,14 @@ void ApplyWorldHLOD(Scene& scene, RenderWorld& world) {
         auto runtime = std::dynamic_pointer_cast<RuntimeProxy>(input.Runtime);
         if (!runtime || runtime->Failed) continue;
         auto& p = runtime->Product;
-        bool complete = true;
+        bool complete = !group.Duplicate;
         uint32_t mask = 0;
+        bool haveMask = false;
         for (auto m : p.Members) {
             auto it = group.Slots.find(m.Entity);
             if (m.Submesh || it == group.Slots.end()) { complete = false; break; }
             auto& item = world.Meshes[it->second];
-            if (!mask) mask = item.CandidateViewMask;
+            if (!haveMask) { mask = item.CandidateViewMask; haveMask = true; }
             if (mask != item.CandidateViewMask || item.SubmeshMaterialCount) { complete = false; break; }
         }
         const auto pos = world.Camera.WorldPositionD - p.Origin;

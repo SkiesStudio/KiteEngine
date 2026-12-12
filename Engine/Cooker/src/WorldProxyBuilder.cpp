@@ -85,7 +85,7 @@ bool BuildWorldProxy(SceneData& scene, const WorldRecords& records, WorldCellSpe
                 if (!CodecYaml::TrySplitKeyValue(line,key,raw)) continue;
                 auto value = CodecYaml::UnescapeQuotedString(raw);
                 if (sec.SectionName == "WorldPartitionGroupComponent" && key == "SavePolicy" &&
-                    value != "Reset" && value != "0") skip = true;
+                    value != "ResetOnUnload" && value != "0") skip = true;
                 if (sec.SectionName == "MeshInstance3D" || sec.SectionName == "MeshComponent")
                     if (!fields.emplace(key,value).second) skip = true;
             }
@@ -108,7 +108,8 @@ bool BuildWorldProxy(SceneData& scene, const WorldRecords& records, WorldCellSpe
             auto asset = AssetSerializer::LoadMesh(FileSystem::ResolveAssetPath(PathFromUtf8(path)));
             if (asset.Success) geometry = std::make_shared<KiteMeshSource>(std::move(asset.SourceData));
         }
-        if (!geometry) { error = "Unresolved static geometry " + path; return false; }
+        // Optional synthesis is bounded. The ordinary graph validates source dependencies.
+        if (!geometry) continue;
         HLODSource src;
         src.Member = {id,0};
         src.Surface = HLODSurface::Opaque;
@@ -116,8 +117,10 @@ bool BuildWorldProxy(SceneData& scene, const WorldRecords& records, WorldCellSpe
         src.Model = glm::dmat4(tr.GetLocalTransform());
         src.Model[3] = glm::dvec4(tr.GetLocalTranslationD(),1);
         src.LinearColor = glm::vec3(color);
-        if (!Populate(*geometry,src)) { error = "Unsupported static geometry " + path; return false; }
+        if (!Populate(*geometry,src)) continue;
         request.Sources.push_back(std::move(src));
+        // A single page fits 256 surfaces. Uncovered records stay on the detail path.
+        if (request.Sources.size()==256) break;
     }
     if (request.Sources.empty()) return true;
     HLODBakeResult result;

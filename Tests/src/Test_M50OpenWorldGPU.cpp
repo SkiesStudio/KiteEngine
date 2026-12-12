@@ -5,6 +5,7 @@
 #include <Kite/WorldPartitionBuilder.hpp>
 #include <Kite/WorldCellContainer.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/RHISceneRenderer.hpp>
@@ -78,7 +79,7 @@ namespace {
         std::array sources{WorldSource{1}};
         for (int i=0; i<6 && !stream.Ready(key); ++i) stream.Pump(sources);
         Require(stream.Ready(key) && stream.ProxyFor(1) && stream.ProxyFor(2),"district residency");
-        auto snapshot = [&](double z) {
+        auto snapshot = [&](double z, bool duplicate=false, bool splitMask=false) {
             RenderWorld w;
             w.Camera.WorldPositionD = {0,0,z};
             for (int id : {1,2}) {
@@ -87,17 +88,35 @@ namespace {
                 instance.EntityID = id;
                 instance.HasMotionHistory = true;
             }
+            if (duplicate) w.Meshes.push_back(w.Meshes.front());
+            if (splitMask) { w.Meshes.front().CandidateViewMask=0; w.Meshes.back().CandidateViewMask=1; }
             ApplyWorldHLOD(scene,w);
             return w;
         };
         auto warm = snapshot(305);
         Require(RHIDevice::Get().WaitIdle(),"uploads");
+        Require(snapshot(305,true).Meshes.size()==3,"duplicate candidate must stay on detail");
+        Require(snapshot(305,false,true).Meshes.size()==2,"different view masks must not merge");
         auto far = snapshot(305);
         Require(far.Meshes.size()==1 && far.Meshes[0].IsHLODProxy && far.CoverageReceipt,"forward switch");
         far.CoverageReceipt->Accept();
         auto near = snapshot(100);
         Require(near.Meshes.size()==2 && !near.Meshes[0].HasMotionHistory && near.CoverageReceipt,"reverse switch");
         near.CoverageReceipt->Accept();
+        auto extracted = [&](double z, bool proxy) {
+            PerspectiveCamera view;
+            view.SetPositionD({3,0,z});
+            SceneExtractionOptions options;
+            options.CameraOverride = &view;
+            auto frame = ExtractRenderWorld(scene,options);
+            Require(frame.Meshes.size()==(proxy ? 1 : 2) && frame.Meshes[0].IsHLODProxy==proxy &&
+                    frame.CoverageReceipt,"extracted coverage");
+            frame.CoverageReceipt->Accept();
+        };
+        extracted(305,true);
+        extracted(265,true);
+        extracted(100,false);
+        extracted(265,false);
         scene.GetEntityByUUID(UUID(1)).GetComponent<MeshInstance3D>().Color1.x = 0.9f;
         Require(snapshot(305).Meshes.size() == 2,"stale proxy after edit");
         Require(stream.Planner().SetLayers({{key.Layer,false}}),"disable layer");
