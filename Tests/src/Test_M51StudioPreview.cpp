@@ -1,4 +1,5 @@
 #include <Kite/Components.hpp>
+#include <Kite/BuiltinMesh.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/LightingComponents.hpp>
 #include <Kite/Log.hpp>
@@ -147,6 +148,55 @@ namespace {
         bool ok = true;
 #ifdef KITE_HAS_EDITOR_UI
         MaterialPreviewLookDevConfig cfg{};
+        {
+            MaterialComponent source;
+            source.UVScale = {3.f, 4.f};
+            auto measured = cfg;
+            measured.Mapping.Physical = true;
+            std::vector<RHIVertex3D> vertices;
+            std::vector<uint32_t> indices;
+            const float side = BuiltinMeshes[4].Size;
+            RHIMesh::GeneratePlane(side, side, 1, 1, vertices, indices);
+            const auto plane = MaterialPreviewEnvironment::BuildEffectivePreviewMaterial(source, measured, PreviewMeshType::Plane);
+            const float width = glm::distance(vertices[0].Position, vertices[1].Position);
+            ok &= Check(std::abs(width / plane.UVScale.x - 0.85f) < .001f &&
+                        plane.UVScale.x == plane.UVScale.y && source.UVScale == glm::vec2(3,4),
+                        "Measured plane or source isolation failed");
+            const auto& def = BuiltinMeshes[1];
+            RHIMesh::GenerateSphere(def.Radius, def.Stacks, def.Segments, vertices, indices);
+            const auto repeats = measured.Mapping.Repeats(PreviewMeshType::Sphere);
+            const auto stride = def.Segments + 1;
+            for (unsigned i = 0; i <= def.Stacks; ++i) {
+                const auto& a = vertices[i * stride];
+                const auto& b = vertices[i * stride + def.Segments];
+                ok &= Check(a.Position == b.Position && b.TexCoord.x - a.TexCoord.x == 1.f,
+                            "Sphere UV seam must duplicate position and span one period");
+                if (i == 0 || i == def.Stacks) {
+                    for (unsigned j = 0; j <= def.Segments; ++j) {
+                        const auto& v = vertices[i * stride + j];
+                        ok &= Check(v.Position == a.Position && std::isfinite(glm::length(v.TexCoord * repeats)),
+                                    "Invalid pole");
+                    }
+                }
+            }
+            for (int angle = 0; angle < 360; angle += 15) {
+                const auto rot = glm::mat3(glm::rotate(glm::mat4(1), glm::radians(float(angle)), glm::vec3(0,1,0)));
+                float arc = 0;
+                for (unsigned j = 0; j < def.Segments; ++j) {
+                    const auto k = def.Stacks / 2 * stride + j;
+                    arc += glm::distance(rot * vertices[k].Position, rot * vertices[k+1].Position);
+                }
+                ok &= Check(std::abs(arc / repeats.x / .85f - 1) < .02f, "Equatorial scale drift");
+            }
+            measured.Mapping.TileMeters.y = .425f;
+            source.UseMaterialGraph = true;
+            const auto graph = MaterialPreviewEnvironment::BuildEffectivePreviewMaterial(source, measured);
+            const auto& uv = graph.GraphInstance.Overrides.at("UVTiling").Components;
+            ok &= Check(source.GraphInstance.Overrides.empty() && uv[0] == repeats.x && uv[1] == repeats.x,
+                        "Preview must isolate graph overrides and respect independent tile sizes");
+            std::cout << "[scale] plane=" << plane.UVScale.x << " equator=" << repeats.x
+                      << " meridian=" << repeats.y << " poses=24" << std::endl;
+        }
         ok &= Check(cfg.Preset == MaterialPreviewPreset::DarkStudio, "Default preset must be DarkStudio");
         ok &= Check(std::abs(cfg.KeyAzimuthDeg - 38.0f) < 1e-4f && std::abs(cfg.KeyElevationDeg - 32.0f) < 1e-4f,
                     "Default studio key light must be 38/32 deg");

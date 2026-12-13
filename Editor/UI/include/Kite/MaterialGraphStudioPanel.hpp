@@ -282,6 +282,7 @@ namespace Kite {
         bool m_PreviewCollapsed = false;
         uint32_t m_PreviewWidth = 256;
         uint32_t m_PreviewHeight = 200;
+        PreviewMapping m_PreviewMapping;
         PreviewMeshType m_PreviewMeshType = PreviewMeshType::Sphere;
         std::filesystem::path m_CustomMeshPath;
         glm::vec3 m_PreviewCenter{0.0f};

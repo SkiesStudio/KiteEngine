@@ -828,6 +828,7 @@ using namespace Kite::MaterialGraphStudioInternal;
 
     void MaterialGraphStudioPanel::NewDocument(const std::string& name) {
         CancelAsyncAndResetPreview(true);
+        m_PreviewMapping = {};
         m_Session.NewDocument(name);
         m_Canvas.SetSelection({});
         m_HasValidationRun = false;
@@ -841,6 +842,7 @@ using namespace Kite::MaterialGraphStudioInternal;
     }
 
     void MaterialGraphStudioPanel::FinalizeDocumentLoad(const std::string& statusBanner) {
+        m_PreviewMapping = {};
         m_Canvas.SetSelection({});
         m_HasValidationRun = false;
         m_LastValidatedRevision = UINT64_MAX;

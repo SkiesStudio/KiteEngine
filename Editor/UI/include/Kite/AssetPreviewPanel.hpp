@@ -22,15 +22,6 @@ namespace Kite {
 
     namespace RHI { class RHITexture; }
 
-    enum class PreviewMeshType {
-        Sphere = 0,
-        Cube = 1,
-        Cylinder = 2,
-        Plane = 3,
-        Custom = 4,
-        SubdividedPlane = 5
-    };
-
     enum class PreviewEnvironmentMode {
         Studio = 0,
         MatchScene = 1

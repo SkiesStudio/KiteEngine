@@ -13,6 +13,23 @@
 
 namespace Kite {
 
+    enum class PreviewMeshType {
+        Sphere = 0,
+        Cube = 1,
+        Cylinder = 2,
+        Plane = 3,
+        Custom = 4,
+        SubdividedPlane = 5
+    };
+
+    struct PreviewMapping {
+        bool Physical = false;
+        glm::vec2 TileMeters{0.85f};
+        glm::vec2 Repeats(PreviewMeshType mesh) const;
+        bool Draw(PreviewMeshType mesh);
+        void Apply(MaterialComponent& mat, PreviewMeshType mesh) const;
+    };
+
     enum class MaterialPreviewPreset : uint8_t {
         DarkStudio = 0,
         NeutralGrey = 1,
@@ -34,6 +51,7 @@ namespace Kite {
         bool EnableRimLight = true;
         bool EnableTessellation = false;
         bool AutoTessellation = true;
+        PreviewMapping Mapping;
         float PreviewUVTiling = 1.0f;
         std::string CustomHDRIPath;
         std::optional<bool> ForceCheckerboardBackdrop;
@@ -84,7 +102,8 @@ namespace Kite {
                                              std::string& outFallbackReason);
 
         static MaterialComponent BuildEffectivePreviewMaterial(const MaterialComponent& source,
-                                                               const MaterialPreviewLookDevConfig& cfg);
+                                                               const MaterialPreviewLookDevConfig& cfg,
+                                                               PreviewMeshType mesh = PreviewMeshType::Sphere);
 
         static SceneRenderSettings BuildPreviewRenderSettings(const MaterialPreviewLookDevConfig& cfg,
                                                               bool isMaterial,

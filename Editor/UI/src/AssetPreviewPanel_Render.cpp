@@ -105,7 +105,7 @@ namespace Kite {
                     break;
             }
 
-            MaterialComponent effectiveMat = MaterialPreviewEnvironment::BuildEffectivePreviewMaterial(m_ActiveMaterial, m_LookDevConfig);
+            MaterialComponent effectiveMat = MaterialPreviewEnvironment::BuildEffectivePreviewMaterial(m_ActiveMaterial, m_LookDevConfig, m_PreviewMeshType);
             auto& matComp = m_PreviewEntity.AddComponent<MaterialComponent>(
                 m_TexturePreloadPending ? StripPreviewTextureMaps(std::move(effectiveMat)) : std::move(effectiveMat));
             matComp.SyncToRHI();
@@ -381,6 +381,9 @@ namespace Kite {
                 ImGui::SetTooltip("Toggle Nanite Displacement Tessellation in VisibilityBuffer (auto for Displacement materials)");
             }
             ImGui::SameLine();
+            if (m_LookDevConfig.Mapping.Draw(m_PreviewMeshType)) ApplyPreviewMaterialToEntity();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(m_LookDevConfig.Mapping.Physical);
             char uvBtn[16];
             std::snprintf(uvBtn, sizeof(uvBtn), "%dx##APUV", static_cast<int>(std::round(m_LookDevConfig.PreviewUVTiling)));
             if (ImGui::Button(uvBtn)) {
@@ -391,6 +394,7 @@ namespace Kite {
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Cycle Preview UV Tiling (1x / 2x / 3x)");
             }
+            ImGui::EndDisabled();
         }
 
         const ImVec2 p0 = ImGui::GetCursorScreenPos();

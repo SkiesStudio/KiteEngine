@@ -219,6 +219,7 @@ namespace Kite {
                                                   const MaterialInstanceLookupFn& lookupFn) {
         m_Document = doc;
         m_SavedDocument = doc;
+        m_LookDevConfig.Mapping = {};
         m_FilePath = std::move(filePath);
         m_LookupFn = lookupFn;
         m_UndoStack.clear();
@@ -566,6 +567,10 @@ namespace Kite {
             for (const auto& [k, v] : m_Resolved.EffectiveTextureOverrides) {
                 matComp.GraphInstance.TextureOverrides.emplace(k, v);
             }
+            for (const auto& param : master.Parameters) {
+                if (param.Name == "UVTiling" && param.Default.Type == MaterialValueType::Float2)
+                    m_LookDevConfig.Mapping.Apply(matComp, m_PreviewMeshType);
+            }
         } else {
             matComp.SetAsset(0, nullptr);
             matComp.AlbedoColor = glm::vec4(0.55f, 0.55f, 0.58f, 1.0f);
@@ -686,6 +691,8 @@ namespace Kite {
             ImGui::EndChild();
             return;
         }
+        if (m_LookDevConfig.Mapping.Draw(m_PreviewMeshType)) m_PreviewRenderDirty = true;
+        ImGui::SameLine();
         const char* meshNames[] = {"Sphere", "Cube", "Cylinder", "Plane", "Custom", "Subdiv Plane"};
         int meshIdx = static_cast<int>(m_PreviewMeshType);
         ImGui::SetNextItemWidth(92.0f);

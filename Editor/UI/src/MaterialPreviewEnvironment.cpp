@@ -2,6 +2,9 @@
 
 #include <Kite/LightingComponents.hpp>
 
+#include <Kite/BuiltinMesh.hpp>
+#include <glm/gtc/constants.hpp>
+#include <imgui.h>
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
@@ -271,9 +274,70 @@ namespace Kite {
         return true;
     }
 
+    namespace {
+        glm::vec2 MeasuredSpan(PreviewMeshType mesh) {
+            if (mesh == PreviewMeshType::Sphere) {
+                const float arc = glm::pi<float>() * BuiltinMeshes[1].Radius;
+                return {2 * arc, arc};
+            }
+            if (mesh == PreviewMeshType::Plane || mesh == PreviewMeshType::SubdividedPlane)
+                return glm::vec2(BuiltinMeshes[4].Size);
+            return glm::vec2(0);
+        }
+    }
+
+    glm::vec2 PreviewMapping::Repeats(PreviewMeshType mesh) const {
+        const auto span = MeasuredSpan(mesh);
+        if (!Physical || span.x == 0 || !std::isfinite(TileMeters.x) || !std::isfinite(TileMeters.y)
+            || TileMeters.x < 0.001f || TileMeters.y < 0.001f) return glm::vec2(1);
+        return span / TileMeters;
+    }
+
+    bool PreviewMapping::Draw(PreviewMeshType mesh) {
+        bool changed = false;
+        if (ImGui::SmallButton(Physical ? "UV (m)" : "UV")) ImGui::OpenPopup("Physical preview");
+        if (ImGui::BeginPopup("Physical preview")) {
+            const auto span = MeasuredSpan(mesh);
+            changed |= ImGui::Checkbox("Use physical tile size", &Physical);
+            if (span.x > 0) {
+                ImGui::Text("UV span %.4f x %.4f m (before zoom)", span.x, span.y);
+                changed |= ImGui::DragFloat2("Tile U/V (m)", &TileMeters.x, 0.005f, 0.001f, 1000.f,
+                                             "%.4f", ImGuiSliderFlags_AlwaysClamp);
+                if (Physical) {
+                    const auto n = Repeats(mesh);
+                    ImGui::Text("Repeats %.4f x %.4f", n.x, n.y);
+                    if (mesh == PreviewMeshType::Sphere) {
+                        ImGui::TextDisabled("Equator scale only. UVs compress at poles.");
+                        if (std::abs(n.x - std::round(n.x)) > 0.0001f &&
+                            ImGui::Button("Fit whole tiles at seam")) {
+                            TileMeters.x = span.x / std::max(1.f, std::round(n.x));
+                            changed = true;
+                        }
+                    }
+                }
+            } else ImGui::TextDisabled("Use a plane or sphere for measured UVs.");
+            ImGui::TextDisabled("Preview only. Graphs require Float2 UVTiling.");
+            ImGui::EndPopup();
+        }
+        return changed;
+    }
+
+    void PreviewMapping::Apply(MaterialComponent& mat, PreviewMeshType mesh) const {
+        if (!Physical || MeasuredSpan(mesh).x == 0) return;
+        const auto n = Repeats(mesh);
+        if (mat.UseMaterialGraph)
+            mat.GraphInstance.Overrides["UVTiling"] = MaterialValue{MaterialValueType::Float2, {n.x, n.y}};
+        else mat.UVScale = n;
+    }
+
     MaterialComponent MaterialPreviewEnvironment::BuildEffectivePreviewMaterial(const MaterialComponent& source,
-                                                                               const MaterialPreviewLookDevConfig& cfg) {
+                                                                               const MaterialPreviewLookDevConfig& cfg,
+                                                                               PreviewMeshType mesh) {
         MaterialComponent out = source;
+        if (cfg.Mapping.Physical && MeasuredSpan(mesh).x > 0) {
+            cfg.Mapping.Apply(out, mesh);
+            return out;
+        }
         const float tiling = std::clamp(cfg.PreviewUVTiling, 0.25f, 8.0f);
         if (std::abs(tiling - 1.0f) > 1e-4f) {
             out.UVScale *= tiling;

@@ -221,6 +221,10 @@ using namespace Kite::MaterialGraphStudioInternal;
             } else {
                 matComp.GraphInstance.Overrides.clear();
             }
+            for (const auto& param : doc.Parameters) {
+                if (param.Name == "UVTiling" && param.Default.Type == MaterialValueType::Float2)
+                    m_PreviewMapping.Apply(matComp, m_PreviewMeshType);
+            }
         } else {
             matComp.SetAsset(0, nullptr);
             matComp.AlbedoColor = glm::vec4(0.45f, 0.45f, 0.48f, 1.0f);
@@ -624,6 +628,8 @@ using namespace Kite::MaterialGraphStudioInternal;
             }
 
             if (!m_PreviewCollapsed) {
+                if (m_PreviewMapping.Draw(m_PreviewMeshType)) m_PreviewSceneDirty = true;
+                ImGui::SameLine();
                 const char* meshNames[] = {"Sphere", "Cube", "Cylinder", "Plane", "Custom", "Subdiv Plane"};
                 int meshIdx = static_cast<int>(m_PreviewMeshType);
                 ImGui::SetNextItemWidth(92.0f);

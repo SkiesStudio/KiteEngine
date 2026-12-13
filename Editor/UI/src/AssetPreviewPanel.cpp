@@ -191,7 +191,7 @@ namespace Kite {
             return;
         }
         auto& comp = m_PreviewEntity.GetComponent<MaterialComponent>();
-        MaterialComponent effectiveMat = MaterialPreviewEnvironment::BuildEffectivePreviewMaterial(m_ActiveMaterial, m_LookDevConfig);
+        MaterialComponent effectiveMat = MaterialPreviewEnvironment::BuildEffectivePreviewMaterial(m_ActiveMaterial, m_LookDevConfig, m_PreviewMeshType);
         comp = m_TexturePreloadPending ? StripPreviewTextureMaps(std::move(effectiveMat)) : std::move(effectiveMat);
         comp.SyncToRHI();
         MarkPreviewDirty();
@@ -305,6 +305,7 @@ namespace Kite {
     }
 
     void AssetPreviewPanel::SetAsset(const std::filesystem::path& assetPath) {
+        if (m_CurrentAssetPath != assetPath) m_LookDevConfig.Mapping = {};
         m_CurrentAssetPath = assetPath;
         m_LastMaterialDecalEligible = true;
         m_LastMaterialDecalSummary.clear();
