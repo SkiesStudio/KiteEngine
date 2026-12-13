@@ -4028,6 +4028,13 @@ add_test(
 )
 set_tests_properties(KiteM51TessellationAndTerrainSyncTests_GPU PROPERTIES LABELS "plugins;terrain;material;gpu;m51;validation" TIMEOUT 360)
 
+add_test(
+    NAME M52TessellationBudgetTests_GPU
+    COMMAND KiteM51TessellationAndTerrainSyncTests --m52-budget
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M52TessellationBudgetTests_GPU PROPERTIES LABELS "material;gpu;m52;validation" TIMEOUT 360)
+
 add_executable(KiteM51MaterialScorecardTests
     src/Test_M51MaterialScorecard.cpp
 )

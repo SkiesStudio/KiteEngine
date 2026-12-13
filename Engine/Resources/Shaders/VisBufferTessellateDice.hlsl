@@ -16,6 +16,8 @@
 #define KITE_TESS_MAX_VERTS                   64u
 #define KITE_TESS_MAX_TRIS                    126u
 #define KITE_TESS_HASH_SLOTS                  128u
+#define KITE_TESS_LARGE_TRI_BATCH             32u
+#define KITE_TESS_UNIFORM_MATERIAL            1
 
 #ifndef KITE_BINDLESS_CUBE_CAPACITY
 #define KITE_BINDLESS_CUBE_CAPACITY 64
@@ -77,18 +79,41 @@ TextureCube                                 g_BindlessTexturesCube[KITE_BINDLESS
 Texture2D                                   g_BindlessTextures2D[]   : register(t2048, space9);
 SamplerState                                g_BindlessSamplers[]     : register(s2600, space9);
 
-groupshared uint   gs_HashKey[KITE_TESS_HASH_SLOTS];
-groupshared uint   gs_HashVal[KITE_TESS_HASH_SLOTS];
-groupshared uint   gs_UniqueVertGlobalIdx[KITE_TESS_MAX_VERTS];
-groupshared uint   gs_UniqueVertCount;
-groupshared uint   gs_OverflowFallback;
-groupshared uint3  gs_TriLocalIndices[KITE_TESS_MAX_TRIS];
-groupshared float3 gs_WorldPos[KITE_TESS_MAX_VERTS];
-groupshared float3 gs_WorldNormal[KITE_TESS_MAX_VERTS];
-groupshared float2 gs_UV[KITE_TESS_MAX_VERTS];
-groupshared uint   gs_GroupMicroGenerated;
-groupshared uint   gs_GroupMicroRast;
-groupshared uint   gs_GroupPixels;
+struct TessLargeTri
+{
+    int2  v0;
+    int2  v1;
+    int2  v2;
+    float z0;
+    float z1;
+    float z2;
+    float invArea;
+    int   minX;
+    int   minY;
+    int   maxX;
+    int   maxY;
+    uint  packedVisID;
+    uint  use64;
+};
+
+groupshared uint         gs_HashKey[KITE_TESS_HASH_SLOTS];
+groupshared uint         gs_HashVal[KITE_TESS_HASH_SLOTS];
+groupshared uint         gs_UniqueVertGlobalIdx[KITE_TESS_MAX_VERTS];
+groupshared uint         gs_UniqueVertCount;
+groupshared uint         gs_OverflowFallback;
+groupshared uint3        gs_TriLocalIndices[KITE_TESS_MAX_TRIS];
+groupshared uint3        gs_TriGlobalVerts[KITE_TESS_MAX_TRIS];
+groupshared uint         gs_TriFactors[KITE_TESS_MAX_TRIS];
+groupshared uint         gs_TriMicroPrefix[KITE_TESS_MAX_TRIS + 2u];
+groupshared float3       gs_WorldPos[KITE_TESS_MAX_VERTS];
+groupshared float3       gs_WorldNormal[KITE_TESS_MAX_VERTS];
+groupshared float2       gs_UV[KITE_TESS_MAX_VERTS];
+groupshared TessLargeTri gs_LargeTri[KITE_TESS_LARGE_TRI_BATCH];
+groupshared uint         gs_LargeTriCount;
+groupshared uint         gs_LargeTriTouched;
+groupshared uint         gs_GroupMicroGenerated;
+groupshared uint         gs_GroupMicroRast;
+groupshared uint         gs_GroupPixels;
 
 groupshared uint   gs_MatTexIdx;
 groupshared uint   gs_MatSmpIdx;
@@ -245,13 +270,13 @@ float TessEvaluateReliefDisplacement(float2 rawUV, float3 worldPos, float effDis
 
     if ((gs_ReliefMeta & KITE_RELIEF_META_FLAG_HAS_HEIGHT_TEX) != 0u && gs_ReliefHeightTexIdx != 0u)
     {
-        return saturate(g_BindlessTextures2D[NonUniformResourceIndex(gs_ReliefHeightTexIdx)].SampleLevel(
-            g_BindlessSamplers[NonUniformResourceIndex(gs_MatSmpIdx)], uv, 0.0f).r);
+        return saturate(g_BindlessTextures2D[gs_ReliefHeightTexIdx].SampleLevel(
+            g_BindlessSamplers[gs_MatSmpIdx], uv, 0.0f).r);
     }
     if ((gs_ReliefMeta & KITE_RELIEF_META_FLAG_USE_ORM_ALPHA_HEIGHT) != 0u && gs_ORMHeightTexIdx != 0u)
     {
-        const float4 ormSample = g_BindlessTextures2D[NonUniformResourceIndex(gs_ORMHeightTexIdx)].SampleLevel(
-            g_BindlessSamplers[NonUniformResourceIndex(gs_MatSmpIdx)], uv, 0.0f);
+        const float4 ormSample = g_BindlessTextures2D[gs_ORMHeightTexIdx].SampleLevel(
+            g_BindlessSamplers[gs_MatSmpIdx], uv, 0.0f);
         return KiteEvaluateTessellationHeightSample(ormSample, true, effDispCenter);
     }
     return effDispCenter;
@@ -334,16 +359,18 @@ TessMicroVertex TessEvalGridVertex(
     return mv;
 }
 
-void TessRasterizeMicroTri(
+bool TessPrepareLargeTri(
     float4 c0, float4 c1, float4 c2,
     float2 vpSize,
     uint cullMode,
     bool reverseWinding,
     uint packedVisID,
-    inout uint localTrisRast,
-    inout uint localPixelsWritten)
+    out TessLargeTri outTri,
+    out uint outBboxPixels)
 {
-    if (c0.w <= 1e-6f || c1.w <= 1e-6f || c2.w <= 1e-6f) return;
+    outTri = (TessLargeTri)0;
+    outBboxPixels = 0u;
+    if (c0.w <= 1e-6f || c1.w <= 1e-6f || c2.w <= 1e-6f) return false;
     if ((c0.x < -c0.w && c1.x < -c1.w && c2.x < -c2.w) ||
         (c0.x >  c0.w && c1.x >  c1.w && c2.x >  c2.w) ||
         (c0.y < -c0.w && c1.y < -c1.w && c2.y < -c2.w) ||
@@ -351,7 +378,7 @@ void TessRasterizeMicroTri(
         (c0.z <  0.0f  && c1.z <  0.0f  && c2.z <  0.0f) ||
         (c0.z >  c0.w && c1.z >  c1.w && c2.z >  c2.w))
     {
-        return;
+        return false;
     }
 
     const float3 ndc0 = c0.xyz / c0.w;
@@ -376,7 +403,7 @@ void TessRasterizeMicroTri(
         (cullMode == 0u && frontSign <= int64_t(0)) ||
         (cullMode == 1u && frontSign >= int64_t(0)))
     {
-        return;
+        return false;
     }
 
     if (area2 < int64_t(0))
@@ -395,47 +422,115 @@ void TessRasterizeMicroTri(
     const int minY = (bbMinY <= 128) ? 0 : ((bbMinY + 127) >> 8);
     const int maxX = (bbMaxX < 128) ? -1 : min(int(u_ViewportWidth) - 1, (bbMaxX - 128) >> 8);
     const int maxY = (bbMaxY < 128) ? -1 : min(int(u_ViewportHeight) - 1, (bbMaxY - 128) >> 8);
-    if (minX > maxX || minY > maxY) return;
+    if (minX > maxX || minY > maxY) return false;
 
-    const float invArea = 1.0f / float(area2);
     const int spanX = bbMaxX - bbMinX;
     const int spanY = bbMaxY - bbMinY;
-    bool triTouchedPixel = false;
+    outTri.v0 = v0; outTri.v1 = v1; outTri.v2 = v2;
+    outTri.z0 = z0; outTri.z1 = z1; outTri.z2 = z2;
+    outTri.invArea = 1.0f / float(area2);
+    outTri.minX = minX; outTri.minY = minY;
+    outTri.maxX = maxX; outTri.maxY = maxY;
+    outTri.packedVisID = packedVisID;
+    outTri.use64 = (spanX <= 20480 && spanY <= 20480) ? 0u : 1u;
+    outBboxPixels = uint(maxX - minX + 1) * uint(maxY - minY + 1);
+    return true;
+}
 
-    if (spanX <= 20480 && spanY <= 20480)
+bool TessRasterizeSinglePixel(TessLargeTri lt, int px, int py)
+{
+    const int2 pSample = int2((px << 8) + 128, (py << 8) + 128);
+    if (lt.use64 == 0u)
     {
-        const int bias0 = TessIsTopLeftEdge(v1, v2) ? 0 : -1;
-        const int bias1 = TessIsTopLeftEdge(v2, v0) ? 0 : -1;
-        const int bias2 = TessIsTopLeftEdge(v0, v1) ? 0 : -1;
-        const int2 pStart = int2((minX << 8) + 128, (minY << 8) + 128);
-        int e0Row = TessEdgeFunc32(v1, v2, pStart) + bias0;
-        int e1Row = TessEdgeFunc32(v2, v0, pStart) + bias1;
-        int e2Row = TessEdgeFunc32(v0, v1, pStart) + bias2;
+        const int bias0 = TessIsTopLeftEdge(lt.v1, lt.v2) ? 0 : -1;
+        const int bias1 = TessIsTopLeftEdge(lt.v2, lt.v0) ? 0 : -1;
+        const int bias2 = TessIsTopLeftEdge(lt.v0, lt.v1) ? 0 : -1;
+        const int e0 = TessEdgeFunc32(lt.v1, lt.v2, pSample) + bias0;
+        const int e1 = TessEdgeFunc32(lt.v2, lt.v0, pSample) + bias1;
+        const int e2 = TessEdgeFunc32(lt.v0, lt.v1, pSample) + bias2;
+        if ((e0 | e1 | e2) >= 0)
+        {
+            const float b1 = float(e1 - bias1) * lt.invArea;
+            const float b2 = float(e2 - bias2) * lt.invArea;
+            const float depth = lt.z0 + b1 * (lt.z1 - lt.z0) + b2 * (lt.z2 - lt.z0);
+            if (depth >= 0.0f && depth <= 1.0f)
+            {
+                const uint64_t key = KitePackVisBuffer64Key(depth, lt.packedVisID);
+                if (TessPassesEarlyZ(uint(px), uint(py), key))
+                {
+                    TessCommitPixel64(uint(px), uint(py), key);
+                    return true;
+                }
+            }
+        }
+    }
+    else
+    {
+        const int64_t bias0 = TessIsTopLeftEdge(lt.v1, lt.v2) ? int64_t(0) : int64_t(-1);
+        const int64_t bias1 = TessIsTopLeftEdge(lt.v2, lt.v0) ? int64_t(0) : int64_t(-1);
+        const int64_t bias2 = TessIsTopLeftEdge(lt.v0, lt.v1) ? int64_t(0) : int64_t(-1);
+        const int64_t e0 = TessEdgeFunc64(lt.v1, lt.v2, pSample) + bias0;
+        const int64_t e1 = TessEdgeFunc64(lt.v2, lt.v0, pSample) + bias1;
+        const int64_t e2 = TessEdgeFunc64(lt.v0, lt.v1, pSample) + bias2;
+        if ((e0 | e1 | e2) >= int64_t(0))
+        {
+            const float b1 = float(e1 - bias1) * lt.invArea;
+            const float b2 = float(e2 - bias2) * lt.invArea;
+            const float depth = lt.z0 + b1 * (lt.z1 - lt.z0) + b2 * (lt.z2 - lt.z0);
+            if (depth >= 0.0f && depth <= 1.0f)
+            {
+                const uint64_t key = KitePackVisBuffer64Key(depth, lt.packedVisID);
+                if (TessPassesEarlyZ(uint(px), uint(py), key))
+                {
+                    TessCommitPixel64(uint(px), uint(py), key);
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
 
-        const int stepX0 = -(v2.y - v1.y) * 256;
-        const int stepX1 = -(v0.y - v2.y) * 256;
-        const int stepX2 = -(v1.y - v0.y) * 256;
-        const int stepY0 = (v2.x - v1.x) * 256;
-        const int stepY1 = (v0.x - v2.x) * 256;
-        const int stepY2 = (v1.x - v0.x) * 256;
+void TessRasterizeSmallPreparedTri(
+    TessLargeTri lt,
+    inout uint localTrisRast,
+    inout uint localPixelsWritten)
+{
+    bool triTouchedPixel = false;
+    if (lt.use64 == 0u)
+    {
+        const int bias0 = TessIsTopLeftEdge(lt.v1, lt.v2) ? 0 : -1;
+        const int bias1 = TessIsTopLeftEdge(lt.v2, lt.v0) ? 0 : -1;
+        const int bias2 = TessIsTopLeftEdge(lt.v0, lt.v1) ? 0 : -1;
+        const int2 pStart = int2((lt.minX << 8) + 128, (lt.minY << 8) + 128);
+        int e0Row = TessEdgeFunc32(lt.v1, lt.v2, pStart) + bias0;
+        int e1Row = TessEdgeFunc32(lt.v2, lt.v0, pStart) + bias1;
+        int e2Row = TessEdgeFunc32(lt.v0, lt.v1, pStart) + bias2;
+
+        const int stepX0 = -(lt.v2.y - lt.v1.y) * 256;
+        const int stepX1 = -(lt.v0.y - lt.v2.y) * 256;
+        const int stepX2 = -(lt.v1.y - lt.v0.y) * 256;
+        const int stepY0 = (lt.v2.x - lt.v1.x) * 256;
+        const int stepY1 = (lt.v0.x - lt.v2.x) * 256;
+        const int stepY2 = (lt.v1.x - lt.v0.x) * 256;
 
         [loop]
-        for (int py = minY; py <= maxY; ++py)
+        for (int py = lt.minY; py <= lt.maxY; ++py)
         {
             int e0 = e0Row;
             int e1 = e1Row;
             int e2 = e2Row;
             [loop]
-            for (int px = minX; px <= maxX; ++px)
+            for (int px = lt.minX; px <= lt.maxX; ++px)
             {
                 if ((e0 | e1 | e2) >= 0)
                 {
-                    const float b1 = float(e1 - bias1) * invArea;
-                    const float b2 = float(e2 - bias2) * invArea;
-                    const float depth = z0 + b1 * (z1 - z0) + b2 * (z2 - z0);
+                    const float b1 = float(e1 - bias1) * lt.invArea;
+                    const float b2 = float(e2 - bias2) * lt.invArea;
+                    const float depth = lt.z0 + b1 * (lt.z1 - lt.z0) + b2 * (lt.z2 - lt.z0);
                     if (depth >= 0.0f && depth <= 1.0f)
                     {
-                        const uint64_t key = KitePackVisBuffer64Key(depth, packedVisID);
+                        const uint64_t key = KitePackVisBuffer64Key(depth, lt.packedVisID);
                         if (TessPassesEarlyZ(uint(px), uint(py), key))
                         {
                             TessCommitPixel64(uint(px), uint(py), key);
@@ -455,38 +550,38 @@ void TessRasterizeMicroTri(
     }
     else
     {
-        const int64_t bias0 = TessIsTopLeftEdge(v1, v2) ? int64_t(0) : int64_t(-1);
-        const int64_t bias1 = TessIsTopLeftEdge(v2, v0) ? int64_t(0) : int64_t(-1);
-        const int64_t bias2 = TessIsTopLeftEdge(v0, v1) ? int64_t(0) : int64_t(-1);
-        const int2 pStart = int2((minX << 8) + 128, (minY << 8) + 128);
-        int64_t e0Row = TessEdgeFunc64(v1, v2, pStart) + bias0;
-        int64_t e1Row = TessEdgeFunc64(v2, v0, pStart) + bias1;
-        int64_t e2Row = TessEdgeFunc64(v0, v1, pStart) + bias2;
+        const int64_t bias0 = TessIsTopLeftEdge(lt.v1, lt.v2) ? int64_t(0) : int64_t(-1);
+        const int64_t bias1 = TessIsTopLeftEdge(lt.v2, lt.v0) ? int64_t(0) : int64_t(-1);
+        const int64_t bias2 = TessIsTopLeftEdge(lt.v0, lt.v1) ? int64_t(0) : int64_t(-1);
+        const int2 pStart = int2((lt.minX << 8) + 128, (lt.minY << 8) + 128);
+        int64_t e0Row = TessEdgeFunc64(lt.v1, lt.v2, pStart) + bias0;
+        int64_t e1Row = TessEdgeFunc64(lt.v2, lt.v0, pStart) + bias1;
+        int64_t e2Row = TessEdgeFunc64(lt.v0, lt.v1, pStart) + bias2;
 
-        const int64_t stepX0 = -int64_t(v2.y - v1.y) * int64_t(256);
-        const int64_t stepX1 = -int64_t(v0.y - v2.y) * int64_t(256);
-        const int64_t stepX2 = -int64_t(v1.y - v0.y) * int64_t(256);
-        const int64_t stepY0 = int64_t(v2.x - v1.x) * int64_t(256);
-        const int64_t stepY1 = int64_t(v0.x - v2.x) * int64_t(256);
-        const int64_t stepY2 = int64_t(v1.x - v0.x) * int64_t(256);
+        const int64_t stepX0 = -int64_t(lt.v2.y - lt.v1.y) * int64_t(256);
+        const int64_t stepX1 = -int64_t(lt.v0.y - lt.v2.y) * int64_t(256);
+        const int64_t stepX2 = -int64_t(lt.v1.y - lt.v0.y) * int64_t(256);
+        const int64_t stepY0 = int64_t(lt.v2.x - lt.v1.x) * int64_t(256);
+        const int64_t stepY1 = int64_t(lt.v0.x - lt.v2.x) * int64_t(256);
+        const int64_t stepY2 = int64_t(lt.v1.x - lt.v0.x) * int64_t(256);
 
         [loop]
-        for (int py = minY; py <= maxY; ++py)
+        for (int py = lt.minY; py <= lt.maxY; ++py)
         {
             int64_t e0 = e0Row;
             int64_t e1 = e1Row;
             int64_t e2 = e2Row;
             [loop]
-            for (int px = minX; px <= maxX; ++px)
+            for (int px = lt.minX; px <= lt.maxX; ++px)
             {
                 if ((e0 | e1 | e2) >= int64_t(0))
                 {
-                    const float b1 = float(e1 - bias1) * invArea;
-                    const float b2 = float(e2 - bias2) * invArea;
-                    const float depth = z0 + b1 * (z1 - z0) + b2 * (z2 - z0);
+                    const float b1 = float(e1 - bias1) * lt.invArea;
+                    const float b2 = float(e2 - bias2) * lt.invArea;
+                    const float depth = lt.z0 + b1 * (lt.z1 - lt.z0) + b2 * (lt.z2 - lt.z0);
                     if (depth >= 0.0f && depth <= 1.0f)
                     {
-                        const uint64_t key = KitePackVisBuffer64Key(depth, packedVisID);
+                        const uint64_t key = KitePackVisBuffer64Key(depth, lt.packedVisID);
                         if (TessPassesEarlyZ(uint(px), uint(py), key))
                         {
                             TessCommitPixel64(uint(px), uint(py), key);
@@ -504,11 +599,58 @@ void TessRasterizeMicroTri(
             e2Row += stepY2;
         }
     }
-
     if (triTouchedPixel)
     {
         ++localTrisRast;
     }
+}
+
+void TessLoadBaseTriangle(
+    uint baseTri,
+    GPUInstanceData inst,
+    bool isDeformed,
+    out float3 p0, out float3 p1, out float3 p2,
+    out float3 n0, out float3 n1, out float3 n2,
+    out float2 uv0, out float2 uv1, out float2 uv2)
+{
+    if (gs_OverflowFallback == 0u)
+    {
+        const uint3 l = gs_TriLocalIndices[baseTri];
+        p0 = gs_WorldPos[l.x];    p1 = gs_WorldPos[l.y];    p2 = gs_WorldPos[l.z];
+        n0 = gs_WorldNormal[l.x]; n1 = gs_WorldNormal[l.y]; n2 = gs_WorldNormal[l.z];
+        uv0 = gs_UV[l.x];         uv1 = gs_UV[l.y];         uv2 = gs_UV[l.z];
+    }
+    else
+    {
+        const uint3 gv = gs_TriGlobalVerts[baseTri];
+        const uint b0 = gv.x * 64u;
+        const uint b1 = gv.y * 64u;
+        const uint b2 = gv.z * 64u;
+        p0 = KiteInstanceTransformPoint(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b0) : g_GeometryArena.Load3(b0))).xyz;
+        p1 = KiteInstanceTransformPoint(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b1) : g_GeometryArena.Load3(b1))).xyz;
+        p2 = KiteInstanceTransformPoint(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b2) : g_GeometryArena.Load3(b2))).xyz;
+        n0 = TessTransformNormalWorld(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b0 + 12u) : g_GeometryArena.Load3(b0 + 12u)));
+        n1 = TessTransformNormalWorld(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b1 + 12u) : g_GeometryArena.Load3(b1 + 12u)));
+        n2 = TessTransformNormalWorld(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b2 + 12u) : g_GeometryArena.Load3(b2 + 12u)));
+        uv0 = asfloat(isDeformed ? g_DeformedArena.Load2(b0 + 40u) : g_GeometryArena.Load2(b0 + 40u));
+        uv1 = asfloat(isDeformed ? g_DeformedArena.Load2(b1 + 40u) : g_GeometryArena.Load2(b1 + 40u));
+        uv2 = asfloat(isDeformed ? g_DeformedArena.Load2(b2 + 40u) : g_GeometryArena.Load2(b2 + 40u));
+    }
+}
+
+void TessMicroTriGridCoords(uint m, uint N, out uint iu, out uint iv, out bool isUpper)
+{
+    iv = 0u;
+    uint rowOff = m;
+    [loop]
+    for (; iv < N; ++iv)
+    {
+        const uint rowTris = 2u * (N - iv) - 1u;
+        if (rowOff < rowTris) break;
+        rowOff -= rowTris;
+    }
+    iu = rowOff >> 1u;
+    isUpper = (rowOff & 1u) != 0u;
 }
 
 [numthreads(1, 1, 1)]
@@ -649,6 +791,7 @@ void CSVisBufferTessellateDice(uint3 gid : SV_GroupID, uint gtid : SV_GroupThrea
                 uint(max(0, sc.BaseVertex + int(triIdx.x))),
                 uint(max(0, sc.BaseVertex + int(triIdx.y))),
                 uint(max(0, sc.BaseVertex + int(triIdx.z))));
+            gs_TriGlobalVerts[gtid] = triGlobalVerts;
             TessInsertUniqueVertex(triGlobalVerts.x);
             TessInsertUniqueVertex(triGlobalVerts.y);
             TessInsertUniqueVertex(triGlobalVerts.z);
@@ -721,75 +864,154 @@ void CSVisBufferTessellateDice(uint3 gid : SV_GroupID, uint gtid : SV_GroupThrea
     uint localMicroRast = 0u;
     uint localPixelsWritten = 0u;
 
+    gs_TriMicroPrefix[gtid] = 0u;
     if (gtid < triCount)
     {
         float3 p0, p1, p2;
         float3 n0, n1, n2;
         float2 uv0, uv1, uv2;
-        if (gs_OverflowFallback == 0u)
-        {
-            const uint3 l = gs_TriLocalIndices[gtid];
-            p0 = gs_WorldPos[l.x];    p1 = gs_WorldPos[l.y];    p2 = gs_WorldPos[l.z];
-            n0 = gs_WorldNormal[l.x]; n1 = gs_WorldNormal[l.y]; n2 = gs_WorldNormal[l.z];
-            uv0 = gs_UV[l.x];         uv1 = gs_UV[l.y];         uv2 = gs_UV[l.z];
-        }
-        else
-        {
-            const uint b0 = triGlobalVerts.x * 64u;
-            const uint b1 = triGlobalVerts.y * 64u;
-            const uint b2 = triGlobalVerts.z * 64u;
-            p0 = KiteInstanceTransformPoint(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b0) : g_GeometryArena.Load3(b0))).xyz;
-            p1 = KiteInstanceTransformPoint(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b1) : g_GeometryArena.Load3(b1))).xyz;
-            p2 = KiteInstanceTransformPoint(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b2) : g_GeometryArena.Load3(b2))).xyz;
-            n0 = TessTransformNormalWorld(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b0 + 12u) : g_GeometryArena.Load3(b0 + 12u)));
-            n1 = TessTransformNormalWorld(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b1 + 12u) : g_GeometryArena.Load3(b1 + 12u)));
-            n2 = TessTransformNormalWorld(inst, asfloat(isDeformed ? g_DeformedArena.Load3(b2 + 12u) : g_GeometryArena.Load3(b2 + 12u)));
-            uv0 = asfloat(isDeformed ? g_DeformedArena.Load2(b0 + 40u) : g_GeometryArena.Load2(b0 + 40u));
-            uv1 = asfloat(isDeformed ? g_DeformedArena.Load2(b1 + 40u) : g_GeometryArena.Load2(b1 + 40u));
-            uv2 = asfloat(isDeformed ? g_DeformedArena.Load2(b2 + 40u) : g_GeometryArena.Load2(b2 + 40u));
-        }
+        TessLoadBaseTriangle(gtid, inst, isDeformed, p0, p1, p2, n0, n1, n2, uv0, uv1, uv2);
 
         const uint e01 = TessComputeEdgeFactor(p0, p1, vpSize, targetEdgePx, maxSubdiv);
         const uint e12 = TessComputeEdgeFactor(p1, p2, vpSize, targetEdgePx, maxSubdiv);
         const uint e20 = TessComputeEdgeFactor(p2, p0, vpSize, targetEdgePx, maxSubdiv);
         const uint N = max(e01, max(e12, e20));
-        const uint packedVisID = ((selectedIdx + 1u) << 7u) | (gtid & 0x7Fu);
+        gs_TriFactors[gtid] = (e01 & 0xFFu) | ((e12 & 0xFFu) << 8u) | ((e20 & 0xFFu) << 16u) | ((N & 0xFFu) << 24u);
+        gs_TriMicroPrefix[gtid] = N * N;
+    }
+    GroupMemoryBarrierWithGroupSync();
 
-        // Dice barycentric grid (iu, iv) directly in-register -> zero intermediate VRAM buffers.
+    if (gtid == 0u)
+    {
+        uint prefixSum = 0u;
         [loop]
-        for (uint iv = 0u; iv < N; ++iv)
+        for (uint t = 0u; t < triCount; ++t)
         {
-            const uint rowWidth = N - iv;
-            TessMicroVertex prevRow0 = TessEvalGridVertex(
-                0u, iv, N, e01, e12, e20, p0, n0, uv0, p1, n1, uv1, p2, n2, uv2, dispMag, dispCenter);
-            TessMicroVertex prevRow1 = TessEvalGridVertex(
-                0u, iv + 1u, N, e01, e12, e20, p0, n0, uv0, p1, n1, uv1, p2, n2, uv2, dispMag, dispCenter);
+            const uint cnt = gs_TriMicroPrefix[t];
+            gs_TriMicroPrefix[t] = prefixSum;
+            prefixSum += cnt;
+        }
+        gs_TriMicroPrefix[triCount] = prefixSum;
+    }
+    GroupMemoryBarrierWithGroupSync();
 
+    const uint totalMicroTris = gs_TriMicroPrefix[triCount];
+    [loop]
+    for (uint batch = 0u; batch < totalMicroTris; batch += 128u)
+    {
+        if (gtid == 0u)
+        {
+            gs_LargeTriCount = 0u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        const uint microIdx = batch + gtid;
+        if (microIdx < totalMicroTris)
+        {
+            uint lo = 0u;
+            uint hi = triCount;
             [loop]
-            for (uint iu = 0u; iu < rowWidth; ++iu)
+            while (lo + 1u < hi)
             {
-                const TessMicroVertex currRow0 = TessEvalGridVertex(
-                    iu + 1u, iv, N, e01, e12, e20, p0, n0, uv0, p1, n1, uv1, p2, n2, uv2, dispMag, dispCenter);
+                const uint mid = (lo + hi) >> 1u;
+                if (gs_TriMicroPrefix[mid] <= microIdx) lo = mid;
+                else hi = mid;
+            }
+            const uint baseTri = lo;
+            const uint m = microIdx - gs_TriMicroPrefix[baseTri];
+            const uint packedF = gs_TriFactors[baseTri];
+            const uint e01 = packedF & 0xFFu;
+            const uint e12 = (packedF >> 8u) & 0xFFu;
+            const uint e20 = (packedF >> 16u) & 0xFFu;
+            const uint N   = max(1u, (packedF >> 24u) & 0xFFu);
 
-                TessRasterizeMicroTri(
-                    prevRow0.ClipPos, currRow0.ClipPos, prevRow1.ClipPos,
-                    vpSize, cullMode, reverseWinding, packedVisID,
-                    localMicroRast, localPixelsWritten);
-                ++localMicroGenerated;
+            uint iu, iv;
+            bool isUpper;
+            TessMicroTriGridCoords(m, N, iu, iv, isUpper);
 
-                if (iu + 1u < rowWidth)
+            float3 p0, p1, p2;
+            float3 n0, n1, n2;
+            float2 uv0, uv1, uv2;
+            TessLoadBaseTriangle(baseTri, inst, isDeformed, p0, p1, p2, n0, n1, n2, uv0, uv1, uv2);
+
+            TessMicroVertex mv0, mv1, mv2;
+            if (!isUpper)
+            {
+                mv0 = TessEvalGridVertex(iu,      iv,      N, e01, e12, e20, p0, n0, uv0, p1, n1, uv1, p2, n2, uv2, dispMag, dispCenter);
+                mv1 = TessEvalGridVertex(iu + 1u, iv,      N, e01, e12, e20, p0, n0, uv0, p1, n1, uv1, p2, n2, uv2, dispMag, dispCenter);
+                mv2 = TessEvalGridVertex(iu,      iv + 1u, N, e01, e12, e20, p0, n0, uv0, p1, n1, uv1, p2, n2, uv2, dispMag, dispCenter);
+            }
+            else
+            {
+                mv0 = TessEvalGridVertex(iu + 1u, iv,      N, e01, e12, e20, p0, n0, uv0, p1, n1, uv1, p2, n2, uv2, dispMag, dispCenter);
+                mv1 = TessEvalGridVertex(iu + 1u, iv + 1u, N, e01, e12, e20, p0, n0, uv0, p1, n1, uv1, p2, n2, uv2, dispMag, dispCenter);
+                mv2 = TessEvalGridVertex(iu,      iv + 1u, N, e01, e12, e20, p0, n0, uv0, p1, n1, uv1, p2, n2, uv2, dispMag, dispCenter);
+            }
+            ++localMicroGenerated;
+
+            const uint packedVisID = ((selectedIdx + 1u) << 7u) | (baseTri & 0x7Fu);
+            TessLargeTri tri;
+            uint bboxPixels = 0u;
+            if (TessPrepareLargeTri(
+                    mv0.ClipPos, mv1.ClipPos, mv2.ClipPos,
+                    vpSize, cullMode, reverseWinding, packedVisID, tri, bboxPixels))
+            {
+                if (bboxPixels <= 32u)
                 {
-                    const TessMicroVertex currRow1 = TessEvalGridVertex(
-                        iu + 1u, iv + 1u, N, e01, e12, e20, p0, n0, uv0, p1, n1, uv1, p2, n2, uv2, dispMag, dispCenter);
-
-                    TessRasterizeMicroTri(
-                        currRow0.ClipPos, currRow1.ClipPos, prevRow1.ClipPos,
-                        vpSize, cullMode, reverseWinding, packedVisID,
-                        localMicroRast, localPixelsWritten);
-                    ++localMicroGenerated;
-                    prevRow1 = currRow1;
+                    TessRasterizeSmallPreparedTri(tri, localMicroRast, localPixelsWritten);
                 }
-                prevRow0 = currRow0;
+                else
+                {
+                    uint largeSlot = 0u;
+                    InterlockedAdd(gs_LargeTriCount, 1u, largeSlot);
+                    if (largeSlot < KITE_TESS_LARGE_TRI_BATCH)
+                    {
+                        gs_LargeTri[largeSlot] = tri;
+                    }
+                    else
+                    {
+                        TessRasterizeSmallPreparedTri(tri, localMicroRast, localPixelsWritten);
+                    }
+                }
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        const uint largeCount = min(gs_LargeTriCount, KITE_TESS_LARGE_TRI_BATCH);
+        [loop]
+        for (uint ltIdx = 0u; ltIdx < largeCount; ++ltIdx)
+        {
+            if (gtid == 0u)
+            {
+                gs_LargeTriTouched = 0u;
+            }
+            GroupMemoryBarrierWithGroupSync();
+
+            const TessLargeTri lt = gs_LargeTri[ltIdx];
+            const uint bboxW = uint(lt.maxX - lt.minX + 1);
+            const uint bboxH = uint(lt.maxY - lt.minY + 1);
+            const uint bboxPixels = bboxW * bboxH;
+            bool threadTouched = false;
+            [loop]
+            for (uint p = gtid; p < bboxPixels; p += 128u)
+            {
+                const int px = lt.minX + int(p % bboxW);
+                const int py = lt.minY + int(p / bboxW);
+                if (TessRasterizeSinglePixel(lt, px, py))
+                {
+                    ++localPixelsWritten;
+                    threadTouched = true;
+                }
+            }
+            if (threadTouched)
+            {
+                InterlockedOr(gs_LargeTriTouched, 1u);
+            }
+            GroupMemoryBarrierWithGroupSync();
+
+            if (gtid == 0u && gs_LargeTriTouched != 0u)
+            {
+                ++localMicroRast;
             }
         }
     }

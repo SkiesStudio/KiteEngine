@@ -63,6 +63,11 @@ namespace Kite {
         TerrainQualityTier TerrainQuality = TerrainQualityTier::High;
         int SpatialGridExtractionThreshold = 4096;
         float DefaultMinScreenSizePx = 1.5f;
+        bool EnableNaniteTessellation = true;
+        float NaniteTessellationTargetEdgePx = 2.0f;
+        uint32_t NaniteTessellationMaxSubdiv = 4u;
+        float NaniteTessellationFadeStart = 12.0f;
+        float NaniteTessellationFadeEnd = 24.0f;
     };
 
     struct RenderQualityBudgetReport {

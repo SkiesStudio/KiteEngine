@@ -338,7 +338,8 @@ void EmitSelectedClusterVPAG(
                          ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_TESSELLATION) != 0u) &&
                          ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_DISPLACEMENT) != 0u) &&
                          ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) == 0u) &&
-                         ((inp.MaterialFlags & 2u) == 0u || (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_DISPLACEMENT) != 0u);
+                         ((inp.MaterialFlags & 2u) == 0u || (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_DISPLACEMENT) != 0u) &&
+                         KiteClusterWithinTessellationRange(node, inst, inp, cut);
     if (isTessellated) {
         qKind = KITE_CLUSTER_QUEUE_PROGRAMMABLE;
     }
@@ -535,11 +536,6 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
     }
 
     uint totalTris = sl.y / 3u;
-    uint chunkCount = (totalTris + 20u) / 21u;
-    if (chunkCount == 0u) {
-        return;
-    }
-
     bool enableProgSW = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_PROG_SW) != 0u;
     bool isCutout = ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_CUTOUT) != 0u) ||
                     ((inp.MaterialFlags & KITE_VIS_MATERIAL_FLAG_CUTOUT) != 0u);
@@ -549,7 +545,13 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
     uint discreteExtraFlags = 0u;
     bool isDiscreteTess = ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_TESSELLATION) != 0u) &&
                           ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_DISPLACEMENT) != 0u) &&
-                          ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) == 0u);
+                          ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) == 0u) &&
+                          ((inp.Reserved0 & 0x10000u) == 0u);
+    const uint maxChunkTris = (isDiscreteTess && totalTris <= 2048u) ? 4u : 21u;
+    uint chunkCount = (totalTris + maxChunkTris - 1u) / maxChunkTris;
+    if (chunkCount == 0u) {
+        return;
+    }
     if (isDiscreteTess) {
         discreteQueueKind = KITE_CLUSTER_QUEUE_PROGRAMMABLE;
         discreteExtraFlags = KITE_SELECTED_CLUSTER_SW_RASTER | KITE_SELECTED_CLUSTER_TESSELLATED;
@@ -573,8 +575,8 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
     int bv = asint(sl.z);
     uint emittedAny = 0u;
     for (uint c = 0u; c < chunkCount; ++c) {
-        uint firstTri = c * 21u;
-        uint chunkTris = min(21u, totalTris - firstTri);
+        uint firstTri = c * maxChunkTris;
+        uint chunkTris = min(maxChunkTris, totalTris - firstTri);
         uint chunkBaseIndex = sl.x + firstTri * 3u;
         uint chunkIndexCount = chunkTris * 3u;
         if (chunkTris == 0u) continue;

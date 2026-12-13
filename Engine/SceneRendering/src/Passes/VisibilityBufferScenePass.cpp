@@ -1,4 +1,5 @@
 #include "VisibilityBufferScenePassInternal.hpp"
+#include <bit>
 
 namespace Kite::Passes {
     using namespace Kite::RHI;
@@ -671,6 +672,7 @@ namespace Kite::Passes {
         };
         in.ResolveConstants.InvViewProjection = glm::inverse(b.ViewProjectionZO);
         in.ResolveConstants.TimeParams = b.TimeParams;
+        in.ResolveConstants.TimeParams.w = std::bit_cast<float>(viewRes.PackedTessFade);
         in.ResolveConstants.UnjitteredViewProjection = b.UnjitteredViewProjectionZO;
         in.ResolveConstants.PrevUnjitteredViewProjection = prevUnjitteredVP;
         in.VisBuffer = &viewRes.VisBuffer;

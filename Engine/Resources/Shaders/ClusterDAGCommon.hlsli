@@ -510,6 +510,28 @@ inline bool KiteIsDAGNodeConeCulled(GPUClusterDAGNode node, GPUInstanceData inst
     return dot(worldForward, worldAxis) >= (cutoff + cut.CullThresholds.y);
 }
 
+inline float KiteComputeTessClusterFadeEndCutoff(uint packedFade) {
+    if (packedFade == 0u) return 24.0f;
+    const uint hi = (packedFade >> 16u) & 0xFFFFu;
+    if (hi == 0xFFFFu) return 1e6f;
+    return float(hi) * (1.0f / 16.0f);
+}
+
+inline bool KiteClusterWithinTessellationRange(GPUClusterDAGNode node, GPUInstanceData inst, DAGInstanceInput inp, DAGCutConstants cut) {
+    if ((inp.Reserved0 & 0x10000u) != 0u) {
+        return false;
+    }
+    const float fadeEnd = KiteComputeTessClusterFadeEndCutoff(cut.FlagsAndArena.z);
+    if (fadeEnd >= 1e5f) {
+        return true;
+    }
+    const float3 worldCenter = KiteInstanceTransformPoint(inst, node.SelfSphere.xyz).xyz;
+    const float axisScale = max(inst.LocalBoundsMinAndScale.w, 1e-4f);
+    const float worldRadius = max(node.SelfSphere.w * axisScale, 0.0f) + max(inst.LocalBoundsMaxAndPad.w, 0.0f);
+    const float closestDist = max(0.0f, length(worldCenter - cut.CameraPosAndNear.xyz) - worldRadius);
+    return closestDist <= (fadeEnd + 0.5f);
+}
+
 inline uint KiteClassifyClusterQueue(GPUClusterDAGNode node, GPUInstanceData inst, DAGInstanceInput inp, DAGCutConstants cut) {
     bool enableProgSW = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_PROG_SW) != 0u;
     bool isCutout = ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_CUTOUT) != 0u) ||

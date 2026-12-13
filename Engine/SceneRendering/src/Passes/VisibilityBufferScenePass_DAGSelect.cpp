@@ -773,7 +773,9 @@ namespace Kite::Passes {
             bool swActive = b.EnableSWRasterAndDepthExport && m_Owner->IsSWRasterAvailable() &&
                             (context.Settings->NaniteSWThresholdPx > 0.0f ||
                              (!m_Owner->m_UseMeshShaderForFrame && b.VGBindings.Active));
-            const uint32_t tessCutFlags = m_Owner->ApplyTessellationFramePolicy(context, b.EnableSWRasterAndDepthExport, swActive);
+            uint32_t packedTessFade = 0u;
+            const uint32_t tessCutFlags = m_Owner->ApplyTessellationFramePolicy(
+                context, b.EnableSWRasterAndDepthExport, swActive, dagInputs, packedTessFade);
             const bool progSWActive = swActive && m_Owner->m_SWRasterizer.IsProgrammableReady();
             m_Owner->m_ProgSWRasterActiveForFrame = progSWActive;
             const RHI::RHIBuffer* vgPool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
@@ -816,7 +818,7 @@ namespace Kite::Passes {
             cutCB.FlagsAndArena = glm::uvec4(
                 cutFlags,
                 static_cast<uint32_t>(fs.GeometryArena->GetBuffer()->GetSize()),
-                1u,
+                packedTessFade,
                 0u);
             PackMatrixColumns(b.ViewProjectionZO, cutCB.ViewProjCol0, cutCB.ViewProjCol1, cutCB.ViewProjCol2, cutCB.ViewProjCol3);
             const glm::mat4 histPrevVP = histHiZValid

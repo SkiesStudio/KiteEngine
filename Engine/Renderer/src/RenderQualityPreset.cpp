@@ -23,7 +23,9 @@ namespace Kite {
                 0u, 0u,
                 false, 0u, 0.0f, false, 0u,
                 WaterQualityTier::Low,
-                TerrainQualityTier::Low
+                TerrainQualityTier::Low,
+                4096, 1.5f,
+                false, 4.0f, 2u, 6.0f, 12.0f
             },
             // M30 Medium: half-res AO, SSR/decals, M23 CSM/Local shadows, DRS 0.85, FXAA, Bloom+AutoExposure
             RenderQualityTierBudget{
@@ -38,7 +40,9 @@ namespace Kite {
                 1u, 4u,
                 true, 16u, 8.0f, true, 8u,
                 WaterQualityTier::Medium,
-                TerrainQualityTier::Medium
+                TerrainQualityTier::Medium,
+                4096, 1.5f,
+                true, 4.0f, 3u, 8.0f, 16.0f
             },
             // M30 High (Production Default): VSM (64 MB), TAA, ACES Filmic, GTAO, Contact, SSR, Planar, Fog, Bloom, AE, Clustered/Bindless, Decals
             RenderQualityTierBudget{
@@ -53,7 +57,9 @@ namespace Kite {
                 2u, 12u,
                 true, 24u, 12.0f, true, 12u,
                 WaterQualityTier::High,
-                TerrainQualityTier::High
+                TerrainQualityTier::High,
+                4096, 1.5f,
+                true, 2.0f, 4u, 12.0f, 24.0f
             },
             // M30 Ultra: maximum raster budgets, VSM 6 clipmaps (96 MB, PCSS), optional experimental DDGI opt-in; RT deferred under M16
             RenderQualityTierBudget{
@@ -68,7 +74,9 @@ namespace Kite {
                 3u, 24u,
                 true, 40u, 20.0f, true, 16u,
                 WaterQualityTier::Ultra,
-                TerrainQualityTier::Ultra
+                TerrainQualityTier::Ultra,
+                4096, 1.5f,
+                true, 1.5f, 5u, 18.0f, 36.0f
             },
             // Custom fallback descriptor (reports declared default Tier-A raster envelopes)
             RenderQualityTierBudget{
@@ -83,7 +91,9 @@ namespace Kite {
                 3u, 32u,
                 true, 24u, 12.0f, true, 12u,
                 WaterQualityTier::High,
-                TerrainQualityTier::High
+                TerrainQualityTier::High,
+                4096, 1.5f,
+                true, 2.0f, 4u, 12.0f, 24.0f
             }
         }};
 
@@ -266,6 +276,11 @@ namespace Kite {
             : SkyAtmosphereQuality::Standard;
         settings.WaterQuality = b.WaterQuality;
         settings.TerrainQuality = b.TerrainQuality;
+        settings.EnableNaniteTessellation = b.EnableNaniteTessellation;
+        settings.NaniteTessellationTargetEdgePx = b.NaniteTessellationTargetEdgePx;
+        settings.NaniteTessellationMaxSubdiv = b.NaniteTessellationMaxSubdiv;
+        settings.NaniteTessellationFadeStart = b.NaniteTessellationFadeStart;
+        settings.NaniteTessellationFadeEnd = b.NaniteTessellationFadeEnd;
     }
 
     RenderQualityPreset DetectRenderQualityPreset(const SceneRenderSettings& settings) {

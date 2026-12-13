@@ -5,7 +5,9 @@
 #include "VisibilityDetailNormal.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
+#include <unordered_set>
 
 namespace Kite::Passes {
     using namespace Kite::RHI;
@@ -588,39 +590,153 @@ namespace Kite::Passes {
         return {};
     }
 
+    namespace {
+        uint32_t PackTessellationFadeBits(float fadeStart, float fadeEnd) {
+            if (fadeEnd <= 0.0f) return 0xFFFF0000u;
+            const float fs = std::clamp(fadeStart, 0.0f, 4095.0f);
+            const float fe = std::clamp(std::max(fs, fadeEnd), 0.0f, 4095.0f);
+            const uint32_t lo = std::min<uint32_t>(0xFFFEu, static_cast<uint32_t>(std::lround(fs * 16.0f)));
+            const uint32_t hi = std::min<uint32_t>(0xFFFEu, static_cast<uint32_t>(std::lround(fe * 16.0f)));
+            return lo | (hi << 16u);
+        }
+    }
+
     uint32_t VisibilityBufferScenePass::ApplyTessellationFramePolicy(const RenderPassContext& context,
                                                                      bool enableSWExport,
-                                                                     bool& ioSWActive) {
+                                                                     bool& ioSWActive,
+                                                                     std::vector<DAGInstanceInput>& dagInputs,
+                                                                     uint32_t& outFadePackedBits) {
         m_LastTessellatedInstanceCount = 0u;
         m_TessDiceActiveForFrame = false;
         m_LastTessellationActive = false;
         m_TessMaxDisplacementMagnitude = 0.0f;
         m_TessDisplacementCenter = 0.5f;
+        outFadePackedBits = 0u;
+
+        if (m_ActiveViewRes && context.View && context.View->GetInput().CameraCut) {
+            m_ActiveViewRes->ActiveTessInstances.clear();
+        }
 
         if (!context.World || !context.Settings || !context.Settings->EnableNaniteTessellation) {
+            if (m_ActiveViewRes) {
+                m_ActiveViewRes->ActiveTessInstances.clear();
+                m_ActiveViewRes->PackedTessFade = 0u;
+            }
             return 0u;
         }
+
+        const float fadeStart = std::max(0.0f, context.Settings->NaniteTessellationFadeStart);
+        const float fadeEnd = (context.Settings->NaniteTessellationFadeEnd <= 0.0f)
+            ? 0.0f
+            : std::max(fadeStart, context.Settings->NaniteTessellationFadeEnd);
+        const uint32_t packedFade = PackTessellationFadeBits(fadeStart, fadeEnd);
+        outFadePackedBits = packedFade;
+        if (m_ActiveViewRes) {
+            m_ActiveViewRes->PackedTessFade = packedFade;
+        }
+
+        const bool hasFiniteFade = (fadeEnd > 0.0f) && (context.Camera != nullptr);
+        const float enterDist = fadeEnd;
+        const float exitDist = fadeEnd + std::max(1.5f, fadeEnd * 0.10f);
+        const glm::vec3 camPos = context.Camera ? context.Camera->GetPosition() : glm::vec3(0.0f);
+
+        auto* activeSet = m_ActiveViewRes ? &m_ActiveViewRes->ActiveTessInstances : nullptr;
+        std::unordered_set<uint64_t> nextActiveTess;
+        std::unordered_set<uint32_t> skippedGpuInstances;
+        const auto* fs = m_Binding ? m_Binding->FrameState : nullptr;
+
         uint32_t dispCount = 0u;
         float maxDisp = 0.0f;
         float centerAccum = 0.0f;
-        for (const auto& meshInst : context.World->Meshes) {
+        for (size_t mi = 0u; mi < context.World->Meshes.size(); ++mi) {
+            const auto& meshInst = context.World->Meshes[mi];
             const auto& matRec = context.World->GetMaterialRecord(meshInst);
             const float instMag = std::max(meshInst.MaxDisplacementExtent, matRec.MaxDisplacementExtent);
-            if (matRec.UsesDisplacement || instMag > 0.0f) {
+            if (!(matRec.UsesDisplacement || instMag > 0.0f)) {
+                continue;
+            }
+            const float effMag = (instMag > 0.0f) ? instMag : 0.25f;
+            const uint64_t instKey = (meshInst.StableUUID != 0ull)
+                ? static_cast<uint64_t>(meshInst.StableUUID)
+                : ((1ull << 62u) | ((static_cast<uint64_t>(meshInst.EntityID) & 0xFFFFFFFFull) << 16u) |
+                   static_cast<uint64_t>(mi & 0xFFFFu));
+
+            bool keepActive = true;
+            if (hasFiniteFade) {
+                if (const auto* meshRec = context.World->FindMeshRecord(meshInst); meshRec && meshRec->NativeView) {
+                    const glm::vec3 bmin = meshRec->NativeView->GetBoundingMin();
+                    const glm::vec3 bmax = meshRec->NativeView->GetBoundingMax();
+                    const glm::vec3 localCenter = 0.5f * (bmin + bmax);
+                    const float localRadius = 0.5f * glm::length(bmax - bmin);
+                    const glm::mat4& M = meshInst.WorldTransform;
+                    const glm::vec3 worldCenter = glm::vec3(M * glm::vec4(localCenter, 1.0f));
+                    const float maxScale = std::max({
+                        glm::length(glm::vec3(M[0])),
+                        glm::length(glm::vec3(M[1])),
+                        glm::length(glm::vec3(M[2]))
+                    });
+                    const float worldRadius = localRadius * std::max(maxScale, 1e-4f) + effMag;
+                    const float closestDist = std::max(0.0f, glm::length(worldCenter - camPos) - worldRadius);
+                    const bool wasActive = activeSet && (activeSet->find(instKey) != activeSet->end());
+                    const float threshold = wasActive ? exitDist : enterDist;
+                    keepActive = (closestDist <= threshold);
+                }
+            }
+
+            if (keepActive) {
+                nextActiveTess.insert(instKey);
                 ++dispCount;
-                maxDisp = std::max(maxDisp, (instMag > 0.0f) ? instMag : 0.25f);
+                maxDisp = std::max(maxDisp, effMag);
                 centerAccum += matRec.DisplacementCenter;
+            } else if (fs && mi < fs->InstanceSlice.WorldMeshToInstanceIndex.size()) {
+                const uint32_t gpuIdx = fs->InstanceSlice.WorldMeshToInstanceIndex[mi];
+                if (gpuIdx != UINT32_MAX) {
+                    skippedGpuInstances.insert(gpuIdx);
+                }
             }
         }
-        for (const auto& batch : context.World->InstancedBatches) {
+        for (size_t bi = 0u; bi < context.World->InstancedBatches.size(); ++bi) {
+            const auto& batch = context.World->InstancedBatches[bi];
             if (!batch.Visible || !batch.Instances || batch.Instances->empty()) continue;
-            if (batch.Material.UsesDisplacement || batch.Material.MaxDisplacementExtent > 0.0f) {
+            if (!(batch.Material.UsesDisplacement || batch.Material.MaxDisplacementExtent > 0.0f)) continue;
+            const float effMag = (batch.Material.MaxDisplacementExtent > 0.0f) ? batch.Material.MaxDisplacementExtent : 0.25f;
+            const uint64_t batchKey = (2ull << 62u) ^ batch.BatchId ^ (batch.OwnerId << 1u) ^ static_cast<uint64_t>(bi);
+
+            bool keepActive = true;
+            if (hasFiniteFade && glm::length(batch.BoundsMax - batch.BoundsMin) > 1e-5f) {
+                const glm::vec3 center = 0.5f * (batch.BoundsMin + batch.BoundsMax);
+                const float radius = 0.5f * glm::length(batch.BoundsMax - batch.BoundsMin) + effMag;
+                const float closestDist = std::max(0.0f, glm::length(center - camPos) - radius);
+                const bool wasActive = activeSet && (activeSet->find(batchKey) != activeSet->end());
+                const float threshold = wasActive ? exitDist : enterDist;
+                keepActive = (closestDist <= threshold);
+            }
+
+            if (keepActive) {
+                nextActiveTess.insert(batchKey);
                 const uint32_t n = static_cast<uint32_t>(batch.Instances->size());
                 dispCount += n;
-                maxDisp = std::max(maxDisp, (batch.Material.MaxDisplacementExtent > 0.0f) ? batch.Material.MaxDisplacementExtent : 0.25f);
+                maxDisp = std::max(maxDisp, effMag);
                 centerAccum += batch.Material.DisplacementCenter * static_cast<float>(n);
+            } else if (fs && bi < fs->InstanceSlice.WorldInstancedBatchRanges.size()) {
+                const auto& range = fs->InstanceSlice.WorldInstancedBatchRanges[bi];
+                for (uint32_t ii = 0u; ii < range.InstanceCount; ++ii) {
+                    skippedGpuInstances.insert(range.FirstInstance + ii);
+                }
             }
         }
+
+        if (activeSet) {
+            *activeSet = std::move(nextActiveTess);
+        }
+        if (!skippedGpuInstances.empty()) {
+            for (auto& dagIn : dagInputs) {
+                if (skippedGpuInstances.find(dagIn.InstanceIndex) != skippedGpuInstances.end()) {
+                    dagIn.Reserved0 |= 0x10000u;
+                }
+            }
+        }
+
         m_LastTessellatedInstanceCount = dispCount;
         if (dispCount == 0u || !enableSWExport || !IsSWRasterAvailable() || !m_SWRasterizer.IsTessellationReady()) {
             return 0u;

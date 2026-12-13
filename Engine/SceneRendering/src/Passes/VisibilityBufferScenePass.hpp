@@ -26,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Kite::Detail { struct DAGAdmission; }
@@ -63,6 +64,8 @@ namespace Kite::Passes {
         float FrozenLODProjScalePx = 0.0f;
         bool FrozenLODIsPerspective = true;
         uint32_t ActiveRouteEpoch = 0u;
+        uint32_t PackedTessFade = 0u;
+        std::unordered_set<uint64_t> ActiveTessInstances;
 
         bool IsValidFor(uint32_t width, uint32_t height, uint64_t epoch) const {
             return Width == width && Height == height && DeviceEpoch == epoch &&
@@ -475,7 +478,11 @@ namespace Kite::Passes {
         bool EnsureCullerInitialized(uint32_t cullIdx);
         bool EnsureWPOCullerInitialized(uint32_t wpoIdx);
         bool EnsureDeformedCullerInitialized(uint32_t deformIdx);
-        uint32_t ApplyTessellationFramePolicy(const RenderPassContext& context, bool enableSWExport, bool& ioSWActive);
+        uint32_t ApplyTessellationFramePolicy(const RenderPassContext& context,
+                                              bool enableSWExport,
+                                              bool& ioSWActive,
+                                              std::vector<DAGInstanceInput>& dagInputs,
+                                              uint32_t& outFadePackedBits);
         RenderPassResult ConfigureDeformedAndSplineMeshes(const RenderPassContext& context);
         RenderPassResult ConfigureInstancedBatches(const RenderPassContext& context);
         RenderPassResult PrepareInstancedBatches(const RenderPassContext& context,

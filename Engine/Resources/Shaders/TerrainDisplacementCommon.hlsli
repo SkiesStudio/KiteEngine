@@ -1,16 +1,23 @@
 #ifndef KITE_TERRAIN_DISPLACEMENT_COMMON
 #define KITE_TERRAIN_DISPLACEMENT_COMMON
 
+#ifdef KITE_TESS_UNIFORM_MATERIAL
+#define KITE_TESS_SAMPLE_TEX(texIdx, smpIdx, uv) \
+    g_BindlessTextures2D[texIdx].SampleLevel(g_BindlessSamplers[smpIdx], uv, 0.0f)
+#else
+#define KITE_TESS_SAMPLE_TEX(texIdx, smpIdx, uv) \
+    g_BindlessTextures2D[NonUniformResourceIndex(texIdx)].SampleLevel( \
+        g_BindlessSamplers[NonUniformResourceIndex(smpIdx)], uv, 0.0f)
+#endif
+
 // The dicer and VSM raster must sample identical layers at each world position.
 float KiteTerrainHeight(float2 rawUV, float3 worldPos, float effDispCenter,
     uint MatTexIdx, uint Splat1TexIdx, uint ReliefHeightTexIdx, uint MatSmpIdx, float4 TerrainTiling0, float4 TerrainTiling1, float4 TerrainChunkRect, uint TerrainLayerCount)
 {
     const float2 splatUV = saturate(rawUV) * TerrainChunkRect.zw + TerrainChunkRect.xy;
-    const float4 sw0 = g_BindlessTextures2D[NonUniformResourceIndex(MatTexIdx)].SampleLevel(
-        g_BindlessSamplers[NonUniformResourceIndex(MatSmpIdx)], splatUV, 0.0f);
+    const float4 sw0 = KITE_TESS_SAMPLE_TEX(MatTexIdx, MatSmpIdx, splatUV);
     const float4 sw1 = (TerrainLayerCount > 4u && Splat1TexIdx != 0u)
-        ? g_BindlessTextures2D[NonUniformResourceIndex(Splat1TexIdx)].SampleLevel(
-            g_BindlessSamplers[NonUniformResourceIndex(MatSmpIdx)], splatUV, 0.0f)
+        ? KITE_TESS_SAMPLE_TEX(Splat1TexIdx, MatSmpIdx, splatUV)
         : float4(0.0f, 0.0f, 0.0f, 0.0f);
 
     float w[8];
@@ -39,8 +46,7 @@ float KiteTerrainHeight(float2 rawUV, float3 worldPos, float effDispCenter,
             const float ts = max(1e-4f, lTile[i]);
             const float2 cellOff = float2(float(i & 3u), float(i >> 2u));
             const float2 atlasUV = (cellOff + clamp(frac(worldPos.xz * ts), 0.004f, 0.996f)) * cellScale;
-            const float lh = g_BindlessTextures2D[NonUniformResourceIndex(ReliefHeightTexIdx)].SampleLevel(
-                g_BindlessSamplers[NonUniformResourceIndex(MatSmpIdx)], atlasUV, 0.0f).r;
+            const float lh = KITE_TESS_SAMPLE_TEX(ReliefHeightTexIdx, MatSmpIdx, atlasUV).r;
             hAccum += lh * w[i];
             wAccum += w[i];
         }

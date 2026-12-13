@@ -672,7 +672,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
             const float2 uvMacro = rawUV * mat.UVAndCoat.xy + mat.UVAndCoat.zw;
             float3 macroN_TS = KiteComputeHeightDerivedNormalTS_Bindless(
                 heightTexIdx, graphSmpIdx, false, uvMacro, !hasExplicitH, max(graphRelief.ReliefParams.w * 2.0, 0.05));
-            const float macroFade = KiteComputeTessellationFadeWeight(worldPos, camPos, 0u);
+            const float macroFade = KiteComputeTessellationFadeWeight(worldPos, camPos, asuint(u_ResolveTimeParams.w));
             macroN_TS = normalize(lerp(float3(0.0, 0.0, 1.0), macroN_TS, macroFade));
             surfaceNormalTS = KiteBlendNormalsRNM(macroN_TS, surfaceNormalTS);
         }

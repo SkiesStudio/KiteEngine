@@ -715,3 +715,218 @@ bool RunM51TessellationAndTerrainSyncGPUChecks() {
     }
     return ok;
 }
+
+namespace {
+    bool RunM52BudgetBackendGPU(RHIType backend,
+                                const char* tag,
+                                std::vector<uint32_t>& outNegScalePx,
+                                std::vector<uint32_t>& outHandoffNearPx) {
+        bool ok = true;
+        auto& device = RHIDevice::Get();
+        RHIDeviceDesc devDesc{};
+        devDesc.PreferredBackend = backend;
+        devDesc.AllowFallback = false;
+        devDesc.Headless = true;
+        devDesc.EnableValidation = true;
+        if (!device.Init(devDesc)) {
+            std::cout << "[WARN] Headless " << tag << " unavailable; skipping M52 budget test.\n";
+            return true;
+        }
+        struct DevGuard {
+            ~DevGuard() {
+                RHIBindlessRegistry::Get().Shutdown();
+                RHIPipelineCache::Get().Clear();
+                RHIDevice::Get().Shutdown();
+                if (RHIShaderCompiler::Get().IsInitialized()) RHIShaderCompiler::Get().Shutdown();
+            }
+        } devGuard;
+
+        const uint64_t valStart = GetRHIValidationErrorCount();
+        constexpr uint32_t kW = 256u, kH = 256u;
+        RHITexture col, dep;
+        auto colDesc = RHITextureDesc::RenderTarget2D(kW, kH, RHITextureFormat::RGBA8_UNORM, "M52BudgetCol");
+        colDesc.Usage = colDesc.Usage | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
+        if (!Check(col.Init(colDesc) && dep.Init(RHITextureDesc::DepthStencil2D(kW, kH, RHITextureFormat::D32_FLOAT, "M52BudgetDep")),
+                   std::string(tag) + ": M52 budget targets failed")) {
+            return false;
+        }
+
+        RHISceneRenderer renderer;
+        if (!Check(renderer.Init(device, false), std::string(tag) + ": M52 budget RHISceneRenderer::Init failed")) {
+            return false;
+        }
+        struct RenGuard {
+            RHIDevice* Dev;
+            RHISceneRenderer* Ren;
+            ~RenGuard() { Dev->WaitIdle(); Ren->Shutdown(); }
+        } renGuard{ &device, &renderer };
+
+        const SyntheticMaps maps = BuildTessTestMaps(device);
+        auto plane = RHIMesh::CreatePlane(6.0f, 6.0f, 8u, 8u);
+        ok &= Check(maps.Albedo && maps.ExplicitHeight && maps.PackedORMAlpha && plane != nullptr,
+                    std::string(tag) + ": failed building M52 budget assets");
+
+        auto makeWorld = [&](MaterialReliefMode mode, float heightScale, float dispMag, const glm::mat4& xform, bool castShadows) {
+            RHIMaterialDesc md{};
+            md.Name = "M52BudgetMat";
+            md.TextureMode = TextureMode::PackedORM;
+            md.ShadingModel = RHIShadingModel::PackedORMTexturedPBR;
+            md.BaseColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+            md.Roughness = 0.65f;
+            md.UVScale = { 2.0f, 2.0f };
+            md.ReliefMode = mode;
+            md.HeightScale = heightScale;
+            md.DisplacementMagnitude = dispMag;
+            md.DisplacementCenter = 0.0f;
+            md.UseHeightMap = true;
+            auto mat = std::make_shared<RHIMaterial>(md);
+            mat->SetAlbedoTexture(maps.Albedo);
+            mat->SetRoughnessTexture(maps.PackedORMAlpha);
+            mat->SetHeightTexture(maps.ExplicitHeight);
+
+            RenderWorld w{};
+            RenderDirectionalLight sun{};
+            sun.Direction = glm::normalize(glm::vec3(0.85f, 0.42f, 0.30f));
+            sun.Color = { 1.0f, 0.98f, 0.94f };
+            sun.Intensity = 3.0f;
+            sun.AmbientIntensity = 0.18f;
+            sun.CastsShadows = castShadows;
+            w.DirectionalLight = sun;
+
+            RenderMeshRecord pr{};
+            pr.NativeMesh = plane;
+            pr.NativeView = plane->CaptureView();
+            RenderMeshInstance inst{};
+            inst.EntityID = 5215u;
+            inst.StableUUID = 5215ull;
+            inst.WorldTransform = xform;
+            inst.MaxDisplacementExtent = dispMag;
+            inst.CastsShadows = castShadows;
+            RenderMaterialRecord mr{};
+            mr.RHIMaterialAsset = mat;
+            mr.ContentRevision = 100ull + static_cast<uint64_t>(mode);
+            mr.AlbedoColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+            mr.UVScale = { 2.0f, 2.0f };
+            mr.PatternMode = 6;
+            mr.UsesDisplacement = (dispMag > 0.0f);
+            mr.MaxDisplacementExtent = dispMag;
+            mr.DisplacementCenter = 0.0f;
+            w.EmplaceMeshInstance(inst, pr, mr);
+            return w;
+        };
+
+        auto renderFrame = [&](const RenderWorld& w, const glm::vec3& eye, const glm::vec3& tgt, bool vsmOn, bool camCut,
+                               std::vector<uint32_t>* outPx = nullptr) {
+            PerspectiveCamera cam(48.0f, 1.0f, 0.1f, 200.0f);
+            cam.SetViewMatrix(glm::lookAt(eye, tgt, { 0.0f, 1.0f, 0.0f }), eye);
+            SceneRenderSettings s = TestSupport::MakeMinimalRenderSettings();
+            s.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
+            s.EnableBindlessMaterials = true;
+            s.EnableVirtualShadowMaps = vsmOn;
+            s.EnableNaniteTessellation = true;
+            s.NaniteTessellationTargetEdgePx = 2.0f;
+            s.NaniteTessellationMaxSubdiv = 4u;
+            s.NaniteTessellationFadeStart = 12.0f;
+            s.NaniteTessellationFadeEnd = 24.0f;
+            renderer.RenderWorldView(w, cam, &col, &dep, s, nullptr, {}, camCut);
+            if (!device.WaitIdle() || !renderer.WasLastRenderSuccessful()) return false;
+            if (outPx) return ReadbackRGBA8Texture(device, col, *outPx);
+            return true;
+        };
+
+        // 1. Outbound/inbound distance hysteresis + POM handoff + CameraCut reset
+        const RenderWorld wAuto = makeWorld(MaterialReliefMode::Auto, 0.06f, 0.42f, glm::mat4(1.0f), false);
+        const RenderWorld wTessOnly = makeWorld(MaterialReliefMode::NaniteTessellation, 0.0f, 0.42f, glm::mat4(1.0f), false);
+        const glm::vec3 tgt{ 0.0f, 0.0f, 0.0f };
+
+        std::vector<uint32_t> tessOnlyNearPx, autoMidPx, autoFarPx;
+        ok &= Check(renderFrame(wAuto, { 0.0f, 2.5f, 8.0f }, tgt, false, true, &outHandoffNearPx),
+                    std::string(tag) + ": M52 hysteresis step 1 (near z=8) render failed");
+        ok &= Check(renderer.GetDiagnostics().GetFrame().NaniteTelemetry.TessellationActive,
+                    std::string(tag) + ": M52 hysteresis expected TessellationActive=true at z=8");
+
+        ok &= Check(renderFrame(wTessOnly, { 0.0f, 2.5f, 8.0f }, tgt, false, false, &tessOnlyNearPx),
+                    std::string(tag) + ": M52 near TessOnly reference render failed");
+        const double autoVsTessOnlyNear = ComputePSNRRGBA8(outHandoffNearPx, tessOnlyNearPx);
+        std::cout << "[INFO] " << tag << " M52 Near POM handoff (Auto vs TessOnly PSNR)=" << autoVsTessOnlyNear << " dB\n";
+        ok &= Check(autoVsTessOnlyNear >= 50.0,
+                    std::string(tag) + ": Near POM must suppress double-displacement when tessFadeWeight == 1");
+
+        // World bounds radius of 6x6 plane + 0.42 disp = ~4.66m.
+        // At eye=(0, 3, 29.5), cam dist = ~29.65m, closestDist = ~24.99m in (FadeEnd=24, exitDist=26.4).
+        ok &= Check(renderFrame(wAuto, { 0.0f, 3.0f, 29.5f }, tgt, false, false, &autoMidPx),
+                    std::string(tag) + ": M52 hysteresis outbound mid (z=29.5) failed");
+        ok &= Check(renderer.GetDiagnostics().GetFrame().NaniteTelemetry.TessellationActive,
+                    std::string(tag) + ": M52 hysteresis must hold TessellationActive=true in [24.0, 26.4)");
+
+        // Move past exitDist: eye=(0, 3, 33.0) -> closestDist ~28.5 > 26.4
+        ok &= Check(renderFrame(wAuto, { 0.0f, 3.0f, 33.0f }, tgt, false, false, &autoFarPx),
+                    std::string(tag) + ": M52 hysteresis outbound far (z=33) failed");
+        ok &= Check(!renderer.GetDiagnostics().GetFrame().NaniteTelemetry.TessellationActive,
+                    std::string(tag) + ": M52 hysteresis must deactivate past exitDist=26.4");
+
+        // Move inbound back into [24.0, 26.4): must stay inactive until <= 24.0
+        ok &= Check(renderFrame(wAuto, { 0.0f, 3.0f, 29.5f }, tgt, false, false),
+                    std::string(tag) + ": M52 hysteresis inbound hold (z=29.5) failed");
+        ok &= Check(!renderer.GetDiagnostics().GetFrame().NaniteTelemetry.TessellationActive,
+                    std::string(tag) + ": M52 hysteresis must stay inactive on inbound until <= FadeEnd=24.0");
+
+        // Move inbound inside FadeEnd: eye=(0, 3, 26.5) -> closestDist ~22.0 <= 24.0
+        ok &= Check(renderFrame(wAuto, { 0.0f, 3.0f, 26.5f }, tgt, false, false),
+                    std::string(tag) + ": M52 hysteresis re-entry (z=26.5) failed");
+        ok &= Check(renderer.GetDiagnostics().GetFrame().NaniteTelemetry.TessellationActive,
+                    std::string(tag) + ": M52 hysteresis must re-enable inside <= FadeEnd=24.0");
+
+        // Hysteresis zone active, then CameraCut=true at z=29.5 must clear history -> evaluates enterDist=24.0 -> inactive
+        ok &= Check(renderFrame(wAuto, { 0.0f, 3.0f, 29.5f }, tgt, false, false),
+                    std::string(tag) + ": M52 hysteresis hold before CameraCut failed");
+        ok &= Check(renderer.GetDiagnostics().GetFrame().NaniteTelemetry.TessellationActive,
+                    std::string(tag) + ": M52 hysteresis hold before CameraCut expected active");
+        ok &= Check(renderFrame(wAuto, { 0.0f, 3.0f, 29.5f }, tgt, false, true),
+                    std::string(tag) + ": M52 CameraCut reset check failed");
+        ok &= Check(!renderer.GetDiagnostics().GetFrame().NaniteTelemetry.TessellationActive,
+                    std::string(tag) + ": CameraCut must reset per-view tessellation hysteresis state");
+
+        // 2. Negative-scale displaced instance must not be falsely frustum/range culled
+        const glm::mat4 negScaleM = glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 1.0f, 1.0f));
+        const RenderWorld wNegScale = makeWorld(MaterialReliefMode::NaniteTessellation, 0.0f, 0.42f, negScaleM, false);
+        ok &= Check(renderFrame(wNegScale, { 0.0f, 1.5f, 4.0f }, tgt, false, true, &outNegScalePx),
+                    std::string(tag) + ": negative-scale displaced render failed");
+        ok &= Check(renderer.GetDiagnostics().GetFrame().NaniteTelemetry.TessellationActive,
+                    std::string(tag) + ": negative-scale instance must keep TessellationActive=true");
+        const RGBStats negStats = InspectRegionRGB(outNegScalePx, kW, 64u, 64u, 192u, 192u);
+        ok &= Check(negStats.NonBlackCount > 1000u,
+                    std::string(tag) + ": negative-scale displaced mesh center pixels must be visible");
+
+        // 3. Orbit camera + VSM shadows enabled with displaced mesh -> 0 validation errors
+        const RenderWorld wOrbitVSM = makeWorld(MaterialReliefMode::Auto, 0.06f, 0.42f, glm::mat4(1.0f), true);
+        for (int step = 0; step < 6; ++step) {
+            const float angle = static_cast<float>(step) * 0.55f;
+            const glm::vec3 eye(std::sin(angle) * 5.0f, 1.8f, std::cos(angle) * 5.0f);
+            ok &= Check(renderFrame(wOrbitVSM, eye, tgt, true, step == 0),
+                        std::string(tag) + ": VSM orbit displaced render failed at step " + std::to_string(step));
+        }
+
+        const uint64_t valEnd = GetRHIValidationErrorCount();
+        ok &= Check(valEnd == valStart,
+                    std::string(tag) + ": M52 budget expected 0 RHI/NRI validation errors (got " +
+                        std::to_string(valEnd - valStart) + ")");
+        return ok;
+    }
+}
+
+bool RunM52TessellationBudgetGPUChecks() {
+    std::vector<uint32_t> d3dNeg, d3dNear, vkNeg, vkNear;
+    const bool d3dOk = RunM52BudgetBackendGPU(RHIType::Direct3D12, "Direct3D12", d3dNeg, d3dNear);
+    const bool vkOk = RunM52BudgetBackendGPU(RHIType::Vulkan, "Vulkan", vkNeg, vkNear);
+    bool ok = d3dOk && vkOk;
+    if (!d3dNear.empty() && !vkNear.empty()) {
+        const double nearPsnr = ComputePSNRRGBA8(d3dNear, vkNear);
+        const double negPsnr = ComputePSNRRGBA8(d3dNeg, vkNeg);
+        std::cout << "[PARITY] D3D12 <-> Vulkan M52 TessBudget PSNR: HandoffNear=" << nearPsnr
+                  << " dB, NegScale=" << negPsnr << " dB\n";
+        ok &= Check(nearPsnr >= 45.0 && negPsnr >= 45.0,
+                    "D3D12 <-> Vulkan M52 Tessellation Budget parity PSNR must be >= 45 dB");
+    }
+    return ok;
+}

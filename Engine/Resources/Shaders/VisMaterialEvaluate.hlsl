@@ -558,9 +558,16 @@ void EvalVisMaterialProperties(
 #if !defined(KITE_VIS_FIXED_FAMILY) || (KITE_VIS_FIXED_FAMILY == 2) || (KITE_VIS_FIXED_FAMILY == 3)
     {
         uint reliefMeta = relief.HeightMapAndMeta.z;
+        const bool isTessDisplacedEval = KiteReliefWantsTessellation(reliefMeta) &&
+                                         (relief.ReliefParams.w > 1e-5) &&
+                                         !KiteReliefUsesTerrainAtlas(reliefMeta) &&
+                                         (KiteReliefHasExplicitHeightMap(reliefMeta) ||
+                                          ((shadingMode == 6u) && KiteReliefUseORMAlphaHeight(reliefMeta)));
+        const float pomHandoff = isTessDisplacedEval ? saturate(1.0 - tessFadeWeight) : 1.0;
+        const float effectiveHeightScale = relief.ReliefParams.x * pomHandoff;
         if (((texFlags & KITE_VIS_MAT_FLAG_CUTOUT) == 0u) &&
             (shadingMode == 5u || shadingMode == 6u) &&
-            (relief.ReliefParams.x > 1e-5) &&
+            (effectiveHeightScale > 1e-5) &&
             KiteReliefWantsPOM(reliefMeta)) {
             bool hasExplicitHeight = KiteReliefHasExplicitHeightMap(reliefMeta);
             bool useOrmHeight = !hasExplicitHeight && (shadingMode == 6u) && KiteReliefUseORMAlphaHeight(reliefMeta) &&
@@ -573,7 +580,7 @@ void EvalVisMaterialProperties(
                 pomApplied = KiteEvaluateParallaxOcclusionBindless(
                     heightTexIdx, samplerIdx, uniformHandles, !hasExplicitHeight,
                     KiteUnpackReliefMinSteps(reliefMeta), KiteUnpackReliefMaxSteps(reliefMeta),
-                    relief.ReliefParams.x, relief.ReliefParams.y,
+                    effectiveHeightScale, relief.ReliefParams.y,
                     uv, uvDX, uvDY, viewDirWS, nrmWS, tangentWS,
                     sunDirWS, relief.ReliefParams.z,
                     pomUV, pomDepth, pomShadowFactor);
@@ -587,7 +594,7 @@ void EvalVisMaterialProperties(
                         const float worldPerUV = (uvSpan > 1e-5) ? clamp(worldSpan / uvSpan, 0.05, 50.0) : 1.0;
                         const float pdoScale = KiteUnpackFidelityPDOScale(reliefMeta, relief.HeightMapAndMeta.w);
                         const float worldDepthOffset = KiteComputePOMWorldDepthOffset(
-                            pomDepth, relief.ReliefParams.x, pdoScale, dot(nrmWS, viewDirWS), worldPerUV);
+                            pomDepth, effectiveHeightScale, pdoScale, dot(nrmWS, viewDirWS), worldPerUV);
                         if (worldDepthOffset > 1e-5) {
                             worldPos -= viewDirWS * worldDepthOffset;
                         }
@@ -902,7 +909,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
 
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
     float3 V = KiteSafeNormalizeWS(camPos - worldPos, nrmWS);
-    float tessFadeWeight = isTessDisplaced ? KiteComputeTessellationFadeWeight(worldPos, camPos, 0u) : 0.0;
+    float tessFadeWeight = isTessDisplaced ? KiteComputeTessellationFadeWeight(worldPos, camPos, asuint(u_ResolveTimeParams.w)) : 0.0;
 
     float4 albedo;
     float roughness;

@@ -87,23 +87,40 @@ int main() {
                 !sLow.EnableBloom && !sLow.EnableAutoExposure &&
                 sLow.EnableFXAA && !sLow.EnableTAA &&
                 std::abs(sLow.RenderScale - 0.75f) < 1e-4f &&
-                !sLow.EnableDDGI,
-                "Low preset must match M30 Architecture §4.5 calibration and ignore DDGI opt-in");
+                !sLow.EnableDDGI &&
+                !sLow.EnableNaniteTessellation,
+                "Low preset must match M30 Architecture §4.5 calibration, disable tessellation, and ignore DDGI opt-in");
 
     SceneRenderSettings sMedium{};
     ApplyRenderQualityPreset(sMedium, RenderQualityPreset::Medium);
     ok &= Check(!sMedium.EnableVirtualShadowMaps && sMedium.EnableDecals &&
                 sMedium.EnableBloom && sMedium.EnableAutoExposure &&
                 sMedium.EnableFXAA && !sMedium.EnableTAA &&
-                std::abs(sMedium.RenderScale - 0.85f) < 1e-4f,
-                "Medium preset must match M30 Architecture §4.5 calibration");
+                std::abs(sMedium.RenderScale - 0.85f) < 1e-4f &&
+                sMedium.EnableNaniteTessellation &&
+                std::abs(sMedium.NaniteTessellationTargetEdgePx - 4.0f) < 1e-4f &&
+                sMedium.NaniteTessellationMaxSubdiv == 3u &&
+                std::abs(sMedium.NaniteTessellationFadeEnd - 16.0f) < 1e-4f,
+                "Medium preset must match M30 Architecture §4.5 calibration and medium tessellation budget");
+
+    SceneRenderSettings sHigh{};
+    ApplyRenderQualityPreset(sHigh, RenderQualityPreset::High);
+    ok &= Check(sHigh.EnableNaniteTessellation &&
+                std::abs(sHigh.NaniteTessellationTargetEdgePx - 2.0f) < 1e-4f &&
+                sHigh.NaniteTessellationMaxSubdiv == 4u &&
+                std::abs(sHigh.NaniteTessellationFadeEnd - 24.0f) < 1e-4f,
+                "High preset must apply high tessellation budget");
 
     SceneRenderSettings sUltra{};
     ApplyRenderQualityPreset(sUltra, RenderQualityPreset::Ultra, true);
     ok &= Check(sUltra.EnableVirtualShadowMaps && sUltra.VSMPhysicalPoolBudgetMB == 96u &&
                 sUltra.VSMDirectionalClipmapCount == 6u && sUltra.VSMFilter == VSMFilterMode::PCSS &&
-                sUltra.EnableDDGI && DetectRenderQualityPreset(sUltra) == RenderQualityPreset::Ultra,
-                "Ultra preset must allow optional DDGI opt-in and preserve Ultra detection");
+                sUltra.EnableDDGI && DetectRenderQualityPreset(sUltra) == RenderQualityPreset::Ultra &&
+                sUltra.EnableNaniteTessellation &&
+                std::abs(sUltra.NaniteTessellationTargetEdgePx - 1.5f) < 1e-4f &&
+                sUltra.NaniteTessellationMaxSubdiv == 5u &&
+                std::abs(sUltra.NaniteTessellationFadeEnd - 36.0f) < 1e-4f,
+                "Ultra preset must allow optional DDGI opt-in, ultra tessellation budget, and preserve Ultra detection");
 
     // Mutate single new M30 fields away from High -> must detect Custom
     {

@@ -605,13 +605,20 @@ namespace {
 } // namespace
 
 bool RunM51TessellationAndTerrainSyncGPUChecks();
+bool RunM52TessellationBudgetGPUChecks();
 
 int main(int argc, char** argv) {
     bool runCpu = true;
     bool runGpu = true;
+    bool runM52Budget = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string_view(argv[i]) == "--cpu-only") runGpu = false;
         else if (std::string_view(argv[i]) == "--gpu") runCpu = false;
+        else if (std::string_view(argv[i]) == "--m52-budget") {
+            runCpu = false;
+            runGpu = false;
+            runM52Budget = true;
+        }
     }
 
     bool ok = true;
@@ -621,6 +628,9 @@ int main(int argc, char** argv) {
     }
     if (runGpu) {
         ok &= RunM51TessellationAndTerrainSyncGPUChecks();
+    }
+    if (runM52Budget) {
+        ok &= RunM52TessellationBudgetGPUChecks();
     }
     std::cout << (ok ? "[PASS]" : "[FAIL]") << " KiteM51TessellationAndTerrainSyncTests\n";
     return ok ? 0 : 1;
