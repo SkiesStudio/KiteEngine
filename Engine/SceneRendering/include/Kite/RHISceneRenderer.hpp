@@ -619,6 +619,8 @@ namespace Kite {
         const CustomProgramCache& GetCustomProgramCache() const { return m_CustomProgramCache; }
         LightTextureCache& GetLightTextureCache() { return m_LightTextures; }
         const LightTextureCache& GetLightTextureCache() const { return m_LightTextures; }
+        MaterialTextureCache& GetMaterialTextureCache() { return m_MaterialTextures; }
+        const MaterialTextureCache& GetMaterialTextureCache() const { return m_MaterialTextures; }
         KITE_API uint32_t GetPhysicalAtmosphereRootSignatureDwords() const;
         KITE_API uint32_t GetVolumetricCloudsRootSignatureDwords() const;
         KITE_API const RHI::RHITexture* GetAtmosphereSkyViewLUT() const;

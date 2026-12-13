@@ -781,7 +781,7 @@ namespace Kite::Passes {
         if (m_CompositeRing.IsValid()) {
             m_CompositeRing.StampActiveCompletion(token);
         }
-        if ((!m_PendingMaterialRetirements.empty() || !m_PendingParamRetirements.empty()) &&
+        if ((!m_PendingMaterialRetirements.empty() || !m_PendingParamRetirements.empty() || !m_PendingTextureRetirements.empty()) &&
             RHIBindlessRegistry::Get().IsInitialized() &&
             RHIBindlessRegistry::Get().GetInitGeneration() == m_BindlessInitGeneration) {
             auto& reg = RHIBindlessRegistry::Get();
@@ -791,9 +791,15 @@ namespace Kite::Passes {
             for (const auto& h : m_PendingParamRetirements) {
                 reg.FreeMaterialGraphParamBlock(h, token);
             }
+            for (const auto& h : m_PendingTextureRetirements) {
+                if (h.IsValid() && h.Index >= 4u) {
+                    reg.UnregisterTextureDeferred(h, token);
+                }
+            }
         }
         m_PendingMaterialRetirements.clear();
         m_PendingParamRetirements.clear();
+        m_PendingTextureRetirements.clear();
         m_ActiveGraphEvaluators.clear();
         m_Binding.reset();
         m_FramePrepared = false;

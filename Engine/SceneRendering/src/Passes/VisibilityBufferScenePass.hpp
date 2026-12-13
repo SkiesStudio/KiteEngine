@@ -501,6 +501,7 @@ namespace Kite::Passes {
         void ClearBindlessCaches(RHI::RHICompletionToken retirementToken, bool registryAlive);
         void PruneBindlessCaches(RHI::RHIBindlessRegistry& reg, uint32_t reserveSlots);
         uint32_t SyncGrassBendBindlessTexture(const RenderGrassBendMapState& bendMap);
+        bool TryRegisterCachedBindlessTexture(RHI::RHIBindlessRegistry& reg, const RHI::RHITexture* tex, uint32_t& outIdx);
         uint32_t RegisterCachedBindlessTexture(RHI::RHIBindlessRegistry& reg, const RHI::RHITexture* tex);
         RHI::GPUMaterialReliefRecord BuildGraphReliefRecord(
             RHI::RHIBindlessRegistry& reg,
@@ -535,6 +536,7 @@ namespace Kite::Passes {
         std::vector<ActiveGraphEvaluator> m_ActiveGraphEvaluators;
         std::vector<RHI::BindlessResourceHandle> m_PendingMaterialRetirements;
         std::vector<RHI::BindlessResourceHandle> m_PendingParamRetirements;
+        std::vector<RHI::BindlessResourceHandle> m_PendingTextureRetirements;
         size_t m_ActiveCachedMaterials = 0u;
         uint64_t m_BindlessInitGeneration = 0ull;
         uint64_t m_CacheFrameCounter = 0ull;

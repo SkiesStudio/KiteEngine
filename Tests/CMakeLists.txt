@@ -4274,3 +4274,27 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(M52AuthoringRuntimeTests_GPU PROPERTIES LABELS "m52;material;gpu;validation" TIMEOUT 360)
+
+add_executable(M52StreamingResidencyTests
+    src/Test_M52StreamingResidency.cpp
+)
+target_link_libraries(M52StreamingResidencyTests PRIVATE Kite::Engine Kite::Cooker)
+target_compile_definitions(M52StreamingResidencyTests PRIVATE KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(M52StreamingResidencyTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(M52StreamingResidencyTests PRIVATE /FS)
+endif()
+add_test(
+    NAME M52StreamingResidencyTests
+    COMMAND M52StreamingResidencyTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M52StreamingResidencyTests PROPERTIES LABELS "m52;material;world;cpu" TIMEOUT 120)
+add_test(
+    NAME M52StreamingResidencyTests_GPU
+    COMMAND M52StreamingResidencyTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M52StreamingResidencyTests_GPU PROPERTIES LABELS "m52;material;world;gpu;validation" TIMEOUT 360 RUN_SERIAL TRUE)

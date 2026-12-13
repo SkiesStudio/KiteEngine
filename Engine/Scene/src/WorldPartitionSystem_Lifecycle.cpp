@@ -62,6 +62,44 @@ namespace {
         hash.Update(&m.MinScreenSizePx,sizeof(float));
         hash.UpdateU64(reinterpret_cast<uintptr_t>(m.RHIMaterialAsset.get()));
         hash.UpdateU64(reinterpret_cast<uintptr_t>(m.Source.get()));
+        const bool hasMat = e.HasComponent<MaterialComponent>();
+        hash.UpdateU32(hasMat ? 1u : 0u);
+        if (hasMat) {
+            const auto& mat = e.GetComponent<MaterialComponent>();
+            hash.UpdateU64(uint64_t(mat.MaterialHandle));
+            hash.UpdateLengthFramed(mat.AssetPath);
+            hash.UpdateU32(uint32_t(mat.SurfaceType));
+            hash.UpdateU32(uint32_t(mat.CullMode));
+            hash.Update(&mat.AlbedoColor, sizeof(mat.AlbedoColor));
+            hash.Update(&mat.Roughness, sizeof(mat.Roughness));
+            hash.Update(&mat.Metallic, sizeof(mat.Metallic));
+            hash.Update(&mat.AOStrength, sizeof(mat.AOStrength));
+            hash.Update(&mat.NormalStrength, sizeof(mat.NormalStrength));
+            hash.UpdateLengthFramed(mat.AlbedoPath);
+            hash.UpdateLengthFramed(mat.NormalPath);
+            hash.UpdateLengthFramed(mat.ORMPath);
+            hash.UpdateLengthFramed(mat.HeightPath);
+            hash.UpdateU32(uint32_t(mat.ReliefMode));
+            hash.Update(&mat.HeightScale, sizeof(mat.HeightScale));
+            hash.Update(&mat.DisplacementMagnitude, sizeof(mat.DisplacementMagnitude));
+            hash.Update(&mat.DisplacementCenter, sizeof(mat.DisplacementCenter));
+            hash.UpdateU32(mat.UseMaterialGraph ? 1u : 0u);
+            hash.UpdateU64(mat.GraphInstance.Overrides.size());
+            for (const auto& [name, val] : mat.GraphInstance.Overrides) {
+                hash.UpdateLengthFramed(name);
+                hash.UpdateU32(uint32_t(val.Type));
+                hash.UpdateU64(val.Components.size());
+                for (float c : val.Components) hash.Update(&c, sizeof(c));
+            }
+            hash.UpdateU64(mat.GraphInstance.TextureOverrides.size());
+            for (const auto& [name, texPath] : mat.GraphInstance.TextureOverrides) {
+                hash.UpdateLengthFramed(name);
+                hash.UpdateLengthFramed(texPath);
+            }
+            hash.UpdateU32(mat.IsDynamicMaterialInstance ? 1u : 0u);
+            hash.UpdateU64(mat.DynamicInstanceId);
+            hash.UpdateU64(reinterpret_cast<uintptr_t>(mat.RHIMaterialAsset.get()));
+        }
         return hash.Finalize();
     }
 }

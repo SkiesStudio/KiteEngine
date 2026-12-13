@@ -1000,5 +1000,6 @@ namespace Kite {
              passCapabilities.MeshShaders, passCapabilities.ClusteredForwardPlus},
             clearMode, internalPixelRect, effectiveRequestedSettings.EnableRayTracing
         });
+        m_MaterialTextures.RetireCompleted(m_LastCompletion);
     }
 }

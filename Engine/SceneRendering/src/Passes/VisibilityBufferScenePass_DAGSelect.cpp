@@ -463,27 +463,9 @@ namespace Kite::Passes {
                                 "material_instance_texture_missing: fell back to parent master default");
                         }
                     }
-                    if (req.Native && req.Native->IsValid()) {
-                        const RHITexture* tex = req.Native.get();
-                        const auto texH = tex->GetHandle();
-                        const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
-                                                    static_cast<uint64_t>(texH.Generation);
-                        auto cacheIt = m_Owner->m_TextureCache.find(tex);
-                        if (cacheIt != m_Owner->m_TextureCache.end() &&
-                            cacheIt->second.SRV == tex->GetSRV() &&
-                            cacheIt->second.SlotAndGen == slotAndGen &&
-                            cacheIt->second.Handle.IsValid()) {
-                            cacheIt->second.LastUsedFrame = m_Owner->m_CacheFrameCounter;
-                            header[slot] = cacheIt->second.Handle.Index;
-                        } else {
-                            const auto h = reg.RegisterTextureHandle(*tex);
-                            if (h.IsValid()) {
-                                m_Owner->m_TextureCache[tex] = {
-                                    h, tex->GetSRV(), slotAndGen, m_Owner->m_CacheFrameCounter
-                                };
-                                header[slot] = h.Index;
-                            }
-                        }
+                    uint32_t texIdx = 0u;
+                    if (m_Owner->TryRegisterCachedBindlessTexture(reg, req.Native.get(), texIdx)) {
+                        header[slot] = texIdx;
                     }
                     uint32_t smpIdx = RHIBindlessRegistry::SamplerAniso16xIndex;
                     for (const auto& sp : gen.BindingPlan.Samplers) {
@@ -556,29 +538,12 @@ namespace Kite::Passes {
                 const auto& surf = item.Surface;
                 auto regSlot = [&](RHITextureSlot slot, uint32_t flagBit, uint32_t fallbackIdx) -> uint32_t {
                     const size_t idx = static_cast<size_t>(slot);
+                    uint32_t texIdx = 0u;
                     if ((surf.TextureFlags & (1u << idx)) != 0u &&
-                        idx < surf.Textures.size() && surf.Textures[idx].Native && surf.Textures[idx].Native->IsValid()) {
-                        const RHITexture* tex = surf.Textures[idx].Native.get();
-                        const auto texH = tex->GetHandle();
-                        const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
-                                                    static_cast<uint64_t>(texH.Generation);
-                        auto cacheIt = m_Owner->m_TextureCache.find(tex);
-                        if (cacheIt != m_Owner->m_TextureCache.end() &&
-                            cacheIt->second.SRV == tex->GetSRV() &&
-                            cacheIt->second.SlotAndGen == slotAndGen &&
-                            cacheIt->second.Handle.IsValid()) {
-                            cacheIt->second.LastUsedFrame = m_Owner->m_CacheFrameCounter;
-                            texFlags |= flagBit;
-                            return cacheIt->second.Handle.Index;
-                        }
-                        const auto h = reg.RegisterTextureHandle(*tex);
-                        if (h.IsValid()) {
-                            m_Owner->m_TextureCache[tex] = {
-                                h, tex->GetSRV(), slotAndGen, m_Owner->m_CacheFrameCounter
-                            };
-                            texFlags |= flagBit;
-                            return h.Index;
-                        }
+                        idx < surf.Textures.size() &&
+                        m_Owner->TryRegisterCachedBindlessTexture(reg, surf.Textures[idx].Native.get(), texIdx)) {
+                        texFlags |= flagBit;
+                        return texIdx;
                     }
                     return fallbackIdx;
                 };

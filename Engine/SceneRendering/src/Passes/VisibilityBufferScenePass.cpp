@@ -250,6 +250,11 @@ namespace Kite::Passes {
                         reg.FreeMaterialGraphParamBlock(h, retirementToken);
                     }
                 }
+                for (const auto& h : m_PendingTextureRetirements) {
+                    if (h.IsValid() && h.Index >= 4u) {
+                        reg.UnregisterTextureDeferred(h, retirementToken);
+                    }
+                }
                 if (m_GrassBendBindlessHandle.IsValid()) {
                     (void)reg.UnregisterTextureDeferred(m_GrassBendBindlessHandle, retirementToken);
                 }
@@ -266,6 +271,7 @@ namespace Kite::Passes {
         m_TextureCache.clear();
         m_PendingMaterialRetirements.clear();
         m_PendingParamRetirements.clear();
+        m_PendingTextureRetirements.clear();
         m_ActiveCachedMaterials = 0u;
         m_BindlessInitGeneration = 0ull;
     }
@@ -309,11 +315,7 @@ namespace Kite::Passes {
         const uint32_t maxMats = reg.GetTierBudget().MaxMaterials;
         const size_t softLimit = (maxMats > reserveSlots + 64u) ? static_cast<size_t>(maxMats - reserveSlots) : 32u;
         const uint64_t ttlFrames = (m_ActiveCachedMaterials > softLimit) ? 4ull : 16ull;
-        if (m_ActiveCachedMaterials > softLimit || m_GraphParamCache.size() > 16u || m_MaterialCache.size() > 64u) {
-            for (auto& [hash, bucket] : m_MaterialCache) {
-                (void)hash;
-                (void)bucket;
-            }
+        if (m_ActiveCachedMaterials > softLimit || m_GraphParamCache.size() > 8u || m_MaterialCache.size() > 16u) {
             for (auto mapIt = m_GraphParamCache.begin(); mapIt != m_GraphParamCache.end(); ) {
                 auto& bucket = mapIt->second;
                 for (auto it = bucket.begin(); it != bucket.end(); ) {
@@ -361,12 +363,13 @@ namespace Kite::Passes {
 
         const uint32_t maxTex = reg.GetTierBudget().MaxTextures2D;
         const size_t texSoftLimit = (maxTex > 64u) ? static_cast<size_t>(maxTex - 32u) : 16u;
-        if (m_TextureCache.size() > texSoftLimit) {
+        const uint64_t texTTL = (m_TextureCache.size() > texSoftLimit) ? 4ull : 32ull;
+        if (m_TextureCache.size() > texSoftLimit || m_TextureCache.size() > 16u) {
             for (auto it = m_TextureCache.begin(); it != m_TextureCache.end(); ) {
                 if (m_CacheFrameCounter > it->second.LastUsedFrame &&
-                    (m_CacheFrameCounter - it->second.LastUsedFrame) >= 120ull) {
+                    (m_CacheFrameCounter - it->second.LastUsedFrame) >= texTTL) {
                     if (it->second.Handle.IsValid() && it->second.Handle.Index >= 4u) {
-                        reg.UnregisterTextureDeferred(it->second.Handle, {});
+                        m_PendingTextureRetirements.push_back(it->second.Handle);
                     }
                     it = m_TextureCache.erase(it);
                 } else {
@@ -597,7 +600,7 @@ namespace Kite::Passes {
                 culler.StampCompletion({});
             }
         }
-        if ((!m_PendingMaterialRetirements.empty() || !m_PendingParamRetirements.empty()) &&
+        if ((!m_PendingMaterialRetirements.empty() || !m_PendingParamRetirements.empty() || !m_PendingTextureRetirements.empty()) &&
             RHIBindlessRegistry::Get().IsInitialized() &&
             RHIBindlessRegistry::Get().GetInitGeneration() == m_BindlessInitGeneration) {
             auto& reg = RHIBindlessRegistry::Get();
@@ -607,9 +610,15 @@ namespace Kite::Passes {
             for (const auto& h : m_PendingParamRetirements) {
                 reg.FreeMaterialGraphParamBlock(h, {});
             }
+            for (const auto& h : m_PendingTextureRetirements) {
+                if (h.IsValid() && h.Index >= 4u) {
+                    reg.UnregisterTextureDeferred(h, {});
+                }
+            }
         }
         m_PendingMaterialRetirements.clear();
         m_PendingParamRetirements.clear();
+        m_PendingTextureRetirements.clear();
         m_ActiveGraphEvaluators.clear();
         m_Binding.reset();
         m_ActiveViewRes = nullptr;

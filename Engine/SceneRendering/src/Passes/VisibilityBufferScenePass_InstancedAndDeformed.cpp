@@ -369,25 +369,9 @@ namespace Kite::Passes {
                     if ((!req.Native || !req.Native->IsValid()) && req.FallbackNative && req.FallbackNative->IsValid()) {
                         req.Native = req.FallbackNative;
                     }
-                    if (req.Native && req.Native->IsValid()) {
-                        const RHITexture* tex = req.Native.get();
-                        const auto texH = tex->GetHandle();
-                        const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
-                                                    static_cast<uint64_t>(texH.Generation);
-                        auto cacheIt = m_TextureCache.find(tex);
-                        if (cacheIt != m_TextureCache.end() &&
-                            cacheIt->second.SRV == tex->GetSRV() &&
-                            cacheIt->second.SlotAndGen == slotAndGen &&
-                            cacheIt->second.Handle.IsValid()) {
-                            cacheIt->second.LastUsedFrame = m_CacheFrameCounter;
-                            header[slot] = cacheIt->second.Handle.Index;
-                        } else {
-                            const auto h = reg.RegisterTextureHandle(*tex);
-                            if (h.IsValid()) {
-                                m_TextureCache[tex] = { h, tex->GetSRV(), slotAndGen, m_CacheFrameCounter };
-                                header[slot] = h.Index;
-                            }
-                        }
+                    uint32_t texIdx = 0u;
+                    if (TryRegisterCachedBindlessTexture(reg, req.Native.get(), texIdx)) {
+                        header[slot] = texIdx;
                     }
                     uint32_t smpIdx = RHIBindlessRegistry::SamplerAniso16xIndex;
                     for (const auto& sp : mgGen->Program.BindingPlan.Samplers) {
@@ -457,26 +441,10 @@ namespace Kite::Passes {
                             resolvedBuiltin.Textures[idx].Path,
                             slot == RHITextureSlot::Albedo || slot == RHITextureSlot::Emissive);
                     }
-                    if (texPtr && texPtr->IsValid()) {
-                        const RHITexture* tex = texPtr.get();
-                        const auto texH = tex->GetHandle();
-                        const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
-                                                    static_cast<uint64_t>(texH.Generation);
-                        auto cacheIt = m_TextureCache.find(tex);
-                        if (cacheIt != m_TextureCache.end() &&
-                            cacheIt->second.SRV == tex->GetSRV() &&
-                            cacheIt->second.SlotAndGen == slotAndGen &&
-                            cacheIt->second.Handle.IsValid()) {
-                            cacheIt->second.LastUsedFrame = m_CacheFrameCounter;
-                            texFlags |= flagBit;
-                            return cacheIt->second.Handle.Index;
-                        }
-                        const auto h = reg.RegisterTextureHandle(*tex);
-                        if (h.IsValid()) {
-                            m_TextureCache[tex] = { h, tex->GetSRV(), slotAndGen, m_CacheFrameCounter };
-                            texFlags |= flagBit;
-                            return h.Index;
-                        }
+                    uint32_t texIdx = 0u;
+                    if (TryRegisterCachedBindlessTexture(reg, texPtr.get(), texIdx)) {
+                        texFlags |= flagBit;
+                        return texIdx;
                     }
                     return fbIdx;
                 };
@@ -749,9 +717,9 @@ namespace Kite::Passes {
         return kDAGCutFlagEnableTessellation;
     }
 
-    uint32_t VisibilityBufferScenePass::RegisterCachedBindlessTexture(
-        RHI::RHIBindlessRegistry& reg, const RHI::RHITexture* tex) {
-        if (!tex || !tex->IsValid()) return 0u;
+    bool VisibilityBufferScenePass::TryRegisterCachedBindlessTexture(
+        RHI::RHIBindlessRegistry& reg, const RHI::RHITexture* tex, uint32_t& outIdx) {
+        if (!tex || !tex->IsValid()) return false;
         const auto texH = tex->GetHandle();
         const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
                                     static_cast<uint64_t>(texH.Generation);
@@ -761,14 +729,28 @@ namespace Kite::Passes {
             cacheIt->second.SlotAndGen == slotAndGen &&
             cacheIt->second.Handle.IsValid()) {
             cacheIt->second.LastUsedFrame = m_CacheFrameCounter;
-            return cacheIt->second.Handle.Index;
+            outIdx = cacheIt->second.Handle.Index;
+            return true;
+        }
+        if (cacheIt != m_TextureCache.end() &&
+            cacheIt->second.Handle.IsValid() &&
+            cacheIt->second.Handle.Index >= 4u) {
+            m_PendingTextureRetirements.push_back(cacheIt->second.Handle);
+            cacheIt->second.Handle = {};
         }
         const auto h = reg.RegisterTextureHandle(*tex);
         if (h.IsValid()) {
             m_TextureCache[tex] = { h, tex->GetSRV(), slotAndGen, m_CacheFrameCounter };
-            return h.Index;
+            outIdx = h.Index;
+            return true;
         }
-        return 0u;
+        return false;
+    }
+
+    uint32_t VisibilityBufferScenePass::RegisterCachedBindlessTexture(
+        RHI::RHIBindlessRegistry& reg, const RHI::RHITexture* tex) {
+        uint32_t idx = 0u;
+        return TryRegisterCachedBindlessTexture(reg, tex, idx) ? idx : 0u;
     }
 
     RHI::GPUMaterialReliefRecord VisibilityBufferScenePass::BuildGraphReliefRecord(

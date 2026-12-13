@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/Export.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 #include <cstdint>
 #include <filesystem>
@@ -12,6 +13,17 @@
 #include <utility>
 
 namespace Kite {
+    struct MaterialTextureCacheStats {
+        uint64_t EntryCount = 0ull;
+        uint64_t ResidentBytes = 0ull;
+        uint64_t BudgetBytes = 0ull;
+        uint64_t FastPathHits = 0ull;
+        uint64_t DecodeMisses = 0ull;
+        uint64_t EvictionCount = 0ull;
+        uint64_t PendingRetirements = 0ull;
+        uint64_t MaxRequestLifetimeFrames = 0ull;
+    };
+
     // Owned by the renderer, so textures are released before the RHI device.
     // Color maps use sRGB views; normal/ORM/roughness/metallic/AO maps stay linear.
     class MaterialTextureCache {
@@ -36,6 +48,13 @@ namespace Kite {
         KITE_API std::shared_ptr<RHI::RHITexture> Get(const std::string& path, bool color, std::string* diagnostic = nullptr);
         void SetActiveTargetId(std::string targetId) { m_ActiveTargetId = std::move(targetId); }
         const std::string& GetActiveTargetId() const { return m_ActiveTargetId; }
+        KITE_API void SetBudgetBytes(uint64_t budgetBytes);
+        KITE_API uint64_t GetBudgetBytes() const noexcept;
+        KITE_API void SetUnusedTTLFrames(uint64_t ttlFrames) noexcept;
+        uint64_t GetUnusedTTLFrames() const noexcept { return m_UnusedTTLFrames; }
+        KITE_API void RetireCompleted(RHI::RHICompletionToken lastSubmittedToken = {}) noexcept;
+        KITE_API uint64_t EvictUnused(uint64_t maxAgeFrames, RHI::RHICompletionToken retireToken = {});
+        KITE_API MaterialTextureCacheStats GetStats() const noexcept;
         KITE_API void Clear();
 
         uint64_t GetFastPathHits() const noexcept { return m_FastPathHits; }
@@ -79,6 +98,9 @@ namespace Kite {
             uint64_t ContentRevision = 0ull;
             uint64_t DeviceEpoch = 0ull;
             uint64_t LastCheckedFrame = 0ull;
+            uint64_t FirstUsedFrame = 0ull;
+            uint64_t LastUsedFrame = 0ull;
+            uint64_t ByteSize = 0ull;
             std::filesystem::path ResolvedPath;
             std::filesystem::path SourcePath;
             FileSystem::FileStatResult ResolvedStat{};
@@ -86,11 +108,26 @@ namespace Kite {
             std::shared_ptr<RHI::RHITexture> Texture;
             std::string LastDiagnostic;
         };
+        struct RetiredTexture {
+            std::shared_ptr<RHI::RHITexture> Texture;
+            RHI::RHICompletionToken Token{};
+            uint64_t RetiredAtFrame = 0ull;
+        };
+
+        void EnforceBudgetWithLRU(std::string_view protectedPath, bool protectedColor, RHI::RHICompletionToken retireToken = {});
+        void RetireEntry(Entry& entry, RHI::RHICompletionToken retireToken);
+
         std::unordered_map<StoredKey, Entry, KeyHash, KeyEqual> m_Entries;
+        std::vector<RetiredTexture> m_RetiredTextures;
         std::string m_ActiveTargetId;
         std::unordered_set<std::string> m_WarnedSelfSampleTargets;
         uint64_t m_FrameCounter = 0ull;
+        uint64_t m_BudgetBytes = 0ull;
+        uint64_t m_ResidentBytes = 0ull;
+        uint64_t m_UnusedTTLFrames = 120ull;
         uint64_t m_FastPathHits = 0ull;
         uint64_t m_DecodeMisses = 0ull;
+        uint64_t m_EvictionCount = 0ull;
+        uint64_t m_MaxRequestLifetimeFrames = 0ull;
     };
 }
