@@ -231,6 +231,71 @@ namespace {
             ss << "    }\n";
         }
 
+        if (!doc.LayerStack.empty()) {
+            ss << "\n    LayerStack {\n";
+            for (const auto& layer : doc.LayerStack) {
+                ss << "        Layer {\n";
+                ss << "            id: " << static_cast<uint64_t>(layer.LayerID) << "\n";
+                if (!layer.Label.empty()) {
+                    ss << "            label: " << AssetDSL::QuoteString(layer.Label) << "\n";
+                }
+                ss << "            enabled: " << (layer.Enabled ? "true" : "false") << "\n";
+                ss << "            layerAsset: " << AssetDSL::QuoteString(layer.LayerAssetPath) << "\n";
+                if (!layer.BlendAssetPath.empty()) {
+                    ss << "            blendAsset: " << AssetDSL::QuoteString(layer.BlendAssetPath) << "\n";
+                }
+                if (!layer.MaskTexturePath.empty()) {
+                    ss << "            maskTexture: " << AssetDSL::QuoteString(layer.MaskTexturePath) << "\n";
+                }
+                if (!layer.MaskTexturePath.empty() || (!layer.MaskChannel.empty() && layer.MaskChannel != "R")) {
+                    ss << "            maskChannel: " << AssetDSL::QuoteString(layer.MaskChannel.empty() ? std::string("R") : layer.MaskChannel) << "\n";
+                }
+                auto writeScalarMap = [&](const char* blockName, const std::map<std::string, MaterialValue>& m) {
+                    if (m.empty()) return;
+                    ss << "            " << blockName << " {\n";
+                    for (const auto& [param, val] : m) {
+                        ss << "                " << param << ": ";
+                        if (val.Type == MaterialValueType::Float && val.Components.size() >= 1u) {
+                            ss << FormatNumber(val.Components[0]);
+                        } else {
+                            ss << "[";
+                            const size_t n = std::min<size_t>(val.Components.size(), 4u);
+                            for (size_t i = 0; i < n; ++i) {
+                                if (i > 0) ss << ", ";
+                                ss << FormatNumber(val.Components[i]);
+                            }
+                            ss << "]";
+                        }
+                        ss << "\n";
+                    }
+                    ss << "            }\n";
+                };
+                auto writeStringMap = [&](const char* blockName, const std::map<std::string, std::string>& m) {
+                    if (m.empty()) return;
+                    ss << "            " << blockName << " {\n";
+                    for (const auto& [param, val] : m) {
+                        ss << "                " << param << ": " << AssetDSL::QuoteString(val) << "\n";
+                    }
+                    ss << "            }\n";
+                };
+                auto writeBoolMap = [&](const char* blockName, const std::map<std::string, bool>& m) {
+                    if (m.empty()) return;
+                    ss << "            " << blockName << " {\n";
+                    for (const auto& [param, val] : m) {
+                        ss << "                " << param << ": " << (val ? "true" : "false") << "\n";
+                    }
+                    ss << "            }\n";
+                };
+                writeScalarMap("ScalarOverrides", layer.LayerScalarOverrides);
+                writeStringMap("TextureOverrides", layer.LayerTextureOverrides);
+                writeBoolMap("StaticSwitchOverrides", layer.LayerStaticSwitchOverrides);
+                writeScalarMap("BlendScalarOverrides", layer.BlendScalarOverrides);
+                writeStringMap("BlendTextureOverrides", layer.BlendTextureOverrides);
+                ss << "        }\n";
+            }
+            ss << "    }\n";
+        }
+
         ss << "}\n";
         return ss.str();
     }
@@ -293,6 +358,48 @@ namespace {
             } else if (child.Type == "StaticSwitchOverrides") {
                 for (const auto& prop : child.Properties) {
                     parsed.StaticSwitchOverrides[prop.Key] = prop.AsBool(false);
+                }
+            } else if (child.Type == "LayerStack") {
+                for (const auto& layerPtr : child.Children) {
+                    if (!layerPtr || layerPtr->Type != "Layer") continue;
+                    const auto& lb = *layerPtr;
+                    MaterialLayerStackEntry entry{};
+                    entry.LayerID = lb.GetUInt64("id", 0ull);
+                    if (entry.LayerID == 0ull) {
+                        return SetDiag(outError, "MG_INSTANCE_PARSE", "MaterialInstance Layer missing valid nonzero 'id'", "LayerStack");
+                    }
+                    entry.Label = lb.GetString("label", "");
+                    entry.Enabled = lb.GetBool("enabled", true);
+                    entry.LayerAssetPath = lb.GetString("layerAsset", "");
+                    entry.BlendAssetPath = lb.GetString("blendAsset", "");
+                    entry.MaskTexturePath = lb.GetString("maskTexture", "");
+                    entry.MaskChannel = lb.GetString("maskChannel", "R");
+                    for (const auto& subPtr : lb.Children) {
+                        if (!subPtr) continue;
+                        const auto& sub = *subPtr;
+                        if (sub.Type == "ScalarOverrides" || sub.Type == "BlendScalarOverrides") {
+                            auto& dst = (sub.Type == "BlendScalarOverrides") ? entry.BlendScalarOverrides : entry.LayerScalarOverrides;
+                            for (const auto& prop : sub.Properties) {
+                                MaterialValue val;
+                                std::string valErr;
+                                if (!ParseMaterialValueFromProperty(prop, val, &valErr)) {
+                                    return SetDiag(outError, "MG_INSTANCE_PARSE",
+                                                   valErr + " (layer parameter '" + prop.Key + "')", prop.Key);
+                                }
+                                dst[prop.Key] = std::move(val);
+                            }
+                        } else if (sub.Type == "TextureOverrides" || sub.Type == "BlendTextureOverrides") {
+                            auto& dst = (sub.Type == "BlendTextureOverrides") ? entry.BlendTextureOverrides : entry.LayerTextureOverrides;
+                            for (const auto& prop : sub.Properties) {
+                                dst[prop.Key] = prop.AsString();
+                            }
+                        } else if (sub.Type == "StaticSwitchOverrides") {
+                            for (const auto& prop : sub.Properties) {
+                                entry.LayerStaticSwitchOverrides[prop.Key] = prop.AsBool(false);
+                            }
+                        }
+                    }
+                    parsed.LayerStack.push_back(std::move(entry));
                 }
             }
         }
@@ -378,6 +485,20 @@ namespace {
         return h == 0ull ? 1ull : h;
     }
 
+    std::string MaterialInstanceResolver::ComputeStaticVariantKey(
+        const ResolvedMaterialInstance& resolved,
+        std::string_view backendTag) {
+        std::string key;
+        if (!backendTag.empty()) {
+            key += "backend=" + std::string(backendTag);
+        }
+        if (!resolved.PermutationKey.empty()) {
+            if (!key.empty()) key.push_back('|');
+            key += resolved.PermutationKey;
+        }
+        return key;
+    }
+
     MaterialInstanceLoadedAsset MaterialInstanceResolver::DefaultFileLookup(
         std::string_view assetPath,
         UUID assetUUID) {
@@ -459,7 +580,20 @@ namespace {
         outResolved = {};
         outResolved.InstancePath = NormalizeLookupKey(leafPath);
 
-        const MaterialInstanceLookupFn& loader = lookupFn ? lookupFn : MaterialInstanceLookupFn(DefaultFileLookup);
+        const std::filesystem::path leafParentDir = !leafPath.empty()
+            ? PathFromUtf8(std::string(leafPath)).parent_path()
+            : std::filesystem::path{};
+        MaterialInstanceLookupFn localFirstLoader = [&](std::string_view assetPath, UUID assetUUID) -> MaterialInstanceLoadedAsset {
+            if (!assetPath.empty() && !leafParentDir.empty() && !assetPath.starts_with("builtin://")) {
+                const std::filesystem::path cand = leafParentDir / PathFromUtf8(assetPath);
+                std::error_code ec;
+                if (std::filesystem::exists(cand, ec) && std::filesystem::is_regular_file(cand, ec)) {
+                    return DefaultFileLookup(PathToUtf8(cand), assetUUID);
+                }
+            }
+            return DefaultFileLookup(assetPath, assetUUID);
+        };
+        const MaterialInstanceLookupFn& loader = lookupFn ? lookupFn : localFirstLoader;
 
         std::vector<MaterialInstanceDocument> chain;
         chain.push_back(leafInstance);
@@ -552,6 +686,8 @@ namespace {
         std::optional<std::string> mergedSurface;
         std::optional<std::string> mergedCull;
         std::optional<bool> mergedDepthWrite;
+        std::vector<MaterialLayerStackEntry> mergedLayerStack;
+        std::map<uint64_t, MaterialLayerStackEntry> parentLayerByID;
 
         for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
             for (const auto& [k, v] : it->ScalarOverrides) {
@@ -572,13 +708,108 @@ namespace {
             if (it->DepthWriteOverride.has_value()) {
                 mergedDepthWrite = *it->DepthWriteOverride;
             }
+            if (!it->LayerStack.empty()) {
+                std::vector<MaterialLayerStackEntry> nextStack;
+                nextStack.reserve(it->LayerStack.size());
+                for (const auto& childLayer : it->LayerStack) {
+                    MaterialLayerStackEntry combined = childLayer;
+                    if (auto pIt = parentLayerByID.find(childLayer.LayerID); pIt != parentLayerByID.end()) {
+                        const auto& parentLayer = pIt->second;
+                        auto mergeScalarMap = [](const std::map<std::string, MaterialValue>& base,
+                                                 const std::map<std::string, MaterialValue>& overlay) {
+                            auto r = base;
+                            for (const auto& [k, v] : overlay) r[k] = v;
+                            return r;
+                        };
+                        auto mergeStrMap = [](const std::map<std::string, std::string>& base,
+                                              const std::map<std::string, std::string>& overlay) {
+                            auto r = base;
+                            for (const auto& [k, v] : overlay) r[k] = v;
+                            return r;
+                        };
+                        auto mergeBoolMap = [](const std::map<std::string, bool>& base,
+                                               const std::map<std::string, bool>& overlay) {
+                            auto r = base;
+                            for (const auto& [k, v] : overlay) r[k] = v;
+                            return r;
+                        };
+                        combined.LayerScalarOverrides = mergeScalarMap(parentLayer.LayerScalarOverrides, childLayer.LayerScalarOverrides);
+                        combined.LayerTextureOverrides = mergeStrMap(parentLayer.LayerTextureOverrides, childLayer.LayerTextureOverrides);
+                        combined.LayerStaticSwitchOverrides = mergeBoolMap(parentLayer.LayerStaticSwitchOverrides, childLayer.LayerStaticSwitchOverrides);
+                        combined.BlendScalarOverrides = mergeScalarMap(parentLayer.BlendScalarOverrides, childLayer.BlendScalarOverrides);
+                        combined.BlendTextureOverrides = mergeStrMap(parentLayer.BlendTextureOverrides, childLayer.BlendTextureOverrides);
+                    }
+                    nextStack.push_back(std::move(combined));
+                }
+                mergedLayerStack = std::move(nextStack);
+                for (const auto& l : mergedLayerStack) {
+                    parentLayerByID[l.LayerID] = l;
+                }
+            }
         }
 
-        // Validate scalar override types against Root Master parameters
+        MaterialGraphDocument effective = rootGraph;
+        std::string stackPermKey;
+        std::vector<std::string> stackDependencies;
+        if (!mergedLayerStack.empty()) {
+            MaterialLayerCompileOptions opts{};
+            opts.OutputIdentity = leafInstance.Identity ? leafInstance.Identity : (rootMasterUUID ? rootMasterUUID : rootGraph.Identity);
+            opts.OutputName = !leafInstance.Name.empty() ? leafInstance.Name : rootGraph.Name;
+            opts.ShadingModel = rootGraph.ShadingModel;
+            opts.SurfaceType = mergedSurface.value_or(rootGraph.SurfaceType);
+            opts.CullMode = mergedCull.value_or(rootGraph.CullMode);
+            opts.DepthWrite = mergedDepthWrite.value_or(rootGraph.DepthWrite);
+            opts.ScopeSingleLayerParameters = true;
+
+            const std::filesystem::path leafParentDir = PathFromUtf8(outResolved.InstancePath).parent_path();
+            MaterialLayerLookupFn localLayerLookup = [&](std::string_view p, MaterialLayerDocument& outLayer, MaterialGraphDiagnostic* diag) -> bool {
+                if (!p.empty() && !MaterialLayerRegistry::IsBuiltinLayerPath(p) && !leafParentDir.empty()) {
+                    const std::filesystem::path cand = leafParentDir / PathFromUtf8(p);
+                    std::error_code ec;
+                    if (std::filesystem::exists(cand, ec) && std::filesystem::is_regular_file(cand, ec)) {
+                        return MaterialLayerCodec::Load(cand, outLayer, diag);
+                    }
+                }
+                return MaterialLayerRegistry::DefaultLayerLookup(p, outLayer, diag);
+            };
+            MaterialLayerBlendLookupFn localBlendLookup = [&](std::string_view p, MaterialLayerBlendDocument& outBlend, MaterialGraphDiagnostic* diag) -> bool {
+                if (!p.empty() && !MaterialLayerRegistry::IsBuiltinBlendPath(p) && !leafParentDir.empty()) {
+                    const std::filesystem::path cand = leafParentDir / PathFromUtf8(p);
+                    std::error_code ec;
+                    if (std::filesystem::exists(cand, ec) && std::filesystem::is_regular_file(cand, ec)) {
+                        return MaterialLayerBlendCodec::Load(cand, outBlend, diag);
+                    }
+                }
+                return MaterialLayerRegistry::DefaultBlendLookup(p, outBlend, diag);
+            };
+
+            MaterialLayerLowerResult lowered{};
+            if (!MaterialLayerStackCompiler::LowerStack(mergedLayerStack, opts, lowered, outError, localLayerLookup, localBlendLookup)) {
+                return false;
+            }
+            effective = std::move(lowered.Document);
+            outResolved.HasLayerStack = true;
+            outResolved.EffectiveLayerStack = mergedLayerStack;
+            outResolved.SingleLayerFastPath = lowered.SingleLayerFastPath;
+            stackPermKey = std::move(lowered.StackPermutationKey);
+            outResolved.LayerStackKey = stackPermKey;
+            stackDependencies = std::move(lowered.DependencyPaths);
+
+            for (const auto& [k, v] : mergedScalars) lowered.EffectiveScalarOverrides[k] = v;
+            for (const auto& [k, v] : mergedTextures) lowered.EffectiveTextureOverrides[k] = v;
+            for (const auto& [k, v] : mergedSwitches) lowered.EffectiveStaticSwitchOverrides[k] = v;
+            mergedScalars = std::move(lowered.EffectiveScalarOverrides);
+            mergedTextures = std::move(lowered.EffectiveTextureOverrides);
+            mergedSwitches = std::move(lowered.EffectiveStaticSwitchOverrides);
+        }
+
+        const MaterialGraphDocument& validationTargetGraph = outResolved.HasLayerStack ? effective : rootGraph;
+
+        // Validate scalar override types against target MaterialGraph parameters
         for (const auto& [paramName, val] : mergedScalars) {
-            const auto paramIt = std::find_if(rootGraph.Parameters.begin(), rootGraph.Parameters.end(),
+            const auto paramIt = std::find_if(validationTargetGraph.Parameters.begin(), validationTargetGraph.Parameters.end(),
                                               [&](const MaterialGraphParameter& p) { return p.Name == paramName; });
-            if (paramIt == rootGraph.Parameters.end()) {
+            if (paramIt == validationTargetGraph.Parameters.end()) {
                 outResolved.Warnings.push_back({
                     "MG_INSTANCE_UNKNOWN_PARAM",
                     "Scalar override '" + paramName + "' is not declared on master MaterialGraph '" + rootMasterPath + "'",
@@ -593,7 +824,7 @@ namespace {
             }
         }
 
-        const auto texParams = CollectMasterTextureParams(rootGraph);
+        const auto texParams = CollectMasterTextureParams(validationTargetGraph);
         for (const auto& [slotName, texPath] : mergedTextures) {
             if (!texParams.contains(slotName)) {
                 outResolved.Warnings.push_back({
@@ -605,7 +836,7 @@ namespace {
             }
         }
 
-        const auto switchDefaults = CollectMasterStaticSwitchDefaults(rootGraph);
+        const auto switchDefaults = CollectMasterStaticSwitchDefaults(validationTargetGraph);
         for (const auto& [swName, _] : mergedSwitches) {
             if (!switchDefaults.contains(swName)) {
                 outResolved.Warnings.push_back({
@@ -619,11 +850,18 @@ namespace {
         outResolved.RootMasterPath = std::move(rootMasterPath);
         outResolved.RootMasterUUID = rootMasterUUID;
         outResolved.ParentChainPaths = std::move(chainPaths);
-        outResolved.PermutationKey = ComputePermutationKey(rootGraph, mergedSwitches);
+        const std::string switchPermKey = ComputePermutationKey(validationTargetGraph, mergedSwitches);
+        if (!stackPermKey.empty() && !switchPermKey.empty()) {
+            outResolved.PermutationKey = stackPermKey + "|sw=" + switchPermKey;
+        } else if (!stackPermKey.empty()) {
+            outResolved.PermutationKey = stackPermKey;
+        } else {
+            outResolved.PermutationKey = switchPermKey;
+        }
         outResolved.TextureOverrideKey = ComputeTextureOverrideKey(mergedTextures);
 
         const std::vector<std::pair<std::string, bool>> switchVec(mergedSwitches.begin(), mergedSwitches.end());
-        MaterialGraphDocument effective = MaterialGraph::ApplyStaticSwitchOverrides(rootGraph, switchVec);
+        effective = MaterialGraph::ApplyStaticSwitchOverrides(effective, switchVec);
         if (mergedSurface) effective.SurfaceType = *mergedSurface;
         if (mergedCull) effective.CullMode = *mergedCull;
         if (mergedDepthWrite.has_value()) effective.DepthWrite = *mergedDepthWrite;
@@ -634,6 +872,11 @@ namespace {
         outResolved.EffectiveStaticSwitchOverrides = std::move(mergedSwitches);
 
         outResolved.DependencyPaths = outResolved.ParentChainPaths;
+        for (const auto& dep : stackDependencies) {
+            if (!dep.empty()) {
+                outResolved.DependencyPaths.push_back(NormalizeLookupKey(dep));
+            }
+        }
         for (const auto& [_, texPath] : outResolved.EffectiveTextureOverrides) {
             if (!texPath.empty()) {
                 outResolved.DependencyPaths.push_back(NormalizeLookupKey(texPath));

@@ -117,9 +117,13 @@ namespace Kite::Detail::SceneExtract {
                                 : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                                 : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
                             matComp.SyncToRHI();
-                            matRec.MaterialPath = resolvedInstance.RootMasterPath;
+                            matRec.MaterialPath = resolvedInstance.HasLayerStack
+                                ? resolvedInstance.InstancePath
+                                : resolvedInstance.RootMasterPath;
                             matRec.MaterialInstancePath = resolvedInstance.InstancePath;
-                            matRec.GraphPermutationKey = resolvedInstance.PermutationKey;
+                            matRec.GraphPermutationKey = resolvedInstance.HasLayerStack
+                                ? std::string{}
+                                : resolvedInstance.PermutationKey;
                             matRec.UseMaterialGraph = true;
                             matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
                             for (const auto& [name, val] : resolvedInstance.EffectiveScalarOverrides) {

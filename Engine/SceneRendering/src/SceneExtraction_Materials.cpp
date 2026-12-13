@@ -707,10 +707,14 @@ namespace Kite {
 
                 RenderMaterialData out;
                 out.MaterialUUID = matComp.MaterialHandle;
-                out.MaterialPath = hasResolvedInstance ? resolvedInstance.RootMasterPath : matComp.AssetPath;
+                out.MaterialPath = hasResolvedInstance
+                    ? (resolvedInstance.HasLayerStack ? resolvedInstance.InstancePath : resolvedInstance.RootMasterPath)
+                    : matComp.AssetPath;
                 if (hasResolvedInstance) {
                     out.MaterialInstancePath = resolvedInstance.InstancePath;
-                    out.GraphPermutationKey = resolvedInstance.PermutationKey;
+                    out.GraphPermutationKey = resolvedInstance.HasLayerStack
+                        ? std::string{}
+                        : resolvedInstance.PermutationKey;
                     for (const auto& [name, texPath] : resolvedInstance.EffectiveTextureOverrides) {
                         out.GraphTextureOverrides.push_back({name, texPath, 0ull});
                     }

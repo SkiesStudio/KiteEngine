@@ -794,6 +794,27 @@ private:
                     panel.IsDirty() || panel.Document() != edited || !panel.IsResolvedValid())
                     throw std::runtime_error("Instance reset, undo or save/reopen failed");
                 KITE_INFO("VISUAL_INSTANCE_ROUNDTRIP path={}", PathToUtf8(path));
+            } else if (cmd.Op == "instance_layer_stack_roundtrip") {
+                auto& panel = m_Editor->InstancePanelForCapture();
+                if (!panel.IsLoaded() || !panel.CurrentPath())
+                    throw std::runtime_error("Expected a loaded instance for layer stack roundtrip");
+                const auto path = *panel.CurrentPath();
+                const uint64_t lSoil = panel.AddLayer("builtin://layers/ML_Soil", "", "Soil");
+                const uint64_t lGrass = panel.AddLayer("builtin://layers/ML_Grass", "builtin://blends/MLB_HeightLerpRNM", "Grass");
+                const uint64_t lWet = panel.AddLayer("builtin://layers/ML_Wetness", "builtin://blends/MLB_WeightBlend", "Wetness");
+                if (!lSoil || !lGrass || !lWet || !panel.IsResolvedValid())
+                    throw std::runtime_error("Layer stack creation failed");
+                if (!panel.SetLayerScalarOverride(lSoil, "Roughness", {MaterialValueType::Float, {0.91f}}) ||
+                    !panel.MoveLayer(2u, 1u))
+                    throw std::runtime_error("Layer override/reorder failed");
+                const uint64_t lSoilDup = panel.DuplicateLayer(lSoil);
+                if (!lSoilDup ||
+                    !panel.SetLayerScalarOverride(lSoilDup, "Roughness", {MaterialValueType::Float, {0.18f}}) ||
+                    !panel.Undo() || !panel.Redo() || !panel.Save() || !panel.OpenFile(path) ||
+                    !panel.IsResolvedValid() || panel.Document().LayerStack.size() != 4u)
+                    throw std::runtime_error("Layer stack duplicate, undo, save, or reload failed");
+                KITE_INFO("VISUAL_INSTANCE_LAYER_STACK_ROUNDTRIP path={} layers={}",
+                          PathToUtf8(path), panel.Document().LayerStack.size());
             } else if (cmd.Op == "studio_solo_texture") {
                 auto& panel = m_Editor->GetMaterialGraphStudioPanel();
                 if (cmd.Args == "off") panel.StopPreviewingNode();

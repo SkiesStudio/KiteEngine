@@ -4202,3 +4202,25 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(M52MaterialLayersTests PROPERTIES LABELS "m52;material;cpu" TIMEOUT 120)
+
+add_executable(M52InstanceLayerStackTests
+    src/Test_M52InstanceLayerStack.cpp
+)
+target_link_libraries(M52InstanceLayerStackTests PRIVATE Kite::Engine)
+if(KITE_BUILD_EDITOR AND TARGET KiteEditorUI)
+    target_link_libraries(M52InstanceLayerStackTests PRIVATE Kite::EditorUI)
+    target_compile_definitions(M52InstanceLayerStackTests PRIVATE KITE_HAS_EDITOR_UI=1)
+endif()
+target_compile_definitions(M52InstanceLayerStackTests PRIVATE KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(M52InstanceLayerStackTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(M52InstanceLayerStackTests PRIVATE /FS)
+endif()
+add_test(
+    NAME M52InstanceLayerStackTests
+    COMMAND M52InstanceLayerStackTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M52InstanceLayerStackTests PROPERTIES LABELS "m52;material;cpu" TIMEOUT 180)

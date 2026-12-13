@@ -1,4 +1,5 @@
 #include "CustomMaterialProgramInternal.hpp"
+#include <Kite/MaterialGraphCompileQueue.hpp>
 #include <Kite/MaterialInstance.hpp>
 #include <Kite/BuiltinMasterMaterials.hpp>
 
@@ -141,6 +142,7 @@ namespace Kite {
                         if (!job->Key.PermutationKey.empty() && !entry.LastAttemptFingerprint.empty()) {
                             entry.LastAttemptFingerprint += "|perm:" + job->Key.PermutationKey;
                         }
+                        entry.LastCompiledSemanticFingerprint = job->SemanticFingerprint;
                         ++m_AsyncStats.CompletedCount;
                     } else {
                         const auto& err = entry.Runtime->Diagnostic();
@@ -306,6 +308,14 @@ namespace Kite {
                 if (!key.PermutationKey.empty()) {
                     doc = MaterialGraph::ApplyStaticSwitchOverrides(doc, ParsePermutationSwitchKey(key.PermutationKey));
                 }
+                const std::string semanticFp = MaterialGraphCompileQueue::ComputeSemanticFingerprint(doc);
+                if (entry.ReadyGeneration && entry.ReadyGeneration->DeviceEpoch == epoch &&
+                    !entry.LastCompiledSemanticFingerprint.empty() &&
+                    semanticFp == entry.LastCompiledSemanticFingerprint) {
+                    entry.LastAttemptFingerprint = fp;
+                    entry.Diagnostic.clear();
+                    return SelectedMaterialGraph{ entry.ReadyGeneration, entry.Diagnostic };
+                }
                 MaterialGraphTarget target;
                 target.Backend = device.GetBackend();
                 target.Native = (target.Backend == RHI::RHIType::Direct3D12 || target.Backend == RHI::RHIType::Vulkan);
@@ -324,6 +334,7 @@ namespace Kite {
                         auto job = std::make_shared<PendingAsyncMaterialCompile>();
                         job->Key = key;
                         job->CandidateFingerprint = fp;
+                        job->SemanticFingerprint = semanticFp;
                         job->FpCacheKey = fpCacheKey;
                         job->Document = doc;
                         job->Target = target;
@@ -390,6 +401,7 @@ namespace Kite {
                     if (!key.PermutationKey.empty() && !entry.LastAttemptFingerprint.empty()) {
                         entry.LastAttemptFingerprint += "|perm:" + key.PermutationKey;
                     }
+                    entry.LastCompiledSemanticFingerprint = semanticFp;
                     fpIt->second = entry.LastAttemptFingerprint;
                 } else {
                     m_MaterialGraphCompileCount += (entry.Runtime->Stats().ShaderCompiles - prevCompiles);

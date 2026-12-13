@@ -51,6 +51,38 @@ namespace Kite {
         bool ClearStaticSwitchOverride(const std::string& switchName);
         bool ResetAllToParent();
 
+        // Ordered instance layer stack APIs with stable LayerID & Undo/Redo support
+        uint64_t AddLayer(const std::string& layerAssetPath,
+                          const std::string& blendAssetPath = {},
+                          const std::string& label = {});
+        bool RemoveLayer(uint64_t layerID);
+        bool MoveLayer(size_t fromIndex, size_t toIndex);
+        uint64_t DuplicateLayer(uint64_t layerID);
+        bool SetLayerEnabled(uint64_t layerID, bool enabled);
+        bool SetLayerLabel(uint64_t layerID, const std::string& label);
+        bool SetLayerAsset(uint64_t layerID, const std::string& layerAssetPath);
+        bool SetLayerBlendAsset(uint64_t layerID, const std::string& blendAssetPath);
+        bool SetLayerMaskTexture(uint64_t layerID,
+                                 const std::string& maskTexturePath,
+                                 const std::string& channel = "R");
+        bool SetLayerScalarOverride(uint64_t layerID,
+                                    const std::string& paramName,
+                                    const MaterialValue& value,
+                                    std::string label = "Edit Layer Parameter");
+        bool ClearLayerScalarOverride(uint64_t layerID, const std::string& paramName);
+        bool SetLayerTextureOverride(uint64_t layerID,
+                                     const std::string& slotName,
+                                     const std::string& texturePath);
+        bool ClearLayerTextureOverride(uint64_t layerID, const std::string& slotName);
+        bool SetBlendScalarOverride(uint64_t layerID,
+                                    const std::string& paramName,
+                                    const MaterialValue& value,
+                                    std::string label = "Edit Blend Parameter");
+        bool ClearBlendScalarOverride(uint64_t layerID, const std::string& paramName);
+        bool ResetLayerOverrides(uint64_t layerID);
+
+        const std::vector<std::string>& PinnedDependencies() const noexcept { return m_PinnedDependencies; }
+
         bool CanUndo() const noexcept { return !m_UndoStack.empty(); }
         bool CanRedo() const noexcept { return !m_RedoStack.empty(); }
         bool Undo();
@@ -93,6 +125,9 @@ namespace Kite {
     private:
         void RefreshResolved();
         void PushUndoAndApply(std::string label, const MaterialInstanceDocument& nextDoc);
+        uint64_t AllocateNextLayerID(const std::vector<MaterialLayerStackEntry>& stack) const;
+        void EnsureEditableLayerStack(MaterialInstanceDocument& doc) const;
+        void ReleasePinnedDependencies();
         void EnsurePreviewResources(uint32_t width, uint32_t height);
         void EnsurePreviewGeneration();
         void RebuildPreviewScene();
@@ -109,6 +144,7 @@ namespace Kite {
         MaterialInstanceDocument m_SavedDocument;
         ResolvedMaterialInstance m_Resolved;
         std::string m_Diagnostic;
+        std::vector<std::string> m_PinnedDependencies;
         std::vector<UndoCommand> m_UndoStack;
         std::vector<UndoCommand> m_RedoStack;
         std::function<void(const std::filesystem::path&)> m_OnOpenMasterCallback;

@@ -197,6 +197,7 @@ namespace Kite {
         m_HeadlessPreviewTargets.reset();
         m_PreviewGeneration.reset();
         m_PreviewGenerationKey.clear();
+        ReleasePinnedDependencies();
         m_ImGuiLayer = nullptr;
         m_PreviewSceneDirty = true;
     }
@@ -227,6 +228,7 @@ namespace Kite {
         m_LookupFn = lookupFn;
         m_UndoStack.clear();
         m_RedoStack.clear();
+        ReleasePinnedDependencies();
         m_PreviewGeneration.reset();
         m_PreviewGenerationKey.clear();
         m_PreviewSceneDirty = true;
@@ -247,6 +249,7 @@ namespace Kite {
         m_Diagnostic.clear();
         m_UndoStack.clear();
         m_RedoStack.clear();
+        ReleasePinnedDependencies();
         m_PreviewGeneration.reset();
         m_PreviewGenerationKey.clear();
         m_PreviewSceneDirty = true;
@@ -278,11 +281,34 @@ namespace Kite {
         if (MaterialInstanceResolver::Resolve(m_Document, pathUtf8, m_LookupFn, m_Resolved, &diag)) {
             m_ResolvedValid = true;
             m_Diagnostic.clear();
+            m_PinnedDependencies = m_Resolved.DependencyPaths;
         } else {
             m_ResolvedValid = false;
             m_Diagnostic = diag.Code.empty() ? diag.Message : (diag.Code + ": " + diag.Message);
+            ReleasePinnedDependencies();
         }
         m_PreviewRenderDirty = true;
+    }
+
+    void MaterialInstanceEditorPanel::ReleasePinnedDependencies() {
+        m_PinnedDependencies.clear();
+    }
+
+    uint64_t MaterialInstanceEditorPanel::AllocateNextLayerID(const std::vector<MaterialLayerStackEntry>& stack) const {
+        uint64_t maxId = 0ull;
+        for (const auto& entry : stack) {
+            maxId = std::max(maxId, entry.LayerID);
+        }
+        for (const auto& entry : m_Resolved.EffectiveLayerStack) {
+            maxId = std::max(maxId, entry.LayerID);
+        }
+        return maxId + 1ull;
+    }
+
+    void MaterialInstanceEditorPanel::EnsureEditableLayerStack(MaterialInstanceDocument& doc) const {
+        if (doc.LayerStack.empty() && !m_Resolved.EffectiveLayerStack.empty()) {
+            doc.LayerStack = m_Resolved.EffectiveLayerStack;
+        }
     }
 
     void MaterialInstanceEditorPanel::PushUndoAndApply(std::string label, const MaterialInstanceDocument& nextDoc) {
@@ -351,7 +377,8 @@ namespace Kite {
             m_Document.StaticSwitchOverrides.empty() &&
             !m_Document.SurfaceTypeOverride.has_value() &&
             !m_Document.CullModeOverride.has_value() &&
-            !m_Document.DepthWriteOverride.has_value()) {
+            !m_Document.DepthWriteOverride.has_value() &&
+            m_Document.LayerStack.empty()) {
             return false;
         }
         auto next = m_Document;
@@ -361,8 +388,280 @@ namespace Kite {
         next.SurfaceTypeOverride.reset();
         next.CullModeOverride.reset();
         next.DepthWriteOverride.reset();
+        next.LayerStack.clear();
         PushUndoAndApply("Reset All Overrides to Parent", next);
         return true;
+    }
+
+    uint64_t MaterialInstanceEditorPanel::AddLayer(const std::string& layerAssetPath,
+                                                   const std::string& blendAssetPath,
+                                                   const std::string& label) {
+        if (!m_Loaded || layerAssetPath.empty()) return 0ull;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        const uint64_t newID = AllocateNextLayerID(next.LayerStack);
+        MaterialLayerStackEntry entry{};
+        entry.LayerID = newID;
+        if (!label.empty()) {
+            entry.Label = label;
+        } else {
+            entry.Label = PathToUtf8(PathFromUtf8(layerAssetPath).stem());
+            if (entry.Label.empty()) entry.Label = "Layer";
+        }
+        entry.Enabled = true;
+        entry.LayerAssetPath = layerAssetPath;
+        if (!blendAssetPath.empty()) {
+            entry.BlendAssetPath = blendAssetPath;
+        } else if (!next.LayerStack.empty()) {
+            entry.BlendAssetPath = "builtin://blends/MLB_WeightBlend";
+        }
+        next.LayerStack.push_back(std::move(entry));
+        PushUndoAndApply("Add Material Layer", next);
+        return newID;
+    }
+
+    bool MaterialInstanceEditorPanel::RemoveLayer(uint64_t layerID) {
+        if (!m_Loaded || layerID == 0ull) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        const auto it = std::find_if(next.LayerStack.begin(), next.LayerStack.end(),
+                                     [layerID](const auto& l) { return l.LayerID == layerID; });
+        if (it == next.LayerStack.end()) return false;
+        next.LayerStack.erase(it);
+        PushUndoAndApply("Remove Material Layer", next);
+        return true;
+    }
+
+    bool MaterialInstanceEditorPanel::MoveLayer(size_t fromIndex, size_t toIndex) {
+        if (!m_Loaded) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        if (fromIndex >= next.LayerStack.size() || toIndex >= next.LayerStack.size() || fromIndex == toIndex) {
+            return false;
+        }
+        auto item = std::move(next.LayerStack[fromIndex]);
+        next.LayerStack.erase(next.LayerStack.begin() + static_cast<ptrdiff_t>(fromIndex));
+        next.LayerStack.insert(next.LayerStack.begin() + static_cast<ptrdiff_t>(toIndex), std::move(item));
+        if (!next.LayerStack.empty() && next.LayerStack.size() > 1u) {
+            for (size_t i = 1u; i < next.LayerStack.size(); ++i) {
+                if (next.LayerStack[i].BlendAssetPath.empty()) {
+                    next.LayerStack[i].BlendAssetPath = "builtin://blends/MLB_WeightBlend";
+                }
+            }
+        }
+        PushUndoAndApply("Reorder Material Layer", next);
+        return true;
+    }
+
+    uint64_t MaterialInstanceEditorPanel::DuplicateLayer(uint64_t layerID) {
+        if (!m_Loaded || layerID == 0ull) return 0ull;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        const auto it = std::find_if(next.LayerStack.begin(), next.LayerStack.end(),
+                                     [layerID](const auto& l) { return l.LayerID == layerID; });
+        if (it == next.LayerStack.end()) return 0ull;
+        MaterialLayerStackEntry copy = *it;
+        const uint64_t newID = AllocateNextLayerID(next.LayerStack);
+        copy.LayerID = newID;
+        copy.Label = copy.Label.empty() ? ("Layer #" + std::to_string(newID)) : (copy.Label + " Copy");
+        if (copy.BlendAssetPath.empty()) {
+            copy.BlendAssetPath = "builtin://blends/MLB_WeightBlend";
+        }
+        next.LayerStack.insert(std::next(it), std::move(copy));
+        PushUndoAndApply("Duplicate Material Layer", next);
+        return newID;
+    }
+
+    bool MaterialInstanceEditorPanel::SetLayerEnabled(uint64_t layerID, bool enabled) {
+        if (!m_Loaded || layerID == 0ull) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                if (l.Enabled == enabled) return false;
+                l.Enabled = enabled;
+                PushUndoAndApply("Toggle Material Layer", next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::SetLayerLabel(uint64_t layerID, const std::string& label) {
+        if (!m_Loaded || layerID == 0ull) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                if (l.Label == label) return false;
+                l.Label = label;
+                PushUndoAndApply("Rename Material Layer", next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::SetLayerAsset(uint64_t layerID, const std::string& layerAssetPath) {
+        if (!m_Loaded || layerID == 0ull || layerAssetPath.empty()) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                l.LayerAssetPath = layerAssetPath;
+                PushUndoAndApply("Set Layer Asset", next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::SetLayerBlendAsset(uint64_t layerID, const std::string& blendAssetPath) {
+        if (!m_Loaded || layerID == 0ull) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                l.BlendAssetPath = blendAssetPath;
+                PushUndoAndApply("Set Layer Blend Asset", next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::SetLayerMaskTexture(uint64_t layerID,
+                                                          const std::string& maskTexturePath,
+                                                          const std::string& channel) {
+        if (!m_Loaded || layerID == 0ull) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                l.MaskTexturePath = maskTexturePath;
+                l.MaskChannel = channel.empty() ? std::string("R") : channel;
+                PushUndoAndApply("Set Layer Mask Texture", next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::SetLayerScalarOverride(uint64_t layerID,
+                                                             const std::string& paramName,
+                                                             const MaterialValue& value,
+                                                             std::string label) {
+        if (!m_Loaded || layerID == 0ull || paramName.empty()) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                l.LayerScalarOverrides[paramName] = value;
+                PushUndoAndApply(std::move(label), next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::ClearLayerScalarOverride(uint64_t layerID, const std::string& paramName) {
+        if (!m_Loaded || layerID == 0ull || paramName.empty()) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                if (!l.LayerScalarOverrides.erase(paramName)) return false;
+                PushUndoAndApply("Reset Layer Parameter: " + paramName, next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::SetLayerTextureOverride(uint64_t layerID,
+                                                              const std::string& slotName,
+                                                              const std::string& texturePath) {
+        if (!m_Loaded || layerID == 0ull || slotName.empty()) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                l.LayerTextureOverrides[slotName] = texturePath;
+                PushUndoAndApply("Set Layer Texture: " + slotName, next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::ClearLayerTextureOverride(uint64_t layerID, const std::string& slotName) {
+        if (!m_Loaded || layerID == 0ull || slotName.empty()) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                if (!l.LayerTextureOverrides.erase(slotName)) return false;
+                PushUndoAndApply("Reset Layer Texture: " + slotName, next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::SetBlendScalarOverride(uint64_t layerID,
+                                                             const std::string& paramName,
+                                                             const MaterialValue& value,
+                                                             std::string label) {
+        if (!m_Loaded || layerID == 0ull || paramName.empty()) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                l.BlendScalarOverrides[paramName] = value;
+                PushUndoAndApply(std::move(label), next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::ClearBlendScalarOverride(uint64_t layerID, const std::string& paramName) {
+        if (!m_Loaded || layerID == 0ull || paramName.empty()) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                if (!l.BlendScalarOverrides.erase(paramName)) return false;
+                PushUndoAndApply("Reset Blend Parameter: " + paramName, next);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MaterialInstanceEditorPanel::ResetLayerOverrides(uint64_t layerID) {
+        if (!m_Loaded || layerID == 0ull) return false;
+        auto next = m_Document;
+        EnsureEditableLayerStack(next);
+        for (auto& l : next.LayerStack) {
+            if (l.LayerID == layerID) {
+                if (l.LayerScalarOverrides.empty() && l.LayerTextureOverrides.empty() &&
+                    l.LayerStaticSwitchOverrides.empty() && l.BlendScalarOverrides.empty() &&
+                    l.BlendTextureOverrides.empty() && l.MaskTexturePath.empty()) {
+                    return false;
+                }
+                l.LayerScalarOverrides.clear();
+                l.LayerTextureOverrides.clear();
+                l.LayerStaticSwitchOverrides.clear();
+                l.BlendScalarOverrides.clear();
+                l.BlendTextureOverrides.clear();
+                l.MaskTexturePath.clear();
+                l.MaskChannel = "R";
+                PushUndoAndApply("Reset Layer Overrides", next);
+                return true;
+            }
+        }
+        return false;
     }
 
     bool MaterialInstanceEditorPanel::Undo() {
@@ -1033,7 +1332,8 @@ namespace Kite {
         std::vector<TexSlotEntry> texSlots;
         std::vector<std::string> mpcRefs;
         for (const auto& node : m_Resolved.EffectiveMasterGraph.Nodes) {
-            if (node.Type == "TextureParameter2D") {
+            if (node.Type == "TextureParameter2D" || node.Type == "SampleTexture2DLOD" ||
+                node.Type == "TriplanarSample" || node.Type == "ParallaxOcclusionMapping") {
                 std::string slotName;
                 std::string defaultPath;
                 for (const auto& prop : node.Properties) {
@@ -1072,82 +1372,258 @@ namespace Kite {
             {InstanceParamGroup::Advanced,  "Advanced"}
         }};
 
-        for (const auto& gdef : kGroups) {
-            std::vector<const MaterialGraphParameter*> groupScalars;
-            for (const auto& p : m_Resolved.EffectiveMasterGraph.Parameters) {
-                if (ClassifyParamGroup(p.Name) == gdef.Group) {
-                    groupScalars.push_back(&p);
-                }
-            }
-            std::vector<const TexSlotEntry*> groupTexs;
-            for (const auto& t : texSlots) {
-                if (t.Group == gdef.Group) {
-                    groupTexs.push_back(&t);
-                }
-            }
-            const bool hasMpcList = (gdef.Group == InstanceParamGroup::GlobalMPC && !mpcRefs.empty());
-            if (groupScalars.empty() && groupTexs.empty() && !hasMpcList) {
-                continue;
-            }
-            if (ImGui::CollapsingHeader(gdef.Label, ImGuiTreeNodeFlags_DefaultOpen)) {
-                ImGui::PushID(gdef.Label);
-                for (const auto* p : groupScalars) {
-                    drawScalarOverrideRow(*p, FindReliefScalarSpec(p->Name));
-                }
-                for (const auto* t : groupTexs) {
-                    drawTextureOverrideRow(t->SlotName, t->DefaultPath);
-                }
-                if (hasMpcList) {
-                    ImGui::TextDisabled("Referenced Collection Parameters:");
-                    for (const auto& r : mpcRefs) {
-                        ImGui::BulletText("%s", r.c_str());
+        if (ImGui::BeginTabBar("##MatInstEditorTabs")) {
+            if (ImGui::BeginTabItem("Details")) {
+                for (const auto& gdef : kGroups) {
+                    std::vector<const MaterialGraphParameter*> groupScalars;
+                    for (const auto& p : m_Resolved.EffectiveMasterGraph.Parameters) {
+                        bool isBlend = false;
+                        uint64_t lid = 0ull;
+                        std::string_view localName;
+                        if (m_Resolved.HasLayerStack && ParseScopedLayerParam(p.Name, isBlend, lid, localName)) {
+                            continue;
+                        }
+                        if (ClassifyParamGroup(p.Name) == gdef.Group) {
+                            groupScalars.push_back(&p);
+                        }
+                    }
+                    std::vector<const TexSlotEntry*> groupTexs;
+                    for (const auto& t : texSlots) {
+                        bool isBlend = false;
+                        uint64_t lid = 0ull;
+                        std::string_view localName;
+                        if (m_Resolved.HasLayerStack && ParseScopedLayerParam(t.SlotName, isBlend, lid, localName)) {
+                            continue;
+                        }
+                        if (t.Group == gdef.Group) {
+                            groupTexs.push_back(&t);
+                        }
+                    }
+                    const bool hasMpcList = (gdef.Group == InstanceParamGroup::GlobalMPC && !mpcRefs.empty());
+                    if (groupScalars.empty() && groupTexs.empty() && !hasMpcList) {
+                        continue;
+                    }
+                    if (ImGui::CollapsingHeader(gdef.Label, ImGuiTreeNodeFlags_DefaultOpen)) {
+                        ImGui::PushID(gdef.Label);
+                        for (const auto* p : groupScalars) {
+                            drawScalarOverrideRow(*p, FindReliefScalarSpec(p->Name));
+                        }
+                        for (const auto* t : groupTexs) {
+                            drawTextureOverrideRow(t->SlotName, t->DefaultPath);
+                        }
+                        if (hasMpcList) {
+                            ImGui::TextDisabled("Referenced Collection Parameters:");
+                            for (const auto& r : mpcRefs) {
+                                ImGui::BulletText("%s", r.c_str());
+                            }
+                        }
+                        ImGui::PopID();
                     }
                 }
-                ImGui::PopID();
-            }
-        }
 
-        // StaticSwitch Overrides
-        if (ImGui::CollapsingHeader("Static Switches", ImGuiTreeNodeFlags_DefaultOpen)) {
-            int switchCount = 0;
-            for (const auto& node : m_Resolved.EffectiveMasterGraph.Nodes) {
-                if (node.Type != "StaticSwitch") continue;
-                std::string swName;
-                bool effVal = false;
-                for (const auto& prop : node.Properties) {
-                    if (prop.Name == "name") {
-                        if (const auto* s = std::get_if<std::string>(&prop.Value)) swName = *s;
-                    } else if (prop.Name == "defaultValue") {
-                        if (const auto* b = std::get_if<bool>(&prop.Value)) effVal = *b;
-                    }
-                }
-                if (swName.empty()) continue;
-                ++switchCount;
+                // StaticSwitch Overrides
+                if (ImGui::CollapsingHeader("Static Switches", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    int switchCount = 0;
+                    for (const auto& node : m_Resolved.EffectiveMasterGraph.Nodes) {
+                        if (node.Type != "StaticSwitch") continue;
+                        std::string swName;
+                        bool effVal = false;
+                        for (const auto& prop : node.Properties) {
+                            if (prop.Name == "name") {
+                                if (const auto* s = std::get_if<std::string>(&prop.Value)) swName = *s;
+                            } else if (prop.Name == "defaultValue") {
+                                if (const auto* b = std::get_if<bool>(&prop.Value)) effVal = *b;
+                            }
+                        }
+                        if (swName.empty()) continue;
+                        ++switchCount;
 
-                ImGui::PushID(swName.c_str());
-                const bool isOverridden = m_Document.StaticSwitchOverrides.contains(swName);
-                bool checked = isOverridden;
-                if (ImGui::Checkbox("##OverrideSW", &checked)) {
-                    if (checked) {
-                        SetStaticSwitchOverride(swName, effVal);
-                    } else {
-                        ClearStaticSwitchOverride(swName);
+                        ImGui::PushID(swName.c_str());
+                        const bool isOverridden = m_Document.StaticSwitchOverrides.contains(swName);
+                        bool checked = isOverridden;
+                        if (ImGui::Checkbox("##OverrideSW", &checked)) {
+                            if (checked) {
+                                SetStaticSwitchOverride(swName, effVal);
+                            } else {
+                                ClearStaticSwitchOverride(swName);
+                            }
+                        }
+                        ImGui::SameLine();
+                        bool swState = effVal;
+                        if (ImGui::Checkbox(swName.c_str(), &swState)) {
+                            SetStaticSwitchOverride(swName, swState);
+                        }
+                        ImGui::SameLine(std::max(120.0f, ImGui::GetContentRegionAvail().x - 42.0f));
+                        if (drawResetButton(isOverridden)) {
+                            ClearStaticSwitchOverride(swName);
+                        }
+                        ImGui::PopID();
+                    }
+                    if (switchCount == 0) {
+                        ImGui::TextDisabled("Master MaterialGraph declares no StaticSwitch nodes.");
                     }
                 }
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem("Layer Parameters")) {
+                ImGui::TextDisabled("Add Layer:");
                 ImGui::SameLine();
-                bool swState = effVal;
-                if (ImGui::Checkbox(swName.c_str(), &swState)) {
-                    SetStaticSwitchOverride(swName, swState);
+                if (ImGui::SmallButton("+ Soil")) AddLayer("builtin://layers/ML_Soil", "builtin://blends/MLB_WeightBlend", "Soil");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("+ Grass")) AddLayer("builtin://layers/ML_Grass", "builtin://blends/MLB_HeightLerpRNM", "Grass");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("+ Wetness")) AddLayer("builtin://layers/ML_Wetness", "builtin://blends/MLB_WeightBlend", "Wetness");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("+ PBR")) AddLayer("builtin://layers/ML_SimplePBR", "builtin://blends/MLB_WeightBlend", "PBR");
+                if (m_Resolved.SingleLayerFastPath) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(ImVec4(0.46f, 0.86f, 0.56f, 1.0f), "[Single-Layer Fast Path]");
                 }
-                ImGui::SameLine(std::max(120.0f, ImGui::GetContentRegionAvail().x - 42.0f));
-                if (drawResetButton(isOverridden)) {
-                    ClearStaticSwitchOverride(swName);
+                ImGui::Separator();
+
+                const auto& stack = m_Document.LayerStack.empty() ? m_Resolved.EffectiveLayerStack : m_Document.LayerStack;
+                if (stack.empty()) {
+                    ImGui::TextDisabled("No Material Layers assigned. Add a layer above to author layered materials.");
+                } else {
+                    for (size_t idx = 0; idx < stack.size(); ++idx) {
+                        const MaterialLayerStackEntry layerCopy = stack[idx];
+                        const uint64_t lid = layerCopy.LayerID;
+                        ImGui::PushID(static_cast<int>(lid));
+                        ImGui::SeparatorText(layerCopy.Label.empty() ? "Layer" : layerCopy.Label.c_str());
+
+                        // Drag-and-drop source and target for layer reordering
+                        if (ImGui::SmallButton("::")) {
+                            // Drag handle button
+                        }
+                        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+                            ImGui::SetDragDropPayload("MAT_INST_LAYER_IDX", &idx, sizeof(idx));
+                            ImGui::Text("Move Layer #%llu (%s)", static_cast<unsigned long long>(lid), layerCopy.Label.c_str());
+                            ImGui::EndDragDropSource();
+                        }
+                        if (ImGui::BeginDragDropTarget()) {
+                            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("MAT_INST_LAYER_IDX")) {
+                                const size_t srcIdx = *static_cast<const size_t*>(payload->Data);
+                                MoveLayer(srcIdx, idx);
+                            }
+                            ImGui::EndDragDropTarget();
+                        }
+                        ImGui::SameLine();
+                        bool enabled = layerCopy.Enabled;
+                        if (ImGui::Checkbox("##Enabled", &enabled)) {
+                            SetLayerEnabled(lid, enabled);
+                        }
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("ID#%llu", static_cast<unsigned long long>(lid));
+                        ImGui::SameLine();
+                        ImGui::BeginDisabled(idx == 0);
+                        if (ImGui::SmallButton("Up")) MoveLayer(idx, idx - 1u);
+                        ImGui::EndDisabled();
+                        ImGui::SameLine();
+                        ImGui::BeginDisabled(idx + 1u >= stack.size());
+                        if (ImGui::SmallButton("Dn")) MoveLayer(idx, idx + 1u);
+                        ImGui::EndDisabled();
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Dup")) DuplicateLayer(lid);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Reset")) ResetLayerOverrides(lid);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Remove")) {
+                            RemoveLayer(lid);
+                            ImGui::PopID();
+                            break;
+                        }
+
+                        char layerAssetBuf[256]{};
+                        std::memcpy(layerAssetBuf, layerCopy.LayerAssetPath.data(),
+                                    std::min(layerCopy.LayerAssetPath.size(), sizeof(layerAssetBuf) - 1));
+                        ImGui::SetNextItemWidth(240.0f);
+                        if (ImGui::InputText("Layer Asset", layerAssetBuf, sizeof(layerAssetBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                            SetLayerAsset(lid, std::string(layerAssetBuf));
+                        }
+                        if (idx > 0) {
+                            char blendAssetBuf[256]{};
+                            std::memcpy(blendAssetBuf, layerCopy.BlendAssetPath.data(),
+                                        std::min(layerCopy.BlendAssetPath.size(), sizeof(blendAssetBuf) - 1));
+                            ImGui::SetNextItemWidth(240.0f);
+                            if (ImGui::InputText("Blend Asset", blendAssetBuf, sizeof(blendAssetBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                                SetLayerBlendAsset(lid, std::string(blendAssetBuf));
+                            }
+                            char maskBuf[256]{};
+                            std::memcpy(maskBuf, layerCopy.MaskTexturePath.data(),
+                                        std::min(layerCopy.MaskTexturePath.size(), sizeof(maskBuf) - 1));
+                            ImGui::SetNextItemWidth(190.0f);
+                            if (ImGui::InputText("##MaskPath", maskBuf, sizeof(maskBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                                SetLayerMaskTexture(lid, std::string(maskBuf), layerCopy.MaskChannel);
+                            }
+                            ImGui::SameLine();
+                            const char* chNames[] = { "R", "G", "B", "A" };
+                            int chIdx = (layerCopy.MaskChannel == "G") ? 1 : (layerCopy.MaskChannel == "B") ? 2 : (layerCopy.MaskChannel == "A") ? 3 : 0;
+                            ImGui::SetNextItemWidth(46.0f);
+                            if (ImGui::Combo("Mask", &chIdx, chNames, 4)) {
+                                SetLayerMaskTexture(lid, layerCopy.MaskTexturePath, chNames[chIdx]);
+                            }
+                        }
+
+                        // Layer & Blend parameter overrides scoped to this LayerID
+                        for (const auto& p : m_Resolved.EffectiveMasterGraph.Parameters) {
+                            bool isBlend = false;
+                            uint64_t paramLid = 0ull;
+                            std::string_view localName;
+                            if (!ParseScopedLayerParam(p.Name, isBlend, paramLid, localName) || paramLid != lid) {
+                                continue;
+                            }
+                            const std::string localStr(localName);
+                            const auto& ovMap = isBlend ? layerCopy.BlendScalarOverrides : layerCopy.LayerScalarOverrides;
+                            const bool isOverridden = ovMap.contains(localStr);
+                            auto effIt = m_Resolved.EffectiveScalarOverrides.find(p.Name);
+                            MaterialValue cur = (effIt != m_Resolved.EffectiveScalarOverrides.end()) ? effIt->second : p.Default;
+                            const size_t w = static_cast<size_t>(p.Default.Type) + 1u;
+                            cur.Components.resize(w, 0.0f);
+                            cur.Type = p.Default.Type;
+
+                            ImGui::PushID(p.Name.c_str());
+                            bool ovChecked = isOverridden;
+                            if (ImGui::Checkbox("##Ov", &ovChecked)) {
+                                if (ovChecked) {
+                                    if (isBlend) SetBlendScalarOverride(lid, localStr, cur);
+                                    else SetLayerScalarOverride(lid, localStr, cur);
+                                } else {
+                                    if (isBlend) ClearBlendScalarOverride(lid, localStr);
+                                    else ClearLayerScalarOverride(lid, localStr);
+                                }
+                            }
+                            ImGui::SameLine();
+                            ImGui::Text("%s%s", isBlend ? "[Blend] " : "", localStr.c_str());
+                            ImGui::SameLine(185.0f);
+                            ImGui::SetNextItemWidth(std::max(60.0f, ImGui::GetContentRegionAvail().x - 42.0f));
+                            bool edited = false;
+                            if (p.Default.Type == MaterialValueType::Float3) {
+                                edited = ImGui::ColorEdit3("##Val", cur.Components.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+                            } else if (p.Default.Type == MaterialValueType::Float4) {
+                                edited = ImGui::ColorEdit4("##Val", cur.Components.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+                            } else if (p.Default.Type == MaterialValueType::Float2) {
+                                edited = ImGui::DragFloat2("##Val", cur.Components.data(), 0.01f);
+                            } else {
+                                edited = ImGui::DragFloat("##Val", &cur.Components[0], 0.01f);
+                            }
+                            if (edited) {
+                                if (isBlend) SetBlendScalarOverride(lid, localStr, cur);
+                                else SetLayerScalarOverride(lid, localStr, cur);
+                            }
+                            ImGui::SameLine();
+                            if (drawResetButton(isOverridden)) {
+                                if (isBlend) ClearBlendScalarOverride(lid, localStr);
+                                else ClearLayerScalarOverride(lid, localStr);
+                            }
+                            ImGui::PopID();
+                        }
+                        ImGui::PopID();
+                    }
                 }
-                ImGui::PopID();
+                ImGui::EndTabItem();
             }
-            if (switchCount == 0) {
-                ImGui::TextDisabled("Master MaterialGraph declares no StaticSwitch nodes.");
-            }
+            ImGui::EndTabBar();
         }
 
         ImGui::EndChild();

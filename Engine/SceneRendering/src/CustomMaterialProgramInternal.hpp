@@ -68,6 +68,7 @@ namespace Kite {
 
     struct MaterialGraphCacheEntry {
         std::string LastAttemptFingerprint;
+        std::string LastCompiledSemanticFingerprint;
         uint64_t LastIdentity = 0;
         uint64_t LastDeviceEpoch = 0;
         std::unique_ptr<MaterialGraphRuntime> Runtime;
@@ -79,6 +80,7 @@ namespace Kite {
     struct PendingAsyncMaterialCompile {
         CustomProgramKey Key{};
         std::string CandidateFingerprint;
+        std::string SemanticFingerprint;
         std::string FpCacheKey;
         MaterialGraphDocument Document{};
         MaterialGraphTarget Target{};

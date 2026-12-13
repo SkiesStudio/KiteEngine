@@ -2,6 +2,7 @@
 #include <Kite/Export.hpp>
 
 #include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialLayer.hpp>
 #include <Kite/UUID.hpp>
 
 #include <filesystem>
@@ -25,6 +26,7 @@ namespace Kite {
         std::optional<std::string> SurfaceTypeOverride;
         std::optional<std::string> CullModeOverride;
         std::optional<bool> DepthWriteOverride;
+        std::vector<MaterialLayerStackEntry> LayerStack;
 
         bool operator==(const MaterialInstanceDocument&) const = default;
     };
@@ -54,6 +56,10 @@ namespace Kite {
         std::map<std::string, bool> EffectiveStaticSwitchOverrides;
         std::string PermutationKey; // Canonical sorted key (empty when matching master defaults)
         uint64_t TextureOverrideKey = 0;
+        bool HasLayerStack = false;
+        std::vector<MaterialLayerStackEntry> EffectiveLayerStack;
+        std::string LayerStackKey;
+        bool SingleLayerFastPath = false;
         std::vector<std::string> DependencyPaths;
         std::vector<MaterialGraphDiagnostic> Warnings;
     };
@@ -89,6 +95,10 @@ namespace Kite {
 
         KITE_API static uint64_t ComputeTextureOverrideKey(
             const std::map<std::string, std::string>& textureOverrides);
+
+        KITE_API static std::string ComputeStaticVariantKey(
+            const ResolvedMaterialInstance& resolved,
+            std::string_view backendTag);
 
         KITE_API static bool Resolve(
             const MaterialInstanceDocument& leafInstance,
