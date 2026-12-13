@@ -229,6 +229,7 @@ namespace Kite::RHI {
             nri::Descriptor* SRV = nullptr;
             RHIResourceLease Lease;
             uint32_t Generation = 1u;
+            uint32_t RefCount = 0u;
             bool Occupied = false;
             bool PendingRetire = false;
         };

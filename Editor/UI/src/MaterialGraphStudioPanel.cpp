@@ -224,6 +224,7 @@ using namespace Kite::MaterialGraphStudioInternal;
             m_ActivePreviewGeneration.reset();
             m_DeferredRetirements.clear();
         }
+        ReleasePinnedDependencies();
         m_LastPreviewRenderCpuMs.reset();
     }
 
@@ -369,6 +370,7 @@ using namespace Kite::MaterialGraphStudioInternal;
         m_FocusedDiagnosticField.clear();
         RetireActivePreviewGeneration();
         m_LastProgram.reset();
+        ReleasePinnedDependencies();
         if (clearDiagnostics) {
             m_Diagnostics.clear();
         }
@@ -579,6 +581,7 @@ using namespace Kite::MaterialGraphStudioInternal;
         m_PreviewingNodeID = nodeID;
         m_PreviewingPinName = std::move(resolvedPin);
         m_PreviewSceneDirty = true;
+        m_PreviewHistoryReset = true;
         m_StatusBanner = "Solo previewing Node #" + std::to_string(nodeID) + "." + m_PreviewingPinName;
         m_StatusIsError = false;
         if (m_IsOpen && m_AutoCompile) {
@@ -592,6 +595,7 @@ using namespace Kite::MaterialGraphStudioInternal;
         m_PreviewingNodeID.reset();
         m_PreviewingPinName.clear();
         m_PreviewSceneDirty = true;
+        m_PreviewHistoryReset = true;
         m_StatusBanner = "Stopped solo node preview";
         m_StatusIsError = false;
         if (m_IsOpen && m_AutoCompile) {
@@ -825,6 +829,7 @@ using namespace Kite::MaterialGraphStudioInternal;
             RetireActivePreviewGeneration();
             m_ActivePreviewGeneration = std::move(nextGen);
             m_ActivePreviewRevision = res.WorkingRevision;
+            m_PreviewHistoryReset = true;
             m_LastFailedRevision.reset();
             m_LastProgram = res.Program;
             m_HasValidationRun = true;
@@ -896,10 +901,32 @@ using namespace Kite::MaterialGraphStudioInternal;
         }
     }
 
+    void MaterialGraphStudioPanel::RefreshPinnedDependencies() {
+        std::set<std::string> deps;
+        if (m_Session.FilePath() && !m_Session.FilePath()->empty()) {
+            deps.insert(PathToUtf8(*m_Session.FilePath()));
+        }
+        for (const auto& node : m_Session.Document().Nodes) {
+            for (const auto& prop : node.Properties) {
+                if (prop.Name == "texturePath" || prop.Name == "collectionPath" || prop.Name == "functionPath") {
+                    if (const auto* s = std::get_if<std::string>(&prop.Value); s && !s->empty()) {
+                        deps.insert(*s);
+                    }
+                }
+            }
+        }
+        m_PinnedDependencies.assign(deps.begin(), deps.end());
+    }
+
+    void MaterialGraphStudioPanel::ReleasePinnedDependencies() {
+        m_PinnedDependencies.clear();
+    }
+
     void MaterialGraphStudioPanel::NewDocument(const std::string& name) {
         CancelAsyncAndResetPreview(true);
         m_PreviewMapping = {};
         m_Session.NewDocument(name);
+        RefreshPinnedDependencies();
         m_Canvas.SetSelection({});
         m_HasValidationRun = false;
         m_LastValidatedRevision = UINT64_MAX;
@@ -920,6 +947,7 @@ using namespace Kite::MaterialGraphStudioInternal;
         m_StatusBanner = statusBanner;
         m_StatusIsError = false;
         RebuildCatalog();
+        RefreshPinnedDependencies();
         RefreshValidationIfNeeded();
         if (!m_Session.Document().Nodes.empty()) {
             m_Canvas.FrameAll(BuildCanvasModel());
@@ -1197,9 +1225,11 @@ using namespace Kite::MaterialGraphStudioInternal;
         }
 
         PopulateWarningsFromCompiled(compiled, &syncResult.Resources, rev);
+        RefreshPinnedDependencies();
         RetireActivePreviewGeneration();
         m_ActivePreviewGeneration = std::move(nextGen);
         m_ActivePreviewRevision = rev;
+        m_PreviewHistoryReset = true;
         m_LastFailedRevision.reset();
         m_LastProgram = std::move(compiled);
         m_HasValidationRun = true;

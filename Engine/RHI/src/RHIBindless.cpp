@@ -268,6 +268,7 @@ namespace Kite::RHI {
             m_Tex2DSlots[i].SRV = defaults2D[i]->GetSRV();
             m_Tex2DSlots[i].Lease = defaults2D[i]->AcquireLease();
             m_Tex2DSlots[i].Generation = 1u;
+            m_Tex2DSlots[i].RefCount = 1u;
             m_Tex2DSlots[i].Occupied = true;
         }
 
@@ -283,6 +284,7 @@ namespace Kite::RHI {
         m_CubeSlots[0].SRV = cubeFallback->GetSRV();
         m_CubeSlots[0].Lease = cubeFallback->AcquireLease();
         m_CubeSlots[0].Generation = 1u;
+        m_CubeSlots[0].RefCount = 1u;
         m_CubeSlots[0].Occupied = true;
 
         m_MaterialSlots.assign(m_Budget.MaxMaterials, {});
@@ -336,6 +338,7 @@ namespace Kite::RHI {
         m_PointRepeatSampler.Shutdown();
         m_DescriptorSet = nullptr;
         m_MaterialHeapDirty = false;
+        m_Diagnostics = {};
         m_Initialized = false;
     }
 
@@ -371,6 +374,9 @@ namespace Kite::RHI {
 
         for (uint32_t i = 0u; i < static_cast<uint32_t>(m_Tex2DSlots.size()); ++i) {
             if (m_Tex2DSlots[i].Occupied && !m_Tex2DSlots[i].PendingRetire && m_Tex2DSlots[i].SRV == srv) {
+                if (i >= 4u) {
+                    ++m_Tex2DSlots[i].RefCount;
+                }
                 return { i, m_Tex2DSlots[i].Generation, BindlessResourceDomain::Texture2D };
             }
         }
@@ -389,6 +395,7 @@ namespace Kite::RHI {
         auto& slot = m_Tex2DSlots[index];
         slot.SRV = srv;
         slot.Lease = RHIDevice::Get().GetResources().AcquireNative(srv);
+        slot.RefCount = 1u;
         slot.Occupied = true;
         slot.PendingRetire = false;
         ++m_Diagnostics.ActiveTextures2D;
@@ -462,12 +469,17 @@ namespace Kite::RHI {
         std::lock_guard<std::mutex> lock(m_Mutex);
         TextureSlot& slot = m_Tex2DSlots[index];
         if (!slot.Occupied || !slot.SRV) return true;
+        if (slot.RefCount > 1u) {
+            --slot.RefCount;
+            return true;
+        }
         auto black = RHIMaterial::GetDefaultBlackTexture();
         if (!black || !m_Pool.UpdateTexture(m_DescriptorSet, 0u, index, black->GetSRV())) {
             return false;
         }
         slot.SRV = nullptr;
         slot.Lease.Reset();
+        slot.RefCount = 0u;
         slot.Occupied = false;
         slot.PendingRetire = false;
         ++slot.Generation;
@@ -486,7 +498,12 @@ namespace Kite::RHI {
         TextureSlot& slot = m_Tex2DSlots[handle.Index];
         if (!slot.Occupied || slot.Generation != handle.Generation || slot.PendingRetire) {
             ++m_Diagnostics.StaleHandleLookups;
+            KITE_CORE_WARN("RHIBindlessRegistry: stale UnregisterTextureDeferred index={0} gen={1}", handle.Index, handle.Generation);
             return false;
+        }
+        if (slot.RefCount > 1u) {
+            --slot.RefCount;
+            return true;
         }
         auto& device = RHIDevice::Get();
         const bool tokenDone = !inFlightToken || device.IsCompleted(inFlightToken);
@@ -495,6 +512,7 @@ namespace Kite::RHI {
             if (black && m_Pool.UpdateTexture(m_DescriptorSet, 0u, handle.Index, black->GetSRV())) {
                 slot.SRV = nullptr;
                 slot.Lease.Reset();
+                slot.RefCount = 0u;
                 slot.Occupied = false;
                 ++slot.Generation;
                 if (m_Diagnostics.ActiveTextures2D > 4u) --m_Diagnostics.ActiveTextures2D;
@@ -504,6 +522,7 @@ namespace Kite::RHI {
                 return true;
             }
         }
+        slot.RefCount = 0u;
         slot.PendingRetire = true;
         m_PendingRetirements.push_back({ BindlessResourceDomain::Texture2D, handle.Index, inFlightToken, std::move(slot.Lease) });
         ++m_ResourceGeneration;
@@ -518,6 +537,9 @@ namespace Kite::RHI {
         ReclaimRetiredSlotsLocked();
         for (uint32_t i = 0u; i < static_cast<uint32_t>(m_CubeSlots.size()); ++i) {
             if (m_CubeSlots[i].Occupied && !m_CubeSlots[i].PendingRetire && m_CubeSlots[i].SRV == srv) {
+                if (i >= 1u) {
+                    ++m_CubeSlots[i].RefCount;
+                }
                 return { i, m_CubeSlots[i].Generation, BindlessResourceDomain::TextureCube };
             }
         }
@@ -533,6 +555,7 @@ namespace Kite::RHI {
         auto& slot = m_CubeSlots[idx];
         slot.SRV = srv;
         slot.Lease = RHIDevice::Get().GetResources().AcquireNative(srv);
+        slot.RefCount = 1u;
         slot.Occupied = true;
         slot.PendingRetire = false;
         ++m_Diagnostics.ActiveTexturesCube;
@@ -568,8 +591,14 @@ namespace Kite::RHI {
         TextureSlot& slot = m_CubeSlots[handle.Index];
         if (!slot.Occupied || slot.Generation != handle.Generation || slot.PendingRetire) {
             ++m_Diagnostics.StaleHandleLookups;
+            KITE_CORE_WARN("RHIBindlessRegistry: stale UnregisterCubeTextureDeferred index={0} gen={1}", handle.Index, handle.Generation);
             return false;
         }
+        if (slot.RefCount > 1u) {
+            --slot.RefCount;
+            return true;
+        }
+        slot.RefCount = 0u;
         slot.PendingRetire = true;
         m_PendingRetirements.push_back({ BindlessResourceDomain::TextureCube, handle.Index, inFlightToken, std::move(slot.Lease) });
         ++m_ResourceGeneration;
@@ -650,6 +679,7 @@ namespace Kite::RHI {
         MaterialSlot& slot = m_MaterialSlots[handle.Index];
         if (!slot.Occupied || slot.Generation != handle.Generation || slot.PendingRetire) {
             ++m_Diagnostics.StaleHandleLookups;
+            KITE_CORE_WARN("RHIBindlessRegistry: stale UnregisterMaterialRecord index={0} gen={1}", handle.Index, handle.Generation);
             return false;
         }
         if (!inFlightToken || RHIDevice::Get().IsCompleted(inFlightToken)) {
@@ -746,6 +776,7 @@ namespace Kite::RHI {
         ParamBlockRange& range = m_ParamBlockRanges[rangeIdx];
         if (!range.Occupied || range.Generation != handle.Generation || range.PendingRetire) {
             ++m_Diagnostics.StaleHandleLookups;
+            KITE_CORE_WARN("RHIBindlessRegistry: stale FreeMaterialGraphParamBlock offset={0} gen={1}", handle.Index, handle.Generation);
             return false;
         }
         if (!inFlightToken || RHIDevice::Get().IsCompleted(inFlightToken)) {
@@ -952,6 +983,7 @@ namespace Kite::RHI {
                     TextureSlot& slot = m_Tex2DSlots[item.Index];
                     slot.SRV = nullptr;
                     slot.Lease.Reset();
+                    slot.RefCount = 0u;
                     slot.Occupied = false;
                     slot.PendingRetire = false;
                     ++slot.Generation;
@@ -967,6 +999,7 @@ namespace Kite::RHI {
                     TextureSlot& slot = m_CubeSlots[item.Index];
                     slot.SRV = nullptr;
                     slot.Lease.Reset();
+                    slot.RefCount = 0u;
                     slot.Occupied = false;
                     slot.PendingRetire = false;
                     ++slot.Generation;

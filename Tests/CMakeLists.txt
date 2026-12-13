@@ -4246,3 +4246,31 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(M52ShaderDiagnosticsTests PROPERTIES LABELS "m52;material;cpu" TIMEOUT 180)
+
+add_executable(M52AuthoringRuntimeTests
+    src/Test_M52AuthoringRuntime.cpp
+)
+target_link_libraries(M52AuthoringRuntimeTests PRIVATE Kite::Engine)
+if(KITE_BUILD_EDITOR AND TARGET KiteEditorUI)
+    target_link_libraries(M52AuthoringRuntimeTests PRIVATE Kite::EditorUI)
+    target_compile_definitions(M52AuthoringRuntimeTests PRIVATE KITE_HAS_EDITOR_UI=1)
+endif()
+target_compile_definitions(M52AuthoringRuntimeTests PRIVATE KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(M52AuthoringRuntimeTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(M52AuthoringRuntimeTests PRIVATE /FS)
+endif()
+add_test(
+    NAME M52AuthoringRuntimeTests
+    COMMAND M52AuthoringRuntimeTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M52AuthoringRuntimeTests PROPERTIES LABELS "m52;material;cpu" TIMEOUT 120)
+add_test(
+    NAME M52AuthoringRuntimeTests_GPU
+    COMMAND M52AuthoringRuntimeTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M52AuthoringRuntimeTests_GPU PROPERTIES LABELS "m52;material;gpu;validation" TIMEOUT 360)

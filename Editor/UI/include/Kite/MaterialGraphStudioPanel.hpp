@@ -202,6 +202,7 @@ namespace Kite {
 
         const std::vector<MaterialGraphStudioDiagnostic>& Diagnostics() const noexcept { return m_Diagnostics; }
         const std::optional<CompiledMaterialGraphProgram>& LastCompiledProgram() const noexcept { return m_LastProgram; }
+        const std::vector<std::string>& PinnedDependencies() const noexcept { return m_PinnedDependencies; }
 
         // Solo node output preview & live shader complexity stats
         bool StartPreviewingNode(uint64_t nodeID, std::string pinName = {});
@@ -232,6 +233,8 @@ namespace Kite {
                                     uint64_t deviceEpoch) const;
         void RetireActivePreviewGeneration();
         void CancelAsyncAndResetPreview(bool clearDiagnostics = true);
+        void RefreshPinnedDependencies();
+        void ReleasePinnedDependencies();
         void PopulateWarningsFromCompiled(const CompiledMaterialGraphProgram& program,
                                           const MaterialGraphResourceSet* resources,
                                           uint64_t revision);
@@ -278,6 +281,7 @@ namespace Kite {
         std::vector<NodeCanvasCreateEntry> m_Catalog;
         std::vector<MaterialGraphInstance> m_PreviewInstances;
         std::vector<MaterialGraphStudioDiagnostic> m_Diagnostics;
+        std::vector<std::string> m_PinnedDependencies;
         std::optional<CompiledMaterialGraphProgram> m_LastProgram;
         std::optional<uint64_t> m_PreviewingNodeID;
         std::string m_PreviewingPinName;
