@@ -569,7 +569,27 @@ namespace Kite::Passes {
                 }
             }
             if (m_Owner->m_FrameHasSpace9Casters) {
-                (void)bindless.FlushMaterialHeap();
+                // Freeze the descriptor set before declaring its resources. Later visibility
+                // passes can register new textures before Prepare runs (e.g. a detail mask).
+                const bool useMeshHW = !f.ForceHWIndexedFallback && m_Owner->m_RasterHWMeshPSO &&
+                                       slot.HWMeshSpace2Set && slot.HWMeshSpace8Set;
+                auto* hwS9 = useMeshHW ? slot.HWMeshSpace9Set : slot.HWFallbackSpace9Set;
+                m_Space9Ready = false;
+                if (!hwS9 || !bindless.FlushMaterialHeap()) return;
+                const auto& reg = RHI::RHIBindlessRegistry::Get();
+                const uint64_t initGen = reg.GetInitGeneration();
+                const uint64_t resGen = reg.GetResourceGeneration();
+                const size_t s9Mode = useMeshHW ? 1u : 0u;
+                const bool needsInit = (slot.HWSpace9InitGen[s9Mode] != initGen);
+                const bool needsRefresh = (slot.HWSpace9ResGen[s9Mode] != resGen);
+                if (needsInit || needsRefresh) {
+                    if (!RHI::RHIBindlessRegistry::Get().PopulateSpace9DescriptorSet(slot.Pool, hwS9)) {
+                        return;
+                    }
+                    slot.HWSpace9InitGen[s9Mode] = initGen;
+                    slot.HWSpace9ResGen[s9Mode] = resGen;
+                }
+                m_Space9Ready = true;
                 (void)graph.DeclareBuffer(
                     GetName(), bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
                 if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
@@ -716,21 +736,8 @@ namespace Kite::Passes {
             }
             for (size_t i = 0u; i < 5u; ++i) slot.LastHWS8SRVs[hwMode][i] = hwS8Srvs[i];
         }
-        if (m_Owner->m_HWSpace9Enabled && m_Owner->m_FrameHasSpace9Casters && hwS9 && RHI::RHIBindlessRegistry::Get().IsInitialized()) {
-            const auto& reg = RHI::RHIBindlessRegistry::Get();
-            const uint64_t initGen = reg.GetInitGeneration();
-            const uint64_t resGen = reg.GetResourceGeneration();
-            const size_t s9Mode = useMeshHW ? 1u : 0u;
-            const bool needsInit = (slot.HWSpace9InitGen[s9Mode] != initGen);
-            const bool needsRefresh = (slot.HWSpace9ResGen[s9Mode] != resGen);
-            if (needsInit || needsRefresh) {
-                if (!RHI::RHIBindlessRegistry::Get().PopulateSpace9DescriptorSet(slot.Pool, hwS9)) {
-                    return RenderPassResult::Failed("VSMShadowRaster: failed populating HW space9 descriptor set");
-                }
-                slot.HWSpace9InitGen[s9Mode] = initGen;
-                slot.HWSpace9ResGen[s9Mode] = resGen;
-            }
-        }
+        if (m_Owner->m_FrameHasSpace9Casters && (!hwS9 || !m_Space9Ready))
+            return RenderPassResult::Failed("VSMShadowRaster: failed populating HW space9 descriptor set");
         return {};
     }
 

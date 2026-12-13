@@ -97,11 +97,13 @@ namespace {
         return tex;
     }
 
-    bool ReadbackRGBA8(RHIDevice& device, RHITexture& tex, std::vector<uint32_t>& outPixels) {
+    template<typename Pixel>
+    bool ReadbackColor(RHIDevice& device, RHITexture& tex, std::vector<Pixel>& outPixels,
+                       RHIResourceLayout before = RHIResourceLayout::ColorAttachment) {
         const uint32_t w = tex.GetWidth(), h = tex.GetHeight();
         const auto& align = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment;
         auto alignUp = [](uint64_t v, uint64_t a) { return a ? ((v + a - 1ull) / a * a) : v; };
-        const uint64_t rowPitch = alignUp(uint64_t(w) * 4ull, align.uploadBufferTextureRow);
+        const uint64_t rowPitch = alignUp(uint64_t(w) * sizeof(Pixel), align.uploadBufferTextureRow);
         const uint64_t slicePitch = alignUp(rowPitch * h, align.uploadBufferTextureSlice);
 
         RHIBuffer rb;
@@ -119,16 +121,16 @@ namespace {
         region.width = static_cast<nri::Dim_t>(w);
         region.height = static_cast<nri::Dim_t>(h);
         region.depth = 1u;
-        cmd.TransitionTexture(tex.GetNative(), RHIResourceLayout::ColorAttachment, RHIResourceLayout::CopySource);
+        cmd.TransitionTexture(tex.GetNative(), before, RHIResourceLayout::CopySource);
         cmd.ReadbackTextureToBuffer(*rb.GetNative(), layout, *tex.GetNative(), region);
-        cmd.TransitionTexture(tex.GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ColorAttachment);
+        cmd.TransitionTexture(tex.GetNative(), RHIResourceLayout::CopySource, before);
         if (!cmd.End() || !cmd.Submit() || !device.WaitIdle()) return false;
 
         const auto* mapped = static_cast<const uint8_t*>(rb.Map());
         if (!mapped) return false;
         outPixels.resize(size_t(w) * h);
         for (uint32_t y = 0u; y < h; ++y) {
-            std::memcpy(outPixels.data() + size_t(y) * w, mapped + size_t(y) * rowPitch, size_t(w) * 4u);
+            std::memcpy(outPixels.data() + size_t(y) * w, mapped + size_t(y) * rowPitch, size_t(w) * sizeof(Pixel));
         }
         rb.Unmap();
         return true;
@@ -165,6 +167,7 @@ namespace {
             const auto plane = MaterialPreviewEnvironment::BuildEffectivePreviewMaterial(source, measured, PreviewMeshType::Plane);
             const float width = glm::distance(vertices[0].Position, vertices[1].Position);
             ok &= Check(std::abs(width / plane.UVScale.x - 0.85f) < .001f &&
+                        plane.IsDynamicMaterialInstance && !source.IsDynamicMaterialInstance &&
                         plane.UVScale.x == plane.UVScale.y && source.UVScale == glm::vec2(3,4),
                         "Measured plane or source isolation failed");
             const auto& def = BuiltinMeshes[1];
@@ -513,6 +516,16 @@ namespace {
             auto& mc = sphereEnt.AddComponent<MeshInstance3D>();
             mc.AssetPath = card ? "builtin://plane" : "builtin://sphere";
             mc.RHIMeshAsset = card ? RHIMeshRegistry::Get().GetPlane() : sphereMesh;
+            if (shot == "vsm" || shot == "cascades") {
+                auto ground = scene.CreateEntity("ShadowReceiver");
+                auto& transform = ground.GetComponent<TransformComponent>();
+                transform.Translation = {0,-1.08f,0};
+                transform.Scale = glm::vec3(8);
+                auto& receiver = ground.AddComponent<MeshInstance3D>();
+                receiver.AssetPath = "builtin://plane";
+                receiver.RHIMeshAsset = RHIMeshRegistry::Get().GetPlane();
+                receiver.RHIMaterialAsset = std::make_shared<RHIMaterial>(RHIMaterialDesc{});
+            }
             if (card) {
                 auto& transform = sphereEnt.GetComponent<TransformComponent>();
                 transform.Rotation = glm::angleAxis(glm::radians(90.f), glm::vec3(1,0,0));
@@ -528,6 +541,11 @@ namespace {
                 settings.ToneMappingMode = 3;
                 settings.EnableFXAA = settings.EnableGTAO = settings.EnableContactShadows = settings.EnableShadows = false;
             }
+            if (shot.starts_with("ao")) {
+                settings.GTAOMultiBounce = 0.f;
+                settings.EnableGTAO = settings.EnableContactShadows = false;
+                settings.ToneMappingMode = 3;
+            }
             if (noVSM) settings.EnableVirtualShadowMaps = false;
             SceneExtractionOptions exOpts{};
             exOpts.CameraOverride = &cam;
@@ -537,8 +555,14 @@ namespace {
             for (int f = 0; f < 3; ++f) {
                 RenderWorld w{};
                 ExtractRenderWorldInto(scene, w, exOpts);
+                if (!w.DirectionalLight || !w.DirectionalLight->CastsShadows ||
+                    std::abs(w.DirectionalLight->Intensity - (cfg.EnableKeyLight ? cfg.KeyIntensity : 0.f)) > .001f)
+                    return Check(false, "Studio key light lost primary shadow ownership");
                 if (!ResolveRenderWorldResources(w)) return false;
-                renderer.RenderWorldView(w, cam, &col, &dep, settings, nullptr, {}, f == 0);
+                const bool moving = shot.starts_with("orbit") || shot.starts_with("travel");
+                renderer.RenderWorldView(w, cam, &col, &dep, settings, nullptr, {},
+                                         f == 0 && (!moving || shot == "orbit0" || shot == "travel10"));
+                if (!renderer.WasLastRenderSuccessful()) return Check(false, "Preview warmup failed " + shot);
             }
             if (!device.WaitIdle() || !renderer.WasLastRenderSuccessful()) return false;
             const auto& diag = renderer.GetDiagnostics().GetFrame();
@@ -547,7 +571,7 @@ namespace {
             outTessActive = diag.NaniteTelemetry.TessellationActive && (diag.NaniteTelemetry.TessellatedInstanceCount >= 1u);
             outUsedIBL = (diag.EffectiveRoute.EffectiveLightingRoute.find("IBL") != std::string::npos) ||
                          (!diag.EffectiveRoute.EffectiveProbeStorageMode.empty() && diag.EffectiveRoute.EffectiveProbeStorageMode != "None");
-            if (!ReadbackRGBA8(device, col, outPx)) return false;
+            if (!ReadbackColor(device, col, outPx)) return false;
             if (shot.empty()) return true;
             const auto dir = gallery / tag / shot;
             MaterialGeometryCapture geometry;
@@ -564,12 +588,26 @@ namespace {
             meta << std::setprecision(9) << "{\"view_column_major\":[";
             for (int i=0; i<16; ++i) meta << (i ? "," : "") << cam.GetViewMatrix()[i/4][i%4];
             meta << "],\"fov\":45,\"near\":0.05,\"far\":24,\"exposure\":" << settings.Exposure
+                 << ",\"vsm_active\":" << std::boolalpha << diag.VSMTelemetry.Active
+                 << ",\"key_azimuth\":" << cfg.KeyAzimuthDeg << ",\"key_elevation\":" << cfg.KeyElevationDeg
+                 << ",\"key_intensity\":" << cfg.KeyIntensity << ",\"ambient\":" << cfg.KeyAmbientIntensity
+                 << ",\"environment\":\"" << (directOnly || card ? "disabled" : "builtin://studio_softbox") << "\""
                  << ",\"shadow_route\":\"" << diag.EffectiveRoute.EffectiveShadowRoute << "\""
                  << ",\"tonemap\":" << settings.ToneMappingMode << ",\"vsm_requested\":" << std::boolalpha
                  << settings.EnableVirtualShadowMaps << ",\"tess\":" << wantsTess
                  << ",\"ibl\":" << outUsedIBL << ",\"key\":" << cfg.EnableKeyLight
                  << ",\"rim\":" << cfg.EnableRimLight << "}\n";
             meta.close();
+            if (card) {
+                auto* hdr = renderer.GetIntermediateHDRTarget();
+                std::vector<uint64_t> pixels;
+                if (!hdr || hdr->GetFormat() != RHITextureFormat::RGBA16_FLOAT ||
+                    !ReadbackColor(device, *hdr, pixels, RHIResourceLayout::ShaderResource)) return false;
+                std::ofstream linear(dir/"linear.rgba16f", std::ios::binary);
+                linear.write(reinterpret_cast<const char*>(pixels.data()), pixels.size()*sizeof(uint64_t));
+                linear.close();
+                if (!linear) return false;
+            }
             const auto center = outPx[kH/2*kW+kW/2];
             std::cout << "[capture] " << tag << "/" << shot << " route=" << route
                       << " center=" << (center & 255) << " tess=" << outTessActive << std::endl;
@@ -717,6 +755,54 @@ namespace {
             auto wet = std::make_shared<RHIMaterial>(soil);
             wet->SetNormalTexture(normTex);
             ok &= capture("soil", wet, false, studioCfg);
+            // Linear indirect diffuse control. Disable screen AO, multi-bounce and specular.
+            RHIMaterialDesc cavity{};
+            cavity.BaseColor = {.4f,.4f,.4f,1};
+            cavity.Specular = 0;
+            cavity.EnableEnvironmentReflections = false;
+            cavity.ShadingModel = RHIShadingModel::TexturedPBR;
+            auto halfAO = UploadMipMappedRGBA8(device, 4, 4, "Cavity", std::vector<uint8_t>(64, 128));
+            if (!halfAO) return false;
+            for (const int ao : {0, 50, 100}) {
+                cavity.AO = ao / 100.f;
+                auto material = std::make_shared<RHIMaterial>(cavity);
+                material->SetAOTexture(halfAO);
+                ok &= capture("ao" + std::to_string(ao), material, false, dark);
+            }
+            for (int strength : {0, 1}) {
+                pomMat->SetPOMSelfShadowStrength(float(strength));
+                ok &= capture("pom" + std::to_string(strength), pomMat, false, studioCfg);
+            }
+            tessMat->SetNormalStrength(0);
+            ok &= capture("geometry", tessMat, true, studioCfg);
+            tessMat->SetNormalStrength(1);
+            ok &= capture("macro", tessMat, true, studioCfg);
+            tessMat->SetTexture(RHITextureSlot::DetailNormal, normTex);
+            tessMat->SetTexture(RHITextureSlot::DetailMask, whiteTex);
+            tessMat->GetDesc().DetailUVScale = glm::vec2(3);
+            ok &= capture("detail", tessMat, true, studioCfg);
+            const glm::vec3 shadowEye(0,1.6f,4.2f);
+            cam.SetViewMatrix(glm::lookAt(shadowEye, glm::vec3(0,-.35f,0), glm::vec3(0,1,0)), shadowEye);
+            auto shadowRig = studioCfg;
+            shadowRig.KeyAzimuthDeg = 92.f;
+            shadowRig.KeyElevationDeg = 54.f;
+            ok &= capture("vsm", tessMat, true, shadowRig);
+            noVSM = true;
+            ok &= capture("cascades", tessMat, true, shadowRig);
+            noVSM = false;
+            // Track the original +Z surface point as the camera moves around the sphere.
+            int frame = 0;
+            for (int degrees : {0, 15, 30, 45, 60, 60, 45, 30, 15, 0}) {
+                const float a = glm::radians(float(degrees));
+                const glm::vec3 eye = 3.f * glm::vec3(std::sin(a), 0, std::cos(a));
+                cam.SetViewMatrix(glm::lookAt(eye, glm::vec3(0), glm::vec3(0,1,0)), eye);
+                ok &= capture("orbit" + std::to_string(frame++), tessMat, true, studioCfg);
+            }
+            for (int distance : {3,4,5,6,5,4,3}) {
+                const glm::vec3 eye(0,0,float(distance));
+                cam.SetViewMatrix(glm::lookAt(eye, glm::vec3(0), glm::vec3(0,1,0)), eye);
+                ok &= capture("travel" + std::to_string(frame++), tessMat, true, studioCfg);
+            }
             ok &= GetRHIValidationErrorCount() == valStart;
         } else {
         std::vector<uint32_t> pxPOM, pxTess;
@@ -835,7 +921,7 @@ namespace {
                         std::string(tag) + ": MaterialInstanceEditorPanel initial render failed: " + instPanel.GetPreviewDiagnostic());
 
             std::vector<uint32_t> pxRed, pxBlue;
-            ok &= Check(texRed && device.WaitIdle() && ReadbackRGBA8(device, *texRed, pxRed),
+            ok &= Check(texRed && device.WaitIdle() && ReadbackColor(device, *texRed, pxRed),
                         std::string(tag) + ": Instance red readback failed");
 
             ok &= Check(instPanel.SetScalarOverride("AlbedoTint", MaterialValue{MaterialValueType::Float3, {0.1f, 0.2f, 0.95f}}),
@@ -847,7 +933,7 @@ namespace {
             auto* texBlue = instPanel.GetPreviewColorTexture();
             ok &= Check(renderedBlue && texBlue != nullptr && instPanel.GetLastPreviewRenderResult().Success,
                         std::string(tag) + ": MaterialInstanceEditorPanel mutated render failed: " + instPanel.GetPreviewDiagnostic());
-            ok &= Check(texBlue && device.WaitIdle() && ReadbackRGBA8(device, *texBlue, pxBlue),
+            ok &= Check(texBlue && device.WaitIdle() && ReadbackColor(device, *texBlue, pxBlue),
                         std::string(tag) + ": Instance blue readback failed");
 
             if (!pxRed.empty() && pxRed.size() == pxBlue.size()) {

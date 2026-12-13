@@ -2,6 +2,7 @@
 #include "GraphDisplacementMaps.hpp"
 #include "../DAGAdmission.hpp"
 #include <Kite/MaterialTextureCache.hpp>
+#include "VisibilityDetailNormal.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -502,7 +503,7 @@ namespace Kite::Passes {
                 gpRec.PBRParams = {
                     pushConsts.Params.z,
                     pushConsts.Params.w,
-                    1.0f,
+                    resolvedBuiltin.AO,
                     resolvedBuiltin.NormalStrength
                 };
                 gpRec.UVAndCoat = (shadingMode < 5u)
@@ -519,6 +520,7 @@ namespace Kite::Passes {
                 if (batchSurfType == SurfaceType::Cutout) {
                     gpRec.SheenAndSSS.w = std::clamp(resolvedBuiltin.AlphaCutoff, 0.0f, 1.0f);
                 }
+                Detail::BindDetailNormal(resolvedBuiltin, shadingMode, regSlot, reg.GetFallbackWhiteIndex(), texFlags, gpRec);
                 gpRec.TextureIndices0 = { albedoIdx, normalIdx, roughIdx, metalIdx };
                 gpRec.TextureIndices1AndMeta = {
                     aoIdx,

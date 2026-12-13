@@ -92,6 +92,9 @@ namespace Kite {
         }
         {
             auto& dlc = outKeyLight.GetComponent<DirectionalLightComponent>();
+            // Extraction sorts atmosphere lights by index before choosing the shadow caster.
+            dlc.AtmosphereSunLight = true;
+            dlc.AtmosphereSunIndex = 0;
             dlc.Azimuth = cfg.KeyAzimuthDeg;
             dlc.Elevation = std::clamp(cfg.KeyElevationDeg, 5.0f, 85.0f);
             dlc.Color = glm::vec3(1.0f, 0.985f, 0.96f);
@@ -106,6 +109,7 @@ namespace Kite {
         }
         {
             auto& flc = outRimLight.GetComponent<DirectionalLightComponent>();
+            flc.AtmosphereSunLight = false;
             flc.Azimuth = cfg.RimAzimuthDeg;
             flc.Elevation = cfg.RimElevationDeg;
             flc.Color = glm::vec3(0.72f, 0.84f, 1.0f);
@@ -327,7 +331,11 @@ namespace Kite {
         const auto n = Repeats(mesh);
         if (mat.UseMaterialGraph)
             mat.GraphInstance.Overrides["UVTiling"] = MaterialValue{MaterialValueType::Float2, {n.x, n.y}};
-        else mat.UVScale = n;
+        else {
+            // Extraction reloads disk-backed assets unless this copy owns its overrides.
+            mat.IsDynamicMaterialInstance = true;
+            mat.UVScale = n;
+        }
     }
 
     MaterialComponent MaterialPreviewEnvironment::BuildEffectivePreviewMaterial(const MaterialComponent& source,
@@ -340,6 +348,7 @@ namespace Kite {
         }
         const float tiling = std::clamp(cfg.PreviewUVTiling, 0.25f, 8.0f);
         if (std::abs(tiling - 1.0f) > 1e-4f) {
+            if (!out.UseMaterialGraph) out.IsDynamicMaterialInstance = true;
             out.UVScale *= tiling;
             if (out.UseMaterialGraph) {
                 for (auto& [ovName, ovVal] : out.GraphInstance.Overrides) {

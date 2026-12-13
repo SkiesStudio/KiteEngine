@@ -579,8 +579,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture, out f
     // Cutout alpha test (SurfaceType == 1): discard fragment if alpha < cutoff
     ao = lerp(1.0, ao, saturate(u_MaterialSurface.y));
     if (pomApplied && pomShadowFactor < 0.9999) {
-        albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
-        ao *= lerp(1.0, pomShadowFactor, 0.5);
+        ao *= pomShadowFactor; // Match the graph master. Keep base color independent of occlusion.
     }
     if (surfaceType == 1 && albedo.a < alphaCutoff) {
         discard;

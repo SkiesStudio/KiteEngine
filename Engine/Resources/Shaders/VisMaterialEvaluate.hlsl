@@ -606,8 +606,7 @@ void EvalVisMaterialProperties(
                                albedo, roughness, metallic, ao, emissive);
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
     if (pomApplied && pomShadowFactor < 0.9999) {
-        albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
-        ao *= lerp(1.0, pomShadowFactor, 0.5);
+        ao *= pomShadowFactor; // Match the graph master. Keep base color independent of occlusion.
     }
     const uint reliefMetaBase = relief.HeightMapAndMeta.z;
     const bool flipNormalY = KiteReliefFlipNormalY(reliefMetaBase);
@@ -622,8 +621,7 @@ void EvalVisMaterialProperties(
                                 albedo, roughness, metallic, ao, emissive);
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
     if (pomApplied && pomShadowFactor < 0.9999) {
-        albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
-        ao *= lerp(1.0, pomShadowFactor, 0.5);
+        ao *= pomShadowFactor; // Match the graph master. Keep base color independent of occlusion.
     }
     const float specAAStr = KiteUnpackFidelitySpecularAA(relief.HeightMapAndMeta.z, relief.HeightMapAndMeta.w);
     N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, specAAStr, tessFadeWeight, roughness);
@@ -642,12 +640,30 @@ void EvalVisMaterialProperties(
     }
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
     if (pomApplied && pomShadowFactor < 0.9999) {
-        albedo.rgb *= lerp(1.0, pomShadowFactor, 0.75);
-        ao *= lerp(1.0, pomShadowFactor, 0.5);
+        ao *= pomShadowFactor; // Match the graph master. Keep base color independent of occlusion.
     }
     const float specAAStr = KiteUnpackFidelitySpecularAA(relief.HeightMapAndMeta.z, relief.HeightMapAndMeta.w);
     N = ApplyVisTangentOrHeightNormal(mat, relief, samplerIdx, shadingMode, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles, specAAStr, tessFadeWeight, roughness);
 #endif
+    // See the tagged SheenAndSSS payload in VisibilityBufferScenePass_InstancedAndDeformed.
+    if ((packedMeta & 0x80000000u) != 0u && abs(tangentWS.w) > 0.1) {
+        uint3 payload = asuint(mat.SheenAndSSS.xyz);
+        float2 scale = f16tof32(uint2(payload.y & 65535u, payload.y >> 16));
+        float2 offset = f16tof32(uint2(payload.z & 65535u, payload.z >> 16));
+        float2 detailUV = rawUV * scale + offset;
+        float2 dx = dUVdx * scale, dy = dUVdy * scale;
+        float mask = SampleVisBindless2D((payload.x >> 11) & 2047u, samplerIdx, detailUV, dx, dy, false).r;
+        float2 rg = SampleVisBindless2D(payload.x & 2047u, samplerIdx, detailUV, dx, dy, false).rg;
+        float3 detail = KiteDecodeTangentNormal(rg, (payload.x >> 22) / 128.0 * saturate(mask),
+                                                KiteReliefFlipNormalY(relief.HeightMapAndMeta.z));
+        float3 axis = tangentWS.xyz - nrmWS * dot(tangentWS.xyz, nrmWS);
+        if (dot(axis, axis) > 1e-8) {
+            float3 T = normalize(axis);
+            float3 B = cross(nrmWS, T) * (tangentWS.w < 0 ? -1 : 1);
+            float3x3 basis = float3x3(T, B, nrmWS);
+            N = normalize(mul(KiteBlendNormalsRNM(mul(basis, N), detail), basis));
+        }
+    }
 }
 
 void WriteEmptyOrSkippedPixel(int2 px, bool writeReceivers) {

@@ -1,4 +1,5 @@
 #include "VisibilityBufferScenePassInternal.hpp"
+#include "VisibilityDetailNormal.hpp"
 #include "GraphDisplacementMaps.hpp"
 #include "../DAGAdmission.hpp"
 #include <Kite/MaterialTextureCache.hpp>
@@ -605,7 +606,7 @@ namespace Kite::Passes {
                 matRec.PBRParams = {
                     item.PushConsts.Params.z,
                     item.PushConsts.Params.w,
-                    1.0f,
+                    surf.AO,
                     surf.NormalStrength
                 };
                 matRec.UVAndCoat = (shadingMode < 5u)
@@ -621,6 +622,7 @@ namespace Kite::Passes {
                 if (item.SurfaceType == SurfaceType::Cutout) {
                     matRec.SheenAndSSS.w = std::clamp(surf.AlphaCutoff, 0.0f, 1.0f);
                 }
+                Detail::BindDetailNormal(surf, shadingMode, regSlot, reg.GetFallbackWhiteIndex(), texFlags, matRec);
                 matRec.TextureIndices0 = { albedoIdx, normalIdx, roughIdx, metalIdx };
                 matRec.TextureIndices1AndMeta = {
                     aoIdx,

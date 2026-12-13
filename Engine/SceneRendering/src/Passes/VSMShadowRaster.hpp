@@ -70,6 +70,7 @@ namespace Kite::Passes {
         private:
             VSMShadowRaster* m_Owner = nullptr;
             PassRecorder m_Recorder;
+            bool m_Space9Ready = false;
         };
 
         VSMShadowRaster();
