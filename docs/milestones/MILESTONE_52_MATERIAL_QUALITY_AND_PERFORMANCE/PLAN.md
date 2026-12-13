@@ -2,7 +2,7 @@
 
 **Phase 81** · [Roadmap](../../../ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [M51 feature ledger](../MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md#L133) · [Baseline review](../../reviews/M51_MATERIAL_GAP_REVIEW.md) · [M50/M51 integration results](../../reviews/M50_M51_INTEGRATION_CHECK.md)
 
-**Wave 2 technical checks passed; visual review pending · 12/24 implementation checkpoints · promotion on hold**. See the [measurement report](../../reviews/M52_WAVE0.md) and [per-run evidence](../../reviews/M52_WAVE0_EVIDENCE.json) for coverage and unresolved checks. The mainline review starts at `c0b50b75`. The integration candidate `a3efa81d` includes M50 at `6605f4c1` and ten M51 cherry-picks. M50 remains on hold under its [own scorecard](../../reviews/M50_OPEN_WORLD_SCORECARD.md). The [Part II closure](../../reviews/M51_CLOSURE_REPORT.md) describes feature delivery at `97ea4d23`. [Architecture §2–5](ARCHITECTURE.md#2-reproducible-measurement) defines the pass criteria. Commit counts track implementation only.
+**Wave 3 performance & budget checks passed; Wave 2 visual review on hold · 16/24 implementation checkpoints · promotion on hold**. See the [Wave 0 report](../../reviews/M52_WAVE0.md), [Wave 2 visual report](../../reviews/M52_WAVE2.md), [Wave 3 performance report](../../reviews/M52_WAVE3.md), and [Wave 3 evidence](../../reviews/M52_WAVE3_EVIDENCE.json) for coverage and unresolved checks. The mainline review starts at `c0b50b75`. The integration candidate `a3efa81d` includes M50 at `6605f4c1` and ten M51 cherry-picks. M50 remains on hold under its [own scorecard](../../reviews/M50_OPEN_WORLD_SCORECARD.md). The [Part II closure](../../reviews/M51_CLOSURE_REPORT.md) describes feature delivery at `97ea4d23`. [Architecture §2–5](ARCHITECTURE.md#2-reproducible-measurement) defines the pass criteria. Commit counts track implementation only.
 
 **First deliverable.** Match the scale and depth of the Quixel Grass reference under controlled conditions with predictable cost. A good result on the sphere must carry over to a plane, a scene object, and terrain. The supplied storefront image is an art reference. A claim about matching UE requires a separately reproducible UE capture with the same content and documented setup.
 
@@ -30,7 +30,7 @@ Each row is one reviewable commit with its own test or evidence. The planning co
 
 ### Wave 0 · Capture the baseline before changing behavior
 
-R01 `ceb90601`, R02 `4a6e9043`, R03 `bf8b840b` and R04 (the [evidence report](../../reviews/M52_WAVE0.md) commit) establish the first baseline. Keep the remaining checks in the report open before promotion. R05–R08 passed [Wave 1 verification](../../reviews/M52_WAVE1.md). R09–R12 are in [Wave 2 verification](../../reviews/M52_WAVE2.md). The Grass comparison and visual review remain open. R13–R24 are pending.
+R01 `ceb90601`, R02 `4a6e9043`, R03 `bf8b840b` and R04 (the [evidence report](../../reviews/M52_WAVE0.md) commit) establish the first baseline. Keep the remaining checks in the report open before promotion. R05–R08 passed [Wave 1 verification](../../reviews/M52_WAVE1.md). R09–R12 are in [Wave 2 verification](../../reviews/M52_WAVE2.md) (visual review open). R13–R16 passed [Wave 3 verification](../../reviews/M52_WAVE3.md). R17–R24 are pending.
 
 | ID | Commit scope | Evidence required before merge |
 |---|---|---|

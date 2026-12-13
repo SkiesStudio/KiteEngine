@@ -1,0 +1,2061 @@
+{
+  "schema": 1,
+  "wave": "Wave3",
+  "decision": "HOLD",
+  "gate_status": {
+    "wave3_performance_and_budgets": "PASS",
+    "wave2_visual_signoff": "HOLD"
+  },
+  "units": "ms except counts, Hz, bytes, dB, seconds and normalized depth",
+  "revisions": {
+    "pre": "c2704ab1f635c7eda4390ac2deddc93d309b612b",
+    "main": "c0b50b753ec8d9352e92a81e082235ae0e715843",
+    "closure": "97ea4d238439ab1813198fad3103433989a43557",
+    "wave0_base": "bf8b840b4daaaa13cd492908e3fed2021fc3cb1b",
+    "wave0_integrated": "a3efa81dd97cd1a4b634e026e61a3b45d15991ce",
+    "r13": "d31722b3",
+    "r14": "06873d92",
+    "r15": "fae41179b336c9735a387904a4b1786b506d2381"
+  },
+  "hosts": {
+    "rel": {
+      "gpu": "RTX 3070",
+      "driver": "32.0.16.1088",
+      "display": "1920x1080@143Hz reported by WMI, editor window 2560x1392",
+      "power": "Balanced, desktop",
+      "compiler": "MSVC 19.44.35228 /O2 /Ob2 /DNDEBUG",
+      "cache": "shared, warmed"
+    },
+    "dbg": {
+      "gpu": "RTX 3070",
+      "driver": "32.0.16.1088",
+      "display": "1920x1080@143Hz reported by WMI, editor window 2560x1392",
+      "power": "Balanced, desktop",
+      "compiler": "MSVC 19.44.35228 /Ob0 /Od /RTC1",
+      "cache": "shared, warmed"
+    }
+  },
+  "archive": {
+    "relative_path": "../KiteEngine-Evidence/M52/Wave3/M52_WAVE3_RAW.zip",
+    "name": "M52_WAVE3_RAW.zip",
+    "sha256": "fc298e703620b5db3dca70faa75e2b8a42268a823a73749558e83bba4f7f1097",
+    "bytes": 24617213,
+    "files": 279
+  },
+  "historical": {
+    "original": {
+      "legacy_medians": [
+        3.44,
+        2.58,
+        2.58,
+        1.43
+      ],
+      "count": 51,
+      "clean": true,
+      "revision": "a3efa81dd97cd1a4b634e026e61a3b45d15991ce",
+      "input": "63ace30c20879b6ad25af8b46ba88932f8387ba86a01c875620aed02cfc696c7",
+      "track": "idle",
+      "preview": "closed",
+      "serial": true,
+      "config": "Release",
+      "cameras_sha256": "69a3e1bc5f9e1931b6d8c5cab56a66d2c330d5a5957fe65a2dcd221914f7394b",
+      "plan_sha256": "55282094984ee0b2179b5c5423fb1b4bf6552de5852185ba12b2aee8f9715296"
+    },
+    "main-warm": {
+      "legacy_medians": [
+        3.16,
+        2.32,
+        2.32,
+        1.4
+      ],
+      "count": 51,
+      "clean": true,
+      "revision": "c0b50b753ec8d9352e92a81e082235ae0e715843",
+      "input": "63ace30c20879b6ad25af8b46ba88932f8387ba86a01c875620aed02cfc696c7",
+      "track": "idle",
+      "preview": "closed",
+      "serial": true,
+      "config": "Release",
+      "cameras_sha256": "69a3e1bc5f9e1931b6d8c5cab56a66d2c330d5a5957fe65a2dcd221914f7394b",
+      "plan_sha256": "55282094984ee0b2179b5c5423fb1b4bf6552de5852185ba12b2aee8f9715296"
+    },
+    "m50": {
+      "legacy_medians": [
+        3.34,
+        2.44,
+        2.44,
+        1.43
+      ],
+      "count": 51,
+      "clean": true,
+      "revision": "6605f4c1f43786e77ab3ef805696a04873ed50de",
+      "input": "63ace30c20879b6ad25af8b46ba88932f8387ba86a01c875620aed02cfc696c7",
+      "track": "idle",
+      "preview": "closed",
+      "serial": true,
+      "config": "Release",
+      "cameras_sha256": "69a3e1bc5f9e1931b6d8c5cab56a66d2c330d5a5957fe65a2dcd221914f7394b",
+      "plan_sha256": "55282094984ee0b2179b5c5423fb1b4bf6552de5852185ba12b2aee8f9715296"
+    },
+    "pre": {
+      "legacy_medians": [
+        24.99,
+        20.92,
+        20.92,
+        5.2
+      ],
+      "count": 16,
+      "clean": true,
+      "revision": "c2704ab1f635c7eda4390ac2deddc93d309b612b",
+      "input": "eb34849805b9560b4a6f665e37f34d54c686b35f6486d94d6fca106b75ad5070",
+      "track": "idle",
+      "preview": "closed",
+      "serial": true,
+      "config": "Debug",
+      "cameras_sha256": "6bff84638e4df26f9ac51af81549f82e18263f73f056fee924dece40a25407bf",
+      "plan_sha256": "a4c63d91fbcaac8cbb0d5667dca1c6e0db3eb8b8081ddbecddbe55dc023490ae"
+    },
+    "main-debug": {
+      "legacy_medians": [
+        23.53,
+        20.145,
+        20.145,
+        4.665
+      ],
+      "count": 16,
+      "clean": true,
+      "revision": "c0b50b753ec8d9352e92a81e082235ae0e715843",
+      "input": "eb34849805b9560b4a6f665e37f34d54c686b35f6486d94d6fca106b75ad5070",
+      "track": "idle",
+      "preview": "closed",
+      "serial": true,
+      "config": "Debug",
+      "cameras_sha256": "6bff84638e4df26f9ac51af81549f82e18263f73f056fee924dece40a25407bf",
+      "plan_sha256": "a4c63d91fbcaac8cbb0d5667dca1c6e0db3eb8b8081ddbecddbe55dc023490ae"
+    }
+  },
+  "closure_status": "NOT RUN",
+  "wave0_reference": {
+    "editor_release": {
+      "gpu-closed": {
+        "wall_ms": {
+          "median_p50": 3.7498,
+          "worst_p95": 5.4382,
+          "worst_p99": 6.5356
+        },
+        "cpu_ms": {
+          "median_p50": 3.7498,
+          "worst_p95": 5.4382,
+          "worst_p99": 6.5356
+        },
+        "gpu_ms": {
+          "median_p50": 2.535424,
+          "worst_p95": 3.57888,
+          "worst_p99": 4.009984
+        }
+      },
+      "gpu-static": {
+        "wall_ms": {
+          "median_p50": 3.9971,
+          "worst_p95": 5.2588,
+          "worst_p99": 7.1372
+        },
+        "cpu_ms": {
+          "median_p50": 3.9971,
+          "worst_p95": 5.2588,
+          "worst_p99": 7.1372
+        },
+        "gpu_ms": {
+          "median_p50": 2.607072,
+          "worst_p95": 3.303424,
+          "worst_p99": 4.071424
+        }
+      },
+      "gpu-active": {
+        "wall_ms": {
+          "median_p50": 5.1911,
+          "worst_p95": 7.9756,
+          "worst_p99": 9.4042
+        },
+        "cpu_ms": {
+          "median_p50": 5.1911,
+          "worst_p95": 7.9756,
+          "worst_p99": 9.4042
+        },
+        "gpu_ms": {
+          "median_p50": 2.6624,
+          "worst_p95": 3.879936,
+          "worst_p99": 4.446144
+        },
+        "preview_gpu_ms": {
+          "median_p50": 0.561152,
+          "worst_p95": 0.93184,
+          "worst_p99": 1.107968
+        }
+      },
+      "native-orbit": {
+        "wall_ms": {
+          "median_p50": 4.1877,
+          "worst_p95": 5.3237,
+          "worst_p99": 6.8454
+        },
+        "cpu_ms": {
+          "median_p50": 4.1877,
+          "worst_p95": 5.3237,
+          "worst_p99": 6.8454
+        },
+        "gpu_ms": {
+          "median_p50": 2.686976,
+          "worst_p95": 3.481344,
+          "worst_p99": 3.990528
+        }
+      },
+      "gpu-closed-vk": {
+        "wall_ms": {
+          "median_p50": 3.3754,
+          "worst_p95": 4.5156,
+          "worst_p99": 5.4804
+        },
+        "cpu_ms": {
+          "median_p50": 3.3754,
+          "worst_p95": 4.5156,
+          "worst_p99": 5.4804
+        },
+        "gpu_ms": {
+          "median_p50": 2.399072,
+          "worst_p95": 3.102688,
+          "worst_p99": 3.578816
+        }
+      },
+      "gpu-static-vk": {
+        "wall_ms": {
+          "median_p50": 3.9474,
+          "worst_p95": 5.4102,
+          "worst_p99": 7.5849
+        },
+        "cpu_ms": {
+          "median_p50": 3.9474,
+          "worst_p95": 5.4102,
+          "worst_p99": 7.5849
+        },
+        "gpu_ms": {
+          "median_p50": 2.643744,
+          "worst_p95": 3.498208,
+          "worst_p99": 4.220704
+        }
+      },
+      "gpu-active-vk": {
+        "wall_ms": {
+          "median_p50": 4.903,
+          "worst_p95": 6.8268,
+          "worst_p99": 7.9282
+        },
+        "cpu_ms": {
+          "median_p50": 4.903,
+          "worst_p95": 6.8268,
+          "worst_p99": 7.9282
+        },
+        "gpu_ms": {
+          "median_p50": 2.700768,
+          "worst_p95": 3.439296,
+          "worst_p99": 3.830656
+        },
+        "preview_gpu_ms": {
+          "median_p50": 0.463008,
+          "worst_p95": 0.835104,
+          "worst_p99": 0.996576
+        }
+      },
+      "native-orbit-vk": {
+        "wall_ms": {
+          "median_p50": 3.7272,
+          "worst_p95": 4.7308,
+          "worst_p99": 5.589
+        },
+        "cpu_ms": {
+          "median_p50": 3.7272,
+          "worst_p95": 4.7308,
+          "worst_p99": 5.589
+        },
+        "gpu_ms": {
+          "median_p50": 2.5568,
+          "worst_p95": 3.203072,
+          "worst_p99": 3.529376
+        }
+      }
+    },
+    "editor_debug_idle": {
+      "native-debug": {
+        "wall_ms": {
+          "valid": 300,
+          "p50": 26.2527,
+          "p95": 32.1432,
+          "p99": 45.325
+        },
+        "gpu_ms": {
+          "valid": 300,
+          "p50": 13.918208,
+          "p95": 16.388096,
+          "p99": 19.086336
+        }
+      },
+      "native-debug-vk": {
+        "wall_ms": {
+          "valid": 300,
+          "p50": 25.0388,
+          "p95": 30.625,
+          "p99": 43.1222
+        },
+        "gpu_ms": {
+          "valid": 300,
+          "p50": 13.273536,
+          "p95": 16.202176,
+          "p99": 18.999584
+        }
+      }
+    },
+    "heavy_scorecard": {
+      "heavy-dx12": {
+        "wall_ms": {
+          "median_p50": 20.7969,
+          "worst_p95": 23.0959,
+          "worst_p99": 24.1798
+        },
+        "cpu_ms": {
+          "median_p50": 20.7972,
+          "worst_p95": 23.0963,
+          "worst_p99": 24.1802
+        },
+        "gpu_ms": {
+          "median_p50": 20.742144,
+          "worst_p95": 21.685248,
+          "worst_p99": 22.055936
+        }
+      },
+      "control-dx12": {
+        "wall_ms": {
+          "median_p50": 2.2455,
+          "worst_p95": 2.987,
+          "worst_p99": 3.7871
+        },
+        "cpu_ms": {
+          "median_p50": 2.2456,
+          "worst_p95": 2.9872,
+          "worst_p99": 3.7874
+        },
+        "gpu_ms": {
+          "median_p50": 1.723392,
+          "worst_p95": 2.225056,
+          "worst_p99": 2.469888
+        }
+      },
+      "heavy-vulkan": {
+        "wall_ms": {
+          "median_p50": 19.4647,
+          "worst_p95": 21.3976,
+          "worst_p99": 22.269
+        },
+        "cpu_ms": {
+          "median_p50": 19.4649,
+          "worst_p95": 21.3978,
+          "worst_p99": 22.2692
+        },
+        "gpu_ms": {
+          "median_p50": 19.390976,
+          "worst_p95": 20.340768,
+          "worst_p99": 20.707712
+        }
+      },
+      "control-vulkan": {
+        "wall_ms": {
+          "median_p50": 2.2231,
+          "worst_p95": 2.816,
+          "worst_p99": 3.2068
+        },
+        "cpu_ms": {
+          "median_p50": 2.2232,
+          "worst_p95": 2.8163,
+          "worst_p99": 3.207
+        },
+        "gpu_ms": {
+          "median_p50": 1.351616,
+          "worst_p95": 1.833696,
+          "worst_p99": 2.072512
+        }
+      }
+    }
+  },
+  "cases": {
+    "editor-dbg-dx12-idle": {
+      "frames": 300,
+      "wall_ms": {
+        "valid": 300,
+        "p50": 22.5666,
+        "p95": 24.7349,
+        "p99": 28.9158
+      },
+      "gpu_ms": {
+        "valid": 300,
+        "p50": 13.529088,
+        "p95": 14.80704,
+        "p99": 15.326208
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 1200,
+      "peak_resident_bytes": 1106644992,
+      "peak_vram_committed_bytes": 1601740800,
+      "scopes_ms": {
+        "Editor::WaitForRenderSlot": {
+          "valid": 294,
+          "p50": 18.8635,
+          "p95": 20.6102,
+          "p99": 21.4727
+        },
+        "Application::Present": {
+          "valid": 300,
+          "p50": 19.2121,
+          "p95": 20.974,
+          "p99": 21.8734
+        },
+        "RenderWorker::MainView": {
+          "valid": 300,
+          "p50": 22.1147,
+          "p95": 23.7745,
+          "p99": 24.854
+        },
+        "RenderWorker::PostRender": {
+          "valid": 300,
+          "p50": 0.5426,
+          "p95": 0.6574,
+          "p99": 0.729
+        },
+        "Editor::PresentSwapChain": {
+          "valid": 300,
+          "p50": 0.5272,
+          "p95": 0.6375,
+          "p99": 0.711
+        },
+        "Application::ImGuiRender": {
+          "valid": 300,
+          "p50": 1.7126,
+          "p95": 2.119,
+          "p99": 2.2665
+        }
+      },
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.0317,
+        "Graphics/CascadedShadows": 0.1792,
+        "AsyncCompute/ClusterLightCull": 0.0358,
+        "AsyncCompute/AtmoSkyView": 0.0625,
+        "Graphics/SurfaceNormalPrepass": 0.0707,
+        "AsyncCompute/GTAOCompute": 0.1966,
+        "AsyncCompute/GTAOUpsample": 0.1219,
+        "Graphics/VisBufferDAGSelect": 0.3973,
+        "Graphics/VisBufferPhase1Cull_1": 0.0635,
+        "Graphics/VisBufferRaster": 0.1044,
+        "Graphics/VisHiZMax0": 0.0522,
+        "Graphics/VisHiZMax1": 0.0195,
+        "Graphics/VisHiZMax2": 0.0102,
+        "Graphics/VisHiZMax3": 0.0072,
+        "Graphics/VisHiZMax4": 0.0061,
+        "Graphics/VisHiZMax5": 0.0051,
+        "Graphics/VisHiZMax6": 0.0061,
+        "Graphics/VisHiZMax7": 0.0061,
+        "Graphics/VisHiZMax8": 0.0061,
+        "Graphics/VisHiZMax9": 0.0082,
+        "Graphics/VisHiZMax10": 0.0061,
+        "Graphics/VisBufferInstanceRetest": 0.0379,
+        "Graphics/VisBufferPhase2Retest_1": 0.0481,
+        "Graphics/VisBufferPhase2Raster": 0.0051,
+        "Graphics/VisBufferSWRaster": 0.1055,
+        "Graphics/VisBufferDepthExport": 0.0379,
+        "Graphics/ForwardDepthPrepass": 0.0031,
+        "Graphics/VSMMarkPages": 0.1055,
+        "Graphics/OpaqueAndSky": 0.1495,
+        "Graphics/VisBinClassify": 0.172,
+        "Graphics/VisMaterialEvaluate": 0.0737,
+        "Graphics/VisDeferredTileClassify": 0.0983,
+        "Graphics/VisDeferredLighting": 0.1475,
+        "Graphics/VisBufferComposite": 0.0686,
+        "Graphics/MotionVectors": 0.0645,
+        "Graphics/MotionVectorsVisComposite": 0.0369,
+        "Graphics/HiZ0": 0.0543,
+        "Graphics/HiZ1": 0.0195,
+        "Graphics/HiZ2": 0.0102,
+        "Graphics/HiZ3": 0.0072,
+        "Graphics/HiZ4": 0.0061,
+        "Graphics/HiZ5": 0.0061,
+        "Graphics/HiZ6": 0.0061,
+        "Graphics/HiZ7": 0.0072,
+        "Graphics/HiZ8": 0.0061,
+        "Graphics/HiZ9": 0.0082,
+        "Graphics/HiZ10": 0.0061,
+        "Graphics/SSRColor0": 0.0891,
+        "Graphics/SSRColor1": 0.0266,
+        "Graphics/SSRColor2": 0.0113,
+        "Graphics/SSRColor3": 0.0072,
+        "Graphics/SSRCompute": 0.1812,
+        "Graphics/SSRTemporalDenoise": 0.0973,
+        "Graphics/SSRApply": 0.13,
+        "Graphics/Transparent": 0.0,
+        "Graphics/ParticlesAndPhysics": 0.0,
+        "Graphics/ReactiveMask": 0.0041,
+        "Graphics/AutoExposureHistogramClear": 0.0041,
+        "Graphics/AutoExposureHistogram": 0.0471,
+        "Graphics/AutoExposure": 0.0072,
+        "Graphics/BloomDown0": 0.13,
+        "Graphics/BloomDown1": 0.0369,
+        "Graphics/BloomDown2": 0.0133,
+        "Graphics/BloomDown3": 0.0072,
+        "Graphics/BloomDown4": 0.0061,
+        "Graphics/BloomDown5": 0.0061,
+        "Graphics/BloomUp4": 0.0113,
+        "Graphics/BloomUp3": 0.0061,
+        "Graphics/BloomUp2": 0.0082,
+        "Graphics/BloomUp1": 0.0154,
+        "Graphics/BloomUp0": 0.0358,
+        "Graphics/BloomApply": 0.0625,
+        "Graphics/TAAResolve": 0.5468,
+        "Graphics/TAACopy": 0.043,
+        "Graphics/ToneMapping": 0.0963,
+        "Graphics/PhysicsDebugOverlay": 0.002,
+        "Graphics/Export": 0.0
+      }
+    },
+    "editor-dbg-vulkan-idle": {
+      "frames": 300,
+      "wall_ms": {
+        "valid": 300,
+        "p50": 22.6262,
+        "p95": 25.2463,
+        "p99": 28.2979
+      },
+      "gpu_ms": {
+        "valid": 300,
+        "p50": 13.338624,
+        "p95": 15.06912,
+        "p99": 16.408032
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 1200,
+      "peak_resident_bytes": 1436053504,
+      "peak_vram_committed_bytes": 2469867520,
+      "scopes_ms": {
+        "Editor::WaitForRenderSlot": {
+          "valid": 293,
+          "p50": 18.7558,
+          "p95": 20.8994,
+          "p99": 23.4589
+        },
+        "Application::Present": {
+          "valid": 300,
+          "p50": 19.1144,
+          "p95": 21.2736,
+          "p99": 22.8693
+        },
+        "RenderWorker::MainView": {
+          "valid": 300,
+          "p50": 22.3392,
+          "p95": 24.5978,
+          "p99": 26.0183
+        },
+        "RenderWorker::PostRender": {
+          "valid": 300,
+          "p50": 0.3931,
+          "p95": 0.5068,
+          "p99": 0.547
+        },
+        "Editor::PresentSwapChain": {
+          "valid": 300,
+          "p50": 0.377,
+          "p95": 0.4902,
+          "p99": 0.5273
+        },
+        "Application::ImGuiRender": {
+          "valid": 300,
+          "p50": 1.8204,
+          "p95": 2.2625,
+          "p99": 2.5055
+        }
+      },
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.024,
+        "Graphics/CascadedShadows": 0.1441,
+        "AsyncCompute/ClusterLightCull": 0.0228,
+        "AsyncCompute/AtmoSkyView": 0.0847,
+        "Graphics/SurfaceNormalPrepass": 0.0296,
+        "AsyncCompute/GTAOCompute": 0.1679,
+        "AsyncCompute/GTAOUpsample": 0.101,
+        "Graphics/VisBufferDAGSelect": 0.4236,
+        "Graphics/VisBufferPhase1Cull_1": 0.0422,
+        "Graphics/VisBufferRaster": 0.0809,
+        "Graphics/VisHiZMax0": 0.047,
+        "Graphics/VisHiZMax1": 0.0247,
+        "Graphics/VisHiZMax2": 0.013,
+        "Graphics/VisHiZMax3": 0.0101,
+        "Graphics/VisHiZMax4": 0.0091,
+        "Graphics/VisHiZMax5": 0.009,
+        "Graphics/VisHiZMax6": 0.0092,
+        "Graphics/VisHiZMax7": 0.0091,
+        "Graphics/VisHiZMax8": 0.0093,
+        "Graphics/VisHiZMax9": 0.009,
+        "Graphics/VisHiZMax10": 0.0091,
+        "Graphics/VisBufferInstanceRetest": 0.0605,
+        "Graphics/VisBufferPhase2Retest_1": 0.0345,
+        "Graphics/VisBufferPhase2Raster": 0.0033,
+        "Graphics/VisBufferSWRaster": 0.0448,
+        "Graphics/VisBufferDepthExport": 0.0321,
+        "Graphics/ForwardDepthPrepass": 0.0054,
+        "Graphics/VSMMarkPages": 0.0951,
+        "Graphics/OpaqueAndSky": 0.1263,
+        "Graphics/VisBinClassify": 0.1484,
+        "Graphics/VisMaterialEvaluate": 0.0666,
+        "Graphics/VisDeferredTileClassify": 0.0858,
+        "Graphics/VisDeferredLighting": 0.1351,
+        "Graphics/VisBufferComposite": 0.0335,
+        "Graphics/MotionVectors": 0.0645,
+        "Graphics/MotionVectorsVisComposite": 0.034,
+        "Graphics/HiZ0": 0.0471,
+        "Graphics/HiZ1": 0.0247,
+        "Graphics/HiZ2": 0.013,
+        "Graphics/HiZ3": 0.0101,
+        "Graphics/HiZ4": 0.009,
+        "Graphics/HiZ5": 0.0088,
+        "Graphics/HiZ6": 0.009,
+        "Graphics/HiZ7": 0.009,
+        "Graphics/HiZ8": 0.0092,
+        "Graphics/HiZ9": 0.0092,
+        "Graphics/HiZ10": 0.0091,
+        "Graphics/SSRColor0": 0.0815,
+        "Graphics/SSRColor1": 0.0275,
+        "Graphics/SSRColor2": 0.0135,
+        "Graphics/SSRColor3": 0.0099,
+        "Graphics/SSRCompute": 0.1618,
+        "Graphics/SSRTemporalDenoise": 0.0878,
+        "Graphics/SSRApply": 0.0914,
+        "Graphics/Transparent": 0.0045,
+        "Graphics/ParticlesAndPhysics": 0.0042,
+        "Graphics/ReactiveMask": 0.0142,
+        "Graphics/AutoExposureHistogramClear": 0.0063,
+        "Graphics/AutoExposureHistogram": 0.0464,
+        "Graphics/AutoExposure": 0.0105,
+        "Graphics/BloomDown0": 0.1178,
+        "Graphics/BloomDown1": 0.0365,
+        "Graphics/BloomDown2": 0.0162,
+        "Graphics/BloomDown3": 0.011,
+        "Graphics/BloomDown4": 0.0099,
+        "Graphics/BloomDown5": 0.0108,
+        "Graphics/BloomUp4": 0.012,
+        "Graphics/BloomUp3": 0.0115,
+        "Graphics/BloomUp2": 0.0137,
+        "Graphics/BloomUp1": 0.0201,
+        "Graphics/BloomUp0": 0.0377,
+        "Graphics/BloomApply": 0.0602,
+        "Graphics/TAAResolve": 0.469,
+        "Graphics/TAACopy": 0.0351,
+        "Graphics/ToneMapping": 0.0843,
+        "Graphics/PhysicsDebugOverlay": 0.0079,
+        "Graphics/Export": 0.0009
+      }
+    },
+    "editor-rel-dx12-idle-active": {
+      "wall_ms": {
+        "median_p50": 13.1883,
+        "worst_p95": 15.5609,
+        "worst_p99": 18.3694
+      },
+      "gpu_ms": {
+        "median_p50": 2.770944,
+        "worst_p95": 3.61472,
+        "worst_p99": 4.211712
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 12000,
+      "peak_resident_bytes": 1097129984,
+      "peak_vram_committed_bytes": 2313314304,
+      "preview_gpu_ms": {
+        "median_p50": 0.8448,
+        "worst_p95": 1.294336,
+        "worst_p99": 1.603584
+      },
+      "scope_median_p50": {
+        "Application::ImGuiRender": 1.458,
+        "Application::Present": 0.077,
+        "Editor::WaitForRenderSlot": 12.7313,
+        "RenderWorker::MainView": 12.5025,
+        "RenderWorker::PostRender": 0.3256,
+        "Editor::PresentSwapChain": 0.3234,
+        "VisBufferSWRaster::Record": 0.0445
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 0.0317,
+        "Graphics/VisMaterialEvaluate": 0.0328,
+        "Graphics/VisBufferDAGSelect": 0.1382
+      }
+    },
+    "editor-rel-dx12-idle-closed": {
+      "wall_ms": {
+        "median_p50": 3.7231,
+        "worst_p95": 4.7434,
+        "worst_p99": 5.5815
+      },
+      "gpu_ms": {
+        "median_p50": 2.64704,
+        "worst_p95": 3.414016,
+        "worst_p99": 3.89632
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 12000,
+      "peak_resident_bytes": 1007828992,
+      "peak_vram_committed_bytes": 1601740800,
+      "scope_median_p50": {
+        "Application::ImGuiRender": 0.3879,
+        "Application::Present": 3.1756,
+        "Editor::WaitForRenderSlot": 3.1497,
+        "RenderWorker::MainView": 3.4376,
+        "RenderWorker::PostRender": 0.271,
+        "Editor::PresentSwapChain": 0.2693,
+        "VisBufferSWRaster::Record": 0.0422
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 0.0307,
+        "Graphics/VisMaterialEvaluate": 0.0297,
+        "Graphics/VisBufferDAGSelect": 0.1362
+      }
+    },
+    "editor-rel-dx12-idle-static": {
+      "wall_ms": {
+        "median_p50": 3.6991,
+        "worst_p95": 4.8236,
+        "worst_p99": 7.345
+      },
+      "gpu_ms": {
+        "median_p50": 2.632704,
+        "worst_p95": 3.437568,
+        "worst_p99": 4.206208
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 12000,
+      "peak_resident_bytes": 1096196096,
+      "peak_vram_committed_bytes": 1707765760,
+      "scope_median_p50": {
+        "Application::ImGuiRender": 0.4723,
+        "Application::Present": 3.0744,
+        "Editor::WaitForRenderSlot": 3.0462,
+        "RenderWorker::MainView": 3.407,
+        "RenderWorker::PostRender": 0.283,
+        "Editor::PresentSwapChain": 0.281,
+        "VisBufferSWRaster::Record": 0.0428
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 0.0307,
+        "Graphics/VisMaterialEvaluate": 0.0287,
+        "Graphics/VisBufferDAGSelect": 0.1352
+      }
+    },
+    "editor-rel-dx12-orbit-closed": {
+      "wall_ms": {
+        "median_p50": 3.8519,
+        "worst_p95": 4.9754,
+        "worst_p99": 7.2111
+      },
+      "gpu_ms": {
+        "median_p50": 2.697216,
+        "worst_p95": 3.440608,
+        "worst_p99": 4.182016
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 12000,
+      "peak_resident_bytes": 1006772224,
+      "peak_vram_committed_bytes": 1601740800,
+      "scope_median_p50": {
+        "Application::ImGuiRender": 0.4108,
+        "Application::Present": 3.0789,
+        "Editor::WaitForRenderSlot": 3.0529,
+        "RenderWorker::MainView": 3.5631,
+        "RenderWorker::PostRender": 0.2788,
+        "Editor::PresentSwapChain": 0.2766,
+        "VisBufferSWRaster::Record": 0.0446
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 0.0307,
+        "Graphics/VisMaterialEvaluate": 0.0348,
+        "Graphics/VisBufferDAGSelect": 0.1393
+      }
+    },
+    "editor-rel-vulkan-idle-active": {
+      "wall_ms": {
+        "median_p50": 12.1511,
+        "worst_p95": 14.6256,
+        "worst_p99": 17.1598
+      },
+      "gpu_ms": {
+        "median_p50": 2.64784,
+        "worst_p95": 3.629824,
+        "worst_p99": 4.10576
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 12000,
+      "peak_resident_bytes": 1485029376,
+      "peak_vram_committed_bytes": 4239024128,
+      "preview_gpu_ms": {
+        "median_p50": 1.468128,
+        "worst_p95": 2.235968,
+        "worst_p99": 2.53456
+      },
+      "scope_median_p50": {
+        "Application::ImGuiRender": 1.5063,
+        "Application::Present": 0.0771,
+        "Editor::WaitForRenderSlot": 11.7489,
+        "RenderWorker::MainView": 11.1348,
+        "RenderWorker::PostRender": 0.21,
+        "Editor::PresentSwapChain": 0.2077,
+        "VisBufferSWRaster::Record": 0.0518
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 0.0196,
+        "Graphics/VisMaterialEvaluate": 0.0278,
+        "Graphics/VisBufferDAGSelect": 0.1623
+      }
+    },
+    "editor-rel-vulkan-idle-closed": {
+      "wall_ms": {
+        "median_p50": 3.2451,
+        "worst_p95": 4.5506,
+        "worst_p99": 5.3263
+      },
+      "gpu_ms": {
+        "median_p50": 2.482272,
+        "worst_p95": 3.317248,
+        "worst_p99": 3.729888
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 12000,
+      "peak_resident_bytes": 1358966784,
+      "peak_vram_committed_bytes": 2474598400,
+      "scope_median_p50": {
+        "Application::ImGuiRender": 0.3868,
+        "Application::Present": 2.7036,
+        "Editor::WaitForRenderSlot": 2.6767,
+        "RenderWorker::MainView": 3.0715,
+        "RenderWorker::PostRender": 0.1594,
+        "Editor::PresentSwapChain": 0.1573,
+        "VisBufferSWRaster::Record": 0.0501
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 0.0186,
+        "Graphics/VisMaterialEvaluate": 0.026,
+        "Graphics/VisBufferDAGSelect": 0.1602
+      }
+    },
+    "editor-rel-vulkan-idle-static": {
+      "wall_ms": {
+        "median_p50": 3.3479,
+        "worst_p95": 4.4727,
+        "worst_p99": 5.3773
+      },
+      "gpu_ms": {
+        "median_p50": 2.495424,
+        "worst_p95": 3.206816,
+        "worst_p99": 3.668896
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 12000,
+      "peak_resident_bytes": 1464999936,
+      "peak_vram_committed_bytes": 3630194688,
+      "scope_median_p50": {
+        "Application::ImGuiRender": 0.496,
+        "Application::Present": 2.6713,
+        "Editor::WaitForRenderSlot": 2.639,
+        "RenderWorker::MainView": 3.157,
+        "RenderWorker::PostRender": 0.1781,
+        "Editor::PresentSwapChain": 0.1765,
+        "VisBufferSWRaster::Record": 0.0497
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 0.0186,
+        "Graphics/VisMaterialEvaluate": 0.026,
+        "Graphics/VisBufferDAGSelect": 0.1603
+      }
+    },
+    "editor-rel-vulkan-orbit-closed": {
+      "wall_ms": {
+        "median_p50": 3.0576,
+        "worst_p95": 3.638,
+        "worst_p99": 4.132
+      },
+      "gpu_ms": {
+        "median_p50": 2.349088,
+        "worst_p95": 2.737536,
+        "worst_p99": 2.98784
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 12000,
+      "peak_resident_bytes": 1358479360,
+      "peak_vram_committed_bytes": 2469867520,
+      "scope_median_p50": {
+        "Application::ImGuiRender": 0.3785,
+        "Application::Present": 2.3569,
+        "Editor::WaitForRenderSlot": 2.3296,
+        "RenderWorker::MainView": 2.9015,
+        "RenderWorker::PostRender": 0.1497,
+        "Editor::PresentSwapChain": 0.1482,
+        "VisBufferSWRaster::Record": 0.0475
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 0.0186,
+        "Graphics/VisMaterialEvaluate": 0.0326,
+        "Graphics/VisBufferDAGSelect": 0.1643
+      }
+    },
+    "heavy-dx12-tess-off": {
+      "wall_ms": {
+        "median_p50": 3.8391,
+        "worst_p95": 4.6712,
+        "worst_p99": 5.0016
+      },
+      "gpu_ms": {
+        "median_p50": 1.81248,
+        "worst_p95": 2.572192,
+        "worst_p99": 2.824192
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 510152704,
+      "peak_vram_committed_bytes": 830836736,
+      "scope_median_p50": {
+        "VisBufferSWRaster::Record": 0.0463
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 0.0348,
+        "Graphics/VisMaterialEvaluate": 0.469,
+        "Graphics/VisBufferDAGSelect": 0.0369
+      }
+    },
+    "heavy-dx12-tess-on": {
+      "wall_ms": {
+        "median_p50": 3.863,
+        "worst_p95": 4.6159,
+        "worst_p99": 5.0483
+      },
+      "gpu_ms": {
+        "median_p50": 3.2952,
+        "worst_p95": 4.16256,
+        "worst_p99": 4.389856
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 514551808,
+      "peak_vram_committed_bytes": 858361856,
+      "scope_median_p50": {
+        "VisBufferSWRaster::Record": 0.0554
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 1.4488,
+        "Graphics/VisMaterialEvaluate": 0.4741,
+        "Graphics/VisBufferDAGSelect": 0.0881
+      }
+    },
+    "heavy-val-dx12": {
+      "frames": 24,
+      "wall_ms": {
+        "valid": 24,
+        "p50": 8.8408,
+        "p95": 10.0398,
+        "p99": 10.0777
+      },
+      "gpu_ms": {
+        "valid": 24,
+        "p50": 3.277728,
+        "p95": 4.27008,
+        "p99": 4.371456
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 698597376,
+      "peak_vram_committed_bytes": 859353088,
+      "scopes_ms": {},
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.0123,
+        "Graphics/CascadedShadows": 0.0266,
+        "Graphics/VisBufferDAGSelect": 0.0881,
+        "Graphics/VisBufferPhase1Cull_1": 0.0236,
+        "Graphics/VisBufferRaster": 0.0133,
+        "Graphics/VisHiZMax0": 0.0195,
+        "Graphics/VisHiZMax1": 0.0072,
+        "Graphics/VisHiZMax2": 0.0041,
+        "Graphics/VisHiZMax3": 0.0031,
+        "Graphics/VisHiZMax4": 0.002,
+        "Graphics/VisHiZMax5": 0.002,
+        "Graphics/VisHiZMax6": 0.002,
+        "Graphics/VisHiZMax7": 0.002,
+        "Graphics/VisHiZMax8": 0.0031,
+        "Graphics/VisHiZMax9": 0.0031,
+        "Graphics/VisHiZMax10": 0.002,
+        "Graphics/VisBufferInstanceRetest": 0.0084,
+        "Graphics/VisBufferPhase2Retest_1": 0.0204,
+        "Graphics/VisBufferPhase2Raster": 0.0031,
+        "Graphics/VisBufferSWRaster": 1.4407,
+        "Graphics/VisBufferDepthExport": 0.0205,
+        "Graphics/RayTracingASBuild": 0.0379,
+        "Graphics/OpaqueAndSky": 0.002,
+        "Graphics/VisBinClassify": 0.0461,
+        "Graphics/VisMaterialEvaluate": 0.4751,
+        "Graphics/VisDeferredTileClassify": 0.0389,
+        "Graphics/RayTracedShadows": 0.1024,
+        "Graphics/RTShadowTemporal": 0.171,
+        "Graphics/RTShadowAtrous0": 0.1597,
+        "Graphics/RTShadowAtrous1": 0.1649,
+        "Graphics/RTShadowAtrous2": 0.1649,
+        "Graphics/VisDeferredLighting": 0.1802,
+        "Graphics/VisBufferComposite": 0.0102,
+        "Graphics/Transparent": 0.0,
+        "Graphics/ParticlesAndPhysics": 0.0,
+        "Graphics/Export": 0.0
+      }
+    },
+    "heavy-val-vulkan": {
+      "frames": 24,
+      "wall_ms": {
+        "valid": 24,
+        "p50": 7.3086,
+        "p95": 8.3517,
+        "p99": 9.125
+      },
+      "gpu_ms": {
+        "valid": 24,
+        "p50": 2.978336,
+        "p95": 3.881632,
+        "p99": 4.035392
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 830971904,
+      "peak_vram_committed_bytes": 1540460544,
+      "scopes_ms": {},
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.009,
+        "Graphics/CascadedShadows": 0.0573,
+        "Graphics/VisBufferDAGSelect": 0.0877,
+        "Graphics/VisBufferPhase1Cull_1": 0.0152,
+        "Graphics/VisBufferRaster": 0.0189,
+        "Graphics/VisHiZMax0": 0.0158,
+        "Graphics/VisHiZMax1": 0.0099,
+        "Graphics/VisHiZMax2": 0.0071,
+        "Graphics/VisHiZMax3": 0.0063,
+        "Graphics/VisHiZMax4": 0.0063,
+        "Graphics/VisHiZMax5": 0.006,
+        "Graphics/VisHiZMax6": 0.0062,
+        "Graphics/VisHiZMax7": 0.0061,
+        "Graphics/VisHiZMax8": 0.0063,
+        "Graphics/VisHiZMax9": 0.0063,
+        "Graphics/VisHiZMax10": 0.0061,
+        "Graphics/VisBufferInstanceRetest": 0.0174,
+        "Graphics/VisBufferPhase2Retest_1": 0.0133,
+        "Graphics/VisBufferPhase2Raster": 0.0071,
+        "Graphics/VisBufferSWRaster": 1.3181,
+        "Graphics/VisBufferDepthExport": 0.0272,
+        "Graphics/RayTracingASBuild": 0.0395,
+        "Graphics/OpaqueAndSky": 0.0453,
+        "Graphics/VisBinClassify": 0.0375,
+        "Graphics/VisMaterialEvaluate": 0.3073,
+        "Graphics/VisDeferredTileClassify": 0.0305,
+        "Graphics/RayTracedShadows": 0.0704,
+        "Graphics/RTShadowTemporal": 0.1168,
+        "Graphics/RTShadowAtrous0": 0.121,
+        "Graphics/RTShadowAtrous1": 0.1246,
+        "Graphics/RTShadowAtrous2": 0.1171,
+        "Graphics/VisDeferredLighting": 0.1457,
+        "Graphics/VisBufferComposite": 0.0107,
+        "Graphics/Transparent": 0.0435,
+        "Graphics/ParticlesAndPhysics": 0.0021,
+        "Graphics/Export": 0.0006
+      }
+    },
+    "heavy-vulkan-tess-off": {
+      "wall_ms": {
+        "median_p50": 2.8866,
+        "worst_p95": 3.4315,
+        "worst_p99": 3.8493
+      },
+      "gpu_ms": {
+        "median_p50": 1.4104,
+        "worst_p95": 1.90672,
+        "worst_p99": 2.151456
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 520433664,
+      "peak_vram_committed_bytes": 1504862208,
+      "scope_median_p50": {
+        "VisBufferSWRaster::Record": 0.0498
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 0.0156,
+        "Graphics/VisMaterialEvaluate": 0.2954,
+        "Graphics/VisBufferDAGSelect": 0.0323
+      }
+    },
+    "heavy-vulkan-tess-on": {
+      "wall_ms": {
+        "median_p50": 2.911,
+        "worst_p95": 3.5009,
+        "worst_p99": 4.2557
+      },
+      "gpu_ms": {
+        "median_p50": 2.767648,
+        "worst_p95": 3.440992,
+        "worst_p99": 3.70672
+      },
+      "errors": [
+        [],
+        [],
+        []
+      ],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 534089728,
+      "peak_vram_committed_bytes": 1532387328,
+      "scope_median_p50": {
+        "VisBufferSWRaster::Record": 0.0601
+      },
+      "pass_median_p50": {
+        "Graphics/VisBufferSWRaster": 1.3127,
+        "Graphics/VisMaterialEvaluate": 0.2982,
+        "Graphics/VisBufferDAGSelect": 0.0884
+      }
+    },
+    "preset-dx12-high": {
+      "frames": 1000,
+      "wall_ms": {
+        "valid": 1000,
+        "p50": 10.6309,
+        "p95": 11.5409,
+        "p99": 11.9354
+      },
+      "gpu_ms": {
+        "valid": 1000,
+        "p50": 10.718208,
+        "p95": 11.19232,
+        "p99": 11.413504
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 480903168,
+      "peak_vram_committed_bytes": 950222848,
+      "scopes_ms": {},
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.0133,
+        "Graphics/CascadedShadows": 0.0256,
+        "Graphics/ClusterLightCull": 0.0123,
+        "Graphics/SurfaceNormalPrepass": 0.06,
+        "Graphics/GTAOCompute": 0.1997,
+        "Graphics/GTAOUpsample": 0.2253,
+        "Graphics/VisBufferDAGSelect": 0.084,
+        "Graphics/VisBufferPhase1Cull_1": 0.0205,
+        "Graphics/VisBufferRaster": 0.0102,
+        "Graphics/VisHiZMax0": 0.0143,
+        "Graphics/VisHiZMax1": 0.0061,
+        "Graphics/VisHiZMax2": 0.0031,
+        "Graphics/VisHiZMax3": 0.0031,
+        "Graphics/VisHiZMax4": 0.0031,
+        "Graphics/VisHiZMax5": 0.0031,
+        "Graphics/VisHiZMax6": 0.0029,
+        "Graphics/VisHiZMax7": 0.0031,
+        "Graphics/VisHiZMax8": 0.0031,
+        "Graphics/VisHiZMax9": 0.0031,
+        "Graphics/VisHiZMax10": 0.0031,
+        "Graphics/VisBufferInstanceRetest": 0.0085,
+        "Graphics/VisBufferPhase2Retest_1": 0.0173,
+        "Graphics/VisBufferPhase2Raster": 0.0041,
+        "Graphics/VisBufferSWRaster": 2.1688,
+        "Graphics/VisBufferDepthExport": 0.0205,
+        "Graphics/ForwardDepthPrepass": 0.0,
+        "Graphics/VSMMarkPages": 0.1946,
+        "Graphics/VSMDirtyPyramid": 0.0143,
+        "Graphics/VSMClusterCull": 3.3618,
+        "Graphics/VSMShadowRaster": 1.8463,
+        "Graphics/OpaqueAndSky": 0.0041,
+        "Graphics/VisBinClassify": 0.0338,
+        "Graphics/VisMaterialEvaluate": 0.3154,
+        "Graphics/VisDeferredTileClassify": 0.0279,
+        "Graphics/VisDeferredLighting": 0.3809,
+        "Graphics/MotionVectors": 0.0184,
+        "Graphics/MotionVectorsVisComposite": 0.0174,
+        "Graphics/HiZ0": 0.0174,
+        "Graphics/HiZ1": 0.0061,
+        "Graphics/HiZ2": 0.0034,
+        "Graphics/HiZ3": 0.0031,
+        "Graphics/HiZ4": 0.0031,
+        "Graphics/HiZ5": 0.0031,
+        "Graphics/HiZ6": 0.002,
+        "Graphics/HiZ7": 0.0031,
+        "Graphics/HiZ8": 0.0031,
+        "Graphics/HiZ9": 0.0031,
+        "Graphics/HiZ10": 0.0031,
+        "Graphics/SSRColor0": 0.0184,
+        "Graphics/SSRColor1": 0.0061,
+        "Graphics/SSRColor2": 0.0031,
+        "Graphics/SSRColor3": 0.0031,
+        "Graphics/SSRCompute": 0.214,
+        "Graphics/SSRTemporalDenoise": 0.0625,
+        "Graphics/SSRApply": 0.0536,
+        "Graphics/FogInject": 0.1075,
+        "Graphics/FogReproject": 0.0635,
+        "Graphics/FogIntegrate": 0.043,
+        "Graphics/FogApply": 0.0307,
+        "Graphics/Transparent": 0.0,
+        "Graphics/ParticlesAndPhysics": 0.0,
+        "Graphics/ReactiveMask": 0.002,
+        "Graphics/AutoExposureHistogramClear": 0.0031,
+        "Graphics/AutoExposureHistogram": 0.0133,
+        "Graphics/AutoExposure": 0.0031,
+        "Graphics/BloomDown0": 0.0266,
+        "Graphics/BloomDown1": 0.0082,
+        "Graphics/BloomDown2": 0.0041,
+        "Graphics/BloomDown3": 0.0031,
+        "Graphics/BloomDown4": 0.0031,
+        "Graphics/BloomDown5": 0.0031,
+        "Graphics/BloomUp4": 0.0072,
+        "Graphics/BloomUp3": 0.002,
+        "Graphics/BloomUp2": 0.0031,
+        "Graphics/BloomUp1": 0.0041,
+        "Graphics/BloomUp0": 0.0082,
+        "Graphics/BloomApply": 0.0143,
+        "Graphics/TAAResolve": 0.1126,
+        "Graphics/TAACopy": 0.0174,
+        "Graphics/ToneMapping": 0.0215,
+        "Graphics/Export": 0.0
+      }
+    },
+    "preset-dx12-low": {
+      "frames": 1000,
+      "wall_ms": {
+        "valid": 1000,
+        "p50": 3.7447,
+        "p95": 4.2734,
+        "p99": 4.6246
+      },
+      "gpu_ms": {
+        "valid": 1000,
+        "p50": 1.104896,
+        "p95": 1.718272,
+        "p99": 2.265088
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 429912064,
+      "peak_vram_committed_bytes": 705175552,
+      "scopes_ms": {},
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.0184,
+        "Graphics/CascadedShadows": 0.041,
+        "Graphics/ClusterLightCull": 0.0195,
+        "Graphics/SurfaceNormalPrepass": 0.0205,
+        "Graphics/GTAOCompute": 0.0266,
+        "Graphics/GTAOUpsample": 0.0758,
+        "Graphics/VisBufferDAGSelect": 0.0492,
+        "Graphics/VisBufferPhase1Cull_1": 0.0317,
+        "Graphics/VisBufferRaster": 0.0174,
+        "Graphics/VisHiZMax0": 0.0164,
+        "Graphics/VisHiZMax1": 0.0072,
+        "Graphics/VisHiZMax2": 0.0041,
+        "Graphics/VisHiZMax3": 0.0041,
+        "Graphics/VisHiZMax4": 0.0041,
+        "Graphics/VisHiZMax5": 0.0041,
+        "Graphics/VisHiZMax6": 0.0041,
+        "Graphics/VisHiZMax7": 0.0041,
+        "Graphics/VisHiZMax8": 0.0041,
+        "Graphics/VisHiZMax9": 0.0041,
+        "Graphics/VisBufferInstanceRetest": 0.0133,
+        "Graphics/VisBufferPhase2Retest_1": 0.0276,
+        "Graphics/VisBufferPhase2Raster": 0.0041,
+        "Graphics/VisBufferSWRaster": 0.0256,
+        "Graphics/VisBufferDepthExport": 0.0102,
+        "Graphics/OpaqueAndSky": 0.001,
+        "Graphics/VisBinClassify": 0.0369,
+        "Graphics/VisMaterialEvaluate": 0.2888,
+        "Graphics/VisDeferredTileClassify": 0.0307,
+        "Graphics/VisDeferredLighting": 0.1157,
+        "Graphics/VisBufferComposite": 0.0154,
+        "Graphics/FogInject": 0.0328,
+        "Graphics/FogIntegrate": 0.0133,
+        "Graphics/FogApply": 0.0266,
+        "Graphics/Transparent": 0.0,
+        "Graphics/ParticlesAndPhysics": 0.0,
+        "Graphics/ToneMapping": 0.0317,
+        "Graphics/FXAA": 0.0307,
+        "Graphics/Export": 0.0
+      }
+    },
+    "preset-dx12-medium": {
+      "frames": 1000,
+      "wall_ms": {
+        "valid": 1000,
+        "p50": 3.8756,
+        "p95": 4.9379,
+        "p99": 5.8367
+      },
+      "gpu_ms": {
+        "valid": 1000,
+        "p50": 3.905536,
+        "p95": 4.499456,
+        "p99": 4.627456
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 472420352,
+      "peak_vram_committed_bytes": 764035072,
+      "scopes_ms": {},
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.0133,
+        "Graphics/CascadedShadows": 0.0256,
+        "Graphics/ClusterLightCull": 0.0123,
+        "Graphics/SurfaceNormalPrepass": 0.049,
+        "Graphics/GTAOCompute": 0.0625,
+        "Graphics/GTAOUpsample": 0.1669,
+        "Graphics/VisBufferDAGSelect": 0.084,
+        "Graphics/VisBufferPhase1Cull_1": 0.0205,
+        "Graphics/VisBufferRaster": 0.0092,
+        "Graphics/VisHiZMax0": 0.0113,
+        "Graphics/VisHiZMax1": 0.0051,
+        "Graphics/VisHiZMax2": 0.0031,
+        "Graphics/VisHiZMax3": 0.0031,
+        "Graphics/VisHiZMax4": 0.0031,
+        "Graphics/VisHiZMax5": 0.0031,
+        "Graphics/VisHiZMax6": 0.0031,
+        "Graphics/VisHiZMax7": 0.0031,
+        "Graphics/VisHiZMax8": 0.0031,
+        "Graphics/VisHiZMax9": 0.0031,
+        "Graphics/VisHiZMax10": 0.0031,
+        "Graphics/VisBufferInstanceRetest": 0.0085,
+        "Graphics/VisBufferPhase2Retest_1": 0.0174,
+        "Graphics/VisBufferPhase2Raster": 0.0034,
+        "Graphics/VisBufferSWRaster": 2.175,
+        "Graphics/VisBufferDepthExport": 0.0164,
+        "Graphics/OpaqueAndSky": 0.002,
+        "Graphics/VisBinClassify": 0.0276,
+        "Graphics/VisMaterialEvaluate": 0.2376,
+        "Graphics/VisDeferredTileClassify": 0.0225,
+        "Graphics/VisDeferredLighting": 0.0952,
+        "Graphics/HiZ0": 0.0133,
+        "Graphics/HiZ1": 0.0051,
+        "Graphics/HiZ2": 0.0031,
+        "Graphics/HiZ3": 0.0031,
+        "Graphics/HiZ4": 0.0031,
+        "Graphics/HiZ5": 0.002,
+        "Graphics/HiZ6": 0.0031,
+        "Graphics/HiZ7": 0.0031,
+        "Graphics/HiZ8": 0.0031,
+        "Graphics/HiZ9": 0.002,
+        "Graphics/HiZ10": 0.0031,
+        "Graphics/SSRColor0": 0.0143,
+        "Graphics/SSRColor1": 0.0051,
+        "Graphics/SSRColor2": 0.0031,
+        "Graphics/SSRColor3": 0.0031,
+        "Graphics/SSRCompute": 0.1137,
+        "Graphics/SSRTemporalDenoise": 0.043,
+        "Graphics/SSRApply": 0.0407,
+        "Graphics/FogInject": 0.0379,
+        "Graphics/FogReproject": 0.0246,
+        "Graphics/FogIntegrate": 0.0236,
+        "Graphics/FogApply": 0.0236,
+        "Graphics/Transparent": 0.0,
+        "Graphics/ParticlesAndPhysics": 0.0,
+        "Graphics/AutoExposureHistogramClear": 0.0031,
+        "Graphics/AutoExposureHistogram": 0.0102,
+        "Graphics/AutoExposure": 0.0031,
+        "Graphics/BloomDown0": 0.0205,
+        "Graphics/BloomDown1": 0.0072,
+        "Graphics/BloomDown2": 0.0041,
+        "Graphics/BloomDown3": 0.0031,
+        "Graphics/BloomDown4": 0.0031,
+        "Graphics/BloomDown5": 0.0031,
+        "Graphics/BloomUp4": 0.0072,
+        "Graphics/BloomUp3": 0.002,
+        "Graphics/BloomUp2": 0.002,
+        "Graphics/BloomUp1": 0.0031,
+        "Graphics/BloomUp0": 0.0061,
+        "Graphics/BloomApply": 0.0102,
+        "Graphics/ToneMapping": 0.0184,
+        "Graphics/FXAA": 0.0215,
+        "Graphics/Export": 0.0
+      }
+    },
+    "preset-dx12-ultra": {
+      "frames": 1000,
+      "wall_ms": {
+        "valid": 1000,
+        "p50": 9.7882,
+        "p95": 10.8296,
+        "p99": 11.3124
+      },
+      "gpu_ms": {
+        "valid": 1000,
+        "p50": 9.901056,
+        "p95": 10.51136,
+        "p99": 10.753024
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 461320192,
+      "peak_vram_committed_bytes": 970407936,
+      "scopes_ms": {},
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.0133,
+        "Graphics/CascadedShadows": 0.0266,
+        "Graphics/ClusterLightCull": 0.0123,
+        "Graphics/SurfaceNormalPrepass": 0.06,
+        "Graphics/GTAOCompute": 0.2324,
+        "Graphics/GTAOUpsample": 0.2253,
+        "Graphics/VisBufferDAGSelect": 0.084,
+        "Graphics/VisBufferPhase1Cull_1": 0.0205,
+        "Graphics/VisBufferRaster": 0.0102,
+        "Graphics/VisHiZMax0": 0.0143,
+        "Graphics/VisHiZMax1": 0.0061,
+        "Graphics/VisHiZMax2": 0.0031,
+        "Graphics/VisHiZMax3": 0.0031,
+        "Graphics/VisHiZMax4": 0.0031,
+        "Graphics/VisHiZMax5": 0.0031,
+        "Graphics/VisHiZMax6": 0.0031,
+        "Graphics/VisHiZMax7": 0.0031,
+        "Graphics/VisHiZMax8": 0.0031,
+        "Graphics/VisHiZMax9": 0.0031,
+        "Graphics/VisHiZMax10": 0.0031,
+        "Graphics/VisBufferInstanceRetest": 0.0085,
+        "Graphics/VisBufferPhase2Retest_1": 0.0174,
+        "Graphics/VisBufferPhase2Raster": 0.0041,
+        "Graphics/VisBufferSWRaster": 1.1735,
+        "Graphics/VisBufferDepthExport": 0.0205,
+        "Graphics/ForwardDepthPrepass": 0.0,
+        "Graphics/VSMMarkPages": 0.212,
+        "Graphics/VSMDirtyPyramid": 0.0154,
+        "Graphics/VSMClusterCull": 3.3874,
+        "Graphics/VSMShadowRaster": 1.8104,
+        "Graphics/OpaqueAndSky": 0.0041,
+        "Graphics/VisBinClassify": 0.0338,
+        "Graphics/VisMaterialEvaluate": 0.3154,
+        "Graphics/VisDeferredTileClassify": 0.0279,
+        "Graphics/VisDeferredLighting": 0.3697,
+        "Graphics/MotionVectors": 0.0184,
+        "Graphics/MotionVectorsVisComposite": 0.0174,
+        "Graphics/HiZ0": 0.0174,
+        "Graphics/HiZ1": 0.0072,
+        "Graphics/HiZ2": 0.0031,
+        "Graphics/HiZ3": 0.0031,
+        "Graphics/HiZ4": 0.0031,
+        "Graphics/HiZ5": 0.0031,
+        "Graphics/HiZ6": 0.002,
+        "Graphics/HiZ7": 0.0031,
+        "Graphics/HiZ8": 0.0031,
+        "Graphics/HiZ9": 0.0031,
+        "Graphics/HiZ10": 0.0031,
+        "Graphics/SSRColor0": 0.0184,
+        "Graphics/SSRColor1": 0.0061,
+        "Graphics/SSRColor2": 0.0031,
+        "Graphics/SSRColor3": 0.0031,
+        "Graphics/SSRCompute": 0.2601,
+        "Graphics/SSRTemporalDenoise": 0.0635,
+        "Graphics/SSRApply": 0.0537,
+        "Graphics/FogInject": 0.1597,
+        "Graphics/FogReproject": 0.0922,
+        "Graphics/FogIntegrate": 0.0625,
+        "Graphics/FogApply": 0.0307,
+        "Graphics/Transparent": 0.0,
+        "Graphics/ParticlesAndPhysics": 0.0,
+        "Graphics/ReactiveMask": 0.001,
+        "Graphics/AutoExposureHistogramClear": 0.0031,
+        "Graphics/AutoExposureHistogram": 0.0133,
+        "Graphics/AutoExposure": 0.0031,
+        "Graphics/BloomDown0": 0.0266,
+        "Graphics/BloomDown1": 0.0082,
+        "Graphics/BloomDown2": 0.0041,
+        "Graphics/BloomDown3": 0.0031,
+        "Graphics/BloomDown4": 0.0031,
+        "Graphics/BloomDown5": 0.0031,
+        "Graphics/BloomUp4": 0.0072,
+        "Graphics/BloomUp3": 0.002,
+        "Graphics/BloomUp2": 0.0031,
+        "Graphics/BloomUp1": 0.0041,
+        "Graphics/BloomUp0": 0.0082,
+        "Graphics/BloomApply": 0.0143,
+        "Graphics/TAAResolve": 0.1126,
+        "Graphics/TAACopy": 0.0174,
+        "Graphics/ToneMapping": 0.0215,
+        "Graphics/Export": 0.0
+      }
+    },
+    "preset-vulkan-high": {
+      "frames": 1000,
+      "wall_ms": {
+        "valid": 1000,
+        "p50": 11.9943,
+        "p95": 13.0723,
+        "p99": 13.6683
+      },
+      "gpu_ms": {
+        "valid": 1000,
+        "p50": 12.034112,
+        "p95": 12.732256,
+        "p99": 13.212416
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 586498048,
+      "peak_vram_committed_bytes": 1719099392,
+      "scopes_ms": {},
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.009,
+        "Graphics/CascadedShadows": 0.0213,
+        "Graphics/ClusterLightCull": 0.0101,
+        "Graphics/SurfaceNormalPrepass": 0.0525,
+        "Graphics/GTAOCompute": 0.2067,
+        "Graphics/GTAOUpsample": 0.2273,
+        "Graphics/VisBufferDAGSelect": 0.0884,
+        "Graphics/VisBufferPhase1Cull_1": 0.0153,
+        "Graphics/VisBufferRaster": 0.0062,
+        "Graphics/VisHiZMax0": 0.0146,
+        "Graphics/VisHiZMax1": 0.0086,
+        "Graphics/VisHiZMax2": 0.0057,
+        "Graphics/VisHiZMax3": 0.005,
+        "Graphics/VisHiZMax4": 0.0049,
+        "Graphics/VisHiZMax5": 0.0048,
+        "Graphics/VisHiZMax6": 0.0049,
+        "Graphics/VisHiZMax7": 0.0048,
+        "Graphics/VisHiZMax8": 0.0051,
+        "Graphics/VisHiZMax9": 0.0046,
+        "Graphics/VisHiZMax10": 0.0046,
+        "Graphics/VisBufferInstanceRetest": 0.0165,
+        "Graphics/VisBufferPhase2Retest_1": 0.0132,
+        "Graphics/VisBufferPhase2Raster": 0.0017,
+        "Graphics/VisBufferSWRaster": 1.847,
+        "Graphics/VisBufferDepthExport": 0.0209,
+        "Graphics/ForwardDepthPrepass": 0.0027,
+        "Graphics/VSMMarkPages": 0.2907,
+        "Graphics/VSMDirtyPyramid": 0.0154,
+        "Graphics/VSMClusterCull": 3.4755,
+        "Graphics/VSMShadowRaster": 3.0684,
+        "Graphics/OpaqueAndSky": 0.0048,
+        "Graphics/VisBinClassify": 0.0335,
+        "Graphics/VisMaterialEvaluate": 0.2983,
+        "Graphics/VisDeferredTileClassify": 0.0288,
+        "Graphics/VisDeferredLighting": 0.4781,
+        "Graphics/MotionVectors": 0.0169,
+        "Graphics/MotionVectorsVisComposite": 0.0145,
+        "Graphics/HiZ0": 0.018,
+        "Graphics/HiZ1": 0.0096,
+        "Graphics/HiZ2": 0.0058,
+        "Graphics/HiZ3": 0.005,
+        "Graphics/HiZ4": 0.0048,
+        "Graphics/HiZ5": 0.0048,
+        "Graphics/HiZ6": 0.0048,
+        "Graphics/HiZ7": 0.0048,
+        "Graphics/HiZ8": 0.005,
+        "Graphics/HiZ9": 0.005,
+        "Graphics/HiZ10": 0.005,
+        "Graphics/SSRColor0": 0.021,
+        "Graphics/SSRColor1": 0.009,
+        "Graphics/SSRColor2": 0.0057,
+        "Graphics/SSRColor3": 0.005,
+        "Graphics/SSRCompute": 0.214,
+        "Graphics/SSRTemporalDenoise": 0.0663,
+        "Graphics/SSRApply": 0.0516,
+        "Graphics/FogInject": 0.1146,
+        "Graphics/FogReproject": 0.0514,
+        "Graphics/FogIntegrate": 0.0332,
+        "Graphics/FogApply": 0.0283,
+        "Graphics/Transparent": 0.0027,
+        "Graphics/ParticlesAndPhysics": 0.0024,
+        "Graphics/ReactiveMask": 0.0067,
+        "Graphics/AutoExposureHistogramClear": 0.0034,
+        "Graphics/AutoExposureHistogram": 0.0148,
+        "Graphics/AutoExposure": 0.0054,
+        "Graphics/BloomDown0": 0.0288,
+        "Graphics/BloomDown1": 0.0111,
+        "Graphics/BloomDown2": 0.0064,
+        "Graphics/BloomDown3": 0.0053,
+        "Graphics/BloomDown4": 0.0052,
+        "Graphics/BloomDown5": 0.0059,
+        "Graphics/BloomUp4": 0.0054,
+        "Graphics/BloomUp3": 0.0049,
+        "Graphics/BloomUp2": 0.005,
+        "Graphics/BloomUp1": 0.0066,
+        "Graphics/BloomUp0": 0.0105,
+        "Graphics/BloomApply": 0.0166,
+        "Graphics/TAAResolve": 0.112,
+        "Graphics/TAACopy": 0.0157,
+        "Graphics/ToneMapping": 0.0228,
+        "Graphics/Export": 0.0006
+      }
+    },
+    "preset-vulkan-low": {
+      "frames": 1000,
+      "wall_ms": {
+        "valid": 1000,
+        "p50": 3.0609,
+        "p95": 3.5808,
+        "p99": 3.9578
+      },
+      "gpu_ms": {
+        "valid": 1000,
+        "p50": 0.961312,
+        "p95": 1.462208,
+        "p99": 1.701184
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 532357120,
+      "peak_vram_committed_bytes": 1399152640,
+      "scopes_ms": {},
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.0107,
+        "Graphics/CascadedShadows": 0.0264,
+        "Graphics/ClusterLightCull": 0.0117,
+        "Graphics/SurfaceNormalPrepass": 0.0169,
+        "Graphics/GTAOCompute": 0.0164,
+        "Graphics/GTAOUpsample": 0.0559,
+        "Graphics/VisBufferDAGSelect": 0.0383,
+        "Graphics/VisBufferPhase1Cull_1": 0.0179,
+        "Graphics/VisBufferRaster": 0.0102,
+        "Graphics/VisHiZMax0": 0.0125,
+        "Graphics/VisHiZMax1": 0.0083,
+        "Graphics/VisHiZMax2": 0.006,
+        "Graphics/VisHiZMax3": 0.0056,
+        "Graphics/VisHiZMax4": 0.0055,
+        "Graphics/VisHiZMax5": 0.0056,
+        "Graphics/VisHiZMax6": 0.0056,
+        "Graphics/VisHiZMax7": 0.0057,
+        "Graphics/VisHiZMax8": 0.0053,
+        "Graphics/VisHiZMax9": 0.0053,
+        "Graphics/VisBufferInstanceRetest": 0.0189,
+        "Graphics/VisBufferPhase2Retest_1": 0.0159,
+        "Graphics/VisBufferPhase2Raster": 0.002,
+        "Graphics/VisBufferSWRaster": 0.0141,
+        "Graphics/VisBufferDepthExport": 0.0092,
+        "Graphics/OpaqueAndSky": 0.0039,
+        "Graphics/VisBinClassify": 0.029,
+        "Graphics/VisMaterialEvaluate": 0.2154,
+        "Graphics/VisDeferredTileClassify": 0.0243,
+        "Graphics/VisDeferredLighting": 0.0998,
+        "Graphics/VisBufferComposite": 0.0114,
+        "Graphics/FogInject": 0.0182,
+        "Graphics/FogIntegrate": 0.0133,
+        "Graphics/FogApply": 0.0203,
+        "Graphics/Transparent": 0.0027,
+        "Graphics/ParticlesAndPhysics": 0.0025,
+        "Graphics/ToneMapping": 0.0262,
+        "Graphics/FXAA": 0.0291,
+        "Graphics/Export": 0.0007
+      }
+    },
+    "preset-vulkan-medium": {
+      "frames": 1000,
+      "wall_ms": {
+        "valid": 1000,
+        "p50": 3.9555,
+        "p95": 4.821,
+        "p99": 5.3609
+      },
+      "gpu_ms": {
+        "valid": 1000,
+        "p50": 4.03584,
+        "p95": 4.558848,
+        "p99": 4.692576
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 587399168,
+      "peak_vram_committed_bytes": 1467506688,
+      "scopes_ms": {},
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.0091,
+        "Graphics/CascadedShadows": 0.0214,
+        "Graphics/ClusterLightCull": 0.01,
+        "Graphics/SurfaceNormalPrepass": 0.0431,
+        "Graphics/GTAOCompute": 0.0633,
+        "Graphics/GTAOUpsample": 0.1693,
+        "Graphics/VisBufferDAGSelect": 0.0892,
+        "Graphics/VisBufferPhase1Cull_1": 0.0152,
+        "Graphics/VisBufferRaster": 0.006,
+        "Graphics/VisHiZMax0": 0.0121,
+        "Graphics/VisHiZMax1": 0.0076,
+        "Graphics/VisHiZMax2": 0.0054,
+        "Graphics/VisHiZMax3": 0.0051,
+        "Graphics/VisHiZMax4": 0.0048,
+        "Graphics/VisHiZMax5": 0.0048,
+        "Graphics/VisHiZMax6": 0.0048,
+        "Graphics/VisHiZMax7": 0.0051,
+        "Graphics/VisHiZMax8": 0.0048,
+        "Graphics/VisHiZMax9": 0.0045,
+        "Graphics/VisHiZMax10": 0.0046,
+        "Graphics/VisBufferInstanceRetest": 0.0166,
+        "Graphics/VisBufferPhase2Retest_1": 0.0132,
+        "Graphics/VisBufferPhase2Raster": 0.0016,
+        "Graphics/VisBufferSWRaster": 2.0124,
+        "Graphics/VisBufferDepthExport": 0.0169,
+        "Graphics/OpaqueAndSky": 0.0045,
+        "Graphics/VisBinClassify": 0.0276,
+        "Graphics/VisMaterialEvaluate": 0.2277,
+        "Graphics/VisDeferredTileClassify": 0.0234,
+        "Graphics/VisDeferredLighting": 0.1099,
+        "Graphics/HiZ0": 0.0143,
+        "Graphics/HiZ1": 0.0079,
+        "Graphics/HiZ2": 0.0055,
+        "Graphics/HiZ3": 0.0051,
+        "Graphics/HiZ4": 0.0049,
+        "Graphics/HiZ5": 0.0048,
+        "Graphics/HiZ6": 0.005,
+        "Graphics/HiZ7": 0.005,
+        "Graphics/HiZ8": 0.0049,
+        "Graphics/HiZ9": 0.0048,
+        "Graphics/HiZ10": 0.0052,
+        "Graphics/SSRColor0": 0.0165,
+        "Graphics/SSRColor1": 0.0078,
+        "Graphics/SSRColor2": 0.0056,
+        "Graphics/SSRColor3": 0.0051,
+        "Graphics/SSRCompute": 0.1153,
+        "Graphics/SSRTemporalDenoise": 0.0459,
+        "Graphics/SSRApply": 0.0375,
+        "Graphics/FogInject": 0.0338,
+        "Graphics/FogReproject": 0.0221,
+        "Graphics/FogIntegrate": 0.0239,
+        "Graphics/FogApply": 0.0222,
+        "Graphics/Transparent": 0.0027,
+        "Graphics/ParticlesAndPhysics": 0.0023,
+        "Graphics/AutoExposureHistogramClear": 0.0033,
+        "Graphics/AutoExposureHistogram": 0.0115,
+        "Graphics/AutoExposure": 0.0054,
+        "Graphics/BloomDown0": 0.0223,
+        "Graphics/BloomDown1": 0.0096,
+        "Graphics/BloomDown2": 0.0061,
+        "Graphics/BloomDown3": 0.0053,
+        "Graphics/BloomDown4": 0.0051,
+        "Graphics/BloomDown5": 0.0059,
+        "Graphics/BloomUp4": 0.0055,
+        "Graphics/BloomUp3": 0.0047,
+        "Graphics/BloomUp2": 0.0049,
+        "Graphics/BloomUp1": 0.0061,
+        "Graphics/BloomUp0": 0.0091,
+        "Graphics/BloomApply": 0.0132,
+        "Graphics/ToneMapping": 0.0221,
+        "Graphics/FXAA": 0.0242,
+        "Graphics/Export": 0.0006
+      }
+    },
+    "preset-vulkan-ultra": {
+      "frames": 1000,
+      "wall_ms": {
+        "valid": 1000,
+        "p50": 11.553,
+        "p95": 12.6136,
+        "p99": 13.1243
+      },
+      "gpu_ms": {
+        "valid": 1000,
+        "p50": 11.590432,
+        "p95": 12.273984,
+        "p99": 12.81568
+      },
+      "errors": [],
+      "pso_created": 0,
+      "queue_waits": 0,
+      "peak_resident_bytes": 539979776,
+      "peak_vram_committed_bytes": 1739284480,
+      "scopes_ms": {},
+      "passes_p50": {
+        "Graphics/CascadedShadowsCull": 0.0089,
+        "Graphics/CascadedShadows": 0.0214,
+        "Graphics/ClusterLightCull": 0.0101,
+        "Graphics/SurfaceNormalPrepass": 0.0526,
+        "Graphics/GTAOCompute": 0.2404,
+        "Graphics/GTAOUpsample": 0.2274,
+        "Graphics/VisBufferDAGSelect": 0.0887,
+        "Graphics/VisBufferPhase1Cull_1": 0.0152,
+        "Graphics/VisBufferRaster": 0.0062,
+        "Graphics/VisHiZMax0": 0.0146,
+        "Graphics/VisHiZMax1": 0.0087,
+        "Graphics/VisHiZMax2": 0.0058,
+        "Graphics/VisHiZMax3": 0.005,
+        "Graphics/VisHiZMax4": 0.0049,
+        "Graphics/VisHiZMax5": 0.0049,
+        "Graphics/VisHiZMax6": 0.0049,
+        "Graphics/VisHiZMax7": 0.0049,
+        "Graphics/VisHiZMax8": 0.0051,
+        "Graphics/VisHiZMax9": 0.0046,
+        "Graphics/VisHiZMax10": 0.0046,
+        "Graphics/VisBufferInstanceRetest": 0.0165,
+        "Graphics/VisBufferPhase2Retest_1": 0.0132,
+        "Graphics/VisBufferPhase2Raster": 0.0016,
+        "Graphics/VisBufferSWRaster": 1.3276,
+        "Graphics/VisBufferDepthExport": 0.0209,
+        "Graphics/ForwardDepthPrepass": 0.0027,
+        "Graphics/VSMMarkPages": 0.3063,
+        "Graphics/VSMDirtyPyramid": 0.0164,
+        "Graphics/VSMClusterCull": 3.4745,
+        "Graphics/VSMShadowRaster": 3.0433,
+        "Graphics/OpaqueAndSky": 0.0048,
+        "Graphics/VisBinClassify": 0.0336,
+        "Graphics/VisMaterialEvaluate": 0.2991,
+        "Graphics/VisDeferredTileClassify": 0.0289,
+        "Graphics/VisDeferredLighting": 0.4626,
+        "Graphics/MotionVectors": 0.0168,
+        "Graphics/MotionVectorsVisComposite": 0.0146,
+        "Graphics/HiZ0": 0.0181,
+        "Graphics/HiZ1": 0.0094,
+        "Graphics/HiZ2": 0.0058,
+        "Graphics/HiZ3": 0.005,
+        "Graphics/HiZ4": 0.0049,
+        "Graphics/HiZ5": 0.0049,
+        "Graphics/HiZ6": 0.0048,
+        "Graphics/HiZ7": 0.0048,
+        "Graphics/HiZ8": 0.005,
+        "Graphics/HiZ9": 0.005,
+        "Graphics/HiZ10": 0.005,
+        "Graphics/SSRColor0": 0.021,
+        "Graphics/SSRColor1": 0.009,
+        "Graphics/SSRColor2": 0.0057,
+        "Graphics/SSRColor3": 0.005,
+        "Graphics/SSRCompute": 0.2607,
+        "Graphics/SSRTemporalDenoise": 0.0668,
+        "Graphics/SSRApply": 0.052,
+        "Graphics/FogInject": 0.1765,
+        "Graphics/FogReproject": 0.074,
+        "Graphics/FogIntegrate": 0.0475,
+        "Graphics/FogApply": 0.0286,
+        "Graphics/Transparent": 0.0027,
+        "Graphics/ParticlesAndPhysics": 0.0023,
+        "Graphics/ReactiveMask": 0.0067,
+        "Graphics/AutoExposureHistogramClear": 0.0035,
+        "Graphics/AutoExposureHistogram": 0.0148,
+        "Graphics/AutoExposure": 0.0053,
+        "Graphics/BloomDown0": 0.0289,
+        "Graphics/BloomDown1": 0.011,
+        "Graphics/BloomDown2": 0.0064,
+        "Graphics/BloomDown3": 0.0053,
+        "Graphics/BloomDown4": 0.0052,
+        "Graphics/BloomDown5": 0.0059,
+        "Graphics/BloomUp4": 0.0055,
+        "Graphics/BloomUp3": 0.0049,
+        "Graphics/BloomUp2": 0.005,
+        "Graphics/BloomUp1": 0.0066,
+        "Graphics/BloomUp0": 0.0105,
+        "Graphics/BloomApply": 0.0166,
+        "Graphics/TAAResolve": 0.1124,
+        "Graphics/TAACopy": 0.0156,
+        "Graphics/ToneMapping": 0.0229,
+        "Graphics/Export": 0.0006
+      }
+    }
+  },
+  "geometry_proof": {
+    "Direct3D12": {
+      "red": {
+        "depth": 71922,
+        "coverage": 12146,
+        "sha256": "ff349ec91184c11f42c39ba05a7232ec19979458d9bb4b7bc3aa2e29c4e3e16a",
+        "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+      },
+      "alpha": {
+        "depth": 0,
+        "coverage": 0,
+        "sha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47",
+        "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+      },
+      "graph/red": {
+        "depth": 71922,
+        "coverage": 12146,
+        "sha256": "ff349ec91184c11f42c39ba05a7232ec19979458d9bb4b7bc3aa2e29c4e3e16a",
+        "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+      },
+      "graph/alpha": {
+        "depth": 0,
+        "coverage": 0,
+        "sha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47",
+        "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+      },
+      "atlas/red": {
+        "depth": 634510,
+        "coverage": 1975,
+        "sha256": "aa4f6c9a01d2cd770743e0f7dc5c6a505aa08b94a095e4a26f90e4afae0aa5b2",
+        "referenceSha256": "603e0b3159e17ec3b6987d7ffc7fa072680a14537029991a7712f7e4230a067e"
+      },
+      "atlas/alpha": {
+        "depth": 0,
+        "coverage": 0,
+        "sha256": "603e0b3159e17ec3b6987d7ffc7fa072680a14537029991a7712f7e4230a067e",
+        "referenceSha256": "603e0b3159e17ec3b6987d7ffc7fa072680a14537029991a7712f7e4230a067e"
+      },
+      "packed": {
+        "depth": 71924,
+        "coverage": 12153,
+        "sha256": "21b6f6c6f73c604c63bcbd624d9aa7f308a79ee58515c4378476ff607587a366",
+        "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+      },
+      "legacy": {
+        "depth": 0,
+        "coverage": 0,
+        "sha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47",
+        "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+      },
+      "scene": {
+        "depth": 65287,
+        "coverage": 1006,
+        "sha256": "cc4b3da6ba97a38aef60d035e2cb893f3ec37916776ca5149a376643f67b14b0",
+        "referenceSha256": "8d7a418b53a7370f27312bf6bd47a956c7aaedb3a6f00a99d04eea59f7ba162b"
+      },
+      "terrain": {
+        "depth": 632432,
+        "coverage": 164,
+        "sha256": "8526afcaf4e861ffdf6b522ec95674a9b364a5640d2dd1183556e07c140b2428",
+        "referenceSha256": "6aad3b887b375e6f18bf812e7c1836fc8bafba8b7b76308e2ffed9d97b9a7224"
+      }
+    },
+    "Vulkan": {
+      "red": {
+        "depth": 71922,
+        "coverage": 12146,
+        "sha256": "7bda6990b4358a3ea801f9a01ac271ac976ef56a054850169227d29d34822648",
+        "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+      },
+      "alpha": {
+        "depth": 0,
+        "coverage": 0,
+        "sha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76",
+        "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+      },
+      "graph/red": {
+        "depth": 71922,
+        "coverage": 12146,
+        "sha256": "7bda6990b4358a3ea801f9a01ac271ac976ef56a054850169227d29d34822648",
+        "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+      },
+      "graph/alpha": {
+        "depth": 0,
+        "coverage": 0,
+        "sha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76",
+        "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+      },
+      "atlas/red": {
+        "depth": 634510,
+        "coverage": 1975,
+        "sha256": "18729c61c697f56c99aedbd651c422366fcc8887ce796991278792b20b8e3452",
+        "referenceSha256": "98f5ce3cff8e4be2b678c14852ae011cdeb7797cf54763fb864954f76eacfdb5"
+      },
+      "atlas/alpha": {
+        "depth": 0,
+        "coverage": 0,
+        "sha256": "98f5ce3cff8e4be2b678c14852ae011cdeb7797cf54763fb864954f76eacfdb5",
+        "referenceSha256": "98f5ce3cff8e4be2b678c14852ae011cdeb7797cf54763fb864954f76eacfdb5"
+      },
+      "packed": {
+        "depth": 71924,
+        "coverage": 12153,
+        "sha256": "9dac0235e4a00787490ecc51e34dc5c89e7d2580411e9344f5f538543d527dcc",
+        "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+      },
+      "legacy": {
+        "depth": 0,
+        "coverage": 0,
+        "sha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76",
+        "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+      },
+      "scene": {
+        "depth": 65287,
+        "coverage": 1006,
+        "sha256": "0065251d7b0190db6673c8bdf452117b119bf239c28c6de620862e86fac1e065",
+        "referenceSha256": "8d7a418b53a7370f27312bf6bd47a956c7aaedb3a6f00a99d04eea59f7ba162b"
+      },
+      "terrain": {
+        "depth": 632432,
+        "coverage": 164,
+        "sha256": "413687ac311f82ad4e57a981c883cb3ca5773c1732f73b111739ca1ae0b886d4",
+        "referenceSha256": "6aad3b887b375e6f18bf812e7c1836fc8bafba8b7b76308e2ffed9d97b9a7224"
+      }
+    }
+  },
+  "tests_observed": {
+    "post_r15_fae41179": [
+      "M52TessellationBudgetTests_GPU",
+      "KiteM51NaniteDisplacementSilhouetteTests_GPU",
+      "KiteM51MaterialScorecardTests",
+      "scripts/m52_wave1_geometry.py",
+      "M52MeasurementContracts"
+    ],
+    "earlier_wave3_pre_flagsandarena_fix": [
+      "KiteM30QualityPresetTests",
+      "KiteM51MaterialParallaxParityTests",
+      "KiteM51StudioPreviewTests",
+      "KiteM51TessellationAndTerrainSyncTests",
+      "KiteM49TerrainClipmapRenderingTests_GPU",
+      "M52POMBudgetTests_GPU",
+      "KiteM51TessellationAndTerrainSyncTests_GPU",
+      "KiteM51StudioPreviewTests_GPU"
+    ]
+  }
+}

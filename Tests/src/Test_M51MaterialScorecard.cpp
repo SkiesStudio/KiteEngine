@@ -23,6 +23,7 @@
 #include <Kite/RHI/RHITexture.hpp>
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/RenderDiagnostics.hpp>
+#include <Kite/RenderQualityPreset.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/ShaderPrewarmer.hpp>
 
@@ -68,6 +69,7 @@ namespace {
         std::filesystem::path TraceDir;
         std::filesystem::path GeometryDir;
         std::string Backend = "both";
+        std::string Preset;
         bool Serial = false;
         bool DisableTessellation = false;
         uint32_t Width = 1280u;
@@ -678,19 +680,29 @@ namespace {
         const bool rayQueryReady = caps.IsRayTracingSupported && caps.SupportsRayQuery && caps.SupportsShaderModel66;
 
         SceneRenderSettings settings = TestSupport::MakeMinimalRenderSettings();
+        if (!opts.Preset.empty()) {
+            RenderQualityPreset preset = RenderQualityPreset::High;
+            if (opts.Preset == "low") preset = RenderQualityPreset::Low;
+            else if (opts.Preset == "medium") preset = RenderQualityPreset::Medium;
+            else if (opts.Preset == "high") preset = RenderQualityPreset::High;
+            else if (opts.Preset == "ultra") preset = RenderQualityPreset::Ultra;
+            ApplyRenderQualityPreset(settings, preset, false);
+        } else {
+            settings.EnableNaniteTessellation = !opts.DisableTessellation;
+            settings.NaniteTessellationTargetEdgePx = 2.5f;
+            settings.NaniteTessellationMaxSubdiv = 5u;
+            settings.NaniteTessellationFadeStart = 18.0f;
+            settings.NaniteTessellationFadeEnd = 36.0f;
+            if (rayQueryReady) {
+                settings.EnableRayTracing = true;
+                settings.EnableRTShadows = true;
+                settings.RTShadowSamplesPerPixel = 1u;
+            }
+        }
         settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
         settings.EnableBindlessMaterials = true;
         if (opts.Serial) settings.EnableAsyncCompute = false;
-        settings.EnableNaniteTessellation = !opts.DisableTessellation;
-        settings.NaniteTessellationTargetEdgePx = 2.5f;
-        settings.NaniteTessellationMaxSubdiv = 5u;
-        settings.NaniteTessellationFadeStart = 18.0f;
-        settings.NaniteTessellationFadeEnd = 36.0f;
-        if (rayQueryReady) {
-            settings.EnableRayTracing = true;
-            settings.EnableRTShadows = true;
-            settings.RTShadowSamplesPerPixel = 1u;
-        }
+        if (opts.DisableTessellation) settings.EnableNaniteTessellation = false;
 
         const RenderWorld worldA = buildWorld(false, 100ull);
         const RenderWorld worldB = buildWorld(true, 101ull);
@@ -797,10 +809,10 @@ namespace {
         res.DeltaActiveParamBlocks = (bindlessEnd.ActiveParamBlocks >= bindlessStart.ActiveParamBlocks)
             ? (bindlessEnd.ActiveParamBlocks - bindlessStart.ActiveParamBlocks) : 0u;
 
-        res.Passed &= Check(opts.DisableTessellation ? !res.TessellationActive
-                            : res.TessellationActive && res.TessellatedInstances >= 1u,
+        res.Passed &= Check(!settings.EnableNaniteTessellation ? !res.TessellationActive
+                            : (res.TessellationActive && res.TessellatedInstances >= 1u),
                             std::string(tag) + ": Nanite tessellation did not match the requested control");
-        if (rayQueryReady) {
+        if (rayQueryReady && settings.EnableRayTracing) {
             res.Passed &= Check(lastDiag.RayTracingTelemetry.ShadowPassActive,
                                 std::string(tag) + ": RayQuery shadow pass must activate when hardware supports RayQuery");
         }
@@ -996,6 +1008,7 @@ int main(int argc, char** argv) {
         else if (arg == "--trace-dir" && i + 1 < argc) opts.TraceDir = argv[++i];
         else if (arg == "--geometry-dir" && i + 1 < argc) opts.GeometryDir = argv[++i];
         else if (arg == "--backend" && i + 1 < argc) opts.Backend = argv[++i];
+        else if (arg == "--preset" && i + 1 < argc) opts.Preset = argv[++i];
         else if (arg == "--soak") opts.SoakMode = true;
         else if (arg == "--frames" && i + 1 < argc) {
             opts.TimedFrames = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
@@ -1009,6 +1022,8 @@ int main(int argc, char** argv) {
     if (!opts.GeometryDir.empty() && !opts.RunGPU) return 2;
     if (opts.DisableTessellation && (opts.TraceDir.empty() || !opts.GeometryDir.empty())) return 2;
     if (opts.Backend != "both" && opts.Backend != "dx12" && opts.Backend != "vulkan") return 2;
+    if (!opts.Preset.empty() && opts.Preset != "low" && opts.Preset != "medium" &&
+        opts.Preset != "high" && opts.Preset != "ultra") return 2;
     if (!opts.TraceDir.empty() && (!opts.RunGPU || !KITE_ENABLE_PROFILER)) return 2;
     if (!opts.CpuOnly && !opts.RunGPU) {
         opts.CpuOnly = true;
