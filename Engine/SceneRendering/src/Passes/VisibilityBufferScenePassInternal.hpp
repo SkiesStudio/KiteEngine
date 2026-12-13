@@ -120,7 +120,8 @@ namespace Kite::Passes::Detail {
                     if (overridden) break;
                     for (const auto& pov : procOverrides) {
                         if (pov.Texture && pov.Texture->IsValid() && !pov.SlotName.empty() &&
-                            (pov.SlotName == gt.SlotName || pov.SlotName == gt.TextureSymbol)) {
+                            (pov.SlotName == gt.SlotName || pov.SlotName == gt.TextureSymbol ||
+                             pov.SlotName == gt.ParameterName)) {
                             overridden = true;
                             break;
                         }

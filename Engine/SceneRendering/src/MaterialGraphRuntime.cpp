@@ -354,7 +354,10 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
     native->UsesDisplacement = candidate.Program.Graph.UsesDisplacement;
     native->DisplacementMagnitudeHint = candidate.Program.Graph.DisplacementMagnitudeHint;
     native->DisplacementCenterHint = candidate.Program.Graph.DisplacementCenterHint;
-    if (candidate.Program.VisMaterialEvalEligibility.Eligible &&
+    // Compute shading runs after visibility has selected a winner. Conservative
+    // depth needs the forward raster pass so a recessed surface can reveal geometry.
+    if (!candidate.Program.Graph.WritesPixelDepthOffset &&
+        candidate.Program.VisMaterialEvalEligibility.Eligible &&
         candidate.Program.VisMaterialEvalCS.IsValid() &&
         candidate.Program.VisMaterialEvalLayoutHash32 != 0u) {
         native->VisMaterialEvalCSBytecode = candidate.Program.VisMaterialEvalCS;
@@ -579,6 +582,7 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
     auto result = ResolveShaderSurface(base,
         SurfaceEvaluation::MaterialGraph, generation.ID, generation.Program.BindingPlan, view, properties);
     if (auto* surface = std::get_if<ResolvedShaderSurface>(&result)) {
+        surface->Surface.EnablePOMPixelDepthOffset = generation.Program.Graph.WritesPixelDepthOffset;
         surface->Surface.RefractionEnabled = generation.Program.Graph.UsesRefraction;
         surface->Surface.SubsurfaceEnabled = generation.Program.Graph.UsesSubsurface;
         surface->Surface.AbsorptionEnabled = generation.Program.Graph.UsesAbsorptionOrDispersion;
@@ -622,6 +626,9 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
                         }
                     }
 
+                    // Keep the authored parameter through binding. Generated texture
+                    // symbols alone cannot identify HeightMap for dicing or shadows.
+                    if (texture.SlotName.empty()) texture.SlotName = hlslParamName;
                     for (const auto& iov : instanceTextureOverrides) {
                         if (!iov.ParameterName.empty() && !iov.TexturePath.empty() &&
                             (iov.ParameterName == texture.SlotName ||

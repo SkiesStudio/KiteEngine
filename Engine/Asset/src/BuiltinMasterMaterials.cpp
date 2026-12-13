@@ -261,6 +261,11 @@ namespace {
             ++fidelityId;
         }
 
+        doc.Nodes.push_back(MakeStaticSwitchNode(113u, "EnablePOMPixelDepthOffset", T::Float, false));
+        doc.Parameters.push_back({ "PixelDepthOffsetScale", MakeVal(T::Float, { 1.0f }) });
+        doc.Nodes.push_back(MakeParamRef(114u, "PixelDepthOffsetScale", T::Float));
+        doc.Nodes.push_back(MakeTypedNode(115u, "Multiply", { T::Float, T::Float }));
+
         // Connections: UV + POM
         doc.Connections.push_back({ { 20u, "uv" }, { 23u, "uv" } });
         doc.Connections.push_back({ { 21u, "value" }, { 23u, "tiling" } });
@@ -360,7 +365,11 @@ namespace {
         doc.Connections.push_back({ { 105u, "value" }, { 1u, "DisplacementCenter" } });
         doc.Connections.push_back({ { 29u, "worldDepthOffset" }, { 106u, "true" } });
         doc.Connections.push_back({ { 101u, "value" }, { 106u, "false" } });
-        doc.Connections.push_back({ { 106u, "result" }, { 1u, "PixelDepthOffset" } });
+        doc.Connections.push_back({ { 106u, "result" }, { 115u, "a" } });
+        doc.Connections.push_back({ { 114u, "value" }, { 115u, "b" } });
+        doc.Connections.push_back({ { 115u, "result" }, { 113u, "true" } });
+        doc.Connections.push_back({ { 101u, "value" }, { 113u, "false" } });
+        doc.Connections.push_back({ { 113u, "result" }, { 1u, "PixelDepthOffset" } });
     }
 
     MaterialGraphDocument BuildM_StandardPBR() {

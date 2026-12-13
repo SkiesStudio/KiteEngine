@@ -24,6 +24,7 @@
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIMaterialConstants.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -298,6 +299,106 @@ namespace {
                             "Graph overrides must win even at zero");
             }
 
+            // Exercise every public master parameter through two levels of inheritance.
+            namespace bounds = MaterialParameterBounds;
+            const std::map<std::string, std::pair<float,float>> ranges{
+                {"HeightScale",{bounds::MinHeightScale,bounds::MaxHeightScale}},
+                {"NormalStrength",{bounds::MinNormalStrength,bounds::MaxNormalStrength}},
+                {"DetailNormalStrength",{bounds::MinDetailNormalStrength,bounds::MaxDetailNormalStrength}},
+                {"Roughness",{bounds::MinScalarRoughness,bounds::MaxRoughness}},
+                {"ClearcoatRoughness",{bounds::MinClearcoatRoughness,bounds::MaxClearcoatRoughness}},
+                {"PixelDepthOffsetScale",{bounds::MinPixelDepthOffsetScale,bounds::MaxPixelDepthOffsetScale}},
+                {"ParallaxMinSteps",{float(bounds::MinParallaxSteps),float(bounds::MaxParallaxSteps)}},
+                {"ParallaxMaxSteps",{float(bounds::MinParallaxSteps),float(bounds::MaxParallaxSteps)}},
+                {"DisplacementMagnitude",{bounds::MinDisplacementMagnitude,bounds::MaxDisplacementMagnitude}},
+                {"EmissiveIntensity",{bounds::MinEmissionIntensity,bounds::MaxEmissionIntensity}},
+                {"SubsurfaceRadius",{bounds::MinSubsurfaceRadius,bounds::MaxSubsurfaceRadius}},
+                {"IOR",{bounds::MinRefractionIOR,bounds::MaxRefractionIOR}},
+                {"Thickness",{bounds::MinRefractionThickness,bounds::MaxRefractionThickness}},
+                {"UVOffset",{-1.f,1.f}}, {"UVTiling",{0.25f,8.f}}, {"DetailNormalTiling",{0.25f,8.f}},
+                {"WindFrequency",{0.f,8.f}}
+            };
+            size_t checkedParameters = 0, checkedSwitches = 0, checkedTextures = 0;
+            for (const auto& path : paths) {
+                const auto* master = BuiltinMasterMaterials::FindBuiltin(path);
+                if (!master) { ok = false; continue; }
+                MaterialInstanceDocument parent{}, child{};
+                parent.Identity = 900001;
+                parent.ParentMaterialPath = path;
+                parent.ParentMaterialUUID = master->Identity;
+                child.Identity = 900002;
+                child.ParentMaterialPath = "materials/parent.kiteasset";
+                child.ParentMaterialUUID = parent.Identity;
+                auto lookup = [&](std::string_view requested, UUID) {
+                    MaterialInstanceLoadedAsset asset{};
+                    asset.CanonicalPath = requested;
+                    if (requested == child.ParentMaterialPath) {
+                        asset.AssetKind = MaterialInstanceLoadedAsset::Kind::Instance;
+                        asset.IdentityUUID = parent.Identity;
+                        asset.Instance = parent;
+                    } else if (requested == path) {
+                        asset.AssetKind = MaterialInstanceLoadedAsset::Kind::Graph;
+                        asset.IdentityUUID = master->Identity;
+                        asset.Graph = *master;
+                    }
+                    return asset;
+                };
+                for (const auto& param : master->Parameters) {
+                    auto endpoint = [&](float v) {
+                        auto value = param.Default;
+                        std::fill(value.Components.begin(), value.Components.end(), v);
+                        return value;
+                    };
+                    const auto [minimum, maximum] = ranges.contains(param.Name) ? ranges.at(param.Name) : std::pair{0.f,1.f};
+                    parent.ScalarOverrides = {{param.Name, endpoint(maximum)}};
+                    child.ScalarOverrides.clear();
+                    auto verify = [&](const MaterialValue& expected) {
+                        ResolvedMaterialInstance resolved{};
+                        MaterialGraphDiagnostic diagnostic{};
+                        const bool valid = MaterialInstanceResolver::Resolve(child, "materials/child.kiteasset",
+                            lookup, resolved, &diagnostic);
+                        const auto& values = resolved.EffectiveScalarOverrides;
+                        return Check(valid && values.contains(param.Name) && values.at(param.Name) == expected,
+                                     master->Name + "." + param.Name + " inheritance " + diagnostic.Message);
+                    };
+                    ok &= verify(endpoint(maximum));
+                    for (const auto& value : {endpoint(minimum), param.Default, endpoint(maximum)}) {
+                        child.ScalarOverrides[param.Name] = value;
+                        ok &= verify(value);
+                    }
+                    ++checkedParameters;
+                }
+                parent.ScalarOverrides.clear();
+                child.ScalarOverrides.clear();
+                for (const auto& node : master->Nodes) {
+                    for (const auto& prop : node.Properties) {
+                        const auto* key = std::get_if<std::string>(&prop.Value);
+                        if (!key || key->empty()) continue;
+                        if (node.Type == "StaticSwitch" && prop.Name == "name")
+                            parent.StaticSwitchOverrides[*key] = true;
+                        if (prop.Name == "parameterName" && (node.Type == "TextureParameter2D" ||
+                            node.Type == "SampleTexture2DLOD" || node.Type == "ParallaxOcclusionMapping"))
+                            parent.TextureOverrides[*key] = "textures/parent.png";
+                    }
+                }
+                for (bool overrideChild : {false,true}) {
+                    if (overrideChild) {
+                        for (const auto& sw : parent.StaticSwitchOverrides) child.StaticSwitchOverrides[sw.first] = false;
+                        for (const auto& tex : parent.TextureOverrides) child.TextureOverrides[tex.first] = "textures/child.png";
+                    }
+                    ResolvedMaterialInstance resolved{};
+                    MaterialGraphDiagnostic diag{};
+                    const bool valid = MaterialInstanceResolver::Resolve(child,"materials/child.kiteasset",lookup,resolved,&diag);
+                    const auto& expected = overrideChild ? child : parent;
+                    ok &= Check(valid && resolved.EffectiveStaticSwitchOverrides == expected.StaticSwitchOverrides &&
+                        resolved.EffectiveTextureOverrides == expected.TextureOverrides,
+                        master->Name + " texture and switch inheritance " + diag.Message);
+                }
+                checkedSwitches += parent.StaticSwitchOverrides.size();
+                checkedTextures += parent.TextureOverrides.size();
+            }
+            std::cout << "[inheritance] masters=" << paths.size() << " parameters=" << checkedParameters
+                      << " switches=" << checkedSwitches << " textures=" << checkedTextures << "\n";
             const auto* stdDoc = BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kStandardPBR);
             ok &= Check(stdDoc != nullptr, "FindBuiltin M_StandardPBR");
             if (stdDoc) {
@@ -310,7 +411,7 @@ namespace {
                             "Standalone displacement must use red, never alpha");
                 MaterialHLSLSource defHlsl{}, fullHlsl{};
                 MaterialGraphDiagnostic diag{};
-                ok &= Check(MaterialGraphHLSL::Lower(*stdDoc, defHlsl, &diag) && defHlsl.Textures.empty() && !defHlsl.UsesDisplacement,
+                ok &= Check(MaterialGraphHLSL::Lower(*stdDoc, defHlsl, &diag) && defHlsl.Textures.empty() && !defHlsl.WritesPixelDepthOffset && !defHlsl.UsesDisplacement,
                             "M_StandardPBR default switches=false must emit 0 textures and UsesDisplacement=false");
 
                 auto enabledDoc = MaterialGraph::ApplyStaticSwitchOverrides(*stdDoc, {
@@ -318,10 +419,11 @@ namespace {
                     { "UseNormalMap", true },
                     { "UseORMMap", true },
                     { "EnableParallaxOcclusion", true },
+                    { "EnablePOMPixelDepthOffset", true },
                     { "EnableDisplacement", true },
                     { "FlipNormalY", true }
                 });
-                ok &= Check(MaterialGraphHLSL::Lower(enabledDoc, fullHlsl, &diag) && fullHlsl.UsesDisplacement &&
+                ok &= Check(MaterialGraphHLSL::Lower(enabledDoc, fullHlsl, &diag) && fullHlsl.UsesDisplacement && fullHlsl.WritesPixelDepthOffset &&
                             fullHlsl.Textures.size() >= 4u,
                             "M_StandardPBR enabled switches must emit textures + UsesDisplacement: " + diag.Message);
             }

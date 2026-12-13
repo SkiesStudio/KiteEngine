@@ -579,7 +579,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         const float ownerRefDepthZO = KiteAdjustDepthOwnerRefForTessellation(
             baseOwnerDepth, ownerApproxWorld, ownerCamPos, u_ResolveViewProjection,
             graphReliefMeta, graphRelief.ReliefParams.w * 1.2);
-        if (ownerRefDepthZO < rawSceneZ - 5e-4) {
+        if (KiteBehindDepthOwner(ownerRefDepthZO, rawSceneZ, isTessDisplaced || KiteReliefUsesTerrainAtlas(graphReliefMeta))) {
             WriteEmptyOrSkippedPixel(px, writeReceivers);
             return;
         }

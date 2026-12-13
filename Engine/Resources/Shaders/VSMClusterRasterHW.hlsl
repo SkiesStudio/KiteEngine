@@ -97,6 +97,7 @@ TextureCube                                 g_BindlessTexturesCube[KITE_BINDLESS
 Texture2D                                   g_BindlessTextures2D[]   : register(t2048, space9);
 SamplerState                                g_BindlessSamplers[]     : register(s2600, space9);
 #include "MaterialCollectionBindless.hlsli"
+#include "TerrainDisplacementCommon.hlsli"
 #endif
 
 #ifdef KITE_VSM_GRAPH_WPO
@@ -147,7 +148,11 @@ float3 VSMApplyOptionalDisplacement(GPUInstanceData inst,
     bool hasExplicitH = (relief.HeightMapAndMeta.z & 0x100000u) != 0u;
     bool useOrmH = (relief.HeightMapAndMeta.z & 0x200000u) != 0u;
     float h = dispCenter;
-    if (hasExplicitH && relief.HeightMapAndMeta.x != 0u) {
+    if ((relief.HeightMapAndMeta.z & 0x10000000u) != 0u) {
+        h = KiteTerrainHeight(texCoord, worldPos, dispCenter,
+            mat.TextureIndices0.x, mat.TextureIndices0.y, relief.HeightMapAndMeta.x, smpIdx,
+            mat.BaseColor, mat.SecondaryColor, mat.PBRParams, clamp(uint(round(mat.ExtraMaterial.x)), 1u, 8u));
+    } else if (hasExplicitH && relief.HeightMapAndMeta.x != 0u) {
         h = saturate(g_BindlessTextures2D[NonUniformResourceIndex(relief.HeightMapAndMeta.x)].SampleLevel(
             g_BindlessSamplers[NonUniformResourceIndex(smpIdx)], uv, 0.0).r);
     } else if (useOrmH && mat.TextureIndices0.z != 0u) {

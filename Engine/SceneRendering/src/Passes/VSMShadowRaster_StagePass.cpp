@@ -5,6 +5,7 @@
 #include <Kite/Log.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/MaterialTextureCache.hpp>
+#include "GraphDisplacementMaps.hpp"
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/ResolvedSurface.hpp>
 #include <Kite/RHI/RHIBarrier.hpp>
@@ -40,8 +41,12 @@ namespace Kite::Passes {
         const RHI::RHITexture* albedoPtr = (albedo && albedo->IsValid() && albedo->GetSRV()) ? albedo.get() : nullptr;
         const RHI::RHIResourceHandle albedoHandle = albedoPtr ? albedoPtr->GetHandle() : RHI::RHIResourceHandle{};
 
-        const auto heightSlot = mat.GetTexture(RHI::RHITextureSlot::Height);
-        const auto ormSlot = mat.GetTexture(RHI::RHITextureSlot::Roughness);
+        // GetTexture returns default roughness for unbound height. It must never
+        // take precedence over a real packed ORM, or displace a missing map.
+        const auto heightSlot = mat.HasTexture(RHI::RHITextureSlot::Height)
+            ? mat.GetTexture(RHI::RHITextureSlot::Height) : nullptr;
+        const auto ormSlot = mat.HasTexture(RHI::RHITextureSlot::Roughness)
+            ? mat.GetTexture(RHI::RHITextureSlot::Roughness) : nullptr;
         const bool hasExplicitHeight = (heightSlot && heightSlot->IsValid() && heightSlot->GetSRV());
         const bool useOrmHeight = !hasExplicitHeight && outDisplaced &&
                                   (desc.TextureMode == TextureMode::PackedORM || desc.PackORMHeightInAlpha ||
@@ -284,6 +289,22 @@ namespace Kite::Passes {
             paramHash ^= v;
             paramHash *= 1099511628211ull;
         };
+        const auto graphHeight = Detail::GraphHeightOverride(matData, m_Frame->MaterialTextures);
+        if (graphHeight) {
+            mixU64(graphHeight->GetHandle().Slot);
+            mixU64(graphHeight->GetHandle().Generation);
+        }
+        const auto heightUV = Detail::GraphHeightUV(matData);
+        if (hasDisp) {
+            for (int i = 0; i < 4; ++i) mixU64(std::bit_cast<uint32_t>(heightUV[i]));
+            mixU64(matData.ContentRevision);
+            for (const auto& ov : matData.ProceduralTextureOverrides) {
+                if (!ov.Texture || !ov.SlotName.starts_with("TerrainTess")) continue;
+                mixU64(ov.Texture->GetHandle().Slot);
+                mixU64(ov.Texture->GetHandle().Generation);
+                mixU64(ov.ContentRevision);
+            }
+        }
         mixU64(gen.ID);
         mixU64(native.VisMaterialEvalLayoutHash32);
         for (uint8_t b : paramBlock) {
@@ -344,8 +365,7 @@ namespace Kite::Passes {
 
         RHI::GPUBindlessMaterialRecord rec{};
         rec.BaseColor = matData.AlbedoColor;
-        rec.UVAndCoat = glm::vec4(matData.UVScale.x, matData.UVScale.y,
-                                  matData.UVOffset.x, matData.UVOffset.y);
+        rec.UVAndCoat = heightUV;
         rec.SheenAndSSS.w = isCutout ? alphaCutoff : 0.0f;
         rec.TextureIndices0 = {
             firstAlbedoIdx,
@@ -361,14 +381,30 @@ namespace Kite::Passes {
         };
         entry.MaterialBindless = hasDisp
             ? [&]() {
-                  const uint32_t hIdx = FindVSMGraphHeightTexIdx(surface->Textures, header, 8u);
+                  uint32_t hIdx = FindVSMGraphHeightTexIdx(surface->Textures, header, 8u);
+                  if (graphHeight) {
+                      const auto handle = reg.RegisterTextureHandle(*graphHeight);
+                      if (handle.IsValid()) {
+                          entry.ExtraTexBindless.push_back(handle);
+                          hIdx = reg.ResolveTexture2DIndex(handle);
+                      }
+                  }
                   RHI::GPUMaterialReliefRecord reliefRec = surface->Surface.ToBindlessReliefRecord(hIdx, hIdx >= 4u);
+                  if (hIdx >= 4u) reliefRec.HeightMapAndMeta.z |= RHI::kMaterialReliefFlagHasHeightTex;
                   if (matData.MaxDisplacementExtent > 1e-5f) {
                       reliefRec.ReliefParams.w = matData.MaxDisplacementExtent;
                       std::memcpy(&reliefRec.HeightMapAndMeta.y, &matData.DisplacementCenter, sizeof(float));
                   }
                   if ((reliefRec.HeightMapAndMeta.z & 0xFu) == 0u) {
                       reliefRec.HeightMapAndMeta.z = (reliefRec.HeightMapAndMeta.z & ~0xFu) | 2u;
+                  }
+                  if (!isCutout) {
+                      Detail::BindTerrainHeight(matData, rec, reliefRec, [&](const auto* texture) {
+                          const auto handle = reg.RegisterTextureHandle(*texture);
+                          if (!handle.IsValid()) return 0u;
+                          entry.ExtraTexBindless.push_back(handle);
+                          return reg.ResolveTexture2DIndex(handle);
+                      });
                   }
                   return reg.RegisterMaterialRecord(rec, reliefRec);
               }()

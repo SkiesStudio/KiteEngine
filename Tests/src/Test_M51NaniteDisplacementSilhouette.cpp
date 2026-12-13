@@ -5,6 +5,8 @@
 #include <Kite/RHIMeshRegistry.hpp>
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
 #include <map>
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/SceneRenderSettings.hpp>
@@ -432,7 +434,8 @@ namespace {
         std::vector<uint8_t> alphaRamp(64u * 64u * 4u, 0u);
         auto redRamp = alphaRamp;
         for (unsigned i = 0; i < 64u * 64u; ++i) {
-            alphaRamp[i*4+3] = redRamp[i*4] = uint8_t((i % 64u) * 255u / 63u);
+            alphaRamp[i*4+3] = uint8_t((i % 64u) * 250u / 63u);
+            redRamp[i*4] = uint8_t((i % 64u) * 255u / 63u);
             redRamp[i*4+3] = 255;
         }
         auto alphaHeight = UploadMipMappedRGBA8(device, 64u, 64u, "AlphaOnly", std::move(alphaRamp));
@@ -547,8 +550,15 @@ namespace {
         // 2. VSM Close-Range Clipmap-0 Displaced Shadow Silhouette
         {
             using ShadowDepth = std::map<size_t, std::vector<uint32_t>>;
-            ShadowDepth redZ, alphaZ, flatZ;
-            auto renderVSMShadow = [&](const auto& height, bool useTess, float dispMag, std::vector<uint32_t>& outPx) {
+            ShadowDepth redZ, alphaZ, flatZ, packedZ, legacyZ;
+            const char* uri = "materials/m52_shadow_graph.kiteasset";
+            auto& cache = renderer.GetCustomProgramCache();
+            const auto* master = BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kStandardPBR);
+            if (!master) return false;
+            cache.SetPublishedMaterialGraph(uri, MaterialGraph::ApplyStaticSwitchOverrides(*master, {{"EnableDisplacement", true}}));
+            enum class Route { Flat, Graph, Atlas };
+            Route route = Route::Flat;
+            auto renderVSMShadow = [&](const auto& height, bool useTess, float dispMag, std::vector<uint32_t>& outPx, bool packed = false) {
                 RHIMaterialDesc casterMd{};
                 casterMd.Name = "M51VSMDispCaster";
                 casterMd.TextureMode = TextureMode::SeparateMaps;
@@ -556,12 +566,18 @@ namespace {
                 casterMd.BaseColor = { 0.4f, 0.4f, 0.4f, 1.0f };
                 casterMd.Roughness = 0.8f;
                 casterMd.ReliefMode = useTess ? MaterialReliefMode::NaniteTessellation : MaterialReliefMode::None;
-                casterMd.UseHeightMap = true;
+                casterMd.UseHeightMap = !packed;
+                if (packed) {
+                    casterMd.TextureMode = TextureMode::PackedORM;
+                    casterMd.ShadingModel = RHIShadingModel::PackedORMTexturedPBR;
+                    casterMd.PackORMHeightInAlpha = true;
+                }
                 casterMd.DisplacementMagnitude = useTess ? dispMag : 0.0f;
                 casterMd.DisplacementCenter = 0.0f;
                 auto casterMat = std::make_shared<RHIMaterial>(casterMd);
                 casterMat->SetAlbedoTexture(whiteTex);
-                casterMat->SetHeightTexture(height);
+                if (packed) casterMat->SetRoughnessTexture(height);
+                else casterMat->SetHeightTexture(height);
 
                 RHIMaterialDesc recvMd{};
                 recvMd.Name = "M51VSMRecvMat";
@@ -594,10 +610,24 @@ namespace {
                 casterRMat.RHIMaterialAsset = casterMat;
                 casterRMat.ContentRevision = ++nextRev;
                 casterRMat.AlbedoColor = casterMd.BaseColor;
-                casterRMat.PatternMode = 5;
+                casterRMat.PatternMode = packed ? 6 : 5;
                 casterRMat.UsesDisplacement = useTess;
                 casterRMat.MaxDisplacementExtent = useTess ? dispMag : 0.0f;
                 casterRMat.DisplacementCenter = 0.0f;
+                if (route != Route::Flat) {
+                    casterRMat.RHIMaterialAsset.reset();
+                    casterRMat.MaterialPath = uri;
+                    casterRMat.UseMaterialGraph = true;
+                    casterRMat.GraphOverrides = {{"DisplacementMagnitude", RenderGraphOverrideType::Float, {dispMag}},
+                                                {"DisplacementCenter", RenderGraphOverrideType::Float, {0.f}}};
+                    if (route == Route::Graph) {
+                        casterRMat.ProceduralTextureOverrides = {{"HeightMap", height, nextRev}};
+                    } else {
+                        casterRMat.HasTerrainTessMetadata = true;
+                        casterRMat.ProceduralTextureOverrides = {{"TerrainTessHeightAtlas", height, nextRev},
+                                                               {"TerrainTessSplatAtlas", whiteTex, nextRev}};
+                    }
+                }
                 w.EmplaceMeshInstance(casterInst, std::move(casterRec), std::move(casterRMat));
 
                 RenderMeshRecord recvRec{};
@@ -637,7 +667,9 @@ namespace {
                 }
                 if (!device.WaitIdle() || !renderer.WasLastRenderSuccessful()) return false;
                 // Compare by virtual address. Physical tile allocation may differ across frames.
-                ShadowDepth* capture = !useTess ? &flatZ : height == redHeight ? &redZ :
+                ShadowDepth* capture = !useTess ? &flatZ :
+                                       packed ? (height == redHeight ? &legacyZ : &packedZ) :
+                                       height == redHeight ? &redZ :
                                        height == alphaHeight ? &alphaZ : nullptr;
                 if (capture) {
                     auto* manager = renderer.GetVSMManagerForTest();
@@ -652,29 +684,39 @@ namespace {
                 return ReadbackRGBA8(device, col, outPx);
             };
 
-            std::vector<uint32_t> shadowBase, shadowDisp, shadowRed, shadowAlpha;
+            std::vector<uint32_t> shadowBase, shadowDisp, shadowRed, shadowAlpha, shadowPacked, shadowLegacy;
             ok &= Check(renderVSMShadow(ridgeHeightTex, false, 0.0f, shadowBase) &&
                         renderVSMShadow(ridgeHeightTex, true, 0.28f, shadowDisp) &&
                         renderVSMShadow(redHeight, true, 0.28f, shadowRed) &&
-                        renderVSMShadow(alphaHeight, true, 0.28f, shadowAlpha),
+                        renderVSMShadow(alphaHeight, true, 0.28f, shadowPacked, true) &&
+                        renderVSMShadow(alphaHeight, true, 0.28f, shadowAlpha) &&
+                        renderVSMShadow(redHeight, true, 0.28f, shadowLegacy, true),
                         std::string(tag) + ": VSM displaced shadow renders failed");
-            if (shadowRed.size() != kW*kH || shadowAlpha.size() != kW*kH) return false;
-            size_t shared = 0, redDelta = 0, alphaDelta = 0;
+            if (shadowPacked.size() != kW*kH || shadowLegacy.size() != kW*kH || shadowRed.size() != kW*kH || shadowAlpha.size() != kW*kH) return false;
+            size_t shared = 0, redDelta = 0, alphaDelta = 0, packedDelta = 0, legacyDelta = 0;
             for (const auto& [address, baseline] : flatZ) {
-                if (!redZ.contains(address) || !alphaZ.contains(address)) continue;
+                if (!packedZ.contains(address) || !legacyZ.contains(address) || !redZ.contains(address) || !alphaZ.contains(address)) continue;
                 const auto& red = redZ.at(address);
                 const auto& alpha = alphaZ.at(address);
+                const auto& orm = packedZ.at(address);
+                const auto& legacy = legacyZ.at(address);
+                if (orm.size() != baseline.size() || legacy.size() != baseline.size()) return false;
                 if (red.size() != baseline.size() || alpha.size() != baseline.size()) return false;
                 for (size_t i = 0; i < baseline.size(); ++i) {
                     if (!baseline[i] || baseline[i] >= kVSMStandardZClearUInt) continue;
                     ++shared;
                     redDelta += red[i] != baseline[i];
+                    packedDelta += orm[i] != baseline[i];
+                    legacyDelta += legacy[i] != baseline[i];
                     alphaDelta += alpha[i] != baseline[i];
                 }
             }
             std::cout << "[depth] " << tag << " VSM shared=" << shared << " red=" << redDelta
-                      << " alpha=" << alphaDelta << "\n";
+                      << " alpha=" << alphaDelta << " packed=" << packedDelta << " legacy=" << legacyDelta << "\n";
             ok &= Check(shared && redDelta && !alphaDelta, "VSM light-space depth must follow red alone");
+            ok &= Check(packedDelta && !legacyDelta &&
+                        CountDarkReceiverPixels(shadowPacked, kW, 16u, kH) > CountDarkReceiverPixels(shadowLegacy, kW, 16u, kH),
+                        "Only packed ORM alpha should displace VSM depth and silhouette");
             const auto redCount = CountDarkReceiverPixels(shadowRed, kW, 16u, kH);
             const auto alphaCount = CountDarkReceiverPixels(shadowAlpha, kW, 16u, kH);
             std::cout << "[INFO] " << tag << " VSM ramp R=" << redCount << " A=" << alphaCount << "\n";
@@ -685,6 +727,29 @@ namespace {
                       << " -> " << darkDisp << ")\n";
             ok &= Check(darkBase > 50u && darkDisp > darkBase + 20u,
                         std::string(tag) + ": Close-range VSM shadow silhouette must grow under displacement");
+            for (auto probe : {Route::Graph, Route::Atlas}) {
+                route = probe;
+                redZ.clear();
+                alphaZ.clear();
+                if (!renderVSMShadow(redHeight, true, 0.28f, shadowRed) ||
+                    !renderVSMShadow(alphaHeight, true, 0.28f, shadowAlpha)) return false;
+                size_t active = 0, inactive = 0;
+                for (const auto& [address, base] : flatZ) {
+                    if (!redZ.contains(address) || !alphaZ.contains(address)) continue;
+                    const auto& r = redZ.at(address);
+                    const auto& a = alphaZ.at(address);
+                    if (r.size() != base.size() || a.size() != base.size()) return false;
+                    for (size_t i = 0; i < base.size(); ++i) {
+                        if (!base[i] || base[i] >= kVSMStandardZClearUInt) continue;
+                        active += r[i] != base[i];
+                        inactive += a[i] != base[i];
+                    }
+                }
+                std::cout << "[depth] " << tag << (route == Route::Graph ? " graph" : " atlas")
+                          << " red=" << active << " alpha=" << inactive << "\n";
+                ok &= Check(active && !inactive, "Graph/atlas shadow depth must follow red alone");
+            }
+            cache.ClearPublishedMaterialGraph(uri);
         }
 
         const uint64_t valEnd = GetRHIValidationErrorCount();

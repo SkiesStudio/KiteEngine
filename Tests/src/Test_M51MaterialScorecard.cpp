@@ -1,5 +1,6 @@
 #include <Kite/BuiltinMasterMaterials.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/EngineSubsystem.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/MaterialGraph.hpp>
@@ -562,6 +563,8 @@ namespace {
             return res;
         }
 
+        static constexpr const char* graphUri = "materials/m52_height_probe.kiteasset";
+        std::shared_ptr<RHITexture> graphHeight, terrainHeight = tex.TerrHeight;
         uint64_t tessRevision = 2;
         auto buildWorld = [&](bool syncedVariantB, uint64_t syncRevision) {
             RenderWorld world{};
@@ -605,6 +608,16 @@ namespace {
             matTess.UsesDisplacement = true;
             matTess.MaxDisplacementExtent = 0.28f;
             matTess.DisplacementCenter = 0.0f;
+            if (graphHeight) {
+                matTess.RHIMaterialAsset.reset();
+                matTess.MaterialPath = graphUri;
+                matTess.UseMaterialGraph = true;
+                matTess.ProceduralTextureOverrides = {{"HeightMap", graphHeight, tessRevision}};
+                matTess.UVScale = {1.f,1.f};
+                matTess.GraphOverrides = {{"UVTiling", RenderGraphOverrideType::Float2, {2.f,2.f}},
+                                          {"DisplacementMagnitude", RenderGraphOverrideType::Float, {0.28f}},
+                                          {"DisplacementCenter", RenderGraphOverrideType::Float, {0.0f}}};
+            }
             world.EmplaceMeshInstance(instTess, recTess, matTess);
 
             // 3. Terrain Sync VirtualSplat surface
@@ -634,7 +647,7 @@ namespace {
                 { "LayerAlbedoAtlas", syncedVariantB ? tex.TerrAlbedoB : tex.TerrAlbedoA, syncedVariantB ? 2ull : 1ull },
                 { "LayerNormalAtlas", tex.TerrNormal, 1ull },
                 { "LayerORMAtlas", tex.TerrORM, 1ull },
-                { "TerrainTessHeightAtlas", tex.TerrHeight, 1ull },
+                { "TerrainTessHeightAtlas", terrainHeight, syncRevision },
                 { "TerrainTessSplatAtlas", tex.Splat0, 1ull },
                 { "TerrainTessSplat1Atlas", tex.Splat1, 1ull }
             };
@@ -862,9 +875,18 @@ namespace {
                         !fallback.MatchesRoute(route, "VisibilityIndexedIndirect", false),
                         std::string(tag) + ": thumbnail must reject the requested visibility route");
 
+                }
+                {
                     // Compare identical tessellated grids. Raster differences against the
                     // non-tessellated route alone cannot establish which channel was read.
                     const auto original = tessMat;
+                    bool graph = false;
+                    if (source == 1) {
+                        const auto* master = BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kStandardPBR);
+                        if (!master) { res.Passed = false; return res; }
+                        renderer.GetCustomProgramCache().SetPublishedMaterialGraph(graphUri,
+                            MaterialGraph::ApplyStaticSwitchOverrides(*master, {{"EnableDisplacement", true}}));
+                    }
                     auto probe = [&](const char* name, bool packed, bool rampR, bool rampA,
                                      MaterialGeometryCapture& result) {
                         constexpr unsigned side = 64;
@@ -876,6 +898,9 @@ namespace {
                         auto map = UploadRGBA8TextureWithMips(device, side, side, pixels, name);
                         if (!map || !map->IsValid()) return false;
                         auto desc = tessDesc;
+                        // Graph instances without a flat RHI asset are two-sided in
+                        // GPUInstanceStream. Match raster state for the ramp controls.
+                        desc.CullMode = CullMode::None;
                         desc.UseHeightMap = !packed;
                         desc.PackORMHeightInAlpha = packed;
                         tessMat = std::make_shared<RHIMaterial>(desc);
@@ -884,27 +909,56 @@ namespace {
                         tessMat->SetRoughnessTexture(packed ? map : tex.PackedORM);
                         if (!packed) tessMat->SetHeightTexture(map);
                         ++tessRevision;
-                        single = buildWorld(false, 100ull);
+                        if (source == 2) terrainHeight = map;
+                        if (graph) graphHeight = map;
+                        single = buildWorld(false, 100ull + tessRevision);
                         instance = single.Meshes.at(source);
                         instance.WorldTransform = instance.PrevWorldTransform = glm::mat4(1.0f);
                         single.Meshes.assign(1, instance);
-                        path = opts.GeometryDir / tag / name;
+                        path = opts.GeometryDir / tag;
+                        if (source == 2 || graph) path /= graph ? "graph" : "atlas";
+                        path /= name;
                         return capture(true, result);
                     };
                     MaterialGeometryCapture flat, red, alpha, packed, missing;
-                    const bool ran = probe("flat", false, false, false, flat) &&
-                        probe("red", false, true, false, red) && probe("alpha", false, false, true, alpha) &&
-                        probe("packed", true, false, true, packed) && probe("legacy", true, true, false, missing);
-                    tessMat = original;
+                    auto ramps = [&]() {
+                        return probe("flat", false, false, false, flat) &&
+                               probe("red", false, true, false, red) && probe("alpha", false, false, true, alpha);
+                    };
                     auto silhouette = [&](const auto& sample) {
                         size_t count = 0;
                         for (size_t i = 0; i < flat.Depth.size(); ++i)
                             count += (sample.Depth[i] > 0) != (flat.Depth[i] > 0);
                         return count;
                     };
-                    res.Passed &= Check(ran && red.ProvesDisplacement(flat) && packed.ProvesDisplacement(flat) &&
-                        silhouette(red) && silhouette(packed) && flat.Depth == alpha.Depth && flat.Depth == missing.Depth,
-                        std::string(tag) + ": height channel depth or silhouette mismatch");
+                    auto checkRed = [&]() {
+                        return ramps() && red.ProvesDisplacement(flat) && silhouette(red) && flat.Depth == alpha.Depth;
+                    };
+                    if (source == 1) {
+                        res.Passed &= Check(checkRed() && probe("packed", true, false, true, packed) &&
+                            probe("legacy", true, true, false, missing) && packed.ProvesDisplacement(flat) &&
+                            silhouette(packed) && flat.Depth == missing.Depth, std::string(tag) + ": flat height mismatch");
+                        std::unordered_map<std::string, std::string> fingerprints;
+                        const auto selected = renderer.GetCustomProgramCache().SelectMaterialGraph(graphUri, device, fingerprints);
+                        if (!selected.Generation) {
+                            std::cerr << "[FAIL] height graph compilation: " << selected.Diagnostic << "\n";
+                            res.Passed = false;
+                            return res;
+                        }
+                        const auto& gen = *selected.Generation;
+                        std::cout << "[height graph] textures=" << gen.Textures.size()
+                                  << " bindings=" << gen.Program.BindingPlan.Textures.size()
+                                  << " warnings=" << gen.Program.Graph.Warnings.size() << "\n";
+                        const auto flatRedDepth = red.Depth;
+                        graph = true;
+                        res.Passed &= Check(checkRed() && flatRedDepth == red.Depth, std::string(tag) + ": graph height mismatch");
+                        renderer.GetCustomProgramCache().ClearPublishedMaterialGraph(graphUri);
+                        graphHeight.reset();
+                    } else {
+                        res.Passed &= Check(checkRed(), std::string(tag) + ": atlas height mismatch");
+                        terrainHeight = tex.TerrHeight;
+                    }
+                    tessMat = original;
                 }
             }
         }

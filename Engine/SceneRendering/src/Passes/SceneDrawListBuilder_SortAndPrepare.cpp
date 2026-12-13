@@ -201,10 +201,11 @@ namespace Kite::Passes {
             item.Stage1PipelineLease = {};
             item.Stage1FallbackBuiltinResourceIndex = UINT32_MAX;
             item.SkipStage1OrDepthPrepass = false;
-            const bool enablePDO = !item.UseCustomShader &&
+            const bool enablePDO = (!item.UseCustomShader || item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph) &&
                                    item.Surface.EnablePOMPixelDepthOffset &&
                                    (item.SurfaceType == SurfaceType::Opaque) &&
                                    item.DepthWrite;
+            item.SkipStage1OrDepthPrepass = enablePDO;
             const bool useStage1Item = stage1PassActive && item.DepthWrite && !enablePDO;
 
             if (item.IsSkinned) {

@@ -84,15 +84,18 @@ float3 KiteBlendNormalsRNM(float3 macroN, float3 microN) {
 
 // Analytical geometric specular anti-aliasing (Kaplanyan & Hill variance filter).
 // Safe across PS, CS, and RT shader profiles (caller supplies spatial dNdx/dNdy derivatives).
-float KiteApplyAnalyticalSpecularAA(float3 dNdx, float3 dNdy, float roughness, float strength) {
+float KiteApplySpecularVariance(float variance, float roughness, float strength) {
     float s = saturate(strength);
     if (s <= 1e-4) {
         return roughness;
     }
-    float variance = dot(dNdx, dNdx) + dot(dNdy, dNdy);
     float kernelRoughness2 = min(variance * (0.5 * s), 0.18 * s);
     float r2 = roughness * roughness;
     return clamp(sqrt(saturate(r2 + kernelRoughness2)), 0.04, 1.0);
+}
+
+float KiteApplyAnalyticalSpecularAA(float3 dNdx, float3 dNdy, float roughness, float strength) {
+    return KiteApplySpecularVariance(dot(dNdx, dNdx) + dot(dNdy, dNdy), roughness, strength);
 }
 
 #endif // KITE_SURFACE_NORMAL_COMMON_INCLUDED

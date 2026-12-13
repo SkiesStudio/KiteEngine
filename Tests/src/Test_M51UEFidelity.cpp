@@ -1,6 +1,8 @@
 #include <Kite/Components.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Material.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/MaterialComponentCodec.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
@@ -844,9 +846,142 @@ namespace {
                         std::string(tag) + ": TwoSidedFoliage back-lit transmission or parity failed");
         }
 
+        // Keep the same plane, mesh and sun direction for each pair.
+        {
+            auto& cache = renderer.GetCustomProgramCache();
+            const char* standard = "materials/m52_standard.kiteasset";
+            const char* leaf = "materials/m52_leaf.kiteasset";
+            cache.SetPublishedMaterialGraph(standard, *BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kStandardPBR));
+            cache.SetPublishedMaterialGraph(leaf, *BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kFoliage));
+            auto record = [&](bool foliage, float control, float inactive) {
+                RenderMaterialRecord m{};
+                m.UseMaterialGraph = true;
+                m.ContentRevision = ++nextRev;
+                m.MaterialPath = foliage ? leaf : standard;
+                m.GraphOverrides = {
+                    {foliage ? "TwoSidedFoliage" : "Specular", RenderGraphOverrideType::Float, {control}},
+                    {"Roughness", RenderGraphOverrideType::Float, {0.35f}}
+                };
+                if (foliage) {
+                    m.GraphOverrides.push_back({"WindStrength", RenderGraphOverrideType::Float, {0.0f}});
+                } else {
+                    m.GraphOverrides.push_back({"BaseColor", RenderGraphOverrideType::Float3, {0.04f,0.04f,0.04f}});
+                    for (auto field : {"HeightScale", "NormalStrength", "DetailNormalStrength", "POMSelfShadowStrength"})
+                        m.GraphOverrides.push_back({field, RenderGraphOverrideType::Float, {inactive}});
+                }
+                return m;
+            };
+            for (auto mode : {GeometryVisibilityMode::CPUForward, GeometryVisibilityMode::VisibilityIndexed}) {
+                auto capture = [&](bool foliage, float control, float inactive, float degrees, std::vector<uint32_t>& pixels) {
+                    RenderWorld world{};
+                    RenderMeshInstance inst{};
+                    inst.EntityID = 670u; inst.StableUUID = 670ull;
+                    const float a = glm::radians(degrees);
+                    glm::vec3 eye{0, 4*std::cos(a), 4*std::sin(a)};
+                    world.DirectionalLight = MakeSun({0,std::cos(a),-std::sin(a)}, 2.0f, 0.05f);
+                    if (foliage) {
+                        inst.WorldTransform = inst.PrevWorldTransform =
+                            glm::rotate(glm::mat4(1), glm::radians(90.0f), glm::vec3(1,0,0));
+                        eye = {0,0,4};
+                        world.DirectionalLight = MakeSun({0,0.12f,-0.992f},4,0.05f);
+                    }
+                    world.EmplaceMeshInstance(inst, smallPlaneRec, record(foliage,control,inactive));
+                    return renderView(world, eye, {}, mode, pixels) && pixels.size() == kW*kH;
+                };
+                std::vector<uint32_t> low, mid, high, inactive;
+                auto center = [&](const auto& pixels) { return MeasureRegion(pixels,kW,72,72,120,120); };
+                if (!capture(true,0,0,0,low) || !capture(true,1,0,0,high)) return false;
+                const double dark = center(low).MeanGreen, lit = center(high).MeanGreen;
+                std::cout << "[leaf] " << tag << " mode=" << int(mode) << " green=" << dark << " -> " << lit << "\n";
+                ok &= Check(lit > dark + 10, "Graph foliage transmission did not respond to backlight");
+                for (float angle : {10.f, 45.f, 65.f, 75.f, 82.f}) {
+                    if (!capture(false,0,0,angle,low) || !capture(false,0.5f,0,angle,mid) ||
+                        !capture(false,1,0,angle,high) || !capture(false,1,1,angle,inactive)) return false;
+                    const auto l = center(low).MeanLuma, m = center(mid).MeanLuma, h = center(high).MeanLuma;
+                    std::cout << "[plane] " << tag << " mode=" << int(mode) << " angle=" << angle
+                              << " Y=" << l << "/" << m << "/" << h << " inactive=" << (high != inactive) << "\n";
+                    ok &= Check(l < m && m < h && high == inactive, "Graph specular sweep or inactive feature changed");
+                }
+                auto pair = [&](bool swap, std::vector<uint32_t>& pixels) {
+                    RenderWorld world{};
+                    world.DirectionalLight = MakeSun({0,0.7f,-0.7f}, 3, 0.05f);
+                    for (unsigned i=0; i<2; ++i) {
+                        RenderMeshInstance inst{};
+                        inst.EntityID = 680u+i; inst.StableUUID = 680ull+i;
+                        inst.WorldTransform = inst.PrevWorldTransform = glm::scale(
+                            glm::translate(glm::mat4(1), glm::vec3(i ? 1.f : -1.f, 0, 0)), glm::vec3(0.2f));
+                        world.EmplaceMeshInstance(inst, smallPlaneRec, record(false, ((i != 0u) != swap) ? 1.f : 0.f, 0));
+                    }
+                    return renderView(world, {0,3,3}, {}, mode, pixels);
+                };
+                if (!pair(false,low) || !pair(true,high)) return false;
+                auto left = [&](const auto& px) { return MeasureRegion(px,kW,54,82,88,110).MeanLuma; };
+                auto right = [&](const auto& px) { return MeasureRegion(px,kW,104,82,138,110).MeanLuma; };
+                std::cout << "[pair] " << tag << " left=" << left(low) << "/" << left(high)
+                          << " right=" << right(low) << "/" << right(high) << "\n";
+                ok &= Check(left(low) < left(high) && right(low) > right(high), "Shared mesh overrides leaked");
+            }
+            cache.ClearPublishedMaterialGraph(standard);
+            cache.ClearPublishedMaterialGraph(leaf);
+        }
+
+        // Sample the same normal and AO fixtures through graph texture parameters.
+        {
+            auto& cache = renderer.GetCustomProgramCache();
+            const auto* master = BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kStandardPBR);
+            for (bool flipped : {false,true}) {
+                const char* path = flipped ? "materials/m52_flipped.kiteasset" : "materials/m52_maps.kiteasset";
+                cache.SetPublishedMaterialGraph(path, MaterialGraph::ApplyStaticSwitchOverrides(*master,
+                    {{"UseORMMap",true}, {"UseNormalMap",true}, {"FlipNormalY",flipped}}));
+            }
+            for (auto mode : {GeometryVisibilityMode::CPUForward, GeometryVisibilityMode::VisibilityIndexed}) {
+                auto sample = [&](bool flip, float normal, float micro, float aa, bool frequency, std::vector<uint32_t>& out) {
+                    RenderWorld world{};
+                    world.DirectionalLight = normal == 0 ? MakeSun({0.985f,0.174f,0},3.5f,0.1f) :
+                        frequency ? MakeSun({0,0.45f,-0.89f},5,0.1f) : MakeSun({0,0.35f,0.936f},3.2f,0.15f);
+                    RenderMeshInstance inst{};
+                    inst.EntityID = 690u; inst.StableUUID = 690ull;
+                    RenderMaterialRecord m{};
+                    m.UseMaterialGraph = true;
+                    m.MaterialPath = flip ? "materials/m52_flipped.kiteasset" : "materials/m52_maps.kiteasset";
+                    m.ContentRevision = ++nextRev;
+                    m.ProceduralTextureOverrides = {{"NormalMap",frequency ? hfNormalTex : slopedNormalTex,nextRev},
+                                                    {"ORMMap",lowAoOrmTex,nextRev}};
+                    m.GraphOverrides = {{"NormalStrength",RenderGraphOverrideType::Float,{normal}},
+                                        {"MicroShadowStrength",RenderGraphOverrideType::Float,{micro}},
+                                        {"SpecularAAStrength",RenderGraphOverrideType::Float,{aa}},
+                                        {"Roughness",RenderGraphOverrideType::Float,{frequency ? 0.17f : 1.f}},
+                                        {"UVTiling",RenderGraphOverrideType::Float2,{4,4}}};
+                    world.EmplaceMeshInstance(inst,planeRec,m);
+                    return renderView(world,frequency ? glm::vec3(0,2.5f,5.5f) : glm::vec3(0,3,3.5f),{},mode,out)
+                        && out.size() == kW*kH;
+                };
+                std::vector<uint32_t> a,b,c;
+                auto mean = [&](const auto& px) { return MeasureRegion(px,kW,48,48,144,144).MeanLuma; };
+                if (!sample(false,1,0,0,false,a) || !sample(true,1,0,0,false,b)) return false;
+                const auto delta = std::abs(mean(a)-mean(b));
+                if (!sample(false,0,0,0,false,a) || !sample(false,0,0.5f,0,false,b) ||
+                    !sample(false,0,1,0,false,c)) return false;
+                std::cout << "[maps] " << tag << " mode=" << int(mode) << " flip=" << delta
+                          << " micro=" << mean(a) << "/" << mean(b) << "/" << mean(c) << "\n";
+                ok &= Check(delta > 8 && mean(a) > mean(b) && mean(b) > mean(c), "Graph Normal Y or microshadow failed");
+                if (!sample(false,1,0,0,true,a) || !sample(false,1,0,0.25f,true,b) ||
+                    !sample(false,1,0,1,true,c)) return false;
+                std::cout << "[aa] " << tag << " mode=" << int(mode) << " endpointPSNR=" << ComputePSNR(a,c) << "\n";
+                ok &= Check(a != b && b != c && a != c, "Graph specular AA sweep failed");
+            }
+            cache.ClearPublishedMaterialGraph("materials/m52_flipped.kiteasset");
+            cache.ClearPublishedMaterialGraph("materials/m52_maps.kiteasset");
+        }
+
         // 6. POM PixelDepthOffset (SV_DepthLessEqual): recessed POM quad at y=0 exposes red ref quad at y=-0.05
         {
-            auto renderPDO = [&](bool enablePdo, std::vector<uint32_t>& px) {
+            const char* path = "materials/m52_pdo.kiteasset";
+            const auto* master = BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kStandardPBR);
+            renderer.GetCustomProgramCache().SetPublishedMaterialGraph(path, MaterialGraph::ApplyStaticSwitchOverrides(
+                *master, {{"EnableParallaxOcclusion",true}, {"EnablePOMPixelDepthOffset",true}}));
+            auto renderPDO = [&](bool enablePdo, std::vector<uint32_t>& px, bool graph = false,
+                                 GeometryVisibilityMode mode = GeometryVisibilityMode::CPUForward) {
                 RHIMaterialDesc pomDesc{};
                 pomDesc.Name = "M51POMPDO";
                 pomDesc.TextureMode = TextureMode::SeparateMaps;
@@ -878,6 +1013,14 @@ namespace {
                 RenderMeshInstance instA{}; instA.EntityID = 606u; instA.StableUUID = 606ull;
                 RenderMaterialRecord rmatA{}; rmatA.RHIMaterialAsset = pomMat; rmatA.ContentRevision = ++nextRev;
                 rmatA.AlbedoColor = pomDesc.BaseColor; rmatA.PatternMode = 5;
+                if (graph) {
+                    rmatA.RHIMaterialAsset.reset();
+                    rmatA.UseMaterialGraph = true;
+                    rmatA.MaterialPath = path;
+                    rmatA.ProceduralTextureOverrides = {{"HeightMap",valleyHeightTex,nextRev}};
+                    rmatA.GraphOverrides = {{"HeightScale", RenderGraphOverrideType::Float, {0.18f}},
+                                            {"PixelDepthOffsetScale", RenderGraphOverrideType::Float, {enablePdo ? 2.f : 0.f}}};
+                }
                 w.EmplaceMeshInstance(instA, planeRec, rmatA);
 
                 RenderMeshInstance instB{}; instB.EntityID = 607u; instB.StableUUID = 607ull;
@@ -887,7 +1030,7 @@ namespace {
                 rmatB.AlbedoColor = refDesc.BaseColor; rmatB.PatternMode = 3;
                 w.EmplaceMeshInstance(instB, planeRec, rmatB);
 
-                return renderView(w, { 0.0f, 3.5f, 2.5f }, { 0.0f, 0.0f, 0.0f }, GeometryVisibilityMode::CPUForward, px);
+                return renderView(w, { 0.0f, 3.5f, 2.5f }, { 0.0f, 0.0f, 0.0f }, mode, px);
             };
             std::vector<uint32_t> fOff, fOn;
             ok &= Check(renderPDO(false, fOff) && renderPDO(true, fOn),
@@ -900,6 +1043,18 @@ namespace {
                       << ") -> on=" << rgOn << " (R=" << mOn.MeanRed << ",G=" << mOn.MeanGreen << ")\n";
             ok &= Check(rgOn > rgOff + 80.0,
                         std::string(tag) + ": POM PixelDepthOffset must push depth below y=-0.05 to expose red ref quad");
+            if (!renderPDO(false,fOff,true) || !renderPDO(true,fOn,true)) return false;
+            auto redness = [&](const auto& px) {
+                auto region = MeasureRegion(px,kW,48,48,144,144);
+                return region.MeanRed - region.MeanGreen;
+            };
+            std::cout << "[pdo] " << tag << " graph=" << redness(fOff) << "/" << redness(fOn) << "\n";
+            ok &= Check(redness(fOn) > redness(fOff)+80, "Graph PDO must expose recessed reference");
+            if (!renderPDO(false,fOff,true,GeometryVisibilityMode::VisibilityIndexed) ||
+                !renderPDO(true,fOn,true,GeometryVisibilityMode::VisibilityIndexed)) return false;
+            std::cout << "[pdo] " << tag << " visibility=" << redness(fOff) << "/" << redness(fOn) << "\n";
+            ok &= Check(redness(fOn) > redness(fOff)+80, "Visibility view must route graph PDO to depth-writing raster");
+            renderer.GetCustomProgramCache().ClearPublishedMaterialGraph(path);
         }
 
         const uint64_t valEnd = GetRHIValidationErrorCount();

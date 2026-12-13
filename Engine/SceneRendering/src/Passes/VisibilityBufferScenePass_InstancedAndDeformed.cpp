@@ -1,4 +1,5 @@
 #include "VisibilityBufferScenePassInternal.hpp"
+#include "GraphDisplacementMaps.hpp"
 #include "../DAGAdmission.hpp"
 #include <Kite/MaterialTextureCache.hpp>
 #include <algorithm>
@@ -413,7 +414,9 @@ namespace Kite::Passes {
                 const float graphAlphaCutoff = (batchSurfType == SurfaceType::Cutout)
                     ? std::clamp(resolvedGraph.Surface.AlphaCutoff, 0.0f, 1.0f)
                     : 0.0f;
-                const uint32_t candHeightIdx = Detail::FindGraphCandidateHeightTexIdx(resolvedGraph.Textures, header, 8u);
+                uint32_t candHeightIdx = Detail::FindGraphCandidateHeightTexIdx(resolvedGraph.Textures, header, 8u);
+                if (auto height = Detail::GraphHeightOverride(batch.Material, fs.MaterialTextures))
+                    candHeightIdx = RegisterCachedBindlessTexture(reg, height.get());
                 GPUBindlessMaterialRecord gpRec{};
                 const GPUMaterialReliefRecord reliefRec = BuildGraphReliefRecord(
                     reg, resolvedGraph.Surface, candHeightIdx, &batch.Material, gpRec);
@@ -657,43 +660,16 @@ namespace Kite::Passes {
         const RenderMaterialRecord* srcMatRec,
         RHI::GPUBindlessMaterialRecord& outMatRec) {
         RHI::GPUMaterialReliefRecord reliefRec = surface.ToBindlessReliefRecord(candidateHeightTexIdx, candidateHeightTexIdx >= 4u);
+        // A graph may supply the height descriptor without an authored flat material.
+        if (candidateHeightTexIdx >= 4u) reliefRec.HeightMapAndMeta.z |= RHI::kMaterialReliefFlagHasHeightTex;
         if (srcMatRec) {
             if (srcMatRec->UsesDisplacement && srcMatRec->MaxDisplacementExtent > 1e-6f) {
+                outMatRec.UVAndCoat = Detail::GraphHeightUV(*srcMatRec);
                 reliefRec.ReliefParams.w = srcMatRec->MaxDisplacementExtent;
                 std::memcpy(&reliefRec.HeightMapAndMeta.y, &srcMatRec->DisplacementCenter, sizeof(float));
             }
-            const RHI::RHITexture* terrainHAtlas = nullptr;
-            const RHI::RHITexture* terrainSplat0 = nullptr;
-            const RHI::RHITexture* terrainSplat1 = nullptr;
-            for (const auto& pov : srcMatRec->ProceduralTextureOverrides) {
-                if (pov.SlotName == "TerrainTessHeightAtlas") terrainHAtlas = pov.Texture.get();
-                else if (pov.SlotName == "TerrainTessSplatAtlas") terrainSplat0 = pov.Texture.get();
-                else if (pov.SlotName == "TerrainTessSplat1Atlas") terrainSplat1 = pov.Texture.get();
-            }
-            if (terrainHAtlas && terrainSplat0) {
-                const uint32_t hIdx = RegisterCachedBindlessTexture(reg, terrainHAtlas);
-                const uint32_t s0Idx = RegisterCachedBindlessTexture(reg, terrainSplat0);
-                const uint32_t s1Idx = terrainSplat1 ? RegisterCachedBindlessTexture(reg, terrainSplat1) : 0u;
-                if (hIdx != 0u && s0Idx != 0u) {
-                    outMatRec.TextureIndices0.x = s0Idx;
-                    outMatRec.TextureIndices0.y = s1Idx;
-                    reliefRec.HeightMapAndMeta.x = hIdx;
-                    reliefRec.HeightMapAndMeta.z |= RHI::kMaterialReliefFlagTerrainAtlas;
-                    outMatRec.BaseColor = srcMatRec->HasTerrainTessMetadata
-                        ? srcMatRec->TerrainLayerTiling0 : glm::vec4(0.25f);
-                    outMatRec.SecondaryColor = srcMatRec->HasTerrainTessMetadata
-                        ? srcMatRec->TerrainLayerTiling1 : glm::vec4(0.25f);
-                    outMatRec.PBRParams = srcMatRec->HasTerrainTessMetadata
-                        ? srcMatRec->TerrainChunkSplatRect : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
-                    outMatRec.ExtraMaterial.x = 1.0f;
-                    for (const auto& gov : srcMatRec->GraphOverrides) {
-                        if (gov.Name == "LayerCount") {
-                            outMatRec.ExtraMaterial.x = gov.Value[0];
-                            break;
-                        }
-                    }
-                }
-            }
+            Detail::BindTerrainHeight(*srcMatRec, outMatRec, reliefRec,
+                [&](const auto* tex) { return RegisterCachedBindlessTexture(reg, tex); });
         }
         return reliefRec;
     }
@@ -706,13 +682,14 @@ namespace Kite::Passes {
         std::vector<uint8_t> paramBlock,
         const RHI::GPUMaterialReliefRecord& reliefRec,
         RHI::GPUBindlessMaterialRecord& inOutMatRec) {
-        const uint32_t paramHashPayload = (graphAlphaCutoff != 0.0f) ? 1u : 0u;
+        // Dicing uses both tiling components and offsets for textured surfaces.
+        const uint8_t shadingMode = reliefRec.ReliefParams.w > 1e-6f ? 5u : (graphAlphaCutoff != 0.0f ? 1u : 0u);
         inOutMatRec.SheenAndSSS.w = graphAlphaCutoff;
         inOutMatRec.TextureIndices1AndMeta = {
             0u,
             layoutHash32,
             RHI::PackBindlessMaterialMeta(RHI::RHIBindlessRegistry::SamplerAniso16xIndex,
-                paramHashPayload, static_cast<uint16_t>(texFlags)),
+                shadingMode, static_cast<uint16_t>(texFlags)),
             1u
         };
         const uint64_t paramHash = Detail::HashGraphParamContent(layoutHash32, paramBlock) ^

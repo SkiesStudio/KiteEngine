@@ -634,6 +634,14 @@ inline float3 KiteComputeHeightDerivedNormalTS_Bindless(
 }
 #endif
 
+// Reversed Z contracts with distance. A fixed 5e-4 bias can allow a
+// background triangle to overwrite a closer forward surface. Keep the
+// conservative displaced bound only for reconstructed micro-triangles.
+inline bool KiteBehindDepthOwner(float referenceZ, float sceneZ, bool displaced) {
+    const float epsilon = displaced ? 5e-4 : max(1e-6, abs(sceneZ) * 1e-4);
+    return referenceZ < sceneZ - epsilon;
+}
+
 // M51-C1: Displaced Nanite tessellation micro-triangles write true displaced reversed-Z
 // depths into SceneDepth while Visibility evaluate computes depth on the un-displaced base
 // triangle; bound the closest possible displaced position toward the camera before rejecting.

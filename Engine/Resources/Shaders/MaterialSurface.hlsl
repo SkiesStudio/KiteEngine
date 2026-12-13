@@ -251,7 +251,11 @@ struct VSInput {
     float4 Color : COLOR0;
 };
 struct PSInput {
+#ifdef KITE_GRAPH_WRITES_PDO
+    noperspective centroid float4 Position : SV_Position;
+#else
     float4 Position : SV_Position;
+#endif
     float3 WorldPos : POSITION0;
     float3 Normal : NORMAL0;
     float4 Tangent : TANGENT0;
@@ -419,7 +423,17 @@ float KiteResolveGraphOpacity(MaterialSurface surface) {
 #endif
 }
 
-ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace = true) {
+#ifdef KITE_GRAPH_WRITES_PDO
+#define KITE_GRAPH_DEPTH_PARAM , out float graphDepth : SV_DepthLessEqual
+#define KITE_GRAPH_DEPTH_ARG , graphDepth
+#define KITE_GRAPH_DEPTH_OUT , out float graphDepth
+#else
+#define KITE_GRAPH_DEPTH_PARAM
+#define KITE_GRAPH_DEPTH_ARG
+#define KITE_GRAPH_DEPTH_OUT
+#endif
+
+ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace KITE_GRAPH_DEPTH_OUT) {
     KiteSetGraphSurfaceContext(input, isFrontFace);
     MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
     const uint effectiveSurfaceType = KiteResolveGraphSurfaceType(surface);
@@ -454,6 +468,13 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace = true
     lightInput.WorldPos = (surface.PixelDepthOffset > 1e-5)
         ? (input.WorldPos - view * max(surface.PixelDepthOffset, 0.0))
         : input.WorldPos;
+#ifdef KITE_GRAPH_WRITES_PDO
+    graphDepth = input.Position.z;
+    if (surface.PixelDepthOffset > 1e-5) {
+        float4 displaced = mul(u_ViewProjection, float4(lightInput.WorldPos, 1.0));
+        if (displaced.w > 1e-6) graphDepth = min(graphDepth, saturate(displaced.z / displaced.w));
+    }
+#endif
     lightInput.PositionCS = input.Position;
     lightInput.Normal = normal;
     lightInput.ViewDir = view;
@@ -485,20 +506,20 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace = true
     return eval;
 }
 
-ReflectionSurfaceOutput EvaluateReflectionSurface(PSInput input, bool isFrontFace = true) {
-    ForwardSurfaceEval eval = EvaluateForwardSurface(input, isFrontFace);
+ReflectionSurfaceOutput EvaluateReflectionSurface(PSInput input, bool isFrontFace KITE_GRAPH_DEPTH_OUT) {
+    ForwardSurfaceEval eval = EvaluateForwardSurface(input, isFrontFace KITE_GRAPH_DEPTH_ARG);
     return MakeMaterialReflectionSurfaceOutput(eval.Color, eval.Environment, eval.Response, eval.Roughness, eval.ReflectionEnabled);
 }
 
-float4 PSMain(PSInput input, bool isFrontFace : SV_IsFrontFace) : SV_Target0 { return EvaluateForwardSurface(input, isFrontFace).Color; }
-ReflectionSurfaceOutput PSReflectionMain(PSInput input, bool isFrontFace : SV_IsFrontFace) { return EvaluateReflectionSurface(input, isFrontFace); }
-SubsurfaceSurfaceOutput PSSSSMain(PSInput input, bool isFrontFace : SV_IsFrontFace) {
-    ForwardSurfaceEval eval = EvaluateForwardSurface(input, isFrontFace);
+float4 PSMain(PSInput input, bool isFrontFace : SV_IsFrontFace KITE_GRAPH_DEPTH_PARAM) : SV_Target0 { return EvaluateForwardSurface(input, isFrontFace KITE_GRAPH_DEPTH_ARG).Color; }
+ReflectionSurfaceOutput PSReflectionMain(PSInput input, bool isFrontFace : SV_IsFrontFace KITE_GRAPH_DEPTH_PARAM) { return EvaluateReflectionSurface(input, isFrontFace KITE_GRAPH_DEPTH_ARG); }
+SubsurfaceSurfaceOutput PSSSSMain(PSInput input, bool isFrontFace : SV_IsFrontFace KITE_GRAPH_DEPTH_PARAM) {
+    ForwardSurfaceEval eval = EvaluateForwardSurface(input, isFrontFace KITE_GRAPH_DEPTH_ARG);
     return MakeSubsurfaceSurfaceOutput(eval.Color, eval.DiffuseSSS, eval.ControlSSS,
         eval.CrispSpecularAndEmissive, u_SubsurfaceObjectKey);
 }
-ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input, bool isFrontFace : SV_IsFrontFace) {
-    ForwardSurfaceEval eval = EvaluateForwardSurface(input, isFrontFace);
+ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input, bool isFrontFace : SV_IsFrontFace KITE_GRAPH_DEPTH_PARAM) {
+    ForwardSurfaceEval eval = EvaluateForwardSurface(input, isFrontFace KITE_GRAPH_DEPTH_ARG);
     return MakeReflectionSubsurfaceSurfaceOutput(eval.Color, eval.Environment, eval.Response, eval.Roughness,
         eval.ReflectionEnabled, eval.DiffuseSSS, eval.ControlSSS, eval.CrispSpecularAndEmissive, u_SubsurfaceObjectKey);
 }

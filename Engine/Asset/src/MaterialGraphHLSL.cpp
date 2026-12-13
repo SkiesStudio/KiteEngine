@@ -372,6 +372,58 @@ namespace {
         return true;
     }
 
+    std::pair<bool,float> TryStaticScalar(const MaterialGraphIR& ir,
+        const std::unordered_map<uint64_t, const MaterialIRNode*>& nodeMap,
+        const MaterialIRInput* pin, float fallback, bool* outIsParam) {
+        if (outIsParam) *outIsParam = false;
+        auto evalNodePin = [&](auto& self, const MaterialIRInput* p, int depth) -> std::pair<bool, float> {
+            if (!p || depth > 16) return { false, fallback };
+            if (!p->Connection) {
+                const float v = (p->Default && !p->Default->Components.empty()) ? p->Default->Components[0] : fallback;
+                return { true, v };
+            }
+            auto it = nodeMap.find(p->Connection->NodeID);
+            if (it == nodeMap.end()) return { false, fallback };
+            const MaterialIRNode& n = *it->second;
+            if (n.Type == "Constant") {
+                for (const auto& prop : n.Properties) {
+                    if (prop.first == "value" && std::holds_alternative<MaterialValue>(prop.second)) {
+                        const auto& mv = std::get<MaterialValue>(prop.second);
+                        if (!mv.Components.empty()) {
+                            return { true, mv.Components[0] };
+                        }
+                    }
+                }
+            } else if (n.Type == "ParameterRef") {
+                for (const auto& attr : n.Attributes) {
+                    if (attr.first == "parameter" && std::holds_alternative<std::string>(attr.second)) {
+                        const auto& paramName = std::get<std::string>(attr.second);
+                        for (const auto& param : ir.Parameters) {
+                            if (param.Name == paramName && !param.Default.Components.empty()) {
+                                if (outIsParam) *outIsParam = true;
+                                return { true, param.Default.Components[0] };
+                            }
+                        }
+                    }
+                }
+            } else if (n.Type == "StaticSwitch") {
+                bool takeTrue = false;
+                for (const auto& [pn, pv] : n.Properties) {
+                    if (pn == "defaultValue") {
+                        if (const auto* b = std::get_if<bool>(&pv)) takeTrue = *b;
+                        break;
+                    }
+                }
+                const std::string_view activeName = takeTrue ? "true" : "false";
+                for (const auto& sp : n.Inputs) {
+                    if (sp.Name == activeName) return self(self, &sp, depth + 1);
+                }
+            }
+            return { false, fallback };
+        };
+        return evalNodePin(evalNodePin, pin, 0);
+    }
+
     bool CollectDisplacementNodeIds(
         const MaterialGraphIR& ir,
         std::unordered_set<uint64_t>& outNodeIds,
@@ -418,54 +470,8 @@ namespace {
             return defVal;
         };
 
-        auto tryConstScalar = [&](const MaterialIRInput* pin, float fallback, bool* outIsParam = nullptr) -> std::pair<bool, float> {
-            if (outIsParam) *outIsParam = false;
-            auto evalNodePin = [&](auto& self, const MaterialIRInput* p, int depth) -> std::pair<bool, float> {
-                if (!p || depth > 16) return { false, fallback };
-                if (!p->Connection) {
-                    const float v = (p->Default && !p->Default->Components.empty()) ? p->Default->Components[0] : fallback;
-                    return { true, v };
-                }
-                auto it = nodeMap.find(p->Connection->NodeID);
-                if (it == nodeMap.end()) return { false, fallback };
-                const MaterialIRNode& n = *it->second;
-                if (n.Type == "Constant") {
-                    for (const auto& prop : n.Properties) {
-                        if (prop.first == "value" && std::holds_alternative<MaterialValue>(prop.second)) {
-                            const auto& mv = std::get<MaterialValue>(prop.second);
-                            if (!mv.Components.empty()) {
-                                return { true, mv.Components[0] };
-                            }
-                        }
-                    }
-                } else if (n.Type == "ParameterRef") {
-                    for (const auto& attr : n.Attributes) {
-                        if (attr.first == "parameter" && std::holds_alternative<std::string>(attr.second)) {
-                            const auto& paramName = std::get<std::string>(attr.second);
-                            for (const auto& param : ir.Parameters) {
-                                if (param.Name == paramName && !param.Default.Components.empty()) {
-                                    if (outIsParam) *outIsParam = true;
-                                    return { true, param.Default.Components[0] };
-                                }
-                            }
-                        }
-                    }
-                } else if (n.Type == "StaticSwitch") {
-                    bool takeTrue = false;
-                    for (const auto& [pn, pv] : n.Properties) {
-                        if (pn == "defaultValue") {
-                            if (const auto* b = std::get_if<bool>(&pv)) takeTrue = *b;
-                            break;
-                        }
-                    }
-                    const std::string_view activeName = takeTrue ? "true" : "false";
-                    for (const auto& sp : n.Inputs) {
-                        if (sp.Name == activeName) return self(self, &sp, depth + 1);
-                    }
-                }
-                return { false, fallback };
-            };
-            return evalNodePin(evalNodePin, pin, 0);
+        auto tryConstScalar = [&](const MaterialIRInput* pin, float fallback, bool* isParam = nullptr) {
+            return TryStaticScalar(ir, nodeMap, pin, fallback, isParam);
         };
 
         if (attrPin && !dispPin && !magPin) {
@@ -809,6 +815,22 @@ namespace {
             }
         }
         source.UsesSceneDepth = usesSceneDepth;
+        // Follow only the active static branch. A runtime parameter remains
+        // depth-capable even when its authored default is zero.
+        if (ir.SurfaceType == "Opaque" || ir.SurfaceType == "Cutout") {
+            for (const auto& node : ir.Nodes) {
+                if (node.ID != ir.OutputNode) continue;
+                for (const auto& pin : node.Inputs) {
+                    if (pin.Name != "PixelDepthOffset") continue;
+                    std::unordered_map<uint64_t, const MaterialIRNode*> nodes;
+                    for (const auto& n : ir.Nodes) nodes.emplace(n.ID, &n);
+                    bool dynamic = false;
+                    const auto [known, value] = TryStaticScalar(ir, nodes, &pin, 0.f, &dynamic);
+                    source.WritesPixelDepthOffset = dynamic || !known || value > 0.f;
+                }
+            }
+        }
+        if (source.WritesPixelDepthOffset) declarations << "#define KITE_GRAPH_WRITES_PDO 1\n";
         declarations << "#ifndef KITE_SAFE_NORMAL_DEFINED\n"
                      << "#define KITE_SAFE_NORMAL_DEFINED 1\n"
                      << "float3 KiteSafeNormal(float3 value, float3 fallback) {\n"
@@ -875,6 +897,7 @@ namespace {
         source.DisplacementCenterHint = dispCenterHint;
         std::ostringstream revisionKey;
         bool surfaceEmitted = false;
+        std::string normalVariance;
         for (const auto& node : ir.Nodes) {
             const auto* definition = definitions.Find(node.Type);
             const auto* lowering = lowerings.Find(node.Type);
@@ -1005,6 +1028,28 @@ namespace {
             source.NodeSources.emplace_back(node.ID, virtualSource);
             function << "#line 1 \"" << virtualSource << "\"\n" << emission.Statements;
             if (!emission.Statements.empty() && emission.Statements.back() != '\n') function << '\n';
+            // Resolve high-frequency normal variance at the graph's actual UV scale.
+            // Compute has no implicit derivatives. Reuse the propagated SampleGrad footprint.
+            if (emitBindlessCompute && texture && texture->ParameterName == "NormalMap" &&
+                node.Type == "TextureParameter2D" && inputUVGrads.contains("uv") &&
+                parameterSymbols.contains("SpecularAAStrength") && parameterSymbols.contains("NormalStrength")) {
+                const auto& [dx, dy] = inputUVGrads.at("uv");
+                const auto slot = texture->Binding;
+                const auto suffix = std::to_string(slot / 4) + "." + "xyzw"[slot % 4];
+                const std::string sample = "g_BindlessTextures2D[NonUniformResourceIndex(mg_BindlessTex" +
+                    suffix + ")].SampleGrad(g_BindlessSamplers[NonUniformResourceIndex(mg_BindlessSmp" + suffix + ")], ";
+                const std::string strength = parameterSymbols.at("NormalStrength");
+                normalVariance = nodeTemp + "_variance";
+                function << "    float " << normalVariance << " = 0.0;\n"
+                         << "    if (" << parameterSymbols.at("SpecularAAStrength") << " > 1e-4) {\n"
+                         << "        float3 baseN = KiteDecodeTangentNormal(" << nodeTemp << ".rg, " << strength << ", false);\n";
+                for (const auto& step : {dx, dy}) {
+                    function << "        { float3 dn = KiteDecodeTangentNormal(" << sample << "(" << inputs.at("uv")
+                             << ") + (" << step << "), " << dx << ", " << dy << ").rg, " << strength
+                             << ", false) - baseN; " << normalVariance << " += dot(dn, dn); }\n";
+                }
+                function << "    }\n";
+            }
             if (emission.Outputs.size() != node.Outputs.size()) Fail("MG_HLSL_OUTPUT", "Lowering output count differs from node signature", node.ID);
             for (const auto& [name, type] : node.Outputs) {
                 const auto expression = emission.Outputs.find(name);
@@ -1289,6 +1334,10 @@ namespace {
             } else if (!emission.Surface.empty()) Fail("MG_HLSL_SURFACE", "Only the surface output can emit surface fields", node.ID);
         }
         if (!surfaceEmitted) Fail("MG_HLSL_SURFACE", "No surface was lowered");
+        if (!normalVariance.empty()) {
+            function << "    surface.Roughness = KiteApplySpecularVariance(" << normalVariance
+                     << ", surface.Roughness, surface.SpecularAAStrength);\n";
+        }
         function << "    return surface;\n}\n";
 
         // Emit shared KiteEvaluateWPO subgraph

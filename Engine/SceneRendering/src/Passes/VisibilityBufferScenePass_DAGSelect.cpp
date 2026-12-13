@@ -1,4 +1,5 @@
 #include "VisibilityBufferScenePassInternal.hpp"
+#include "GraphDisplacementMaps.hpp"
 #include "../DAGAdmission.hpp"
 #include <Kite/MaterialTextureCache.hpp>
 #include <Kite/ViewRequest.hpp>
@@ -513,11 +514,15 @@ namespace Kite::Passes {
                 const float graphAlphaCutoff = (item.SurfaceType == SurfaceType::Cutout)
                     ? std::clamp(item.Surface.AlphaCutoff, 0.0f, 1.0f)
                     : 0.0f;
-                const uint32_t candHeightIdx = Detail::FindGraphCandidateHeightTexIdx(item.TextureRequests, header, 8u);
+                uint32_t candHeightIdx = Detail::FindGraphCandidateHeightTexIdx(item.TextureRequests, header, 8u);
                 const RenderMaterialRecord* srcMatPtr =
                     (!isDeformedSkin && b.FrameState->World && item.WorldMeshIndex < b.FrameState->World->Meshes.size())
                     ? &b.FrameState->World->GetMaterialRecord(b.FrameState->World->Meshes[item.WorldMeshIndex])
                     : nullptr;
+                if (const auto* material = srcMatPtr; material) {
+                    if (auto height = Detail::GraphHeightOverride(*material, b.FrameState->MaterialTextures))
+                        candHeightIdx = m_Owner->RegisterCachedBindlessTexture(reg, height.get());
+                }
                 GPUBindlessMaterialRecord matRec{};
                 const GPUMaterialReliefRecord reliefRec = m_Owner->BuildGraphReliefRecord(
                     reg, item.Surface, candHeightIdx, srcMatPtr, matRec);
