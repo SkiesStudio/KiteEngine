@@ -3941,6 +3941,12 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM51MaterialParallaxParityTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 360)
+add_test(
+    NAME M52POMBudgetTests_GPU
+    COMMAND KiteM51MaterialParallaxParityTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M52POMBudgetTests_GPU PROPERTIES LABELS "material;gpu;m52;validation" TIMEOUT 360)
 
 add_executable(KiteM51UEFidelityTests
     src/Test_M51UEFidelity.cpp

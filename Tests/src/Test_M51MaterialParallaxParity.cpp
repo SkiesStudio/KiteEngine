@@ -570,6 +570,7 @@ namespace {
         std::shared_ptr<RHITexture> Normal;
         std::shared_ptr<RHITexture> PackedORM;
         std::shared_ptr<RHITexture> ExplicitHeight;
+        std::shared_ptr<RHITexture> OpaqueLegacyORM;
     };
 
     SyntheticReliefMaps BuildSyntheticReliefMaps(RHIDevice& device) {
@@ -578,6 +579,7 @@ namespace {
         std::vector<uint8_t> albedo(kSize * kSize * 4u, 255u);
         std::vector<uint8_t> normal(kSize * kSize * 4u, 255u);
         std::vector<uint8_t> orm(kSize * kSize * 4u, 255u);
+        std::vector<uint8_t> legacyOrm(kSize * kSize * 4u, 255u);
         std::vector<uint8_t> explicitH(kSize * kSize * 4u, 255u);
 
         auto evalHeight = [](float u, float v) -> float {
@@ -626,6 +628,11 @@ namespace {
                 orm[idx + 2u] = 0u;
                 orm[idx + 3u] = packedHByte;
 
+                legacyOrm[idx + 0u] = orm[idx + 0u];
+                legacyOrm[idx + 1u] = orm[idx + 1u];
+                legacyOrm[idx + 2u] = 0u;
+                legacyOrm[idx + 3u] = 255u; // KITE_ORM_ALPHA_HEIGHT_SENTINEL -> absent height
+
                 // Explicit HeightMap (.r == hC, matching ORM.a inverse decode [0..250]/255)
                 const uint8_t hByte = toByte(static_cast<float>(packedHByte) / 250.0f);
                 explicitH[idx + 0u] = hByte;
@@ -640,6 +647,7 @@ namespace {
         maps.Normal = UploadRGBA8Tex(device, kSize, kSize, normal, "M51SynNormal");
         maps.PackedORM = UploadRGBA8Tex(device, kSize, kSize, orm, "M51SynORM");
         maps.ExplicitHeight = UploadRGBA8Tex(device, kSize, kSize, explicitH, "M51SynHeight");
+        maps.OpaqueLegacyORM = UploadRGBA8Tex(device, kSize, kSize, legacyOrm, "M52SynLegacyORM");
         return maps;
     }
 
@@ -777,7 +785,7 @@ namespace {
                               const glm::vec3& target,
                               GeometryVisibilityMode mode,
                               std::vector<uint32_t>& pixels) {
-            PerspectiveCamera cam(50.0f, 1.0f, 0.1f, 100.0f);
+            PerspectiveCamera cam(50.0f, 1.0f, 0.1f, 500.0f);
             cam.SetViewMatrix(glm::lookAt(eye, target, { 0.0f, 1.0f, 0.0f }), eye);
             SceneRenderSettings settings = Kite::TestSupport::MakeMinimalRenderSettings();
             settings.GeometryRouteMode = mode;
@@ -920,6 +928,102 @@ namespace {
                                 std::string(tag) + ": MaterialGraph POM Forward vs VisBuffer PSNR < 45 dB");
 
             FileSystem::SetAssetDirectory(prevAssetDir);
+        }
+
+        // 4. R14 POM fast path + projected-size distance ramp + pass p95 comparison
+        {
+            auto makeMaterialWorld = [&](MaterialReliefMode rmode,
+                                         bool useExplicitHeight,
+                                         bool useLegacyORM,
+                                         float heightScale,
+                                         uint64_t rev) {
+                RHIMaterialDesc md{};
+                md.Name = "M52POMBudgetMat";
+                md.TextureMode = TextureMode::PackedORM;
+                md.ShadingModel = RHIShadingModel::PackedORMTexturedPBR;
+                md.BaseColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+                md.Roughness = 0.75f;
+                md.Metallic = 0.0f;
+                md.UVScale = { 16.0f, 16.0f };
+                md.NormalStrength = 1.0f;
+                md.ReliefMode = rmode;
+                md.HeightScale = heightScale;
+                md.ParallaxMinSteps = 8;
+                md.ParallaxMaxSteps = 32;
+                md.ParallaxReferencePlane = 0.5f;
+                md.POMSelfShadowStrength = 0.85f;
+                md.PackORMHeightInAlpha = (rmode == MaterialReliefMode::ParallaxOcclusion) && !useExplicitHeight;
+                md.UseHeightMap = useExplicitHeight;
+                auto mat = std::make_shared<RHIMaterial>(md);
+                mat->SetAlbedoTexture(maps.Albedo);
+                mat->SetNormalTexture(maps.Normal);
+                mat->SetRoughnessTexture(useLegacyORM ? maps.OpaqueLegacyORM : maps.PackedORM);
+                if (useExplicitHeight) {
+                    mat->SetHeightTexture(maps.ExplicitHeight);
+                }
+
+                RenderWorld world{};
+                RenderDirectionalLight sun{};
+                sun.Direction = glm::normalize(glm::vec3(0.95f, 0.22f, 0.22f));
+                sun.Color = { 1.0f, 0.98f, 0.94f };
+                sun.Intensity = 3.2f;
+                sun.AmbientIntensity = 0.25f;
+                sun.CastsShadows = false;
+                world.DirectionalLight = sun;
+
+                RenderMeshRecord planeRec{};
+                planeRec.NativeMesh = plane;
+                planeRec.NativeView = plane->CaptureView();
+                RenderMeshInstance inst{};
+                inst.EntityID = 520u;
+                inst.StableUUID = 520ull;
+                inst.WorldTransform = glm::mat4(1.0f);
+                inst.PrevWorldTransform = glm::mat4(1.0f);
+                RenderMaterialRecord matRec{};
+                matRec.RHIMaterialAsset = mat;
+                matRec.ContentRevision = rev;
+                matRec.AlbedoColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+                matRec.UVScale = { 16.0f, 16.0f };
+                matRec.PatternMode = 6;
+                world.EmplaceMeshInstance(inst, planeRec, matRec);
+                return world;
+            };
+
+            const glm::vec3 nearEye{ 0.0f, 2.8f, 4.0f };
+            const glm::vec3 farEye{ 0.0f, 140.0f, 200.0f };
+            const glm::vec3 target{ 0.0f, 0.0f, 0.0f };
+            const RenderWorld wFlat = makeMaterialWorld(MaterialReliefMode::None, false, true, 0.0f, 201ull);
+            const RenderWorld wZeroScale = makeMaterialWorld(MaterialReliefMode::ParallaxOcclusion, true, false, 0.0f, 202ull);
+            const RenderWorld wSentinel = makeMaterialWorld(MaterialReliefMode::ParallaxOcclusion, false, true, 0.05f, 203ull);
+            const RenderWorld wPom = makeMaterialWorld(MaterialReliefMode::ParallaxOcclusion, true, false, 0.05f, 204ull);
+
+            std::vector<uint32_t> pxFlatNear, pxZeroNear, pxSentNear, pxPomNear, pxFlatFar, pxPomFar;
+            out.Passed &= Check(renderView(wFlat, nearEye, target, GeometryVisibilityMode::VisibilityIndexed, pxFlatNear),
+                                std::string(tag) + ": R14 flat near failed");
+            out.Passed &= Check(renderView(wZeroScale, nearEye, target, GeometryVisibilityMode::VisibilityIndexed, pxZeroNear),
+                                std::string(tag) + ": R14 zero-heightScale fast path failed");
+            out.Passed &= Check(renderView(wSentinel, nearEye, target, GeometryVisibilityMode::VisibilityIndexed, pxSentNear),
+                                std::string(tag) + ": R14 missing-height ORM.a=255 fast path failed");
+            out.Passed &= Check(renderView(wPom, nearEye, target, GeometryVisibilityMode::VisibilityIndexed, pxPomNear),
+                                std::string(tag) + ": R14 POM near failed");
+            out.Passed &= Check(renderView(wFlat, farEye, target, GeometryVisibilityMode::VisibilityIndexed, pxFlatFar),
+                                std::string(tag) + ": R14 flat far failed");
+            out.Passed &= Check(renderView(wPom, farEye, target, GeometryVisibilityMode::VisibilityIndexed, pxPomFar),
+                                std::string(tag) + ": R14 POM far failed");
+
+            const double zeroVsFlatPsnr = ComputePSNRRGBA8(pxFlatNear, pxZeroNear);
+            const double sentVsFlatPsnr = ComputePSNRRGBA8(pxFlatNear, pxSentNear);
+            const double nearPomVsFlatPsnr = ComputePSNRRGBA8(pxFlatNear, pxPomNear);
+            const double farPomVsFlatPsnr = ComputePSNRRGBA8(pxFlatFar, pxPomFar);
+            std::cout << "[INFO] " << tag << " R14 FastPaths: ZeroScaleVsFlat=" << zeroVsFlatPsnr
+                      << " dB, SentinelVsFlat=" << sentVsFlatPsnr
+                      << " dB | Ramp NearPomVsFlat=" << nearPomVsFlatPsnr
+                      << " dB, FarPomVsFlat=" << farPomVsFlatPsnr << " dB\n";
+
+            out.Passed &= Check(zeroVsFlatPsnr >= 90.0 && sentVsFlatPsnr >= 90.0,
+                                std::string(tag) + ": R14 zero-scale / missing-height fast path must match flat baseline");
+            out.Passed &= Check(nearPomVsFlatPsnr < 45.0 && farPomVsFlatPsnr >= 90.0,
+                                std::string(tag) + ": R14 POM must activate near and cleanly fade to flat at far distance");
         }
 
         const uint64_t valEnd = GetRHIValidationErrorCount();

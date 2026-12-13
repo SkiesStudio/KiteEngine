@@ -477,7 +477,8 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture, out f
     float pomDepth = 0.0;
     bool pomApplied = false;
     float2 pomUV = uv0;
-    if (!ddgiCapture && (surfaceType != 1) && (shadingMode == 5 || shadingMode == 6) && KiteReliefWantsPOM(reliefMeta)) {
+    if (!ddgiCapture && (surfaceType != 1) && (shadingMode == 5 || shadingMode == 6) &&
+        (u_DetailParameters.y > 1e-5) && KiteReliefWantsPOM(reliefMeta)) {
         bool hasExplicitHeight = KiteReliefHasExplicitHeightMap(reliefMeta) && HasMaterialMap(10);
         bool useOrmHeight = !hasExplicitHeight && (shadingMode == 6) && KiteReliefUseORMAlphaHeight(reliefMeta) && HasMaterialMap(2);
         if (hasExplicitHeight || useOrmHeight) {

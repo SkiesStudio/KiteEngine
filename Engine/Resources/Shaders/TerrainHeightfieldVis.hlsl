@@ -314,8 +314,8 @@ void EvaluateTerrainSurfaceData(
         float layerShadow = 1.0;
         bool layerPomOk = false;
         if (hasOrmArr && topW[k] > 0.05 && layerPomFade > 0.01) {
-            layerPomOk = KiteEvaluateTerrainArrayLayerPOM(
-                g_ORMArray, g_AnisoWrap, uvNear, layerF,
+            layerPomOk = KiteEvaluateTerrainArrayLayerPOMBounded(
+                g_ORMArray, g_AnisoWrap, uvNear, dX.xz * ts, dY.xz * ts, layerF,
                 layerPomDeltaUV, layerPomFade, geomN, sunDirWS, 0.65,
                 pomUVOffset, layerHitH, layerShadow);
             if (layerPomOk) {

@@ -560,6 +560,7 @@ void EvalVisMaterialProperties(
         uint reliefMeta = relief.HeightMapAndMeta.z;
         if (((texFlags & KITE_VIS_MAT_FLAG_CUTOUT) == 0u) &&
             (shadingMode == 5u || shadingMode == 6u) &&
+            (relief.ReliefParams.x > 1e-5) &&
             KiteReliefWantsPOM(reliefMeta)) {
             bool hasExplicitHeight = KiteReliefHasExplicitHeightMap(reliefMeta);
             bool useOrmHeight = !hasExplicitHeight && (shadingMode == 6u) && KiteReliefUseORMAlphaHeight(reliefMeta) &&

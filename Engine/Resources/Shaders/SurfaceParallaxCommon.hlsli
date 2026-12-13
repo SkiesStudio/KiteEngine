@@ -145,6 +145,31 @@ void KiteBuildParallaxTBN(
     outB = normalize(cross(outGeomN, outT)) * (worldTangent.w < 0.0 ? -1.0 : 1.0);
 }
 
+float KiteComputeProjectedParallaxPixels(
+    float2 deltaUV,
+    float2 uvDX,
+    float2 uvDY) {
+    float det = uvDX.x * uvDY.y - uvDX.y * uvDY.x;
+    if (abs(det) > 1e-10) {
+        float px = (deltaUV.x * uvDY.y - deltaUV.y * uvDY.x) / det;
+        float py = (-deltaUV.x * uvDX.y + deltaUV.y * uvDX.x) / det;
+        return length(float2(px, py));
+    }
+    float uvFootprint = max(length(uvDX), length(uvDY));
+    return (uvFootprint > 1e-6) ? (length(deltaUV) / uvFootprint) : 1e4;
+}
+
+uint KiteComputeParallaxShadowTapCount(
+    float2 lightDeltaUV,
+    float2 uvDX,
+    float2 uvDY) {
+    float shadowProjPx = KiteComputeProjectedParallaxPixels(lightDeltaUV, uvDX, uvDY);
+    if (shadowProjPx < 0.35) {
+        return 0u;
+    }
+    return clamp(uint(ceil(shadowProjPx * 0.75)), 1u, 4u);
+}
+
 bool KiteSetupParallaxRay(
     float2 uv0,
     float heightScale,
@@ -161,6 +186,16 @@ bool KiteSetupParallaxRay(
     out float3 outT,
     out float3 outB,
     out float3 outGeomN) {
+    outBaseUV = uv0;
+    outParallaxDir = float2(0.0, 0.0);
+    outSteps = 2u;
+    outActiveFade = 0.0;
+    outT = float3(1.0, 0.0, 0.0);
+    outB = float3(0.0, 1.0, 0.0);
+    outGeomN = float3(0.0, 1.0, 0.0);
+    if (heightScale <= 1e-5) {
+        return false;
+    }
     KiteBuildParallaxTBN(geomNWS, tangentWS, outGeomN, outT, outB);
     float3 safeV = KiteParallaxSafeNormalize(viewDirWS, outGeomN);
     if (dot(outGeomN, safeV) < 0.0) {
@@ -176,14 +211,52 @@ bool KiteSetupParallaxRay(
     uint sMax = clamp(maxSteps, sMin, 64u);
     outSteps = clamp(uint(round(lerp(float(sMax), float(sMin), saturate(abs(viewTS.z))))), 2u, 64u);
     if (clampedScale <= 1e-5 || outActiveFade <= 1e-4) {
-        outBaseUV = uv0;
-        outParallaxDir = float2(0.0, 0.0);
         return false;
     }
     float safeViewZ = max(abs(viewTS.z), 0.18);
     outParallaxDir = -viewTS.xy / safeViewZ * clampedScale;
     outBaseUV = uv0 - outParallaxDir * (1.0 - clampedRef);
     return true;
+}
+
+bool KiteSetupParallaxRayBounded(
+    float2 uv0,
+    float2 uvDX,
+    float2 uvDY,
+    float heightScale,
+    float refPlane,
+    uint minSteps,
+    uint maxSteps,
+    float3 viewDirWS,
+    float3 geomNWS,
+    float4 tangentWS,
+    out float2 outBaseUV,
+    out float2 outParallaxDir,
+    out uint   outSteps,
+    out float  outActiveFade,
+    out float3 outT,
+    out float3 outB,
+    out float3 outGeomN) {
+    if (!KiteSetupParallaxRay(
+            uv0, heightScale, refPlane, minSteps, maxSteps, viewDirWS, geomNWS, tangentWS,
+            outBaseUV, outParallaxDir, outSteps, outActiveFade, outT, outB, outGeomN)) {
+        return false;
+    }
+    float projPx = KiteComputeProjectedParallaxPixels(outParallaxDir, uvDX, uvDY);
+    if (projPx < 0.25) {
+        outBaseUV = uv0;
+        outParallaxDir = float2(0.0, 0.0);
+        outActiveFade = 0.0;
+        return false;
+    }
+    float projFade = smoothstep(0.25, 1.0, projPx);
+    outActiveFade *= projFade;
+    outParallaxDir *= projFade;
+    outBaseUV = uv0 - outParallaxDir * (1.0 - clamp(refPlane, 0.0, 1.0));
+    uint sMax = clamp(maxSteps, clamp(minSteps, 2u, 64u), 64u);
+    uint projSteps = clamp(uint(ceil(projPx * 2.0)), 2u, sMax);
+    outSteps = min(outSteps, projSteps);
+    return outActiveFade > 1e-4;
 }
 
 void KiteFinalizeParallaxHit(
@@ -220,7 +293,7 @@ bool KiteSetupParallaxShadowRay(
     outLightDeltaUV = float2(0.0, 0.0);
     outStartHeight = saturate(1.0 - hitDepth);
     outEffectiveStrength = saturate(selfShadowStrength) * activeFade;
-    if (outEffectiveStrength <= 1e-4 || heightScale <= 1e-5 || outStartHeight >= 0.998) {
+    if (outEffectiveStrength <= 1e-4 || heightScale <= 1e-5 || outStartHeight >= 0.998 || dot(lightDirWS, geomN) <= 0.0) {
         return false;
     }
     float3 safeL = KiteParallaxSafeNormalize(lightDirWS, float3(0.0, 1.0, 0.0));
@@ -281,8 +354,8 @@ bool KiteEvaluateParallaxOcclusionTex2D(
     uint steps;
     float activeFade;
     float3 T, B, geomN;
-    if (!KiteSetupParallaxRay(
-            uv0, heightScale, refPlane, minSteps, maxSteps, viewDirWS, geomNWS, tangentWS,
+    if (!KiteSetupParallaxRayBounded(
+            uv0, uvDX, uvDY, heightScale, refPlane, minSteps, maxSteps, viewDirWS, geomNWS, tangentWS,
             baseUV, parallaxDir, steps, activeFade, T, B, geomN)) {
         return false;
     }
@@ -317,15 +390,19 @@ bool KiteEvaluateParallaxOcclusionTex2D(
     if (KiteSetupParallaxShadowRay(
             outParallaxDepth, heightScale, selfShadowStrength, activeFade, sunDirWS, T, B, geomN,
             lightDeltaUV, startHeight, effShadowStr)) {
-        float maxOcc = 0.0;
-        [unroll] for (uint sk = 1u; sk <= 4u; ++sk) {
-            float fracStep = float(sk) * 0.25;
-            float tapH = KiteDecodeReliefHeightSample(
-                heightOrOrmTex.SampleGrad(smp, outUV + lightDeltaUV * fracStep, uvDX, uvDY), decodeOrmAlpha);
-            float rayH = lerp(startHeight, 1.0, fracStep);
-            maxOcc = max(maxOcc, saturate((tapH - rayH) * 3.5) * (1.0 - float(sk - 1u) * 0.15));
+        uint shadowTaps = KiteComputeParallaxShadowTapCount(lightDeltaUV, uvDX, uvDY);
+        if (shadowTaps > 0u) {
+            float maxOcc = 0.0;
+            float invTaps = 1.0 / float(shadowTaps);
+            [loop] for (uint sk = 1u; sk <= shadowTaps; ++sk) {
+                float fracStep = float(sk) * invTaps;
+                float tapH = KiteDecodeReliefHeightSample(
+                    heightOrOrmTex.SampleGrad(smp, outUV + lightDeltaUV * fracStep, uvDX, uvDY), decodeOrmAlpha);
+                float rayH = lerp(startHeight, 1.0, fracStep);
+                maxOcc = max(maxOcc, saturate((tapH - rayH) * 3.5) * saturate(1.15 - fracStep * 0.6));
+            }
+            outShadowFactor = lerp(1.0, 1.0 - maxOcc, effShadowStr);
         }
-        outShadowFactor = lerp(1.0, 1.0 - maxOcc, effShadowStr);
     }
     return true;
 }
@@ -387,8 +464,8 @@ bool KiteEvaluateParallaxOcclusionBindless(
     uint steps;
     float activeFade;
     float3 T, B, geomN;
-    if (!KiteSetupParallaxRay(
-            uv0, heightScale, refPlane, minSteps, maxSteps, viewDirWS, geomNWS, tangentWS,
+    if (!KiteSetupParallaxRayBounded(
+            uv0, uvDX, uvDY, heightScale, refPlane, minSteps, maxSteps, viewDirWS, geomNWS, tangentWS,
             baseUV, parallaxDir, steps, activeFade, T, B, geomN)) {
         return false;
     }
@@ -425,16 +502,20 @@ bool KiteEvaluateParallaxOcclusionBindless(
     if (KiteSetupParallaxShadowRay(
             outParallaxDepth, heightScale, selfShadowStrength, activeFade, sunDirWS, T, B, geomN,
             lightDeltaUV, startHeight, effShadowStr)) {
-        float maxOcc = 0.0;
-        [unroll] for (uint sk = 1u; sk <= 4u; ++sk) {
-            float fracStep = float(sk) * 0.25;
-            float tapH = KiteDecodeReliefHeightSample(
-                KiteSampleReliefBindless2DGrad(texIdx, samplerIdx, outUV + lightDeltaUV * fracStep, uvDX, uvDY, uniformHandles),
-                decodeOrmAlpha);
-            float rayH = lerp(startHeight, 1.0, fracStep);
-            maxOcc = max(maxOcc, saturate((tapH - rayH) * 3.5) * (1.0 - float(sk - 1u) * 0.15));
+        uint shadowTaps = KiteComputeParallaxShadowTapCount(lightDeltaUV, uvDX, uvDY);
+        if (shadowTaps > 0u) {
+            float maxOcc = 0.0;
+            float invTaps = 1.0 / float(shadowTaps);
+            [loop] for (uint sk = 1u; sk <= shadowTaps; ++sk) {
+                float fracStep = float(sk) * invTaps;
+                float tapH = KiteDecodeReliefHeightSample(
+                    KiteSampleReliefBindless2DGrad(texIdx, samplerIdx, outUV + lightDeltaUV * fracStep, uvDX, uvDY, uniformHandles),
+                    decodeOrmAlpha);
+                float rayH = lerp(startHeight, 1.0, fracStep);
+                maxOcc = max(maxOcc, saturate((tapH - rayH) * 3.5) * saturate(1.15 - fracStep * 0.6));
+            }
+            outShadowFactor = lerp(1.0, 1.0 - maxOcc, effShadowStr);
         }
-        outShadowFactor = lerp(1.0, 1.0 - maxOcc, effShadowStr);
     }
     return true;
 }
@@ -463,6 +544,101 @@ void KiteComputeTerrainLayerPOMSetup(
 }
 
 // Unified Terrain Texture2DArray POM + Self-Shadow trace (compute-safe SampleLevel)
+bool KiteEvaluateTerrainArrayLayerPOMBounded(
+    Texture2DArray<float4> ormArray,
+    SamplerState smp,
+    float2 uvBase,
+    float2 uvDX,
+    float2 uvDY,
+    float layerF,
+    float2 pomDeltaUV,
+    float pomFade,
+    float3 geomNWS,
+    float3 sunDirWS,
+    float selfShadowStrength,
+    out float2 outUVOffset,
+    out float outSurfaceHeight,
+    out float outShadowFactor) {
+    outUVOffset = float2(0.0, 0.0);
+    outSurfaceHeight = 0.5;
+    outShadowFactor = 1.0;
+
+    if (pomFade <= 0.01 || dot(pomDeltaUV, pomDeltaUV) <= 1e-8) {
+        return false;
+    }
+
+    float projPx = KiteComputeProjectedParallaxPixels(pomDeltaUV, uvDX, uvDY);
+    if (projPx < 0.25) {
+        return false;
+    }
+    float projFade = smoothstep(0.25, 1.0, projPx);
+    pomDeltaUV *= projFade;
+    pomFade *= projFade;
+    uint maxSteps = clamp(uint(ceil(projPx * 1.5)), 2u, 8u);
+
+    float2 tapStart = uvBase - pomDeltaUV * 0.5;
+    float a0 = ormArray.SampleLevel(smp, float3(tapStart, layerF), 0.0).a;
+    float a1 = ormArray.SampleLevel(smp, float3(tapStart + pomDeltaUV, layerF), 0.0).a;
+    if (max(a0, a1) >= KITE_ORM_ALPHA_HEIGHT_SENTINEL) {
+        return false;
+    }
+
+    float prevH = KiteDecodeORMAlphaHeight(a0);
+    float prevT = 0.0;
+    float curT = 0.0;
+    float curRayH = 1.0;
+    float curSurfH = prevH;
+    float invSteps = 1.0 / float(maxSteps);
+    if (prevH < 0.999) {
+        [loop] for (uint stepIdx = 1u; stepIdx <= maxSteps; ++stepIdx) {
+            curT = float(stepIdx) * invSteps;
+            curRayH = 1.0 - curT;
+            curSurfH = KiteDecodeORMAlphaHeight(
+                ormArray.SampleLevel(smp, float3(tapStart + pomDeltaUV * curT, layerF), 0.0).a);
+            if (curSurfH >= curRayH) break;
+            prevT = curT;
+            prevH = curSurfH;
+        }
+    }
+    float prevRayH = 1.0 - prevT;
+    float afterD = curSurfH - curRayH;
+    float beforeD = prevH - prevRayH;
+    float denom = afterD - beforeD;
+    float fracHit = (abs(denom) > 1e-5) ? saturate(afterD / denom) : 0.5;
+    float hitT = lerp(curT, prevT, fracHit);
+    outUVOffset = pomDeltaUV * (hitT - 0.5);
+    outSurfaceHeight = saturate(1.0 - hitT);
+
+    float effShadow = saturate(selfShadowStrength) * pomFade;
+    if (effShadow > 1e-4 && outSurfaceHeight < 0.995 && dot(sunDirWS, geomNWS) > 0.0) {
+        float3 geomN = KiteParallaxSafeNormalize(geomNWS, float3(0.0, 1.0, 0.0));
+        float3 pomT = KiteParallaxSafeNormalize(float3(1.0, 0.0, 0.0) - geomN * geomN.x, float3(1.0, 0.0, 0.0));
+        float3 pomB = KiteParallaxSafeNormalize(float3(0.0, 0.0, 1.0) - geomN * geomN.z, float3(0.0, 0.0, 1.0));
+        float3 safeL = KiteParallaxSafeNormalize(sunDirWS, float3(0.0, 1.0, 0.0));
+        float3 lightTS = float3(dot(safeL, pomT), dot(safeL, pomB), dot(safeL, geomN));
+        effShadow *= smoothstep(0.02, 0.18, lightTS.z);
+        if (effShadow > 1e-4) {
+            float pomMag = length(pomDeltaUV);
+            float2 lightUVDelta = (lightTS.xy / max(lightTS.z, 0.10)) * pomMag * max(1.0 - outSurfaceHeight, 0.10);
+            uint shadowTaps = KiteComputeParallaxShadowTapCount(lightUVDelta, uvDX, uvDY);
+            if (shadowTaps > 0u) {
+                float2 hitUV = uvBase + outUVOffset;
+                float maxOcc = 0.0;
+                float invShadow = 1.0 / float(shadowTaps);
+                [loop] for (uint sk = 1u; sk <= shadowTaps; ++sk) {
+                    float f = float(sk) * invShadow;
+                    float sH = KiteDecodeORMAlphaHeight(
+                        ormArray.SampleLevel(smp, float3(hitUV + lightUVDelta * f, layerF), 0.0).a);
+                    float rayH = lerp(outSurfaceHeight, 1.0, f);
+                    maxOcc = max(maxOcc, saturate((sH - rayH) * 3.5) * saturate(1.15 - f * 0.6));
+                }
+                outShadowFactor = lerp(1.0, 1.0 - maxOcc, effShadow);
+            }
+        }
+    }
+    return true;
+}
+
 bool KiteEvaluateTerrainArrayLayerPOM(
     Texture2DArray<float4> ormArray,
     SamplerState smp,
