@@ -1069,6 +1069,20 @@ namespace Kite {
             }
         }
 
+        struct ScopedPrewarmAssetDir {
+            std::filesystem::path Prev;
+            bool Active = false;
+            explicit ScopedPrewarmAssetDir(const std::filesystem::path& next) : Prev(FileSystem::GetAssetDirectory()) {
+                if (!next.empty()) {
+                    FileSystem::SetAssetDirectory(next);
+                    Active = true;
+                }
+            }
+            ~ScopedPrewarmAssetDir() {
+                if (Active) FileSystem::SetAssetDirectory(Prev);
+            }
+        } prewarmAssetDirGuard(request.AssetDirectory);
+
         for (const auto& miPath : request.MaterialInstanceAssets) {
             if (IsCancelled(request)) {
                 result.Cancelled = true;

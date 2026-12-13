@@ -29,6 +29,8 @@ namespace Kite {
         MaterialInstance,
         MaterialFunction,
         MaterialParameterCollection,
+        MaterialLayer,
+        MaterialLayerBlend,
         MaterialGraph,
         Texture,
         TextureDescriptor,

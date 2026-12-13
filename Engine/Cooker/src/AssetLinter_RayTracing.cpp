@@ -380,14 +380,20 @@ namespace {
                         std::string k, v;
                         if (!ParseKeyValue(line, k, v)) continue;
                         if (k == "RTParticipation") {
+                            const std::string token = StripQuotes(v);
                             int parsed = -1;
-                            if (!ParseIntStrict(v, parsed) || parsed < 0 || parsed > 2) {
+                            if (token == "Default") parsed = 0;
+                            else if (token == "ForceInclude") parsed = 1;
+                            else if (token == "ExcludeFromRT") parsed = 2;
+                            else (void)ParseIntStrict(token, parsed);
+
+                            if (parsed < 0 || parsed > 2) {
                                 outDiagnostics.push_back(CookGraphDiagnostic{
                                     CookGraphDiagnosticSeverity::Error,
                                     "R002",
                                     file.RelativePath,
                                     entLabel + "." + sec.SectionName + ".RTParticipation",
-                                    StripQuotes(v),
+                                    token,
                                     "Invalid RTParticipation enum value (expected 0=Default, 1=ForceInclude, 2=ExcludeFromRT)",
                                     prov
                                 });

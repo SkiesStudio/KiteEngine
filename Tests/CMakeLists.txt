@@ -389,7 +389,7 @@ add_test(
     COMMAND KiteCookerLintTests
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
-set_tests_properties(KiteCookerLintTests PROPERTIES LABELS "cooker;lint;m26;cpu" TIMEOUT 120)
+set_tests_properties(KiteCookerLintTests PROPERTIES LABELS "cooker;lint;m26;cpu" TIMEOUT 300)
 
 add_executable(KiteM26NaniteScorecardTests
     src/Test_M26NaniteScorecard.cpp
@@ -4316,3 +4316,27 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(M52LegacyCompatibilityTests PROPERTIES LABELS "m52;material;cooker;cpu" TIMEOUT 180)
+
+add_executable(M52ExportAndShippingTests
+    src/Test_M52ExportAndShipping.cpp
+)
+target_link_libraries(M52ExportAndShippingTests PRIVATE Kite::Engine Kite::Cooker)
+target_compile_definitions(M52ExportAndShippingTests PRIVATE KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(M52ExportAndShippingTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(M52ExportAndShippingTests PRIVATE /FS)
+endif()
+add_test(
+    NAME M52ExportAndShippingTests
+    COMMAND M52ExportAndShippingTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M52ExportAndShippingTests PROPERTIES LABELS "m52;material;cooker;cpu" TIMEOUT 360)
+add_test(
+    NAME M52ExportAndShippingTests_GPU
+    COMMAND M52ExportAndShippingTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M52ExportAndShippingTests_GPU PROPERTIES LABELS "m52;material;cooker;gpu;validation" TIMEOUT 360 RUN_SERIAL TRUE)

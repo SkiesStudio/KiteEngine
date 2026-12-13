@@ -3142,6 +3142,20 @@ namespace Kite {
             };
 
             // M001 / M002 / M003: Reachable Material, MaterialFunction, and MaterialInstance checks
+            struct ScopedLintAssetDir {
+                std::filesystem::path Prev;
+                bool Active = false;
+                explicit ScopedLintAssetDir(const std::filesystem::path& next) : Prev(FileSystem::GetAssetDirectory()) {
+                    if (!next.empty()) {
+                        FileSystem::SetAssetDirectory(next);
+                        Active = true;
+                    }
+                }
+                ~ScopedLintAssetDir() {
+                    if (Active) FileSystem::SetAssetDirectory(Prev);
+                }
+            } lintAssetDirGuard(snapshot.AssetDirectory);
+
             for (const auto& file : snapshot.Files) {
                 if (isMaterialAssetExt(fileExtLower(file)) && isReachable(file.NormalizedPath)) {
                     const auto provIt = graph.ProvenanceByAsset.find(file.NormalizedPath);

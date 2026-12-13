@@ -8,6 +8,7 @@
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/MaterialInstance.hpp>
+#include <Kite/MaterialLayer.hpp>
 #include <Kite/MaterialParameterCollection.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/RHI/RHIMaterialConstants.hpp>
@@ -762,9 +763,80 @@ void ValidateM51MaterialAssets(const CookSnapshot& snapshot,
             return loaded;
         };
 
+        for (size_t li = 0; li < instDoc.LayerStack.size(); ++li) {
+            const auto& layerEntry = instDoc.LayerStack[li];
+            const std::string fieldPrefix = "LayerStack[" + std::to_string(li) + "]";
+            if (layerEntry.LayerAssetPath.empty()) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error, "M013", file.RelativePath,
+                    fieldPrefix + ".layerAsset", "",
+                    "MaterialInstance LayerStack entry is missing layerAsset path",
+                    prov
+                });
+            } else if (!MaterialLayerRegistry::IsBuiltinLayerPath(layerEntry.LayerAssetPath)) {
+                const CookSnapshotFile* layerTarget = ResolveSnapshotAsset(snapshot, layerEntry.LayerAssetPath, ownerDirRel);
+                if (!layerTarget) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error, "M013", file.RelativePath,
+                        fieldPrefix + ".layerAsset", layerEntry.LayerAssetPath,
+                        "MaterialInstance LayerStack references missing MaterialLayer '" + layerEntry.LayerAssetPath + "'",
+                        prov
+                    });
+                } else if (AssetDSL::PeekAssetKindFromFile(layerTarget->AbsolutePath) != AssetKind::MaterialLayer) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error, "M013", file.RelativePath,
+                        fieldPrefix + ".layerAsset", layerEntry.LayerAssetPath,
+                        "MaterialInstance LayerStack layerAsset '" + layerEntry.LayerAssetPath + "' is not a MaterialLayer asset",
+                        prov
+                    });
+                }
+            }
+
+            if (!layerEntry.BlendAssetPath.empty() && !MaterialLayerRegistry::IsBuiltinBlendPath(layerEntry.BlendAssetPath)) {
+                const CookSnapshotFile* blendTarget = ResolveSnapshotAsset(snapshot, layerEntry.BlendAssetPath, ownerDirRel);
+                if (!blendTarget) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error, "M013", file.RelativePath,
+                        fieldPrefix + ".blendAsset", layerEntry.BlendAssetPath,
+                        "MaterialInstance LayerStack references missing MaterialLayerBlend '" + layerEntry.BlendAssetPath + "'",
+                        prov
+                    });
+                } else if (AssetDSL::PeekAssetKindFromFile(blendTarget->AbsolutePath) != AssetKind::MaterialLayerBlend) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error, "M013", file.RelativePath,
+                        fieldPrefix + ".blendAsset", layerEntry.BlendAssetPath,
+                        "MaterialInstance LayerStack blendAsset '" + layerEntry.BlendAssetPath + "' is not a MaterialLayerBlend asset",
+                        prov
+                    });
+                }
+            }
+
+            if (!layerEntry.MaskTexturePath.empty() && layerEntry.MaskTexturePath.rfind("builtin://", 0) != 0) {
+                if (!ResolveSnapshotAsset(snapshot, layerEntry.MaskTexturePath, ownerDirRel)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error, "M013", file.RelativePath,
+                        fieldPrefix + ".maskTexture", layerEntry.MaskTexturePath,
+                        "MaterialInstance LayerStack references missing mask texture '" + layerEntry.MaskTexturePath + "'",
+                        prov
+                    });
+                }
+            }
+        }
+
         ResolvedMaterialInstance resolved{};
         MaterialGraphDiagnostic resDiag{};
-        if (!MaterialInstanceResolver::Resolve(instDoc, file.RelativePath, lookupFn, resolved, &resDiag)) {
+        bool resolvedOk = false;
+        {
+            struct ScopedAssetDir {
+                std::filesystem::path Prev;
+                explicit ScopedAssetDir(const std::filesystem::path& next) : Prev(FileSystem::GetAssetDirectory()) {
+                    if (!next.empty()) FileSystem::SetAssetDirectory(next);
+                }
+                ~ScopedAssetDir() { FileSystem::SetAssetDirectory(Prev); }
+            } assetDirGuard(snapshot.AssetDirectory);
+            resolvedOk = MaterialInstanceResolver::Resolve(instDoc, file.RelativePath, lookupFn, resolved, &resDiag);
+        }
+        if (!resolvedOk) {
             outDiagnostics.push_back(CookGraphDiagnostic{
                 CookGraphDiagnosticSeverity::Error, "M010", file.RelativePath,
                 "ParentMaterialPath", instDoc.ParentMaterialPath,
@@ -890,6 +962,39 @@ void ValidateM51MaterialAssets(const CookSnapshot& snapshot,
                     "Vectors." + v.Name, v.Name,
                     "MaterialParameterCollection contains empty or duplicate Vector parameter '" + v.Name + "'",
                     prov
+                });
+            }
+        }
+    }
+
+    // 2D. M013: Reachable MaterialLayer & MaterialLayerBlend syntax/validation
+    for (const auto& relPath : graph.ReachableRuntimeAssets) {
+        const std::string normKey = NormKey(relPath);
+        const auto idxIt = snapshot.FileIndexByKey.find(normKey);
+        if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) continue;
+        const CookSnapshotFile& file = snapshot.Files[idxIt->second];
+        if (LowerAscii(PathToUtf8(PathFromUtf8(file.RelativePath).extension())) != ".kiteasset") continue;
+        const AssetKind kind = AssetDSL::PeekAssetKindFromFile(file.AbsolutePath);
+        if (kind == AssetKind::MaterialLayer) {
+            MaterialLayerDocument layerDoc{};
+            MaterialGraphDiagnostic diag{};
+            if (!MaterialLayerCodec::Load(file.AbsolutePath, layerDoc, &diag)) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error, "M013", file.RelativePath,
+                    "MaterialLayer", file.RelativePath,
+                    "Failed to load MaterialLayer: " + diag.Message,
+                    findProv(normKey, file.RelativePath)
+                });
+            }
+        } else if (kind == AssetKind::MaterialLayerBlend) {
+            MaterialLayerBlendDocument blendDoc{};
+            MaterialGraphDiagnostic diag{};
+            if (!MaterialLayerBlendCodec::Load(file.AbsolutePath, blendDoc, &diag)) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error, "M013", file.RelativePath,
+                    "MaterialLayerBlend", file.RelativePath,
+                    "Failed to load MaterialLayerBlend: " + diag.Message,
+                    findProv(normKey, file.RelativePath)
                 });
             }
         }
