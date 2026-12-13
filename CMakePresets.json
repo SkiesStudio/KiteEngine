@@ -48,25 +48,29 @@
       "name": "ninja-debug",
       "displayName": "Build Debug (Ninja + sccache)",
       "configurePreset": "ninja",
-      "configuration": "Debug"
+      "configuration": "Debug",
+      "targets": [ "KiteEditor" ]
     },
     {
       "name": "ninja-release",
       "displayName": "Build Release (Ninja + sccache)",
       "configurePreset": "ninja",
-      "configuration": "Release"
+      "configuration": "Release",
+      "targets": [ "KiteEditor" ]
     },
     {
       "name": "ninja-pch-debug",
       "displayName": "Build Debug (Ninja + PCH)",
       "configurePreset": "ninja-pch",
-      "configuration": "Debug"
+      "configuration": "Debug",
+      "targets": [ "KiteEditor" ]
     },
     {
       "name": "ninja-pch-release",
       "displayName": "Build Release (Ninja + PCH)",
       "configurePreset": "ninja-pch",
-      "configuration": "Release"
+      "configuration": "Release",
+      "targets": [ "KiteEditor" ]
     }
   ],
   "testPresets": [
