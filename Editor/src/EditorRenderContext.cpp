@@ -326,9 +326,13 @@ namespace Kite {
                 };
             }
 
-            auto outcome = m_Presenter.RenderFrame(width, height, vsync, prepareRecorder, drawRecorder);
-            if (outcome == RHI::RHIPresentOutcome::RebuildRequired) {
+            RHI::RHIPresentOutcome outcome{};
+            {
+                KITE_PROFILE_SCOPE_CAT("Editor::PresentSwapChain", "Render");
                 outcome = m_Presenter.RenderFrame(width, height, vsync, prepareRecorder, drawRecorder);
+                if (outcome == RHI::RHIPresentOutcome::RebuildRequired) {
+                    outcome = m_Presenter.RenderFrame(width, height, vsync, prepareRecorder, drawRecorder);
+                }
             }
             m_PresentCount.store(m_Presenter.GetPresentCount(), std::memory_order_release);
             if (outcome == RHI::RHIPresentOutcome::Failed || outcome == RHI::RHIPresentOutcome::RebuildRequired) {

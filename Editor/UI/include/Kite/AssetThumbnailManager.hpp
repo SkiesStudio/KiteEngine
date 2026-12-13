@@ -98,7 +98,10 @@ namespace Kite {
         std::unordered_map<std::string, std::shared_ptr<RHI::RHITexture>> m_RHIThumbnails;
         std::unordered_map<std::string, AssetCachedMeta> m_MetaCache;
         std::unordered_map<std::string, uint64_t> m_AssetRevisions;
+        std::unordered_map<std::string, uint64_t> m_LastRevisionCheckFrame;
         std::unordered_map<std::string, std::vector<std::filesystem::path>> m_SourceDependencies;
+        uint64_t m_FrameCounter = 0;
+        uint64_t m_LastSourceGeneration = 0;
         static constexpr size_t MaxCacheEntries = 256;
         static constexpr size_t MaxConcurrentImageDecodes = 4;
         std::vector<std::filesystem::path> m_PendingQueue;

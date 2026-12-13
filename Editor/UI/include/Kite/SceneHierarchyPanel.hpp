@@ -144,6 +144,20 @@ namespace Kite {
             std::string Error;
         };
         CachedGraphAssetView m_EntityGraphCache;
+        struct CachedSelectedAssetMetadata {
+            std::filesystem::path Path;
+            FileSystem::FileStatResult Stat{};
+            bool HasStat = false;
+            std::string Filename;
+            std::string ExtLower;
+            std::string RelativePath;
+            std::string SizeStr;
+            AssetKind DslKind = AssetKind::Unknown;
+            bool IsMaterialGraph = false;
+            uint64_t LastCheckFrame = 0;
+            uint64_t LastSourceGeneration = 0;
+        };
+        CachedSelectedAssetMetadata m_CachedAssetMetadata;
         CustomShaderPicker m_CustomShaderPicker;
         MaterialInspectorControls m_MaterialInspectorControls;
 

@@ -281,6 +281,7 @@ namespace Kite {
         }
         m_LastEffectiveRoute = result.EffectiveRoute;
         m_LastMicroTriangles = 0u;
+        m_CachedTelemetryDirty = true;
         m_RenderDiagnostic = result.ErrorMessage;
         if (result.Success) {
             m_PendingHistoryReset = false;
@@ -545,17 +546,20 @@ namespace Kite {
             }
 
             // Live Look-Dev Telemetry Badge
-            const MaterialPreviewTelemetrySummary telem = GetTelemetrySummary();
-            std::string telemText = telem.RouteLabel + " | " + telem.IBLLabel + " | " + telem.ReliefLabel;
-            if (telem.MicroTriangles > 0u) {
-                telemText += " | " + std::to_string(telem.MicroTriangles) + " tris";
+            if (m_CachedTelemetryDirty) {
+                const MaterialPreviewTelemetrySummary telem = GetTelemetrySummary();
+                m_CachedTelemetryText = telem.RouteLabel + " | " + telem.IBLLabel + " | " + telem.ReliefLabel;
+                if (telem.MicroTriangles > 0u) {
+                    m_CachedTelemetryText += " | " + std::to_string(telem.MicroTriangles) + " tris";
+                }
+                m_CachedTelemetryDirty = false;
             }
-            const ImVec2 badgeSz = ImGui::CalcTextSize(telemText.c_str());
+            const ImVec2 badgeSz = ImGui::CalcTextSize(m_CachedTelemetryText.c_str());
             const ImVec2 bMin(p0.x + 6.0f * uiScale, p1.y - badgeSz.y - 10.0f * uiScale);
             const ImVec2 bMax(std::min(p1.x - 6.0f * uiScale, bMin.x + badgeSz.x + 10.0f * uiScale), p1.y - 4.0f * uiScale);
             drawList->AddRectFilled(bMin, bMax, IM_COL32(16, 18, 22, 200), 3.0f * uiScale);
             drawList->AddText(ImVec2(bMin.x + 5.0f * uiScale, bMin.y + 3.0f * uiScale),
-                              IM_COL32(205, 218, 236, 240), telemText.c_str());
+                              IM_COL32(205, 218, 236, 240), m_CachedTelemetryText.c_str());
         }
         drawList->PopClipRect();
         ImGui::SetCursorScreenPos(savedCursor);
@@ -716,7 +720,10 @@ namespace Kite {
     void AssetPreviewPanel::OnImGuiRender(bool* p_open) {
         if (p_open && !*p_open) return;
 
-        ImGui::Begin("Asset Preview", p_open);
+        if (!ImGui::Begin("Asset Preview", p_open)) {
+            ImGui::End();
+            return;
+        }
 
         if (!m_HasAsset) {
             ImGui::Spacing();

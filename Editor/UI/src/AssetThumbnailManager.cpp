@@ -62,6 +62,7 @@ namespace Kite {
         m_ThumbnailDimensions.erase(key);
         m_MetaCache.erase(key);
         m_AssetRevisions.erase(key);
+        m_LastRevisionCheckFrame.erase(key);
         m_SourceDependencies.erase(key);
 
         auto qIt = std::find(m_PendingQueue.begin(), m_PendingQueue.end(), path);
@@ -118,6 +119,7 @@ namespace Kite {
         m_RHIThumbnails.clear();
         m_MetaCache.clear();
         m_AssetRevisions.clear();
+        m_LastRevisionCheckFrame.clear();
         m_SourceDependencies.clear();
         m_PendingQueue.clear();
     }
@@ -160,8 +162,19 @@ namespace Kite {
 
         std::string key = PathToUtf8(path.lexically_normal());
         auto found = m_AssetRevisions.find(key);
-        if (found != m_AssetRevisions.end() && found->second != GetRevision(path)) {
-            InvalidateThumbnail(path);
+        if (found != m_AssetRevisions.end()) {
+            const uint64_t srcGen = FileSystem::GetSourceGeneration();
+            const auto checkIt = m_LastRevisionCheckFrame.find(key);
+            const bool shouldPollRevision = (srcGen != m_LastSourceGeneration) ||
+                (checkIt == m_LastRevisionCheckFrame.end()) ||
+                (m_FrameCounter >= checkIt->second + 60ull);
+            if (shouldPollRevision) {
+                m_LastSourceGeneration = srcGen;
+                m_LastRevisionCheckFrame[key] = m_FrameCounter;
+                if (found->second != GetRevision(path)) {
+                    InvalidateThumbnail(path);
+                }
+            }
         }
         if (auto it = m_ThumbnailCache.find(key); it != m_ThumbnailCache.end()) {
             if (auto lease = m_GuiThumbnails.find(key); lease != m_GuiThumbnails.end() && lease->second.IsValid()) {
@@ -294,6 +307,7 @@ namespace Kite {
             if (!texture) {
                 m_ThumbnailCache[finished.CacheKey] = 0;
                 m_AssetRevisions[finished.CacheKey] = GetRevision(finished.AssetPath);
+                m_LastRevisionCheckFrame[finished.CacheKey] = m_FrameCounter;
                 ++uploaded;
                 continue;
             }
@@ -301,12 +315,14 @@ namespace Kite {
             if (!token.IsValid()) {
                 m_ThumbnailCache[finished.CacheKey] = 0;
                 m_AssetRevisions[finished.CacheKey] = GetRevision(finished.AssetPath);
+                m_LastRevisionCheckFrame[finished.CacheKey] = m_FrameCounter;
                 ++uploaded;
                 continue;
             }
             const auto id = token.GetID();
             m_ThumbnailDimensions[finished.CacheKey] = {texture->GetWidth(), texture->GetHeight()};
             m_AssetRevisions[finished.CacheKey] = GetRevision(finished.AssetPath);
+            m_LastRevisionCheckFrame[finished.CacheKey] = m_FrameCounter;
             m_GuiThumbnails[finished.CacheKey] = std::move(token);
             m_RHIThumbnails[finished.CacheKey] = std::move(texture);
             m_ThumbnailCache[finished.CacheKey] = id;
@@ -315,6 +331,7 @@ namespace Kite {
     }
 
     void AssetThumbnailManager::OnUpdate() {
+        ++m_FrameCounter;
         if (!RHI::RHIDevice::Get().IsNativeReady()) return;
         DrainReadyImageJobs(m_MaxGenerationsPerFrame);
         PumpImageDecodeQueue();
@@ -341,6 +358,7 @@ namespace Kite {
             }
             count++;
             m_AssetRevisions[key]=GetRevision(path);
+            m_LastRevisionCheckFrame[key]=m_FrameCounter;
         }
     }
 

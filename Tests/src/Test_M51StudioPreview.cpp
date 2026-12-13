@@ -26,6 +26,7 @@
 #include <Kite/RHI/RHITexture.hpp>
 
 #ifdef KITE_HAS_EDITOR_UI
+#include <Kite/AssetPreviewPanel.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/MaterialGraphStudioPanel.hpp>
@@ -409,6 +410,39 @@ namespace {
                         stats.StaticSwitchCount >= 1u &&
                         stats.StaticSwitchPermutations >= 2u,
                         "ComputeCurrentShaderStats reported invalid metrics");
+        }
+
+        // R13: AssetPreviewPanel caches material classification without re-reading disk after SetAsset()
+        {
+            const auto tmpDir = std::filesystem::temp_directory_path() / "kite_m52_r13_preview_cache";
+            std::filesystem::remove_all(tmpDir);
+            std::filesystem::create_directories(tmpDir);
+            const auto matPath = tmpDir / "TestCachedMat.kiteasset";
+            Material mat("TestCachedMat");
+            mat.SetAlbedoColor({0.3f, 0.5f, 0.2f, 1.0f});
+            ok &= Check(mat.Save(matPath), "R13 CPU test failed to save temporary material asset");
+
+            AssetPreviewPanel preview;
+            preview.SetAsset(matPath);
+            ok &= Check(preview.HasAsset() && preview.IsMaterialPreview() && preview.IsPreviewDirty(),
+                        "AssetPreviewPanel::SetAsset must cache IsMaterialPreview=true and mark preview dirty");
+
+            // Remove the source file; cached IsMaterialPreview() must remain true without disk I/O
+            std::error_code ec;
+            std::filesystem::remove(matPath, ec);
+            ok &= Check(preview.IsMaterialPreview(),
+                        "AssetPreviewPanel::IsMaterialPreview must use cached asset kind without re-reading disk");
+
+            MaterialComponent edited{};
+            edited.AlbedoColor = {0.8f, 0.2f, 0.1f, 1.0f};
+            preview.UpdateMaterialPreview(edited);
+            ok &= Check(preview.IsPreviewDirty(),
+                        "UpdateMaterialPreview must re-dirty static preview");
+
+            preview.SetAsset({});
+            ok &= Check(!preview.HasAsset() && !preview.IsMaterialPreview(),
+                        "Clearing asset must reset cached IsMaterialPreview flag");
+            std::filesystem::remove_all(tmpDir, ec);
         }
 
         std::cout << "[PASS] KiteM51StudioPreviewTests CPU checks passed." << std::endl;

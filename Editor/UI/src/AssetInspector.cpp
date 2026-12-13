@@ -80,40 +80,76 @@ namespace Kite {
     }
 
     void SceneHierarchyPanel::DrawAssetProperties(const std::filesystem::path& path) {
-        if (!std::filesystem::exists(path)) {
+        const uint64_t curFrame = ImGui::GetCurrentContext() ? static_cast<uint64_t>(ImGui::GetFrameCount()) : 0ull;
+        const uint64_t srcGen = FileSystem::GetSourceGeneration();
+        const bool needsMetadataRefresh =
+            (m_CachedAssetMetadata.Path != path) ||
+            !m_CachedAssetMetadata.HasStat ||
+            (srcGen != m_CachedAssetMetadata.LastSourceGeneration) ||
+            (curFrame >= m_CachedAssetMetadata.LastCheckFrame + 60ull);
+        if (needsMetadataRefresh) {
+            const auto st = FileSystem::StatFile(path);
+            const bool fileUnchanged =
+                (m_CachedAssetMetadata.Path == path) &&
+                m_CachedAssetMetadata.HasStat &&
+                st.Exists &&
+                m_CachedAssetMetadata.Stat.Exists &&
+                st.Size == m_CachedAssetMetadata.Stat.Size &&
+                st.LastWriteTicks == m_CachedAssetMetadata.Stat.LastWriteTicks;
+            m_CachedAssetMetadata.LastCheckFrame = curFrame;
+            m_CachedAssetMetadata.LastSourceGeneration = srcGen;
+            if (!fileUnchanged) {
+                m_CachedAssetMetadata.Path = path;
+                m_CachedAssetMetadata.Stat = st;
+                m_CachedAssetMetadata.HasStat = true;
+                m_CachedAssetMetadata.Filename = st.Exists ? path.filename().string() : std::string{};
+                std::string ext = st.Exists ? path.extension().string() : std::string{};
+                std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+                m_CachedAssetMetadata.ExtLower = ext;
+
+                std::filesystem::path relPath = path;
+                if (st.Exists) {
+                    std::error_code relEc;
+                    const auto candidate = std::filesystem::relative(path, FileSystem::GetAssetDirectory(), relEc);
+                    if (!relEc && !candidate.empty()) {
+                        relPath = candidate;
+                    }
+                }
+                m_CachedAssetMetadata.RelativePath = relPath.string();
+
+                const uint64_t fileSize = st.Exists ? st.Size : 0ull;
+                if (fileSize < 1024ull) {
+                    m_CachedAssetMetadata.SizeStr = std::to_string(fileSize) + " B";
+                } else if (fileSize < 1024ull * 1024ull) {
+                    m_CachedAssetMetadata.SizeStr = std::to_string(fileSize / 1024ull) + " KB";
+                } else {
+                    char buf[32];
+                    snprintf(buf, sizeof(buf), "%.2f MB", (double)fileSize / (1024.0 * 1024.0));
+                    m_CachedAssetMetadata.SizeStr = buf;
+                }
+
+                const AssetKind dslKind = (st.Exists && ext == ".kiteasset")
+                    ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path))
+                    : AssetKind::Unknown;
+                m_CachedAssetMetadata.DslKind = dslKind;
+                m_CachedAssetMetadata.IsMaterialGraph = (dslKind == AssetKind::Material) &&
+                    (MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph);
+            }
+        }
+
+        if (!m_CachedAssetMetadata.Stat.Exists) {
             ImGui::Spacing();
             ImGui::TextDisabled("Selected asset no longer exists.");
             return;
         }
 
-        std::filesystem::path relPath = path;
-        try {
-            relPath = std::filesystem::relative(path, FileSystem::GetAssetDirectory());
-        } catch (...) {}
-
-        std::string filenameStr = path.filename().string();
-        std::string ext = path.extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-
-        uintmax_t fileSize = 0;
-        try {
-            fileSize = std::filesystem::file_size(path);
-        } catch (...) {}
-
-        std::string sizeStr;
-        if (fileSize < 1024) sizeStr = std::to_string(fileSize) + " B";
-        else if (fileSize < 1024 * 1024) sizeStr = std::to_string(fileSize / 1024) + " KB";
-        else {
-            char buf[32];
-            snprintf(buf, sizeof(buf), "%.2f MB", (double)fileSize / (1024.0 * 1024.0));
-            sizeStr = buf;
-        }
-
-        const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) : AssetKind::Unknown;
+        const std::string& filenameStr = m_CachedAssetMetadata.Filename;
+        const std::string& ext = m_CachedAssetMetadata.ExtLower;
+        const std::string& sizeStr = m_CachedAssetMetadata.SizeStr;
+        const AssetKind dslKind = m_CachedAssetMetadata.DslKind;
         bool isPrefab = (dslKind == AssetKind::Prefab);
         bool isMaterial = (dslKind == AssetKind::Material || dslKind == AssetKind::MaterialInstance || dslKind == AssetKind::MaterialFunction);
-        bool isMaterialGraph = (dslKind == AssetKind::Material) &&
-                               (MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph);
+        bool isMaterialGraph = m_CachedAssetMetadata.IsMaterialGraph;
         bool isMaterialInstance = (dslKind == AssetKind::MaterialInstance);
         bool isMaterialFunction = (dslKind == AssetKind::MaterialFunction);
         bool isAnimationAsset = (dslKind == AssetKind::Skeleton || dslKind == AssetKind::SkeletalMesh ||
@@ -180,7 +216,7 @@ namespace Kite {
             ImGui::SameLine(0.0f, 8.0f);
             EditorWidgets::CategoryBadge(badgeLabel, catCol, false);
 
-            ImGui::TextColored(EditorTheme::TextMuted, "%s  |  %s", relPath.string().c_str(), sizeStr.c_str());
+            ImGui::TextColored(EditorTheme::TextMuted, "%s  |  %s", m_CachedAssetMetadata.RelativePath.c_str(), sizeStr.c_str());
         }
         ImGui::EndChild();
         ImGui::PopStyleVar();
@@ -840,7 +876,10 @@ namespace Kite {
             } else {
                 ImGui::TextWrapped("This material format cannot be edited here yet, or the file could not be read.");
             }
-            if (ImGui::Button("Retry Loading Material")) m_LoadedMaterialPath.clear();
+            if (ImGui::Button("Retry Loading Material")) {
+                m_LoadedMaterialPath.clear();
+                m_CachedAssetMetadata.HasStat = false;
+            }
             return;
         }
 
@@ -985,6 +1024,7 @@ namespace Kite {
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.16f, 0.35f, 0.58f, 1.0f));
         if (ImGui::Button("Save Material Asset", ImVec2(availW, 26.0f)) || changed) {
             if (SaveMaterialAsset(path, m_ActiveMaterialAsset)) {
+                m_CachedAssetMetadata.HasStat = false;
                 AssetThumbnailManager::Invalidate(path);
                 MaterialCache::ReloadMaterial(path);
             }

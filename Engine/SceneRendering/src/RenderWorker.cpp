@@ -1,6 +1,7 @@
 #include <Kite/RenderWorker.hpp>
 
 #include <Kite/JobSystem.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include <stdexcept>
@@ -60,6 +61,7 @@ namespace Kite {
                 return;
             }
             if (!frame.SkipMainView) {
+                KITE_PROFILE_SCOPE_CAT("RenderWorker::MainView", "Render");
                 if (frame.PostMainViews.empty()) {
                     result.Result = service.RenderView(std::move(frame.World), frame.Request);
                 } else {
@@ -73,6 +75,7 @@ namespace Kite {
                 return;
             }
             if (frame.PostRenderCallback) {
+                KITE_PROFILE_SCOPE_CAT("RenderWorker::PostRender", "Render");
                 std::string cbError;
                 if (!frame.PostRenderCallback(service, result.Result, cbError)) {
                     result.Result.Success = false;

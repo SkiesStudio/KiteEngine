@@ -35,6 +35,9 @@ namespace Kite {
         void SetAsset(const std::filesystem::path& assetPath);
         const std::filesystem::path& GetCurrentAsset() const { return m_CurrentAssetPath; }
         bool HasAsset() const { return m_HasAsset; }
+        bool IsMaterialPreview() const { return m_IsMaterialAsset; }
+        bool IsPreviewDirty() const noexcept { return m_PreviewRenderDirty; }
+        bool HasValidPreviewFrame() const noexcept { return m_HasValidPreviewFrame; }
         bool IsPrefab() const { return m_IsPrefab; }
         const PrefabDocument& GetPrefabDocument() const { return m_CurrentPrefab; }
         const KiteLoadedPackage& GetPackageData() const { return m_CurrentPackage; }
@@ -118,8 +121,10 @@ namespace Kite {
         void PollMaterialTexturePreload();
         void ApplyPreviewMaterialToEntity();
         void RetirePendingPreloads(bool waitForCompletion);
-        void MarkPreviewDirty() noexcept { m_PreviewRenderDirty = true; }
-        bool IsMaterialPreview() const;
+        void MarkPreviewDirty() noexcept {
+            m_PreviewRenderDirty = true;
+            m_CachedTelemetryDirty = true;
+        }
         void SyncMatchedSceneLighting();
         void ClearMatchedSceneLighting();
         SceneRenderSettings BuildEffectivePreviewSettings(bool isMaterial, bool wantsSSS) const;
@@ -132,6 +137,7 @@ namespace Kite {
     private:
         std::filesystem::path m_CurrentAssetPath;
         KiteLoadedPackage m_CurrentPackage;
+        bool m_IsMaterialAsset = false;
         bool m_IsPrefab = false;
         PrefabDocument m_CurrentPrefab;
         bool m_HasAsset = false;
@@ -164,6 +170,8 @@ namespace Kite {
         std::optional<bool> m_TessellationOverride;
         uint32_t m_LastMicroTriangles = 0u;
         uint32_t m_LastMaterialIndex = UINT32_MAX;
+        mutable bool m_CachedTelemetryDirty = true;
+        mutable std::string m_CachedTelemetryText;
         bool m_DepthVerification = false;
         glm::mat4 m_LastPreviewProjection{1.0f};
         bool m_MatchSceneRenderPolicy = false;

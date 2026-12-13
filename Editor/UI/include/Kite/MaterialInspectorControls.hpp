@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Kite {
@@ -23,8 +24,13 @@ namespace Kite {
                          const std::function<void(const std::string&)>& assign, bool showEnabled = true);
 
     private:
+        struct CachedSlotPath {
+            std::filesystem::path ResolvedPath;
+            std::string Filename;
+        };
         char m_Search[128]{};
         std::vector<std::filesystem::path> m_Textures;
+        std::unordered_map<std::string, CachedSlotPath> m_SlotPathCache;
         std::string m_Error;
     };
 }

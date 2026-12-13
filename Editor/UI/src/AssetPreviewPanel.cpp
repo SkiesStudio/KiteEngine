@@ -317,6 +317,7 @@ namespace Kite {
             RetirePendingPreloads(false);
             m_PreloadedTextureSignature.clear();
             m_HasAsset = false;
+            m_IsMaterialAsset = false;
             m_IsPrefab = false;
             m_HasValidPreviewFrame = false;
             MarkPreviewDirty();
@@ -339,6 +340,7 @@ namespace Kite {
             isMaterial || isPrefab || (dslKind == AssetKind::Mesh));
         if (!is3D) {
             m_HasAsset = false;
+            m_IsMaterialAsset = false;
             m_IsPrefab = false;
             m_HasValidPreviewFrame = false;
             MarkPreviewDirty();
@@ -353,6 +355,7 @@ namespace Kite {
                 ? SceneHierarchyPanel::ApplyMaterialAssetToComponent(assetPath, mat, nullptr)
                 : SceneHierarchyPanel::LoadMaterialAsset(assetPath, mat);
             if (loaded) {
+                m_IsMaterialAsset = true;
                 m_IsPrefab = false;
                 m_CurrentPackage = {};
                 m_CurrentPackage.Name = PathToUtf8(assetPath.stem());
@@ -421,6 +424,7 @@ namespace Kite {
             }
         }
 
+        m_IsMaterialAsset = false;
         if (isPrefab && PrefabSerializer::IsPrefabFile(assetPath)) {
             m_IsPrefab = true;
             m_CurrentPrefab = PrefabSerializer::LoadPrefabDocument(assetPath);
@@ -552,12 +556,6 @@ namespace Kite {
         for (const auto& map : maps)
             if (!std::filesystem::is_regular_file(FileSystem::ResolveAssetPath(map.Path))) return false;
         return !m_ActiveMaterial.UseHeightMap || !m_ActiveMaterial.HeightPath.empty();
-    }
-
-    bool AssetPreviewPanel::IsMaterialPreview() const {
-        if (m_CurrentAssetPath.empty() || m_CurrentAssetPath.extension() != ".kiteasset") return false;
-        const auto kind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(m_CurrentAssetPath));
-        return kind == AssetKind::Material || kind == AssetKind::MaterialInstance;
     }
 
     glm::quat AssetPreviewPanel::GetPreviewRotation() const {

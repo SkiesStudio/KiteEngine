@@ -184,14 +184,27 @@ namespace Kite {
         }
         bool clicked = ImGui::Button("##ChooseTexture",ImVec2(ImGui::GetContentRegionAvail().x,32));
         auto min=ImGui::GetItemRectMin(), max=ImGui::GetItemRectMax();
-        auto texture = path.empty() ? 0 : AssetThumbnailManager::GetPreview(FileSystem::ResolveAssetPath(path));
+        const CachedSlotPath* cachedSlot = nullptr;
+        if (!path.empty()) {
+            auto it = m_SlotPathCache.find(path);
+            if (it == m_SlotPathCache.end()) {
+                if (m_SlotPathCache.size() >= 128u) m_SlotPathCache.clear();
+                CachedSlotPath entry;
+                entry.ResolvedPath = FileSystem::ResolveAssetPath(path);
+                entry.Filename = std::filesystem::path(path).filename().string();
+                it = m_SlotPathCache.emplace(path, std::move(entry)).first;
+            }
+            cachedSlot = &it->second;
+        }
+        auto texture = cachedSlot ? AssetThumbnailManager::GetPreview(cachedSlot->ResolvedPath) : 0;
         auto* draw=ImGui::GetWindowDrawList();
         draw->PushClipRect(min,max,true);
         if (texture) {
             draw->AddImage(static_cast<ImTextureID>(texture),ImVec2(min.x+3,min.y+3),ImVec2(min.x+29,min.y+29),ImVec2(0.0f,0.0f),ImVec2(1.0f,1.0f));
         }
-        std::string label=path.empty()?"Select texture...":std::filesystem::path(path).filename().string();
-        draw->AddText(ImVec2(min.x+34,min.y+(32-ImGui::GetFontSize())*0.5f),ImGui::GetColorU32(ImGuiCol_Text),label.c_str());
+        const std::string& label = cachedSlot ? cachedSlot->Filename : std::string{};
+        const char* labelText = label.empty() ? "Select texture..." : label.c_str();
+        draw->AddText(ImVec2(min.x+34,min.y+(32-ImGui::GetFontSize())*0.5f),ImGui::GetColorU32(ImGuiCol_Text),labelText);
         draw->PopClipRect();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nClick to search, or drag an image here. Right-click for texture actions.",path.empty()?"No texture assigned":path.c_str());
         if (clicked) ImGui::OpenPopup("TexturePicker");
@@ -217,7 +230,7 @@ namespace Kite {
             ImGui::SetNextItemWidth(-75);
             ImGui::InputTextWithHint("##Search","Search textures...",m_Search,sizeof(m_Search));
             ImGui::SameLine();
-            if (ImGui::Button("Refresh")) m_Textures=FindTextures(FileSystem::GetAssetDirectory());
+            if (ImGui::Button("Refresh")) { m_Textures=FindTextures(FileSystem::GetAssetDirectory()); m_SlotPathCache.clear(); }
             ImGui::Separator();
             if (ImGui::Selectable("None",path.empty())) { assign(""); enabled=false; changed=true; }
             size_t matches=0;
@@ -244,7 +257,8 @@ namespace Kite {
         }
         ImGui::PushID(&m);
         bool changed=false;
-        {
+        if (m.UseCustomShader || m.RefractionEnabled || (m.SubsurfaceEnabled && m.SubsurfaceRadius > 0.0f) ||
+            m.AbsorptionEnabled || m.Dispersion > 0.0f) {
             const auto policy = RenderBackendPolicy::FromDevice(RHI::RHIDevice::Get().GetCapabilities());
             const SceneRenderSettings resolvedView = policy.ResolveSettings(
                 activeViewSettings ? *activeViewSettings : SceneRenderSettings{});
