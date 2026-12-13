@@ -54,6 +54,9 @@ namespace Kite {
             bool IsMegascansUnits = false;
             float RawDisplacementScale = 0.0f;
             float PhysicalSizeMeters = 1.0f;
+            float TileHeightMeters = 1.0f;
+            bool HasPhysicalSize = false;
+            std::string ScaleKey, ScaleUnit, ScaleSource, Warning;
             float DisplacementMagnitudeMeters = 0.0f;
             float CalibratedHeightScaleUV = 0.03f;
             float DisplacementBias = 0.5f;

@@ -493,6 +493,7 @@ namespace {
 
         std::map<std::string, std::filesystem::path> bestBySlot;
         std::map<std::string, int> bestScores;
+        bool gltfSelected = false;
         std::vector<std::filesystem::path> extraCandidates;
 
         std::error_code ec;
@@ -543,6 +544,7 @@ namespace {
                     if (!gltfHeight.empty()) {
                         bestBySlot["Height"] = gltfHeight;
                         bestScores["Height"] = 1000;
+                        gltfSelected = true;
                         auto removePath = [&](std::vector<std::filesystem::path>& vec) {
                             vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const std::filesystem::path& p) {
                                 return SameExistingFile(p, gltfHeight) || p == gltfHeight;
@@ -596,7 +598,12 @@ namespace {
             }
             std::string vfsRef;
             FileSystem::MakeAssetReference(dest, vfsRef);
-            outSlots.push_back({ slotName, src, dest, vfsRef });
+            const bool explicitMap = (slotName == "Height" && !explicitTextures.Height.empty()) ||
+                (slotName != "Height" && (src == explicitTextures.Albedo || src == explicitTextures.Normal ||
+                 src == explicitTextures.ORM || src == explicitTextures.AO || src == explicitTextures.Roughness ||
+                 src == explicitTextures.Metallic || src == explicitTextures.Emissive));
+            outSlots.push_back({ slotName, src, dest, vfsRef,
+                explicitMap ? "explicit" : (slotName == "Height" && gltfSelected ? "gltf" : "filename") });
         };
 
         const std::vector<std::string> slotOrder = { "Albedo", "Normal", "Roughness", "Metallic", "AO", "Emissive", "ORM", "Height" };

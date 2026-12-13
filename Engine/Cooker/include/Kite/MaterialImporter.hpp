@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Kite/AssetImportCommon.hpp>
+#include <Kite/HeightFromNormalSolver.hpp>
 
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -63,6 +64,15 @@ namespace Kite {
     };
 
     struct MaterialImportResult {
+        struct MapInfo {
+            std::string SourceHash;
+            uint32_t Width = 0, Height = 0, TargetWidth = 0, TargetHeight = 0;
+        };
+        std::vector<MapInfo> MapDetails;
+        HeightSynthesis::MaterialPackDisplacementHints Hints;
+        std::string NormalOrigin = "default";
+        float HeightScale = 0, Magnitude = 0, Center = 0;
+        bool PackedHeight = false;
         bool Success = false;
         bool DryRun = false;
         bool IsMaterialInstance = false;

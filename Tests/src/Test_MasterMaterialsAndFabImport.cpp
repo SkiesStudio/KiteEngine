@@ -427,6 +427,39 @@ namespace {
                 "}\n"), "Write Megascans JSON");
 
             {
+                const auto mixed = megaDir.parent_path() / "UnitsM52";
+                std::filesystem::create_directories(mixed);
+                HeightSynthesis::MaterialPackDisplacementHints hints{};
+                const auto meta = mixed / "units.gltf";
+                ok &= Check(!HeightSynthesis::TryExtractMaterialPackHints(mixed, hints), "Missing metadata");
+                ok &= Check(WriteText(meta, R"({"extras":{"physicalSize":"85cm x 2m","displacementScale":1,"displacementScaleUnit":"m","vendor":"Quixel"}})") &&
+                    HeightSynthesis::TryExtractMaterialPackHints(mixed, hints) &&
+                    std::abs(hints.PhysicalSizeMeters - .85f) < 1e-5f && hints.TileHeightMeters == 2 &&
+                    hints.DisplacementMagnitudeMeters == 1 && hints.ScaleUnit == "m", "Explicit units override pack convention");
+                ok &= Check(WriteText(meta, R"({"extras":{"displacementScale":1}})") &&
+                    HeightSynthesis::TryExtractMaterialPackHints(mixed, hints) &&
+                    hints.DisplacementMagnitudeMeters == 1 && !hints.Warning.empty(), "Ambiguous scale is not inferred from magnitude");
+                ok &= Check(WriteText(meta, R"({"displacementScale":8,"displacementUnit":"mm"})") &&
+                    HeightSynthesis::TryExtractMaterialPackHints(mixed, hints) &&
+                    std::abs(hints.DisplacementMagnitudeMeters - .008f) < 1e-5f, "Explicit millimeters");
+                MaterialImportRequest probe{};
+                probe.ProjectPath = projPath;
+                probe.SourcePath = megaDir;
+                probe.AssetName = "M52Probe";
+                probe.AutoRelief = probe.DryRun = true;
+                probe.MaxTextureResolution = W / 2;
+                const auto planned = MaterialImporter::Import(probe);
+                const auto json = planned.FormatJsonV1();
+                ok &= Check(planned.Success && !planned.SynthesizedHeightFromNormal &&
+                    std::abs(planned.Magnitude - .030939f) < 1e-5f &&
+                    std::abs(planned.HeightScale - .036399f) < 1e-5f &&
+                    std::abs(planned.Center - .506807f) < 1e-5f &&
+                    json.find("\"resized\":true") != std::string::npos &&
+                    json.find("\"scaleUnit\":\"cm\"") != std::string::npos &&
+                    !planned.MapDetails.empty() && planned.MapDetails.front().SourceHash.size() == 64 &&
+                    !std::filesystem::exists(planned.MaterialDestinationPath), "Dry-run map provenance and pcciV0 units");
+            }
+            {
                 bool flipOut = true;
                 float corrOut = 0.0f;
                 ok &= Check(HeightSynthesis::DetectNormalYConventionFromTextures(

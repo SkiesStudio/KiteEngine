@@ -30,6 +30,7 @@ namespace Kite {
         std::filesystem::path SourcePath;
         std::filesystem::path DestinationPath;
         std::string VfsReference;
+        std::string Origin = "filename";
     };
 
     struct ResolvedMaterialSettings {

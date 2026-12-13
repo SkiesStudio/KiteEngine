@@ -294,27 +294,34 @@ namespace {
         return false;
     }
 
-    bool TryParsePhysicalSizeMeters(std::string_view raw, float& outMeters) {
-        std::vector<float> dims;
-        size_t i = 0u;
-        while (i < raw.size()) {
-            const unsigned char ch = static_cast<unsigned char>(raw[i]);
-            if (std::isdigit(ch) || ch == '.') {
-                size_t j = i;
-                while (j < raw.size() && (std::isdigit(static_cast<unsigned char>(raw[j])) || raw[j] == '.')) ++j;
-                try {
-                    const float v = std::stof(std::string(raw.substr(i, j - i)));
-                    if (std::isfinite(v) && v > 0.0f) dims.push_back(v);
-                } catch (...) {}
-                i = j;
-            } else {
-                ++i;
-            }
-        }
-        if (dims.empty()) return false;
-        double sum = 0.0;
-        for (float d : dims) sum += d;
-        outMeters = std::clamp(static_cast<float>(sum / static_cast<double>(dims.size())), 0.05f, 100.0f);
+    float UnitFactor(std::string unit) {
+        unit = AssetImportCommon::ToLowerAscii(unit);
+        if (unit == "cm" || unit == "centimeters") return 0.01f;
+        if (unit == "mm" || unit == "millimeters") return 0.001f;
+        if (unit == "m" || unit == "meters" || unit == "meter") return 1.0f;
+        return 0.0f;
+    }
+
+    bool TryParsePhysicalSizeMeters(std::string raw, std::string unit, float& x, float& y) {
+        raw = AssetImportCommon::ToLowerAscii(raw);
+        std::erase_if(raw, [](unsigned char c) { return std::isspace(c); });
+        const auto split = raw.find('x');
+        auto parse = [](const std::string& dim, float& number, std::string& suffix) {
+            size_t end = 0;
+            try { number = std::stof(dim, &end); } catch (...) { return false; }
+            suffix = dim.substr(end);
+            return std::isfinite(number) && number > 0;
+        };
+        float a, b;
+        std::string u, v;
+        if (!parse(raw.substr(0, split), a, u) ||
+            !parse(split == std::string::npos ? raw : raw.substr(split + 1), b, v)) return false;
+        if (unit.empty()) unit = !v.empty() ? v : (!u.empty() ? u : "m");
+        a *= UnitFactor(u.empty() ? unit : u);
+        b *= UnitFactor(v.empty() ? unit : v);
+        if (a <= 0 || b <= 0) return false;
+        x = a;
+        y = b;
         return true;
     }
 
@@ -541,35 +548,47 @@ namespace {
         std::sort(jsonFiles.begin(), jsonFiles.end());
 
         bool hasPhysicalSize = false;
-        bool hasMegascansMarker = false;
         for (const auto& jf : jsonFiles) {
             const std::string content = FileSystem::ReadTextFile(jf);
             if (content.empty()) continue;
 
             const std::string lowerContent = AssetImportCommon::ToLowerAscii(content);
-            if (lowerContent.find("\"physicalsize\"") != std::string::npos ||
-                lowerContent.find("megascans") != std::string::npos ||
-                lowerContent.find("quixel") != std::string::npos ||
-                lowerContent.find("\"semantictags\"") != std::string::npos) {
-                hasMegascansMarker = true;
-            }
-
-            std::string physStr;
+            std::string physStr, physicalUnit;
+            TryParseJsonStringAfterKey(content, "physicalSizeUnit", physicalUnit);
             if (!hasPhysicalSize && TryParseJsonStringAfterKey(content, "physicalSize", physStr)) {
-                float meters = 1.0f;
-                if (TryParsePhysicalSizeMeters(physStr, meters)) {
-                    outHints.PhysicalSizeMeters = meters;
-                    hasPhysicalSize = true;
-                }
+                hasPhysicalSize = TryParsePhysicalSizeMeters(physStr, physicalUnit,
+                    outHints.PhysicalSizeMeters, outHints.TileHeightMeters);
+                outHints.HasPhysicalSize = hasPhysicalSize;
+                if (!hasPhysicalSize) outHints.Warning += "Invalid physicalSize or units. ";
             }
 
-            float scaleVal = 0.0f;
-            if (!outHints.HasScale &&
-                (TryParseJsonFloatAfterKey(content, "displacementScale", scaleVal) ||
-                 TryParseJsonFloatAfterKey(content, "heightScale", scaleVal) ||
-                 TryParseJsonFloatAfterKey(content, "parallaxScale", scaleVal))) {
-                outHints.RawDisplacementScale = std::abs(scaleVal);
+            for (const char* key : {"displacementScale", "heightScale", "parallaxScale"}) {
+                float value = 0;
+                if (outHints.HasScale || !TryParseJsonFloatAfterKey(content, key, value) || !std::isfinite(value)) continue;
+                const bool quixel = std::string_view(key) == "displacementScale" &&
+                    (lowerContent.find("megascans") != std::string::npos ||
+                     lowerContent.find("quixel") != std::string::npos ||
+                     (!physStr.empty() && lowerContent.find("\"semantictags\"") != std::string::npos));
+                std::string unit;
+                if (!TryParseJsonStringAfterKey(content, std::string(key) + "Unit", unit) &&
+                    !TryParseJsonStringAfterKey(content, "displacementUnit", unit) &&
+                    !TryParseJsonStringAfterKey(content, "displacementScaleUnits", unit)) {
+                    unit = quixel ? "cm" : "m";
+                    if (!quixel) outHints.Warning += "Unspecified displacement units, assuming meters. ";
+                }
+                outHints.ScaleKey = key;
+                outHints.ScaleSource = PathToUtf8(jf.lexically_relative(scanRoot));
+                outHints.ScaleUnit = unit;
+                outHints.RawDisplacementScale = std::abs(value);
+                const float factor = UnitFactor(unit);
+                if (!factor) {
+                    outHints.Warning += "Unknown displacement unit, ignoring scale. ";
+                    break;
+                }
+                outHints.IsMegascansUnits = quixel && factor == 0.01f;
+                outHints.DisplacementMagnitudeMeters = factor * std::abs(value);
                 outHints.HasScale = true;
+                break;
             }
 
             float biasVal = 0.5f;
@@ -604,11 +623,7 @@ namespace {
         }
 
         if (outHints.HasScale) {
-            // Quixel Megascans JSON records displacementScale in centimeters (e.g. 3.093897 cm) and physicalSize in meters.
-            outHints.IsMegascansUnits = hasMegascansMarker || (outHints.RawDisplacementScale > 0.5f);
-            const float dispMeters = outHints.IsMegascansUnits
-                ? (outHints.RawDisplacementScale * 0.01f)
-                : outHints.RawDisplacementScale;
+            const float dispMeters = outHints.DisplacementMagnitudeMeters;
             outHints.DisplacementMagnitudeMeters = std::clamp(dispMeters, 0.0f, 2.0f);
             const float uvScale = dispMeters / std::max(outHints.PhysicalSizeMeters, 0.05f);
             outHints.CalibratedHeightScaleUV = std::clamp(uvScale, 0.005f, 0.12f);

@@ -4,6 +4,8 @@
 #include <Kite/BuiltinMasterMaterials.hpp>
 #include <Kite/DataComponents.hpp>
 #include <Kite/Entity.hpp>
+#include <Kite/DecodedImage.hpp>
+#include <Kite/CryptoHash.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/HeightFromNormalSolver.hpp>
 #include <Kite/Material.hpp>
@@ -451,7 +453,7 @@ namespace {
         if (request.MetallicOverride.has_value()) matSettings.Metallic = *request.MetallicOverride;
 
         // Apply physical-calibrated Megascans JSON / glTF displacement & normal hints before explicit CLI overrides.
-        HeightSynthesis::MaterialPackDisplacementHints packHints{};
+        auto& packHints = result.Hints;
         if (HeightSynthesis::TryExtractMaterialPackHints(request.SourcePath, packHints)) {
             if (packHints.HasScale && packHints.RawDisplacementScale > 1e-5f) {
                 matSettings.HeightScale = MaterialParameterBounds::ClampFinite(
@@ -489,8 +491,10 @@ namespace {
 
         // Resolve Normal-Y convention priority: explicit override > pack JSON > filename tokens / height correlation.
         if (request.FlipNormalYOverride.has_value()) {
+            result.NormalOrigin = "explicit";
             matSettings.FlipNormalY = *request.FlipNormalYOverride;
         } else if (packHints.HasNormalConvention) {
+            result.NormalOrigin = "metadata";
             matSettings.FlipNormalY = packHints.FlipNormalY;
         } else if (normalSlot != nullptr) {
             bool detectedFlip = false;
@@ -503,11 +507,15 @@ namespace {
                     corrY)) {
                 matSettings.FlipNormalY = detectedFlip;
                 result.NormalYCorrelation = corrY;
+                const auto tokens = SplitLowerTokens(PathToUtf8(normalSlot->SourcePath.stem()));
+                result.NormalOrigin = HasAnyToken(tokens, {"dx","normaldx","directx","normalgl","gl","opengl"})
+                    ? "filename" : "heightCorrelation";
             }
         }
         result.FlipNormalY = matSettings.FlipNormalY;
 
-        const bool wantOrmAlphaPack = request.PackORMHeightInAlpha && (ormSlot != nullptr);
+        const bool wantOrmAlphaPack = request.PackORMHeightInAlpha && ormSlot &&
+            (heightSlot || (normalSlot && (request.HeightFromNormal || request.AutoRelief)));
         const bool wantSynthHeight = (request.HeightFromNormal || request.AutoRelief) && heightSlot == nullptr;
         std::filesystem::path plannedSynthHeightDest;
         if (wantSynthHeight) {
@@ -522,7 +530,7 @@ namespace {
                     plannedSynthHeightDest = (texDestDir / (result.ResolvedName + "_H.png")).lexically_normal();
                     std::string heightVfs;
                     FileSystem::MakeAssetReference(plannedSynthHeightDest, heightVfs);
-                    result.Textures.push_back({ "Height", normalSlot->SourcePath, plannedSynthHeightDest, heightVfs });
+                    result.Textures.push_back({ "Height", normalSlot->SourcePath, plannedSynthHeightDest, heightVfs, "normalPoisson" });
                     matSettings.HeightPath = heightVfs;
                     matSettings.UseHeightMap = true;
                     if (matSettings.ReliefMode == "None") {
@@ -541,7 +549,7 @@ namespace {
                 FileSystem::MakeAssetReference(ormSlot->DestinationPath, ormSlot->VfsReference);
                 matSettings.ORMPath = ormSlot->VfsReference;
             }
-            if (heightSlot != nullptr || request.HeightFromNormal) {
+            if (heightSlot != nullptr || result.SynthesizedHeightFromNormal) {
                 matSettings.PackORMHeightInAlpha = true;
                 if (matSettings.ReliefMode == "None") matSettings.ReliefMode = "ParallaxOcclusion";
             }
@@ -584,6 +592,28 @@ namespace {
             matSettings.ReliefMode = "Auto";
         }
         result.TextureMode = matSettings.TextureMode;
+        result.HeightScale = matSettings.HeightScale;
+        result.Magnitude = matSettings.DisplacementMagnitude;
+        result.Center = matSettings.DisplacementCenter;
+        result.PackedHeight = matSettings.PackORMHeightInAlpha;
+        for (const auto& tex : result.Textures) {
+            auto& info = result.MapDetails.emplace_back();
+            const auto bytes = FileSystem::ReadBinaryFile(tex.SourcePath);
+            if (bytes.empty()) {
+                result.ErrorMessage = "Cannot read texture " + PathToUtf8(tex.SourcePath);
+                return result;
+            }
+            info.SourceHash = SHA256Hasher::Compute(bytes).ToHex();
+            ImageInfo image{};
+            if (!ProbeImageInfo(bytes, image)) continue;
+            info.Width = info.TargetWidth = image.Width;
+            info.Height = info.TargetHeight = image.Height;
+            while (request.MaxTextureResolution && !image.HDR && tex.Slot != "Extra" &&
+                   std::max(info.TargetWidth, info.TargetHeight) > request.MaxTextureResolution) {
+                info.TargetWidth = std::max(1u, info.TargetWidth / 2);
+                info.TargetHeight = std::max(1u, info.TargetHeight / 2);
+            }
+        }
 
         if (request.DryRun) {
             result.Success = true;
@@ -662,6 +692,10 @@ namespace {
             result.LintPassed = result.LintReport.Passed();
             result.LintErrorCount = result.LintReport.ErrorCount;
             result.LintWarningCount = result.LintReport.WarningCount;
+            if (!result.LintPassed || result.LintErrorCount) {
+                result.ErrorMessage = "Material import failed project lint";
+                return result;
+            }
         }
 
         result.Success = true;
@@ -718,6 +752,19 @@ namespace {
             << ",\"synthesizedHeightFromNormal\":" << (SynthesizedHeightFromNormal ? "true" : "false")
             << ",\"flipNormalY\":" << (FlipNormalY ? "true" : "false")
             << ",\"normalYCorrelation\":" << NormalYCorrelation
+            << ",\"normalOrigin\":\"" << NormalOrigin << "\""
+            << ",\"scaleKey\":\"" << EscapeJsonString(Hints.ScaleKey) << "\""
+            << ",\"scaleSource\":\"" << EscapeJsonString(Hints.ScaleSource) << "\""
+            << ",\"scaleUnit\":\"" << EscapeJsonString(Hints.ScaleUnit) << "\""
+            << ",\"unitWarning\":\"" << EscapeJsonString(Hints.Warning) << "\""
+            << ",\"rawScale\":" << Hints.RawDisplacementScale
+            << ",\"tileMeters\":"
+            << (Hints.HasPhysicalSize ? "[" + std::to_string(Hints.PhysicalSizeMeters) + "," +
+                                        std::to_string(Hints.TileHeightMeters) + "]" : "null")
+            << ",\"heightScaleUV\":" << HeightScale
+            << ",\"displacementMeters\":" << Magnitude
+            << ",\"displacementCenter\":" << Center
+            << ",\"packedHeight\":" << (PackedHeight ? "true" : "false")
             << ",\"materialDestination\":\"" << EscapeJsonString(PathToUtf8(MaterialDestinationPath)) << "\""
             << ",\"materialVfs\":\"" << EscapeJsonString(MaterialVfsReference) << "\""
             << ",\"materialUUID\":" << MaterialUUID
@@ -731,7 +778,16 @@ namespace {
             out << "{\"slot\":\"" << EscapeJsonString(tex.Slot) << "\""
                 << ",\"source\":\"" << EscapeJsonString(PathToUtf8(tex.SourcePath)) << "\""
                 << ",\"destination\":\"" << EscapeJsonString(PathToUtf8(tex.DestinationPath)) << "\""
-                << ",\"vfs\":\"" << EscapeJsonString(tex.VfsReference) << "\"}";
+                << ",\"vfs\":\"" << EscapeJsonString(tex.VfsReference) << "\""
+                << ",\"origin\":\"" << tex.Origin << "\"";
+            if (i < MapDetails.size()) {
+                const auto& info = MapDetails[i];
+                out << ",\"sourceSha256\":\"" << info.SourceHash << "\""
+                    << ",\"sourceSize\":[" << info.Width << "," << info.Height << "]"
+                    << ",\"plannedSize\":[" << info.TargetWidth << "," << info.TargetHeight << "]"
+                    << ",\"resized\":" << (info.Width != info.TargetWidth || info.Height != info.TargetHeight ? "true" : "false");
+            }
+            out << "}";
         }
         out << "]"
             << ",\"ignoredTextures\":[";
