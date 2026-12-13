@@ -26,7 +26,6 @@ namespace Kite {
     namespace {
 
         constexpr uint32_t kVerifyWidth = 512u;
-        constexpr uint32_t kVerifyHeight = 512u;
         constexpr uint32_t kWarmupFrames = 4u;
 
         class MaterialPreviewVerifyLayer final : public Layer {
@@ -35,13 +34,13 @@ namespace Kite {
                                        std::filesystem::path outputPngPath,
                                        std::optional<bool> tessOverride,
                                        MaterialPreviewPreset preset,
-                                       bool& completed, const std::string& expectedGeometry)
+                                       bool& completed, const std::string& expectedGeometry, bool measuredGrass, float groundElevation)
                 : Layer("MaterialPreviewVerifyLayer"),
                   m_AssetPath(std::move(assetPath)),
                   m_OutputPath(std::move(outputPngPath)),
                   m_TessOverride(tessOverride),
                   m_Preset(preset),
-                  m_Completed(completed), m_ExpectedGeometry(expectedGeometry) {}
+                  m_Completed(completed), m_ExpectedGeometry(expectedGeometry), m_MeasuredGrass(measuredGrass), m_GroundElevation(groundElevation) {}
 
             void OnUpdate(Timestep) override {
                 if (m_Done) return;
@@ -70,6 +69,10 @@ namespace Kite {
                     if (m_TessOverride.has_value()) {
                         m_Panel.SetTessellationEnabled(*m_TessOverride);
                     }
+                    if (m_GroundElevation > 0) m_Panel.SetGroundPreview(m_GroundElevation);
+                    if (m_MeasuredGrass) {
+                        m_Panel.SetPreviewMapping(PreviewMapping{true, glm::vec2(.85f)});
+                    }
                     m_Panel.FlushTexturePreload();
                     m_Initialized = true;
                 }
@@ -82,8 +85,9 @@ namespace Kite {
                     .ResolveSettings(settings);
                 const auto effective = ViewTargetContract::ResolveEffectiveSettings(resolved, false, true, nullptr);
                 ViewTargetContract::ViewTargetPolicyInput targetInput;
-                targetInput.Width = kVerifyWidth;
-                targetInput.Height = kVerifyHeight;
+                const auto side = m_MeasuredGrass ? 1024u : kVerifyWidth;
+                targetInput.Width = side;
+                targetInput.Height = side;
                 targetInput.ColorFormat = RHI::RHITextureFormat::RGBA8_UNORM;
                 targetInput.DepthFormat = RHI::RHITextureFormat::D32_FLOAT;
                 targetInput.EnableDepth = true;
@@ -103,8 +107,8 @@ namespace Kite {
                 }
 
                 if (!m_Panel.RenderHeadlessPreview(
-                        kVerifyWidth,
-                        kVerifyHeight,
+                        side,
+                        side,
                         m_Targets->Get(RHI::RHIViewTarget::Color),
                         m_Targets->Get(RHI::RHIViewTarget::Depth),
                         m_Targets)) {
@@ -112,7 +116,12 @@ namespace Kite {
                 }
 
                 ++m_FrameCount;
-                if (m_FrameCount < kWarmupFrames) {
+                if (m_MeasuredGrass && m_FrameCount == 12) {
+                    const auto& effective = m_Panel.GetLastEffectiveRoute();
+                    KITE_INFO("Measured preview frame {} light={} shadows={} geometry={}", m_FrameCount,
+                        effective.EffectiveLightingRoute, effective.EffectiveShadowRoute, effective.EffectiveGeometryRoute);
+                }
+                if (m_FrameCount < (m_MeasuredGrass ? 12u : kWarmupFrames)) {
                     return;
                 }
 
@@ -165,6 +174,8 @@ namespace Kite {
             MaterialPreviewPreset m_Preset = MaterialPreviewPreset::DarkStudio;
             bool& m_Completed;
             std::string m_ExpectedGeometry;
+            bool m_MeasuredGrass = false;
+            float m_GroundElevation = 0.f;
             AssetPreviewPanel m_Panel;
             std::shared_ptr<RHI::RHIViewTargets> m_Targets;
             bool m_Initialized = false;
@@ -179,8 +190,8 @@ namespace Kite {
         const std::filesystem::path& outputPngPath,
         std::optional<bool> tessOverride,
         MaterialPreviewPreset preset,
-        bool& completed, const std::string& expectedGeometry) {
+        bool& completed, const std::string& expectedGeometry, bool measuredGrass, float groundElevation) {
         return std::make_shared<MaterialPreviewVerifyLayer>(
-            assetPath, outputPngPath, tessOverride, preset, completed, expectedGeometry);
+            assetPath, outputPngPath, tessOverride, preset, completed, expectedGeometry, measuredGrass, groundElevation);
     }
 } // namespace Kite

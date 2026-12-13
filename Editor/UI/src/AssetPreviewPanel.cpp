@@ -44,6 +44,8 @@
 #include <vector>
 #include <functional>
 
+#include "PreviewShadowView.hpp"
+
 namespace Kite {
     namespace AssetPreviewInternal {
         bool UsesRefractionPreview(const MaterialComponent& material) {
@@ -109,6 +111,7 @@ namespace Kite {
         ShutdownPreview();
     }
     void AssetPreviewPanel::ShutdownPreview() {
+        RetirePreviewShadows(this);
         RetirePendingPreloads(true);
         m_MatchedEnvEntities.clear();
         m_HasMatchedSceneLights = false;
@@ -306,6 +309,7 @@ namespace Kite {
 
     void AssetPreviewPanel::SetAsset(const std::filesystem::path& assetPath) {
         if (m_CurrentAssetPath != assetPath) m_LookDevConfig.Mapping = {};
+        m_GroundDistance = 0.f;
         m_CurrentAssetPath = assetPath;
         m_LastMaterialDecalEligible = true;
         m_LastMaterialDecalSummary.clear();
@@ -651,6 +655,7 @@ namespace Kite {
     }
 
     void AssetPreviewPanel::SetPreviewMeshType(PreviewMeshType type) {
+        m_GroundDistance = 0.f;
         m_PreviewMeshType = type;
         m_SceneNeedsRebuild = true;
         MarkPreviewDirty();

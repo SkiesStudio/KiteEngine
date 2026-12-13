@@ -257,6 +257,7 @@ namespace {
         cfg.Preset = MaterialPreviewPreset::Checkerboard;
         const SceneRenderSettings checkerSettings = MaterialPreviewEnvironment::BuildPreviewRenderSettings(
             cfg, true, false, false, false, false, false, &scene, nullptr);
+        ok &= Check(!checkerSettings.EnableNaniteTessellation, "Non-tess preview must override scene default");
         ok &= Check(checkerSettings.ClearColor.a < 0.1f, "Checkerboard preset must emit alpha=0 clear color");
 
         EffectiveRouteReport rep{};

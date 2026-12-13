@@ -58,6 +58,18 @@ namespace Kite {
         void SetTessellationEnabled(bool enabled);
         bool IsTessellationEnabled() const { return m_TessellationOverride.value_or(MaterialPreviewEnvironment::MaterialWantsAutoTessellation(m_ActiveMaterial)); }
         void SetPreviewUVTiling(float tiling);
+        void SetGroundPreview(float elevationDeg) {
+            SetPreviewMeshType(PreviewMeshType::SubdividedPlane);
+            m_ObjectPitch = -90.f;
+            m_Pitch = elevationDeg;
+            m_GroundDistance = 1.4f;
+            m_PendingHistoryReset = true;
+        }
+        void SetPreviewMapping(const PreviewMapping& mapping) {
+            m_LookDevConfig.Mapping = mapping;
+            ApplyPreviewMaterialToEntity();
+            MarkPreviewDirty();
+        }
         float GetPreviewUVTiling() const { return m_LookDevConfig.PreviewUVTiling; }
         const MaterialPreviewLookDevConfig& GetLookDevConfig() const { return m_LookDevConfig; }
         MaterialPreviewTelemetrySummary GetTelemetrySummary() const;
@@ -171,6 +183,7 @@ namespace Kite {
         glm::vec3 m_Center{ 0.0f };
         glm::vec3 m_Size{ 1.0f };
         float m_MaxDim = 1.0f;
+        float m_GroundDistance = 0.f;
         size_t m_TotalVertices = 0;
         size_t m_TotalTriangles = 0;
 

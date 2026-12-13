@@ -31,6 +31,8 @@
 #include <cstring>
 #include <string_view>
 
+#include "PreviewShadowView.hpp"
+
 namespace Kite {
     namespace {
         enum class InstanceParamGroup : uint8_t {
@@ -179,6 +181,7 @@ namespace Kite {
     }
 
     void MaterialInstanceEditorPanel::Shutdown() {
+        RetirePreviewShadows(this);
         m_PreviewEntity = {};
         m_PreviewLight = {};
         m_PreviewRimLight = {};
@@ -639,6 +642,7 @@ namespace Kite {
         request.CameraCut = m_PreviewHistoryReset;
         request.DeltaTime = ImGui::GetCurrentContext() ? std::max(1e-4f, ImGui::GetIO().DeltaTime) : (1.0f / 60.0f);
         request.Settings = settings;
+        ConfigurePreviewShadows(request, this, m_LookDevConfig.Mapping.Physical);
         request.Name = "MaterialInstancePreview";
 
         if (m_PreviewRHIViewport && m_PreviewRHIViewport->IsValid()) {

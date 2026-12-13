@@ -772,6 +772,16 @@ namespace {
                         std::string(tag) + ": AssetPreview must route to M23 shadows and not allocate a VSM manager");
 
             RenderViewOverrides secOverrides{};
+            secOverrides.ViewInstanceKey = 43ull;
+            renderer.RenderWorldView(world, cam, &col2, &dep2, settings, nullptr, secondaryViewTargets, true,
+                RenderViewKind::AssetPreview, 1.0f / 60.0f, &secOverrides);
+            ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() &&
+                        renderer.GetLastEffectiveViewRoute().ShadowRoute == EffectiveShadowRoute::VirtualShadowMaps &&
+                        renderer.GetVSMViewManagerCountForTest() == 2u,
+                        std::string(tag) + ": keyed preview needs independent VSM state");
+            renderer.RetireView(43ull);
+            ok &= Check(renderer.GetVSMViewManagerCountForTest() == 1u,
+                        std::string(tag) + ": preview pool not released");
             secOverrides.ViewInstanceKey = 42ull;
             renderer.RenderWorldView(
                 world, cam, &col2, &dep2, settings, nullptr, secondaryViewTargets, true,

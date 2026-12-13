@@ -455,6 +455,9 @@ namespace Kite {
                 : glm::vec4(0.0072f, 0.0080f, 0.0102f, 1.0f);
         }
 
+        // Scene defaults enable tessellation. An explicit preview opt-out must also
+        // suppress Auto displacement when the visibility path uses one sample.
+        if (isMaterial) settings.EnableNaniteTessellation = wantsTess;
         if (wantsTess) {
             settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
             settings.EnableBindlessMaterials = true;

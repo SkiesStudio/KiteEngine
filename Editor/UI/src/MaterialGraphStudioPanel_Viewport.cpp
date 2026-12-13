@@ -1,5 +1,7 @@
 #include "MaterialGraphStudioInternal.hpp"
 
+#include "PreviewShadowView.hpp"
+
 namespace Kite {
 using namespace Kite::MaterialGraphStudioInternal;
 
@@ -126,6 +128,7 @@ using namespace Kite::MaterialGraphStudioInternal;
     }
 
     void MaterialGraphStudioPanel::ShutdownPreviewScene() {
+        RetirePreviewShadows(this);
         ClearMatchedSceneLighting();
         m_PreviewEntity = {};
         m_PreviewLight = {};
@@ -529,6 +532,7 @@ using namespace Kite::MaterialGraphStudioInternal;
         request.CameraCut = m_PreviewHistoryReset;
         request.DeltaTime = ImGui::GetCurrentContext() ? std::max(1e-4f, ImGui::GetIO().DeltaTime) : (1.0f / 60.0f);
         request.Settings = settings;
+        ConfigurePreviewShadows(request, this, m_PreviewMapping.Physical);
         request.Name = "MaterialGraphStudioPreview";
         if (m_PreviewEnvironmentMode == PreviewEnvironmentMode::MatchScene && m_HasMatchedSceneLights && m_Scene) {
             const auto lifetime = m_Scene->GetLifetime();

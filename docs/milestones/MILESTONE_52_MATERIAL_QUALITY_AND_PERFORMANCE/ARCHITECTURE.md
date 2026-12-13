@@ -1,6 +1,6 @@
 # M52 · Material quality, performance and authoring architecture
 
-**Phase 81 · Wave 1 accepted** · [Implementation plan](PLAN.md) · [First measurements](../../reviews/M52_WAVE0.md) · [Review and UE5 comparisons](../../reviews/M51_MATERIAL_GAP_REVIEW.md) · [M51 contracts](../MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md)
+**Phase 81 · Wave 2 in verification** · [Implementation plan](PLAN.md) · [First measurements](../../reviews/M52_WAVE0.md) · [Review and UE5 comparisons](../../reviews/M51_MATERIAL_GAP_REVIEW.md) · [M51 contracts](../MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md)
 
 R04 freezes the engineering targets in §4 and §5 at their original values. The [first evidence set](../../reviews/M52_WAVE0_EVIDENCE.json) identifies fixtures, configuration, trace hashes and exclusions. Any subsequent threshold change needs a new revision and a comparison against the original target. Missing comparisons remain open.
 
@@ -88,7 +88,7 @@ Exercise flat assets, graph masters and derived instances with identical map bin
 
 ## 4. Appearance and interaction
 
-**R03, R09–R12 and R18–R20.** Maintain three independent references.
+**R03, R09–R12 and R18–R20.** Maintain three independent references. See the [Wave 2 measurements](../../reviews/M52_WAVE2.md). A screenshot from UE is a qualitative preview reference until matched inputs and camera metadata are available.
 
 1. **Art direction.** Use the supplied Fab Grass image to discuss blade density, soil distribution, brightness, cavity depth and silhouette. Unknown studio settings preclude pixel-level certification against the screenshot.
 2. **UE5 comparison.** Pin engine version, render path, mesh and tangent basis, camera, UV, map hashes, world units, light geometry, environment, exposure, working space, display transform and output size. Record deviations and raw buffers where possible. Mark the comparison unavailable if the setup cannot be reproduced.

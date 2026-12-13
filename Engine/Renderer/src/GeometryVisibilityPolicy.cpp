@@ -600,7 +600,8 @@ namespace Kite {
         // 9. Virtual Shadow Maps route & multi-view isolation
         const bool supportsVSM = backendPolicy.Supports(BackendFeature::VirtualShadowMaps);
         const bool viewEligibleForVSM = (input.ViewKind == RenderViewKind::Main) ||
-                                        (input.ViewKind == RenderViewKind::SecondaryCamera && input.HasIsolatedVSMState);
+                                        ((input.ViewKind == RenderViewKind::SecondaryCamera || input.ViewKind == RenderViewKind::AssetPreview) &&
+                                         input.HasIsolatedVSMState);
         if (!authoredSettings.EnableShadows) {
             out.ShadowRoute = EffectiveShadowRoute::M23CascadedAndLocal;
             out.ShadowRouteReason = "shadows_disabled_m23_default";

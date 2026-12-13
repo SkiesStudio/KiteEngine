@@ -6,6 +6,12 @@
 
 ---
 
+## Measured preview in M52
+
+Open **UV** in the Asset, Studio or Instance preview. Choose a plane, subdivided plane or sphere. Enable **Use physical tile size** and set U and V in meters per repeat. Graphs need a Float2 parameter named UVTiling. The setting controls only the preview copy and resets on opening another document. Disabling it restores authored mapping. A 0.85 m square is the Grass example. Enter the dimensions of your own scan for other assets.
+
+The plane measures one meter per side. The sphere has a one-meter radius. Its horizontal measurement is valid at the equator. Near the poles the same UV width covers less distance. **Fit whole tiles at seam** changes the U dimension to close the seam. Keep the measured value when comparing actual size. Zoom is excluded from nominal mesh dimensions.
+
 ## 1. AI Fast Path (Non-Negotiable Invariants)
 
 Read this section before scanning C++ headers or HLSL files:

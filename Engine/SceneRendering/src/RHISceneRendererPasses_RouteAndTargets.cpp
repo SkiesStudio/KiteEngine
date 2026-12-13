@@ -336,7 +336,7 @@ namespace Kite {
         s.backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
         sh.HasIsolatedVSMState =
             (view.Kind == RenderViewKind::Main) ||
-            (view.Kind == RenderViewKind::SecondaryCamera &&
+            ((view.Kind == RenderViewKind::SecondaryCamera || view.Kind == RenderViewKind::AssetPreview) &&
              m_ActiveViewOverrides && m_ActiveViewOverrides->ViewInstanceKey != 0u);
         ViewRoutePolicyInput earlyRouteInput{};
         earlyRouteInput.ViewKind = view.Kind;

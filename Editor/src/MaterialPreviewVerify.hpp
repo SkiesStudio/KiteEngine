@@ -14,5 +14,5 @@ namespace Kite {
         const std::filesystem::path& outputPngPath,
         std::optional<bool> tessOverride,
         MaterialPreviewPreset preset,
-        bool& completed, const std::string& expectedGeometry = {});
+        bool& completed, const std::string& expectedGeometry = {}, bool measuredGrass = false, float groundElevation = 0.f);
 } // namespace Kite

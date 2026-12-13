@@ -27,6 +27,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "PreviewShadowView.hpp"
+
 namespace Kite {
     using namespace AssetPreviewInternal;
 
@@ -193,7 +195,7 @@ namespace Kite {
         const float pitchRad = glm::radians(m_Pitch);
         const float yawRad = glm::radians(m_Yaw);
         const bool isMaterial = IsMaterialPreview();
-        const float distance = m_MaxDim * (isMaterial ? 3.0f : 2.2f);
+        const float distance = m_GroundDistance > 0.f ? m_GroundDistance : m_MaxDim * (isMaterial ? 3.0f : 2.2f);
         const glm::vec3 camPos(
             distance * std::cos(pitchRad) * std::sin(yawRad),
             distance * std::sin(pitchRad),
@@ -225,6 +227,7 @@ namespace Kite {
         request.CameraCut = m_PendingHistoryReset;
         request.DeltaTime = ImGui::GetCurrentContext() ? std::max(1e-4f, ImGui::GetIO().DeltaTime) : (1.0f / 60.0f);
         request.Settings = settings;
+        ConfigurePreviewShadows(request, this, m_LookDevConfig.Mapping.Physical);
         request.Name = "AssetPreview";
         if (m_EnvironmentMode == PreviewEnvironmentMode::MatchScene && m_HasMatchedSceneLights && m_Scene) {
             const auto lifetime = m_Scene->GetLifetime();
@@ -601,6 +604,9 @@ namespace Kite {
                 m_LookDevConfig.EnableKeyLight = true;
                 m_LookDevConfig.EnableRimLight = true;
                 m_TessellationOverride.reset();
+                m_LookDevConfig.EnableTessellation = false;
+                m_LookDevConfig.AutoTessellation = true;
+                m_LookDevConfig.Mapping = {};
                 SetPreviewUVTiling(1.0f);
                 m_SceneNeedsRebuild = true;
                 MarkPreviewDirty();
