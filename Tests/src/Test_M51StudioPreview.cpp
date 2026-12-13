@@ -1,5 +1,9 @@
 #include <Kite/Components.hpp>
 #include <Kite/BuiltinMesh.hpp>
+#include <Kite/MaterialGeometryCapture.hpp>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <Kite/Entity.hpp>
 #include <Kite/LightingComponents.hpp>
 #include <Kite/Log.hpp>
@@ -47,6 +51,7 @@ namespace {
     using namespace Kite;
     using namespace Kite::RHI;
 
+    std::filesystem::path gallery;
     bool Check(bool cond, const std::string& msg) {
         if (!cond) {
             std::cerr << "[FAIL] " << msg << "\n";
@@ -412,7 +417,7 @@ namespace {
         devDesc.EnableValidation = true;
         if (!device.Init(devDesc)) {
             std::cout << "[WARN] Headless " << tag << " unavailable; skipping.\n";
-            return true;
+            return gallery.empty();
         }
         struct DeviceGuard {
             ~DeviceGuard() {
@@ -439,7 +444,7 @@ namespace {
             auto sphereMesh = RHIMeshRegistry::Get().GetSphere();
             if (!Check(sphereMesh != nullptr, std::string(tag) + ": GetSphere failed")) return false;
 
-            constexpr uint32_t kW = 192u, kH = 192u;
+            const uint32_t kW = gallery.empty() ? 192u : 1024u, kH = kW;
             RHITexture col, dep;
             auto colDesc = RHITextureDesc::RenderTarget2D(kW, kH, RHITextureFormat::RGBA8_UNORM, "M51StudioPreviewCol");
             colDesc.Usage = colDesc.Usage | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
@@ -486,6 +491,8 @@ namespace {
         const glm::vec3 camPos(0.0f, 0.0f, 3.0f);
         cam.SetViewMatrix(glm::lookAt(camPos, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)), camPos);
 
+        std::string shot;
+        bool card = false, directOnly = false, noVSM = false;
         auto renderSceneSphere = [&](const MaterialPreviewLookDevConfig& cfg,
                                      const std::shared_ptr<RHIMaterial>& rhiMat,
                                      bool wantsTess,
@@ -497,15 +504,31 @@ namespace {
             Entity key, rim, sky;
             MaterialPreviewEnvironment::ApplyStudioEnvironmentToScene(scene, cfg, false, key, rim, sky);
 
+            if (directOnly || card) {
+                auto& env = sky.GetComponent<SkyboxComponent>();
+                env.EnvironmentLighting = false;
+                env.Intensity = 0;
+            }
             Entity sphereEnt = scene.CreateEntity("PreviewSphere");
             auto& mc = sphereEnt.AddComponent<MeshInstance3D>();
-            mc.AssetPath = "builtin://sphere";
-            mc.RHIMeshAsset = sphereMesh;
+            mc.AssetPath = card ? "builtin://plane" : "builtin://sphere";
+            mc.RHIMeshAsset = card ? RHIMeshRegistry::Get().GetPlane() : sphereMesh;
+            if (card) {
+                auto& transform = sphereEnt.GetComponent<TransformComponent>();
+                transform.Rotation = glm::angleAxis(glm::radians(90.f), glm::vec3(1,0,0));
+                transform.Scale = glm::vec3(2);
+            }
             mc.RHIMaterialAsset = rhiMat;
 
-            const SceneRenderSettings settings = MaterialPreviewEnvironment::BuildPreviewRenderSettings(
+            SceneRenderSettings settings = MaterialPreviewEnvironment::BuildPreviewRenderSettings(
                 cfg, true, wantsTess, false, false, false, false, &scene, nullptr);
 
+            if (!shot.empty()) settings.MSAASamples = 1;
+            if (card) {
+                settings.ToneMappingMode = 3;
+                settings.EnableFXAA = settings.EnableGTAO = settings.EnableContactShadows = settings.EnableShadows = false;
+            }
+            if (noVSM) settings.EnableVirtualShadowMaps = false;
             SceneExtractionOptions exOpts{};
             exOpts.CameraOverride = &cam;
             exOpts.CameraRelativeMode = CameraRelativeOriginMode::Disabled;
@@ -524,11 +547,37 @@ namespace {
             outTessActive = diag.NaniteTelemetry.TessellationActive && (diag.NaniteTelemetry.TessellatedInstanceCount >= 1u);
             outUsedIBL = (diag.EffectiveRoute.EffectiveLightingRoute.find("IBL") != std::string::npos) ||
                          (!diag.EffectiveRoute.EffectiveProbeStorageMode.empty() && diag.EffectiveRoute.EffectiveProbeStorageMode != "None");
-            return ReadbackRGBA8(device, col, outPx);
+            if (!ReadbackRGBA8(device, col, outPx)) return false;
+            if (shot.empty()) return true;
+            const auto dir = gallery / tag / shot;
+            MaterialGeometryCapture geometry;
+            const auto& route = diag.EffectiveRoute.EffectiveGeometryRoute;
+            if (route.empty() || (wantsTess && route != "VisibilityIndexedIndirect")) return false;
+            std::cout << "[probe] " << shot << " center=" << (outPx[kH/2*kW+kW/2]&255) << " route=" << route
+                      << " shadows=" << diag.EffectiveRoute.EffectiveShadowRoute << std::endl;
+            if (!geometry.Read(renderer, dep, wantsTess) ||
+                !geometry.Write(dir, cam.GetProjectionMatrixZO(), route, 0, true)) return false;
+            std::ofstream color(dir/"color.rgba", std::ios::binary);
+            color.write(reinterpret_cast<const char*>(outPx.data()), outPx.size()*4);
+            color.close();
+            std::ofstream meta(dir/"camera.json");
+            meta << std::setprecision(9) << "{\"view_column_major\":[";
+            for (int i=0; i<16; ++i) meta << (i ? "," : "") << cam.GetViewMatrix()[i/4][i%4];
+            meta << "],\"fov\":45,\"near\":0.05,\"far\":24,\"exposure\":" << settings.Exposure
+                 << ",\"shadow_route\":\"" << diag.EffectiveRoute.EffectiveShadowRoute << "\""
+                 << ",\"tonemap\":" << settings.ToneMappingMode << ",\"vsm_requested\":" << std::boolalpha
+                 << settings.EnableVirtualShadowMaps << ",\"tess\":" << wantsTess
+                 << ",\"ibl\":" << outUsedIBL << ",\"key\":" << cfg.EnableKeyLight
+                 << ",\"rim\":" << cfg.EnableRimLight << "}\n";
+            meta.close();
+            const auto center = outPx[kH/2*kW+kW/2];
+            std::cout << "[capture] " << tag << "/" << shot << " route=" << route
+                      << " center=" << (center & 255) << " tess=" << outTessActive << std::endl;
+            return color && meta && (!wantsTess || outTessActive);
         };
 
         // 1. Procedural Studio Softbox IBL-only verification on chrome sphere (Key=0, Rim=0)
-        {
+        if (gallery.empty()) {
             RHIMaterialDesc chromeMd{};
             chromeMd.Name = "M51StudioChrome";
             chromeMd.ShadingModel = RHIShadingModel::SolidColor;
@@ -604,6 +653,72 @@ namespace {
         auto [tessMat, tessComp] = makeGrassMat(true, 0.14f);
 
         MaterialPreviewLookDevConfig studioCfg{};
+        if (!gallery.empty()) {
+            std::vector<uint32_t> px;
+            RenderResult result{};
+            bool active = false, ibl = false;
+            auto capture = [&](std::string name, const std::shared_ptr<RHIMaterial>& mat,
+                               bool tess, const MaterialPreviewLookDevConfig& rig) {
+                shot = name;
+                return Check(renderSceneSphere(rig, mat, tess, px, result, active, ibl),
+                             std::string(tag) + ": capture failed " + name);
+            };
+            auto dark = studioCfg;
+            dark.EnableKeyLight = dark.EnableRimLight = false;
+            dark.KeyAmbientIntensity = 0;
+            card = true;
+            for (float linear : {.18f, 1.f}) {
+                RHIMaterialDesc d{};
+                d.BaseColor = {0,0,0,1};
+                d.CullMode = CullMode::None;
+                d.Specular = 0;
+                d.EmissiveIntensity = 1;
+                d.EmissiveColor = glm::vec3(linear);
+                if (!capture(linear == 1 ? "white" : "gray18", std::make_shared<RHIMaterial>(d), false, dark)) return false;
+                for (unsigned y=400; y<624; ++y) for (unsigned x=400; x<624; ++x) {
+                    for (int shift : {0,8,16}) {
+                        const double code = ((px[y*kW+x] >> shift) & 255) / 255.;
+                        const double decoded = std::pow((code + .055)/1.055, 2.4);
+                        if (std::abs(decoded-linear) > .005) {
+                            ok &= Check(false, "Card display transfer differs from reference");
+                            y=624; x=624; break;
+                        }
+                    }
+                }
+            }
+            RHIMaterialDesc swatch{};
+            swatch.CullMode = CullMode::None;
+            swatch.BaseColor = {0,0,0,1};
+            swatch.Specular = 0;
+            swatch.EmissiveIntensity = 1;
+            swatch.EmissiveColor = {32.f/255, 128.f/255, 224.f/255};
+            if (!capture("baseColor", std::make_shared<RHIMaterial>(swatch), false, dark)) return false;
+            card = false;
+            RHIMaterialDesc gray{};
+            gray.BaseColor = {.18f,.18f,.18f,1};
+            gray.Roughness = .6f;
+            auto ball = std::make_shared<RHIMaterial>(gray);
+            auto direct = studioCfg;
+            direct.KeyAmbientIntensity = 0;
+            directOnly = true;
+            ok &= capture("direct", ball, false, direct);
+            directOnly = false;
+            ok &= capture("indirect", ball, false, dark);
+            ok &= capture("final", ball, false, studioCfg);
+            gray.Metallic = 1;
+            gray.BaseColor = {.92f,.92f,.92f,1};
+            gray.Roughness = .14f;
+            auto metal = std::make_shared<RHIMaterial>(gray);
+            ok &= capture("specular", metal, false, dark);
+            ok &= capture("metal", metal, false, studioCfg);
+            RHIMaterialDesc soil{};
+            soil.BaseColor = {.047f,.027f,.015f,1};
+            soil.Roughness = .34f;
+            auto wet = std::make_shared<RHIMaterial>(soil);
+            wet->SetNormalTexture(normTex);
+            ok &= capture("soil", wet, false, studioCfg);
+            ok &= GetRHIValidationErrorCount() == valStart;
+        } else {
         std::vector<uint32_t> pxPOM, pxTess;
         RenderResult resPOM{}, resTess{};
         bool pomTessActive = false, tessActive = false, iblPOM = false, iblTess = false;
@@ -656,8 +771,10 @@ namespace {
                     std::string(tag) + ": Displaced tess preview silhouette must expand");
         }
 
+        }
+
         // 3. Batch J0: MaterialInstanceEditorPanel Embedded 3D Look-Dev Preview + live scalar override delta
-        {
+        if (gallery.empty()) {
             if (!Check(RenderService::Get().Init(), std::string(tag) + ": RenderService::Init failed")) return false;
             struct ServiceGuard {
                 RHIDevice* D = nullptr;
@@ -786,6 +903,12 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::string_view(argv[i]) == "--cpu-only") cpuOnly = true;
         if (std::string_view(argv[i]) == "--gpu") gpuOnly = true;
+        if (std::string_view(argv[i]) == "--gallery") {
+            if (++i >= argc) return 2;
+            gallery = std::filesystem::absolute(argv[i]);
+            if (std::filesystem::exists(gallery)) return 2;
+            gpuOnly = true;
+        }
     }
 
     bool ok = true;

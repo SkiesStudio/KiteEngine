@@ -373,6 +373,11 @@ namespace Kite {
             settings.EnableFXAA = true;
             settings.EnableTAA = false;
             settings.EnableAutoExposure = false;
+            settings.UsePhysicalCameraExposure = false;
+            settings.Exposure = 1.f;
+            settings.ExposureCompensationEV = 0.f;
+            settings.Gamma = 2.2f;
+            settings.UseExactSRGBOETF = true;
             settings.EnableVolumetricFog = false;
             settings.EnableSSR = false;
             settings.EnableBloom = false;
