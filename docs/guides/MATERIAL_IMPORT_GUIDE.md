@@ -117,6 +117,10 @@ python scripts/run_with_watchdog.py --inactivity-timeout 120 -- .\build\Tools\Ki
 
 ---
 
+### Graph parallax and depth
+
+For StandardPBR, Clearcoat and Subsurface, enable POM and supply a height source before using the static switch `EnablePOMPixelDepthOffset`. It defaults to off. `PixelDepthOffsetScale` defaults to 1. A depth-writing graph uses forward rasterization in Visibility scenes and skips the regular depth prepass. This can affect render cost. Use geometry displacement for an actual change in silhouette.
+
 ## 5. KiteEditor Interactive Parity
 
 1. Right-click empty space in **Content Browser** -> **Import External Asset -> PBR Material Pack (Folder)...**, or drag-drop a material/texture folder directly onto the Editor window.

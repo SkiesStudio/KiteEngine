@@ -1,0 +1,126 @@
+{
+  "Direct3D12": {
+    "red": {
+      "depth": 71922,
+      "coverage": 12146,
+      "sha256": "ff349ec91184c11f42c39ba05a7232ec19979458d9bb4b7bc3aa2e29c4e3e16a",
+      "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+    },
+    "alpha": {
+      "depth": 0,
+      "coverage": 0,
+      "sha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47",
+      "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+    },
+    "graph/red": {
+      "depth": 71922,
+      "coverage": 12146,
+      "sha256": "ff349ec91184c11f42c39ba05a7232ec19979458d9bb4b7bc3aa2e29c4e3e16a",
+      "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+    },
+    "graph/alpha": {
+      "depth": 0,
+      "coverage": 0,
+      "sha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47",
+      "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+    },
+    "atlas/red": {
+      "depth": 634510,
+      "coverage": 1975,
+      "sha256": "aa4f6c9a01d2cd770743e0f7dc5c6a505aa08b94a095e4a26f90e4afae0aa5b2",
+      "referenceSha256": "603e0b3159e17ec3b6987d7ffc7fa072680a14537029991a7712f7e4230a067e"
+    },
+    "atlas/alpha": {
+      "depth": 0,
+      "coverage": 0,
+      "sha256": "603e0b3159e17ec3b6987d7ffc7fa072680a14537029991a7712f7e4230a067e",
+      "referenceSha256": "603e0b3159e17ec3b6987d7ffc7fa072680a14537029991a7712f7e4230a067e"
+    },
+    "packed": {
+      "depth": 71924,
+      "coverage": 12153,
+      "sha256": "21b6f6c6f73c604c63bcbd624d9aa7f308a79ee58515c4378476ff607587a366",
+      "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+    },
+    "legacy": {
+      "depth": 0,
+      "coverage": 0,
+      "sha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47",
+      "referenceSha256": "5a3093a4663ee59c0e1e71dbd9c463373579f1db31425175fcd77b9f05be5c47"
+    },
+    "scene": {
+      "depth": 65287,
+      "coverage": 1006,
+      "sha256": "cc4b3da6ba97a38aef60d035e2cb893f3ec37916776ca5149a376643f67b14b0",
+      "referenceSha256": "8d7a418b53a7370f27312bf6bd47a956c7aaedb3a6f00a99d04eea59f7ba162b"
+    },
+    "terrain": {
+      "depth": 632432,
+      "coverage": 164,
+      "sha256": "8526afcaf4e861ffdf6b522ec95674a9b364a5640d2dd1183556e07c140b2428",
+      "referenceSha256": "6aad3b887b375e6f18bf812e7c1836fc8bafba8b7b76308e2ffed9d97b9a7224"
+    }
+  },
+  "Vulkan": {
+    "red": {
+      "depth": 71922,
+      "coverage": 12146,
+      "sha256": "7bda6990b4358a3ea801f9a01ac271ac976ef56a054850169227d29d34822648",
+      "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+    },
+    "alpha": {
+      "depth": 0,
+      "coverage": 0,
+      "sha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76",
+      "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+    },
+    "graph/red": {
+      "depth": 71922,
+      "coverage": 12146,
+      "sha256": "7bda6990b4358a3ea801f9a01ac271ac976ef56a054850169227d29d34822648",
+      "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+    },
+    "graph/alpha": {
+      "depth": 0,
+      "coverage": 0,
+      "sha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76",
+      "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+    },
+    "atlas/red": {
+      "depth": 634510,
+      "coverage": 1975,
+      "sha256": "18729c61c697f56c99aedbd651c422366fcc8887ce796991278792b20b8e3452",
+      "referenceSha256": "98f5ce3cff8e4be2b678c14852ae011cdeb7797cf54763fb864954f76eacfdb5"
+    },
+    "atlas/alpha": {
+      "depth": 0,
+      "coverage": 0,
+      "sha256": "98f5ce3cff8e4be2b678c14852ae011cdeb7797cf54763fb864954f76eacfdb5",
+      "referenceSha256": "98f5ce3cff8e4be2b678c14852ae011cdeb7797cf54763fb864954f76eacfdb5"
+    },
+    "packed": {
+      "depth": 71924,
+      "coverage": 12153,
+      "sha256": "9dac0235e4a00787490ecc51e34dc5c89e7d2580411e9344f5f538543d527dcc",
+      "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+    },
+    "legacy": {
+      "depth": 0,
+      "coverage": 0,
+      "sha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76",
+      "referenceSha256": "8d3ca76734d8be4dc4e892f62818a45000b07e4e6797c2ec411665a1d20ced76"
+    },
+    "scene": {
+      "depth": 65287,
+      "coverage": 1006,
+      "sha256": "0065251d7b0190db6673c8bdf452117b119bf239c28c6de620862e86fac1e065",
+      "referenceSha256": "8d7a418b53a7370f27312bf6bd47a956c7aaedb3a6f00a99d04eea59f7ba162b"
+    },
+    "terrain": {
+      "depth": 632432,
+      "coverage": 164,
+      "sha256": "413687ac311f82ad4e57a981c883cb3ca5773c1732f73b111739ca1ae0b886d4",
+      "referenceSha256": "6aad3b887b375e6f18bf812e7c1836fc8bafba8b7b76308e2ffed9d97b9a7224"
+    }
+  }
+}

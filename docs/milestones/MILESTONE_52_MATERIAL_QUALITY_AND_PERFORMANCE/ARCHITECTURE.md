@@ -1,6 +1,6 @@
 # M52 · Material quality, performance and authoring architecture
 
-**Phase 81 · Wave 1 verification** · [Implementation plan](PLAN.md) · [First measurements](../../reviews/M52_WAVE0.md) · [Review and UE5 comparisons](../../reviews/M51_MATERIAL_GAP_REVIEW.md) · [M51 contracts](../MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md)
+**Phase 81 · Wave 1 accepted** · [Implementation plan](PLAN.md) · [First measurements](../../reviews/M52_WAVE0.md) · [Review and UE5 comparisons](../../reviews/M51_MATERIAL_GAP_REVIEW.md) · [M51 contracts](../MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md)
 
 R04 freezes the engineering targets in §4 and §5 at their original values. The [first evidence set](../../reviews/M52_WAVE0_EVIDENCE.json) identifies fixtures, configuration, trace hashes and exclusions. Any subsequent threshold change needs a new revision and a comparison against the original target. Missing comparisons remain open.
 
@@ -60,7 +60,7 @@ The resolved surface is a logical agreement on input values. Reuse existing mate
 
 ### Source to surface · R05–R08
 
-See [Wave 1 evidence and open checks](../../reviews/M52_WAVE1.md). Use [the isolated reference workflow](../../guides/MATERIAL_IMPORT_GUIDE.md#rehearse-a-reference-refresh) for standalone materials. Import decisions and retained authored settings are separate artifacts. Runtime graph signatures append fidelity pins to preserve existing signature indices. Explicit zero is a valid override. The shared [height decoder](../../../Engine/Resources/Shaders/MaterialHeightCommon.hlsli) returns the authored center for absent packed displacement.
+See [Wave 1 evidence and scope](../../reviews/M52_WAVE1.md). Use [the isolated reference workflow](../../guides/MATERIAL_IMPORT_GUIDE.md#rehearse-a-reference-refresh) for standalone materials. Import decisions and retained authored settings are separate artifacts. Runtime graph signatures append fidelity pins to preserve existing signature indices. Explicit zero is a valid override. A graph that writes conservative pixel depth skips the unshifted prepass and uses forward rasterization even in a Visibility scene. Compute shading cannot change the winning primitive after visibility selection. The shared [height decoder](../../../Engine/Resources/Shaders/MaterialHeightCommon.hlsli) returns the authored center for absent packed displacement.
 
 | Field | Required behavior | Test |
 |---|---|---|
