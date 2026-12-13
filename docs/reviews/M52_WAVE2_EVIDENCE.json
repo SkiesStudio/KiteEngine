@@ -1,25 +1,1593 @@
 {
   "decision": "HOLD",
   "synthetic": {
+    "measurements": {
+      "gray18": {
+        "backend": {
+          "psnr": 89.5473870423362,
+          "ssim": 0.9999987769843165,
+          "maxCode": 1,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.45882352941176463,
+            0.4627450980392157,
+            0.4627450980392157
+          ],
+          "clipping": 0.0,
+          "pixels": 678976,
+          "sha256": {
+            "camera.json": "c3d29172dc10a8cf59fa8af795c68e9941bad21d0fc55766496b58098e06a918",
+            "color.rgba": "5d4b12026c5e734dbf47a04040a5c85101de8c0c7e5afea91b8253ad362aa4df",
+            "coverage.u8": "1ee2d2df4cbdcac8aafb4d5a0a49241f52aadab65ccb0ed8ab4656bf4ba83f6b",
+            "depth.f32": "a571f7da6be3a0b5ce1d0fe0e878b3083fcf42256bdfd78a3ab55f605a1bd728",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "linear.rgba16f": "babdfdd2a6a40b70f80044dbe460e8d9409907973d54457696868775652b5352",
+            "normal_view.f32x3": "827670eaf5af0486251d191b1e01978a61d6a9c8873e9e70360b768faa56e387"
+          },
+          "maxDisplayCodes": 0.6249752177632684,
+          "linearError": 6.835937499999334e-05
+        },
+        "Vulkan": {
+          "luma": [
+            0.45882352941176463,
+            0.4627450980392157,
+            0.4627450980392157
+          ],
+          "clipping": 0.0,
+          "pixels": 678976,
+          "sha256": {
+            "camera.json": "c3d29172dc10a8cf59fa8af795c68e9941bad21d0fc55766496b58098e06a918",
+            "color.rgba": "d49621e0cb0c9f6f22d3288053cd877536c64ad7d7deedd828041442a617a380",
+            "coverage.u8": "1ee2d2df4cbdcac8aafb4d5a0a49241f52aadab65ccb0ed8ab4656bf4ba83f6b",
+            "depth.f32": "a571f7da6be3a0b5ce1d0fe0e878b3083fcf42256bdfd78a3ab55f605a1bd728",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "linear.rgba16f": "babdfdd2a6a40b70f80044dbe460e8d9409907973d54457696868775652b5352",
+            "normal_view.f32x3": "827670eaf5af0486251d191b1e01978a61d6a9c8873e9e70360b768faa56e387"
+          },
+          "maxDisplayCodes": 0.6249752177632684,
+          "linearError": 6.835937499999334e-05
+        }
+      },
+      "white": {
+        "backend": {
+          "psnr": 120.0,
+          "ssim": 1.0,
+          "maxCode": 0,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clipping": 1.0,
+          "pixels": 678976,
+          "sha256": {
+            "camera.json": "c3d29172dc10a8cf59fa8af795c68e9941bad21d0fc55766496b58098e06a918",
+            "color.rgba": "399ec2615dc51d6e32772e04f613f662b9e525ce90016ccd9cbc8a8fc692a59e",
+            "coverage.u8": "1ee2d2df4cbdcac8aafb4d5a0a49241f52aadab65ccb0ed8ab4656bf4ba83f6b",
+            "depth.f32": "a571f7da6be3a0b5ce1d0fe0e878b3083fcf42256bdfd78a3ab55f605a1bd728",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "linear.rgba16f": "7ae2066c334010fbd823852c1bd8c1cf868bf66c88b72651065a50de97b0112f",
+            "normal_view.f32x3": "827670eaf5af0486251d191b1e01978a61d6a9c8873e9e70360b768faa56e387"
+          },
+          "maxDisplayCodes": 2.8310687127941492e-14,
+          "linearError": 0.0
+        },
+        "Vulkan": {
+          "luma": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clipping": 1.0,
+          "pixels": 678976,
+          "sha256": {
+            "camera.json": "c3d29172dc10a8cf59fa8af795c68e9941bad21d0fc55766496b58098e06a918",
+            "color.rgba": "ab981e4225fa7dc00739f1dbae024a7f1fdff46ad5191d926cbf2dab7f618dc7",
+            "coverage.u8": "1ee2d2df4cbdcac8aafb4d5a0a49241f52aadab65ccb0ed8ab4656bf4ba83f6b",
+            "depth.f32": "a571f7da6be3a0b5ce1d0fe0e878b3083fcf42256bdfd78a3ab55f605a1bd728",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "linear.rgba16f": "7ae2066c334010fbd823852c1bd8c1cf868bf66c88b72651065a50de97b0112f",
+            "normal_view.f32x3": "827670eaf5af0486251d191b1e01978a61d6a9c8873e9e70360b768faa56e387"
+          },
+          "maxDisplayCodes": 2.8310687127941492e-14,
+          "linearError": 0.0
+        }
+      },
+      "baseColor": {
+        "backend": {
+          "psnr": 89.40212451037027,
+          "ssim": 0.9999987317876471,
+          "maxCode": 1,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.6749717647058823,
+            0.6780596078431373,
+            0.6788933333333335
+          ],
+          "clipping": 0.0,
+          "pixels": 678976,
+          "sha256": {
+            "camera.json": "c3d29172dc10a8cf59fa8af795c68e9941bad21d0fc55766496b58098e06a918",
+            "color.rgba": "df3dcc6b2a20e522eb2a223d626eaae636ee72aa38a252bb11fd5e7064c4d769",
+            "coverage.u8": "1ee2d2df4cbdcac8aafb4d5a0a49241f52aadab65ccb0ed8ab4656bf4ba83f6b",
+            "depth.f32": "a571f7da6be3a0b5ce1d0fe0e878b3083fcf42256bdfd78a3ab55f605a1bd728",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "linear.rgba16f": "8b42b9f0bb7d6fa9a0472e71e0feb869f83a6b587a52483cb2b710c37ab024f4",
+            "normal_view.f32x3": "827670eaf5af0486251d191b1e01978a61d6a9c8873e9e70360b768faa56e387"
+          },
+          "maxDisplayCodes": 0.8544441509166029,
+          "linearError": 1.3403799019595652e-05
+        },
+        "Vulkan": {
+          "luma": [
+            0.6749717647058823,
+            0.6780596078431373,
+            0.6788933333333335
+          ],
+          "clipping": 0.0,
+          "pixels": 678976,
+          "sha256": {
+            "camera.json": "c3d29172dc10a8cf59fa8af795c68e9941bad21d0fc55766496b58098e06a918",
+            "color.rgba": "99cb2a2847d369ba9c12c5798753504816a0c428e72cec6e81b6bdbc77b014f3",
+            "coverage.u8": "1ee2d2df4cbdcac8aafb4d5a0a49241f52aadab65ccb0ed8ab4656bf4ba83f6b",
+            "depth.f32": "a571f7da6be3a0b5ce1d0fe0e878b3083fcf42256bdfd78a3ab55f605a1bd728",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "linear.rgba16f": "8b42b9f0bb7d6fa9a0472e71e0feb869f83a6b587a52483cb2b710c37ab024f4",
+            "normal_view.f32x3": "827670eaf5af0486251d191b1e01978a61d6a9c8873e9e70360b768faa56e387"
+          },
+          "maxDisplayCodes": 0.8544441509166029,
+          "linearError": 1.3403799019595652e-05
+        }
+      },
+      "direct": {
+        "backend": {
+          "psnr": 85.47523393425855,
+          "ssim": 0.9999999742767663,
+          "maxCode": 3,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.231923137254902,
+            0.7061498039215687,
+            0.8240799999999999
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "1136512cad2c3c09609d9140e4d5172ec2aa6ca1d6f18e04ec2b11877ee303f3",
+            "color.rgba": "cd2451dad4508a9e4c4803a6a370906848889411823d96bd97ac15b40734bbb0",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.231923137254902,
+            0.7061498039215687,
+            0.8240799999999999
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "1136512cad2c3c09609d9140e4d5172ec2aa6ca1d6f18e04ec2b11877ee303f3",
+            "color.rgba": "9f51395abe5189e7d28511a419498f2ba60f5c2fb48a2aedf290b1052aee9abb",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "indirect": {
+        "backend": {
+          "psnr": 86.6595084642003,
+          "ssim": 0.9999998957313557,
+          "maxCode": 2,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.05408392156862745,
+            0.16889490196078433,
+            0.3106376470588236
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "dcea8845732fa293344f45b150d78b2e2ec8945bc9675c7f3818550fd4f6f00c",
+            "color.rgba": "6c8cea662433d287d42ccf2da47ea6e38221993b0b28312b197ae4735b6f4be1",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.05408392156862745,
+            0.16889490196078433,
+            0.3106376470588236
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "dcea8845732fa293344f45b150d78b2e2ec8945bc9675c7f3818550fd4f6f00c",
+            "color.rgba": "4a0fd6e9f2be9f0f199b6a5b9e5d33705e0215dd760bc708929f577e00b016d8",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "final": {
+        "backend": {
+          "psnr": 84.42038936239899,
+          "ssim": 0.9999999633496927,
+          "maxCode": 8,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.2868250980392157,
+            0.7336007843137254,
+            0.8436878431372549
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "47438e132f2c725798e4774606726f1ee997ab8e2b2f8eb5b3e69d5019473b6a",
+            "color.rgba": "23b069e8c73fd99a9f5d9ce9448494e3654d0df28a6552398c31b65453163550",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.2868250980392157,
+            0.7336007843137254,
+            0.8436878431372549
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "47438e132f2c725798e4774606726f1ee997ab8e2b2f8eb5b3e69d5019473b6a",
+            "color.rgba": "864d6f1b7c298b06393fa65ed60f447a124cfe31a42713e4d0e810ca19ea3776",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "specular": {
+        "backend": {
+          "psnr": 84.85288024289865,
+          "ssim": 0.9999999853520438,
+          "maxCode": 6,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.010930980392156862,
+            0.06668235294117647,
+            0.8289027450980393
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "dcea8845732fa293344f45b150d78b2e2ec8945bc9675c7f3818550fd4f6f00c",
+            "color.rgba": "f51d01809fb46193ae0497e153ff7038dd2e86909fb1f8c65f6a7974c7068cfa",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.010930980392156862,
+            0.06668235294117647,
+            0.8289027450980393
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "dcea8845732fa293344f45b150d78b2e2ec8945bc9675c7f3818550fd4f6f00c",
+            "color.rgba": "8151ea890f1d6bbdc78b183be2a7ec5f9cb3b82a26c00401cb4454a980db7de8",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "metal": {
+        "backend": {
+          "psnr": 80.77901569534882,
+          "ssim": 0.9999999637887255,
+          "maxCode": 15,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.012047843137254901,
+            0.09748862745098039,
+            0.8339411764705883
+          ],
+          "clipping": 0.008202225793410824,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "47438e132f2c725798e4774606726f1ee997ab8e2b2f8eb5b3e69d5019473b6a",
+            "color.rgba": "3816ac155ba9444b893556f0a1ab992845bcd8531d40e009eb60245358b6d07a",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.012047843137254901,
+            0.09748862745098039,
+            0.8339411764705883
+          ],
+          "clipping": 0.008202225793410824,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "47438e132f2c725798e4774606726f1ee997ab8e2b2f8eb5b3e69d5019473b6a",
+            "color.rgba": "e1333b6b2b9bb17ecdd461b048907d18640f0ad60ebb6f1a1cfe70b82b04e833",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "soil": {
+        "backend": {
+          "psnr": 70.21441920166563,
+          "ssim": 0.999998373841653,
+          "maxCode": 14,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.010930980392156862,
+            0.2325341176470588,
+            0.4375568627450981
+          ],
+          "clipping": 0.0005228710128997124,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "47438e132f2c725798e4774606726f1ee997ab8e2b2f8eb5b3e69d5019473b6a",
+            "color.rgba": "eaef6bcfc0e92a19644101a545a86c14012fc1bd3503a6597b24ff0a27ca37b1",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.010930980392156862,
+            0.2325341176470588,
+            0.4375568627450981
+          ],
+          "clipping": 0.0005228710128997124,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "47438e132f2c725798e4774606726f1ee997ab8e2b2f8eb5b3e69d5019473b6a",
+            "color.rgba": "b8f5037aec293b2b4e7da9658f22b229270616d5ed3a7c214b712236994e6bed",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "ao0": {
+        "backend": {
+          "psnr": 79.94733910656338,
+          "ssim": 0.9999993949545073,
+          "maxCode": 13,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.1607843137254902,
+            0.29074666666666665,
+            0.396361568627451
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "dd682384b297a7a46bd0e3a6a6b6257a7d880d57b19e6c3869da104557428b6f",
+            "color.rgba": "62ec5c511029dd17eb7dfa3b5a95efc667234d775b942ebd2bb698897d528302",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.1607843137254902,
+            0.29074666666666665,
+            0.396361568627451
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "dd682384b297a7a46bd0e3a6a6b6257a7d880d57b19e6c3869da104557428b6f",
+            "color.rgba": "e937fb5736bdc3c30c579b18e9153c381b1a53b827c5a12716604a63490d67b1",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "ao50": {
+        "backend": {
+          "psnr": 88.68694300247151,
+          "ssim": 0.9999998985861392,
+          "maxCode": 2,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.13697176470588238,
+            0.2515309803921568,
+            0.34509803921568627
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "dd682384b297a7a46bd0e3a6a6b6257a7d880d57b19e6c3869da104557428b6f",
+            "color.rgba": "984f43642d0f163791c1b3ec4ce868bbe18da7eb0d8fee2fc8d3f3657d441ed2",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.13697176470588238,
+            0.2515309803921568,
+            0.34509803921568627
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "dd682384b297a7a46bd0e3a6a6b6257a7d880d57b19e6c3869da104557428b6f",
+            "color.rgba": "69b6ee0b840fe7ccb477100f371e7e66fd3930b86fe2358194d2c63948dead09",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "ao100": {
+        "backend": {
+          "psnr": 88.31822940294025,
+          "ssim": 0.9999998498375996,
+          "maxCode": 2,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.10644862745098038,
+            0.2044721568627451,
+            0.2831866666666667
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "dd682384b297a7a46bd0e3a6a6b6257a7d880d57b19e6c3869da104557428b6f",
+            "color.rgba": "4bf4e2d7ed55ea2c5da182789d9113ec3af68705e69612999bcf06b6eddf2373",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.10644862745098038,
+            0.2044721568627451,
+            0.2831866666666667
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "dd682384b297a7a46bd0e3a6a6b6257a7d880d57b19e6c3869da104557428b6f",
+            "color.rgba": "f4444bcf4a350e1082a353e2a740c6171cd7eb5d178b9fa55e8fdc7d160630b9",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "pom0": {
+        "backend": {
+          "psnr": 52.18581135803579,
+          "ssim": 0.9999628222175145,
+          "maxCode": 60,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.04763450980392157,
+            0.6801349019607843,
+            0.8615780392156861
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "47438e132f2c725798e4774606726f1ee997ab8e2b2f8eb5b3e69d5019473b6a",
+            "color.rgba": "c1e7d04a56b5fde5b618a78479786c2f6d51415a87d7de8887062f0295d9f2b3",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.04763450980392157,
+            0.6801443137254903,
+            0.8615780392156861
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "47438e132f2c725798e4774606726f1ee997ab8e2b2f8eb5b3e69d5019473b6a",
+            "color.rgba": "50e1bf3b7c4e09469cff558613551f191ec7bec1cf70ae3c20e62f4c8cee8a2e",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "pom1": {
+        "backend": {
+          "psnr": 60.8132800018707,
+          "ssim": 0.9999949476558526,
+          "maxCode": 42,
+          "coverageDelta": 0,
+          "maxDepth": 0.0
+        },
+        "Direct3D12": {
+          "luma": [
+            0.04763450980392157,
+            0.6688737254901961,
+            0.861310588235294
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "47438e132f2c725798e4774606726f1ee997ab8e2b2f8eb5b3e69d5019473b6a",
+            "color.rgba": "2a1e46d6af0c28dbc5ee339ff736d49bd6fdd0831821a865fdb83e9a9661bb31",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.04763450980392157,
+            0.6688894117647058,
+            0.861310588235294
+          ],
+          "clipping": 0.0,
+          "pixels": 598618,
+          "sha256": {
+            "camera.json": "47438e132f2c725798e4774606726f1ee997ab8e2b2f8eb5b3e69d5019473b6a",
+            "color.rgba": "b6e588f498fba13a3d33259bbcfcf89f6eaa864d26ba2c5be73495f1e533ba77",
+            "coverage.u8": "b669a085d34f640afd21e40de206f3339796450f4e75503d6135cc31043fe354",
+            "depth.f32": "16103541cde2f0d1a76a1eeac4ab5e522acc788d13a9452aa5edb1571e8e3982",
+            "geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
+            "normal_view.f32x3": "23ba1a26eafa4a76907321293a80b23fdf73793ffaa5454b3aaf3bd03489bcd3"
+          }
+        }
+      },
+      "geometry": {
+        "backend": {
+          "psnr": 66.13473641500282,
+          "ssim": 0.9999980451687054,
+          "maxCode": 40,
+          "coverageDelta": 0,
+          "maxDepth": 2.1047890186309814e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.12858117647058823,
+            0.7817403921568628,
+            0.8764258823529412
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "7db6a7601ccac5758ad7752f435e5031176e15d6dbee215c99720c63ec225e56",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "4cdf48baf3bbc846753c925152db97979cbaeff46752c3eb0e875bf66f340d1e",
+            "geometry.json": "142ce80cbab6d75cecd4071d3d98726b3ea4f3c22b3972534f5e7c82c85f7bf2",
+            "normal_view.f32x3": "9c6a762b312b805d633740b55faabd8af88f65a804160f75e108e9d32a364a2d"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.12858117647058823,
+            0.7817403921568628,
+            0.8764258823529412
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "d9f2a87bc297a83ea9405c6d07992cbb7f4a27cc4b6e21c230ad4f670969bf7a",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "974722e06f2c1488fd5869f00389201d0130c9f9f4f383700c089606ec044d73",
+            "geometry.json": "222dcc0fe283adb23bb78707e228dd3178880c152a76debb1b38d927479a183e",
+            "normal_view.f32x3": "9cafcb2acca9e75a59f0f27ea90d41a3c2e5eb59fc6a9eba1d989b6e61278ab0"
+          }
+        }
+      },
+      "macro": {
+        "backend": {
+          "psnr": 55.605686877536904,
+          "ssim": 0.9999834023209101,
+          "maxCode": 58,
+          "coverageDelta": 0,
+          "maxDepth": 2.1047890186309814e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.04820078431372549,
+            0.6941066666666666,
+            0.8714031372549019
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "607a91bbdd3570a1907f853604a8f267c4b8e5b63f9e3b9dd9e8a40998b7ac8e",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "4cdf48baf3bbc846753c925152db97979cbaeff46752c3eb0e875bf66f340d1e",
+            "geometry.json": "8cb3cc71ae08f7842c7291d94f93644398d296aa1e400e5cc13db4a973a4ded4",
+            "normal_view.f32x3": "9c6a762b312b805d633740b55faabd8af88f65a804160f75e108e9d32a364a2d"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.04820078431372549,
+            0.6941066666666666,
+            0.8714031372549019
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "2f271d45c3cef0e16bdfef071719d25d329f481ff0033e9f6c1c75e5204ebe5e",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "974722e06f2c1488fd5869f00389201d0130c9f9f4f383700c089606ec044d73",
+            "geometry.json": "f4ce1c58b9e2404243fad54e0de4dfc1603f14259607fbe4a5a011a504f4fc68",
+            "normal_view.f32x3": "9cafcb2acca9e75a59f0f27ea90d41a3c2e5eb59fc6a9eba1d989b6e61278ab0"
+          }
+        }
+      },
+      "detail": {
+        "backend": {
+          "psnr": 58.20737367223502,
+          "ssim": 0.9999905783558304,
+          "maxCode": 58,
+          "coverageDelta": 0,
+          "maxDepth": 2.1047890186309814e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.0975027450980392,
+            0.7377741176470587,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "f8ccaf5f632de9664ec82ff95d892d6c59eb8c8ab932ea402376544fcd036404",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "4cdf48baf3bbc846753c925152db97979cbaeff46752c3eb0e875bf66f340d1e",
+            "geometry.json": "8e95b412bc4d84d0d0a0bc35edead6fb1cf4435f325c0ef2a1cc9fbf2c41f364",
+            "normal_view.f32x3": "9c6a762b312b805d633740b55faabd8af88f65a804160f75e108e9d32a364a2d"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.0975027450980392,
+            0.7377741176470587,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "6427e277f0de14e9df175ba55f100726840747e5861f0b963eae4d9d16ab23c2",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "974722e06f2c1488fd5869f00389201d0130c9f9f4f383700c089606ec044d73",
+            "geometry.json": "a2a0e18b33462c56f998cea31b37f871d0a34cf45e19fa71b608317ce7dc9395",
+            "normal_view.f32x3": "9cafcb2acca9e75a59f0f27ea90d41a3c2e5eb59fc6a9eba1d989b6e61278ab0"
+          }
+        }
+      },
+      "vsm": {
+        "backend": {
+          "psnr": 64.18056456211177,
+          "ssim": 0.9999980648401895,
+          "maxCode": 58,
+          "coverageDelta": 0,
+          "maxDepth": 4.209578037261963e-07
+        },
+        "Direct3D12": {
+          "luma": [
+            0.1557694117647059,
+            0.891006274509804,
+            0.976470588235294
+          ],
+          "clipping": 0.0,
+          "pixels": 786302,
+          "sha256": {
+            "camera.json": "ff24e8788df99be5fef480c2d53f48e5c5ef0b5788c4e278172d5c475e091bc1",
+            "color.rgba": "b3991f7c19aaaf33e74aa7389a774c77f76bcfdffca2225f1c92eb722358a952",
+            "coverage.u8": "ff8f5bc6fc2f2bb37c8bc5e6dd8c8b8552c1e411fbde99fc87ef13d168d47d5d",
+            "depth.f32": "dad278479f2ab76a7f4466dc9d24b80ef0847d966e66196dda8b09187b0aa165",
+            "geometry.json": "7dbdc59f8aa69908b4950f7990cdabcc29d3085200608570bf98ce587ee0d820",
+            "normal_view.f32x3": "9aa9b8f61d8e85076668dd4acdfb0847bbac738c731f36a759d27a9d001c3d50"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.1557694117647059,
+            0.891006274509804,
+            0.976470588235294
+          ],
+          "clipping": 0.0,
+          "pixels": 786302,
+          "sha256": {
+            "camera.json": "ff24e8788df99be5fef480c2d53f48e5c5ef0b5788c4e278172d5c475e091bc1",
+            "color.rgba": "91347ed674119188220d315903b8d5fa9988acf1ce74af1d78945dfbd2410002",
+            "coverage.u8": "ff8f5bc6fc2f2bb37c8bc5e6dd8c8b8552c1e411fbde99fc87ef13d168d47d5d",
+            "depth.f32": "71f4b9d5766a0267cf6a782ca5925bd081fbabd0beb26d6c1d8ea9b17cab24d1",
+            "geometry.json": "3cb4bc34c9be097a8a8715f7b6e2a0462bab4c88c6159cb7ee8eb25fa2225f2b",
+            "normal_view.f32x3": "8e97f67022b3c75b4ab313ccd25a64dba0bc36ccd48383a02377115a50e9db85"
+          }
+        }
+      },
+      "cascades": {
+        "backend": {
+          "psnr": 63.479438255442076,
+          "ssim": 0.9999977232989248,
+          "maxCode": 58,
+          "coverageDelta": 0,
+          "maxDepth": 4.209578037261963e-07
+        },
+        "Direct3D12": {
+          "luma": [
+            0.15914039215686276,
+            0.972549019607843,
+            0.976470588235294
+          ],
+          "clipping": 0.0,
+          "pixels": 786302,
+          "sha256": {
+            "camera.json": "dff18c5c5753c929036af82503495ff6f17f6f573ae947a5af5576439b4c9011",
+            "color.rgba": "10679b729f5f5d7e7fddccc4ee8a0a03b77750a4579954511a8138740f0480d8",
+            "coverage.u8": "ff8f5bc6fc2f2bb37c8bc5e6dd8c8b8552c1e411fbde99fc87ef13d168d47d5d",
+            "depth.f32": "dad278479f2ab76a7f4466dc9d24b80ef0847d966e66196dda8b09187b0aa165",
+            "geometry.json": "3f200c2a379c17edb2e9ccfb0fe44f68163edd84bd352b8c66a48b899341a37e",
+            "normal_view.f32x3": "9aa9b8f61d8e85076668dd4acdfb0847bbac738c731f36a759d27a9d001c3d50"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.15914039215686276,
+            0.972549019607843,
+            0.976470588235294
+          ],
+          "clipping": 0.0,
+          "pixels": 786302,
+          "sha256": {
+            "camera.json": "dff18c5c5753c929036af82503495ff6f17f6f573ae947a5af5576439b4c9011",
+            "color.rgba": "7fcdad43b4194de44072b27b5fae5adf0e3926555fd0d92483233394933de253",
+            "coverage.u8": "ff8f5bc6fc2f2bb37c8bc5e6dd8c8b8552c1e411fbde99fc87ef13d168d47d5d",
+            "depth.f32": "71f4b9d5766a0267cf6a782ca5925bd081fbabd0beb26d6c1d8ea9b17cab24d1",
+            "geometry.json": "de717393ba36821e0aefc5c21f687185c9eaa13de351510886038dad53d2628f",
+            "normal_view.f32x3": "8e97f67022b3c75b4ab313ccd25a64dba0bc36ccd48383a02377115a50e9db85"
+          }
+        }
+      },
+      "orbit0": {
+        "backend": {
+          "psnr": 54.52176718521691,
+          "ssim": 0.9999779228843092,
+          "maxCode": 76,
+          "coverageDelta": 0,
+          "maxDepth": 2.1047890186309814e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.0975027450980392,
+            0.7377741176470587,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "296863afc4a42d48a87f6b989e1f8b830ab98ab647f8f86ddc66f8303157a98c",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "4cdf48baf3bbc846753c925152db97979cbaeff46752c3eb0e875bf66f340d1e",
+            "geometry.json": "faeb533d6db366be819ba7baf758a93c44228164147fc5d836ae1a631fb8881d",
+            "normal_view.f32x3": "9c6a762b312b805d633740b55faabd8af88f65a804160f75e108e9d32a364a2d"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.0975027450980392,
+            0.7377741176470587,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "1035ec0588749a4cdaa4132bd59ac75c5e45359ba1af7557d8db328f3082a414",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "974722e06f2c1488fd5869f00389201d0130c9f9f4f383700c089606ec044d73",
+            "geometry.json": "dc18e3386c92a556ee1af2736e45894af16d36cb92c1069f1507c02bc7010c2d",
+            "normal_view.f32x3": "9cafcb2acca9e75a59f0f27ea90d41a3c2e5eb59fc6a9eba1d989b6e61278ab0"
+          }
+        }
+      },
+      "orbit1": {
+        "backend": {
+          "psnr": 57.88391819637749,
+          "ssim": 0.9999882400427195,
+          "maxCode": 77,
+          "coverageDelta": 0,
+          "maxDepth": 8.568167686462402e-07
+        },
+        "Direct3D12": {
+          "luma": [
+            0.15299294117647058,
+            0.7738972549019608,
+            0.8733537254901961
+          ],
+          "clipping": 0.0,
+          "pixels": 690591,
+          "sha256": {
+            "camera.json": "1875457f86b1ef61489082cb2a0dc8b297aef92abf68f918da5ce9596d7477ec",
+            "color.rgba": "0af183020999d63a451cb33f9af4b7bf6b48ba55c30ae2e4ed20a27852bfc892",
+            "coverage.u8": "95f3f120390808fc00724d16f07fe10383b9ae2c1ecec51f1fe97c04ee1d909a",
+            "depth.f32": "280e9f56b6bd9c07c241f316ede31bf1716d5f8fb39ecdd69a810c8c7c7004e8",
+            "geometry.json": "ed17aac2c3e67eeac7f6c14658cacfe72f51ddeb6785264f087aa5322ba8cc8b",
+            "normal_view.f32x3": "5d1790217fe2dd5923cc736b71c446aa3fe623825881357fc785941df3f747b6"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.15299294117647058,
+            0.7738972549019608,
+            0.8733537254901961
+          ],
+          "clipping": 0.0,
+          "pixels": 690591,
+          "sha256": {
+            "camera.json": "1875457f86b1ef61489082cb2a0dc8b297aef92abf68f918da5ce9596d7477ec",
+            "color.rgba": "89d81f5cbccdd0f15a802075bcc98bbd976c73dfb7c1434e777cc268616daed3",
+            "coverage.u8": "95f3f120390808fc00724d16f07fe10383b9ae2c1ecec51f1fe97c04ee1d909a",
+            "depth.f32": "053cd6760b2e50bcf757744c7d67c2e93d4ba932c2a6e821659d84ea869e5959",
+            "geometry.json": "f53467d56fc4db27f445951472376190067f136c4ec5b290d3cc82ce6da7ad9e",
+            "normal_view.f32x3": "4a74d0de194f74a1598cb5fde236026eee6f3ee3be35b4eca3c96827d6b8a260"
+          }
+        }
+      },
+      "orbit2": {
+        "backend": {
+          "psnr": 57.163671253795755,
+          "ssim": 0.9999855006759061,
+          "maxCode": 60,
+          "coverageDelta": 0,
+          "maxDepth": 3.0566006898880005e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.17820549019607845,
+            0.7638203921568628,
+            0.8758596078431372
+          ],
+          "clipping": 0.0,
+          "pixels": 690222,
+          "sha256": {
+            "camera.json": "2e4ce1726d24374a3d2f9e5626c97b34f44495efec424cd107591b643ea4c675",
+            "color.rgba": "6f5a0697eb9dd86f3b33e437fbd1e009246e692679ddec01a147a57c05d77122",
+            "coverage.u8": "ec085d8de4f6c50e6f87c644a9aab4d556d55f2397807b8afbfb4ddb494f0708",
+            "depth.f32": "0e5d918ffe4202368c3ecf8d8e063c9e7f9fa46c513b6db7b7857d6f18739371",
+            "geometry.json": "99f258fbcc37c774dbc0af11cbb8c2c06b6a7bca360456409e732705aa5709ad",
+            "normal_view.f32x3": "4134f48dc3e6df014bbad6e952df0463c964b87bfbcd2a5886205b454ff4061f"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.17820549019607845,
+            0.7638203921568628,
+            0.8758596078431372
+          ],
+          "clipping": 0.0,
+          "pixels": 690222,
+          "sha256": {
+            "camera.json": "2e4ce1726d24374a3d2f9e5626c97b34f44495efec424cd107591b643ea4c675",
+            "color.rgba": "f820de3ebf5c8e703932d552ce310f12d9e2459bcdbadc56ea76141471f56409",
+            "coverage.u8": "ec085d8de4f6c50e6f87c644a9aab4d556d55f2397807b8afbfb4ddb494f0708",
+            "depth.f32": "a10788e3769d2030c1ae5b4ac13815e89eadbcbad0105dd1ebbf511b28eeb0e8",
+            "geometry.json": "553281af35919227a849e717643e671422dba3581340cf2bd995f8d35bf15065",
+            "normal_view.f32x3": "2f2f507e3f1d3d38f3842be5e7b409d26a389a83d06bfe2aed66109aead1578f"
+          }
+        }
+      },
+      "orbit3": {
+        "backend": {
+          "psnr": 52.95263023139419,
+          "ssim": 0.9999635064830041,
+          "maxCode": 95,
+          "coverageDelta": 0,
+          "maxDepth": 1.1939555406570435e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.13085254901960786,
+            0.7711129411764707,
+            0.8764258823529412
+          ],
+          "clipping": 0.0,
+          "pixels": 695972,
+          "sha256": {
+            "camera.json": "f44875876e3be3f04a5d6146bd449bc0904a8147058815d0a04a3fc6bb9fa3cc",
+            "color.rgba": "bc62741bb48d482ef4f377c2a39b95861058ca56dc972b4865ad5252d2ed0adc",
+            "coverage.u8": "46b0fbd5514c34a3837176bd85575226f44a13bef688144212d1a26310ff501b",
+            "depth.f32": "942c4bde3481dba8260390336aa1053a2b2850574c9b6fc7cda490e7775c13bd",
+            "geometry.json": "5d38e675f1b34a7284c6df246470f3ad62da1b11624f5cedd6496add60f94309",
+            "normal_view.f32x3": "e36be46a1235bab4552085960a478f93a08b355b64c972b4b7426d7ac1b6ad93"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.13084156862745097,
+            0.7711129411764707,
+            0.8764258823529412
+          ],
+          "clipping": 0.0,
+          "pixels": 695972,
+          "sha256": {
+            "camera.json": "f44875876e3be3f04a5d6146bd449bc0904a8147058815d0a04a3fc6bb9fa3cc",
+            "color.rgba": "9607eafe809dd0bf93af861af62b7662a9cb19b3b3c05fbdff2dec065326247e",
+            "coverage.u8": "46b0fbd5514c34a3837176bd85575226f44a13bef688144212d1a26310ff501b",
+            "depth.f32": "e44b81da4f4eb201e65dc4033cca2032b3998601da9b5f5b8382dceec132c437",
+            "geometry.json": "18695f8b3e03ae8026910e1725914eba6a57a41f5b71285ed0382873e8b786af",
+            "normal_view.f32x3": "a09b1ff3dea8cf2f884e771e863b3f8975c0c64c9baf529c247a79a3a6fd9821"
+          }
+        }
+      },
+      "orbit4": {
+        "backend": {
+          "psnr": 53.18665521793164,
+          "ssim": 0.9999677679523877,
+          "maxCode": 89,
+          "coverageDelta": 0,
+          "maxDepth": 1.0691583156585693e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.1112227450980392,
+            0.7661717647058823,
+            0.876158431372549
+          ],
+          "clipping": 0.0,
+          "pixels": 690601,
+          "sha256": {
+            "camera.json": "fcbc60fbfa07a2d77789f82c717b7f6d1b3f6962e5cede9c5e1d6d80d9208075",
+            "color.rgba": "ba365c9a29eddf8c223c3fd59cfe9f43570d1f5dbb91056575314fae280514b2",
+            "coverage.u8": "a5986b2eeb876cd3cebf5576519e97d2d483a61fb0fcd31611ac8875281a444c",
+            "depth.f32": "5fc3b1d95cc3ea40946cd40150b8b0f72537eab9525b3273fddd2d292f46cc0e",
+            "geometry.json": "7a3fc8e54fd7460a8fda32b97635fb104bd3d978d1ef84e558657fbda6a8113c",
+            "normal_view.f32x3": "afcc38e8a88ee0538818b92f73c4cbe70b6a256deeb99e55ca5db27f4d9a23e5"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.1112227450980392,
+            0.766321568627451,
+            0.876158431372549
+          ],
+          "clipping": 0.0,
+          "pixels": 690601,
+          "sha256": {
+            "camera.json": "fcbc60fbfa07a2d77789f82c717b7f6d1b3f6962e5cede9c5e1d6d80d9208075",
+            "color.rgba": "251b1b99c32bc7fec12a0a31311fa2cb0e59b9e5983524afc5482f520df69f88",
+            "coverage.u8": "a5986b2eeb876cd3cebf5576519e97d2d483a61fb0fcd31611ac8875281a444c",
+            "depth.f32": "319c523685bf1f9c986fcd48ba2bc00df0ed9a2283bd39cdc31ea45b6866360a",
+            "geometry.json": "cc94a927502c86b0e3d948f4e5e137f52ce01a2e391859cbf853124a35b2735b",
+            "normal_view.f32x3": "20674efd55b0998cf5e9041ef5e34fbb6ed2f25fd5a825359e3cd627eaf3f11a"
+          }
+        }
+      },
+      "orbit5": {
+        "backend": {
+          "psnr": 53.58729941025775,
+          "ssim": 0.9999714814231956,
+          "maxCode": 96,
+          "coverageDelta": 0,
+          "maxDepth": 1.0691583156585693e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.11120705882352941,
+            0.766321568627451,
+            0.876158431372549
+          ],
+          "clipping": 0.0,
+          "pixels": 690601,
+          "sha256": {
+            "camera.json": "fcbc60fbfa07a2d77789f82c717b7f6d1b3f6962e5cede9c5e1d6d80d9208075",
+            "color.rgba": "f5a2c4f6aace66094809765fb579d3299c4275b164c29e3c101cc95a00b0f502",
+            "coverage.u8": "a5986b2eeb876cd3cebf5576519e97d2d483a61fb0fcd31611ac8875281a444c",
+            "depth.f32": "5fc3b1d95cc3ea40946cd40150b8b0f72537eab9525b3273fddd2d292f46cc0e",
+            "geometry.json": "7f3b97af96afd4faf6acd99c0481142aea06fe68b6dd4b7b49dbdc33dff824de",
+            "normal_view.f32x3": "afcc38e8a88ee0538818b92f73c4cbe70b6a256deeb99e55ca5db27f4d9a23e5"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.1112227450980392,
+            0.766321568627451,
+            0.876158431372549
+          ],
+          "clipping": 0.0,
+          "pixels": 690601,
+          "sha256": {
+            "camera.json": "fcbc60fbfa07a2d77789f82c717b7f6d1b3f6962e5cede9c5e1d6d80d9208075",
+            "color.rgba": "119e1028e4930a3a548562ecc2cbca57c2d3051135a0360f1e06aa9ebc1b6e26",
+            "coverage.u8": "a5986b2eeb876cd3cebf5576519e97d2d483a61fb0fcd31611ac8875281a444c",
+            "depth.f32": "319c523685bf1f9c986fcd48ba2bc00df0ed9a2283bd39cdc31ea45b6866360a",
+            "geometry.json": "f02f16f283cc2015952d866261a680d0fabb72994152ac8563b4c8574502d460",
+            "normal_view.f32x3": "20674efd55b0998cf5e9041ef5e34fbb6ed2f25fd5a825359e3cd627eaf3f11a"
+          }
+        }
+      },
+      "orbit6": {
+        "backend": {
+          "psnr": 50.09768995311222,
+          "ssim": 0.9999301838096543,
+          "maxCode": 144,
+          "coverageDelta": 0,
+          "maxDepth": 1.1939555406570435e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.13084156862745097,
+            0.7710972549019608,
+            0.8764258823529412
+          ],
+          "clipping": 0.0,
+          "pixels": 695972,
+          "sha256": {
+            "camera.json": "f44875876e3be3f04a5d6146bd449bc0904a8147058815d0a04a3fc6bb9fa3cc",
+            "color.rgba": "b2a6a8de83a329f74e4acd7634399584963d94f8ec3e4702733d9a7d8703c619",
+            "coverage.u8": "46b0fbd5514c34a3837176bd85575226f44a13bef688144212d1a26310ff501b",
+            "depth.f32": "942c4bde3481dba8260390336aa1053a2b2850574c9b6fc7cda490e7775c13bd",
+            "geometry.json": "f4a801a49e75a29cbb8037c87b0b4410bcd6bb92b690fbaf87033040d47db061",
+            "normal_view.f32x3": "e36be46a1235bab4552085960a478f93a08b355b64c972b4b7426d7ac1b6ad93"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.13083058823529412,
+            0.7711129411764707,
+            0.8764258823529412
+          ],
+          "clipping": 0.0,
+          "pixels": 695972,
+          "sha256": {
+            "camera.json": "f44875876e3be3f04a5d6146bd449bc0904a8147058815d0a04a3fc6bb9fa3cc",
+            "color.rgba": "4a860bae5c181025d9df8a1a4cf8699161a54120bafb17c3a6fe279a806c8d21",
+            "coverage.u8": "46b0fbd5514c34a3837176bd85575226f44a13bef688144212d1a26310ff501b",
+            "depth.f32": "e44b81da4f4eb201e65dc4033cca2032b3998601da9b5f5b8382dceec132c437",
+            "geometry.json": "618215e75c8e7fda2049764ef1caae57839a190401d91904229b4867c06843ef",
+            "normal_view.f32x3": "a09b1ff3dea8cf2f884e771e863b3f8975c0c64c9baf529c247a79a3a6fd9821"
+          }
+        }
+      },
+      "orbit7": {
+        "backend": {
+          "psnr": 57.99991928072184,
+          "ssim": 0.9999881377982048,
+          "maxCode": 60,
+          "coverageDelta": 0,
+          "maxDepth": 3.0566006898880005e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.17820549019607845,
+            0.7638203921568628,
+            0.8758596078431372
+          ],
+          "clipping": 0.0,
+          "pixels": 690222,
+          "sha256": {
+            "camera.json": "2e4ce1726d24374a3d2f9e5626c97b34f44495efec424cd107591b643ea4c675",
+            "color.rgba": "8dfec6c8bdf661018f3ec5b0561930ceac617ead701bd43b7ce532fc754e1397",
+            "coverage.u8": "ec085d8de4f6c50e6f87c644a9aab4d556d55f2397807b8afbfb4ddb494f0708",
+            "depth.f32": "0e5d918ffe4202368c3ecf8d8e063c9e7f9fa46c513b6db7b7857d6f18739371",
+            "geometry.json": "84183ac2db9270ac83569d67f064d61c0e9f667fa7b95db8a10a574f1f366962",
+            "normal_view.f32x3": "4134f48dc3e6df014bbad6e952df0463c964b87bfbcd2a5886205b454ff4061f"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.17820549019607845,
+            0.7638313725490196,
+            0.8758596078431372
+          ],
+          "clipping": 0.0,
+          "pixels": 690222,
+          "sha256": {
+            "camera.json": "2e4ce1726d24374a3d2f9e5626c97b34f44495efec424cd107591b643ea4c675",
+            "color.rgba": "fb4c67263633135a1d7e12b65db476e5909fe8127a4abddf00fc24aa01a8c139",
+            "coverage.u8": "ec085d8de4f6c50e6f87c644a9aab4d556d55f2397807b8afbfb4ddb494f0708",
+            "depth.f32": "a10788e3769d2030c1ae5b4ac13815e89eadbcbad0105dd1ebbf511b28eeb0e8",
+            "geometry.json": "cb1ef884987426c8b2dc8527b9f2c93f68f2e231677e2172cf83cd01c80e0d4a",
+            "normal_view.f32x3": "2f2f507e3f1d3d38f3842be5e7b409d26a389a83d06bfe2aed66109aead1578f"
+          }
+        }
+      },
+      "orbit8": {
+        "backend": {
+          "psnr": 57.437644298865784,
+          "ssim": 0.9999868698440771,
+          "maxCode": 77,
+          "coverageDelta": 0,
+          "maxDepth": 8.568167686462402e-07
+        },
+        "Direct3D12": {
+          "luma": [
+            0.15299764705882352,
+            0.7738972549019608,
+            0.8733537254901961
+          ],
+          "clipping": 0.0,
+          "pixels": 690591,
+          "sha256": {
+            "camera.json": "1875457f86b1ef61489082cb2a0dc8b297aef92abf68f918da5ce9596d7477ec",
+            "color.rgba": "c4a948359f32afab9a5a7ab8e5da9af24286bf424908a5512cbd31afffd5ecfd",
+            "coverage.u8": "95f3f120390808fc00724d16f07fe10383b9ae2c1ecec51f1fe97c04ee1d909a",
+            "depth.f32": "280e9f56b6bd9c07c241f316ede31bf1716d5f8fb39ecdd69a810c8c7c7004e8",
+            "geometry.json": "7a5d1c64a954c9cd168ae1f14dff59ee8deb059b9c9fcf448989dee44f649ad3",
+            "normal_view.f32x3": "5d1790217fe2dd5923cc736b71c446aa3fe623825881357fc785941df3f747b6"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.15299294117647058,
+            0.7738972549019608,
+            0.8733537254901961
+          ],
+          "clipping": 0.0,
+          "pixels": 690591,
+          "sha256": {
+            "camera.json": "1875457f86b1ef61489082cb2a0dc8b297aef92abf68f918da5ce9596d7477ec",
+            "color.rgba": "ff7e4f45e770a495fd6291b34572a712edc9d274a67bac2b33afdaa8e0d47254",
+            "coverage.u8": "95f3f120390808fc00724d16f07fe10383b9ae2c1ecec51f1fe97c04ee1d909a",
+            "depth.f32": "053cd6760b2e50bcf757744c7d67c2e93d4ba932c2a6e821659d84ea869e5959",
+            "geometry.json": "c687244ba4b2f2b6983e553125c6feb87cd7c39674f5a716c1f6b2efdebe0807",
+            "normal_view.f32x3": "4a74d0de194f74a1598cb5fde236026eee6f3ee3be35b4eca3c96827d6b8a260"
+          }
+        }
+      },
+      "orbit9": {
+        "backend": {
+          "psnr": 52.55845688564431,
+          "ssim": 0.9999652113782632,
+          "maxCode": 76,
+          "coverageDelta": 0,
+          "maxDepth": 2.1047890186309814e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.0975027450980392,
+            0.7377741176470587,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "fa265f9d8d52d026159f9e810ba7c30dfec8dc9fc4e478229f7dad9f47bc78d2",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "4cdf48baf3bbc846753c925152db97979cbaeff46752c3eb0e875bf66f340d1e",
+            "geometry.json": "86783ebba0cc071a302fd68fdb9bf1365a877c12e68ad864f27f8fc3a7aae682",
+            "normal_view.f32x3": "9c6a762b312b805d633740b55faabd8af88f65a804160f75e108e9d32a364a2d"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.0975027450980392,
+            0.7377741176470587,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "0b1e83af1b42e814a1483134c5dac8864bbfe90198881f6f648912467fc9d1eb",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "974722e06f2c1488fd5869f00389201d0130c9f9f4f383700c089606ec044d73",
+            "geometry.json": "cd0e2468f5beecbd0f46c2f86610a8cfbbdcf3b34f4f904671b751a976c98449",
+            "normal_view.f32x3": "9cafcb2acca9e75a59f0f27ea90d41a3c2e5eb59fc6a9eba1d989b6e61278ab0"
+          }
+        }
+      },
+      "travel10": {
+        "backend": {
+          "psnr": 53.0734515350353,
+          "ssim": 0.9999690709757433,
+          "maxCode": 76,
+          "coverageDelta": 0,
+          "maxDepth": 2.1047890186309814e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.0975027450980392,
+            0.7377741176470587,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "46047aba8e391a470625e5636460cae4671827ade44f023b8dc9087faae3623a",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "4cdf48baf3bbc846753c925152db97979cbaeff46752c3eb0e875bf66f340d1e",
+            "geometry.json": "5a96dbcdddfcea350a80aaeee0635c5f561fa3921f3cbe1049b3a066a3552401",
+            "normal_view.f32x3": "9c6a762b312b805d633740b55faabd8af88f65a804160f75e108e9d32a364a2d"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.0975027450980392,
+            0.7377741176470587,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "f3b6072fb5ed660897ac729e3acbfdadf57f3aaf796bfa938f88921a074b1829",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "974722e06f2c1488fd5869f00389201d0130c9f9f4f383700c089606ec044d73",
+            "geometry.json": "624a311604261e0899a06487a9583e827900a7c15fd8cbf97720abb7414f1450",
+            "normal_view.f32x3": "9cafcb2acca9e75a59f0f27ea90d41a3c2e5eb59fc6a9eba1d989b6e61278ab0"
+          }
+        }
+      },
+      "travel11": {
+        "backend": {
+          "psnr": 56.73146504418685,
+          "ssim": 0.9999866434203749,
+          "maxCode": 57,
+          "coverageDelta": 0,
+          "maxDepth": 4.284083843231201e-07
+        },
+        "Direct3D12": {
+          "luma": [
+            0.08713803921568627,
+            0.7313309803921568,
+            0.8725043137254902
+          ],
+          "clipping": 0.0,
+          "pixels": 368369,
+          "sha256": {
+            "camera.json": "803a34a43a7cb405b109ff47abfee89306764ad3416fd6a88fe6a65f10b2ebe4",
+            "color.rgba": "ab7c95e85d54c407f71bb21a3111bee8c12126e4e19b369176c3785123eca87e",
+            "coverage.u8": "c8f169010e1b37dd104a0f63421c31becb7af2ac938027e81eea5d852a0b0435",
+            "depth.f32": "bfc9800f6a31c1cc990a56fbfddf5a3fe6f3688fe71edffc39280f7e35ec8da2",
+            "geometry.json": "05b72684bcebe37d1e81e995c564e0c9896c19a4b64f98c55c283d7a6965bc08",
+            "normal_view.f32x3": "8209456e9142b4a4cd630ba155c9d6da824e6b1c24cf58b4c322c2f98ca4b45c"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.08713803921568627,
+            0.7313419607843136,
+            0.8725043137254902
+          ],
+          "clipping": 0.0,
+          "pixels": 368369,
+          "sha256": {
+            "camera.json": "803a34a43a7cb405b109ff47abfee89306764ad3416fd6a88fe6a65f10b2ebe4",
+            "color.rgba": "06ec8a01adc55075449b0b2e62a6e68c668fecf9564670f82241f633a921d6fa",
+            "coverage.u8": "c8f169010e1b37dd104a0f63421c31becb7af2ac938027e81eea5d852a0b0435",
+            "depth.f32": "daca02d8fdf786419ca9008f40fa4b58b90c77082754c56d9733c64883a14e19",
+            "geometry.json": "cccd2cb7936ae0e0a0beba45f48ed923390d65185b273bb30916d4ab2711485d",
+            "normal_view.f32x3": "edf35c794b228263909da915501e94fee5bf26f9b3e886643c66890b8661bf35"
+          }
+        }
+      },
+      "travel12": {
+        "backend": {
+          "psnr": 48.44482087834089,
+          "ssim": 0.9999142973784965,
+          "maxCode": 75,
+          "coverageDelta": 0,
+          "maxDepth": 9.564682841300964e-07
+        },
+        "Direct3D12": {
+          "luma": [
+            0.07535764705882353,
+            0.7271466666666666,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 228836,
+          "sha256": {
+            "camera.json": "91f78fac74aaa0bc896c6c38d72a9ed9654c85d57874990f65b209f5a29b742d",
+            "color.rgba": "edeaa3d46e71e1f91484dfdcfea9b6b76622fe3b40fea6cd2c882c04130c01bd",
+            "coverage.u8": "e9aed201b2d00ba7056b2d7cad2d6b866f9ddc60b85842d36eefa8afab9fa3f5",
+            "depth.f32": "d181017830f0fc62ce2b858e312205feb0c88f025ffbe17b8a9fa56f6896ed82",
+            "geometry.json": "62f3982caade83a416f43278e2eafa3f481c3e14d53dc2216080c76a70556a0b",
+            "normal_view.f32x3": "e45a10b7b3102437bd96bed891589cf09bf7a63c631541977b981ae9434e42cf"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.07535764705882353,
+            0.7271733333333332,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 228836,
+          "sha256": {
+            "camera.json": "91f78fac74aaa0bc896c6c38d72a9ed9654c85d57874990f65b209f5a29b742d",
+            "color.rgba": "414b52897fbe8f63f97cbdc5af89329015d948b65d2b881a3b8184110f5e6a22",
+            "coverage.u8": "e9aed201b2d00ba7056b2d7cad2d6b866f9ddc60b85842d36eefa8afab9fa3f5",
+            "depth.f32": "f778754184c219dded0a8a8c3aa21d102cbb36bc79955a4d306a134b8ea93bb1",
+            "geometry.json": "a6b975cc728f7547fd0a470d20007c2956d916b23292d33890c2ebd73fb2dd25",
+            "normal_view.f32x3": "4b220b1a19d1fb852c8e2a826eebfd17043d09dba947daa1a8f7cc913e32c25c"
+          }
+        }
+      },
+      "travel13": {
+        "backend": {
+          "psnr": 47.38505216838048,
+          "ssim": 0.9998932533066723,
+          "maxCode": 75,
+          "coverageDelta": 0,
+          "maxDepth": 4.810281097888947e-07
+        },
+        "Direct3D12": {
+          "luma": [
+            0.06893019607843136,
+            0.7198996078431372,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 156110,
+          "sha256": {
+            "camera.json": "2af478987d7373e638143a8a5f1d5451bd11abc12255fc7af8a6a8f51d7decec",
+            "color.rgba": "f8a3cd2eb306926fb921ab01a39bf1834099bf7facb361a01e402f8999485168",
+            "coverage.u8": "6e372a98e009f36a48e01a23c4e122f994428f8a36a1124a993a33da6b2ccdda",
+            "depth.f32": "a0cb1744307273a4e7227421bdaf2ea23f607c36980a29464f826e62f29fdbd7",
+            "geometry.json": "f42c666fd02c0e4f0096c875c250d6b383f9fce07cd887cf6c2ccbf2a5780486",
+            "normal_view.f32x3": "02a0ec1bf6c2dd4c664c48cc925879a05a82b5c5463d773b1a9e877df47ed54a"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.06893019607843136,
+            0.7201615686274508,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 156110,
+          "sha256": {
+            "camera.json": "2af478987d7373e638143a8a5f1d5451bd11abc12255fc7af8a6a8f51d7decec",
+            "color.rgba": "961bd598d53cc347f37864b8475de4636c8d1d4adeeaab0ba99dddd5748d170b",
+            "coverage.u8": "6e372a98e009f36a48e01a23c4e122f994428f8a36a1124a993a33da6b2ccdda",
+            "depth.f32": "d4e7d4bde1a3fd686b28849acfc5b5cfde5f57daa9ba9ad318a69c6d81e5c9ae",
+            "geometry.json": "6793db8ced9f2635bc0ca3cae9bdc4467415f5e387bfda43fbd25d12f61a924e",
+            "normal_view.f32x3": "103e3015f79abfaf825009113f56648ee29f3792ce509dffca95e7e977790436"
+          }
+        }
+      },
+      "travel14": {
+        "backend": {
+          "psnr": 47.86284729528822,
+          "ssim": 0.9999017415155828,
+          "maxCode": 75,
+          "coverageDelta": 0,
+          "maxDepth": 9.564682841300964e-07
+        },
+        "Direct3D12": {
+          "luma": [
+            0.07535764705882353,
+            0.7271466666666666,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 228836,
+          "sha256": {
+            "camera.json": "91f78fac74aaa0bc896c6c38d72a9ed9654c85d57874990f65b209f5a29b742d",
+            "color.rgba": "f021a35511a1be961577688f778a9be172fc4e58350b99056269b86e74bc0122",
+            "coverage.u8": "e9aed201b2d00ba7056b2d7cad2d6b866f9ddc60b85842d36eefa8afab9fa3f5",
+            "depth.f32": "d181017830f0fc62ce2b858e312205feb0c88f025ffbe17b8a9fa56f6896ed82",
+            "geometry.json": "189534eb0ce6590f0a28584d50e1d53d025affa14915b2563e5948e8ee5f9d92",
+            "normal_view.f32x3": "e45a10b7b3102437bd96bed891589cf09bf7a63c631541977b981ae9434e42cf"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.07535764705882353,
+            0.72718431372549,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 228836,
+          "sha256": {
+            "camera.json": "91f78fac74aaa0bc896c6c38d72a9ed9654c85d57874990f65b209f5a29b742d",
+            "color.rgba": "b004d8777543cbda0b35bfbf07ef05d56a21e0834a5758753a9f4ccb52c9a297",
+            "coverage.u8": "e9aed201b2d00ba7056b2d7cad2d6b866f9ddc60b85842d36eefa8afab9fa3f5",
+            "depth.f32": "f778754184c219dded0a8a8c3aa21d102cbb36bc79955a4d306a134b8ea93bb1",
+            "geometry.json": "a845c2108bdbc537cceb6506b8c1036401f3ce8ed53449a82abfe5b859cb9f5d",
+            "normal_view.f32x3": "4b220b1a19d1fb852c8e2a826eebfd17043d09dba947daa1a8f7cc913e32c25c"
+          }
+        }
+      },
+      "travel15": {
+        "backend": {
+          "psnr": 50.95138053531123,
+          "ssim": 0.9999498247564399,
+          "maxCode": 74,
+          "coverageDelta": 0,
+          "maxDepth": 4.284083843231201e-07
+        },
+        "Direct3D12": {
+          "luma": [
+            0.08713803921568627,
+            0.7313623529411764,
+            0.8725043137254902
+          ],
+          "clipping": 0.0,
+          "pixels": 368369,
+          "sha256": {
+            "camera.json": "803a34a43a7cb405b109ff47abfee89306764ad3416fd6a88fe6a65f10b2ebe4",
+            "color.rgba": "63769e0d38101abf157ec5c42b9b426d1c91ab36f64d9cc8ebad5ab212857ef5",
+            "coverage.u8": "c8f169010e1b37dd104a0f63421c31becb7af2ac938027e81eea5d852a0b0435",
+            "depth.f32": "bfc9800f6a31c1cc990a56fbfddf5a3fe6f3688fe71edffc39280f7e35ec8da2",
+            "geometry.json": "947d0dd833586363cbd7d8509861562299e9ad8dd62629beadd04590df999b58",
+            "normal_view.f32x3": "8209456e9142b4a4cd630ba155c9d6da824e6b1c24cf58b4c322c2f98ca4b45c"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.08713803921568627,
+            0.7313309803921568,
+            0.8725043137254902
+          ],
+          "clipping": 0.0,
+          "pixels": 368369,
+          "sha256": {
+            "camera.json": "803a34a43a7cb405b109ff47abfee89306764ad3416fd6a88fe6a65f10b2ebe4",
+            "color.rgba": "b9c6b86e888aa5a51431abeca10f67cad71a792be4a2edaae2c7c02cb7f5aca4",
+            "coverage.u8": "c8f169010e1b37dd104a0f63421c31becb7af2ac938027e81eea5d852a0b0435",
+            "depth.f32": "daca02d8fdf786419ca9008f40fa4b58b90c77082754c56d9733c64883a14e19",
+            "geometry.json": "c64ea18aa0c3e2ae717dfe1529dc7d9e7dacce96ee05cbe3e78a19be7910f1aa",
+            "normal_view.f32x3": "edf35c794b228263909da915501e94fee5bf26f9b3e886643c66890b8661bf35"
+          }
+        }
+      },
+      "travel16": {
+        "backend": {
+          "psnr": 53.04835271098693,
+          "ssim": 0.9999690057552879,
+          "maxCode": 77,
+          "coverageDelta": 0,
+          "maxDepth": 2.1047890186309814e-06
+        },
+        "Direct3D12": {
+          "luma": [
+            0.0975027450980392,
+            0.7377741176470587,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "ce2b28c142f8627656b527fc192b498531944a4ac2e89c5222e7155ffb2ae722",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "4cdf48baf3bbc846753c925152db97979cbaeff46752c3eb0e875bf66f340d1e",
+            "geometry.json": "90bb244a457d2af47f93b765369591aa0950c128c0dd24802dad4beeaad0a72e",
+            "normal_view.f32x3": "9c6a762b312b805d633740b55faabd8af88f65a804160f75e108e9d32a364a2d"
+          }
+        },
+        "Vulkan": {
+          "luma": [
+            0.0975027450980392,
+            0.7377741176470587,
+            0.872236862745098
+          ],
+          "clipping": 0.0,
+          "pixels": 696387,
+          "sha256": {
+            "camera.json": "e3853a4361156a40754f6d1dc6790696c38cc78ebd659f289aef83239617aa3b",
+            "color.rgba": "fef29425b100bec0f97e77a75ad0a0455be37a4477115aa762c7caf144d5abc3",
+            "coverage.u8": "da660cdc04510c6282704f8fe4c0274c66cbd8e9838a2bd1d9238dd0363cd4ab",
+            "depth.f32": "974722e06f2c1488fd5869f00389201d0130c9f9f4f383700c089606ec044d73",
+            "geometry.json": "651d1ff5b8edef6b81eda5a39cb6f3c66dc67d94b4dcefb7a39237c11a68d0b5",
+            "normal_view.f32x3": "9cafcb2acca9e75a59f0f27ea90d41a3c2e5eb59fc6a9eba1d989b6e61278ab0"
+          }
+        }
+      }
+    },
     "failures": [],
     "review": "pending",
     "reference": "missing",
     "Direct3D12": {
       "macro-geometry": {
-        "change": 49.861781356247796,
-        "signed": -22.339836422372425
+        "change": 49.8623978716815,
+        "signed": -22.339820147896692
       },
       "detail-macro": {
-        "change": 37.22213558457199,
-        "signed": 5.2626743463045695
+        "change": 37.221347229820964,
+        "signed": 5.262678654254028
       },
       "pom1-pom0": {
-        "change": 5.3905339743653995,
-        "signed": -5.389601827320038
+        "change": 5.395622918121406,
+        "signed": -5.394834435316011
       },
       "vsm-cascades": {
-        "change": 2.0998437411240634,
-        "signed": -1.2219825631034047
+        "change": 2.099473654312635,
+        "signed": -1.2215870407722902
       },
       "aoRatios": [
         1.0,
@@ -27,36 +1595,36 @@
         0.5014471746478067
       ],
       "orbit0": {
-        "psnr": 56.266406014435745,
-        "ssim": 0.9999849839498857,
-        "maxCode": 77,
+        "psnr": 54.41155142198003,
+        "ssim": 0.9999772587656138,
+        "maxCode": 71,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "orbit1": {
-        "psnr": 55.529947900556145,
-        "ssim": 0.999979627784945,
-        "maxCode": 79,
+        "psnr": 58.85170155802577,
+        "ssim": 0.9999905070933116,
+        "maxCode": 65,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "orbit2": {
-        "psnr": 61.869441841360725,
-        "ssim": 0.9999949588496898,
-        "maxCode": 43,
+        "psnr": 61.74658470753465,
+        "ssim": 0.9999947515461383,
+        "maxCode": 59,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "orbit3": {
-        "psnr": 54.655880020473255,
-        "ssim": 0.9999753238113045,
-        "maxCode": 95,
+        "psnr": 50.89945488607091,
+        "ssim": 0.999941620494104,
+        "maxCode": 144,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "orbit4": {
-        "psnr": 57.06261616315278,
-        "ssim": 0.9999869265599514,
+        "psnr": 54.79445923022064,
+        "ssim": 0.999977906225876,
         "maxCode": 96,
         "coverageDelta": 0,
         "maxDepth": 0.0
@@ -64,120 +1632,120 @@
       "orbit0-differences": [
         {
           "frame": "orbit1",
-          "meanCode": 48.67087401370653,
+          "meanCode": 48.6662085892182,
           "maxCode": 232
         },
         {
           "frame": "orbit2",
-          "meanCode": 42.494081682242715,
+          "meanCode": 42.49349676183991,
           "maxCode": 230
         },
         {
           "frame": "orbit3",
-          "meanCode": 44.19565571032259,
+          "meanCode": 44.19422068584874,
           "maxCode": 226
         },
         {
           "frame": "orbit4",
-          "meanCode": 47.229264057700014,
+          "meanCode": 47.22991881580246,
           "maxCode": 227
         },
         {
           "frame": "orbit5",
-          "meanCode": 0.0045139426866357465,
+          "meanCode": 0.0077816278864351485,
           "maxCode": 96
         },
         {
           "frame": "orbit6",
-          "meanCode": 47.23202488177576,
+          "meanCode": 47.229820093959965,
           "maxCode": 227
         },
         {
           "frame": "orbit7",
-          "meanCode": 44.19796946941858,
+          "meanCode": 44.196638537475735,
           "maxCode": 226
         },
         {
           "frame": "orbit8",
-          "meanCode": 42.49501823389929,
+          "meanCode": 42.49242586279397,
           "maxCode": 230
         },
         {
           "frame": "orbit9",
-          "meanCode": 48.674723412159416,
+          "meanCode": 48.66897978848141,
           "maxCode": 232
         }
       ],
       "travel10": {
-        "psnr": 55.48158185671699,
-        "ssim": 0.9999820284062274,
+        "psnr": 57.885656809479535,
+        "ssim": 0.9999897086130738,
         "maxCode": 77,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "travel11": {
-        "psnr": 55.52634443520489,
-        "ssim": 0.9999826664406714,
+        "psnr": 50.18165888739861,
+        "ssim": 0.9999402191040043,
         "maxCode": 74,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "travel12": {
-        "psnr": 89.17332203558149,
-        "ssim": 0.9999999918405686,
-        "maxCode": 2,
+        "psnr": 75.58410803683901,
+        "ssim": 0.9999998445641824,
+        "maxCode": 24,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "travel10-differences": [
         {
           "frame": "travel11",
-          "meanCode": 59.945172729880454,
+          "meanCode": 59.94408233772838,
           "maxCode": 226
         },
         {
           "frame": "travel12",
-          "meanCode": 55.88115214972003,
+          "meanCode": 55.88066999947561,
           "maxCode": 227
         },
         {
           "frame": "travel13",
-          "meanCode": 54.197984327290584,
+          "meanCode": 54.20015160250251,
           "maxCode": 230
         },
         {
           "frame": "travel14",
-          "meanCode": 54.19807827813721,
+          "meanCode": 54.20015160250251,
           "maxCode": 230
         },
         {
           "frame": "travel15",
-          "meanCode": 55.88203196466756,
+          "meanCode": 55.89259265733247,
           "maxCode": 227
         },
         {
           "frame": "travel16",
-          "meanCode": 59.94257750606955,
+          "meanCode": 59.951494289693215,
           "maxCode": 226
         }
       ]
     },
     "Vulkan": {
       "macro-geometry": {
-        "change": 49.86135103996293,
-        "signed": -22.33990487090272
+        "change": 49.85969391540432,
+        "signed": -22.3412623536434
       },
       "detail-macro": {
-        "change": 37.219596766357405,
-        "signed": 5.26262265091106
+        "change": 37.220706302673655,
+        "signed": 5.262121971451697
       },
       "pom1-pom0": {
-        "change": 5.419970665766816,
-        "signed": -5.370948863326306
+        "change": 5.3699265085023615,
+        "signed": -5.367954187812595
       },
       "vsm-cascades": {
-        "change": 2.100040018550972,
-        "signed": -1.2219626386129843
+        "change": 2.0996461919211704,
+        "signed": -1.2216714019125816
       },
       "aoRatios": [
         1.0,
@@ -185,596 +1753,148 @@
         0.5014478784881561
       ],
       "orbit0": {
-        "psnr": 57.68657011532873,
-        "ssim": 0.9999894418082858,
-        "maxCode": 58,
+        "psnr": 60.56146162401332,
+        "ssim": 0.9999944503184303,
+        "maxCode": 55,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "orbit1": {
-        "psnr": 63.84566502733533,
-        "ssim": 0.9999969827705546,
-        "maxCode": 39,
+        "psnr": 63.02615877245074,
+        "ssim": 0.9999964251358965,
+        "maxCode": 40,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "orbit2": {
-        "psnr": 62.384676731317576,
-        "ssim": 0.9999955620651422,
-        "maxCode": 43,
+        "psnr": 64.41429652506568,
+        "ssim": 0.9999972265610162,
+        "maxCode": 23,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "orbit3": {
-        "psnr": 56.32628290101284,
-        "ssim": 0.9999834675255496,
-        "maxCode": 87,
+        "psnr": 55.271468551208336,
+        "ssim": 0.9999784986718715,
+        "maxCode": 93,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "orbit4": {
-        "psnr": 59.632889233106994,
-        "ssim": 0.9999925594210503,
-        "maxCode": 46,
+        "psnr": 55.51523601670476,
+        "ssim": 0.9999814601793316,
+        "maxCode": 93,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "orbit0-differences": [
         {
           "frame": "orbit1",
-          "meanCode": 48.667572663563156,
+          "meanCode": 48.66806024758433,
           "maxCode": 232
         },
         {
           "frame": "orbit2",
-          "meanCode": 42.495375200247935,
+          "meanCode": 42.49549354235265,
           "maxCode": 230
         },
         {
           "frame": "orbit3",
-          "meanCode": 44.19650345926109,
+          "meanCode": 44.19676490096685,
           "maxCode": 226
         },
         {
           "frame": "orbit4",
-          "meanCode": 47.23178727185092,
+          "meanCode": 47.2320703712522,
           "maxCode": 227
         },
         {
           "frame": "orbit5",
-          "meanCode": 0.0034752338904809,
-          "maxCode": 46
+          "meanCode": 0.006391534330242789,
+          "maxCode": 93
         },
         {
           "frame": "orbit6",
-          "meanCode": 47.234123688790035,
+          "meanCode": 47.23169048573082,
           "maxCode": 227
         },
         {
           "frame": "orbit7",
-          "meanCode": 44.19779904815853,
+          "meanCode": 44.19776854662619,
           "maxCode": 226
         },
         {
           "frame": "orbit8",
-          "meanCode": 42.49548578221464,
+          "meanCode": 42.4962254203691,
           "maxCode": 230
         },
         {
           "frame": "orbit9",
-          "meanCode": 48.66805395929834,
+          "meanCode": 48.66928017506588,
           "maxCode": 232
         }
       ],
       "travel10": {
-        "psnr": 62.97551942926947,
-        "ssim": 0.9999968018226632,
-        "maxCode": 40,
+        "psnr": 65.8554831490094,
+        "ssim": 0.9999983298750381,
+        "maxCode": 23,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "travel11": {
-        "psnr": 74.38183399388143,
-        "ssim": 0.9999997850227854,
-        "maxCode": 13,
+        "psnr": 52.60031650811305,
+        "ssim": 0.9999657544495824,
+        "maxCode": 75,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "travel12": {
-        "psnr": 50.473620722683485,
-        "ssim": 0.9999456911590224,
-        "maxCode": 75,
+        "psnr": 52.20563367868187,
+        "ssim": 0.9999637791091261,
+        "maxCode": 72,
         "coverageDelta": 0,
         "maxDepth": 0.0
       },
       "travel10-differences": [
         {
           "frame": "travel11",
-          "meanCode": 59.947158057998,
+          "meanCode": 59.94759059529982,
           "maxCode": 226
         },
         {
           "frame": "travel12",
-          "meanCode": 55.89250817179115,
+          "meanCode": 55.89162690019636,
           "maxCode": 227
         },
         {
           "frame": "travel13",
-          "meanCode": 54.216744603164436,
+          "meanCode": 54.21759870177012,
           "maxCode": 230
         },
         {
           "frame": "travel14",
-          "meanCode": 54.202782226208015,
+          "meanCode": 54.22528345397476,
           "maxCode": 230
         },
         {
           "frame": "travel15",
-          "meanCode": 55.88516229963817,
+          "meanCode": 55.89168225279239,
           "maxCode": 227
         },
         {
           "frame": "travel16",
-          "meanCode": 59.94821315944972,
+          "meanCode": 59.94573828597593,
           "maxCode": 226
         }
       ]
-    },
-    "backend": {
-      "gray18": {
-        "psnr": 89.5473870423362,
-        "ssim": 0.9999987769843165,
-        "maxCode": 1,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "white": {
-        "psnr": 120.0,
-        "ssim": 1.0,
-        "maxCode": 0,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "baseColor": {
-        "psnr": 89.40212451037027,
-        "ssim": 0.9999987317876471,
-        "maxCode": 1,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "direct": {
-        "psnr": 84.80764082529818,
-        "ssim": 0.9999999700061838,
-        "maxCode": 3,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "indirect": {
-        "psnr": 86.57418263870278,
-        "ssim": 0.9999998936990715,
-        "maxCode": 2,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "final": {
-        "psnr": 84.38962457151261,
-        "ssim": 0.9999999630839694,
-        "maxCode": 8,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "specular": {
-        "psnr": 84.85288024289865,
-        "ssim": 0.9999999853520438,
-        "maxCode": 6,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "metal": {
-        "psnr": 80.774568234828,
-        "ssim": 0.9999999637539033,
-        "maxCode": 15,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "soil": {
-        "psnr": 61.451139414206004,
-        "ssim": 0.9999881347364369,
-        "maxCode": 14,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "ao0": {
-        "psnr": 79.94733910656338,
-        "ssim": 0.9999993949545073,
-        "maxCode": 13,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "ao50": {
-        "psnr": 88.68694300247151,
-        "ssim": 0.9999998985861392,
-        "maxCode": 2,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "ao100": {
-        "psnr": 88.31822940294025,
-        "ssim": 0.9999998498375996,
-        "maxCode": 2,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "pom0": {
-        "psnr": 49.12663326485042,
-        "ssim": 0.999923344710946,
-        "maxCode": 88,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "pom1": {
-        "psnr": 51.03189849788947,
-        "ssim": 0.9999525011323338,
-        "maxCode": 42,
-        "coverageDelta": 0,
-        "maxDepth": 0.0
-      },
-      "geometry": {
-        "psnr": 66.13499898724105,
-        "ssim": 0.999998045329839,
-        "maxCode": 40,
-        "coverageDelta": 0,
-        "maxDepth": 2.1047890186309814e-06
-      },
-      "macro": {
-        "psnr": 57.282219738293804,
-        "ssim": 0.9999887174126165,
-        "maxCode": 58,
-        "coverageDelta": 0,
-        "maxDepth": 2.1047890186309814e-06
-      },
-      "detail": {
-        "psnr": 56.19669510369078,
-        "ssim": 0.9999850244023415,
-        "maxCode": 70,
-        "coverageDelta": 0,
-        "maxDepth": 2.1047890186309814e-06
-      },
-      "vsm": {
-        "psnr": 64.18694524583297,
-        "ssim": 0.9999980674780393,
-        "maxCode": 58,
-        "coverageDelta": 0,
-        "maxDepth": 4.209578037261963e-07
-      },
-      "cascades": {
-        "psnr": 58.16796053832962,
-        "ssim": 0.9999923379895032,
-        "maxCode": 148,
-        "coverageDelta": 0,
-        "maxDepth": 4.209578037261963e-07
-      },
-      "orbit0": {
-        "psnr": 53.328268006410326,
-        "ssim": 0.9999708392689187,
-        "maxCode": 77,
-        "coverageDelta": 0,
-        "maxDepth": 2.1047890186309814e-06
-      },
-      "orbit1": {
-        "psnr": 58.134228127377085,
-        "ssim": 0.9999886710873133,
-        "maxCode": 64,
-        "coverageDelta": 0,
-        "maxDepth": 8.568167686462402e-07
-      },
-      "orbit2": {
-        "psnr": 59.41816362197713,
-        "ssim": 0.9999912851798838,
-        "maxCode": 45,
-        "coverageDelta": 0,
-        "maxDepth": 3.0566006898880005e-06
-      },
-      "orbit3": {
-        "psnr": 52.42489757180284,
-        "ssim": 0.9999588271068349,
-        "maxCode": 95,
-        "coverageDelta": 0,
-        "maxDepth": 1.1939555406570435e-06
-      },
-      "orbit4": {
-        "psnr": 53.44771592544343,
-        "ssim": 0.9999696205710208,
-        "maxCode": 96,
-        "coverageDelta": 0,
-        "maxDepth": 1.0691583156585693e-06
-      },
-      "orbit5": {
-        "psnr": 55.01448828636026,
-        "ssim": 0.9999787663219477,
-        "maxCode": 85,
-        "coverageDelta": 0,
-        "maxDepth": 1.0691583156585693e-06
-      },
-      "orbit6": {
-        "psnr": 53.90108306246739,
-        "ssim": 0.9999708599759011,
-        "maxCode": 93,
-        "coverageDelta": 0,
-        "maxDepth": 1.1939555406570435e-06
-      },
-      "orbit7": {
-        "psnr": 60.354956288646775,
-        "ssim": 0.9999929254860495,
-        "maxCode": 45,
-        "coverageDelta": 0,
-        "maxDepth": 3.0566006898880005e-06
-      },
-      "orbit8": {
-        "psnr": 54.03593355951726,
-        "ssim": 0.9999711107917104,
-        "maxCode": 79,
-        "coverageDelta": 0,
-        "maxDepth": 8.568167686462402e-07
-      },
-      "orbit9": {
-        "psnr": 53.39487470593323,
-        "ssim": 0.9999711163967065,
-        "maxCode": 70,
-        "coverageDelta": 0,
-        "maxDepth": 2.1047890186309814e-06
-      },
-      "travel10": {
-        "psnr": 54.66728081223462,
-        "ssim": 0.999978480559566,
-        "maxCode": 60,
-        "coverageDelta": 0,
-        "maxDepth": 2.1047890186309814e-06
-      },
-      "travel11": {
-        "psnr": 51.69022617777685,
-        "ssim": 0.9999576414415046,
-        "maxCode": 74,
-        "coverageDelta": 0,
-        "maxDepth": 4.284083843231201e-07
-      },
-      "travel12": {
-        "psnr": 51.001832354962424,
-        "ssim": 0.9999516627216397,
-        "maxCode": 75,
-        "coverageDelta": 0,
-        "maxDepth": 9.564682841300964e-07
-      },
-      "travel13": {
-        "psnr": 46.98851058383727,
-        "ssim": 0.9998820052009091,
-        "maxCode": 75,
-        "coverageDelta": 0,
-        "maxDepth": 4.810281097888947e-07
-      },
-      "travel14": {
-        "psnr": 57.769638499653425,
-        "ssim": 0.9999902728242547,
-        "maxCode": 43,
-        "coverageDelta": 0,
-        "maxDepth": 9.564682841300964e-07
-      },
-      "travel15": {
-        "psnr": 53.91652492857921,
-        "ssim": 0.9999744784102355,
-        "maxCode": 74,
-        "coverageDelta": 0,
-        "maxDepth": 4.284083843231201e-07
-      },
-      "travel16": {
-        "psnr": 55.4545915359936,
-        "ssim": 0.9999821306646761,
-        "maxCode": 77,
-        "coverageDelta": 0,
-        "maxDepth": 2.1047890186309814e-06
-      }
-    },
-    "controls": {
-      "gray18": {
-        "Direct3D12": {
-          "luma": [
-            0.45882352941176463,
-            0.4627450980392157,
-            0.4627450980392157
-          ],
-          "clipping": 0.0,
-          "pixels": 678976,
-          "maxDisplayCodes": 0.6249752177632684,
-          "linearError": 6.835937499999334e-05
-        },
-        "Vulkan": {
-          "luma": [
-            0.45882352941176463,
-            0.4627450980392157,
-            0.4627450980392157
-          ],
-          "clipping": 0.0,
-          "pixels": 678976,
-          "maxDisplayCodes": 0.6249752177632684,
-          "linearError": 6.835937499999334e-05
-        }
-      },
-      "white": {
-        "Direct3D12": {
-          "luma": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "clipping": 1.0,
-          "pixels": 678976,
-          "maxDisplayCodes": 2.8310687127941492e-14,
-          "linearError": 0.0
-        },
-        "Vulkan": {
-          "luma": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "clipping": 1.0,
-          "pixels": 678976,
-          "maxDisplayCodes": 2.8310687127941492e-14,
-          "linearError": 0.0
-        }
-      },
-      "baseColor": {
-        "Direct3D12": {
-          "luma": [
-            0.6749717647058823,
-            0.6780596078431373,
-            0.6788933333333335
-          ],
-          "clipping": 0.0,
-          "pixels": 678976,
-          "maxDisplayCodes": 0.8544441509166029,
-          "linearError": 1.3403799019595652e-05
-        },
-        "Vulkan": {
-          "luma": [
-            0.6749717647058823,
-            0.6780596078431373,
-            0.6788933333333335
-          ],
-          "clipping": 0.0,
-          "pixels": 678976,
-          "maxDisplayCodes": 0.8544441509166029,
-          "linearError": 1.3403799019595652e-05
-        }
-      },
-      "direct": {
-        "Direct3D12": {
-          "luma": [
-            0.231923137254902,
-            0.7061498039215687,
-            0.8240799999999999
-          ],
-          "clipping": 0.0,
-          "pixels": 598618
-        },
-        "Vulkan": {
-          "luma": [
-            0.231923137254902,
-            0.7061498039215687,
-            0.8240799999999999
-          ],
-          "clipping": 0.0,
-          "pixels": 598618
-        }
-      },
-      "indirect": {
-        "Direct3D12": {
-          "luma": [
-            0.05408392156862745,
-            0.16889490196078433,
-            0.3106376470588236
-          ],
-          "clipping": 0.0,
-          "pixels": 598618
-        },
-        "Vulkan": {
-          "luma": [
-            0.05408392156862745,
-            0.16889490196078433,
-            0.3106376470588236
-          ],
-          "clipping": 0.0,
-          "pixels": 598618
-        }
-      },
-      "specular": {
-        "Direct3D12": {
-          "luma": [
-            0.010930980392156862,
-            0.06668235294117647,
-            0.8289027450980393
-          ],
-          "clipping": 0.0,
-          "pixels": 598618
-        },
-        "Vulkan": {
-          "luma": [
-            0.010930980392156862,
-            0.06668235294117647,
-            0.8289027450980393
-          ],
-          "clipping": 0.0,
-          "pixels": 598618
-        }
-      },
-      "final": {
-        "Direct3D12": {
-          "luma": [
-            0.2868250980392157,
-            0.7336007843137254,
-            0.8436878431372549
-          ],
-          "clipping": 0.0,
-          "pixels": 598618
-        },
-        "Vulkan": {
-          "luma": [
-            0.2868250980392157,
-            0.7336007843137254,
-            0.8436878431372549
-          ],
-          "clipping": 0.0,
-          "pixels": 598618
-        }
-      },
-      "metal": {
-        "Direct3D12": {
-          "luma": [
-            0.012047843137254901,
-            0.09748862745098039,
-            0.8339411764705883
-          ],
-          "clipping": 0.008202225793410824,
-          "pixels": 598618
-        },
-        "Vulkan": {
-          "luma": [
-            0.012047843137254901,
-            0.09748862745098039,
-            0.8339411764705883
-          ],
-          "clipping": 0.008202225793410824,
-          "pixels": 598618
-        }
-      },
-      "soil": {
-        "Direct3D12": {
-          "luma": [
-            0.010930980392156862,
-            0.2325341176470588,
-            0.4375568627450981
-          ],
-          "clipping": 0.0005228710128997124,
-          "pixels": 598618
-        },
-        "Vulkan": {
-          "luma": [
-            0.010930980392156862,
-            0.2325341176470588,
-            0.4375568627450981
-          ],
-          "clipping": 0.0005228710128997124,
-          "pixels": 598618
-        }
-      }
     }
   },
-  "grass": {
+  "asset7": {
     "Direct3D12": {
       "luma": [
-        0.1637756862745098,
-        0.5707333333333333,
-        0.7722878431372548
+        0.16490980392156862,
+        0.5772164705882352,
+        0.7725968627450981
       ],
       "clipping": 0.0,
       "pixels": 603286,
@@ -785,14 +1905,14 @@
       "maps_present": true,
       "counters_valid": true,
       "generated": 184018,
-      "rasterized": 59206,
-      "pixels_written": 615828
+      "rasterized": 59203,
+      "pixels_written": 615822
     },
     "Vulkan": {
       "luma": [
-        0.16501960784313724,
-        0.5737270588235295,
-        0.7726462745098038
+        0.16491058823529411,
+        0.5772662745098038,
+        0.7724172549019608
       ],
       "clipping": 0.0,
       "pixels": 603286,
@@ -803,13 +1923,13 @@
       "maps_present": true,
       "counters_valid": true,
       "generated": 184018,
-      "rasterized": 59210,
-      "pixels_written": 615846
+      "rasterized": 59216,
+      "pixels_written": 615862
     },
     "backend": {
-      "psnr": 34.65813640426488,
-      "ssim": 0.9963739613822779,
-      "maxCode": 86,
+      "psnr": 47.53149129859686,
+      "ssim": 0.9998093902328461,
+      "maxCode": 55,
       "coverageDelta": 0,
       "maxDepth": 1.7676502466201782e-06
     },
@@ -920,45 +2040,81 @@
       }
     }
   },
+  "scene_and_ui": {
+    "field": {
+      "pairs": 49,
+      "dx12_console_errors": 0,
+      "vulkan_console_errors": 0,
+      "dx12_failed_views": 0,
+      "vulkan_failed_views": 0,
+      "cross_backend_min_psnr": 33.41994212228699,
+      "cross_backend_min_ssim": 0.9839887268513592
+    },
+    "terrain": {
+      "pairs": 76,
+      "dx12_console_errors": 0,
+      "vulkan_console_errors": 0,
+      "dx12_failed_views": 0,
+      "vulkan_failed_views": 0,
+      "mesh_shadow_delta_luma": {
+        "dx12": 0.005042,
+        "vulkan": 0.005041
+      },
+      "clipmap_shadow_delta_luma": {
+        "dx12": 0.005314,
+        "vulkan": 0.00532
+      }
+    },
+    "ui": {
+      "pairs": 10,
+      "dx12_console_errors": 0,
+      "vulkan_console_errors": 0,
+      "dx12_failed_views": 0,
+      "vulkan_failed_views": 0,
+      "instance_roundtrip_passed": true,
+      "studio_solo_restored_exact": true,
+      "instance_panel_psnr": 54.91
+    }
+  },
   "sha256": {
-    "g10/report.json": "4f7fbbc6e01b31c92d92ecb17f9c50ce86a7e8adfe6530698e0af08b1b68ab49",
-    "dx127.png": "3f05a14741996a3fa5e545d77d23f9b5c97e62e0b9013f5de4851ec1a70e9e7e",
+    "gallery/report.json": "edbff8216f21eb93cc7c965bc2aee9717a7d2df05114beae504a5843d208f006",
+    "dx127.png": "1c562ce2ae82f60100da34bd5a3734cefe14a66fa975fc106e4a97523f4b0d7e",
     "dx127.geometry/coverage.u8": "bf423250e0c98e8b62523da1c3b5e7f4938ab2f14ed443824744f821549a49ce",
     "dx127.geometry/depth.f32": "eb45940bff2ab528aca4443dfcad05c9f737deea0b07b07387d074015358793b",
-    "dx127.geometry/geometry.json": "d3142980366181f46b6cd5ef20bb70a497de708f8d2f219f5058513d820d0061",
-    "dx12lowoff.png": "95870d04ac61916526a12f9f3ab8a1898e46926c5f3ad6749bda993120bbc1b1",
+    "dx127.geometry/geometry.json": "f80b5cb21483d382bb185625c13e2d87a75a3f554f9cb7a55b7071cb5b26d3d2",
+    "dx12lowoff.png": "feea96b866e666e05c1b16939a691d448c879569ea1eb8d939e54df72583182a",
     "dx12lowoff.geometry/coverage.u8": "a0d35f56ee1e4005e49013f8c3e2df22764681a2f33075a44d54604abf28906b",
     "dx12lowoff.geometry/depth.f32": "26ad2cd3d8c8d8dc3eec7e271123086fc04ce197a44c735eac1ded465fe4c118",
     "dx12lowoff.geometry/geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
-    "dx12lowon.png": "7ba33c3dc50b713c16d5e03f5ee1220366a75476f3e3df3a33d50e429c15a4f1",
+    "dx12lowon.png": "f9bfc41c2023156415a85199835cdd8ec63295795a03387129fdd06d08882682",
     "dx12lowon.geometry/coverage.u8": "671dab236af9bb34c0f77e20a9da94cdcc8eed461b67b9230704c186a79f8c28",
     "dx12lowon.geometry/depth.f32": "43f463c863bff8525200ad440fd8064cff32b9eb92e33b1cad6b7dc554ec8975",
     "dx12lowon.geometry/geometry.json": "59f580739d84a5431d8b4b4f21eda19e08c61f2a86ed5328e42da24448b805a6",
-    "dx12fronton.png": "fdb0231128534af3bf685e3c5c81907b2b8442fca1b93912e15d536074446093",
+    "dx12fronton.png": "9573c5a0f3c0211920ba594614e92b9288b5c0b339c06bfdde2a80a0b5c89c65",
     "dx12fronton.geometry/coverage.u8": "92322ea335761ab158abd71d616b859d9ffbc962066f77f421db76bfd4c43158",
     "dx12fronton.geometry/depth.f32": "d0de8e0a166db278e46fd482dc93494ccb2c1093270934b0e0d187e58a101523",
     "dx12fronton.geometry/geometry.json": "58ce9488e61196611b01818384636caef8b829ad730b18227bbaa364f4c459de",
-    "dx12frontoff.png": "a321a0aef2f57fc18e0d2b41a44a68f4f65ef537e75df846d5570057d0d50d44",
+    "dx12frontoff.png": "e1124d10797d61f54309455e53611d1157d332bcb5eb08b152c6d86bc50808af",
     "dx12frontoff.geometry/coverage.u8": "05d4276204c45706f2d5b04398ed7fd9c48b22176c987a5973ef7a088eca098e",
     "dx12frontoff.geometry/depth.f32": "605a2834c81faaea11c27e2cc9b05951081ef828622157f3f60e161d76a18462",
     "dx12frontoff.geometry/geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
-    "vulkan7.png": "d820ca76b87705b384ac3cea903b6b46d89ead909054dee4b2111d26edb17173",
+    "vulkan7.png": "e4eea202a1f9824e0fa0fd63358edd715991d61308a5a7684e5c55efd67ae1d0",
     "vulkan7.geometry/coverage.u8": "bf423250e0c98e8b62523da1c3b5e7f4938ab2f14ed443824744f821549a49ce",
     "vulkan7.geometry/depth.f32": "8bf79bb7b5d0631c3cf7f5268065fa1dbb755ada156018b1664688612b00e2ae",
-    "vulkan7.geometry/geometry.json": "6ec6828fb81336cd6c1733ee8c2f7cbe138f425c61bf8a88a80feab7d5e03bfb",
-    "vulkanlowoff.png": "ee161386210d469e842cbb3b60b12869bce4210c55fd4d7ce83446b713b70d8a",
+    "vulkan7.geometry/geometry.json": "aed42777af411036f4ef78deefe26a81155b5af200c181f068dbf9ae5b307511",
+    "vulkanlowoff.png": "ab122fae1afc258d9a36c730304e9313cd63e2d879d099be75ce456be5e5452a",
     "vulkanlowoff.geometry/coverage.u8": "a0d35f56ee1e4005e49013f8c3e2df22764681a2f33075a44d54604abf28906b",
     "vulkanlowoff.geometry/depth.f32": "26ad2cd3d8c8d8dc3eec7e271123086fc04ce197a44c735eac1ded465fe4c118",
     "vulkanlowoff.geometry/geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087",
-    "vulkanlowon.png": "91ebad79d2af335e489ebb77f715b696838a9aa96fb484a7f72d596ec5128dd8",
+    "vulkanlowon.png": "0d0d65f2feff108fa1f75ae831148eaee4206ddaf2a73bb52ceeea781fad1ffc",
     "vulkanlowon.geometry/coverage.u8": "671dab236af9bb34c0f77e20a9da94cdcc8eed461b67b9230704c186a79f8c28",
     "vulkanlowon.geometry/depth.f32": "6b21c4000477b186f8605d0259a7709b02f5065e280833fff34f1592d359ffc7",
     "vulkanlowon.geometry/geometry.json": "59f580739d84a5431d8b4b4f21eda19e08c61f2a86ed5328e42da24448b805a6",
-    "vulkanfronton.png": "c9797c4d2e2e409fe5db5da51fb3fdde154421add3839514a7e77fc626a1052d",
+    "vulkanfronton.png": "b459c64364a2692226450eadfc0ed65944a564030fe172768ea63c14edc60a8f",
     "vulkanfronton.geometry/coverage.u8": "92322ea335761ab158abd71d616b859d9ffbc962066f77f421db76bfd4c43158",
     "vulkanfronton.geometry/depth.f32": "f63db14877ad0cbe2994f5d3b5bf9bd2db2e85c128b68eea054221e4f05bfc96",
     "vulkanfronton.geometry/geometry.json": "58ce9488e61196611b01818384636caef8b829ad730b18227bbaa364f4c459de",
-    "vulkanfrontoff.png": "c9330b93671ac8a49f5314cdc213976ebd5d09769d98401b8779cf5d8c0c6e5a",
+    "vulkanfrontoff.png": "90c24d2954bfe2ed53cba6ef907cf33100c7d83c0a49646884f7d361eb2f547a",
     "vulkanfrontoff.geometry/coverage.u8": "05d4276204c45706f2d5b04398ed7fd9c48b22176c987a5973ef7a088eca098e",
     "vulkanfrontoff.geometry/depth.f32": "605a2834c81faaea11c27e2cc9b05951081ef828622157f3f60e161d76a18462",
     "vulkanfrontoff.geometry/geometry.json": "2564c59d28354920282b89678cdafd3c4b6fc89f72259c910c7f00f8bd963087"
