@@ -1,4 +1,5 @@
 #include <Kite/BuiltinMasterMaterials.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/EngineSubsystem.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/MaterialGraph.hpp>
@@ -235,7 +236,7 @@ namespace {
         const auto* surfaceDef = MaterialNodeRegistry::Builtins().Find("PBRMasterOutput");
         if (surfaceDef && !surfaceDef->Signatures.empty()) {
             vDoc.Nodes.front().Inputs.clear();
-            const auto* bestSig = &surfaceDef->Signatures.front();
+            decltype(&surfaceDef->Signatures.front()) bestSig = nullptr;
             for (const auto& sig : surfaceDef->Signatures) {
                 for (const auto& inp : sig.Inputs) {
                     if (inp.Name == "Displacement") {
@@ -243,8 +244,9 @@ namespace {
                         break;
                     }
                 }
-                if (bestSig == &sig) break;
+                if (bestSig) break;
             }
+            if (!bestSig) return {};
             for (const auto& pin : bestSig->Inputs) {
                 vDoc.Nodes.front().Inputs.push_back(MaterialGraphPin{ pin.Name, *pin.Type, pin.Default, {} });
             }
@@ -497,7 +499,16 @@ namespace {
         }
 
         static constexpr const char* kTerrSyncUri = "materials/m51_scorecard_terrain_sync.kiteasset";
-        renderer.GetCustomProgramCache().SetPublishedMaterialGraph(kTerrSyncUri, BuildTerrainSyncGraphDoc());
+        const auto terrainDoc = BuildTerrainSyncGraphDoc();
+        MaterialHLSLSource terrainSource{};
+        MaterialGraphDiagnostic terrainError{};
+        if (!MaterialGraphHLSL::LowerBindlessCompute(terrainDoc, terrainSource, nullptr, &terrainError) ||
+            !terrainSource.UsesDisplacement) {
+            std::cerr << "[FAIL] Terrain displacement graph: " << terrainError.Message << "\n";
+            res.Passed = false;
+            return res;
+        }
+        renderer.GetCustomProgramCache().SetPublishedMaterialGraph(kTerrSyncUri, terrainDoc);
         struct CacheGuard {
             CustomProgramCache& Cache;
             ~CacheGuard() { Cache.ClearPublishedMaterialGraph(kTerrSyncUri); }
@@ -551,6 +562,7 @@ namespace {
             return res;
         }
 
+        uint64_t tessRevision = 2;
         auto buildWorld = [&](bool syncedVariantB, uint64_t syncRevision) {
             RenderWorld world{};
             RenderDirectionalLight sun{};
@@ -587,7 +599,7 @@ namespace {
             instTess.MaxDisplacementExtent = 0.28f;
             RenderMaterialRecord matTess{};
             matTess.RHIMaterialAsset = tessMat;
-            matTess.ContentRevision = 2ull;
+            matTess.ContentRevision = tessRevision;
             matTess.UVScale = { 2.0f, 2.0f };
             matTess.PatternMode = 6;
             matTess.UsesDisplacement = true;
@@ -849,6 +861,50 @@ namespace {
                         fallback.MatchesRoute(route, "GPUCulledIndexedIndirectLOD", false) &&
                         !fallback.MatchesRoute(route, "VisibilityIndexedIndirect", false),
                         std::string(tag) + ": thumbnail must reject the requested visibility route");
+
+                    // Compare identical tessellated grids. Raster differences against the
+                    // non-tessellated route alone cannot establish which channel was read.
+                    const auto original = tessMat;
+                    auto probe = [&](const char* name, bool packed, bool rampR, bool rampA,
+                                     MaterialGeometryCapture& result) {
+                        constexpr unsigned side = 64;
+                        std::vector<uint8_t> pixels(side * side * 4, 255);
+                        for (unsigned i = 0; i < side * side; ++i) {
+                            pixels[4*i] = rampR ? uint8_t((i % side) * 255 / (side-1)) : 0;
+                            pixels[4*i+3] = rampA ? uint8_t((i % side) * 250 / (side-1)) : 255;
+                        }
+                        auto map = UploadRGBA8TextureWithMips(device, side, side, pixels, name);
+                        if (!map || !map->IsValid()) return false;
+                        auto desc = tessDesc;
+                        desc.UseHeightMap = !packed;
+                        desc.PackORMHeightInAlpha = packed;
+                        tessMat = std::make_shared<RHIMaterial>(desc);
+                        tessMat->SetAlbedoTexture(tex.PomAlbedo);
+                        tessMat->SetNormalTexture(tex.Normal);
+                        tessMat->SetRoughnessTexture(packed ? map : tex.PackedORM);
+                        if (!packed) tessMat->SetHeightTexture(map);
+                        ++tessRevision;
+                        single = buildWorld(false, 100ull);
+                        instance = single.Meshes.at(source);
+                        instance.WorldTransform = instance.PrevWorldTransform = glm::mat4(1.0f);
+                        single.Meshes.assign(1, instance);
+                        path = opts.GeometryDir / tag / name;
+                        return capture(true, result);
+                    };
+                    MaterialGeometryCapture flat, red, alpha, packed, missing;
+                    const bool ran = probe("flat", false, false, false, flat) &&
+                        probe("red", false, true, false, red) && probe("alpha", false, false, true, alpha) &&
+                        probe("packed", true, false, true, packed) && probe("legacy", true, true, false, missing);
+                    tessMat = original;
+                    auto silhouette = [&](const auto& sample) {
+                        size_t count = 0;
+                        for (size_t i = 0; i < flat.Depth.size(); ++i)
+                            count += (sample.Depth[i] > 0) != (flat.Depth[i] > 0);
+                        return count;
+                    };
+                    res.Passed &= Check(ran && red.ProvesDisplacement(flat) && packed.ProvesDisplacement(flat) &&
+                        silhouette(red) && silhouette(packed) && flat.Depth == alpha.Depth && flat.Depth == missing.Depth,
+                        std::string(tag) + ": height channel depth or silhouette mismatch");
                 }
             }
         }

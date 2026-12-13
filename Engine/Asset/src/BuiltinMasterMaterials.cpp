@@ -342,7 +342,9 @@ namespace {
 
         // Displacement + PDO
         doc.Connections.push_back({ { 23u, "uv" }, { 100u, "uv" } });
-        doc.Connections.push_back({ { 100u, "a" }, { 102u, "true" } });
+        doc.Nodes.push_back(MakeTypedNode(107u, "Split", { T::Float3 }));
+        doc.Connections.push_back({ { 100u, "rgb" }, { 107u, "in" } });
+        doc.Connections.push_back({ { 107u, "r" }, { 102u, "true" } });
         doc.Connections.push_back({ { 101u, "value" }, { 102u, "false" } });
         doc.Connections.push_back({ { 102u, "result" }, { 1u, "Displacement" } });
         doc.Connections.push_back({ { 103u, "value" }, { 104u, "true" } });

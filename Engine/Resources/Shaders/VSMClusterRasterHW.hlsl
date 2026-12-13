@@ -9,6 +9,7 @@
 #include "GPUInstanceCommon.hlsli"
 #include "ClusterDAGCommon.hlsli"
 #include "WindCommon.hlsli"
+#include "MaterialHeightCommon.hlsli"
 
 #define VSM_HW_MAX_VERTS  64u
 #define VSM_HW_MAX_TRIS   126u
@@ -138,7 +139,6 @@ float3 VSMApplyOptionalDisplacement(GPUInstanceData inst,
     uint packedMeta = mat.TextureIndices1AndMeta.z;
     uint smpIdx = min(packedMeta & 0xFFu, 15u);
     uint shadingMode = (packedMeta >> 8u) & 0xFFu;
-    uint texFlags = (packedMeta >> 16u) & 0xFFFFu;
     float2 uv = (shadingMode >= 5u)
         ? (texCoord * mat.UVAndCoat.xy + mat.UVAndCoat.zw)
         : (texCoord * max(0.01, mat.UVAndCoat.x));
@@ -153,10 +153,7 @@ float3 VSMApplyOptionalDisplacement(GPUInstanceData inst,
     } else if (useOrmH && mat.TextureIndices0.z != 0u) {
         float ormA = g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.z)].SampleLevel(
             g_BindlessSamplers[NonUniformResourceIndex(smpIdx)], uv, 0.0).a;
-        h = (ormA >= 0.992) ? dispCenter : saturate(ormA / (250.0 / 255.0));
-    } else if ((texFlags & 8u) != 0u) {
-        h = saturate(g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.x)].SampleLevel(
-            g_BindlessSamplers[NonUniformResourceIndex(smpIdx)], uv, 0.0).r);
+        h = KiteDecodeORMAlphaHeightOr(ormA, dispCenter);
     }
 
     float3 aCol = inst.WorldCol0.xyz;

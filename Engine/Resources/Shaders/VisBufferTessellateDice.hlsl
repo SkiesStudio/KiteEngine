@@ -93,7 +93,6 @@ groupshared uint   gs_GroupPixels;
 groupshared uint   gs_MatTexIdx;
 groupshared uint   gs_MatSmpIdx;
 groupshared uint   gs_MatShadingMode;
-groupshared uint   gs_MatTexFlags;
 groupshared float4 gs_MatUVAndCoat;
 groupshared uint   gs_ORMHeightTexIdx;
 groupshared uint   gs_Splat1TexIdx;
@@ -291,12 +290,7 @@ float TessEvaluateReliefDisplacement(float2 rawUV, float3 worldPos, float effDis
             g_BindlessSamplers[NonUniformResourceIndex(gs_MatSmpIdx)], uv, 0.0f);
         return KiteEvaluateTessellationHeightSample(ormSample, true, effDispCenter);
     }
-    if ((gs_MatTexFlags & 8u) != 0u)
-    {
-        return g_BindlessTextures2D[NonUniformResourceIndex(gs_MatTexIdx)].SampleLevel(
-            g_BindlessSamplers[NonUniformResourceIndex(gs_MatSmpIdx)], uv, 0.0f).r;
-    }
-    return 0.5f + 0.5f * sin(uv.x * 6.2831853f) * cos(uv.y * 6.2831853f);
+    return effDispCenter;
 }
 
 void TessEvalCanonicalEdgeVertex(
@@ -606,7 +600,6 @@ void CSVisBufferTessellateDice(uint3 gid : SV_GroupID, uint gtid : SV_GroupThrea
         gs_ORMHeightTexIdx = mat.TextureIndices0.z;
         gs_MatSmpIdx = packedMeta & 0xFFu;
         gs_MatShadingMode = (packedMeta >> 8u) & 0xFFu;
-        gs_MatTexFlags = (packedMeta >> 16u) & 0xFFFFu;
         gs_MatUVAndCoat = mat.UVAndCoat;
         gs_ReliefHeightTexIdx = relief.HeightMapAndMeta.x;
         gs_ReliefDispCenter = asfloat(relief.HeightMapAndMeta.y);

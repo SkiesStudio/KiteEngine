@@ -275,6 +275,13 @@ namespace {
             const auto* stdDoc = BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kStandardPBR);
             ok &= Check(stdDoc != nullptr, "FindBuiltin M_StandardPBR");
             if (stdDoc) {
+                auto connected = [&](MaterialGraphEndpoint from, MaterialGraphEndpoint to) {
+                    for (const auto& edge : stdDoc->Connections)
+                        if (edge.From == from && edge.To == to) return true;
+                    return false;
+                };
+                ok &= Check(connected({100, "rgb"}, {107, "in"}) && connected({107, "r"}, {102, "true"}),
+                            "Standalone displacement must use red, never alpha");
                 MaterialHLSLSource defHlsl{}, fullHlsl{};
                 MaterialGraphDiagnostic diag{};
                 ok &= Check(MaterialGraphHLSL::Lower(*stdDoc, defHlsl, &diag) && defHlsl.Textures.empty() && !defHlsl.UsesDisplacement,

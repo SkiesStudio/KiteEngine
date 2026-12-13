@@ -21,9 +21,8 @@
 #define KITE_RELIEF_META_FLAG_TERRAIN_ATLAS        0x10000000u
 #define KITE_RELIEF_META_FLAG_HAS_FIDELITY_PARAMS  0x20000000u
 
-// ORM.a convention: height payload packed in [0..250]/255 (<= 0.980392);
-// 255/255 (= 1.0 >= 0.992) serves as sentinel for un-packed RGB ORM textures.
-#define KITE_ORM_ALPHA_HEIGHT_SENTINEL 0.992
+#include "MaterialHeightCommon.hlsli"
+
 
 float3 KiteParallaxSafeNormalize(float3 v, float3 fallbackDir) {
     float lenSq = dot(v, v);
@@ -124,10 +123,6 @@ float KiteUnpackFidelityPDOScale(uint packedMeta, uint packedFidelity) {
         return 1.0;
     }
     return (float((packedFidelity >> 24u) & 0xFFu) / 255.0) * 4.0;
-}
-
-float KiteDecodeORMAlphaHeight(float rawAlpha) {
-    return saturate(rawAlpha / (250.0 / 255.0));
 }
 
 float KiteDecodeReliefHeightSample(float4 texel, bool decodeOrmAlpha) {
@@ -295,7 +290,7 @@ bool KiteEvaluateParallaxOcclusionTex2D(
     if (decodeOrmAlpha) {
         float a0 = heightOrOrmTex.SampleGrad(smp, baseUV, uvDX, uvDY).a;
         float a1 = heightOrOrmTex.SampleGrad(smp, baseUV + parallaxDir, uvDX, uvDY).a;
-        if (0.5 * (a0 + a1) >= KITE_ORM_ALPHA_HEIGHT_SENTINEL) {
+        if (max(a0, a1) >= KITE_ORM_ALPHA_HEIGHT_SENTINEL) {
             return false;
         }
     }
@@ -401,7 +396,7 @@ bool KiteEvaluateParallaxOcclusionBindless(
     if (decodeOrmAlpha) {
         float a0 = KiteSampleReliefBindless2DGrad(texIdx, samplerIdx, baseUV, uvDX, uvDY, uniformHandles).a;
         float a1 = KiteSampleReliefBindless2DGrad(texIdx, samplerIdx, baseUV + parallaxDir, uvDX, uvDY, uniformHandles).a;
-        if (0.5 * (a0 + a1) >= KITE_ORM_ALPHA_HEIGHT_SENTINEL) {
+        if (max(a0, a1) >= KITE_ORM_ALPHA_HEIGHT_SENTINEL) {
             return false;
         }
     }
@@ -492,7 +487,7 @@ bool KiteEvaluateTerrainArrayLayerPOM(
     float2 tapStart = uvBase - pomDeltaUV * 0.5;
     float a0 = ormArray.SampleLevel(smp, float3(tapStart, layerF), 0.0).a;
     float a1 = ormArray.SampleLevel(smp, float3(tapStart + pomDeltaUV, layerF), 0.0).a;
-    if (0.5 * (a0 + a1) >= KITE_ORM_ALPHA_HEIGHT_SENTINEL) {
+    if (max(a0, a1) >= KITE_ORM_ALPHA_HEIGHT_SENTINEL) {
         return false;
     }
 
@@ -585,10 +580,7 @@ inline float KiteEvaluateTessellationHeightSample(float4 sampleVal, bool decodeO
     if (!decodeOrmAlpha) {
         return saturate(sampleVal.r);
     }
-    if (sampleVal.a >= KITE_ORM_ALPHA_HEIGHT_SENTINEL) {
-        return dispCenter;
-    }
-    return KiteDecodeORMAlphaHeight(sampleVal.a);
+    return KiteDecodeORMAlphaHeightOr(sampleVal.a, dispCenter);
 }
 
 inline float3 KiteComputeHeightDerivedNormalTS_Tex2D(
