@@ -59,6 +59,8 @@ namespace Kite {
         if (str == "MaterialParameterCollection") return AssetKind::MaterialParameterCollection;
         if (str == "PoseSearchDatabase") return AssetKind::PoseSearchDatabase;
         if (str == "VectorField") return AssetKind::VectorField;
+        if (str == "MaterialLayer") return AssetKind::MaterialLayer;
+        if (str == "MaterialLayerBlend") return AssetKind::MaterialLayerBlend;
         return AssetKind::Unknown;
     }
 
@@ -85,6 +87,8 @@ namespace Kite {
             case AssetKind::MaterialParameterCollection: return "MaterialParameterCollection";
             case AssetKind::PoseSearchDatabase: return "PoseSearchDatabase";
             case AssetKind::VectorField: return "VectorField";
+            case AssetKind::MaterialLayer: return "MaterialLayer";
+            case AssetKind::MaterialLayerBlend: return "MaterialLayerBlend";
             case AssetKind::Unknown:
             default:
                 return "Unknown";

@@ -35,7 +35,9 @@ namespace Kite {
         MaterialFunction,
         MaterialParameterCollection,
         PoseSearchDatabase,
-        VectorField
+        VectorField,
+        MaterialLayer,
+        MaterialLayerBlend
     };
 
     using AssetSourceLocation = TextSourceLocation;

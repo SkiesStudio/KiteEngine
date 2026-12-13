@@ -324,6 +324,12 @@ namespace {
         if (doc.Kind == AssetKind::MaterialFunction) {
             return MaterialAssetFormat::Function;
         }
+        if (doc.Kind == AssetKind::MaterialLayer) {
+            return MaterialAssetFormat::Layer;
+        }
+        if (doc.Kind == AssetKind::MaterialLayerBlend) {
+            return MaterialAssetFormat::LayerBlend;
+        }
         if (doc.Kind != AssetKind::Material) {
             return MaterialAssetFormat::Unknown;
         }

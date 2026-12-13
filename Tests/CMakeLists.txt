@@ -4184,3 +4184,21 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteMaterialCollectionsAndDynamicInstancesTests_GPU PROPERTIES LABELS "material;gpu;m51;validation" TIMEOUT 360)
+
+add_executable(M52MaterialLayersTests
+    src/Test_M52MaterialLayers.cpp
+)
+target_link_libraries(M52MaterialLayersTests PRIVATE Kite::Engine)
+target_compile_definitions(M52MaterialLayersTests PRIVATE KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(M52MaterialLayersTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(M52MaterialLayersTests PRIVATE /FS)
+endif()
+add_test(
+    NAME M52MaterialLayersTests
+    COMMAND M52MaterialLayersTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(M52MaterialLayersTests PROPERTIES LABELS "m52;material;cpu" TIMEOUT 120)
