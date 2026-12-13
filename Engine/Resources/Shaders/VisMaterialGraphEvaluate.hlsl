@@ -155,6 +155,7 @@ SamplerState                                g_BindlessSamplers[]     : register(
 
 #define KITE_RELIEF_ENABLE_BINDLESS_HELPERS 1
 #include "SurfaceParallaxCommon.hlsli"
+#include "SurfaceNormalCommon.hlsli"
 
 // =============================================================================
 // MaterialGraph Surface ABI Helpers (Shared with MaterialSurface.hlsl)
@@ -185,6 +186,7 @@ struct MaterialSurface {
     uint SurfaceType;
     float Specular;
     float MicroShadowStrength;
+    float SpecularAAStrength;
     float PixelDepthOffset;
 };
 
@@ -686,6 +688,13 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         albedo *= lerp(0.92, 1.08, saturate(fmeta.PerInstanceRandom));
     }
     float roughness = clamp(surf.Roughness, 0.04, 1.0);
+    if (surf.SpecularAAStrength > 1e-4) {
+        float3 dLocalNdx = dLambdaDX.x * v0.Normal + dLambdaDX.y * v1.Normal + dLambdaDX.z * v2.Normal;
+        float3 dLocalNdy = dLambdaDY.x * v0.Normal + dLambdaDY.y * v1.Normal + dLambdaDY.z * v2.Normal;
+        float3 dGeomNdx = (cross(bCol, cCol) * dLocalNdx.x + cross(cCol, aCol) * dLocalNdx.y + cross(aCol, bCol) * dLocalNdx.z) * handedness;
+        float3 dGeomNdy = (cross(bCol, cCol) * dLocalNdy.x + cross(cCol, aCol) * dLocalNdy.y + cross(aCol, bCol) * dLocalNdy.z) * handedness;
+        roughness = KiteApplyAnalyticalSpecularAA(dGeomNdx, dGeomNdy, roughness, surf.SpecularAAStrength);
+    }
     float metallic = saturate(surf.Metallic);
     float ao = saturate(surf.AO);
     KiteApplyDecalDBuffer(px, nrmWS, albedo, N, roughness, metallic);

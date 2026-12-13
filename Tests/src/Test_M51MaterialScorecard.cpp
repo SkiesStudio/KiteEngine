@@ -424,6 +424,15 @@ namespace {
         ok &= Check(std::abs(boundsMat.GetDisplacementMagnitude() - MaterialParameterBounds::DefaultDisplacementMagnitude) < 1e-5f,
                     "M51 CPU: DisplacementMagnitude non-finite fallback mismatch");
 
+        const auto terrainDoc = BuildTerrainSyncGraphDoc();
+        MaterialHLSLSource terrainSource{};
+        MaterialGraphDiagnostic terrainError{};
+        if (!MaterialGraphHLSL::LowerBindlessCompute(terrainDoc, terrainSource, nullptr, &terrainError) ||
+            !terrainSource.UsesDisplacement) {
+            std::cerr << "[FAIL] Terrain displacement graph: " << terrainError.Message << "\n";
+            return false;
+        }
+
         // 2. Shader Prewarm Audit (DXIL + SPIR-V + RayQuery <= 64 DWORDs)
         const std::filesystem::path shaderDir = std::filesystem::path(KITE_SOURCE_DIR) / "Engine/Resources/Shaders";
         std::vector<M37ShaderAuditIssue> auditIssues;
@@ -499,16 +508,7 @@ namespace {
         }
 
         static constexpr const char* kTerrSyncUri = "materials/m51_scorecard_terrain_sync.kiteasset";
-        const auto terrainDoc = BuildTerrainSyncGraphDoc();
-        MaterialHLSLSource terrainSource{};
-        MaterialGraphDiagnostic terrainError{};
-        if (!MaterialGraphHLSL::LowerBindlessCompute(terrainDoc, terrainSource, nullptr, &terrainError) ||
-            !terrainSource.UsesDisplacement) {
-            std::cerr << "[FAIL] Terrain displacement graph: " << terrainError.Message << "\n";
-            res.Passed = false;
-            return res;
-        }
-        renderer.GetCustomProgramCache().SetPublishedMaterialGraph(kTerrSyncUri, terrainDoc);
+        renderer.GetCustomProgramCache().SetPublishedMaterialGraph(kTerrSyncUri, BuildTerrainSyncGraphDoc());
         struct CacheGuard {
             CustomProgramCache& Cache;
             ~CacheGuard() { Cache.ClearPublishedMaterialGraph(kTerrSyncUri); }

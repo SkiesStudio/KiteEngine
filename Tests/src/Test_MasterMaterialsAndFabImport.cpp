@@ -272,6 +272,32 @@ namespace {
                             std::string("Alias lookup failed for ") + alias);
             }
 
+            for (const char* alias : {"builtin://M_StandardPBR", "builtin://M_Clearcoat",
+                                      "builtin://M_Subsurface", "builtin://M_Foliage"}) {
+                const auto* master = BuiltinMasterMaterials::FindBuiltin(alias);
+                if (!master) continue;
+                MaterialHLSLSource lowered{};
+                MaterialGraphDiagnostic diagnostic{};
+                bool valid = MaterialGraphHLSL::Lower(*master, lowered, &diagnostic);
+                ok &= Check(valid, std::string(alias) + " lowering: " + diagnostic.Message);
+                const auto& shader = lowered.SurfaceFunction;
+                if (master->Name == "M_Foliage") {
+                    ok &= Check(master->CullMode == "None" && shader.find("FeatureFlags |= 1024u") != std::string::npos,
+                                "Foliage must enable two-sided transmission");
+                    continue;
+                }
+                for (const char* field : {"Specular", "MicroShadowStrength", "SpecularAAStrength"}) {
+                    bool bound = false;
+                    for (const auto& param : lowered.Parameters)
+                        if (param.Name == field && shader.find(param.Symbol) != std::string::npos)
+                            bound = true;
+                    ok &= Check(bound, std::string(alias) + " unbound " + field);
+                }
+                ok &= Check(shader.find("FeatureFlags |= 256u") != std::string::npos &&
+                            shader.find("FeatureFlags |= 512u") != std::string::npos,
+                            "Graph overrides must win even at zero");
+            }
+
             const auto* stdDoc = BuiltinMasterMaterials::FindBuiltin(BuiltinMasterMaterials::kStandardPBR);
             ok &= Check(stdDoc != nullptr, "FindBuiltin M_StandardPBR");
             if (stdDoc) {
@@ -763,7 +789,8 @@ namespace {
             settings.EnableShadows = false;
             settings.EnableSkybox = false;
 
-            auto renderSceneAsset = [&](const std::string& assetVfs, bool useGraph, std::vector<uint32_t>& outPx) -> bool {
+            auto renderSceneAsset = [&](const std::string& assetVfs, bool useGraph, std::vector<uint32_t>& outPx,
+                                        float specular = -1.0f) -> bool {
                 Scene scene;
                 Entity sunEnt = scene.CreateEntity("Sun");
                 auto& dl = sunEnt.AddComponent<DirectionalLightComponent>();
@@ -783,9 +810,12 @@ namespace {
                 auto& matComp = cubeEnt.AddComponent<MaterialComponent>();
                 matComp.AssetPath = assetVfs;
                 matComp.UseMaterialGraph = useGraph;
+                if (useGraph && specular >= 0)
+                    matComp.GraphInstance.Overrides["Specular"] = MaterialValue{MaterialValueType::Float, {specular}};
                 if (!useGraph) {
                     auto loadedMat = std::make_shared<Material>();
                     if (!loadedMat->Load(assetVfs, true)) return false;
+                    if (specular >= 0) loadedMat->SetSpecular(specular);
                     matComp.MaterialHandle = loadedMat->GetHandle();
                     matComp.MaterialAsset = loadedMat;
                     matComp.SyncFromAsset();
@@ -839,6 +869,23 @@ namespace {
                             std::string(tag) + ": M_StandardPBR instance vs flat parity PSNR too low: " + std::to_string(psnrInstVsFlat));
             }
 
+            // Compare endpoints at identical camera poses, independently of backend parity.
+            for (float angle : {0.0f, 55.0f, 78.0f}) {
+                const float a = glm::radians(angle);
+                const glm::vec3 position{3.0f * std::sin(a), 0.0f, 3.0f * std::cos(a)};
+                cam.SetViewMatrix(glm::lookAt(position, glm::vec3(0), glm::vec3(0,1,0)), position);
+                for (bool graph : {false, true}) {
+                    const auto& path = graph ? instRes.MaterialVfsReference : flatRes.MaterialVfsReference;
+                    std::vector<uint32_t> low, high;
+                    const bool rendered = renderSceneAsset(path, graph, low, 0) && renderSceneAsset(path, graph, high, 1);
+                    ok &= Check(rendered && !low.empty(), "Specular sweep render failed");
+                    if (rendered) {
+                        std::cout << "[sweep] " << tag << " graph=" << graph << " angle=" << angle
+                                  << " endpointPSNR=" << ComputePSNR(low, high) << "\n";
+                        ok &= Check(low != high, "Specular endpoints produced identical images");
+                    }
+                }
+            }
             FileSystem::SetAssetDirectory(prevDir);
         }
 

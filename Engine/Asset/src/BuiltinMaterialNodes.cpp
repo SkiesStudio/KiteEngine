@@ -852,6 +852,17 @@ namespace {
         auto sigOpticalRefractionWPODisplacementPDO = withPDO(sigOpticalRefractionWPODisplacement);
         auto sigSheenOpticalCutoutWPO = withWPO(sigSheenOptical);
         sigSheenOpticalCutoutWPO.push_back(Input("Opacity", Type::Float, 1.0f));
+        // Append variants so persisted signature indices retain their meaning.
+        auto withFidelity = [](auto pins) {
+            pins.push_back(Input("Specular", Type::Float, 0.5f));
+            pins.push_back(Input("MicroShadowStrength", Type::Float, 0.0f));
+            pins.push_back(Input("SpecularAAStrength", Type::Float, 0.25f));
+            return pins;
+        };
+        auto standard = withFidelity(sigCoreCutoutDisplacementPDO);
+        auto extended = withFidelity(sigExtendedWPODisplacementPDO);
+        auto foliage = sigSheenOpticalCutoutWPO;
+        foliage.push_back(Input("TwoSidedFoliage", Type::Float, 0.0f));
         std::vector<MaterialNodePinDefinition> sigMaterialAttributes{
             Input("MaterialAttributes", Type::MaterialAttributes, 0.0f)
         };
@@ -889,7 +900,10 @@ namespace {
             {std::move(sigOpticalRefractionWPODisplacementPDO), {}},
             {std::move(sigCoreCutoutDisplacementPDO), {}},
             {std::move(sigSheenOpticalCutoutWPO), {}},
-            {std::move(sigMaterialAttributes), {}}
+            {std::move(sigMaterialAttributes), {}},
+            {std::move(standard), {}},
+            {std::move(extended), {}},
+            {std::move(foliage), {}}
         };
         Add(registry, std::move(surface));
     }

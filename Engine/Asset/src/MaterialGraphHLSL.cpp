@@ -1125,7 +1125,7 @@ namespace {
                     function << "    KiteMaterialAttributes " << attrSym << " = " << emission.Surface.at("MaterialAttributes") << ";\n";
                     function << "    MaterialSurface surface;\n";
                     function << "    surface.SurfaceType = " << surfaceTypeId << "u;\n";
-                    function << "    surface.FeatureFlags = 0u;\n";
+                    function << "    surface.FeatureFlags = 768u; surface.SpecularAAStrength = 0.0;\n";
                     for (const auto& field : requiredFields) {
                         function << "    surface." << field << " = " << attrSym << "." << field << ";\n";
                     }
@@ -1174,7 +1174,8 @@ namespace {
                     continue;
                 }
                 auto isKnownSurfaceField = [&](const std::string& name) {
-                    return std::find(requiredFields.begin(), requiredFields.end(), name) != requiredFields.end() ||
+                    return name == "TwoSidedFoliage" || name == "SpecularAAStrength" ||
+                           std::find(requiredFields.begin(), requiredFields.end(), name) != requiredFields.end() ||
                            std::find(optionalFields.begin(), optionalFields.end(), name) != optionalFields.end() ||
                            name == "WorldPositionOffset" ||
                            name == "Displacement" ||
@@ -1212,6 +1213,12 @@ namespace {
                         function << "    surface." << field << " = " << expression->second << ";\n";
                     }
                 }
+                if (emission.Surface.contains("Specular")) function << "    surface.FeatureFlags |= 256u;\n";
+                if (emission.Surface.contains("MicroShadowStrength")) function << "    surface.FeatureFlags |= 512u;\n";
+                if (auto it = emission.Surface.find("TwoSidedFoliage"); it != emission.Surface.end())
+                    function << "    if (" << it->second << " > 0.5) surface.FeatureFlags |= 1024u;\n";
+                auto aa = emission.Surface.find("SpecularAAStrength");
+                function << "    surface.SpecularAAStrength = " << (aa == emission.Surface.end() ? "0.0" : aa->second) << ";\n";
                 if (emission.Surface.contains("SheenColor") || emission.Surface.contains("SheenRoughness")) {
                     function << "    if (surface.SheenRoughness >= 0.0 && any(surface.SheenColor > 0.0)) surface.FeatureFlags |= 1u;\n";
                 }

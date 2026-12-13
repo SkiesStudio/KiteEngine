@@ -254,6 +254,13 @@ namespace {
         doc.Nodes.push_back(MakeParamRef(105u, "DisplacementCenter", T::Float));
         doc.Nodes.push_back(MakeStaticSwitchNode(106u, "EnableParallaxOcclusion", T::Float, false)); // POM PDO or 0
 
+        uint64_t fidelityId = 110u;
+        for (const char* name : {"Specular", "MicroShadowStrength", "SpecularAAStrength"}) {
+            doc.Nodes.push_back(MakeParamRef(fidelityId, name, T::Float));
+            doc.Connections.push_back({ { fidelityId, "value" }, { 1u, name } });
+            ++fidelityId;
+        }
+
         // Connections: UV + POM
         doc.Connections.push_back({ { 20u, "uv" }, { 23u, "uv" } });
         doc.Connections.push_back({ { 21u, "value" }, { 23u, "tiling" } });
@@ -366,7 +373,7 @@ namespace {
         doc.CullMode = "Back";
         doc.DepthWrite = true;
         doc.Nodes.push_back(MakePBRMasterNodeWithPins(
-            { "BaseColor", "Opacity", "Displacement", "DisplacementMagnitude", "DisplacementCenter", "PixelDepthOffset" }));
+            { "BaseColor", "Opacity", "Displacement", "DisplacementMagnitude", "DisplacementCenter", "PixelDepthOffset", "SpecularAAStrength" }));
         AppendStandardSurfaceNetwork(doc);
         return doc;
     }
@@ -381,7 +388,7 @@ namespace {
         doc.CullMode = "Back";
         doc.DepthWrite = true;
         doc.Nodes.push_back(MakePBRMasterNodeWithPins(
-            { "BaseColor", "Clearcoat", "ClearcoatRoughness", "WorldPositionOffset", "Displacement", "PixelDepthOffset" }));
+            { "BaseColor", "Clearcoat", "ClearcoatRoughness", "WorldPositionOffset", "Displacement", "PixelDepthOffset", "SpecularAAStrength" }));
         AppendStandardSurfaceNetwork(doc);
 
         doc.Parameters.push_back({ "Clearcoat", MakeVal(T::Float, { 0.8f }) });
@@ -403,7 +410,7 @@ namespace {
         doc.CullMode = "Back";
         doc.DepthWrite = true;
         doc.Nodes.push_back(MakePBRMasterNodeWithPins(
-            { "BaseColor", "SubsurfaceColor", "SubsurfaceRadius", "WorldPositionOffset", "Displacement", "PixelDepthOffset" }));
+            { "BaseColor", "SubsurfaceColor", "SubsurfaceRadius", "WorldPositionOffset", "Displacement", "PixelDepthOffset", "SpecularAAStrength" }));
         AppendStandardSurfaceNetwork(doc);
 
         doc.Parameters.push_back({ "SubsurfaceColor", MakeVal(T::Float3, { 1.0f, 0.72f, 0.62f }) });
@@ -502,7 +509,9 @@ namespace {
         doc.DepthWrite = true;
 
         doc.Nodes.push_back(MakePBRMasterNodeWithPins(
-            { "BaseColor", "SubsurfaceColor", "SubsurfaceRadius", "Opacity", "WorldPositionOffset" }));
+            { "BaseColor", "SubsurfaceColor", "SubsurfaceRadius", "Opacity", "WorldPositionOffset", "TwoSidedFoliage" }));
+        doc.Parameters.push_back({ "TwoSidedFoliage", MakeVal(T::Float, { 1.0f }) });
+        doc.Nodes.push_back(MakeParamRef(110u, "TwoSidedFoliage", T::Float));
 
         doc.Parameters.push_back({ "BaseColor", MakeVal(T::Float3, { 0.22f, 0.48f, 0.16f }) });
         doc.Parameters.push_back({ "GroundColorTint", MakeVal(T::Float3, { 0.35f, 0.30f, 0.18f }) });
@@ -544,6 +553,7 @@ namespace {
         doc.Nodes.push_back(MakeBuiltinNode(27u, "FoliageWindBend", 0u));
 
         doc.Connections = {
+            { { 110u, "value" }, { 1u, "TwoSidedFoliage" } },
             { { 2u, "uv" }, { 3u, "uv" } },
             { { 3u, "rgb" }, { 5u, "true" } },
             { { 4u, "value" }, { 5u, "false" } },

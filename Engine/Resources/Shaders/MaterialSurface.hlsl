@@ -434,6 +434,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool isFrontFace = true
     }
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
     float3 view = KiteSafeNormal(camPos - input.WorldPos, normal);
+    surface.Roughness = KiteApplyAnalyticalSpecularAA(ddx(normal), ddy(normal), surface.Roughness, surface.SpecularAAStrength);
     normal = KiteEvaluateGrazingNormalSoftening(normal, input.Normal, view);
     normal = KiteClampShadingNormalToView(normal, view, input.Normal);
     float3 tangent, bitangent;

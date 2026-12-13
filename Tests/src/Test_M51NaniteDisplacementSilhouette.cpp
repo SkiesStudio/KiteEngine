@@ -4,6 +4,8 @@
 #include <Kite/RenderWorld.hpp>
 #include <Kite/RHIMeshRegistry.hpp>
 #include <Kite/RHISceneRenderer.hpp>
+#include <Kite/VirtualShadowMapManager.hpp>
+#include <map>
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/StaticClusterDAG.hpp>
@@ -427,9 +429,17 @@ namespace {
                 normBytes[i + 2u] = toByte(n.z * 0.5f + 0.5f);
             }
         }
+        std::vector<uint8_t> alphaRamp(64u * 64u * 4u, 0u);
+        auto redRamp = alphaRamp;
+        for (unsigned i = 0; i < 64u * 64u; ++i) {
+            alphaRamp[i*4+3] = redRamp[i*4] = uint8_t((i % 64u) * 255u / 63u);
+            redRamp[i*4+3] = 255;
+        }
+        auto alphaHeight = UploadMipMappedRGBA8(device, 64u, 64u, "AlphaOnly", std::move(alphaRamp));
+        auto redHeight = UploadMipMappedRGBA8(device, 64u, 64u, "RedOnly", std::move(redRamp));
         auto ridgeHeightTex = UploadMipMappedRGBA8(device, 64u, 64u, "M51DispHeight", std::move(heightBytes));
         auto microNormTex = UploadMipMappedRGBA8(device, 64u, 64u, "M51DispNorm", std::move(normBytes));
-        if (!Check(whiteTex && ridgeHeightTex && microNormTex, std::string(tag) + ": synthetic texture upload failed")) {
+        if (!Check(whiteTex && ridgeHeightTex && microNormTex && redHeight && alphaHeight, std::string(tag) + ": synthetic texture upload failed")) {
             return false;
         }
 
@@ -536,7 +546,9 @@ namespace {
 
         // 2. VSM Close-Range Clipmap-0 Displaced Shadow Silhouette
         {
-            auto renderVSMShadow = [&](bool useTess, float dispMag, std::vector<uint32_t>& outPx) {
+            using ShadowDepth = std::map<size_t, std::vector<uint32_t>>;
+            ShadowDepth redZ, alphaZ, flatZ;
+            auto renderVSMShadow = [&](const auto& height, bool useTess, float dispMag, std::vector<uint32_t>& outPx) {
                 RHIMaterialDesc casterMd{};
                 casterMd.Name = "M51VSMDispCaster";
                 casterMd.TextureMode = TextureMode::SeparateMaps;
@@ -549,7 +561,7 @@ namespace {
                 casterMd.DisplacementCenter = 0.0f;
                 auto casterMat = std::make_shared<RHIMaterial>(casterMd);
                 casterMat->SetAlbedoTexture(whiteTex);
-                casterMat->SetHeightTexture(ridgeHeightTex);
+                casterMat->SetHeightTexture(height);
 
                 RHIMaterialDesc recvMd{};
                 recvMd.Name = "M51VSMRecvMat";
@@ -624,13 +636,49 @@ namespace {
                     renderer.RenderWorldView(w, cam, &col, &dep, s, nullptr, {}, f == 0);
                 }
                 if (!device.WaitIdle() || !renderer.WasLastRenderSuccessful()) return false;
+                // Compare by virtual address. Physical tile allocation may differ across frames.
+                ShadowDepth* capture = !useTess ? &flatZ : height == redHeight ? &redZ :
+                                       height == alphaHeight ? &alphaZ : nullptr;
+                if (capture) {
+                    auto* manager = renderer.GetVSMManagerForTest();
+                    if (!manager) return false;
+                    const auto& pages = manager->GetCPUPageTable();
+                    for (size_t i = 0; i < pages.size(); ++i) {
+                        if (VSMIsPageValid(pages[i]) &&
+                            !manager->ReadbackPhysicalTileForTest(VSMGetPhysicalPageIndex(pages[i]), (*capture)[i]))
+                            return false;
+                    }
+                }
                 return ReadbackRGBA8(device, col, outPx);
             };
 
-            std::vector<uint32_t> shadowBase, shadowDisp;
-            ok &= Check(renderVSMShadow(false, 0.0f, shadowBase) &&
-                        renderVSMShadow(true, 0.28f, shadowDisp),
+            std::vector<uint32_t> shadowBase, shadowDisp, shadowRed, shadowAlpha;
+            ok &= Check(renderVSMShadow(ridgeHeightTex, false, 0.0f, shadowBase) &&
+                        renderVSMShadow(ridgeHeightTex, true, 0.28f, shadowDisp) &&
+                        renderVSMShadow(redHeight, true, 0.28f, shadowRed) &&
+                        renderVSMShadow(alphaHeight, true, 0.28f, shadowAlpha),
                         std::string(tag) + ": VSM displaced shadow renders failed");
+            if (shadowRed.size() != kW*kH || shadowAlpha.size() != kW*kH) return false;
+            size_t shared = 0, redDelta = 0, alphaDelta = 0;
+            for (const auto& [address, baseline] : flatZ) {
+                if (!redZ.contains(address) || !alphaZ.contains(address)) continue;
+                const auto& red = redZ.at(address);
+                const auto& alpha = alphaZ.at(address);
+                if (red.size() != baseline.size() || alpha.size() != baseline.size()) return false;
+                for (size_t i = 0; i < baseline.size(); ++i) {
+                    if (!baseline[i] || baseline[i] >= kVSMStandardZClearUInt) continue;
+                    ++shared;
+                    redDelta += red[i] != baseline[i];
+                    alphaDelta += alpha[i] != baseline[i];
+                }
+            }
+            std::cout << "[depth] " << tag << " VSM shared=" << shared << " red=" << redDelta
+                      << " alpha=" << alphaDelta << "\n";
+            ok &= Check(shared && redDelta && !alphaDelta, "VSM light-space depth must follow red alone");
+            const auto redCount = CountDarkReceiverPixels(shadowRed, kW, 16u, kH);
+            const auto alphaCount = CountDarkReceiverPixels(shadowAlpha, kW, 16u, kH);
+            std::cout << "[INFO] " << tag << " VSM ramp R=" << redCount << " A=" << alphaCount << "\n";
+            ok &= Check(redCount > alphaCount, "Only a red height ramp should extend the shadow");
             const uint32_t darkBase = CountDarkReceiverPixels(shadowBase, kW, 16u, kH);
             const uint32_t darkDisp = CountDarkReceiverPixels(shadowDisp, kW, 16u, kH);
             std::cout << "[INFO] " << tag << " VSMShadowSilhouette: ShadowPx(" << darkBase

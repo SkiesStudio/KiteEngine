@@ -91,6 +91,7 @@ struct MaterialSurface {
     uint SurfaceType; // 0: Opaque, 1: Cutout, 2: Transparent, 3: Additive
     float Specular;
     float MicroShadowStrength;
+    float SpecularAAStrength;
     float PixelDepthOffset;
 };
 
