@@ -825,5 +825,134 @@ namespace Kite::RHI {
         return ReflectFromSourceWithWorker(worker, desc);
     }
 
+    RHIShaderBytecodeStats RHIShaderCompiler::InspectBytecodeStats(const RHIShaderBytecode& bytecode) {
+        RHIShaderBytecodeStats stats{};
+        stats.Format = bytecode.Format;
+        stats.Stage = bytecode.Stage;
+        stats.BytecodeBytes = bytecode.GetSize();
+        if (!bytecode.IsValid()) {
+            return stats;
+        }
+
+        if (bytecode.Format == RHIShaderFormat::SPIRV) {
+            if (bytecode.Data.size() < 20u || (bytecode.Data.size() % 4u) != 0u) {
+                return stats;
+            }
+            const size_t wordCount = bytecode.Data.size() / 4u;
+            std::vector<uint32_t> words(wordCount);
+            std::memcpy(words.data(), bytecode.Data.data(), bytecode.Data.size());
+            if (words[0] != 0x07230203u) {
+                return stats;
+            }
+
+            std::unordered_set<uint32_t> builtInIds;
+            uint32_t nonBuiltInInputVars = 0u;
+            uint32_t irOpCount = 0u;
+            uint32_t texOpCount = 0u;
+            bool insideFunction = false;
+
+            size_t idx = 5u;
+            while (idx < wordCount) {
+                const uint32_t opWord = words[idx];
+                const uint32_t wc = opWord >> 16u;
+                const uint32_t op = opWord & 0xFFFFu;
+                if (wc == 0u || idx + wc > wordCount) break;
+
+                if (op == 71u && wc >= 3u) { // OpDecorate
+                    if (words[idx + 2u] == 11u) { // DecorationBuiltIn
+                        builtInIds.insert(words[idx + 1u]);
+                    }
+                } else if (op == 59u && wc >= 4u) { // OpVariable
+                    const uint32_t varId = words[idx + 2u];
+                    const uint32_t storageClass = words[idx + 3u];
+                    if (storageClass == 1u && !builtInIds.contains(varId)) { // StorageClassInput
+                        ++nonBuiltInInputVars;
+                    }
+                } else if (op == 54u) { // OpFunction
+                    insideFunction = true;
+                } else if (op == 56u) { // OpFunctionEnd
+                    insideFunction = false;
+                } else if (insideFunction && op != 55u && op != 248u && op != 249u) {
+                    // Count executable function body IR operations (excluding OpLabel/OpFunctionParameter metadata headers)
+                    ++irOpCount;
+                    // SPIR-V image sample/fetch/read/gather opcodes: 87..98, 105..107
+                    if ((op >= 87u && op <= 98u) || (op >= 105u && op <= 107u)) {
+                        ++texOpCount;
+                    }
+                }
+                idx += wc;
+            }
+
+            stats.InstructionStatsAvailable = true;
+            stats.InstructionCounterKind = "SPIR-V IR ops";
+            stats.InstructionCount = irOpCount;
+            stats.TextureSampleInstructions = texOpCount;
+            stats.TempRegisterCountAvailable = false;
+            stats.TempRegisterCount = 0u;
+            stats.InputParameterCountAvailable = true;
+            stats.InputParameterCount = nonBuiltInInputVars;
+            return stats;
+        }
+
+        if (bytecode.Format == RHIShaderFormat::DXIL) {
+            auto& compiler = RHIShaderCompiler::Get();
+            if (!compiler.IsInitialized() && !compiler.Init()) {
+                return stats;
+            }
+            ScopedDxcWorker workerScope(compiler);
+            DxcWorkerContext worker{};
+            if (!workerScope.Acquire(worker) || !worker.Utils) {
+                return stats;
+            }
+            auto* pUtils = static_cast<IDxcUtils*>(worker.Utils);
+            DxcBuffer buffer{};
+            buffer.Ptr = bytecode.GetData();
+            buffer.Size = bytecode.GetSize();
+            buffer.Encoding = 0u;
+
+            static const GUID IID_ID3D12ShaderReflection_Val = {
+                0x5A58797D, 0xA72C, 0x478D, { 0x8B, 0xA2, 0xEF, 0xC6, 0xB0, 0xEF, 0xE8, 0x8E }
+            };
+            ID3D12ShaderReflection* pRefl = nullptr;
+            if (FAILED(pUtils->CreateReflection(&buffer, IID_ID3D12ShaderReflection_Val, reinterpret_cast<void**>(&pRefl))) || !pRefl) {
+                return stats;
+            }
+
+            D3D12_SHADER_DESC sd{};
+            if (SUCCEEDED(pRefl->GetDesc(&sd))) {
+                stats.InstructionStatsAvailable = true;
+                stats.InstructionCounterKind = "DXIL";
+                stats.InstructionCount = sd.InstructionCount;
+                stats.TextureSampleInstructions =
+                    sd.TextureNormalInstructions +
+                    sd.TextureLoadInstructions +
+                    sd.TextureCompInstructions +
+                    sd.TextureBiasInstructions +
+                    sd.TextureGradientInstructions;
+                stats.TempRegisterCountAvailable = true;
+                stats.TempRegisterCount = sd.TempRegisterCount;
+
+                uint32_t nonSystemInputs = 0u;
+                for (UINT i = 0u; i < sd.InputParameters; ++i) {
+                    D3D12_SIGNATURE_PARAMETER_DESC pd{};
+                    if (FAILED(pRefl->GetInputParameterDesc(i, &pd))) continue;
+                    const bool isSV = (pd.SystemValueType != D3D_NAME_UNDEFINED) ||
+                        (pd.SemanticName &&
+                         (pd.SemanticName[0] == 'S' || pd.SemanticName[0] == 's') &&
+                         (pd.SemanticName[1] == 'V' || pd.SemanticName[1] == 'v') &&
+                         pd.SemanticName[2] == '_');
+                    if (!isSV) {
+                        ++nonSystemInputs;
+                    }
+                }
+                stats.InputParameterCountAvailable = true;
+                stats.InputParameterCount = nonSystemInputs;
+            }
+            pRefl->Release();
+        }
+
+        return stats;
+    }
+
 }
 

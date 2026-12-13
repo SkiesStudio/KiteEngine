@@ -11,6 +11,7 @@
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PlatformUtils.hpp>
 #include <Kite/RenderBackendPolicy.hpp>

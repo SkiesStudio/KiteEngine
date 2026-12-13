@@ -184,6 +184,20 @@ namespace Kite::RHI {
         bool operator==(const RHIVertexAttribute&) const = default;
     };
 
+    struct RHIShaderBytecodeStats {
+        RHIShaderFormat Format = RHIShaderFormat::DXIL;
+        RHIShaderStage Stage = RHIShaderStage::Fragment;
+        size_t BytecodeBytes = 0;
+        bool InstructionStatsAvailable = false;
+        std::string InstructionCounterKind; // "DXIL" or "SPIR-V IR ops"
+        uint32_t InstructionCount = 0;
+        uint32_t TextureSampleInstructions = 0;
+        bool TempRegisterCountAvailable = false;
+        uint32_t TempRegisterCount = 0;
+        bool InputParameterCountAvailable = false;
+        uint32_t InputParameterCount = 0;
+    };
+
     struct RHIAutoPipelineLayout {
         std::vector<nri::RootConstantDesc> RootConstants;
         std::vector<nri::RootDescriptorDesc> RootDescriptors;
@@ -386,6 +400,10 @@ namespace Kite::RHI {
 
         // Extract shader reflection directly from HLSL source description
         KITE_API RHIShaderReflection ReflectFromSource(const RHIShaderCompileDesc& desc);
+
+        // Inspect compiled bytecode (DXIL or SPIR-V) for real instruction, texture-op,
+        // temporary-register (DXIL only), and non-system stage input counters.
+        KITE_API static RHIShaderBytecodeStats InspectBytecodeStats(const RHIShaderBytecode& bytecode);
 
         // Convert shader stage enum to DXC profile target string (e.g. "vs_6_0", "ps_6_0", "cs_6_0")
         KITE_API static std::string GetProfileTarget(RHIShaderStage stage, const std::string& shaderModel = "6_0");

@@ -224,6 +224,7 @@ using namespace Kite::MaterialGraphStudioInternal;
             m_ActivePreviewGeneration.reset();
             m_DeferredRetirements.clear();
         }
+        m_LastPreviewRenderCpuMs.reset();
     }
 
     std::string MaterialGraphStudioPanel::ClassifyStage(const MaterialGraphDiagnostic& diagnostic) {
@@ -598,6 +599,45 @@ using namespace Kite::MaterialGraphStudioInternal;
         }
     }
 
+    namespace {
+        MaterialPipelineLayoutStats InspectReflectedLayout(const RHI::RHIShaderReflection& reflection,
+                                                             std::string label) {
+            MaterialPipelineLayoutStats out{};
+            out.LayoutLabel = std::move(label);
+            out.MaxRootSignatureDwords = 64u;
+            if (reflection.Resources.empty() && reflection.ConstantBuffers.empty()) {
+                return out;
+            }
+            out.Available = true;
+            uint32_t maxSpace = 0u;
+            for (const auto& res : reflection.Resources) {
+                maxSpace = std::max(maxSpace, res.Space + 1u);
+                switch (res.Type) {
+                    case RHI::RHIResourceType::Texture:
+                        ++out.ReflectedTextures;
+                        break;
+                    case RHI::RHIResourceType::Sampler:
+                        ++out.ReflectedSamplers;
+                        break;
+                    case RHI::RHIResourceType::ConstantBuffer:
+                        ++out.ReflectedConstantBuffers;
+                        break;
+                    case RHI::RHIResourceType::StorageTexture:
+                    case RHI::RHIResourceType::StructuredBuffer:
+                    case RHI::RHIResourceType::StorageBuffer:
+                        ++out.ReflectedStorageResources;
+                        break;
+                    default:
+                        break;
+                }
+            }
+            const auto autoLayout = reflection.BuildPipelineLayoutDesc(maxSpace);
+            out.DescriptorSetCount = static_cast<uint32_t>(autoLayout.DescriptorSets.size());
+            out.RootSignatureDwords = ComputeAutoPipelineLayoutRootDwords(autoLayout);
+            return out;
+        }
+    } // namespace
+
     MaterialGraphShaderStats MaterialGraphStudioPanel::ComputeCurrentShaderStats() const {
         MaterialGraphShaderStats stats{};
         const auto& doc = m_Session.Document();
@@ -607,6 +647,7 @@ using namespace Kite::MaterialGraphStudioInternal;
         }
         stats.StaticSwitchCount = switchCount;
         stats.StaticSwitchPermutations = (switchCount >= 16u) ? 65536u : (1u << switchCount);
+        stats.SoloPreviewActive = m_PreviewingNodeID.has_value();
 
         if (!m_LastProgram) {
             return stats;
@@ -614,24 +655,16 @@ using namespace Kite::MaterialGraphStudioInternal;
 
         const auto& prog = *m_LastProgram;
         stats.HasCompiledProgram = true;
-        stats.TextureSamplerCount = static_cast<uint32_t>(prog.Graph.Textures.size());
+        stats.TargetFormatLabel = RHI::RHIShaderCompiler::FormatToString(prog.Fragment.Format);
+        stats.VertexBytecodeBytes = prog.Vertex.GetSize();
         stats.FragmentBytecodeBytes = prog.Fragment.GetSize();
+        stats.BindlessFragmentBytecodeBytes = prog.BindlessFragment.GetSize();
         stats.VisEvalBytecodeBytes = prog.VisMaterialEvalCS.GetSize();
 
-        uint32_t hlslOps = 0u;
-        for (char ch : prog.Graph.SurfaceFunction) {
-            if (ch == ';') ++hlslOps;
-        }
-        for (char ch : prog.Graph.WPOFunction) {
-            if (ch == ';') ++hlslOps;
-        }
-        const uint32_t sizeBased = static_cast<uint32_t>(prog.Fragment.GetSize() / 1200u);
-        stats.EstimatedFragmentInstructions = std::max(hlslOps * 2u + 36u, sizeBased);
-
-        uint32_t interps = 4u; // Position, Normal, Tangent, UV0
-        if (prog.HLSL.find("COLOR0") != std::string::npos) ++interps;
-        if (prog.HLSL.find("TEXCOORD1") != std::string::npos) ++interps;
-        stats.InterpolatorCount = interps;
+        stats.BindlessEligible = prog.BindlessEligibility.Eligible;
+        stats.BindlessReason = prog.BindlessEligibility.Eligible
+            ? std::string("Eligible (Bindless Space9)")
+            : (prog.BindlessEligibility.Reason.empty() ? std::string("Fixed Slots Fallback") : prog.BindlessEligibility.Reason);
 
         stats.VisBufferEligible = prog.VisMaterialEvalEligibility.Eligible;
         stats.VisBufferReason = prog.VisMaterialEvalEligibility.Eligible
@@ -639,8 +672,45 @@ using namespace Kite::MaterialGraphStudioInternal;
             : (prog.VisMaterialEvalEligibility.Reason.empty()
                 ? std::string("Forward+ Fallback")
                 : prog.VisMaterialEvalEligibility.Reason);
-        stats.ActiveRootSignatureDwords = stats.VisBufferEligible ? 28u : 58u;
-        stats.MaxRootSignatureDwords = 64u;
+        stats.HasVisWPO = prog.HasVisWPO;
+        stats.HasVisCutout = prog.HasVisCutout;
+
+        stats.ForwardLayout = InspectReflectedLayout(prog.Reflection, "Forward+");
+        if (stats.VisBufferEligible) {
+            stats.VisEvalLayout = InspectReflectedLayout(prog.VisMaterialEvalReflection, "VisBuffer Compute");
+        }
+        const MaterialPipelineLayoutStats bindlessLayout = stats.BindlessEligible
+            ? InspectReflectedLayout(prog.BindlessReflection, "Bindless Forward+")
+            : MaterialPipelineLayoutStats{};
+
+        if (stats.VisEvalLayout.Available) {
+            stats.ActiveVariantLabel = "VisBuffer Compute";
+            stats.ActiveLayout = stats.VisEvalLayout;
+        } else if (bindlessLayout.Available) {
+            stats.ActiveVariantLabel = "Bindless Forward+";
+            stats.ActiveLayout = bindlessLayout;
+        } else {
+            stats.ActiveVariantLabel = "Forward+ (Fixed Slots)";
+            stats.ActiveLayout = stats.ForwardLayout;
+        }
+
+        stats.ReflectedTextureCount = stats.ActiveLayout.ReflectedTextures;
+        stats.ReflectedSamplerCount = stats.ActiveLayout.ReflectedSamplers;
+        stats.ActiveRootSignatureDwords = stats.ActiveLayout.RootSignatureDwords;
+        stats.MaxRootSignatureDwords = stats.ActiveLayout.MaxRootSignatureDwords;
+
+        stats.FragmentStats = RHI::RHIShaderCompiler::InspectBytecodeStats(prog.Fragment);
+        if (prog.VisMaterialEvalCS.IsValid()) {
+            stats.VisEvalStats = RHI::RHIShaderCompiler::InspectBytecodeStats(prog.VisMaterialEvalCS);
+        }
+
+        if (m_LastPreviewResult.Success && m_LastPreviewRenderCpuMs.has_value()) {
+            stats.MeasuredTimingsAvailable = true;
+            stats.PreviewCpuMs = *m_LastPreviewRenderCpuMs;
+            stats.PreviewDrawCallCount = m_LastPreviewResult.DrawCallCount;
+            stats.GpuPassTimingsAvailable = false;
+            stats.PreviewGpuMs = 0.0;
+        }
         return stats;
     }
 

@@ -649,19 +649,79 @@ using namespace Kite::MaterialGraphStudioInternal;
                 "Decal Eligibility: %s", decalSummary.c_str());
         }
 
-        if (ImGui::CollapsingHeader("Shader Stats", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::CollapsingHeader("Shader Stats & Pipeline Diagnostics", ImGuiTreeNodeFlags_DefaultOpen)) {
             const MaterialGraphShaderStats stats = ComputeCurrentShaderStats();
             ImGui::Text("StaticSwitch Nodes: %u (%u permutations)", stats.StaticSwitchCount, stats.StaticSwitchPermutations);
             if (!stats.HasCompiledProgram) {
-                ImGui::TextDisabled("Compile graph to view instruction, sampler & Root DWORD stats.");
+                ImGui::TextDisabled("Reflected Stats / Bytecode / Pipeline Layout: Unavailable (uncompiled)");
             } else {
-                ImGui::Text("Est. Instructions: ~%u (DXC)", stats.EstimatedFragmentInstructions);
-                ImGui::Text("Texture Samplers: %u | Interpolators: %u", stats.TextureSamplerCount, stats.InterpolatorCount);
-                ImGui::Text("Root Signature: %u / %u DWORDs", stats.ActiveRootSignatureDwords, stats.MaxRootSignatureDwords);
-                ImGui::TextDisabled("Bytecode: PS=%zu B | VisCS=%zu B", stats.FragmentBytecodeBytes, stats.VisEvalBytecodeBytes);
+                ImGui::Text("Target: %s | Active Variant: %s",
+                            stats.TargetFormatLabel.c_str(),
+                            stats.ActiveVariantLabel.c_str());
                 ImGui::TextColored(
                     stats.VisBufferEligible ? ImVec4(0.46f, 0.86f, 0.56f, 1.0f) : ImVec4(0.96f, 0.68f, 0.34f, 1.0f),
                     "VisBuffer: %s", stats.VisBufferReason.c_str());
+                ImGui::TextDisabled("Bindless: %s%s", stats.BindlessReason.c_str(),
+                                    stats.SoloPreviewActive ? " | [Solo Preview Active]" : "");
+
+                ImGui::SeparatorText("Bytecode (Exact)");
+                ImGui::Text("VS=%zu B | PS=%zu B | BindlessPS=%zu B | VisCS=%zu B",
+                            stats.VertexBytecodeBytes,
+                            stats.FragmentBytecodeBytes,
+                            stats.BindlessFragmentBytecodeBytes,
+                            stats.VisEvalBytecodeBytes);
+
+                ImGui::SeparatorText("Pipeline Layout (Reflected)");
+                if (stats.ActiveLayout.Available) {
+                    ImGui::Text("[%s] Textures=%u | Samplers=%u | CBVs=%u | Storage=%u | Sets=%u",
+                                stats.ActiveLayout.LayoutLabel.c_str(),
+                                stats.ActiveLayout.ReflectedTextures,
+                                stats.ActiveLayout.ReflectedSamplers,
+                                stats.ActiveLayout.ReflectedConstantBuffers,
+                                stats.ActiveLayout.ReflectedStorageResources,
+                                stats.ActiveLayout.DescriptorSetCount);
+                    ImGui::Text("Root Signature: %u / %u DWORDs (Reflected)",
+                                stats.ActiveLayout.RootSignatureDwords,
+                                stats.ActiveLayout.MaxRootSignatureDwords);
+                } else {
+                    ImGui::TextDisabled("Reflected Pipeline Layout: Unavailable");
+                }
+
+                ImGui::SeparatorText("Compiler Counters (Bytecode)");
+                auto drawBytecodeStatsRow = [](const char* stageLabel, const RHI::RHIShaderBytecodeStats& bs) {
+                    if (!bs.InstructionStatsAvailable) {
+                        ImGui::TextDisabled("%s: Instructions Unavailable", stageLabel);
+                        return;
+                    }
+                    if (bs.TempRegisterCountAvailable && bs.InputParameterCountAvailable) {
+                        ImGui::Text("%s [%s]: %u instr | %u tex ops | %u temp regs | %u inputs",
+                                    stageLabel, bs.InstructionCounterKind.c_str(),
+                                    bs.InstructionCount, bs.TextureSampleInstructions,
+                                    bs.TempRegisterCount, bs.InputParameterCount);
+                    } else if (bs.InputParameterCountAvailable) {
+                        ImGui::Text("%s [%s]: %u instr | %u tex ops | Temp Regs: Unavailable | %u inputs",
+                                    stageLabel, bs.InstructionCounterKind.c_str(),
+                                    bs.InstructionCount, bs.TextureSampleInstructions,
+                                    bs.InputParameterCount);
+                    } else {
+                        ImGui::Text("%s [%s]: %u instr | %u tex ops",
+                                    stageLabel, bs.InstructionCounterKind.c_str(),
+                                    bs.InstructionCount, bs.TextureSampleInstructions);
+                    }
+                };
+                drawBytecodeStatsRow("Fragment PS", stats.FragmentStats);
+                if (stats.VisEvalBytecodeBytes > 0u) {
+                    drawBytecodeStatsRow("VisBuffer CS", stats.VisEvalStats);
+                }
+
+                ImGui::SeparatorText("Measured Pass Timings");
+                if (stats.MeasuredTimingsAvailable) {
+                    ImGui::Text("Preview CPU Render: %.3f ms | Draws: %u | GPU Pass Timers: %s",
+                                stats.PreviewCpuMs, stats.PreviewDrawCallCount,
+                                stats.GpuPassTimingsAvailable ? "Measured" : "Unavailable");
+                } else {
+                    ImGui::TextDisabled("Measured Preview Timings: Unavailable (render preview to measure)");
+                }
             }
         }
     }

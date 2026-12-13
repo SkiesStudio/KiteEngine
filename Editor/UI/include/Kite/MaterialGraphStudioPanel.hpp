@@ -33,19 +33,58 @@ namespace Kite {
         std::string Field;
     };
 
+    struct MaterialPipelineLayoutStats {
+        bool Available = false;
+        std::string LayoutLabel;
+        uint32_t ReflectedTextures = 0u;
+        uint32_t ReflectedSamplers = 0u;
+        uint32_t ReflectedConstantBuffers = 0u;
+        uint32_t ReflectedStorageResources = 0u;
+        uint32_t DescriptorSetCount = 0u;
+        uint32_t RootSignatureDwords = 0u;
+        uint32_t MaxRootSignatureDwords = 64u;
+    };
+
     struct MaterialGraphShaderStats {
         bool HasCompiledProgram = false;
-        uint32_t EstimatedFragmentInstructions = 0u;
-        uint32_t TextureSamplerCount = 0u;
-        uint32_t InterpolatorCount = 0u;
-        uint32_t ActiveRootSignatureDwords = 0u;
-        uint32_t MaxRootSignatureDwords = 64u;
-        uint32_t StaticSwitchCount = 0u;
-        uint32_t StaticSwitchPermutations = 1u;
+        std::string TargetFormatLabel = "Unavailable";
+        std::string ActiveVariantLabel = "Uncompiled";
+        bool BindlessEligible = false;
+        std::string BindlessReason;
         bool VisBufferEligible = false;
         std::string VisBufferReason;
+        bool HasVisWPO = false;
+        bool HasVisCutout = false;
+        bool SoloPreviewActive = false;
+
+        uint32_t StaticSwitchCount = 0u;
+        uint32_t StaticSwitchPermutations = 1u;
+
+        // Exact compiled bytecode sizes
+        size_t VertexBytecodeBytes = 0u;
         size_t FragmentBytecodeBytes = 0u;
+        size_t BindlessFragmentBytecodeBytes = 0u;
         size_t VisEvalBytecodeBytes = 0u;
+
+        // Compiler-reflected pipeline layouts & resource counts (no estimates)
+        MaterialPipelineLayoutStats ActiveLayout{};
+        MaterialPipelineLayoutStats ForwardLayout{};
+        MaterialPipelineLayoutStats VisEvalLayout{};
+        uint32_t ReflectedTextureCount = 0u;
+        uint32_t ReflectedSamplerCount = 0u;
+        uint32_t ActiveRootSignatureDwords = 0u;
+        uint32_t MaxRootSignatureDwords = 64u;
+
+        // Compiler bytecode inspection counters (marked unavailable if missing)
+        RHI::RHIShaderBytecodeStats FragmentStats{};
+        RHI::RHIShaderBytecodeStats VisEvalStats{};
+
+        // Runtime measured timings & preview telemetry (no estimates)
+        bool MeasuredTimingsAvailable = false;
+        double PreviewCpuMs = 0.0;
+        bool GpuPassTimingsAvailable = false;
+        double PreviewGpuMs = 0.0;
+        uint32_t PreviewDrawCallCount = 0u;
     };
 
     // Standalone Unreal-style Material Graph Studio panel combining Toolbar,
@@ -308,6 +347,7 @@ namespace Kite {
         bool m_PreviewEnableTessellation = true;
         bool m_PreviewHistoryReset = true;
         RenderResult m_LastPreviewResult{};
+        std::optional<double> m_LastPreviewRenderCpuMs;
         std::string m_PreviewDiagnostic;
         std::string m_PreviewEnvironmentFallbackReason;
 

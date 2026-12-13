@@ -1,6 +1,7 @@
 #include "MaterialGraphStudioInternal.hpp"
 
 #include "PreviewShadowView.hpp"
+#include <chrono>
 
 namespace Kite {
 using namespace Kite::MaterialGraphStudioInternal;
@@ -573,21 +574,29 @@ using namespace Kite::MaterialGraphStudioInternal;
         RenderService::ExtractViewWorld(*m_PreviewScene, request, previewWorld);
 
         m_LastPreviewResult = {};
+        double measuredCpuMs = 0.0;
         auto renderFn = [&] {
+            const auto t0 = std::chrono::steady_clock::now();
             m_LastPreviewResult = RenderService::Get().RenderView(std::move(previewWorld), request, m_ActivePreviewGeneration);
+            const auto t1 = std::chrono::steady_clock::now();
+            measuredCpuMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
         };
         if (m_ImGuiLayer) {
             if (!m_ImGuiLayer->ExecuteOnOwnerThread(renderFn)) {
                 m_PreviewDiagnostic = "Studio preview owner-thread marshal failed";
+                m_LastPreviewRenderCpuMs.reset();
                 return false;
             }
-        } else {
-            ImGuiLayer::ExecuteOnActiveOwnerThread(renderFn);
+        } else if (!ImGuiLayer::ExecuteOnActiveOwnerThread(renderFn)) {
+            renderFn();
         }
         m_PreviewDiagnostic = m_LastPreviewResult.ErrorMessage;
         if (m_LastPreviewResult.Success) {
+            m_LastPreviewRenderCpuMs = measuredCpuMs;
             m_PreviewHistoryReset = false;
             StampPreviewCompletionToken(m_LastPreviewResult.CompletionToken);
+        } else {
+            m_LastPreviewRenderCpuMs.reset();
         }
         return m_LastPreviewResult.Success;
     }
