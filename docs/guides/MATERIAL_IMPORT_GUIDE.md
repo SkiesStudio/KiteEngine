@@ -56,12 +56,24 @@ python scripts/run_with_watchdog.py --inactivity-timeout 120 -- .\build\Tools\Ki
   --name Grass_Wild --max-res 2048 --format json
 ```
 
-### Assign Directly to a Scene Entity (e.g. Floor `Plane`)
+### Rehearse a reference refresh
+
+Use the extracted folder with the glTF, metadata and textures. For pcciV0, look for Height from glTF, synthesis off, a 0.85 m square tile, 0.030939 m displacement, 0.036399 UV amplitude and 0.506807 center. Standalone height is linear R. Only declared packed ORM uses alpha codes 0–250. Codes 251–254 are reserved and 255 indicates absent height. Review `unitWarning` when metadata units are ambiguous.
+
+Run this from the repository root with a fresh output directory outside build. This command only writes a disposable project and evidence. The original material is read-only.
+
+```powershell
+python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env -- python scripts/m52_reference_import.py --source ../Assets/Grass-b955074d/gltf/high/grass_pcciv0_4k_ue_high_extracted --name Grass_Patchy --original Samples/Sandbox/Content/materials/Grass_Patchy.kiteasset --out ../KiteEngine-Evidence/M52/Wave1/reference-new
+```
+
+The tool compares dry-run decisions with two real imports, lints each generated and merged result, compares output hashes and restores the staged material byte for byte. Inspect verified.json, candidate.bin and the raw import logs. Raw cooker UUIDs belong to the generated files. The candidate keeps the original UUID, UV transforms, relief calibration and all non-map settings. Review map bindings and texture mode as importer-owned fields. Accepting new calibration or replacing an authored map requires a separate review. Only canonical standalone assets are supported here. This command never publishes the candidate.
+
+### Assign directly to a disposable scene after reviewing the dry run
 ```powershell
 python scripts/run_with_watchdog.py --inactivity-timeout 120 -- .\build\Tools\KiteCooker\Release\KiteCooker.exe import-material `
   --project Samples\Sandbox\Sandbox.kiteproj `
-  --source "D:\WorkSpace\SkiesStudio\Grass-b955074d" `
-  --name Grass_Patchy --max-res 2048 `
+  --source "D:\WorkSpace\SkiesStudio\Assets\Grass-b955074d\gltf\high\grass_pcciv0_4k_ue_high_extracted" `
+  --name Grass_Reference --max-res 2048 --auto-relief --dry-run --format json `
   --scene scenes\Test.kitescene --entity Plane
 ```
 
