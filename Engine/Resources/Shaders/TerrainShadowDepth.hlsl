@@ -92,9 +92,9 @@ void CSRenderTerrainVSMShadows(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThre
     float2 vsmUV = (float2(foundVirtX, foundVirtY) * float(pageSize) + float2(localPx) + 0.5) / float(dim * pageSize);
     float2 ndcXY = float2(vsmUV.x * 2.0 - 1.0, 1.0 - vsmUV.y * 2.0);
 
-    // Reconstruct light ray (Reversed-Z near depth = 1.0 to far depth = 0.0) in ViewOriginD-relative world space
-    float4 pNearH = mul(u_Shadow.InvLightClipToWorld[foundView], float4(ndcXY, 1.0, 1.0));
-    float4 pFarH  = mul(u_Shadow.InvLightClipToWorld[foundView], float4(ndcXY, 0.0, 1.0));
+    // VSM pages use forward light depth. Walk from the light and preserve nearer mesh casters.
+    float4 pNearH = mul(u_Shadow.InvLightClipToWorld[foundView], float4(ndcXY, 0.0, 1.0));
+    float4 pFarH  = mul(u_Shadow.InvLightClipToWorld[foundView], float4(ndcXY, 1.0, 1.0));
     float3 pNear = pNearH.xyz / (abs(pNearH.w) > 1e-6 ? pNearH.w : 1e-6);
     float3 pFar  = pFarH.xyz  / (abs(pFarH.w) > 1e-6 ? pFarH.w  : 1e-6);
 
@@ -157,7 +157,7 @@ void CSRenderTerrainVSMShadows(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThre
 
     uint2 physPx = uint2(physTileX, physTileY) * pageSize + localPx;
     uint dummyPrev = 0u;
-    InterlockedMax(u_VSMPhysicalShadowPages[physPx], asuint(depthZO), dummyPrev);
+    InterlockedMin(u_VSMPhysicalShadowPages[physPx], asuint(depthZO), dummyPrev);
 }
 
 [numthreads(8, 8, 1)]

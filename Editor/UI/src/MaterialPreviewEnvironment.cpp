@@ -402,7 +402,7 @@ namespace Kite {
         const bool usingMatchedEnv = (cfg.Preset == MaterialPreviewPreset::MatchScene && hasMatchedSceneLights);
         if (!usingMatchedEnv) {
             settings.EnableShadows = isMaterial || wantsTess;
-            settings.EnableVirtualShadowMaps = wantsTess;
+            settings.EnableVirtualShadowMaps = wantsTess || (isMaterial && cfg.Mapping.Physical);
             settings.EnableGTAO = isMaterial;
             settings.EnableContactShadows = isMaterial;
             settings.EnableVolumetricFog = false;

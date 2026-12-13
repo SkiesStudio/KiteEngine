@@ -11,7 +11,7 @@ namespace Kite {
     }
 
     inline void ConfigurePreviewShadows(ViewRequest& request, const void* panel, bool physical) {
-        if (physical && request.Settings.EnableNaniteTessellation && request.Settings.EnableVirtualShadowMaps) {
+        if (physical && request.Settings.EnableShadows && request.Settings.EnableVirtualShadowMaps) {
             request.ViewInstanceKey = PreviewShadowKey(panel);
             request.Settings.VSMPhysicalPoolBudgetMB = 16;
         }

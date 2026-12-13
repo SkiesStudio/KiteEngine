@@ -58,7 +58,7 @@ namespace Kite::RHI {
                                                          nri::StageBits stageBits) {
         const uint32_t tex2DNum = std::max(16u, budget.MaxTextures2D);
         const uint32_t cubeNum = std::max(4u, budget.MaxTexturesCube);
-        const uint32_t sampNum = std::max(4u, budget.MaxSamplers);
+        const uint32_t sampNum = std::max(6u, budget.MaxSamplers);
 
         outRanges[0] = {};
         outRanges[0].baseRegisterIndex = kBindlessSpace9Tex2DBaseReg;
@@ -123,9 +123,10 @@ namespace Kite::RHI {
 
         auto fail = [this] { ReleaseResources(); return false; };
 
-        // 1. Samplers for s2600[0..4]
+        // 1. Samplers for s2600[0..5]
         if (!m_AnisoSampler.Init(RHISamplerDesc::Anisotropic16x()) ||
             !m_LinearClampSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
+            !m_TrilinearRepeatSampler.Init(RHISamplerDesc::Trilinear()) ||
             !m_LinearRepeatSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::Repeat)) ||
             !m_PointClampSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge)) ||
             !m_PointRepeatSampler.Init(RHISamplerDesc::Point(RHIAddressMode::Repeat))) {
@@ -187,6 +188,7 @@ namespace Kite::RHI {
         samplerPtrs[SamplerLinearClampIndex] = m_LinearClampSampler.GetNative();
         samplerPtrs[SamplerLinearRepeatIndex] = m_LinearRepeatSampler.GetNative();
         samplerPtrs[SamplerPointClampIndex] = m_PointClampSampler.GetNative();
+        samplerPtrs[SamplerTrilinearRepeatIndex] = m_TrilinearRepeatSampler.GetNative();
         samplerPtrs[SamplerPointRepeatIndex] = m_PointRepeatSampler.GetNative();
         if (!m_Pool.UpdateSamplerRange(m_DescriptorSet, 3u, 0u, samplerPtrs)) {
             return fail();
@@ -329,6 +331,7 @@ namespace Kite::RHI {
         m_AnisoSampler.Shutdown();
         m_LinearClampSampler.Shutdown();
         m_LinearRepeatSampler.Shutdown();
+        m_TrilinearRepeatSampler.Shutdown();
         m_PointClampSampler.Shutdown();
         m_PointRepeatSampler.Shutdown();
         m_DescriptorSet = nullptr;
@@ -879,12 +882,13 @@ namespace Kite::RHI {
             return false;
         }
 
-        const uint32_t sampCount = std::max(5u, m_Budget.MaxSamplers);
+        const uint32_t sampCount = std::max(6u, m_Budget.MaxSamplers);
         std::vector<nri::Descriptor*> samplers(sampCount, m_AnisoSampler.GetNative());
         samplers[SamplerAniso16xIndex] = m_AnisoSampler.GetNative();
         samplers[SamplerLinearClampIndex] = m_LinearClampSampler.GetNative();
         samplers[SamplerLinearRepeatIndex] = m_LinearRepeatSampler.GetNative();
         samplers[SamplerPointClampIndex] = m_PointClampSampler.GetNative();
+        samplers[SamplerTrilinearRepeatIndex] = m_TrilinearRepeatSampler.GetNative();
         samplers[SamplerPointRepeatIndex] = m_PointRepeatSampler.GetNative();
         if (!targetPool.UpdateSamplerRange(targetSet, 3u, 0u, samplers)) {
             return false;

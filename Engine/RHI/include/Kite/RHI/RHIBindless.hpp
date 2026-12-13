@@ -213,6 +213,7 @@ namespace Kite::RHI {
         static constexpr uint32_t SamplerLinearRepeatIndex = 2u;
         static constexpr uint32_t SamplerPointClampIndex = 3u;
         static constexpr uint32_t SamplerPointRepeatIndex = 4u;
+        static constexpr uint32_t SamplerTrilinearRepeatIndex = 5u;
 
         uint32_t GetFallbackWhiteIndex() const { return FallbackWhiteIndex; }
         uint32_t GetFallbackFlatNormalIndex() const { return FallbackFlatNormalIndex; }
@@ -284,6 +285,7 @@ namespace Kite::RHI {
         RHISampler m_AnisoSampler;
         RHISampler m_LinearClampSampler;
         RHISampler m_LinearRepeatSampler;
+        RHISampler m_TrilinearRepeatSampler;
         RHISampler m_PointClampSampler;
         RHISampler m_PointRepeatSampler;
 

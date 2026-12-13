@@ -506,6 +506,13 @@ public:
     Kite::PluginsPanel& GetPluginsPanel() { return m_PluginsPanel; }
     const Kite::PluginProjectSession* GetPluginSession() const { return m_PluginSession.get(); }
     void SetExpectedPluginSnapshot(Kite::PluginRestartSnapshot snapshot) { m_ExpectedPluginSnapshot = std::move(snapshot); }
+    SceneState SceneStateForCapture() const { return m_SceneState; }
+    Kite::AssetPreviewPanel& AssetPanelForCapture() { return m_AssetPreviewPanel; }
+    Kite::MaterialInstanceEditorPanel& InstancePanelForCapture() { return m_MaterialInstancePanel; }
+    void OpenFlatForCapture(const std::filesystem::path& path, bool instance) {
+        if (instance) ConvertFlatMaterialToStandardInstance(path);
+        else OpenFlatMaterialInStudioTab(path);
+    }
     bool OpenMaterialGraphAssetForCapture(const std::filesystem::path& path);
     bool OpenAnimationAssetForCapture(const std::filesystem::path& path);
     bool OpenVFXAssetForCapture(const std::filesystem::path& path);

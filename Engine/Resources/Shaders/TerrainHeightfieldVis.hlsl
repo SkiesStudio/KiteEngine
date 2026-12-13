@@ -236,13 +236,27 @@ void EvaluateTerrainSurfaceData(
     topW[2] *= invSum;
     topW[3] *= invSum;
 
+    // Intersect neighboring view rays with the local tangent plane. This also works
+    // in the compute path at primitive edges where a neighbor may belong to a rock.
+    float3 surface = float3(relXZ.x, worldY, relXZ.y);
+    float4 clip = mul(u_Terrain.ViewProj, float4(surface, 1.0));
+    float4 stepX = mul(u_Terrain.InvViewProj, float4(2.0 * u_Terrain.ViewportSize.z * clip.w, 0, 0, 0));
+    float4 stepY = mul(u_Terrain.InvViewProj, float4(0, -2.0 * u_Terrain.ViewportSize.w * clip.w, 0, 0));
+    float3 dX = stepX.xyz - surface * stepX.w;
+    float3 dY = stepY.xyz - surface * stepY.w;
+    float3 toEye = KiteParallaxSafeNormalize(u_Terrain.CameraPosAndBaseCell.xyz - surface, geomN);
+    float cosView = dot(geomN, toEye);
+    float3 ray = toEye / (cosView < 0 ? min(cosView, -0.025) : max(cosView, 0.025));
+    dX -= ray * dot(dX, geomN);
+    dY -= ray * dot(dY, geomN);
+
     // 3. LWC-stable world tiling + far macro blend + slope triplanar weights
     float ltile[8] = {
         u_Terrain.LayerTiling0.x, u_Terrain.LayerTiling0.y, u_Terrain.LayerTiling0.z, u_Terrain.LayerTiling0.w,
         u_Terrain.LayerTiling1.x, u_Terrain.LayerTiling1.y, u_Terrain.LayerTiling1.z, u_Terrain.LayerTiling1.w
     };
     float2 lwcXZ = relXZ + u_Terrain.LWCOriginWrap.xy;
-    float3 worldRel3 = float3(relXZ.x, worldY, relXZ.y);
+    float3 worldRel3 = surface;
     float3 worldLwc3 = float3(lwcXZ.x, worldY, lwcXZ.y);
     float camDist = length(u_Terrain.CameraPosAndBaseCell.xyz - worldRel3);
     float farBlend = saturate((camDist - u_Terrain.MaterialParams.y) / max(1.0, u_Terrain.MaterialParams.z - u_Terrain.MaterialParams.y));
@@ -271,7 +285,7 @@ void EvaluateTerrainSurfaceData(
     const bool hasOrmArr = (flags & KITE_TERRAIN_CLIPMAP_FLAG_HAS_ORM_ARR) != 0u;
 
     float3 sunDirWS = KiteParallaxSafeNormalize(u_Terrain.SunDirAndIntensity.xyz, float3(0.45, 0.85, 0.25));
-    float3 viewW = KiteParallaxSafeNormalize(u_Terrain.CameraPosAndBaseCell.xyz - worldRel3, geomN);
+    float3 viewW = toEye;
 
     [unroll] for (int k = 0; k < 4; ++k) {
         albL[k] = float3(0.0, 0.0, 0.0);
@@ -283,9 +297,6 @@ void EvaluateTerrainSurfaceData(
         float layerF = float(li2);
         float ts = max(1e-4, ltile[li2]);
         float fs = max(1e-4, u_Terrain.MaterialParams.x);
-        float lodNear = clamp(log2(max(1.0, camDist * ts * 0.25)), 0.0, 6.0);
-        float lodFar = clamp(log2(max(1.0, camDist * fs * 0.25)), 0.0, 6.0);
-
         float2 uvNear = worldLwc3.xz * ts;
         float2 uvFar  = worldLwc3.xz * fs;
         float2 uvTriX = worldLwc3.zy * ts;
@@ -313,44 +324,44 @@ void EvaluateTerrainSurfaceData(
         }
 
         float3 aS = hasAlbArr
-            ? g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(uvNear, layerF), lodNear).rgb
+            ? g_AlbedoArray.SampleGrad(g_AnisoWrap, float3(uvNear, layerF), dX.xz * ts, dY.xz * ts).rgb
             : kFallbackPalette[li2 & 7u];
         float3 nTS = float3(0.0, 0.0, 1.0);
         if (hasNrmArr) {
-            float2 nXY = (g_NormalArray.SampleLevel(g_AnisoWrap, float3(uvNear, layerF), lodNear).xy * 2.0 - 1.0) * grazingNormMul;
+            float2 nXY = (g_NormalArray.SampleGrad(g_AnisoWrap, float3(uvNear, layerF), dX.xz * ts, dY.xz * ts).xy * 2.0 - 1.0) * grazingNormMul;
             float nz = sqrt(saturate(1.0 - dot(nXY, nXY)));
             nTS = normalize(float3(nXY, max(nz, 1e-4)));
         }
         float4 oS = hasOrmArr
-            ? g_ORMArray.SampleLevel(g_AnisoWrap, float3(uvNear, layerF), lodNear)
+            ? g_ORMArray.SampleGrad(g_AnisoWrap, float3(uvNear, layerF), dX.xz * ts, dY.xz * ts)
             : float4(1.0, 0.80, 0.0, 0.5);
         if (layerPomOk) {
-            aS *= lerp(1.0, layerShadow, 0.65);
-            oS.r = saturate(oS.r * lerp(1.0, (0.72 + 0.34 * layerHitH) * lerp(1.0, layerShadow, 0.5), layerPomFade));
+            // The trace already applies strength and distance fade.
+            oS.r *= layerShadow;
         }
 
         if (hasAlbArr && farBlend > 0.01) {
-            float3 aF = g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(uvFar, layerF), lodFar).rgb;
+            float3 aF = g_AlbedoArray.SampleGrad(g_AnisoWrap, float3(uvFar, layerF), dX.xz * fs, dY.xz * fs).rgb;
             aS = lerp(aS, aF, farBlend * 0.65);
             if (hasNrmArr) {
-                float2 nFxy = g_NormalArray.SampleLevel(g_AnisoWrap, float3(uvFar, layerF), lodFar).xy * 2.0 - 1.0;
+                float2 nFxy = g_NormalArray.SampleGrad(g_AnisoWrap, float3(uvFar, layerF), dX.xz * fs, dY.xz * fs).xy * 2.0 - 1.0;
                 float nFz = sqrt(saturate(1.0 - dot(nFxy, nFxy)));
                 float3 nTF = normalize(float3(nFxy, max(nFz, 1e-4)));
                 nTS = normalize(lerp(nTS, nTF, farBlend * 0.65));
             }
             if (hasOrmArr) {
-                float4 oF = g_ORMArray.SampleLevel(g_AnisoWrap, float3(uvFar, layerF), lodFar);
+                float4 oF = g_ORMArray.SampleGrad(g_AnisoWrap, float3(uvFar, layerF), dX.xz * fs, dY.xz * fs);
                 oS = lerp(oS, oF, farBlend * 0.65);
             }
         }
 
         if (hasAlbArr && useTri) {
-            float3 ax = g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(uvTriX, layerF), lodNear).rgb;
-            float3 az = g_AlbedoArray.SampleLevel(g_AnisoWrap, float3(uvTriZ, layerF), lodNear).rgb;
+            float3 ax = g_AlbedoArray.SampleGrad(g_AnisoWrap, float3(uvTriX, layerF), dX.zy * ts, dY.zy * ts).rgb;
+            float3 az = g_AlbedoArray.SampleGrad(g_AnisoWrap, float3(uvTriZ, layerF), dX.xy * ts, dY.xy * ts).rgb;
             aS = ax * triW.x + aS * triW.y + az * triW.z;
             if (hasNrmArr) {
-                float2 nxRaw = g_NormalArray.SampleLevel(g_AnisoWrap, float3(uvTriX, layerF), lodNear).xy * 2.0 - 1.0;
-                float2 nzRaw = g_NormalArray.SampleLevel(g_AnisoWrap, float3(uvTriZ, layerF), lodNear).xy * 2.0 - 1.0;
+                float2 nxRaw = g_NormalArray.SampleGrad(g_AnisoWrap, float3(uvTriX, layerF), dX.zy * ts, dY.zy * ts).xy * 2.0 - 1.0;
+                float2 nzRaw = g_NormalArray.SampleGrad(g_AnisoWrap, float3(uvTriZ, layerF), dX.xy * ts, dY.xy * ts).xy * 2.0 - 1.0;
                 float3 nxN = normalize(float3(nxRaw, max(sqrt(saturate(1.0 - dot(nxRaw, nxRaw))), 1e-4)));
                 float3 nzN = normalize(float3(nzRaw, max(sqrt(saturate(1.0 - dot(nzRaw, nzRaw))), 1e-4)));
                 float3 rnmT = nTS + float3(0.0, 0.0, 1.0);
@@ -360,8 +371,8 @@ void EvaluateTerrainSurfaceData(
                 nTS = normalize(lerp(rnmRes, nTS, triW.y));
             }
             if (hasOrmArr) {
-                float4 ox = g_ORMArray.SampleLevel(g_AnisoWrap, float3(uvTriX, layerF), lodNear);
-                float4 oz = g_ORMArray.SampleLevel(g_AnisoWrap, float3(uvTriZ, layerF), lodNear);
+                float4 ox = g_ORMArray.SampleGrad(g_AnisoWrap, float3(uvTriX, layerF), dX.zy * ts, dY.zy * ts);
+                float4 oz = g_ORMArray.SampleGrad(g_AnisoWrap, float3(uvTriZ, layerF), dX.xy * ts, dY.xy * ts);
                 oS = ox * triW.x + oS * triW.y + oz * triW.z;
             }
         }

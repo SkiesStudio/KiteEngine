@@ -535,6 +535,11 @@ void EvalVisMaterialProperties(
     out float3 emissive,
     out float3 N) {
     uint samplerIdx = min(packedMeta & 0xFFu, 15u);
+    // Keep LOD selection continuous and consistent across APIs on displaced surfaces.
+    // Use the dedicated repeat slot for the material and the height normal together.
+    if (samplerIdx == 0u && KiteReliefWantsTessellation(relief.HeightMapAndMeta.z) &&
+        relief.ReliefParams.w > 1e-5 && KiteReliefHasExplicitHeightMap(relief.HeightMapAndMeta.z))
+        samplerIdx = 5u; // RHIBindlessRegistry::SamplerTrilinearRepeatIndex
     uint shadingMode = (packedMeta >> 8u) & 0xFFu;
     uint texFlags = ((packedMeta >> 16u) & 0xFFFFu) | recMaterialFlags;
 

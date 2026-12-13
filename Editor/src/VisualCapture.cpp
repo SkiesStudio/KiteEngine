@@ -3,6 +3,7 @@
 #include <Kite/Application.hpp>
 #include <Kite/Profiler.hpp>
 #include <Kite/MaterialFrameTrace.hpp>
+#include <Kite/MaterialGeometryCapture.hpp>
 #include <Kite/RenderQualityPreset.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/ApplicationUI.hpp>
@@ -313,6 +314,60 @@ public:
                 m_WaitFrames = 1;
                 return;
             }
+            if (cmd.Op == "capture_depth") {
+                auto* vp = m_Editor->GetRHIViewport();
+                MaterialGeometryCapture depth;
+                bool read = false;
+                auto capture = [&] {
+                    read = vp && vp->IsValid() && vp->GetDepthTexture() &&
+                        depth.Read(RenderService::Get(), *vp->GetDepthTexture(), false);
+                };
+                if (!ImGuiLayer::ExecuteOnActiveOwnerThread(capture)) capture();
+                if (!read || depth.Depth.empty())
+                    throw std::runtime_error("VisualCapture: missing single-sample D32 depth");
+                std::ofstream file(ResolveOutput(cmd.Args), std::ios::binary);
+                file.write(reinterpret_cast<const char*>(depth.Depth.data()), depth.Depth.size()*sizeof(float));
+                file.close();
+                if (!file) throw std::runtime_error("VisualCapture: depth write failed");
+                KITE_INFO("VISUAL_DEPTH path={} size={}x{}", cmd.Args, depth.Width, depth.Height);
+                continue;
+            }
+            if (cmd.Op == "capture_material") {
+                std::istringstream args(cmd.Args);
+                std::string panel, file;
+                if (!(args >> panel >> file)) throw std::runtime_error("capture_material expects <panel> <file>");
+                RHI::RHITexture* tex = nullptr;
+                const EffectiveRouteReport* route = nullptr;
+                if (panel == "studio") {
+                    auto& studio = m_Editor->GetMaterialGraphStudioPanel();
+                    if (studio.GetLastPreviewRenderResult().Success) {
+                        tex = studio.GetPreviewColorTexture();
+                        route = &studio.GetLastPreviewEffectiveRoute();
+                    }
+                } else if (panel == "instance") {
+                    auto& instance = m_Editor->InstancePanelForCapture();
+                    if (instance.IsResolvedValid() && instance.GetLastPreviewRenderResult().Success) {
+                        tex = instance.GetPreviewColorTexture();
+                        route = &instance.GetLastPreviewRenderResult().EffectiveRoute;
+                    }
+                } else if (panel == "asset") {
+                    auto& asset = m_Editor->AssetPanelForCapture();
+                    auto* vp = asset.GetRHIViewport();
+                    if (vp && vp->IsValid() && asset.HasAsset() && asset.PreviewMapsPresent()) {
+                        tex = vp->GetColorTexture();
+                        route = &asset.GetLastEffectiveRoute();
+                    }
+                }
+                uint32_t w = 0, h = 0;
+                std::vector<uint8_t> rgba;
+                std::string stats;
+                if (!tex || !route || !CaptureTextureRGBA8(tex, w, h, rgba, stats) ||
+                    !WritePngRGBA8(ResolveOutput(file), w, h, rgba))
+                    throw std::runtime_error("VisualCapture: no valid preview for " + panel + " " + file);
+                KITE_INFO("VISUAL_MATERIAL panel={} file={} geometry={} shadows={} {}", panel, file,
+                          route->EffectiveGeometryRoute, route->EffectiveShadowRoute, stats);
+                continue;
+            }
             if (cmd.Op == "capture_viewport") {
                 const auto outPath = ResolveOutput(cmd.Args);
                 auto* vp = m_Editor->GetRHIViewport();
@@ -507,7 +562,8 @@ private:
     bool& m_Completed;
 
     static bool IsRenderPhaseCommand(const std::string& op) {
-        return op == "wait" || op == "capture_editor" || op == "capture_viewport" ||
+        return op == "capture_material" || op == "capture_depth" ||
+               op == "wait" || op == "capture_editor" || op == "capture_viewport" ||
                op == "designer_capture_preview" || op == "vfx_capture_preview" ||
                op == "ui_click_node" || op == "ui_nav" ||
                op == "log_perf" || op == "assert_no_errors" || op == "quit";
@@ -708,6 +764,46 @@ private:
                 }
             } else if (cmd.Op == "preview_policy") {
                 m_Editor->SetPreviewMatchScenePolicy(cmd.Args == "1" || cmd.Args == "true" || cmd.Args == "on");
+            } else if (cmd.Op == "assert_scene_state") {
+                const auto state = m_Editor->SceneStateForCapture();
+                if (!((cmd.Args == "play" && state == EditorLayer::SceneState::Play) ||
+                      (cmd.Args == "edit" && state == EditorLayer::SceneState::Edit)))
+                    throw std::runtime_error("VisualCapture: unexpected scene state, expected " + cmd.Args);
+                KITE_INFO("VISUAL_SCENE_STATE {}", cmd.Args);
+            } else if (cmd.Op == "studio_from_flat" || cmd.Op == "instance_from_flat") {
+                const auto path = FileSystem::ResolveAssetPath(PathFromUtf8(cmd.Args));
+                if (!std::filesystem::is_regular_file(path))
+                    throw std::runtime_error("Missing source material " + cmd.Args);
+                const bool instance = cmd.Op == "instance_from_flat";
+                m_Editor->OpenFlatForCapture(path, instance);
+                if (instance && !m_Editor->InstancePanelForCapture().IsResolvedValid())
+                    throw std::runtime_error("Failed to convert instance " + cmd.Args);
+            } else if (cmd.Op == "instance_roundtrip") {
+                auto& panel = m_Editor->InstancePanelForCapture();
+                if (!panel.IsLoaded() || panel.IsDirty() || !panel.CurrentPath())
+                    throw std::runtime_error("Expected a saved instance");
+                const auto path = *panel.CurrentPath();
+                const auto original = panel.Document();
+                if (!panel.SetScalarOverride("Roughness", {MaterialValueType::Float, {0.23f}}) ||
+                    !panel.IsDirty() || !panel.IsResolvedValid())
+                    throw std::runtime_error("Instance edit failed");
+                const auto edited = panel.Document();
+                if (!panel.ResetAllToParent() || panel.Document() == edited || !panel.Undo() ||
+                    panel.Document() != edited || !panel.Undo() || panel.Document() != original ||
+                    !panel.Redo() || panel.Document() != edited || !panel.Save() || !panel.OpenFile(path) ||
+                    panel.IsDirty() || panel.Document() != edited || !panel.IsResolvedValid())
+                    throw std::runtime_error("Instance reset, undo or save/reopen failed");
+                KITE_INFO("VISUAL_INSTANCE_ROUNDTRIP path={}", PathToUtf8(path));
+            } else if (cmd.Op == "studio_solo_texture") {
+                auto& panel = m_Editor->GetMaterialGraphStudioPanel();
+                if (cmd.Args == "off") panel.StopPreviewingNode();
+                else {
+                    const auto& nodes = panel.Session().Document().Nodes;
+                    const auto it = std::find_if(nodes.begin(), nodes.end(),
+                        [](const auto& n) { return n.Type == "SampleTexture2D"; });
+                    if (it == nodes.end() || !panel.StartPreviewingNode(it->ID, "rgb"))
+                        throw std::runtime_error("Could not preview a texture node");
+                }
             } else if (cmd.Op == "open_material_graph") {
                 if (!m_Editor->OpenMaterialGraphAssetForCapture(cmd.Args))
                     throw std::runtime_error("VisualCapture: material graph not found: " + cmd.Args);

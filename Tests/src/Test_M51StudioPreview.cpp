@@ -254,6 +254,13 @@ namespace {
         ok &= Check(tessSettings.ClearColor.a >= 0.99f && tessSettings.ClearColor.r < 0.02f,
                     "DarkStudio ClearColor must be opaque dark charcoal");
 
+        auto measuredPOM = cfg;
+        measuredPOM.Mapping.Physical = true;
+        const auto measuredSettings = MaterialPreviewEnvironment::BuildPreviewRenderSettings(
+            measuredPOM, true, false, false, false, false, false, &scene, nullptr);
+        ok &= Check(measuredSettings.EnableVirtualShadowMaps && !measuredSettings.EnableNaniteTessellation,
+                    "Measured POM and tessellation need the same shadow policy without enabling displacement");
+
         cfg.Preset = MaterialPreviewPreset::Checkerboard;
         const SceneRenderSettings checkerSettings = MaterialPreviewEnvironment::BuildPreviewRenderSettings(
             cfg, true, false, false, false, false, false, &scene, nullptr);

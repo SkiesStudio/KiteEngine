@@ -853,8 +853,24 @@ namespace {
         SetCameraLookAt(camLwc0, { 127.0f, 34.0f, 78.0f }, { 127.0f, 2.0f, 134.0f }, { 0.0f, 1.0f, 0.0f });
         PerspectiveCamera camLwc16k(55.0f, static_cast<float>(kW) / static_cast<float>(kH), 0.25f, 2000.0f);
         SetCameraLookAt(camLwc16k, { 16127.0f, 34.0f, 16078.0f }, { 16127.0f, 2.0f, 16134.0f }, { 0.0f, 1.0f, 0.0f });
-        res.Passed &= Check(renderAndRead(buildWorld(false, false, 0.0, 0.0, 5ull), camLwc0, visSettings, true, pxDry, dDry) &&
-                            renderAndRead(buildWorld(false, false, 16000.0, 16000.0, 6ull), camLwc16k, visSettings, true, pxLwc, dLwc),
+        // Isolate VSM residency per origin so 0m does not inherit cached pages from Tests A1/A2
+        // while 16km triggers full invalidation on teleport; both converge from the same clean
+        // bootstrap phase to steady-state GPU-driven page residency.
+        auto renderLwc = [&](const RenderWorld& w, const PerspectiveCamera& camera,
+                             std::vector<uint32_t>& pixels, RenderFrameDiagnostics& diag) {
+            RHISceneRenderer lwcRenderer;
+            if (!lwcRenderer.Init(device, false)) return false;
+            RendererGuard lwcGuard{ &device, &lwcRenderer };
+            for (int frame = 0; frame < 4; ++frame) {
+                lwcRenderer.RenderWorldView(w, camera, &col, &dep, visSettings, nullptr, {}, frame == 0);
+                device.WaitIdle();
+                if (!lwcRenderer.WasLastRenderSuccessful()) return false;
+                diag = lwcRenderer.GetDiagnostics().GetFrame();
+            }
+            return ReadbackRGBA8Texture(device, col, pixels);
+        };
+        res.Passed &= Check(renderLwc(buildWorld(false, false, 0.0, 0.0, 5ull), camLwc0, pxDry, dDry) &&
+                            renderLwc(buildWorld(false, false, 16000.0, 16000.0, 6ull), camLwc16k, pxLwc, dLwc),
                             std::string(tag) + ": LWC 16km clipmap render failed");
         const double lwcPsnr = ComputePSNRRGBA8(pxDry, pxLwc);
         std::cout << "[INFO] " << tag << " LWC (0 vs 16000m) PSNR = " << lwcPsnr << " dB\n";
