@@ -55,6 +55,7 @@ namespace Kite {
         if (!m_Space9Budget.Supported) {
             m_Space9Budget.MaxTextures2D = 256u;
             m_Space9Budget.MaxTexturesCube = 8u;
+            m_Space9Budget.MaxTextures2DArray = 16u;
             m_Space9Budget.MaxSamplers = RHI::kBindlessMaxSamplers;
             m_Space9Budget.MaxMaterials = 64u;
         }
@@ -62,7 +63,7 @@ namespace Kite {
         const nri::StageBits cs = nri::StageBits::COMPUTE_SHADER;
         nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
         nri::DescriptorRangeDesc s8Range{ 0u, 6u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
-        std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+        std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
         RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, cs);
 
         auto buildProgLayout = [&](nri::DescriptorType u0Type, RHI::RHIPipelineLayout& outLayout) -> bool {

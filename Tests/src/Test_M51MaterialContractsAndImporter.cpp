@@ -93,14 +93,19 @@ namespace {
         budget.Supported = true;
         budget.MaxTextures2D = 512u;
         budget.MaxTexturesCube = 16u;
+        budget.MaxTextures2DArray = 64u;
         budget.MaxSamplers = 16u;
         budget.MaxMaterials = 256u;
-        std::array<nri::DescriptorRangeDesc, 4> ranges{};
+        std::array<nri::DescriptorRangeDesc, kBindlessSpace9RangeCount> ranges{};
         RHIBindlessRegistry::FillSpace9DescriptorRanges(budget, ranges, nri::StageBits::COMPUTE_SHADER);
         ok &= Check(ranges[2].baseRegisterIndex == 0u &&
                     ranges[2].descriptorNum == 3u &&
                     ranges[2].descriptorType == nri::DescriptorType::STRUCTURED_BUFFER,
                     "space9 range 2 must cover t0, t1, and t2 (GPUMaterialReliefRecord)");
+        ok &= Check(ranges[4].baseRegisterIndex == kBindlessSpace9Tex2DArrayBaseReg &&
+                    ranges[4].descriptorNum == 64u &&
+                    ranges[4].descriptorType == nri::DescriptorType::TEXTURE,
+                    "space9 range 4 must cover Texture2DArray at t512");
 
         RHIMaterial rhiMat("M51Probe");
         rhiMat.SetTextureMode(TextureMode::PackedORM);

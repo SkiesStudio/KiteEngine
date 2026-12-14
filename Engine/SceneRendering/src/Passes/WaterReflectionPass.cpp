@@ -49,6 +49,7 @@ namespace Kite::Passes {
         if (!m_Space9Budget.Supported) {
             m_Space9Budget.MaxTextures2D = 256u;
             m_Space9Budget.MaxTexturesCube = 8u;
+            m_Space9Budget.MaxTextures2DArray = 16u;
             m_Space9Budget.MaxSamplers = kBindlessMaxSamplers;
             m_Space9Budget.MaxMaterials = 64u;
         }
@@ -182,7 +183,7 @@ namespace Kite::Passes {
         nri::DescriptorRangeDesc s2Range{
             0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::COMPUTE_SHADER, nri::DescriptorRangeBits::NONE
         };
-        std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+        std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
         RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, nri::StageBits::COMPUTE_SHADER);
 
         std::array<nri::DescriptorSetDesc, 3> sets{};
@@ -213,7 +214,7 @@ namespace Kite::Passes {
 
         RHIDescriptorRingDesc ringDesc{};
         ringDesc.PoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(
-            m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube + 64u, 8u);
+            ComputeSpace9TextureDescriptorCount(m_Space9Budget) + 64u, 8u);
         ringDesc.PoolDesc.MaxSamplers = (std::max)(64u, m_Space9Budget.MaxSamplers + 16u);
         ringDesc.PoolDesc.MaxStructuredBuffers = 16u;
         ringDesc.PoolDesc.MaxStorageTextures = 4u;

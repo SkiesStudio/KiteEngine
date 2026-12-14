@@ -394,7 +394,7 @@ namespace Kite {
                 ((m_ProgImageReady || m_ProgBufferReady) ? 1u : 0u) +
                 ((m_TessImageReady || m_TessBufferReady) ? 1u : 0u);
             ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
-                space9SetsPerSlot * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube + 64u),
+                space9SetsPerSlot * (RHI::ComputeSpace9TextureDescriptorCount(m_Space9Budget) + 64u),
                 40u);
             ringDesc.PoolDesc.MaxStorageTextures = 24u;
             ringDesc.PoolDesc.MaxStructuredBuffers = 96u;

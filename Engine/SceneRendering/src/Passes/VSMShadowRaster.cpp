@@ -300,7 +300,7 @@ namespace Kite::Passes {
             s2Ranges[1] = { 1u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, stages, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
             nri::DescriptorRangeDesc s8Range{ 0u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, stages, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
-            std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+            std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
             std::array<nri::DescriptorSetDesc, 3> sets{};
             sets[0] = { 2u, s2Ranges.data(), static_cast<uint32_t>(s2Ranges.size()), nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET };
             sets[1] = { 8u, &s8Range, 1u, nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET };
@@ -491,7 +491,7 @@ namespace Kite::Passes {
             RHI::RHIDescriptorPoolDesc poolDesc{};
             if (m_HWSpace9Enabled) {
                 poolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
-                    2u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 64u,
+                    2u * RHI::ComputeSpace9TextureDescriptorCount(m_Space9Budget) + 64u,
                     24u);
                 poolDesc.MaxSamplers = std::max(64u, 2u * m_Space9Budget.MaxSamplers + 16u);
             } else {

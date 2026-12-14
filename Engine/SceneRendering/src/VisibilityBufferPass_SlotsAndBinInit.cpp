@@ -9,7 +9,7 @@ namespace Kite {
         ringDesc.MinSlots = m_Desc.FrameSlotCount;
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
         ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
-            7u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 256u,
+            7u * RHI::ComputeSpace9TextureDescriptorCount(m_Space9Budget) + 256u,
             192u);
         ringDesc.PoolDesc.MaxStorageTextures = 64u;
         ringDesc.PoolDesc.MaxStructuredBuffers = 1024u;

@@ -41,6 +41,7 @@ namespace Kite {
         if (!m_Space9Budget.Supported) {
             m_Space9Budget.MaxTextures2D = 256u;
             m_Space9Budget.MaxTexturesCube = 8u;
+            m_Space9Budget.MaxTextures2DArray = 16u;
             m_Space9Budget.MaxSamplers = RHI::kBindlessMaxSamplers;
             m_Space9Budget.MaxMaterials = 64u;
         }
@@ -326,7 +327,7 @@ namespace Kite {
 
             // 1a-cutout/wpo. Programmable Visibility Raster Graphics Layout (space0 + space8 + space9 VS/PS)
             if (m_Space9Budget.Supported) {
-                std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+                std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
                 RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
                     m_Space9Budget, s9Ranges, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER);
                 nri::DescriptorSetDesc cutoutSets[2]{};
@@ -397,7 +398,7 @@ namespace Kite {
             } else if (!m_MeshRasterLayout.Init(pl)) {
                 m_MeshRasterDiagnostic = "VIS_MESH_RASTER_LAYOUT_INIT_FAILED: failed creating mesh raster pipeline layout.";
             } else if (m_Space9Budget.Supported) {
-                std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+                std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
                 RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
                     m_Space9Budget, s9Ranges, nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER);
                 nri::DescriptorSetDesc cutoutMeshSets[2]{};
@@ -463,7 +464,7 @@ namespace Kite {
             s8Ranges[2] = { 8u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::PARTIALLY_BOUND };
             s8Ranges[3] = { 9u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
-            std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+            std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
             RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, cs);
 
             // 2a. Two-Stage Stage 1 Material Evaluate Compute Layout (14 Root DWORDs: space0 + space2,4,8,9)
@@ -717,7 +718,7 @@ namespace Kite {
                     rootCB,
                     { 12u, nri::DescriptorType::CONSTANT_BUFFER, cs }
                 };
-                std::array<nri::DescriptorRangeDesc, 4> wpoS9Ranges{};
+                std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> wpoS9Ranges{};
                 RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, wpoS9Ranges, cs);
                 nri::DescriptorSetDesc wpoSets[3]{};
                 wpoSets[0] = { 8u, s8Ranges, 2u };

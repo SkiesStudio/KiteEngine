@@ -39,6 +39,7 @@ add_library(KiteRHI OBJECT
     src/RHIDescriptorRing.cpp
     src/RHIBufferRing.cpp
     src/RHIBindless.cpp
+    src/RHIBindless_Materials.cpp
     src/RHILight.cpp
     src/RHIParallelRecording.cpp
     src/RHITransientResources.cpp

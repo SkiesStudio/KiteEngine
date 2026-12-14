@@ -20,6 +20,7 @@ namespace Kite::Passes {
         if (!m_Space9Budget.Supported) {
             m_Space9Budget.MaxTextures2D = 256u;
             m_Space9Budget.MaxTexturesCube = 8u;
+            m_Space9Budget.MaxTextures2DArray = 16u;
             m_Space9Budget.MaxSamplers = kBindlessMaxSamplers;
             m_Space9Budget.MaxMaterials = 64u;
         }
@@ -167,7 +168,7 @@ namespace Kite::Passes {
         }
         constexpr uint32_t materialSets = 4096 + 24;
         auto materialPoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(
-            materialSets * kForwardTextureCount + 32u + m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube,
+            materialSets * kForwardTextureCount + 32u + ComputeSpace9TextureDescriptorCount(m_Space9Budget),
             materialSets);
         materialPoolDesc.MaxSamplers = std::max(16u, m_Space9Budget.MaxSamplers) + 32u;
         materialPoolDesc.MaxStructuredBuffers = std::max(materialPoolDesc.MaxStructuredBuffers, 64u);
@@ -329,15 +330,22 @@ namespace Kite::Passes {
         {
             const uint32_t tex2DCount = std::max(16u, m_Space9Budget.MaxTextures2D);
             const uint32_t cubeCount = std::max(4u, m_Space9Budget.MaxTexturesCube);
+            const uint32_t tex2DArrayCount = std::max(4u, m_Space9Budget.MaxTextures2DArray);
             const uint32_t sampCount = std::max(4u, m_Space9Budget.MaxSamplers);
+            auto whiteArrayTex = RHIMaterial::GetDefaultWhiteTexture2DArray();
+            if (!whiteArrayTex || !whiteArrayTex->IsValid()) {
+                return false;
+            }
             std::vector<nri::Descriptor*> fbTex2Ds(tex2DCount, blackTex->GetSRV());
             std::vector<nri::Descriptor*> fbCubes(cubeCount, defaultProbePrefilter->GetSRV());
+            std::vector<nri::Descriptor*> fbTex2DArrays(tex2DArrayCount, whiteArrayTex->GetSRV());
             std::vector<nri::Descriptor*> fbSamplers(sampCount, m_AnisoSampler.GetNative());
             const std::array<nri::Descriptor*, 3> fbHeaps = { m_FallbackVSMBuffer.GetSRV(), m_FallbackVSMBuffer.GetSRV(), m_FallbackVSMBuffer.GetSRV() };
             if (!slot.DescriptorPool.UpdateTextureRange(slot.BindlessSpace9Set, 0u, 0u, fbTex2Ds) ||
                 !slot.DescriptorPool.UpdateTextureRange(slot.BindlessSpace9Set, 1u, 0u, fbCubes) ||
                 !slot.DescriptorPool.UpdateBufferRange(slot.BindlessSpace9Set, 2u, 0u, fbHeaps) ||
-                !slot.DescriptorPool.UpdateSamplerRange(slot.BindlessSpace9Set, 3u, 0u, fbSamplers)) {
+                !slot.DescriptorPool.UpdateSamplerRange(slot.BindlessSpace9Set, 3u, 0u, fbSamplers) ||
+                !slot.DescriptorPool.UpdateTextureRange(slot.BindlessSpace9Set, 4u, 0u, fbTex2DArrays)) {
                 return false;
             }
         }
@@ -596,6 +604,7 @@ namespace Kite::Passes {
         const auto& activeBudget = bindless.GetTierBudget();
         if (activeBudget.MaxTextures2D > m_Space9Budget.MaxTextures2D ||
             activeBudget.MaxTexturesCube > m_Space9Budget.MaxTexturesCube ||
+            activeBudget.MaxTextures2DArray > m_Space9Budget.MaxTextures2DArray ||
             activeBudget.MaxSamplers > m_Space9Budget.MaxSamplers) {
             return true;
         }
@@ -902,7 +911,7 @@ namespace Kite::Passes {
         vsmSpace2Ranges[1] = { 14u, 1u, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::NONE };
         vsmSpace2Ranges[2] = { 15u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::NONE };
 
-        std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+        std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
         RHIBindlessRegistry::FillSpace9DescriptorRanges(
             m_Space9Budget, s9Ranges, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER);
 

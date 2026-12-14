@@ -163,7 +163,7 @@ namespace Kite::Passes {
 
             nri::DescriptorRangeDesc s8Range{ 0u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
-            std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+            std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
             RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, cs);
 
             nri::DescriptorSetDesc sets[3]{};
@@ -349,7 +349,7 @@ namespace Kite::Passes {
     bool DecalBufferPass::EnsureSlotInitialized(SlotResources& slot, uint32_t tileCount) {
         if (!slot.Pool.IsValid()) {
             RHI::RHIDescriptorPoolDesc poolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
-                m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube + 64u,
+                RHI::ComputeSpace9TextureDescriptorCount(m_Space9Budget) + 64u,
                 8u);
             poolDesc.MaxStorageTextures = 8u;
             poolDesc.MaxStructuredBuffers = 16u;

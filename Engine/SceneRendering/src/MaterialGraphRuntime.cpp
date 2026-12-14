@@ -109,7 +109,7 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         if (budget.Supported) {
             for (auto& set : native->BindlessLayoutDescription.DescriptorSets) {
                 if (set.RegisterSpace == 9u) {
-                    std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+                    std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
                     RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
                         budget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
                     set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
@@ -191,7 +191,7 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
             if (prepBudget.Supported) {
                 for (auto& set : native->BindlessReceiverPrepLayoutDescription.DescriptorSets) {
                     if (set.RegisterSpace == 9u) {
-                        std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+                        std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
                         RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
                             prepBudget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
                         set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
@@ -256,7 +256,7 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
             if (depthBudget.Supported) {
                 for (auto& set : native->BindlessDepthOnlyLayoutDescription.DescriptorSets) {
                     if (set.RegisterSpace == 9u) {
-                        std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+                        std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
                         RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
                             depthBudget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
                         set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());

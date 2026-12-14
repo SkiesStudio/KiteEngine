@@ -834,7 +834,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
             { 0u, 1u, nri::DescriptorType::SAMPLER,                csStage, nri::DescriptorRangeBits::NONE }
         };
         nri::DescriptorRangeDesc s1Range{ 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, csStage, nri::DescriptorRangeBits::NONE };
-        std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+        std::array<nri::DescriptorRangeDesc, kBindlessSpace9RangeCount> s9Ranges{};
         const auto budget = RHIBindlessRegistry::Get().GetTierBudget();
         RHIBindlessRegistry::FillSpace9DescriptorRanges(budget, s9Ranges, csStage);
 
@@ -870,7 +870,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
         poolDesc.MaxAccelerationStructures = 4u;
         poolDesc.MaxStructuredBuffers = 16u;
         poolDesc.MaxStorageTextures = 4u;
-        poolDesc.MaxTextures = budget.MaxTextures2D + budget.MaxTexturesCube + 16u;
+        poolDesc.MaxTextures = ComputeSpace9TextureDescriptorCount(budget) + 16u;
         poolDesc.MaxSamplers = budget.MaxSamplers + 16u;
         poolDesc.DebugName = "M47SceneProbePool";
         if (!Check(probeTex.Init(probeTexDesc) &&
