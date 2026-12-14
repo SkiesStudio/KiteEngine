@@ -1,4 +1,5 @@
 #include <Kite/WorldHLOD.hpp>
+#include <Kite/JobSystem.hpp>
 #include <Kite/Profiler.hpp>
 #include <Kite/StaticHLODResources.hpp>
 #include <Kite/WorldStream.hpp>
@@ -6,6 +7,8 @@
 #include <Kite/Components.hpp>
 #include <Kite/Log.hpp>
 #include <algorithm>
+#include <atomic>
+#include <memory>
 #include <unordered_map>
 
 namespace Kite {
@@ -25,21 +28,40 @@ namespace {
     };
 
     struct RuntimeProxy final : WorldProxyRuntime {
+        enum class Stage : uint8_t { Pending = 0, Decoded = 1, Uploaded = 2, Failed = 3 };
         std::shared_ptr<WorldHLODState> State = std::make_shared<WorldHLODState>();
         StaticHLODResources Resources;
         StaticHLOD Product;
-        bool Failed = false;
-        bool Start(const WorldProxyInput& input, std::string& error) {
+        std::atomic<uint8_t> DecodeState{ static_cast<uint8_t>(Stage::Pending) };
+        std::unique_ptr<StaticHLODDecodedPayload> Decoded;
+        std::string DecodeError;
+        JobHandle DecodeJob;
+        ~RuntimeProxy() override {
+            if (DecodeJob.IsValid() && !DecodeJob.IsComplete()) {
+                DecodeJob.Wait();
+            }
+        }
+        bool StartSync(const WorldProxyInput& input, std::string& error) {
+            auto payload = std::make_unique<StaticHLODDecodedPayload>();
+            std::array<std::span<const uint8_t>, 3> pages;
+            for (size_t i = 0; i < 3; ++i) pages[i] = input.Pages[i];
             {
                 KITE_PROFILE_SCOPE_CAT("Scene::Extract::HLODProxyDecode", "Render");
-                if (!StaticHLODContainer::Decode(input.Mesh,Product,error)) return false;
+                if (!StaticHLODResources::DecodePayload(input.Mesh, pages, *payload, error)) {
+                    DecodeState.store(static_cast<uint8_t>(Stage::Failed), std::memory_order_release);
+                    return false;
+                }
             }
-            std::array<std::span<const uint8_t>,3> pages;
-            for (size_t i=0; i<3; ++i) pages[i] = input.Pages[i];
             {
                 KITE_PROFILE_SCOPE_CAT("Scene::Extract::HLODProxyUpload", "Render");
-                return Resources.Upload(input.Mesh,pages,error);
+                if (!Resources.UploadDecoded(*payload, error)) {
+                    DecodeState.store(static_cast<uint8_t>(Stage::Failed), std::memory_order_release);
+                    return false;
+                }
             }
+            Product = std::move(payload->Product);
+            DecodeState.store(static_cast<uint8_t>(Stage::Uploaded), std::memory_order_release);
+            return true;
         }
     };
 
@@ -83,21 +105,71 @@ void ApplyWorldHLOD(Scene& scene, RenderWorld& world) {
     auto receipt = std::make_shared<Receipt>();
     std::vector<bool> replaced(count,false);
     size_t uploads = 0;
+    size_t dispatches = 0;
     for (auto& [key,group] : groups) {
         auto& input = *group.Data;
         if (!input.Runtime) {
-            if (uploads >= 4) continue;
-            ++uploads;
+            if (dispatches >= 4) continue;
+            ++dispatches;
             auto runtime = std::make_shared<RuntimeProxy>();
-            std::string error;
-            if (!runtime->Start(input,error)) {
-                runtime->Failed = true;
-                KITE_CORE_WARN("Static proxy unavailable. Keeping detail. {0}",error);
+            if (JobSystem::IsInitialized()) {
+                std::vector<uint8_t> meshCopy = input.Mesh;
+                std::array<std::vector<uint8_t>, 3> pageCopies = input.Pages;
+                std::weak_ptr<RuntimeProxy> weakRuntime = runtime;
+                runtime->DecodeJob = JobSystem::Dispatch(
+                    [weakRuntime, mesh = std::move(meshCopy), pages = std::move(pageCopies)]() mutable {
+                        KITE_PROFILE_SCOPE_CAT("Scene::Extract::HLODProxyDecode", "Render");
+                        auto locked = weakRuntime.lock();
+                        if (!locked) return;
+                        auto payload = std::make_unique<StaticHLODDecodedPayload>();
+                        std::array<std::span<const uint8_t>, 3> pageSpans;
+                        for (size_t i = 0; i < 3; ++i) pageSpans[i] = pages[i];
+                        std::string err;
+                        if (StaticHLODResources::DecodePayload(mesh, pageSpans, *payload, err)) {
+                            locked->Decoded = std::move(payload);
+                            locked->DecodeState.store(static_cast<uint8_t>(RuntimeProxy::Stage::Decoded),
+                                                      std::memory_order_release);
+                        } else {
+                            locked->DecodeError = std::move(err);
+                            locked->DecodeState.store(static_cast<uint8_t>(RuntimeProxy::Stage::Failed),
+                                                      std::memory_order_release);
+                        }
+                    });
+            } else {
+                std::string error;
+                if (!runtime->StartSync(input, error)) {
+                    KITE_CORE_WARN("Static proxy unavailable. Keeping detail. {0}", error);
+                }
             }
             input.Runtime = runtime;
         }
         auto runtime = std::dynamic_pointer_cast<RuntimeProxy>(input.Runtime);
-        if (!runtime || runtime->Failed) continue;
+        if (!runtime) continue;
+        const auto stage = static_cast<RuntimeProxy::Stage>(
+            runtime->DecodeState.load(std::memory_order_acquire));
+        if (stage == RuntimeProxy::Stage::Failed || stage == RuntimeProxy::Stage::Pending) continue;
+        if (stage == RuntimeProxy::Stage::Decoded) {
+            if (uploads >= 1u) continue;
+            ++uploads;
+            std::string error;
+            bool ok = false;
+            {
+                KITE_PROFILE_SCOPE_CAT("Scene::Extract::HLODProxyUpload", "Render");
+                ok = runtime->Decoded && runtime->Resources.UploadDecoded(*runtime->Decoded, error);
+            }
+            if (ok) {
+                runtime->Product = std::move(runtime->Decoded->Product);
+                runtime->Decoded.reset();
+                runtime->DecodeState.store(static_cast<uint8_t>(RuntimeProxy::Stage::Uploaded),
+                                           std::memory_order_release);
+            } else {
+                runtime->Decoded.reset();
+                runtime->DecodeState.store(static_cast<uint8_t>(RuntimeProxy::Stage::Failed),
+                                           std::memory_order_release);
+                KITE_CORE_WARN("Static proxy unavailable. Keeping detail. {0}", error);
+                continue;
+            }
+        }
         auto& p = runtime->Product;
         bool complete = !group.Duplicate;
         uint32_t mask = 0;
