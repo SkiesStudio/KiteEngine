@@ -251,13 +251,24 @@ namespace Kite::Passes {
                                                            uint32_t& ioDrawCallCount,
                                                            uint32_t& ioRenderedEntityCount,
                                                            uint64_t& ioStreamedTransformBytes) const {
-        ForwardBindTracker tracker;
+        struct CustomForwardBindTracker : ForwardBindTracker {
+            bool CustomPoolBound = false;
+            std::array<nri::DescriptorSet*, 8> CustomSets{};
+            uint32_t CustomSetCount = 0u;
+
+            void ResetToForward(RHICommandBuffer& commands, const ForwardDrawBindState& state) {
+                BindForwardLayoutAndGlobals(commands, state);
+                CustomPoolBound = false;
+                CustomSets.fill(nullptr);
+                CustomSetCount = 0u;
+            }
+        } tracker;
         tracker.Layout = state.ForwardPipelineLayout;
         tracker.InstanceCBV = state.DefaultInstanceCBV;
 
         auto drawBuiltinItemOrBatch = [&](const DrawItem& item, uint32_t instanceCount, RHIBuffer* instanceCB) -> bool {
             if (tracker.Layout != state.ForwardPipelineLayout) {
-                tracker.BindForwardLayoutAndGlobals(commands, state);
+                tracker.ResetToForward(commands, state);
             }
             if (!tracker.OcclusionAndFogBound) {
                 if (!recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
@@ -354,18 +365,51 @@ namespace Kite::Passes {
                     : (item.IsSkinned ? generation.SkinnedPipelineLayout.get() : generation.PipelineLayout.get()));
             const auto& sets = stage1PreOpaque ? resource.Stage1Sets : resource.Sets;
             auto* const customPipeline = stage1PreOpaque ? &(*resource.Stage1Pipeline) : item.PreparedPipeline;
-            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
-            const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
-            for (size_t i = 0; i < sets.size(); ++i) {
-                if (!recorder.BindDescriptor(static_cast<uint32_t>(i), sets[i], nri::BindPoint::GRAPHICS)) return false;
+            if (tracker.Layout != customLayout) {
+                commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
+                tracker.Layout = customLayout;
+                tracker.CustomSets.fill(nullptr);
+                tracker.CustomSetCount = 0u;
+                tracker.Pipeline = nullptr;
+                tracker.MaterialCBV = nullptr;
+                tracker.MaterialSet = nullptr;
+                tracker.InstanceCBV = nullptr;
+                tracker.InstanceCBOffset = 0;
+                tracker.SkinningSetBound = false;
+                tracker.OcclusionAndFogBound = false;
             }
-            commands.SetPipeline(customPipeline);
+            if (!tracker.CustomPoolBound) {
+                const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
+                tracker.CustomPoolBound = true;
+            }
+            const size_t setCount = sets.size();
+            for (size_t i = 0; i < setCount; ++i) {
+                if (i >= tracker.CustomSetCount || i >= tracker.CustomSets.size() || tracker.CustomSets[i] != sets[i]) {
+                    if (!recorder.BindDescriptor(static_cast<uint32_t>(i), sets[i], nri::BindPoint::GRAPHICS)) return false;
+                    if (i < tracker.CustomSets.size()) {
+                        tracker.CustomSets[i] = sets[i];
+                    }
+                }
+            }
+            tracker.CustomSetCount = static_cast<uint32_t>(std::min(setCount, tracker.CustomSets.size()));
+            if (tracker.Pipeline != customPipeline) {
+                commands.SetPipeline(customPipeline);
+                tracker.Pipeline = customPipeline;
+            }
             if (item.IsSkinned) {
-                item.SkinnedMesh->Bind(commands);
+                if (tracker.SkinnedMesh != item.SkinnedMesh.get()) {
+                    item.SkinnedMesh->Bind(commands);
+                    tracker.SkinnedMesh = item.SkinnedMesh.get();
+                    tracker.Mesh = nullptr;
+                }
                 item.SkinnedMesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
                 ioDrawCallCount += 1u;
             } else {
-                item.Mesh->Bind(commands);
+                if (tracker.Mesh != item.Mesh.get()) {
+                    item.Mesh->Bind(commands);
+                    tracker.Mesh = item.Mesh.get();
+                    tracker.SkinnedMesh = nullptr;
+                }
                 if (!item.Mesh->GetSubmeshes().empty() && item.SubmeshIndex < item.Mesh->GetSubmeshes().size() &&
                     (item.SubmeshIndex > 0u || item.Mesh->GetSubmeshCount() > 1u)) {
                     item.Mesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
@@ -377,16 +421,6 @@ namespace Kite::Passes {
             }
             if (!commands.IsRecording()) return false;
             ++ioRenderedEntityCount;
-            tracker.Layout = customLayout;
-            tracker.Pipeline = nullptr;
-            tracker.MaterialCBV = nullptr;
-            tracker.MaterialSet = nullptr;
-            tracker.InstanceCBV = nullptr;
-            tracker.InstanceCBOffset = 0;
-            tracker.SkinningSetBound = false;
-            tracker.Mesh = nullptr;
-            tracker.SkinnedMesh = nullptr;
-            tracker.OcclusionAndFogBound = false;
             return true;
         };
 

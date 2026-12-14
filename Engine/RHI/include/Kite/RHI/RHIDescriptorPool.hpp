@@ -60,6 +60,14 @@ namespace Kite::RHI {
         const RHIDescriptorPoolDesc& GetDesc() const { return m_Desc; }
         uint32_t GetAllocatedSetCount() const { return m_AllocatedSets; }
 
+        struct RHISingleDescriptorRangeUpdate {
+            uint32_t RangeIndex = 0u;
+            nri::Descriptor* Descriptor = nullptr;
+        };
+
+        KITE_API bool UpdateSingleDescriptorRanges(nri::DescriptorSet* set,
+                                                   std::span<const RHISingleDescriptorRangeUpdate> updates);
+
         // Allocate a single descriptor set for a given layout & set index
         KITE_API nri::DescriptorSet* AllocateDescriptorSet(const RHIPipelineLayout& layout, uint32_t setIndex, uint32_t variableNum = 0);
 

@@ -230,6 +230,82 @@ namespace Kite::RHI {
             nativeUpdateThunk, &updateCtx);
     }
 
+    bool RHIDescriptorPool::UpdateSingleDescriptorRanges(nri::DescriptorSet* set,
+                                                         std::span<const RHISingleDescriptorRangeUpdate> updates) {
+        KITE_PROFILE_SCOPE_CAT("RHI::DescriptorUpdate", "Render");
+        if (!IsValid() || !set || updates.empty()) return false;
+
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.CanCreateResources()) return false;
+        const auto& nriCore = rhiDevice.GetNRICore();
+        auto& resourcesSvc = rhiDevice.GetResources();
+        auto setLease = resourcesSvc.AcquireNative(set);
+        if (!setLease.IsLive() || std::none_of(m_Sets.rbegin(), m_Sets.rend(), [&](const auto& owned) {
+            return owned.GetHandle() == setLease.GetHandle();
+        })) return false;
+        if (resourcesSvc.IsInUse(setLease)) return false;
+
+        struct NativeBatchUpdateCtx {
+            const nri::CoreInterface* Core = nullptr;
+            const nri::UpdateDescriptorRangeDesc* Descs = nullptr;
+            uint32_t Count = 0u;
+        };
+        auto nativeUpdateThunk = [](void* ctx) -> bool {
+            const auto* c = static_cast<const NativeBatchUpdateCtx*>(ctx);
+            return ScopedRHIFault::Invoke("UpdateDescriptorRanges", [&] {
+                c->Core->UpdateDescriptorRanges(c->Descs, c->Count);
+                return nri::Result::SUCCESS;
+            }) == nri::Result::SUCCESS;
+        };
+
+        const size_t count = updates.size();
+        if (count <= 32u) {
+            std::array<nri::UpdateDescriptorRangeDesc, 32> descs{};
+            std::array<uint32_t, 32> ranges{};
+            std::array<RHIResourceLease, 32> resources{};
+            std::array<const void*, 32> aliases{};
+            for (size_t i = 0; i < count; ++i) {
+                nri::Descriptor* desc = updates[i].Descriptor;
+                if (!desc) return false;
+                auto lease = resourcesSvc.AcquireNative(desc);
+                if (!lease.IsLive()) return false;
+                ranges[i] = updates[i].RangeIndex;
+                resources[i] = std::move(lease);
+                aliases[i] = desc;
+                descs[i] = { set, updates[i].RangeIndex, 0u, &updates[i].Descriptor, 1u };
+            }
+            NativeBatchUpdateCtx ctx{ &nriCore, descs.data(), static_cast<uint32_t>(count) };
+            return resourcesSvc.ReplaceSingleDescriptorRangesBatch(
+                setLease,
+                std::span<const uint32_t>(ranges.data(), count),
+                std::span<const RHIResourceLease>(resources.data(), count),
+                std::span<const void* const>(aliases.data(), count),
+                nativeUpdateThunk, &ctx);
+        }
+
+        std::vector<nri::UpdateDescriptorRangeDesc> descs;
+        std::vector<uint32_t> ranges;
+        std::vector<RHIResourceLease> resources;
+        std::vector<const void*> aliases;
+        descs.resize(count);
+        ranges.resize(count);
+        resources.reserve(count);
+        aliases.resize(count);
+        for (size_t i = 0; i < count; ++i) {
+            nri::Descriptor* desc = updates[i].Descriptor;
+            if (!desc) return false;
+            auto lease = resourcesSvc.AcquireNative(desc);
+            if (!lease.IsLive()) return false;
+            ranges[i] = updates[i].RangeIndex;
+            resources.push_back(std::move(lease));
+            aliases[i] = desc;
+            descs[i] = { set, updates[i].RangeIndex, 0u, &updates[i].Descriptor, 1u };
+        }
+        NativeBatchUpdateCtx ctx{ &nriCore, descs.data(), static_cast<uint32_t>(count) };
+        return resourcesSvc.ReplaceSingleDescriptorRangesBatch(
+            setLease, ranges, resources, aliases, nativeUpdateThunk, &ctx);
+    }
+
     bool RHIDescriptorPool::UpdateTextureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::span<nri::Descriptor* const> descriptors) {
         return UpdateDescriptorRangeSpan(set, rangeIndex, baseSlot, descriptors.data(), static_cast<uint32_t>(descriptors.size()));
     }

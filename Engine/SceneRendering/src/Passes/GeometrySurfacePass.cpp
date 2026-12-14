@@ -546,7 +546,8 @@ namespace Kite::Passes {
                 const auto& customSets = (preLighting && customRes->Stage1Sets.size() == customRes->Sets.size())
                     ? customRes->Stage1Sets : customRes->Sets;
                 for (const auto& buffer : customRes->ConstantBuffers) {
-                    if (!graph.DeclareRead(passName, buffer.GetCBV())) return false;
+                    nri::Descriptor* cbv = buffer.GetCBV();
+                    if (cbv && declaredReadSets.insert(cbv).second && !graph.DeclareRead(passName, cbv)) return false;
                 }
                 for (size_t setIndex = 0; setIndex < customSets.size(); ++setIndex) {
                     if (setIndex < layoutDesc.DescriptorSets.size() &&
@@ -653,6 +654,10 @@ namespace Kite::Passes {
 
         const nri::Format normalFormat = ToNRIFormat(i.OpaqueSceneNormal->GetFormat());
         auto& mutableCustomPool = const_cast<SceneDrawListBuilder*>(i.Builder)->GetCustomDescriptorPool();
+        const RHIPipelineLayout* boundLayout = m_ForwardPipelineLayout;
+        bool customPoolBound = false;
+        std::array<nri::DescriptorSet*, 8> boundCustomSets{};
+        uint32_t boundCustomSetCount = 0u;
         nri::Pipeline* boundPipeline = normalPipeline;
         nri::Descriptor* boundMatCBV = nullptr;
         nri::DescriptorSet* boundMatSet = nullptr;
@@ -661,6 +666,32 @@ namespace Kite::Passes {
         bool boundSkinningSet = false;
         const RHIMeshView* boundMesh = nullptr;
         const RHISkinnedMeshView* boundSkinnedMesh = nullptr;
+
+        auto ensureForwardLayoutAndGlobals = [&]() -> bool {
+            if (boundLayout == m_ForwardPipelineLayout) return true;
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *m_ForwardPipelineLayout);
+            if (i.ForwardDescriptorPool && i.ForwardDescriptorPool->IsValid()) {
+                i.ForwardDescriptorPool->Bind(commands.GetNative());
+            }
+            if (i.ForwardOcclusionSet && !recorder.BindDescriptor(1, i.ForwardOcclusionSet, nri::BindPoint::GRAPHICS)) {
+                return false;
+            }
+            commands.SetRootDescriptor(0, i.SceneConstantCBV);
+            if (i.DefaultInstanceCBV) {
+                commands.SetRootDescriptor(8, i.DefaultInstanceCBV, 0);
+            }
+            boundLayout = m_ForwardPipelineLayout;
+            customPoolBound = false;
+            boundCustomSets.fill(nullptr);
+            boundCustomSetCount = 0u;
+            boundPipeline = nullptr;
+            boundMatCBV = nullptr;
+            boundMatSet = nullptr;
+            boundInstanceCBV = i.DefaultInstanceCBV;
+            boundInstanceCBOffset = 0;
+            boundSkinningSet = false;
+            return true;
+        };
 
         auto drawSingleItem = [&](const DrawItem& item) -> bool {
             if (!item.DepthWrite ||
@@ -690,47 +721,61 @@ namespace Kite::Passes {
                     i.DepthFormat, i.SampleCount, item.SurfaceType, item.CullMode,
                     i.UseGTAO && item.DepthWrite, true, false, i.ReverseWinding, false, item.IsSkinned);
                 if (!customNormalPipeline || !customLayout || !customLayout->IsValid()) return false;
-                commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
-                mutableCustomPool.Bind(commands.GetNative());
-                for (size_t setIndex = 0; setIndex < customSets.size(); ++setIndex) {
+                if (boundLayout != customLayout.get()) {
+                    commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
+                    boundLayout = customLayout.get();
+                    boundCustomSets.fill(nullptr);
+                    boundCustomSetCount = 0u;
+                    boundPipeline = nullptr;
+                    boundMatCBV = nullptr;
+                    boundMatSet = nullptr;
+                    boundInstanceCBV = nullptr;
+                    boundInstanceCBOffset = 0;
+                    boundSkinningSet = false;
+                }
+                if (!customPoolBound) {
+                    mutableCustomPool.Bind(commands.GetNative());
+                    customPoolBound = true;
+                }
+                const size_t setCount = customSets.size();
+                for (size_t setIndex = 0; setIndex < setCount; ++setIndex) {
                     if (setIndex < customLayoutDesc.DescriptorSets.size() &&
-                        customLayoutDesc.DescriptorSets[setIndex].RegisterSpace != 3 &&
-                        !recorder.BindDescriptor(static_cast<uint32_t>(setIndex), customSets[setIndex], nri::BindPoint::GRAPHICS)) {
-                        return false;
+                        customLayoutDesc.DescriptorSets[setIndex].RegisterSpace != 3) {
+                        if (setIndex >= boundCustomSetCount || setIndex >= boundCustomSets.size() || boundCustomSets[setIndex] != customSets[setIndex]) {
+                            if (!recorder.BindDescriptor(static_cast<uint32_t>(setIndex), customSets[setIndex], nri::BindPoint::GRAPHICS)) {
+                                return false;
+                            }
+                            if (setIndex < boundCustomSets.size()) {
+                                boundCustomSets[setIndex] = customSets[setIndex];
+                            }
+                        }
                     }
                 }
-                commands.SetPipeline(customNormalPipeline);
+                boundCustomSetCount = static_cast<uint32_t>(std::min(setCount, boundCustomSets.size()));
+                if (boundPipeline != customNormalPipeline) {
+                    commands.SetPipeline(customNormalPipeline);
+                    boundPipeline = customNormalPipeline;
+                }
                 if (item.IsSkinned) {
-                    item.SkinnedMesh->Bind(commands);
+                    if (boundSkinnedMesh != item.SkinnedMesh.get()) {
+                        item.SkinnedMesh->Bind(commands);
+                        boundSkinnedMesh = item.SkinnedMesh.get();
+                        boundMesh = nullptr;
+                    }
                     item.SkinnedMesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
                     i.DrawCallCount += 1u;
                 } else {
-                    item.Mesh->Bind(commands);
+                    if (boundMesh != item.Mesh.get()) {
+                        item.Mesh->Bind(commands);
+                        boundMesh = item.Mesh.get();
+                        boundSkinnedMesh = nullptr;
+                    }
                     item.Mesh->DrawLOD(commands, item.LODIndex);
                     i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
                 }
-
-                commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *m_ForwardPipelineLayout);
-                if (i.ForwardDescriptorPool && i.ForwardDescriptorPool->IsValid()) {
-                    i.ForwardDescriptorPool->Bind(commands.GetNative());
-                }
-                if (i.ForwardOcclusionSet && !recorder.BindDescriptor(1, i.ForwardOcclusionSet, nri::BindPoint::GRAPHICS)) {
-                    return false;
-                }
-                commands.SetRootDescriptor(0, i.SceneConstantCBV);
-                if (i.DefaultInstanceCBV) {
-                    commands.SetRootDescriptor(8, i.DefaultInstanceCBV, 0);
-                }
-                boundPipeline = nullptr;
-                boundMatCBV = nullptr;
-                boundMatSet = nullptr;
-                boundInstanceCBV = i.DefaultInstanceCBV;
-                boundInstanceCBOffset = 0;
-                boundSkinningSet = false;
-                boundMesh = nullptr;
-                boundSkinnedMesh = nullptr;
                 return true;
             }
+            if (!ensureForwardLayoutAndGlobals()) return false;
             auto* itemNormalPipeline = GetOrCreateSurfaceNormalPipeline(
                 normalFormat, i.DepthFormat, i.UseGTAO, item.CullMode, i.ReverseWinding, item.IsSkinned);
             if (!itemNormalPipeline) return false;
@@ -816,6 +861,10 @@ namespace Kite::Passes {
                     continue;
                 }
                 if (!first.DepthWrite || !first.Mesh || !first.Mesh->IsValid()) continue;
+                if (!ensureForwardLayoutAndGlobals()) {
+                    recorder.EndRendering();
+                    return false;
+                }
                 auto* itemNormalPipeline = GetOrCreateSurfaceNormalPipeline(
                     normalFormat, i.DepthFormat, i.UseGTAO, first.CullMode, i.ReverseWinding, false);
                 if (!itemNormalPipeline) {
@@ -863,6 +912,10 @@ namespace Kite::Passes {
             }
         }
         if (i.RenderParticles && i.VFXPass && i.FrameState && i.VFXPass->HasOpaqueMeshDraws()) {
+            if (!ensureForwardLayoutAndGlobals()) {
+                recorder.EndRendering();
+                return false;
+            }
             if (!i.VFXPass->RecordOpaqueMeshNormalDraws(
                     commands, recorder, *i.FrameState,
                     normalFormat, i.DepthFormat, i.SampleCount,

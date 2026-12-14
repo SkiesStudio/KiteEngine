@@ -217,6 +217,26 @@ namespace Kite::Passes {
         std::unordered_map<SharedCustomViewSetKey, nri::DescriptorSet*, SharedCustomViewSetKeyHash> sharedViewSets;
         std::unordered_set<const void*> declaredMainReads;
         std::unordered_set<const void*> declaredStage1Reads;
+        struct SharedCustomCBVKey {
+            ShaderAddress Address{};
+            uint64_t BytesHash = 0ull;
+            size_t ByteSize = 0u;
+            bool operator==(const SharedCustomCBVKey&) const = default;
+        };
+        struct SharedCustomCBVKeyHash {
+            size_t operator()(const SharedCustomCBVKey& k) const noexcept {
+                size_t h = std::hash<uint64_t>{}(k.BytesHash);
+                h ^= std::hash<uint32_t>{}(k.Address.RegisterSpace) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint32_t>{}(k.Address.RegisterIndex) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<size_t>{}(k.ByteSize) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                return h;
+            }
+        };
+        struct SharedCustomCBVEntry {
+            std::vector<uint8_t> Bytes;
+            nri::Descriptor* CBV = nullptr;
+        };
+        std::unordered_map<SharedCustomCBVKey, std::vector<SharedCustomCBVEntry>, SharedCustomCBVKeyHash> sharedCustomCBVs;
 
         for (auto& item : queue) {
             item.Stage1PreparedPipeline = nullptr;
@@ -492,15 +512,60 @@ namespace Kite::Passes {
                             buffers.push_back({"SkinnedDrawConstants", ShaderAddress{0, 10}, std::move(bytes)});
                         }
                     }
-                    resource.ConstantBuffers.resize(buffers.size());
+                    std::array<nri::Descriptor*, 8> inlineBufferCBVs{};
+                    std::vector<nri::Descriptor*> overflowBufferCBVs;
+                    std::span<nri::Descriptor*> resolvedBufferCBVs;
+                    if (buffers.size() <= inlineBufferCBVs.size()) {
+                        resolvedBufferCBVs = std::span<nri::Descriptor*>(inlineBufferCBVs.data(), buffers.size());
+                    } else {
+                        overflowBufferCBVs.assign(buffers.size(), nullptr);
+                        resolvedBufferCBVs = overflowBufferCBVs;
+                    }
+                    struct PendingCBVCache {
+                        SharedCustomCBVKey Key;
+                        size_t BufferIndex = 0u;
+                        nri::Descriptor* CBV = nullptr;
+                    };
+                    std::vector<PendingCBVCache> pendingCBVs;
+                    pendingCBVs.reserve(buffers.size());
+                    size_t ownBufferCount = 0u;
                     for (size_t i = 0; i < buffers.size(); ++i) {
-                        const auto size = (buffers[i].Bytes.size() + 255u) & ~size_t(255u);
-                        auto& buffer = resource.ConstantBuffers[i];
+                        const auto& srcBytes = buffers[i].Bytes;
+                        uint64_t bytesHash = 14695981039346656037ull;
+                        for (uint8_t b : srcBytes) {
+                            bytesHash = (bytesHash ^ b) * 1099511628211ull;
+                        }
+                        const SharedCustomCBVKey cbvKey{ buffers[i].Address, bytesHash, srcBytes.size() };
+                        nri::Descriptor* sharedCBV = nullptr;
+                        if (auto cbvIt = sharedCustomCBVs.find(cbvKey); cbvIt != sharedCustomCBVs.end()) {
+                            for (const auto& entry : cbvIt->second) {
+                                if (entry.Bytes.size() == srcBytes.size() &&
+                                    (srcBytes.empty() || std::memcmp(entry.Bytes.data(), srcBytes.data(), srcBytes.size()) == 0)) {
+                                    sharedCBV = entry.CBV;
+                                    break;
+                                }
+                            }
+                        }
+                        if (sharedCBV) {
+                            resolvedBufferCBVs[i] = sharedCBV;
+                            continue;
+                        }
+                        if (ownBufferCount >= resource.ConstantBuffers.size()) {
+                            resource.ConstantBuffers.resize(ownBufferCount + 1u);
+                        }
+                        const auto size = (srcBytes.size() + 255u) & ~size_t(255u);
+                        auto& buffer = resource.ConstantBuffers[ownBufferCount++];
                         if ((!buffer.IsValid() || buffer.GetDesc().Size < size) &&
                             !buffer.Init(RHIBufferDesc::Constant(size, RHIMemoryLocation::HostUpload, "CustomMaterialBuffer"))) {
                             return false;
                         }
-                        if (!buffer.UpdateData(buffers[i].Bytes.data(), buffers[i].Bytes.size())) return false;
+                        if (!buffer.UpdateData(srcBytes.data(), srcBytes.size())) return false;
+                        nri::Descriptor* cbv = buffer.GetCBV();
+                        resolvedBufferCBVs[i] = cbv;
+                        pendingCBVs.push_back({ cbvKey, i, cbv });
+                    }
+                    if (resource.ConstantBuffers.size() > ownBufferCount) {
+                        resource.ConstantBuffers.resize(ownBufferCount);
                     }
                     if ((useBindlessGraph || prepUseBindless) && !item.TextureRequests.empty()) {
                         if ((!resource.BindlessIndicesCB.IsValid() || resource.BindlessIndicesCB.GetDesc().Size < 256u) &&
@@ -622,6 +687,9 @@ namespace Kite::Passes {
                                 setsSpan[setIndex] = newSet;
                             }
                             auto* set = setsSpan[setIndex];
+                            std::array<RHIDescriptorPool::RHISingleDescriptorRangeUpdate, 32> inlineUpdates{};
+                            std::vector<RHIDescriptorPool::RHISingleDescriptorRangeUpdate> overflowUpdates;
+                            size_t updateCount = 0u;
                             for (size_t rangeIndex = 0; rangeIndex < description.Ranges.size(); ++rangeIndex) {
                                 const auto& range = description.Ranges[rangeIndex];
                                 nri::Descriptor* descriptor = nullptr;
@@ -631,7 +699,7 @@ namespace Kite::Passes {
                                         descriptor = resource.DecalReceiverCB.GetCBV();
                                     } else {
                                         for (size_t i = 0; i < buffers.size(); ++i) {
-                                            if (buffers[i].Address == address) descriptor = resource.ConstantBuffers[i].GetCBV();
+                                            if (buffers[i].Address == address) descriptor = resolvedBufferCBVs[i];
                                         }
                                     }
                                     if (!descriptor && targetUsesBindless && address == ShaderAddress{0, 3}) {
@@ -746,10 +814,24 @@ namespace Kite::Passes {
                                     }
                                 }
                                 if (!descriptor || range.descriptorNum != 1) return false;
-                                const bool updated = (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER)
-                                    ? customPool->UpdateStructuredBuffer(set, static_cast<uint32_t>(rangeIndex), 0, descriptor)
-                                    : customPool->UpdateTexture(set, static_cast<uint32_t>(rangeIndex), 0, descriptor);
-                                if (!updated) return false;
+                                if (updateCount < inlineUpdates.size() && overflowUpdates.empty()) {
+                                    inlineUpdates[updateCount++] = { static_cast<uint32_t>(rangeIndex), descriptor };
+                                } else {
+                                    if (overflowUpdates.empty()) {
+                                        overflowUpdates.assign(inlineUpdates.begin(), inlineUpdates.begin() + updateCount);
+                                    }
+                                    overflowUpdates.push_back({ static_cast<uint32_t>(rangeIndex), descriptor });
+                                    ++updateCount;
+                                }
+                            }
+                            if (updateCount > 0u) {
+                                const std::span<const RHIDescriptorPool::RHISingleDescriptorRangeUpdate> updatesSpan =
+                                    overflowUpdates.empty()
+                                        ? std::span<const RHIDescriptorPool::RHISingleDescriptorRangeUpdate>(inlineUpdates.data(), updateCount)
+                                        : std::span<const RHIDescriptorPool::RHISingleDescriptorRangeUpdate>(overflowUpdates.data(), overflowUpdates.size());
+                                if (!customPool->UpdateSingleDescriptorRanges(set, updatesSpan)) {
+                                    return false;
+                                }
                             }
                             if (cacheSpace1AfterPopulate) {
                                 m_CustomSpace1Sets[pendingSpace1RingSlot][pendingSpace1Key] = set;
@@ -792,8 +874,11 @@ namespace Kite::Passes {
                                 !graph.DeclareRead(kStage1PassName, resource.BindlessIndicesCB.GetCBV())) {
                                 return false;
                             }
-                            for (const auto& buffer : resource.ConstantBuffers) {
-                                if (!graph.DeclareRead(kStage1PassName, buffer.GetCBV())) return false;
+                            for (nri::Descriptor* cbv : resolvedBufferCBVs) {
+                                if (cbv && declaredStage1Reads.insert(cbv).second &&
+                                    !graph.DeclareRead(kStage1PassName, cbv)) {
+                                    return false;
+                                }
                             }
                             for (auto* set : resource.Stage1Sets) {
                                 if (declaredStage1Reads.insert(set).second && !graph.DeclareRead(kStage1PassName, set)) {
@@ -850,13 +935,20 @@ namespace Kite::Passes {
                         !graph.DeclareRead(passName, resource.BindlessIndicesCB.GetCBV())) {
                         return false;
                     }
-                    for (const auto& buffer : resource.ConstantBuffers) {
-                        if (!graph.DeclareRead(passName, buffer.GetCBV())) return false;
+                    for (nri::Descriptor* cbv : resolvedBufferCBVs) {
+                        if (cbv && declaredMainReads.insert(cbv).second &&
+                            !graph.DeclareRead(passName, cbv)) {
+                            return false;
+                        }
                     }
                     for (auto* set : resource.Sets) {
                         if (declaredMainReads.insert(set).second && !graph.DeclareRead(passName, set)) return false;
                     }
-                    return item.PipelineLease.IsLive();
+                    if (!item.PipelineLease.IsLive()) return false;
+                    for (const auto& pending : pendingCBVs) {
+                        sharedCustomCBVs[pending.Key].push_back({ buffers[pending.BufferIndex].Bytes, pending.CBV });
+                    }
+                    return true;
                 };
 
                 const size_t savedCustomCursor = m_CustomDrawCursor;

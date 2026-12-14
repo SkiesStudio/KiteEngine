@@ -188,6 +188,21 @@ namespace Kite::RHI {
         KITE_API bool ReplaceDescriptorRangeSpan(const RHIResourceLease& lease, uint32_t range, uint32_t baseSlot,
             std::span<const RHIResourceLease> resources, std::span<const void* const> aliases,
             bool (*nativeUpdate)(void*), void* userData);
+        KITE_API bool ReplaceSingleDescriptorRangesBatch(const RHIResourceLease& lease,
+            std::span<const uint32_t> ranges,
+            std::span<const RHIResourceLease> resources,
+            std::span<const void* const> aliases,
+            bool (*nativeUpdate)(void*), void* userData);
+        static bool CollectValidatedDescriptorBinding(
+            RHIResourceService& svc,
+            const RHIResourceLease& setLease,
+            uint64_t expectedEpoch,
+            uint32_t range,
+            uint32_t slot,
+            const RHIResourceLease& resource,
+            const void* alias,
+            std::vector<std::pair<uint64_t, std::vector<RHIResourceLease>>>& pendingRanges,
+            std::vector<std::pair<uint64_t, std::vector<RHIResourceAccess>>>& pendingAccesses);
         std::shared_ptr<RHIResourceOwner> m_Owner;
     };
 

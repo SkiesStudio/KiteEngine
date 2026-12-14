@@ -554,16 +554,75 @@ namespace Kite::RHI {
         };
         return ReplaceDescriptorRangeSpan(lease, range, baseSlot, resources, aliases, thunk, &nativeUpdate);
     }
+    bool RHIResourceService::CollectValidatedDescriptorBinding(
+        RHIResourceService& svc,
+        const RHIResourceLease& setLease,
+        uint64_t expectedEpoch,
+        uint32_t range,
+        uint32_t slot,
+        const RHIResourceLease& resource,
+        const void* alias,
+        std::vector<std::pair<uint64_t, std::vector<RHIResourceLease>>>& pendingRanges,
+        std::vector<std::pair<uint64_t, std::vector<RHIResourceAccess>>>& pendingAccesses) {
+        if (!resource.IsLive() || resource.GetHandle().Epoch != expectedEpoch) return false;
+        if (range >= setLease.m_Generation->DescriptorRanges.size()) return false;
+        const auto [expected, count] = setLease.m_Generation->DescriptorRanges[range];
+        if (slot >= count) return false;
+
+        const uint64_t key = (static_cast<uint64_t>(range) << 32) | slot;
+        const auto kind = resource.m_Generation->Kind;
+        if (kind != RHIResourceKind::Texture && kind != RHIResourceKind::Buffer &&
+            kind != RHIResourceKind::AccelerationStructure && kind != RHIResourceKind::Sampler &&
+            !(kind == RHIResourceKind::View && resource.m_Generation->ViewAccess)) return false;
+
+        auto accesses = svc.GetAccesses(resource);
+        const bool physical = std::any_of(accesses.begin(), accesses.end(), [](const auto& input) { return input.Texture || input.Buffer; });
+        if ((kind == RHIResourceKind::Sampler && physical) || (kind != RHIResourceKind::Sampler && !physical)) return false;
+        if (physical && !resource.m_Generation->ViewAccess &&
+            (!(resource.m_Generation->NativeTexture || resource.m_Generation->NativeBuffer) ||
+             !resource.m_Generation->Views.contains(alias))) return false;
+
+        bool compatible = false;
+        if (expected == nri::DescriptorType::SAMPLER) compatible = kind == RHIResourceKind::Sampler && !physical;
+        else if (resource.m_Generation->ViewAccess) {
+            const auto& view = *resource.m_Generation->ViewAccess;
+            compatible = expected == nri::DescriptorType::MUTABLE ||
+                (view.Texture && expected == nri::DescriptorType::TEXTURE) ||
+                (view.Buffer && expected == nri::DescriptorType::CONSTANT_BUFFER);
+        } else if (physical) {
+            const auto role = resource.m_Generation->Views.at(alias);
+            if (expected == nri::DescriptorType::TEXTURE) compatible = kind == RHIResourceKind::Texture && role.second == nri::Layout::SHADER_RESOURCE;
+            else if (expected == nri::DescriptorType::STORAGE_TEXTURE) compatible = kind == RHIResourceKind::Texture && role.second == nri::Layout::SHADER_RESOURCE_STORAGE;
+            else if (expected == nri::DescriptorType::CONSTANT_BUFFER) compatible = kind == RHIResourceKind::Buffer && role.first == nri::AccessBits::CONSTANT_BUFFER;
+            else if (expected == nri::DescriptorType::BUFFER || expected == nri::DescriptorType::STRUCTURED_BUFFER)
+                compatible = kind == RHIResourceKind::Buffer && role.first == nri::AccessBits::SHADER_RESOURCE;
+            else if (expected == nri::DescriptorType::STORAGE_BUFFER || expected == nri::DescriptorType::STORAGE_STRUCTURED_BUFFER)
+                compatible = kind == RHIResourceKind::Buffer && role.first == nri::AccessBits::SHADER_RESOURCE_STORAGE;
+            else if (expected == nri::DescriptorType::ACCELERATION_STRUCTURE)
+                compatible = kind == RHIResourceKind::AccelerationStructure && role.first == nri::AccessBits::ACCELERATION_STRUCTURE_READ;
+            else if (expected == nri::DescriptorType::MUTABLE)
+                compatible = (kind == RHIResourceKind::Buffer) || role.second == nri::Layout::SHADER_RESOURCE || role.second == nri::Layout::SHADER_RESOURCE_STORAGE;
+        }
+        if (!compatible) return false;
+        if (const auto view = resource.m_Generation->Views.find(alias); view != resource.m_Generation->Views.end()) {
+            accesses.push_back({resource, resource.m_Generation->NativeTexture,
+                resource.m_Generation->NativeBuffer, view->second.first, view->second.second});
+        }
+        pendingAccesses.emplace_back(key, std::move(accesses));
+        pendingRanges.emplace_back(key, std::vector<RHIResourceLease>{resource});
+        return true;
+    }
+
     bool RHIResourceService::ReplaceDescriptorRangeSpan(const RHIResourceLease& lease, uint32_t range, uint32_t baseSlot, std::span<const RHIResourceLease> resources, std::span<const void* const> aliases, bool (*nativeUpdate)(void*), void* userData) {
         if (resources.size() != aliases.size()) return false;
         if (!nativeUpdate) return false;
-        if (!IsOwnerThread() || !lease.IsLive() || lease.GetHandle().Epoch != GetEpoch() ||
+        const uint64_t expectedEpoch = GetEpoch();
+        if (!IsOwnerThread() || !lease.IsLive() || lease.GetHandle().Epoch != expectedEpoch ||
             lease.m_Generation->Kind != RHIResourceKind::DescriptorSet || IsInUse(lease)) return false;
-        for (const auto& resource : resources) if (!resource.IsLive() || resource.GetHandle().Epoch != GetEpoch()) return false;
         if (resources.size() > UINT32_MAX - baseSlot) return false;
-        if (!lease.m_Generation->ManagedDescriptorSet || range>=lease.m_Generation->DescriptorRanges.size()) return false;
-        const auto [expected,count]=lease.m_Generation->DescriptorRanges[range];
-        if (baseSlot>count || resources.size()>count-baseSlot) return false;
+        if (!lease.m_Generation->ManagedDescriptorSet || range >= lease.m_Generation->DescriptorRanges.size()) return false;
+        const auto count = lease.m_Generation->DescriptorRanges[range].second;
+        if (baseSlot > count || resources.size() > count - baseSlot) return false;
         const bool bypassFaultActive =
             static_cast<bool>(ScopedRHIFault::CurrentHook()) ||
             !IsRHIOperationAllowed("UpdateDescriptorRanges");
@@ -591,45 +650,66 @@ namespace Kite::RHI {
         pendingRanges.reserve(resources.size());
         pendingAccesses.reserve(resources.size());
         for (uint32_t i = 0; i < resources.size(); ++i) {
-            const auto key = (static_cast<uint64_t>(range) << 32) | (baseSlot + i);
-            const auto kind=resources[i].m_Generation->Kind;
-            if (kind!=RHIResourceKind::Texture && kind!=RHIResourceKind::Buffer &&
-                kind!=RHIResourceKind::AccelerationStructure && kind!=RHIResourceKind::Sampler &&
-                !(kind==RHIResourceKind::View && resources[i].m_Generation->ViewAccess)) return false;
-            auto accesses = GetAccesses(resources[i]);
-            const bool physical=std::any_of(accesses.begin(),accesses.end(),[](const auto& input){return input.Texture || input.Buffer;});
-            if ((kind==RHIResourceKind::Sampler && physical) || (kind!=RHIResourceKind::Sampler && !physical)) return false;
-            if (physical && !resources[i].m_Generation->ViewAccess &&
-                (!(resources[i].m_Generation->NativeTexture || resources[i].m_Generation->NativeBuffer) ||
-                    !resources[i].m_Generation->Views.contains(aliases[i]))) return false;
-            bool compatible=false;
-            if (expected==nri::DescriptorType::SAMPLER) compatible=kind==RHIResourceKind::Sampler && !physical;
-            else if (resources[i].m_Generation->ViewAccess) {
-                const auto& view=*resources[i].m_Generation->ViewAccess;
-                compatible=expected==nri::DescriptorType::MUTABLE ||
-                    (view.Texture && expected==nri::DescriptorType::TEXTURE) ||
-                    (view.Buffer && expected==nri::DescriptorType::CONSTANT_BUFFER);
+            if (!CollectValidatedDescriptorBinding(*this, lease, expectedEpoch, range, baseSlot + i, resources[i], aliases[i], pendingRanges, pendingAccesses)) {
+                return false;
             }
-            else if (physical) {
-                const auto role=resources[i].m_Generation->Views.at(aliases[i]);
-                if (expected==nri::DescriptorType::TEXTURE) compatible=kind==RHIResourceKind::Texture && role.second==nri::Layout::SHADER_RESOURCE;
-                else if (expected==nri::DescriptorType::STORAGE_TEXTURE) compatible=kind==RHIResourceKind::Texture && role.second==nri::Layout::SHADER_RESOURCE_STORAGE;
-                else if (expected==nri::DescriptorType::CONSTANT_BUFFER) compatible=kind==RHIResourceKind::Buffer && role.first==nri::AccessBits::CONSTANT_BUFFER;
-                else if (expected==nri::DescriptorType::BUFFER || expected==nri::DescriptorType::STRUCTURED_BUFFER)
-                    compatible=kind==RHIResourceKind::Buffer && role.first==nri::AccessBits::SHADER_RESOURCE;
-                else if (expected==nri::DescriptorType::STORAGE_BUFFER || expected==nri::DescriptorType::STORAGE_STRUCTURED_BUFFER)
-                    compatible=kind==RHIResourceKind::Buffer && role.first==nri::AccessBits::SHADER_RESOURCE_STORAGE;
-                else if (expected==nri::DescriptorType::ACCELERATION_STRUCTURE)
-                    compatible=kind==RHIResourceKind::AccelerationStructure && role.first==nri::AccessBits::ACCELERATION_STRUCTURE_READ;
-                else if (expected==nri::DescriptorType::MUTABLE)
-                    compatible=(kind==RHIResourceKind::Buffer) || role.second==nri::Layout::SHADER_RESOURCE || role.second==nri::Layout::SHADER_RESOURCE_STORAGE;
+        }
+        if (!nativeUpdate(userData)) return false;
+        for (size_t idx = 0; idx < pendingRanges.size(); ++idx) {
+            const uint64_t key = pendingRanges[idx].first;
+            lease.m_Generation->Ranges[key] = std::move(pendingRanges[idx].second);
+            lease.m_Generation->RangeAliases[key] = aliases[idx];
+        }
+        for (auto& [key, vals] : pendingAccesses) lease.m_Generation->RangeAccesses[key] = std::move(vals);
+        lease.m_Generation->AccessCacheValid = false;
+        lease.m_Generation->UniqueDepsCacheValid = false;
+        lease.m_Generation->CachedAccesses.clear();
+        lease.m_Generation->CachedAccessBuffers.clear();
+        lease.m_Generation->CachedUniqueDeps.clear();
+        return true;
+    }
+
+    bool RHIResourceService::ReplaceSingleDescriptorRangesBatch(const RHIResourceLease& lease,
+                                                                std::span<const uint32_t> ranges,
+                                                                std::span<const RHIResourceLease> resources,
+                                                                std::span<const void* const> aliases,
+                                                                bool (*nativeUpdate)(void*), void* userData) {
+        if (ranges.size() != resources.size() || resources.size() != aliases.size() || ranges.empty()) return false;
+        if (!nativeUpdate) return false;
+        const uint64_t expectedEpoch = GetEpoch();
+        if (!IsOwnerThread() || !lease.IsLive() || lease.GetHandle().Epoch != expectedEpoch ||
+            lease.m_Generation->Kind != RHIResourceKind::DescriptorSet || IsInUse(lease)) return false;
+        if (!lease.m_Generation->ManagedDescriptorSet) return false;
+        const bool bypassFaultActive =
+            static_cast<bool>(ScopedRHIFault::CurrentHook()) ||
+            !IsRHIOperationAllowed("UpdateDescriptorRanges");
+        if (!bypassFaultActive) {
+            bool allMatch = true;
+            for (size_t i = 0; i < ranges.size(); ++i) {
+                const auto key = static_cast<uint64_t>(ranges[i]) << 32;
+                const auto rangeIt = lease.m_Generation->Ranges.find(key);
+                const auto aliasIt = lease.m_Generation->RangeAliases.find(key);
+                if (rangeIt == lease.m_Generation->Ranges.end() ||
+                    rangeIt->second.size() != 1u ||
+                    rangeIt->second.front().GetHandle() != resources[i].GetHandle() ||
+                    aliasIt == lease.m_Generation->RangeAliases.end() ||
+                    aliasIt->second != aliases[i]) {
+                    allMatch = false;
+                    break;
+                }
             }
-            if (!compatible) return false;
-            if (const auto view = resources[i].m_Generation->Views.find(aliases[i]); view != resources[i].m_Generation->Views.end())
-                accesses.push_back({resources[i], resources[i].m_Generation->NativeTexture,
-                    resources[i].m_Generation->NativeBuffer, view->second.first, view->second.second});
-            pendingAccesses.emplace_back(key, std::move(accesses));
-            pendingRanges.emplace_back(key, std::vector<RHIResourceLease>{resources[i]});
+            if (allMatch) {
+                return true;
+            }
+        }
+        std::vector<std::pair<uint64_t, std::vector<RHIResourceLease>>> pendingRanges;
+        std::vector<std::pair<uint64_t, std::vector<RHIResourceAccess>>> pendingAccesses;
+        pendingRanges.reserve(ranges.size());
+        pendingAccesses.reserve(ranges.size());
+        for (size_t i = 0; i < ranges.size(); ++i) {
+            if (!CollectValidatedDescriptorBinding(*this, lease, expectedEpoch, ranges[i], 0u, resources[i], aliases[i], pendingRanges, pendingAccesses)) {
+                return false;
+            }
         }
         if (!nativeUpdate(userData)) return false;
         for (size_t idx = 0; idx < pendingRanges.size(); ++idx) {
