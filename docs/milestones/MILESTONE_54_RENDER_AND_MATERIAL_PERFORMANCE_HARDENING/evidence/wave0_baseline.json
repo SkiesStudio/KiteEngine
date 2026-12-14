@@ -1,0 +1,136 @@
+{
+  "milestone": "M54",
+  "phase": 83,
+  "wave": "Wave0",
+  "revision": "c58eddf5",
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 3070",
+    "os": "Windows 11 Pro 10.0.26300",
+    "driver": "32.0.16.1088",
+    "cpu": "Core i5-13400 (16 logical processors)",
+    "backend_sandbox": "Direct3D 12"
+  },
+  "frozen_targets": {
+    "m50_p95_ms": 16.67,
+    "m50_p99_ms": 25.0,
+    "m50_pump_p99_ms": 2.0,
+    "m50_frames_over_50ms": 0,
+    "terrain_prep_ms": 0.55,
+    "terrain_added_chunk_custom_desc_delta": 0,
+    "transient_vram_savings_min": 0.30,
+    "rvt_8layer_1440p_opaque_gpu_ms": 1.0
+  },
+  "workloads": {
+    "m50_open_world_1080p": {
+      "source": "docs/reviews/M50_OPEN_WORLD_SCORECARD.md",
+      "source_revision": "2c5c2934",
+      "resolution": "1920x1080",
+      "d3d12_median": {
+        "frame_p50_ms": 21.25,
+        "frame_p95_ms": 29.11,
+        "frame_p99_ms": 31.87,
+        "max_ms": 50.21,
+        "gpu_p95_ms": 10.62,
+        "pump_p99_ms": 2.56,
+        "over_50ms_frames": 1
+      },
+      "vulkan_median": {
+        "frame_p50_ms": 20.85,
+        "frame_p95_ms": 31.41,
+        "frame_p99_ms": 33.86,
+        "max_ms": 39.51,
+        "gpu_p95_ms": 10.24,
+        "pump_p99_ms": 2.69,
+        "over_50ms_frames": 0
+      },
+      "extraction_p95_range_ms": [9.13, 11.91],
+      "revisit_extraction_spike_ms": [30.26, 30.57]
+    },
+    "sandbox_no_terrain": {
+      "resolution": "1103x579",
+      "frames": 60,
+      "wall_ms": { "avg": 3.769, "p95": 4.278 },
+      "fps_avg": 265.4,
+      "gpu_ms": { "avg": 2.200 },
+      "desc_calls": 256,
+      "desc_ms": 0.186,
+      "passes_ms": {
+        "SurfaceNormalPrepass_cpu": 0.036,
+        "SurfaceNormalPrepass_gpu": 0.047,
+        "OpaqueAndSky_gpu": 0.025
+      }
+    },
+    "sandbox_checkerboard_terrain": {
+      "resolution": "1103x579",
+      "frames": 60,
+      "wall_ms": { "avg": 3.868, "p95": 4.610 },
+      "fps_avg": 258.5,
+      "gpu_ms": { "avg": 2.644 },
+      "desc_calls": 271,
+      "desc_ms": 0.224,
+      "passes_ms": {
+        "SurfaceNormalPrepass_cpu": 0.051,
+        "SurfaceNormalPrepass_gpu": 0.080,
+        "OpaqueAndSky_gpu": 0.011
+      }
+    },
+    "sandbox_flat_2layer_terrain": {
+      "resolution": "1103x579",
+      "frames": 60,
+      "wall_ms": { "avg": 4.954, "p50": 4.829, "p95": 5.610, "p99": 7.009 },
+      "fps_avg": 201.9,
+      "gpu_ms": { "avg": 3.167, "p95": 3.780 },
+      "desc_calls": 271.6,
+      "desc_ms": 0.4021,
+      "mean_luma": [0.553351, 0.553343, 0.553386],
+      "scopes_ms": {
+        "RenderWorker::MainView": 4.6521,
+        "RHI::DescriptorUpdate": 0.4021,
+        "Scene::Extract": 0.0842,
+        "Scene::Extract::Meshes": 0.0072,
+        "Scene::Extract::ProceduralAndFoliage": 0.0651,
+        "Scene::Extract::SkeletalAndVFX": 0.0014,
+        "DrawList::BuildQueues": 0.1133,
+        "DrawList::PrepareQueueResources": 0.3604,
+        "RenderGraph::ScheduleTransientLifetimes": 0.0
+      },
+      "passes_ms": {
+        "SurfaceNormalPrepass_cpu": 0.060,
+        "SurfaceNormalPrepass_gpu": 0.082,
+        "OpaqueAndSky_cpu": 0.082,
+        "OpaqueAndSky_gpu": 0.696,
+        "VisBufferDAGSelect_gpu": 0.152,
+        "CascadedShadows_gpu": 0.265
+      }
+    },
+    "sandbox_sculpted_2layer_terrain": {
+      "resolution": "1103x579",
+      "frames": 60,
+      "wall_ms": { "avg": 5.429, "p50": 5.190, "p95": 6.915, "p99": 7.365 },
+      "fps_avg": 184.2,
+      "gpu_ms": { "avg": 3.774, "p95": 4.487 },
+      "desc_calls": 271.2,
+      "desc_ms": 0.4613,
+      "mean_luma": [0.543011, 0.543010, 0.543040],
+      "scopes_ms": {
+        "RenderWorker::MainView": 5.1060,
+        "RHI::DescriptorUpdate": 0.4613,
+        "Scene::Extract": 0.0911,
+        "Scene::Extract::Meshes": 0.0079,
+        "Scene::Extract::ProceduralAndFoliage": 0.0700,
+        "Scene::Extract::SkeletalAndVFX": 0.0016,
+        "DrawList::BuildQueues": 0.1159,
+        "DrawList::PrepareQueueResources": 0.4183,
+        "RenderGraph::ScheduleTransientLifetimes": 0.0
+      },
+      "passes_ms": {
+        "SurfaceNormalPrepass_cpu": 0.067,
+        "SurfaceNormalPrepass_gpu": 0.090,
+        "OpaqueAndSky_cpu": 0.089,
+        "OpaqueAndSky_gpu": 1.172,
+        "VisBufferDAGSelect_gpu": 0.154,
+        "CascadedShadows_gpu": 0.269
+      }
+    }
+  }
+}

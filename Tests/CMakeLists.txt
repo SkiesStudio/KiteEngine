@@ -4340,3 +4340,21 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(M52ExportAndShippingTests_GPU PROPERTIES LABELS "m52;material;cooker;gpu;validation" TIMEOUT 360 RUN_SERIAL TRUE)
+
+add_executable(KiteM54PerformanceContractsTests
+    src/Test_M54PerformanceContracts.cpp
+)
+target_link_libraries(KiteM54PerformanceContractsTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteM54PerformanceContractsTests PRIVATE KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM54PerformanceContractsTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM54PerformanceContractsTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM54PerformanceContractsTests
+    COMMAND KiteM54PerformanceContractsTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM54PerformanceContractsTests PROPERTIES LABELS "m54;performance;cpu" TIMEOUT 120)
