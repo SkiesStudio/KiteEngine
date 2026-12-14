@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the milestone plans and technical architecture specifications from **M24 through M53** (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M53`). Earlier completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history. Milestones `M01`–`M49` and `M51` (`Waves 0–9`, Part I + Part II) have published completion reports (see [`ROADMAP.md`](../../ROADMAP.md), [`M49_CLOSURE_REPORT.md`](../reviews/M49_CLOSURE_REPORT.md), and [`M51_CLOSURE_REPORT.md`](../reviews/M51_CLOSURE_REPORT.md)); `M50` is in progress with [measured release blockers](../reviews/M50_OPEN_WORLD_SCORECARD.md). M52 is proposed for material quality, performance recovery and authoring. M53 is proposed for material expression, domains and shading fidelity.
+This directory organizes the milestone plans and technical architecture specifications from **M24 through M54** (`M24`–`M26`, `M28`–`M29E`, `M30`–`M36`, `M36B`, `M37`, `M37B`, `M38`–`M54`). Earlier completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history. Milestones `M01`–`M49` and `M51` (`Waves 0–9`, Part I + Part II) have published completion reports (see [`ROADMAP.md`](../../ROADMAP.md), [`M49_CLOSURE_REPORT.md`](../reviews/M49_CLOSURE_REPORT.md), and [`M51_CLOSURE_REPORT.md`](../reviews/M51_CLOSURE_REPORT.md)); `M50` is in progress with [measured release blockers](../reviews/M50_OPEN_WORLD_SCORECARD.md). M52 is proposed for material quality, performance recovery and authoring. M53 is proposed for material expression, domains and shading fidelity. M54 is proposed for render/material performance hardening, bindless unification, transient VRAM aliasing and terrain RVT.
 
 Each milestone directory owns two canonical planning documents:
 
@@ -9,7 +9,7 @@ Each milestone directory owns two canonical planning documents:
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Tracked Milestone Specifications (`M24`–`M53`)
+## Tracked Milestone Specifications (`M24`–`M54`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
@@ -48,6 +48,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M51 Material System 3.0 · Waves 0–9 delivered · [Scorecard](../reviews/M51_MATERIAL_SYSTEM_SCORECARD.md) · [Closure](../reviews/M51_CLOSURE_REPORT.md) · [Gap review](../reviews/M51_MATERIAL_GAP_REVIEW.md) | 80 | [Plan](MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md) | [Architecture](MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md) |
 | M52 Material quality, performance and authoring · [Closure report](../reviews/M52_CLOSURE_REPORT.md) ([matrix](../reviews/M52_COMPATIBILITY_MATRIX.md), Wave 2 visual review on hold) · 24/24 implementation checkpoints · promotion on hold | 81 | [Plan](MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/PLAN.md) | [Architecture](MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/ARCHITECTURE.md) |
 | M53 Material expression, domains and shading fidelity · Proposed · 0/30 commits | 82 | [Plan](MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/PLAN.md) | [Architecture](MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/ARCHITECTURE.md) |
+| M54 Render & Material Performance Hardening, Bindless Unification & Terrain RVT · Proposed · 0/24 commits | 83 | [Plan](MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/PLAN.md) | [Architecture](MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 

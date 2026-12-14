@@ -1,7 +1,7 @@
 # KiteEngine Master Development Roadmap
 
 This is the canonical master execution roadmap for KiteEngine.
-The engine lifecycle spans **Milestones 01 through 53 (including `29B`, `29C`, `29D`, `29E`, `36B`, and `37B`)**. Each milestone manages its sequential phases or execution checkpoints.
+The engine lifecycle spans **Milestones 01 through 54 (including `29B`, `29C`, `29D`, `29E`, `36B`, and `37B`)**. Each milestone manages its sequential phases or execution checkpoints.
 
 Task checklists, checkpoints and verification criteria live in each milestone's `PLAN.md` under [docs/milestones](docs/milestones/README.md). Its companion `ARCHITECTURE.md` establishes subsystem ownership, data contracts and platform limits.
 
@@ -70,6 +70,7 @@ Task checklists, checkpoints and verification criteria live in each milestone's 
 | **51** | **Material System 3.0** | Waves 0–9 delivered. M51 covers surface relief, terrain sync, Nanite displacement, preview tools, master materials, runtime instances and collections. The original verification covers selected D3D12 and Vulkan workloads. See the [gap review](docs/reviews/M51_MATERIAL_GAP_REVIEW.md) for outstanding visual, performance and workflow checks. | [Plan](docs/milestones/MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md) · [Architecture](docs/milestones/MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md) · [Scorecard](docs/reviews/M51_MATERIAL_SYSTEM_SCORECARD.md) · [Closure Report](docs/reviews/M51_CLOSURE_REPORT.md) |
 | **52** | **Material quality, performance and authoring** | **24/24 implementation checkpoints · Wave 5 verified · promotion on hold (Wave 2 visual review open)** · Phase 81 · 6 waves. Restore correct material inputs, calibrated appearance and frame budgets, layer authoring, streaming residency, compatibility, and Shipping export. | [Plan](docs/milestones/MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/PLAN.md) · [Architecture](docs/milestones/MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/ARCHITECTURE.md) · [Closure Report](docs/reviews/M52_CLOSURE_REPORT.md) · [Compatibility Matrix](docs/reviews/M52_COMPATIBILITY_MATRIX.md) |
 | **53** | **Material expression, domains and shading fidelity** | **Proposed · 0/30 commits** · Phase 82 · 7 waves. Texture objects, custom HLSL, 16-texture budget, Subsurface Profile, Eye, Hair, Single Layer Water and Thin Translucent models, post-process, decal, light function, UI and volume domains. Visual and timing gates build on M52 calibration and instrumentation. | [Plan](docs/milestones/MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/PLAN.md) · [Architecture](docs/milestones/MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/ARCHITECTURE.md) |
+| **54** | **Render & Material Performance Hardening, Bindless Unification & Terrain RVT** | **Proposed · 0/24 commits** · Phase 83 · 6 waves. Delta `SceneExtraction` & time-sliced streaming (`M50` CPU blocker relief), `space9` bindless `Texture2DArray` + persistent custom material SSBO + instanced terrain, `RenderWorker`/transient VRAM aliasing policy convergence, and Terrain Runtime Virtual Texturing (RVT) for 4–8 layer `1440p`/`4K` scaling. | [Plan](docs/milestones/MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/PLAN.md) · [Architecture](docs/milestones/MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/ARCHITECTURE.md) |
 
 ---
 
@@ -163,6 +164,10 @@ flowchart LR
         M51["M51: Material System 3.0<br/>Surface depth, preview and terrain sync"]
         M52["M52: Material quality and performance (24/24, HOLD visual)<br/>Calibration, budgets, layers, streaming and Shipping"]
         M53["M53: Material expression, domains and shading (Proposed)<br/>Custom HLSL, skin, eye, hair and domains"]
+    end
+
+    subgraph Era14 ["Render & Material Performance Hardening & Terrain RVT (M54)"]
+        M54["M54: Render & Material Hardening (Proposed)<br/>Delta Extract, Bindless Custom/Terrain, Aliasing & RVT"]
     end
 
     M01_11 --> M12 --> M13 --> M14 --> M15
@@ -329,6 +334,9 @@ flowchart LR
     M52 --> M53
     M37B -.-> M53
     M48 -.-> M53
+    M50 --> M54
+    M52 --> M54
+    M53 -.-> M54
 ```
 
 ### 2.1. Historical Foundations (Milestones 01 through 11)
@@ -403,6 +411,7 @@ flowchart LR
 - **M51 Material System 3.0** · [Feature closure](docs/reviews/M51_CLOSURE_REPORT.md) at `97ea4d23`. Subsequent preview changes at `c0b50b75` require their own comparison. The published scorecard reports backend agreement and a mixed workload.
 - **M52 Material quality, performance and authoring** · `24/24` implementation checkpoints (`R01`–`R24`) complete in [Closure Report](docs/reviews/M52_CLOSURE_REPORT.md) ([Compatibility Matrix](docs/reviews/M52_COMPATIBILITY_MATRIX.md)); Waves 1, 3, 4 & 5 automated checks passed while [Wave 2](docs/reviews/M52_WAVE2.md) manual visual sign-off remains `HOLD` (`NOT RUN`: interactive GUI walk-through, M51 binary `97ea4d23` diff, AMD/Intel GPUs, matched UE5 comparison). Track M50 release blockers independently.
 - **M53 Material expression, domains and shading fidelity** · [Proposed plan](docs/milestones/MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/PLAN.md). Contracts may start now. Compiler work follows M52 R17, and visual and timing acceptance follows M52 calibration. It cannot clear M50 or M52 blockers.
+- **M54 Render & Material Performance Hardening, Bindless Unification & Terrain RVT** · [Proposed plan](docs/milestones/MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/PLAN.md) · [Architecture](docs/milestones/MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/ARCHITECTURE.md) (`24` commits across `6` waves, `P01`–`P24`, Phase 83): Clears M50 CPU extraction/streaming blockers via delta extraction + `<= 1.5 ms` time-sliced pump + async proxy pre-upload, unifies custom `MaterialGraph` and `Texture2DArray` terrain onto `space9` bindless + persistent material SSBO + instanced terrain draws, aligns `RenderRollout` with live `RenderWorker` & `RenderGraph` v2 non-history transient aliasing (`>= 30%` VRAM savings), and adds budgeted Terrain RVT caching for `O(1)` 4–8 layer `1440p`/`4K` scaling without overlapping M53's expression/domains/shading scope.
 - Each proposed implementation range requires an explicit release. See the [milestone index](docs/milestones/README.md) for the previous numbering.
 
 ---

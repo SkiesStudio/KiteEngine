@@ -1,0 +1,94 @@
+# M54 · Render and Material Performance Hardening, Bindless Unification & Terrain RVT
+
+**Phase 83** · [Roadmap](../../../ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [M50 plan](../MILESTONE_50_OPEN_WORLD_CULLING_STREAMING_AND_STATIC_HLOD/PLAN.md) · [M52 plan](../MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/PLAN.md) · [M53 plan](../MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/PLAN.md)
+
+**Proposed · 0/24 commits.** Milestone 54 systematically eliminates the remaining CPU extraction bottlenecks blocking `M50`, removes the dual-track `space0` descriptor/CBV overhead for custom `MaterialGraph` and Terrain assets via `space9` bindless unification + persistent GPU parameter storage, reconciles `RenderRollout` with live `RenderWorker` and real transient VRAM aliasing, and adds Terrain Runtime Virtual Texturing (RVT) so 4–8 layer terrains scale cleanly to `1440p`/`4K`. It strictly avoids overlapping `M53`'s material domains, custom HLSL, or character/water shading models.
+
+---
+
+## 1. Prerequisites and Execution Order
+
+- **Non-overlap rule:** `M54` owns performance architecture, RHI/RDG resource flow, CPU extraction, bindless material storage, and Terrain RVT caching. Expression nodes, `Domain` schema v2 (`PostProcess`, `Decal`, `LightFunction`, `UI`, `Volume`), and shading models (`SubsurfaceProfile`, `Eye`, `Hair`, `SingleLayerWater`) remain owned by `M53`.
+- **Commit discipline:** Each row (`P01`–`P24`) corresponds to one focused, reviewable local commit with automated CPU/GPU tests registered under `KiteM54*Tests` (labeled `m54` plus `cpu` or `gpu`) verifying D3D12 (DXIL) and Vulkan 1.3 (SPIR-V) parity.
+- **Safety invariants:** Keep `256 B` `GPUInstanceData` byte-locked, keep all D3D12 root signatures `<= 64` DWORDs, keep every C++ `.cpp` translation unit `<= 1,000` lines, and preserve `KTPK` v2 `StrictPackageMode` shipping parity (`0` runtime DXC compiles).
+
+| Wave | Priority | Checkpoints | Commits | Required Outcome |
+|---|---|---|---:|---|
+| **0 · Baselines & Telemetry** | P0 | `P01`–`P03` | 3 | Sub-stage extraction/prep/VRAM scopes, frozen baselines, zero steady-state prep allocs |
+| **1 · Open-World CPU Hardening** | P0 | `P04`–`P08` | 5 | Cached procedural resolve, delta `SceneExtraction`, `<= 1.5 ms` pump cap, async proxy pre-upload, M50 p95 `<= 16.67 ms` |
+| **2 · Bindless & Instanced Terrain** | P0 | `P09`–`P14` | 6 | `space9` `Texture2DArray`, persistent custom material SSBO, root slot binding, 1-draw instanced terrain |
+| **3 · Render Policy & VRAM Aliasing** | P1 | `P15`–`P18` | 4 | Non-history transient aliasing (`>= 30%` VRAM saved), unified `RenderWorker` rollout, `ParallelRecording` gate, `1,000`-frame soak |
+| **4 · Terrain RVT** | P1 | `P19`–`P22` | 4 | `TerrainRVTPagePool`, budgeted dirty-tile baking, `O(1)` RVT `TerrainSplatBlend` fast path (`<= 1.0 ms` @ `1440p` 8-layer) |
+| **5 · Shipping & Closure** | P0 | `P23`–`P24` | 2 | `ShaderPrewarmer`, `5/5` `verify_runtime_export.py`, `KITE_ARCH_CHECK PASS`, scorecard & closure report |
+
+---
+
+## 2. Commits and Acceptance (`P01`–`P24`)
+
+### Wave 0 · Instrumentation & Frozen Baselines (3 Commits)
+
+| ID | Commit Scope | Evidence Required Before Merge |
+|---|---|---|
+| `P01` | Add sub-stage profiler scopes in `SceneExtraction*`, `SceneDrawListBuilder*`, `WorldPartitionSystem`, and `RHISceneRendererPasses_TransientSchedule` separating proxy decode, upload, material resolve, and transient target allocation. | Scopes emit deterministic CSV/Chrome Trace timings in headless `KiteEditor` and M50 traversal runs without changing rendered pixels (`0` visual diff). |
+| `P02` | Freeze pre-M54 machine-readable baselines (`scripts/test_m54.py` + `KiteM54PerformanceContractsTests`) across NoTerrain, Checkerboard, 2-Layer/8-Layer Terrain, and M50 `1080p` traversal on D3D12 & Vulkan. | Baseline JSON recorded with hardware, driver, backend, p50/p95/p99, `Desc` calls, `prep` ms, and transient VRAM bytes; `KiteM54PerformanceContractsTests` passes. |
+| `P03` | Audit and eliminate per-frame heap allocations in steady-state `SceneDrawListBuilder::BuildQueues` / `PrepareQueueResources` and `SceneExtraction` hot loops. | Steady-state `0` avoidable heap allocations measured per frame in hot prep/extraction paths after warmup. |
+
+### Wave 1 · Open-World CPU Extraction & Streaming Hardening (5 Commits)
+
+| ID | Commit Scope | Evidence Required Before Merge |
+|---|---|---|
+| `P04` | Cache `ResolveProceduralMaterialRecord` in [`SceneExtraction_Entities.cpp`](../../../Engine/SceneRendering/src/SceneExtraction_Entities.cpp#L65-L130) by `(MaterialPath, ContentRevision, TextureBindingHash)` eliminating repeated disk inspection and temporary `MaterialComponent::SyncToRHI()`. | `ResolveProceduralMaterialRecord` cache hit rate `>= 99%` on steady frames; procedural terrain/spline material appearance unchanged (`PSNR = 120 dB`). |
+| `P05` | Implement dirty-tracked persistent `RenderMeshInstance` / `RenderMaterialRecord` extraction table in `SceneExtraction` (delta extraction replacing full `15K+`-entity rebuilds). | Delta extraction matches full-scan entity/material IDs bit-for-bit across add/move/remove/re-material edits; static-scene extraction drops cleanly with entity count. |
+| `P06` | Enforce a `<= 1.5 ms/frame` time-sliced budget in `WorldPartitionSystem` / `WorldPartitionSystem_Lifecycle` for incremental entity activation, teardown, and spatial grid updates. | Streaming pump `p99 <= 2.0 ms` under high-speed traversal and cell revisit; zero orphaned entities or missing physics/nav registrations after drain. |
+| `P07` | Pre-decode and upload HLOD proxy meshes/textures asynchronously via `enkiTS` + `AsyncCopyQueue` before publishing cell readiness receipts. | Cell revisit frames show `0` spikes `> 50 ms`; proxy handoff matches reference coverage silhouettes (`IoU = 1.0`). |
+| `P08` | Re-run M50 Open-World `1080p` High Release scorecard on D3D12 & Vulkan + add `KiteM54ExtractionAndStreamingTests`. | Both backends meet `Frame p95 <= 16.67 ms`, `Frame p99 <= 25.0 ms`, `Pump p99 <= 2.0 ms`, `0` frames `> 50 ms`, `0` `[NRI Error]`. |
+
+### Wave 2 · Unified Bindless Custom `MaterialGraph` & Instanced Terrain (6 Commits)
+
+| ID | Commit Scope | Evidence Required Before Merge |
+|---|---|---|
+| `P09` | Extend `RHIBindlessRegistry` (`space9`) with a `Texture2DArray` bindless descriptor table + `1x1x1` fallback at slot `0` across D3D12 & Vulkan. | `<= 64`-DWORD root signatures preserved; bindless array table validates cleanly with NRI Validation ON on both backends. |
+| `P10` | Extend `BindlessEligibility` in `MaterialGraphProgram` and `MaterialGraphRuntime` to route `Texture2DArray`-backed graphs (`M_TerrainSplat`, layered graphs) onto `space9` bindless. | `M_TerrainSplat` compiles and binds on `space9` bindless parity path on DXIL & SPIR-V with zero visual drift (`PSNR >= 45 dB`). |
+| `P11` | Introduce Persistent Custom Material Parameter SSBO (`ByteAddressBuffer`/`StructuredBuffer`) with dirty-slot delta upload, replacing transient per-frame custom CBVs in `SceneDrawListBuilder_SortAndPrepare.cpp`. | Steady-state custom CBV allocation count drops to `0`; live parameter and scalar override mutations update GPU slots cleanly within 1 frame. |
+| `P12` | Pass `MaterialSlotIndex` via root constants / per-instance metadata for bindless custom forward draws, removing per-frame `space0` `DescriptorSet` allocation and `RHIResourceService` validation churn. | `RHI::DescriptorUpdate` calls stay flat when adding custom `MaterialGraph` meshes or terrain chunks; `0` stale descriptor handles across create/edit/destroy. |
+| `P13` | Add instanced draw batching for terrain chunks sharing `M_TerrainSplat` (per-instance `Model` + `ChunkSliceIndex` buffer collapsing `16+` chunk draws into `1` instanced draw in `SurfaceNormalPrepass` & `OpaqueAndSky`). | `16` terrain chunks execute in `1` instanced draw call in both prepass and opaque forward pass with identical depth/normal/color output. |
+| `P14` | Add `KiteM54BindlessMaterialAndTerrainTests` (CPU + D3D12/Vulkan GPU parity + Sandbox `Test.kitescene` benchmark). | `SurfaceNormals` `prep <= 0.55 ms`, `+0` steady-state custom `Desc` calls per added terrain chunk, D3D12 <-> Vulkan `PSNR >= 45 dB`, `0` `[NRI Error]`. |
+
+### Wave 3 · Product Render Policy, Live `RenderWorker` & Transient VRAM Aliasing (4 Commits)
+
+| ID | Commit Scope | Evidence Required Before Merge |
+|---|---|---|
+| `P15` | Migrate eligible non-history intermediate scene render targets in `RHISceneRendererPasses_TransientSchedule.cpp` to `RenderGraph` v2 placed/aliased transient memory. | `MemoryTelemetry` proves `>= 30%` reduction in transient target VRAM peak at `1080p` and `1440p` on D3D12 & Vulkan with `PSNR = 120 dB` output identity. |
+| `P16` | Reconcile [`RenderRollout.cpp`](../../../Engine/SceneRendering/src/RenderRollout.cpp) with M37B's live pipelined `RenderWorker` default across `KiteEditor` and `KiteRuntime`, keeping `--sync-render` as the deterministic opt-out fallback. | Both pipelined default and `--sync-render` modes start cleanly, update resize/DPI/ImGui safely, and report accurate `RENDER_PRODUCT_POLICY` telemetry. |
+| `P17` | Evaluate `ParallelCommandRecording` on post-Wave 1–2 Open-World `1080p`: enable scoped parallel recording if `CommandRecordMs p95 > 2.0 ms`, otherwise retire dead `ParallelRecording` policy scaffolding cleanly. | Measured A/B `CommandRecordMs` archive justifies either activation or removal with zero half-wired policy flags left behind. |
+| `P18` | Add `KiteM54RenderPolicyAndAliasingTests` + run `1,000`-frame D3D12/Vulkan soak and `ScopedRHIFault` `DEVICE_LOST` recovery with aliasing + `RenderWorker` enabled. | `0` `[NRI Error]`, `0 B` VRAM delta over 1,000 frames, clean `DeviceEpoch` recovery after injected fault. |
+
+### Wave 4 · Terrain Runtime Virtual Texturing (RVT) (4 Commits)
+
+| ID | Commit Scope | Evidence Required Before Merge |
+|---|---|---|
+| `P19` | Implement `TerrainRVTPagePool` (LWC camera-centered virtual page tables + LRU physical `Albedo/Roughness` and `Normal/ORM` atlases) mirroring VSM/`VirtualSplatPagePool` residency discipline. | Unit + GPU residency tests pass page allocation, LRU eviction, LWC origin rebase (`±50 km`), and `0` VRAM growth over camera orbits. |
+| `P20` | Implement budgeted per-frame dirty/new RVT page splat baking pass and hook M33/M43 sculpt strokes and spline carves to invalidate touched RVT tile bounds. | Max bake budget per frame respected (`<= 1.5 ms`); live sculpt/carve updates terrain pixels cleanly within budgeted frames. |
+| `P21` | Add `O(1)` RVT cache sampling fast path to `TerrainSplatBlend` in [`BuiltinMaterialLowerings.cpp`](../../../Engine/Asset/src/BuiltinMaterialLowerings.cpp) with automatic seamless fallback to direct splat when uncached or disabled. | Visual parity (`PSNR >= 40 dB`) between direct 8-layer splat and cached RVT; zero black/stale tiles on rapid camera cuts. |
+| `P22` | Add `KiteM54TerrainRVTTests` (CPU + D3D12/Vulkan GPU parity + 8-layer `1440p` Terrain benchmark). | 8-layer `1440p` Terrain `OpaqueAndSky` GPU `<= 1.0 ms` in steady state on RTX 3070 D3D12 & Vulkan; `0` `[NRI Error]`. |
+
+### Wave 5 · Shipping Integration & Closure (2 Commits)
+
+| ID | Commit Scope | Evidence Required Before Merge |
+|---|---|---|
+| `P23` | Register `ShaderPrewarmer::AuditM54HardeningShaders`, verify `python scripts/check_architecture.py --root .`, run `verify_runtime_export.py` (`5/5` `StrictPackageMode`), and verify pre-M54 legacy scenes. | `KITE_ARCH_CHECK PASS` (`0` violations), every `.cpp` TU `<= 1,000` lines, `5/5` Shipping export cases pass with `0` runtime DXC compiles, legacy scenes unchanged. |
+| `P24` | Publish `docs/reviews/M54_PERFORMANCE_HARDENING_SCORECARD.md` and `docs/reviews/M54_CLOSURE_REPORT.md` indexing all `P01`–`P23` commits, before/after tables, and explicit `NOT RUN` ledger items. | All 24 checkpoints checked with commit SHAs and artifacts; `ROADMAP.md` and [`docs/milestones/README.md`](../README.md) promoted cleanly. |
+
+---
+
+## 3. Promotion Checklist
+
+- [ ] **Open-World Pacing** — M50 `1080p` High traversal meets `p95 <= 16.67 ms`, `p99 <= 25.0 ms`, `pump p99 <= 2.0 ms`, `0` frames `> 50 ms` on D3D12 & Vulkan.
+- [ ] **Material & Terrain Cost** — Textured Terrain `prep <= 0.55 ms`, `+0` custom `Desc` per chunk, 8-layer `1440p` RVT `OpaqueAndSky <= 1.0 ms`.
+- [ ] **VRAM & Rollout Policy** — Transient aliasing saves `>= 30%` non-history VRAM; `RenderRollout` reflects live product configuration with `0` dead flags.
+- [ ] **Compatibility & Shipping** — `check_architecture.py` `0` violations, `TU <= 1,000` lines, `5/5` `verify_runtime_export.py`, `1,000`-frame zero-leak D3D12/Vulkan soaks pass; manual GUI / untested GPU vendors marked `NOT RUN` if absent.
+
+## 4. Out of Scope (Owned Elsewhere)
+
+- Material domains (`DeferredDecal` graphs, `PostProcess`, `LightFunction`, `UI`, `Volume`), `TextureObject`, `Custom HLSL`, `SubsurfaceProfile`, `Eye`, `Hair`, `SingleLayerWater`, and `ShaderComplexity` view mode remain in **`M53`**.
+- Manual artist visual sign-off for `M52 Wave 2` remains tracked independently in [`M52_CLOSURE_REPORT.md`](../../reviews/M52_CLOSURE_REPORT.md).
