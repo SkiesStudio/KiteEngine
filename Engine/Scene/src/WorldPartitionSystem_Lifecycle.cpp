@@ -106,6 +106,7 @@ namespace {
 }
 
 std::shared_ptr<const WorldProxyInput> WorldStream::ProxyFor(uint64_t id) const {
+    if (m->ProxyMembers.empty() || !m->ProxyMembers.contains(id)) return {};
     auto it = m->Owners.find(id);
     if (it == m->Owners.end() || !Ready(it->second,false) || m->Journal.contains(id)) return {};
     auto& slot = m->Slots.at(it->second);
@@ -148,6 +149,9 @@ bool WorldStream::Impl::Prepare(WorldCellKey key, Slot& slot) {
         slot.Groups.push_back(std::move(group));
     }
     for (auto& [id, record] : records) Owners.emplace(id, key);
+    if (slot.Proxy) {
+        for (const auto& [authoredId, _] : slot.Proxy->Authored) ProxyMembers.insert(authoredId);
+    }
     slot.Status.State = slot.Groups.empty() ? WorldState::Resident : WorldState::Activating;
     return true;
 }
@@ -201,12 +205,12 @@ bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group, bool
         auto parent = slot.Records.Entities.at(id).Parent;
         if (!parent) continue;
         auto entity = Owner->GetEntityByUUID(UUID(id));
-        auto& h = live.get_or_emplace<HierarchyComponent>(entity);
+        auto& h = live.get<HierarchyComponent>(entity);
         const auto& from = stage.GetEntityByUUID(UUID(id)).GetComponent<HierarchyComponent>();
         h.InheritScale = from.InheritScale;
         h.InheritTransform = from.InheritTransform;
         entity.SetParent(Owner->GetEntityByUUID(UUID(parent)), false);
-        if (entity.GetComponent<HierarchyComponent>().Parent != group.Handles.at(parent)) return false;
+        if (h.Parent != group.Handles.at(parent)) return false;
     }
     // UUID order can link a descendant before its ancestors. Once all links
     // exist, each leaf refreshes its whole path, including a standalone root.
@@ -268,6 +272,9 @@ void WorldStream::Impl::Rollback(Slot& slot) {
     for (auto it = slot.Groups.rbegin(); it != slot.Groups.rend(); ++it) Remove(*it, dummyPhysicsChanged);
     if (slot.Status.State != WorldState::Staged)
         for (auto& group : slot.Groups) for (auto id : group.Ids) Owners.erase(id);
+    if (slot.Proxy) {
+        for (const auto& [authoredId, _] : slot.Proxy->Authored) ProxyMembers.erase(authoredId);
+    }
     slot.Groups.clear();
     slot.Published = 0;
 }

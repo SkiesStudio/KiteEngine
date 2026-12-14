@@ -2,6 +2,7 @@
 #include <Kite/WorldStream.hpp>
 #include <Kite/JobSystem.hpp>
 #include <chrono>
+#include <unordered_set>
 
 namespace Kite {
 struct WorldStream::Impl {
@@ -56,6 +57,7 @@ struct WorldStream::Impl {
     bool Overlay(WorldCellKey key, Slot& slot);
     Scene* Owner = nullptr;
     std::map<uint64_t, WorldCellKey> Owners;
+    std::unordered_set<uint64_t> ProxyMembers;
     bool Prepare(WorldCellKey key, Slot& slot);
     bool Publish(WorldCellKey key, Slot& slot, Group& group, bool& outPhysicsChanged);
     void Remove(Group& group, bool& outPhysicsChanged);

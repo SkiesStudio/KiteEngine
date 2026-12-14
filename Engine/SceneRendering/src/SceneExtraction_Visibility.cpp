@@ -18,7 +18,7 @@ namespace Kite::Detail::SceneExtract {
             IsEntityVisible(reg, e, m_Gameplay) && PassesCullingMask(reg, e, m_Options.CullingMask);
     }
 
-    SpatialMeshEntry MeshVisibilityQuery::Prepare(entt::entity e, const MeshInstance3D& mesh) {
+    SpatialMeshEntry MeshVisibilityQuery::Prepare(entt::entity e, const TransformComponent& tc, const MeshInstance3D& mesh) {
         SpatialMeshEntry item;
         if (m_Options.EditorSelection == static_cast<uint32_t>(e) ||
             (m_Options.SelectedEntities && m_Options.SelectedEntities->contains(static_cast<uint32_t>(e))))
@@ -33,10 +33,9 @@ namespace Kite::Detail::SceneExtract {
         // Re-read geometry and presentation poses at extraction time. An
         // unresolved material or procedural bound must not become a point.
         if (!m_Motion.HasAnyRigOrSocket && !m_Motion.HasTransformHistory && m_EntityCache) {
-            if (const auto* tc = reg.try_get<TransformComponent>(e)) {
-                auto* slotPtr = const_cast<EntityExtractSlot*>(
-                    AcquireOrUpdateStaticEntityExtractSlot(scene, reg, e, *tc, mesh, *m_EntityCache));
-                if (slotPtr) {
+            auto* slotPtr = const_cast<EntityExtractSlot*>(
+                AcquireOrUpdateStaticEntityExtractSlot(scene, reg, e, tc, mesh, m_TransformsUpToDate, *m_EntityCache));
+            if (slotPtr) {
                     if (!slotPtr->HasValidLocalBounds || mesh.MaxWPOExtent < 0 || !std::isfinite(mesh.MaxWPOExtent)) {
                         return keep();
                     }
@@ -79,7 +78,6 @@ namespace Kite::Detail::SceneExtract {
                     slotPtr->CachedBoundsMax = item.Bounds.Max;
                     slotPtr->HasCachedSpatialBounds = true;
                     return item;
-                }
             }
         }
         glm::vec3 localMin{}, localMax{};
@@ -112,9 +110,10 @@ namespace Kite::Detail::SceneExtract {
 
     MeshVisibilityQuery::MeshVisibilityQuery(const SceneExtractionOptions& options,
             const PresentationMotionResolver& motion, bool gameplay, const glm::mat4* clipZO,
-            RenderWorld& world, TrackedTempArena& scratch, SceneExtractionMaterialCache* entityCache)
+            RenderWorld& world, TrackedTempArena& scratch, SceneExtractionMaterialCache* entityCache,
+            bool transformsUpToDate)
         : m_Options(options), m_Motion(motion), m_Stats(world.MeshExtraction), m_EntityCache(entityCache),
-          m_Gameplay(gameplay), m_Views(options.MeshViews) {
+          m_Gameplay(gameplay), m_TransformsUpToDate(transformsUpToDate), m_Views(options.MeshViews) {
         const auto* settings = options.Settings;
         const bool enabled = settings && settings->EnableSpatialGridExtraction;
         if (m_Views.empty()) {
@@ -139,20 +138,27 @@ namespace Kite::Detail::SceneExtract {
         const size_t threshold = std::max(0, settings->SpatialGridExtractionThreshold);
         if (hint <= threshold) return;
         const size_t count = std::clamp<size_t>(hint / 8, 16, 16384);
-        const size_t bytes = hint * sizeof(SpatialMeshEntry) + count * sizeof(SpatialMeshBucket);
+        const size_t bytes = hint * (sizeof(SpatialMeshEntry) + sizeof(entt::entity)) + count * sizeof(SpatialMeshBucket);
         const size_t available = scratch.CapacityBytes() - scratch.UsedBytes();
-        if (hint >= UINT32_MAX || bytes + 2 * alignof(std::max_align_t) > std::min(available, options.MeshScratchBudget)) {
+        if (hint >= UINT32_MAX || bytes + 3 * alignof(std::max_align_t) > std::min(available, options.MeshScratchBudget)) {
             m_Stats.ScratchFallback = true;
             return;
         }
         const auto start = Clock::now();
         const auto initial = scratch.UsedBytes();
         auto* entries = scratch.AllocateArray<SpatialMeshEntry>(hint);
+        auto* entities = scratch.AllocateArray<entt::entity>(hint);
         for (auto e : meshes) {
             const auto& mesh = meshes.get<MeshInstance3D>(e);
-            if (Eligible(e, mesh)) entries[m_Stats.Active++] = Prepare(e, mesh);
+            if (Eligible(e, mesh)) {
+                entries[m_Stats.Active] = Prepare(e, meshes.get<TransformComponent>(e), mesh);
+                entities[m_Stats.Active] = e;
+                ++m_Stats.Active;
+            }
         }
         m_Entries = { entries, m_Stats.Active };
+        m_Entities = { entities, m_Stats.Active };
+        m_Prepared = true;
         const auto built = Clock::now();
         if (m_Stats.Active > threshold) {
             auto* buckets = scratch.AllocateArray<SpatialMeshBucket>(count);
@@ -167,14 +173,14 @@ namespace Kite::Detail::SceneExtract {
         m_Stats.QueryTimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - built).count();
     }
 
-    uint32_t MeshVisibilityQuery::Next(entt::entity e, const MeshInstance3D& mesh) {
+    uint32_t MeshVisibilityQuery::Next(entt::entity e, const TransformComponent& tc, const MeshInstance3D& mesh) {
         uint32_t mask = UINT32_MAX;
         if (!m_Entries.empty()) {
             mask = m_Entries[m_Index++].Mask;
         } else {
             ++m_Stats.Active;
             if (m_Stats.RequestedMask) {
-                auto item = Prepare(e, mesh);
+                auto item = Prepare(e, tc, mesh);
                 mask = item.Mask | SceneSpatialGrid::QueryViewMask(item.Bounds, m_Motion.ViewOriginD, m_Views);
             }
         }

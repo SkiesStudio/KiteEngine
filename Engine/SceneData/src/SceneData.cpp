@@ -17,11 +17,15 @@ namespace Kite {
             entt::sparse_set PublishedChanges;
             TransformPropagationMetrics Metrics;
             ParallelECS::TransformChangeBuffers Changes;
+            uint32_t SuppressHierarchyDirtyDepth = 0;
             bool HierarchyDirty = true;
             bool ReconciliationEnabled = false;
 
             static void OnTopologyChanged(entt::registry& registry, entt::entity) {
-                registry.ctx().get<TransformPropagationState>().HierarchyDirty = true;
+                auto& propagation = registry.ctx().get<TransformPropagationState>();
+                if (propagation.SuppressHierarchyDirtyDepth == 0) {
+                    propagation.HierarchyDirty = true;
+                }
             }
 
             static void OnLocalChanged(entt::registry& registry, entt::entity entity) {
@@ -29,11 +33,29 @@ namespace Kite {
                 if (!dirty.contains(entity)) dirty.push(entity);
             }
 
+            static void OnTransformConstructed(entt::registry& registry, entt::entity entity) {
+                OnLocalChanged(registry, entity);
+            }
+
             static void OnTransformDestroyed(entt::registry& registry, entt::entity entity) {
                 auto& propagation = registry.ctx().get<TransformPropagationState>();
                 propagation.Dirty.remove(entity);
                 propagation.PublishedChanges.remove(entity);
-                propagation.HierarchyDirty = true;
+                if (propagation.SuppressHierarchyDirtyDepth == 0 &&
+                    registry.all_of<HierarchyComponent>(entity)) {
+                    propagation.HierarchyDirty = true;
+                }
+            }
+        };
+
+        struct ScopedSuppressHierarchyDirty {
+            TransformPropagationState& State;
+            explicit ScopedSuppressHierarchyDirty(entt::registry& registry)
+                : State(registry.ctx().get<TransformPropagationState>()) {
+                ++State.SuppressHierarchyDirtyDepth;
+            }
+            ~ScopedSuppressHierarchyDirty() {
+                if (State.SuppressHierarchyDirtyDepth > 0) --State.SuppressHierarchyDirtyDepth;
             }
         };
     }
@@ -49,7 +71,7 @@ namespace Kite {
         m_Registry.on_construct<IDComponent>().connect<&SceneData::IndexEntityID>();
         m_Registry.on_destroy<IDComponent>().connect<&SceneData::UnindexEntityID>();
         m_Registry.ctx().emplace<TransformPropagationState>();
-        m_Registry.on_construct<TransformComponent>().connect<&TransformPropagationState::OnTopologyChanged>();
+        m_Registry.on_construct<TransformComponent>().connect<&TransformPropagationState::OnTransformConstructed>();
         m_Registry.on_destroy<TransformComponent>().connect<&TransformPropagationState::OnTransformDestroyed>();
         m_Registry.on_update<TransformComponent>().connect<&TransformPropagationState::OnLocalChanged>();
         m_Registry.on_construct<HierarchyComponent>().connect<&TransformPropagationState::OnTopologyChanged>();
@@ -77,7 +99,10 @@ namespace Kite {
         entity.AddComponent<IDComponent>(uuid);
         entity.AddComponent<TagComponent>(name.empty() ? "Entity" : name);
         entity.AddComponent<TransformComponent>();
-        entity.AddComponent<HierarchyComponent>();
+        {
+            ScopedSuppressHierarchyDirty suppress(m_Registry);
+            entity.AddComponent<HierarchyComponent>();
+        }
         entity.AddComponent<EntityStateComponent>();
         entity.AddComponent<LayerComponent>();
         ++m_SceneGeneration;
@@ -158,8 +183,8 @@ namespace Kite {
         entt::entity entityID = (entt::entity)entity;
 
         // 1. Recursive child destruction: make a safe copy of children list before recursion
-        if (entity.HasComponent<HierarchyComponent>()) {
-            auto childrenCopy = entity.GetComponent<HierarchyComponent>().Children;
+        if (m_Registry.all_of<HierarchyComponent>(entityID)) {
+            auto childrenCopy = m_Registry.get<HierarchyComponent>(entityID).Children;
             for (auto childID : childrenCopy) {
                 if (m_Registry.valid(childID) && m_Registry.all_of<HierarchyComponent>(childID) && m_Registry.get<HierarchyComponent>(childID).Parent == entityID) {
                     DestroyEntity(Entity{ childID, this });
@@ -176,8 +201,10 @@ namespace Kite {
         if (notifyExtensions) DestroyExtensions(entity);
 
         // 2. Unlink from parent's children vector if parent exists
-        if (entity.HasComponent<HierarchyComponent>()) {
-            entt::entity parentID = entity.GetComponent<HierarchyComponent>().Parent;
+        bool leafAfterUnlink = true;
+        if (m_Registry.all_of<HierarchyComponent>(entityID)) {
+            const auto& hc = m_Registry.get<HierarchyComponent>(entityID);
+            entt::entity parentID = hc.Parent;
             if (parentID != entt::null && m_Registry.valid(parentID)) {
                 if (m_Registry.all_of<HierarchyComponent>(parentID)) {
                     auto& parentHC = m_Registry.get<HierarchyComponent>(parentID);
@@ -187,9 +214,20 @@ namespace Kite {
                     }
                 }
             }
+            for (auto childID : hc.Children) {
+                if (m_Registry.valid(childID)) {
+                    leafAfterUnlink = false;
+                    break;
+                }
+            }
         }
 
-        m_Registry.destroy(entityID);
+        if (leafAfterUnlink) {
+            ScopedSuppressHierarchyDirty suppress(m_Registry);
+            m_Registry.destroy(entityID);
+        } else {
+            m_Registry.destroy(entityID);
+        }
         m_SceneGeneration++;
         m_TransformRevision++;
         m_EffectiveTransformRevision++;
@@ -351,7 +389,10 @@ namespace Kite {
     }
 
     void SceneData::MarkHierarchyDirty() {
-        if (IsOwnerThread()) m_Registry.ctx().get<TransformPropagationState>().HierarchyDirty = true;
+        if (IsOwnerThread()) {
+            auto& propagation = m_Registry.ctx().get<TransformPropagationState>();
+            if (propagation.SuppressHierarchyDirtyDepth == 0) propagation.HierarchyDirty = true;
+        }
     }
 
     void SceneData::SetWorldOrigin(const glm::dvec3& originD) noexcept {
@@ -446,6 +487,7 @@ namespace Kite {
         if (parent && parent.IsChildOf(child)) return;
 
         if (!m_Registry.all_of<HierarchyComponent>(childID)) {
+            ScopedSuppressHierarchyDirty suppress(m_Registry);
             m_Registry.emplace<HierarchyComponent>(childID);
         }
 
@@ -471,7 +513,7 @@ namespace Kite {
 
         const bool parentChanged = (childHC.Parent != parentID);
         if (parentChanged) {
-            MarkHierarchyDirty();
+            MarkTransformDirty(childID);
             ++m_SceneGeneration;
             ++m_EffectiveTransformRevision;
         }
@@ -480,6 +522,7 @@ namespace Kite {
         // Link into new parent's children vector
         if (parentID != entt::null && m_Registry.valid(parentID)) {
             if (!m_Registry.all_of<HierarchyComponent>(parentID)) {
+                ScopedSuppressHierarchyDirty suppress(m_Registry);
                 m_Registry.emplace<HierarchyComponent>(parentID);
             }
             auto& newParentHC = m_Registry.get<HierarchyComponent>(parentID);

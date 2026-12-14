@@ -116,6 +116,7 @@ void WorldStream::Stop() {
     m->Results = std::make_shared<Impl::Inbox>();
     for (auto& [key, slot] : m->Slots) m->Rollback(slot);
     m->Slots.clear();
+    m->ProxyMembers.clear();
     m->Services = {};
     m->Requests.clear();
     m->Journal.clear();

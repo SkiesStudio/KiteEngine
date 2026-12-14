@@ -236,6 +236,7 @@ namespace Kite {
             entt::entity e,
             const TransformComponent& tc,
             const MeshInstance3D& mc,
+            bool transformsUpToDate,
             SceneExtractionMaterialCache& cache) {
             const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
             if (idx >= (1u << 21u)) return nullptr;
@@ -251,6 +252,30 @@ namespace Kite {
                 pathHash = (pathHash ^ c) * 1099511628211ull;
             }
             const uint32_t pathLen = static_cast<uint32_t>(mc.AssetPath.size());
+
+            if (transformsUpToDate) {
+                if (slot.Valid && slot.Version == version && slot.TransformEpoch == tc.TransformEpoch &&
+                    slot.NativeMeshPtr == nativePtr && slot.SourceMeshPtr == sourcePtr &&
+                    slot.AssetPathHash == pathHash && slot.AssetPathLen == pathLen) {
+                    return &slot;
+                }
+                slot.Version = version;
+                slot.TransformEpoch = tc.TransformEpoch;
+                slot.SceneTransformRevision = 0ull;
+                slot.NativeMeshPtr = nativePtr;
+                slot.SourceMeshPtr = sourcePtr;
+                slot.AssetPathHash = pathHash;
+                slot.AssetPathLen = pathLen;
+                slot.HasValidLocalBounds =
+                    scene.TryGetEntityLocalBounds(e, slot.LocalMin, slot.LocalMax) &&
+                    slot.LocalMin != slot.LocalMax;
+                slot.RawWorldMatrix = tc.WorldMatrix;
+                slot.WorldTranslationD = tc.GetWorldTranslationD();
+                slot.HasCachedSpatialBounds = false;
+                slot.Valid = true;
+                return &slot;
+            }
+
             const auto* hc = registry.try_get<HierarchyComponent>(e);
             const bool hasParent = (hc && hc->Parent != entt::null);
             const uint64_t sceneRev = hasParent ? scene.GetEffectiveTransformRevision() : 0ull;
@@ -307,7 +332,8 @@ namespace Kite {
         s.ExtractCount.store(0ull, std::memory_order_relaxed);
     }
 
-    static void ExtractInternalInto(const Scene& scene, RenderWorld& world, const SceneExtractionOptions& options) {
+    static void ExtractInternalInto(const Scene& scene, RenderWorld& world, const SceneExtractionOptions& options,
+                                        bool transformsUpToDate = false) {
         world.ResetForReuse();
         if (!scene.CanMutate()) { world.ErrorMessage = "Extraction requires the scene owner boundary"; return; }
         TrackedTempArena& scratch = GetThreadLocalExtractionScratch();
@@ -774,13 +800,8 @@ namespace Kite {
                 ? getMatCache()
                 : nullptr;
             MeshVisibilityQuery visibility(options, motionResolver, isGameplayView,
-                hasFrustumCullMatrix ? &cameraFrustumVPZO : nullptr, world, scratch, entityExtractCache);
-            for (auto entity : meshView) {
-            const auto& mc = meshView.get<MeshInstance3D>(entity);
-            if (!visibility.Eligible(entity, mc)) continue;
-            const auto mask = visibility.Next(entity, mc);
-            if (!mask) continue;
-
+                hasFrustumCullMatrix ? &cameraFrustumVPZO : nullptr, world, scratch, entityExtractCache, transformsUpToDate);
+            auto emitMeshEntity = [&](entt::entity entity, const TransformComponent& tc, const MeshInstance3D& mc, uint32_t mask) {
             RenderMeshInstance rmi{};
             rmi.CandidateViewMask = mask;
             rmi.EntityID = static_cast<uint32_t>(entity);
@@ -812,11 +833,10 @@ namespace Kite {
                 rmi.MeshIndex = newMeshIdx;
             }
 
-            const auto& tc = meshView.get<TransformComponent>(entity);
             rmi.TransformEpoch = tc.TransformEpoch;
             if (entityExtractCache) {
                 if (const auto* slotPtr = AcquireOrUpdateStaticEntityExtractSlot(
-                        scene, registry, entity, tc, mc, *entityExtractCache)) {
+                        scene, registry, entity, tc, mc, transformsUpToDate, *entityExtractCache)) {
                     rmi.WorldTransform = slotPtr->RawWorldMatrix;
                     if (motionResolver.ApplyOrigin) {
                         rmi.WorldTransform[3] = glm::vec4(glm::vec3(slotPtr->WorldTranslationD - viewOriginD), 1.0f);
@@ -929,6 +949,25 @@ namespace Kite {
             rmi.CastRTShadows = mc.CastRTShadows;
             rmi.VisibleInRTReflections = mc.VisibleInRTReflections;
             world.Meshes.push_back(rmi);
+            };
+            if (visibility.WasPrepared()) {
+                const size_t preparedCount = visibility.PreparedCount();
+                for (size_t i = 0; i < preparedCount; ++i) {
+                    const uint32_t mask = visibility.PreparedMask(i);
+                    if (!mask) continue;
+                    visibility.RecordCandidate();
+                    const entt::entity entity = visibility.PreparedEntity(i);
+                    emitMeshEntity(entity, meshView.get<TransformComponent>(entity), meshView.get<MeshInstance3D>(entity), mask);
+                }
+            } else {
+                for (auto entity : meshView) {
+                    const auto& mc = meshView.get<MeshInstance3D>(entity);
+                    if (!visibility.Eligible(entity, mc)) continue;
+                    const auto& tc = meshView.get<TransformComponent>(entity);
+                    const uint32_t mask = visibility.Next(entity, tc, mc);
+                    if (!mask) continue;
+                    emitMeshEntity(entity, tc, mc, mask);
+                }
             }
         }
 
@@ -1073,7 +1112,7 @@ namespace Kite {
             KITE_PROFILE_SCOPE_CAT("Scene::Extract::UpdateTransforms", "Render");
             scene.UpdateWorldTransforms();
         }
-        ExtractInternalInto(scene, outWorld, options);
+        ExtractInternalInto(scene, outWorld, options, options.UpdateTransforms);
         ApplyWorldHLOD(scene,outWorld);
     }
 

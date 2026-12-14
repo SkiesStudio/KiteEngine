@@ -278,6 +278,7 @@ namespace Kite::Detail::SceneExtract {
         entt::entity e,
         const TransformComponent& tc,
         const MeshInstance3D& mc,
+        bool transformsUpToDate,
         SceneExtractionMaterialCache& cache);
 
     std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGridWithOrigin(const Scene& scene, const glm::dvec3& viewOriginD);
