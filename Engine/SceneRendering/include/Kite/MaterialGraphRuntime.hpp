@@ -102,7 +102,7 @@ namespace Kite {
             RHI::RHIShaderBytecode Vertex, SkinnedVertex, ParticleBillboardVertex, ParticleRibbonVertex, ParticleMeshVertex;
             RHI::RHIShaderBytecode Fragment, NormalFragment, ReflectionFragment, SSSFragment, ReflectionSSSFragment, ReceiverPrepFragment;
             RHI::RHIShaderBytecode ParticleFragment, ParticleReactiveFragment, ParticleNormalFragment;
-            RHI::RHIShaderBytecode BindlessVertex, BindlessFragment, BindlessNormalFragment,
+            RHI::RHIShaderBytecode BindlessVertex, BindlessIndirectVertex, BindlessFragment, BindlessNormalFragment,
                 BindlessReflectionFragment, BindlessSSSFragment, BindlessReflectionSSSFragment,
                 BindlessReceiverPrepFragment, BindlessDepthOnlyFragment;
             RHI::RHIShaderBytecode VisMaterialEvalCS, VisWPORasterVS, VisWPOMeshMS, VisStage1ExtractWPOCS;

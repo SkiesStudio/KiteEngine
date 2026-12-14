@@ -91,6 +91,8 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         return Fail(error,"MG_RELOAD_PIPELINE","Native skinned graph pipeline validation failed",{},"NativePipeline");
     if (candidate.Program.BindlessEligibility.Eligible && candidate.Program.BindlessFragment.IsValid()) {
         native->BindlessVSBytecode = candidate.Program.BindlessVertex;
+        native->BindlessIndirectVSBytecode = candidate.Program.BindlessIndirectVertex;
+        native->HasBindlessIndirectVS = native->BindlessIndirectVSBytecode.IsValid();
         native->BindlessPSBytecode = candidate.Program.BindlessFragment;
         native->BindlessNormalPSBytecode = candidate.Program.BindlessNormalFragment;
         native->BindlessReflectionPSBytecode = candidate.Program.BindlessReflectionFragment;
@@ -454,6 +456,7 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             program.ParticleReactiveFragment=code->second.ParticleReactiveFragment;
             program.ParticleNormalFragment=code->second.ParticleNormalFragment;
             program.BindlessVertex=code->second.BindlessVertex;
+            program.BindlessIndirectVertex=code->second.BindlessIndirectVertex;
             program.BindlessFragment=code->second.BindlessFragment;
             program.BindlessNormalFragment=code->second.BindlessNormalFragment;
             program.BindlessReflectionFragment=code->second.BindlessReflectionFragment;
@@ -502,7 +505,7 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
                 program.Fragment,program.NormalFragment,program.ReflectionFragment,program.SSSFragment,
                 program.ReflectionSSSFragment,program.ReceiverPrepFragment,
                 program.ParticleFragment,program.ParticleReactiveFragment,program.ParticleNormalFragment,
-                program.BindlessVertex,program.BindlessFragment,program.BindlessNormalFragment,
+                program.BindlessVertex,program.BindlessIndirectVertex,program.BindlessFragment,program.BindlessNormalFragment,
                 program.BindlessReflectionFragment,program.BindlessSSSFragment,program.BindlessReflectionSSSFragment,
                 program.BindlessReceiverPrepFragment,program.BindlessDepthOnlyFragment,
                 program.VisMaterialEvalCS,program.VisWPORasterVS,program.VisWPOMeshMS,program.VisStage1ExtractWPOCS,
@@ -577,7 +580,7 @@ bool MaterialGraphRuntime::CommitAsyncProgram(const MaterialGraphDocument& docum
                 program.Fragment, program.NormalFragment, program.ReflectionFragment, program.SSSFragment,
                 program.ReflectionSSSFragment, program.ReceiverPrepFragment,
                 program.ParticleFragment, program.ParticleReactiveFragment, program.ParticleNormalFragment,
-                program.BindlessVertex, program.BindlessFragment, program.BindlessNormalFragment,
+                program.BindlessVertex, program.BindlessIndirectVertex, program.BindlessFragment, program.BindlessNormalFragment,
                 program.BindlessReflectionFragment, program.BindlessSSSFragment, program.BindlessReflectionSSSFragment,
                 program.BindlessReceiverPrepFragment, program.BindlessDepthOnlyFragment,
                 program.VisMaterialEvalCS, program.VisWPORasterVS, program.VisWPOMeshMS, program.VisStage1ExtractWPOCS,

@@ -307,9 +307,24 @@ float3 KiteEvaluateWorldNormal(PSInput input, MaterialSurface surface) {
 }
 
 #ifdef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9
+#ifdef KITE_MATERIAL_GRAPH_BINDLESS_INDIRECT_INSTANCE_STREAM
+struct VSIndirectInput {
+    float3 Position : POSITION;
+    float3 Normal : NORMAL;
+    float4 Tangent : TANGENT;
+    float2 TexCoord : TEXCOORD0;
+    float4 Color : COLOR0;
+    uint InstanceSlot : TEXCOORD8;
+};
+PSInput VSMain(VSIndirectInput input) {
+    PSInput output;
+    const uint instIdx = input.InstanceSlot;
+#else
 PSInput VSMain(VSInput input, uint instanceID : SV_InstanceID) {
     PSInput output;
-    const uint recBase = u_BindlessDrawMeta.x + instanceID * 80u;
+    const uint instIdx = instanceID;
+#endif
+    const uint recBase = u_BindlessDrawMeta.x + instIdx * 80u;
     const float4x4 drawModel = KiteLoadBindlessModelMatrix(recBase);
     const uint4 drawMeta = g_MaterialGraphParamHeap.Load4(recBase + 64u);
     g_KiteBindlessParamBase = drawMeta.x;

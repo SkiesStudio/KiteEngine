@@ -147,6 +147,8 @@ namespace {
                 return d;
             };
             outDescs.push_back(makeBindlessDesc("VSMain", RHI::RHIShaderStage::Vertex));
+            outDescs.push_back(makeBindlessDesc("VSMain", RHI::RHIShaderStage::Vertex,
+                {{"KITE_MATERIAL_GRAPH_BINDLESS_INDIRECT_INSTANCE_STREAM", "1"}}));
             outDescs.push_back(makeBindlessDesc("PSMain", RHI::RHIShaderStage::Fragment));
             outDescs.push_back(makeBindlessDesc("PSNormalMain", RHI::RHIShaderStage::Fragment, {{"KITE_NORMAL_PASS", "1"}}));
             outDescs.push_back(makeBindlessDesc("PSReflectionMain", RHI::RHIShaderStage::Fragment));
@@ -289,7 +291,7 @@ namespace {
         const bool hasVSMWPO = hasVisWPO && !candidate.VSMWPORasterHLSL.empty();
         const bool hasVisCutout = hasVisEvalCS && candidate.HasVisCutout && !candidate.VisCutoutGraphHLSL.empty();
         const size_t expectedCount = 14u + (isCutout ? 1u : 0u) +
-                                     (hasBindlessFrag ? (isCutout ? 8u : 7u) : 0u) +
+                                     (hasBindlessFrag ? (isCutout ? 9u : 8u) : 0u) +
                                      (hasVisEvalCS ? 1u : 0u) +
                                      (hasVisWPO ? (hasVSMWPO ? 5u : 3u) : 0u) +
                                      (hasVisCutout ? 2u : 0u);
@@ -324,6 +326,8 @@ namespace {
         if (hasBindlessFrag) {
             const size_t bindlessVsIdx = nextIdx++;
             candidate.BindlessVertex.Data = { 1 };
+            ++nextIdx;
+            candidate.BindlessIndirectVertex.Data = { 1 };
             candidate.BindlessFragment.Data = { 1 };
             candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ stageReflections[bindlessVsIdx], stageReflections[nextIdx++] });
             candidate.BindlessNormalFragment.Data = { 1 };
@@ -372,6 +376,7 @@ namespace {
                 MaterialGraphHLSL::LowerBindless(document, candidate.BindlessGraph, &candidate.BindlessEligibility, &bindlessDiag, definitions, lowerings)) {
                 candidate.BindlessHLSL = AssembleMaterialSurfaceShader(candidate.BindlessGraph.Declarations, candidate.BindlessGraph.SurfaceFunction);
                 candidate.BindlessVertex.Format = format;
+                candidate.BindlessIndirectVertex.Format = format;
                 candidate.BindlessFragment.Format = format;
                 candidate.BindlessNormalFragment.Format = format;
                 candidate.BindlessReflectionFragment.Format = format;
@@ -456,7 +461,7 @@ namespace {
         // Collision-free, process-local content identity. The fixed compiler contract
         // is part of this version: SM6_0, HLSL2021, O3, VSMain/PSMain/PSNormalMain,
         // Vulkan1.3 DX layout.
-        candidate.ShaderKey="MaterialGraphShader:11:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
+        candidate.ShaderKey="MaterialGraphShader:12:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
             std::to_string(candidate.Graph.CompilerKey.size())+":"+candidate.Graph.CompilerKey+":"+
             candidate.VisMaterialEvalLayoutHashHex+":"+candidate.HLSL;
         return true;
@@ -582,6 +587,12 @@ namespace {
             if (bindlessVS.Success && bindlessVS.Bytecode.IsValid() &&
                 bindlessFrag.Success && bindlessFrag.Bytecode.IsValid()) {
                 candidate.BindlessVertex = std::move(bindlessVS.Bytecode);
+                RHI::RHIShaderCompileDesc bindlessIndirectVsDesc = bindlessVsDesc;
+                bindlessIndirectVsDesc.Macros.push_back({ "KITE_MATERIAL_GRAPH_BINDLESS_INDIRECT_INSTANCE_STREAM", "1" });
+                auto bindlessIndirectVS = compiler.Compile(bindlessIndirectVsDesc);
+                if (bindlessIndirectVS.Success && bindlessIndirectVS.Bytecode.IsValid()) {
+                    candidate.BindlessIndirectVertex = std::move(bindlessIndirectVS.Bytecode);
+                }
                 candidate.BindlessFragment = std::move(bindlessFrag.Bytecode);
                 candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ bindlessVS.Reflection, bindlessFrag.Reflection });
 

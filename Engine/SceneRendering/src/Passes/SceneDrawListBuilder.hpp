@@ -42,6 +42,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace Kite {
+    class UnifiedGeometryArena;
+}
+
 namespace Kite::Passes {
     struct CaptureFeedbackFilter {
         const nri::Texture* PlanarTargetColor = nullptr;
@@ -159,6 +163,8 @@ namespace Kite::Passes {
         RHI::RHIResourceLease Stage1PipelineLease;
         bool Stage1UsesFallback = false;
         bool Stage1UsesBindless = false;
+        nri::Pipeline* BindlessIndirectPipeline = nullptr;
+        nri::Pipeline* Stage1BindlessIndirectPipeline = nullptr;
         std::vector<std::shared_ptr<const RHI::RHITexture>> Textures;
         std::shared_ptr<const CustomReadyGeneration> Generation;
     };
@@ -176,10 +182,23 @@ namespace Kite::Passes {
         std::vector<TextureRequest> TextureRequests;
     };
 
+    enum class BindlessCustomBatchMode : uint8_t {
+        None = 0,
+        InstancedSameMesh = 1,
+        IndirectArena = 2
+    };
+
     struct OpaqueBatch {
         uint32_t StartIndex = 0;
         uint32_t Count = 0;
         RHI::RHIBuffer* InstanceCB = nullptr; // Non-null when Count > 1 (b9 hardware instancing)
+        BindlessCustomBatchMode BindlessMode = BindlessCustomBatchMode::None;
+        uint32_t BindlessInstanceTableByteOffset = 0u;
+        RHI::RHIBuffer* IndirectArgBuffer = nullptr;
+        RHI::RHIBuffer* InstanceSlotBuffer = nullptr;
+        UnifiedGeometryArena* GeometryArena = nullptr;
+        nri::Pipeline* IndirectPipeline = nullptr;
+        nri::Pipeline* Stage1IndirectPipeline = nullptr;
     };
 
     struct DrawBatchTelemetry {
@@ -364,7 +383,7 @@ namespace Kite::Passes {
 
         static void SortOpaqueQueue(SceneDrawList& list);
         static void SortTransparentQueue(SceneDrawList& list);
-        static bool PrepareOpaqueBatches(ViewContext& viewCtx, SceneDrawList& list);
+        bool PrepareOpaqueBatches(ViewContext& viewCtx, SceneDrawList& list);
         static bool DeclareOpaqueBatches(RenderGraph& graph, std::string_view passName, const SceneDrawList& list);
         static bool DeclarePreOpaqueBatches(RenderGraph& graph, std::string_view passName, const SceneDrawList& list);
 
@@ -482,6 +501,8 @@ namespace Kite::Passes {
         }
         size_t GetMaterialDrawCount() const { return ActiveMaterialDraws().size(); }
         size_t GetCustomDrawCount() const { return ActiveCustomDraws().size(); }
+        void SetGeometryArena(UnifiedGeometryArena* geometryArena) { m_GeometryArena = geometryArena; }
+        UnifiedGeometryArena* GetGeometryArena() const { return m_GeometryArena; }
         uint32_t GetLastBindlessCustomSpace0Updates() const { return m_LastBindlessCustomSpace0Updates; }
         RHI::RHIDescriptorPool& GetCustomDescriptorPool() { return *m_CustomDescriptorRing.GetActivePool(); }
 
@@ -531,6 +552,19 @@ namespace Kite::Passes {
                                                  uint32_t drawFallbackIndex,
                                                  uint32_t& outRecordByteOffset,
                                                  bool& outNeedsHeapFlush);
+        bool PrepareBindlessCustomInstanceTable(const CustomDrawResources::BindlessDrawInstanceRecord* records,
+                                                uint32_t count,
+                                                uint64_t generationID,
+                                                entt::entity firstEntity,
+                                                uint64_t batchSalt,
+                                                uint32_t& outTableByteOffset,
+                                                bool& outNeedsHeapFlush);
+        bool EnsureBindlessInstanceSlotBuffer(uint32_t minInstances);
+        RHI::RHIBuffer* PrepareBindlessIndirectArgBuffer(const nri::DrawIndexedDesc* args, uint32_t count);
+        bool TryBuildBindlessCustomBatch(size_t startIndex,
+                                         SceneDrawList& list,
+                                         size_t& outEndIndex,
+                                         OpaqueBatch& outBatch);
         void CleanupBindlessCustomParamCache(bool releaseFromRegistry);
 
         struct BindlessParamHeapEntry {
@@ -538,6 +572,12 @@ namespace Kite::Passes {
             uint32_t PayloadBytes = 0u;
             uint64_t PayloadHash = 0ull;
             uint64_t LastUsedFrame = 0ull;
+        };
+
+        struct IndirectArgBufferSlot {
+            std::unique_ptr<RHI::RHIBuffer> Buffer;
+            uint64_t DescHash = 0ull;
+            uint32_t CapacityDraws = 0u;
         };
 
         std::vector<ForwardMaterialArena> m_ForwardArenas;
@@ -549,6 +589,12 @@ namespace Kite::Passes {
         };
         std::unordered_map<uint64_t, BindlessParamHeapEntry> m_BindlessParamBlockCache;
         std::unordered_map<uint64_t, BindlessParamHeapEntry> m_BindlessInstanceRecordCache;
+        std::unordered_map<uint64_t, BindlessParamHeapEntry> m_BindlessInstanceTableCache;
+        UnifiedGeometryArena* m_GeometryArena = nullptr;
+        RHI::RHIBuffer m_BindlessInstanceSlotBuffer;
+        uint32_t m_BindlessInstanceSlotCapacity = 0u;
+        std::vector<std::vector<IndirectArgBufferSlot>> m_BindlessIndirectArgSlots;
+        uint32_t m_BindlessIndirectArgCursor = 0u;
         uint64_t m_BindlessParamCacheEpoch = 0ull;
         uint64_t m_BindlessParamCacheInitGen = 0ull;
         uint64_t m_BindlessParamFrameSeq = 0ull;

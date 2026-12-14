@@ -501,6 +501,7 @@ namespace Kite {
             Shutdown();
             return false;
         }
+        m_DrawListBuilder->SetGeometryArena(m_GeometryArena.get());
 
         m_InstanceStream = std::make_unique<GPUInstanceStream>();
         if (!m_InstanceStream->Init()) {
@@ -531,6 +532,9 @@ namespace Kite {
         m_TransientGenerationByView.fill(0);
         ResetVirtualGeometryStreaming();
 
+        if (m_DrawListBuilder) {
+            m_DrawListBuilder->SetGeometryArena(nullptr);
+        }
         if (m_InstanceStream) {
             m_InstanceStream->Shutdown();
             m_InstanceStream.reset();
@@ -743,6 +747,9 @@ namespace Kite {
         if (m_VisibilityBufferScenePass) {
             m_VisibilityBufferScenePass->RetireView(viewKey);
         }
+        if (m_DrawListBuilder) {
+            m_DrawListBuilder->SetGeometryArena(nullptr);
+        }
         if (m_InstanceStream) {
             m_InstanceStream->RetireView(viewKey);
         }
@@ -765,7 +772,10 @@ namespace Kite {
                 if (m_VisibilityBufferScenePass) {
                     m_VisibilityBufferScenePass->RetireView(ctxPtrKey);
                 }
-                if (m_InstanceStream) {
+                if (m_DrawListBuilder) {
+            m_DrawListBuilder->SetGeometryArena(nullptr);
+        }
+        if (m_InstanceStream) {
                     m_InstanceStream->RetireView(ctxPtrKey);
                 }
                 if (m_WaterReflectionPass) {

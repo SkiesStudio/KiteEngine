@@ -73,6 +73,7 @@ namespace Kite::Passes {
         m_FrameScratch.reset();
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
+        m_GeometryArena = nullptr;
         CleanupBindlessCustomParamCache(false);
         m_Initialized = false;
     }
@@ -125,6 +126,7 @@ namespace Kite::Passes {
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
         m_LastBindlessCustomSpace0Updates = 0u;
+        m_BindlessIndirectArgCursor = 0u;
         ++m_BindlessParamFrameSeq;
         if (clearDiagnosticsAndFeedback) {
             m_MaterialDiagnostics.clear();

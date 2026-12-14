@@ -8,6 +8,7 @@
 #include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/ShaderSurface.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <algorithm>
 #include <bit>
@@ -390,5 +391,7 @@ namespace Kite::Passes {
         std::vector<RHI::RHIDescriptorPool::RHISingleDescriptorRangeUpdate> OverflowUpdatesScratch;
         std::vector<nri::DescriptorSet*> OverflowSetsScratch;
         std::vector<nri::Descriptor*> OverflowBufferCBVsScratch;
+        std::vector<CustomDrawResources::BindlessDrawInstanceRecord> BindlessInstanceRecordsScratch;
+        std::vector<nri::DrawIndexedDesc> BindlessIndirectArgsScratch;
     };
 } // namespace Kite::Passes

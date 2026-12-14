@@ -54,12 +54,26 @@ namespace Kite::Passes {
         list.OpaqueBatches.clear();
         list.Stats.OpaqueBatchCount = 0;
         list.Stats.OpaqueInstancedDrawsSaved = 0;
+        list.Stats.BindlessCustomBatchedDrawCalls = 0;
+        list.Stats.BindlessCustomCollapsedDraws = 0;
         const size_t total = list.OpaqueQueue.size();
         size_t i = 0;
         uint32_t batchBufferSlot = 0;
         while (i < total) {
             const auto& first = list.OpaqueQueue[i];
             if (first.HandledByVisibilityBuffer || first.HandledByGPUIndirect) {
+                ++i;
+                continue;
+            }
+            if (first.UseCustomShader) {
+                size_t customEnd = i;
+                OpaqueBatch customBatch{};
+                if (TryBuildBindlessCustomBatch(i, list, customEnd, customBatch)) {
+                    list.OpaqueBatches.push_back(customBatch);
+                    i = customEnd;
+                    continue;
+                }
+                list.OpaqueBatches.push_back({static_cast<uint32_t>(i), 1u, nullptr});
                 ++i;
                 continue;
             }
@@ -84,13 +98,33 @@ namespace Kite::Passes {
             i = end;
         }
         list.Stats.OpaqueBatchCount = static_cast<uint32_t>(list.OpaqueBatches.size());
+        list.Stats.BindlessCustomSpace0Updates = m_LastBindlessCustomSpace0Updates;
         return true;
     }
 
     bool SceneDrawListBuilder::DeclareOpaqueBatches(RenderGraph& graph, std::string_view passName, const SceneDrawList& list) {
+        bool declaredArena = false;
+        std::unordered_set<const void*> declaredBuffers;
         for (const auto& batch : list.OpaqueBatches) {
-            if (batch.InstanceCB && !graph.DeclareRead(passName, batch.InstanceCB->GetCBV())) {
+            if (batch.InstanceCB && declaredBuffers.insert(batch.InstanceCB).second &&
+                !graph.DeclareRead(passName, batch.InstanceCB->GetCBV())) {
                 return false;
+            }
+            if (batch.BindlessMode == BindlessCustomBatchMode::IndirectArena) {
+                if (!declaredArena) {
+                    if (!batch.GeometryArena || !batch.GeometryArena->DeclareRead(graph, passName)) {
+                        return false;
+                    }
+                    declaredArena = true;
+                }
+                if (batch.IndirectArgBuffer && declaredBuffers.insert(batch.IndirectArgBuffer).second &&
+                    !graph.DeclareBuffer(passName, batch.IndirectArgBuffer->AcquireLease(), RHIAccess::ArgumentBuffer)) {
+                    return false;
+                }
+                if (batch.InstanceSlotBuffer && declaredBuffers.insert(batch.InstanceSlotBuffer).second &&
+                    !graph.DeclareBuffer(passName, batch.InstanceSlotBuffer->AcquireLease(), RHIAccess::VertexBuffer)) {
+                    return false;
+                }
             }
         }
         return true;
@@ -461,6 +495,14 @@ namespace Kite::Passes {
                     resource.Stage1Layout = nullptr;
                     resource.Stage1PipelineLease = {};
                     resource.Stage1UsesFallback = false;
+                    resource.Stage1UsesBindless = false;
+                    resource.BindlessIndirectPipeline = (useBindlessGraph && generation.HasBindlessIndirectVS)
+                        ? CreateCustomMaterialPipeline(
+                              generation, ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
+                              item.SurfaceType, item.CullMode, useStage1Item ? false : item.DepthWrite,
+                              false, needBindlessRefl, ctx.ReverseWinding, sssMRT, false, true, stage1Equal, true)
+                        : nullptr;
+                    resource.Stage1BindlessIndirectPipeline = nullptr;
 
                     bool needEngineRefraction = false;
                     for (const auto& reflected : customReflection.ConstantBuffers) {
@@ -905,6 +947,15 @@ namespace Kite::Passes {
                             resource.Stage1Pipeline = prepPipeline;
                             resource.Stage1Layout = prepLayout.get();
                             resource.Stage1UsesBindless = prepUseBindless;
+                            if (prepUseBindless && generation.HasBindlessIndirectVS) {
+                                resource.Stage1BindlessIndirectPipeline = ctx.Stage1PreOpaqueActive
+                                    ? CreateCustomReceiverPrepPipeline(
+                                          generation, ctx.DepthFormat, ctx.SampleCount, item.CullMode,
+                                          ctx.ReverseWinding, false, true, true)
+                                    : CreateCustomDepthOnlyPipeline(
+                                          generation, ctx.DepthFormat, ctx.SampleCount, item.SurfaceType,
+                                          item.CullMode, ctx.ReverseWinding, false, true, true);
+                            }
                             resource.Stage1PipelineLease = ctx.Device->GetResources().AcquireNative(prepPipeline);
                             if (!resource.Stage1PipelineLease.IsLive()) return false;
                             if (ctx.Stage1PreOpaqueActive && !prepUseBindless &&

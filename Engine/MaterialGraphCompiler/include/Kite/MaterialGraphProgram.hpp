@@ -56,6 +56,7 @@ namespace Kite {
         MaterialHLSLSource BindlessGraph;
         std::string BindlessHLSL;
         RHI::RHIShaderBytecode BindlessVertex;
+        RHI::RHIShaderBytecode BindlessIndirectVertex;
         RHI::RHIShaderBytecode BindlessFragment;
         RHI::RHIShaderBytecode BindlessNormalFragment;
         RHI::RHIShaderBytecode BindlessReflectionFragment;

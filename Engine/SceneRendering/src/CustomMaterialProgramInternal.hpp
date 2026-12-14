@@ -22,7 +22,8 @@ namespace Kite::Detail {
                                                  Kite::CullMode cullMode,
                                                  bool reverseWinding,
                                                  bool skinned,
-                                                 RHI::RHIGraphicsPipelineDesc& gfxDesc) {
+                                                 RHI::RHIGraphicsPipelineDesc& gfxDesc,
+                                                 bool indirectInstanceStream = false) {
             using namespace RHI;
             gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
             if (cullMode == Kite::CullMode::Back) {
@@ -56,6 +57,16 @@ namespace Kite::Detail {
                     }
                 } else {
                     inputDesc = VertexLayoutContract::GetCanonicalVertexInputDesc();
+                }
+                if (indirectInstanceStream) {
+                    uint32_t nextLoc = 0u;
+                    for (const auto& attr : inputDesc.Attributes) {
+                        nextLoc = std::max(nextLoc, attr.Location + 1u);
+                    }
+                    inputDesc.Streams.push_back({ 1, sizeof(uint32_t), nri::VertexStreamStepRate::PER_INSTANCE });
+                    inputDesc.Attributes.push_back({
+                        "TEXCOORD", 8u, nextLoc, 0u, nri::Format::R32_UINT, 1u
+                    });
                 }
                 gfxDesc.VertexInput = std::move(inputDesc);
             }

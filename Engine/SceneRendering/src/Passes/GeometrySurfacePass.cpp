@@ -868,6 +868,98 @@ namespace Kite::Passes {
                 }
                 if (unhandledCount == 0u) continue;
                 const auto& first = i.DrawList->OpaqueQueue[batch.StartIndex];
+                if (batch.BindlessMode != BindlessCustomBatchMode::None && batch.Count > 1u &&
+                    unhandledCount == batch.Count && first.UseCustomShader &&
+                    first.UseBindlessMaterialGraph && first.DepthWrite &&
+                    first.SurfaceType < SurfaceType::Transparent && first.CustomGeneration &&
+                    first.CustomGeneration->HasBindlessNormalPass) {
+                    const auto* customRes = i.Builder->GetCustomDraw(first.DrawResourceIndex);
+                    const auto& customLayout = first.CustomGeneration->BindlessPipelineLayout;
+                    const auto& customLayoutDesc = first.CustomGeneration->BindlessLayoutDescription;
+                    const bool preLighting = i.FrameState && i.FrameState->ForwardPass &&
+                        i.ForwardOcclusionSet == i.FrameState->ForwardPass->GetDDGICaptureOcclusionSet();
+                    const auto& customSets = (preLighting && customRes && customRes->Stage1Sets.size() == customRes->Sets.size())
+                        ? customRes->Stage1Sets : (customRes ? customRes->Sets : std::vector<nri::DescriptorSet*>{});
+                    const bool useIndirect = (batch.BindlessMode == BindlessCustomBatchMode::IndirectArena);
+                    auto* customNormalPipeline = (!useIndirect || (batch.GeometryArena && batch.IndirectArgBuffer && batch.InstanceSlotBuffer))
+                        ? CreateCustomMaterialPipeline(
+                              *first.CustomGeneration, normalFormat, i.DepthFormat, i.SampleCount,
+                              first.SurfaceType, first.CullMode, i.UseGTAO && first.DepthWrite,
+                              true, false, i.ReverseWinding, false, false, true, false, useIndirect)
+                        : nullptr;
+                    if (customRes && customLayout && customLayout->IsValid() && customNormalPipeline) {
+                        if (boundLayout != customLayout.get()) {
+                            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
+                            boundLayout = customLayout.get();
+                            boundCustomSets.fill(nullptr);
+                            boundCustomSetCount = 0u;
+                            boundPipeline = nullptr;
+                            boundMatCBV = nullptr;
+                            boundMatSet = nullptr;
+                            boundInstanceCBV = nullptr;
+                            boundInstanceCBOffset = 0;
+                            boundSkinningSet = false;
+                        }
+                        if (!customPoolBound) {
+                            mutableCustomPool.Bind(commands.GetNative());
+                            customPoolBound = true;
+                        }
+                        const size_t setCount = customSets.size();
+                        for (size_t setIndex = 0; setIndex < setCount; ++setIndex) {
+                            if (setIndex < customLayoutDesc.DescriptorSets.size() &&
+                                customLayoutDesc.DescriptorSets[setIndex].RegisterSpace != 3) {
+                                if (setIndex >= boundCustomSetCount || setIndex >= boundCustomSets.size() || boundCustomSets[setIndex] != customSets[setIndex]) {
+                                    if (!recorder.BindDescriptor(static_cast<uint32_t>(setIndex), customSets[setIndex], nri::BindPoint::GRAPHICS)) {
+                                        recorder.EndRendering();
+                                        return false;
+                                    }
+                                    if (setIndex < boundCustomSets.size()) {
+                                        boundCustomSets[setIndex] = customSets[setIndex];
+                                    }
+                                }
+                            }
+                        }
+                        boundCustomSetCount = static_cast<uint32_t>(std::min(setCount, boundCustomSets.size()));
+                        if (boundPipeline != customNormalPipeline) {
+                            commands.SetPipeline(customNormalPipeline);
+                            boundPipeline = customNormalPipeline;
+                        }
+                        CustomDrawResources::BindlessGraphPushConstants pushData{};
+                        pushData.DrawMeta = glm::uvec4(batch.BindlessInstanceTableByteOffset, 0u, 0u, 0u);
+                        commands.SetRootConstants(0u, &pushData, sizeof(pushData));
+                        if (!useIndirect) {
+                            if (boundMesh != first.Mesh.get()) {
+                                first.Mesh->Bind(commands);
+                                boundMesh = first.Mesh.get();
+                                boundSkinnedMesh = nullptr;
+                            }
+                            if (!first.Mesh->GetSubmeshes().empty() && first.SubmeshIndex < first.Mesh->GetSubmeshes().size() &&
+                                (first.SubmeshIndex > 0u || first.Mesh->GetSubmeshCount() > 1u)) {
+                                first.Mesh->DrawSubmesh(commands, first.SubmeshIndex, batch.Count);
+                                i.DrawCallCount += 1u;
+                            } else {
+                                first.Mesh->DrawLOD(commands, first.LODIndex, batch.Count);
+                                i.DrawCallCount += static_cast<uint32_t>(first.Mesh->GetSubmeshCount());
+                            }
+                        } else {
+                            if (!batch.GeometryArena->BindVertexAndIndexBuffers(commands)) {
+                                recorder.EndRendering();
+                                return false;
+                            }
+                            commands.SetVertexBuffer(1u, batch.InstanceSlotBuffer->GetNative(), 0ull, sizeof(uint32_t));
+                            if (!commands.KeepAlive(batch.InstanceSlotBuffer->AcquireLease()) ||
+                                !commands.KeepAlive(batch.IndirectArgBuffer->AcquireLease()) ||
+                                !commands.RecordDrawIndexedIndirect(*batch.IndirectArgBuffer, 0ull, batch.Count)) {
+                                recorder.EndRendering();
+                                return false;
+                            }
+                            boundMesh = nullptr;
+                            boundSkinnedMesh = nullptr;
+                            i.DrawCallCount += 1u;
+                        }
+                        continue;
+                    }
+                }
                 if (batch.Count == 1 || first.IsSkinned || first.UseCustomShader || !batch.InstanceCB ||
                     unhandledCount != batch.Count) {
                     for (uint32_t offset = 0; offset < batch.Count; ++offset) {

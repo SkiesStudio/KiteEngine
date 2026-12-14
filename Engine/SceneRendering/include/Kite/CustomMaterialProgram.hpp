@@ -103,12 +103,14 @@ namespace Kite {
 
         // M23-G3.2: Validated space9 bindless MaterialGraph variant
         RHI::RHIShaderBytecode BindlessVSBytecode;
+        RHI::RHIShaderBytecode BindlessIndirectVSBytecode;
         RHI::RHIShaderBytecode BindlessPSBytecode;
         RHI::RHIShaderBytecode BindlessNormalPSBytecode;
         RHI::RHIShaderBytecode BindlessReflectionPSBytecode;
         RHI::RHIShaderBytecode BindlessSSSPSBytecode;
         RHI::RHIShaderBytecode BindlessReflectionSSSPSBytecode;
         bool HasBindlessPass = false;
+        bool HasBindlessIndirectVS = false;
         bool HasBindlessNormalPass = false;
         bool HasBindlessReflectionTerms = false;
         bool HasBindlessSSSTerms = false;
@@ -213,15 +215,17 @@ namespace Kite {
         nri::Format colorFormat, nri::Format depthFormat, uint8_t samples,
         SurfaceType surface, CullMode cull, bool depthWrite, bool normalPass = false, bool reflectionTerms = false,
         bool reverseWinding = false, bool sssTerms = false, bool skinned = false, bool bindless = false,
-        bool stage1DepthEqual = false);
+        bool stage1DepthEqual = false, bool indirectInstanceStream = false);
 
     nri::Pipeline* CreateCustomReceiverPrepPipeline(const CustomReadyGeneration& generation,
         nri::Format depthFormat, uint8_t samples, CullMode cull,
-        bool reverseWinding = false, bool skinned = false, bool bindless = false);
+        bool reverseWinding = false, bool skinned = false, bool bindless = false,
+        bool indirectInstanceStream = false);
 
     nri::Pipeline* CreateCustomDepthOnlyPipeline(const CustomReadyGeneration& generation,
         nri::Format depthFormat, uint8_t samples, SurfaceType surface, CullMode cull,
-        bool reverseWinding = false, bool skinned = false, bool bindless = false);
+        bool reverseWinding = false, bool skinned = false, bool bindless = false,
+        bool indirectInstanceStream = false);
 
     nri::Pipeline* CreateCustomMaterialParticlePipeline(const CustomReadyGeneration& generation,
         VFXBlendMode blendMode, nri::Format colorFormat, nri::Format depthFormat,

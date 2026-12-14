@@ -52,15 +52,22 @@ namespace Kite {
     nri::Pipeline* CreateCustomMaterialPipeline(const CustomReadyGeneration& generation,
         nri::Format colorFormat, nri::Format depthFormat, uint8_t sampleCount,
         SurfaceType surfaceType, CullMode cullMode, bool depthWrite, bool normalPass, bool reflectionTerms,
-        bool reverseWinding, bool sssTerms, bool skinned, bool bindless, bool stage1DepthEqual) {
+        bool reverseWinding, bool sssTerms, bool skinned, bool bindless, bool stage1DepthEqual,
+        bool indirectInstanceStream) {
         using namespace RHI;
         if (bindless && (skinned || !generation.HasBindlessPass)) {
+            return nullptr;
+        }
+        if (indirectInstanceStream && (!bindless || !generation.HasBindlessIndirectVS ||
+                                       !generation.BindlessIndirectVSBytecode.IsValid())) {
             return nullptr;
         }
         const auto& layout = bindless ? generation.BindlessPipelineLayout
                                       : (skinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
         const auto& vsBytecode = bindless
-            ? (generation.BindlessVSBytecode.IsValid() ? generation.BindlessVSBytecode : generation.VSBytecode)
+            ? (indirectInstanceStream
+                ? generation.BindlessIndirectVSBytecode
+                : (generation.BindlessVSBytecode.IsValid() ? generation.BindlessVSBytecode : generation.VSBytecode))
             : (skinned ? generation.SkinnedVSBytecode : generation.VSBytecode);
         if (skinned && !generation.HasSkinnedPass) return nullptr;
         if (!layout || !layout->IsValid() || !vsBytecode.IsValid()) return nullptr;
@@ -99,7 +106,8 @@ namespace Kite {
             sssTerms ? 1ull : 0ull,
             skinned ? 1ull : 0ull,
             bindless ? 1ull : 0ull,
-            stage1DepthEqual ? 1ull : 0ull
+            stage1DepthEqual ? 1ull : 0ull,
+            indirectInstanceStream ? 1ull : 0ull
         });
         if (nri::Pipeline* cached = LookupCachedCustomGraphicsPipeline(generation, variantKey)) {
             return cached;
@@ -123,7 +131,7 @@ namespace Kite {
         gfxDesc.Layout = layout.get();
         gfxDesc.Shaders = { vsBytecode, psBytecode };
 
-        ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
+        ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc, indirectInstanceStream);
 
         gfxDesc.DepthStencil.DepthTestEnable = true;
         gfxDesc.DepthStencil.DepthWriteEnable = depthWrite;
@@ -166,10 +174,14 @@ namespace Kite {
 
     nri::Pipeline* CreateCustomReceiverPrepPipeline(const CustomReadyGeneration& generation,
         nri::Format depthFormat, uint8_t sampleCount, CullMode cullMode,
-        bool reverseWinding, bool skinned, bool bindless) {
+        bool reverseWinding, bool skinned, bool bindless, bool indirectInstanceStream) {
         using namespace RHI;
         if (bindless && (skinned || !generation.HasBindlessReceiverPrepPass ||
                          !generation.BindlessReceiverPrepPSBytecode.IsValid())) {
+            return nullptr;
+        }
+        if (indirectInstanceStream && (!bindless || !generation.HasBindlessIndirectVS ||
+                                       !generation.BindlessIndirectVSBytecode.IsValid())) {
             return nullptr;
         }
         if (!bindless && (!generation.HasReceiverPrepPass || !generation.ReceiverPrepPSBytecode.IsValid())) {
@@ -180,7 +192,9 @@ namespace Kite {
             ? generation.BindlessReceiverPrepPipelineLayout
             : (skinned ? generation.SkinnedReceiverPrepPipelineLayout : generation.ReceiverPrepPipelineLayout);
         const auto& vsBytecode = bindless
-            ? (generation.BindlessVSBytecode.IsValid() ? generation.BindlessVSBytecode : generation.VSBytecode)
+            ? (indirectInstanceStream
+                ? generation.BindlessIndirectVSBytecode
+                : (generation.BindlessVSBytecode.IsValid() ? generation.BindlessVSBytecode : generation.VSBytecode))
             : (skinned ? generation.SkinnedVSBytecode : generation.VSBytecode);
         if (!layout || !layout->IsValid() || !vsBytecode.IsValid()) {
             return nullptr;
@@ -191,7 +205,8 @@ namespace Kite {
             static_cast<uint64_t>(cullMode),
             reverseWinding ? 1ull : 0ull,
             skinned ? 1ull : 0ull,
-            bindless ? 1ull : 0ull
+            bindless ? 1ull : 0ull,
+            indirectInstanceStream ? 1ull : 0ull
         });
         if (nri::Pipeline* cached = LookupCachedCustomGraphicsPipeline(generation, variantKey)) {
             return cached;
@@ -203,7 +218,7 @@ namespace Kite {
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = layout.get();
         gfxDesc.Shaders = { vsBytecode, psBytecode };
-        ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
+        ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc, indirectInstanceStream);
         gfxDesc.DepthStencil.DepthTestEnable = true;
         gfxDesc.DepthStencil.DepthWriteEnable = true;
         gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
@@ -222,11 +237,17 @@ namespace Kite {
 
     nri::Pipeline* CreateCustomDepthOnlyPipeline(const CustomReadyGeneration& generation,
         nri::Format depthFormat, uint8_t sampleCount, SurfaceType surface, CullMode cullMode,
-        bool reverseWinding, bool skinned, bool bindless) {
+        bool reverseWinding, bool skinned, bool bindless, bool indirectInstanceStream) {
         using namespace RHI;
         if (skinned && !generation.HasSkinnedPass) return nullptr;
+        if (indirectInstanceStream && (!bindless || !generation.HasBindlessIndirectVS ||
+                                       !generation.BindlessIndirectVSBytecode.IsValid())) {
+            return nullptr;
+        }
         const auto& vsBytecode = bindless
-            ? (generation.BindlessVSBytecode.IsValid() ? generation.BindlessVSBytecode : generation.VSBytecode)
+            ? (indirectInstanceStream
+                ? generation.BindlessIndirectVSBytecode
+                : (generation.BindlessVSBytecode.IsValid() ? generation.BindlessVSBytecode : generation.VSBytecode))
             : (skinned ? generation.SkinnedVSBytecode : generation.VSBytecode);
         if (!vsBytecode.IsValid()) return nullptr;
 
@@ -257,7 +278,8 @@ namespace Kite {
             static_cast<uint64_t>(cullMode),
             reverseWinding ? 1ull : 0ull,
             skinned ? 1ull : 0ull,
-            bindless ? 1ull : 0ull
+            bindless ? 1ull : 0ull,
+            indirectInstanceStream ? 1ull : 0ull
         });
         if (nri::Pipeline* cached = LookupCachedCustomGraphicsPipeline(generation, variantKey)) {
             return cached;
@@ -272,7 +294,7 @@ namespace Kite {
         } else {
             gfxDesc.Shaders = { vsBytecode };
         }
-        ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
+        ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc, indirectInstanceStream);
         gfxDesc.DepthStencil.DepthTestEnable = true;
         gfxDesc.DepthStencil.DepthWriteEnable = true;
         gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;

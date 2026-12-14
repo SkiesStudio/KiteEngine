@@ -431,6 +431,104 @@ namespace Kite::Passes {
             return true;
         };
 
+        auto canDrawBindlessCustomBatch = [&](const OpaqueBatch& batch) -> bool {
+            if (batch.BindlessMode == BindlessCustomBatchMode::None || batch.Count <= 1u) return false;
+            const auto& first = list.OpaqueQueue[batch.StartIndex];
+            if (!first.UseCustomShader || !first.UseBindlessMaterialGraph || !first.CustomGeneration) return false;
+            const auto& resource = *ActiveCustomDraws()[first.DrawResourceIndex];
+            if (stage1PreOpaque && (resource.Stage1UsesFallback || !resource.Stage1UsesBindless ||
+                                    !resource.Stage1Pipeline || !resource.Stage1Layout)) {
+                return false;
+            }
+            if (batch.BindlessMode == BindlessCustomBatchMode::IndirectArena) {
+                nri::Pipeline* indirectPipe = stage1PreOpaque ? batch.Stage1IndirectPipeline : batch.IndirectPipeline;
+                if (!indirectPipe || !batch.IndirectArgBuffer || !batch.InstanceSlotBuffer || !batch.GeometryArena) {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        auto drawBindlessCustomBatch = [&](const OpaqueBatch& batch) -> bool {
+            const auto& first = list.OpaqueQueue[batch.StartIndex];
+            const auto& resource = *ActiveCustomDraws()[first.DrawResourceIndex];
+            const auto& generation = *first.CustomGeneration;
+            auto* const customLayout = stage1PreOpaque
+                ? &(*resource.Stage1Layout)
+                : generation.BindlessPipelineLayout.get();
+            const auto& sets = stage1PreOpaque ? resource.Stage1Sets : resource.Sets;
+            auto* const customPipeline = (batch.BindlessMode == BindlessCustomBatchMode::IndirectArena)
+                ? (stage1PreOpaque ? batch.Stage1IndirectPipeline : batch.IndirectPipeline)
+                : (stage1PreOpaque ? &(*resource.Stage1Pipeline) : first.PreparedPipeline);
+            if (!customLayout || !customPipeline) return false;
+            if (tracker.Layout != customLayout) {
+                commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
+                tracker.Layout = customLayout;
+                tracker.CustomSets.fill(nullptr);
+                tracker.CustomSetCount = 0u;
+                tracker.Pipeline = nullptr;
+                tracker.MaterialCBV = nullptr;
+                tracker.MaterialSet = nullptr;
+                tracker.InstanceCBV = nullptr;
+                tracker.InstanceCBOffset = 0;
+                tracker.SkinningSetBound = false;
+                tracker.OcclusionAndFogBound = false;
+            }
+            if (!tracker.CustomPoolBound) {
+                const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
+                tracker.CustomPoolBound = true;
+            }
+            const size_t setCount = sets.size();
+            for (size_t i = 0; i < setCount; ++i) {
+                if (i >= tracker.CustomSetCount || i >= tracker.CustomSets.size() || tracker.CustomSets[i] != sets[i]) {
+                    if (!recorder.BindDescriptor(static_cast<uint32_t>(i), sets[i], nri::BindPoint::GRAPHICS)) return false;
+                    if (i < tracker.CustomSets.size()) {
+                        tracker.CustomSets[i] = sets[i];
+                    }
+                }
+            }
+            tracker.CustomSetCount = static_cast<uint32_t>(std::min(setCount, tracker.CustomSets.size()));
+            if (tracker.Pipeline != customPipeline) {
+                commands.SetPipeline(customPipeline);
+                tracker.Pipeline = customPipeline;
+            }
+            CustomDrawResources::BindlessGraphPushConstants pushData{};
+            pushData.DrawMeta = glm::uvec4(batch.BindlessInstanceTableByteOffset, 0u, 0u, 0u);
+            commands.SetRootConstants(0u, &pushData, sizeof(pushData));
+            ioStreamedTransformBytes += sizeof(pushData);
+            if (batch.BindlessMode == BindlessCustomBatchMode::InstancedSameMesh) {
+                if (tracker.Mesh != first.Mesh.get()) {
+                    first.Mesh->Bind(commands);
+                    tracker.Mesh = first.Mesh.get();
+                    tracker.SkinnedMesh = nullptr;
+                }
+                if (!first.Mesh->GetSubmeshes().empty() && first.SubmeshIndex < first.Mesh->GetSubmeshes().size() &&
+                    (first.SubmeshIndex > 0u || first.Mesh->GetSubmeshCount() > 1u)) {
+                    first.Mesh->DrawSubmesh(commands, first.SubmeshIndex, batch.Count);
+                    ioDrawCallCount += 1u;
+                } else {
+                    first.Mesh->DrawLOD(commands, first.LODIndex, batch.Count);
+                    ioDrawCallCount += static_cast<uint32_t>(first.Mesh->GetSubmeshCount());
+                }
+            } else {
+                if (!batch.GeometryArena->BindVertexAndIndexBuffers(commands)) return false;
+                commands.SetVertexBuffer(1u, batch.InstanceSlotBuffer->GetNative(), 0ull, sizeof(uint32_t));
+                if (!commands.KeepAlive(batch.InstanceSlotBuffer->AcquireLease()) ||
+                    !commands.KeepAlive(batch.IndirectArgBuffer->AcquireLease())) {
+                    return false;
+                }
+                if (!commands.RecordDrawIndexedIndirect(*batch.IndirectArgBuffer, 0ull, batch.Count)) {
+                    return false;
+                }
+                tracker.Mesh = nullptr;
+                tracker.SkinnedMesh = nullptr;
+                ioDrawCallCount += 1u;
+            }
+            if (!commands.IsRecording()) return false;
+            ioRenderedEntityCount += batch.Count;
+            return true;
+        };
+
         if (!list.OpaqueBatches.empty()) {
             for (const auto& batch : list.OpaqueBatches) {
                 if (batch.Count == 0) continue;
@@ -444,6 +542,10 @@ namespace Kite::Passes {
                 if (unhandledCount == 0u) continue;
                 const auto& first = list.OpaqueQueue[batch.StartIndex];
                 if (first.UseCustomShader) {
+                    if (unhandledCount == batch.Count && canDrawBindlessCustomBatch(batch)) {
+                        if (!drawBindlessCustomBatch(batch)) return false;
+                        continue;
+                    }
                     for (uint32_t offset = 0; offset < batch.Count; ++offset) {
                         const auto& item = list.OpaqueQueue[batch.StartIndex + offset];
                         if (ShouldSkipOpaqueItem(item, stage1PreOpaque)) continue;
