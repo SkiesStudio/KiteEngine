@@ -10,6 +10,7 @@ namespace Kite {
         return (buffer.Name == "MultiLightBuffer" && buffer.Space == 3 && buffer.BindPoint == 0) ||
                (buffer.Name == "MaterialBindlessIndices" && buffer.Space == 0 && buffer.BindPoint == 3) ||
                (buffer.Name == "BindlessGraphParamOffset" && buffer.Space == 0 && buffer.BindPoint == 3) ||
+               (buffer.Name == "BindlessGraphPushConstants" && buffer.Space == 10 && buffer.BindPoint == 0) ||
                (buffer.Name == "EngineRefraction" && buffer.Space == 0 && buffer.BindPoint == 9) ||
                (buffer.Name == "EngineDecalReceiver" && buffer.Space == 0 && buffer.BindPoint == 9) ||
                (buffer.Name == "SkinnedDrawConstants" && buffer.Space == 0 && buffer.BindPoint == 10) ||
@@ -29,6 +30,7 @@ namespace Kite {
             return (resource.Name == "MultiLightBuffer" && resource.Space == 3 && resource.BindPoint == 0) ||
                    (resource.Name == "MaterialBindlessIndices" && resource.Space == 0 && resource.BindPoint == 3) ||
                    (resource.Name == "BindlessGraphParamOffset" && resource.Space == 0 && resource.BindPoint == 3) ||
+                   (resource.Name == "BindlessGraphPushConstants" && resource.Space == 10 && resource.BindPoint == 0) ||
                    (resource.Name == "EngineRefraction" && resource.Space == 0 && resource.BindPoint == 9) ||
                    (resource.Name == "EngineDecalReceiver" && resource.Space == 0 && resource.BindPoint == 9) ||
                    (resource.Name == "SkinnedDrawConstants" && resource.Space == 0 && resource.BindPoint == 10) ||
@@ -118,6 +120,7 @@ namespace Kite {
             const uint32_t expected = buffer.Name == "MultiLightBuffer" ? 2560u
                 : buffer.Name == "MaterialBindlessIndices" ? 64u
                 : buffer.Name == "BindlessGraphParamOffset" ? 16u
+                : buffer.Name == "BindlessGraphPushConstants" ? 16u
                 : buffer.Name == "EngineRefraction" ? 16u
                 : buffer.Name == "EngineDecalReceiver" ? 16u
                 : buffer.Name == "SkinnedDrawConstants" ? 16u
@@ -238,17 +241,8 @@ namespace Kite {
         }
         dwords += static_cast<uint32_t>(layout.RootDescriptors.size()) * 2u;
         for (const auto& set : layout.DescriptorSets) {
-            bool hasSampler = false;
-            bool hasNonSampler = false;
-            for (const auto& range : set.Ranges) {
-                if (range.descriptorType == nri::DescriptorType::SAMPLER) {
-                    hasSampler = true;
-                } else {
-                    hasNonSampler = true;
-                }
-            }
-            // D3D12 cannot mix SAMPLER and CBV_SRV_UAV ranges inside a single descriptor table.
-            dwords += (hasSampler ? 1u : 0u) + (hasNonSampler ? 1u : 0u);
+            // NRI D3D12 budgets 4 bytes per DescriptorRangeDesc alongside RootConstants.
+            dwords += static_cast<uint32_t>(set.Ranges.size());
         }
         return dwords;
     }

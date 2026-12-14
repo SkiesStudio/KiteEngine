@@ -1,7 +1,31 @@
 // Canonical opaque material surface template. Graphs supply KiteEvaluateMaterial.
+#ifdef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9
+#if defined(__spirv__)
+struct BindlessGraphPushConstants_t {
+    uint4 u_BindlessDrawMeta; // x = InstanceRecordBaseByteOffset
+};
+[[vk::push_constant]] BindlessGraphPushConstants_t BindlessGraphPushConstants;
+#define u_BindlessDrawMeta (BindlessGraphPushConstants.u_BindlessDrawMeta)
+#else
+cbuffer BindlessGraphPushConstants : register(b0, space10) {
+    uint4 u_BindlessDrawMeta; // x = InstanceRecordBaseByteOffset
+};
+#endif
+ByteAddressBuffer g_MaterialGraphParamHeap : register(t1, space9);
+#define KITE_MATERIAL_SURFACE_PARAM_BASE 1
+static uint g_KiteBindlessParamBase = 0u;
+float4x4 KiteLoadBindlessModelMatrix(uint byteOffset) {
+    float4 c0 = asfloat(g_MaterialGraphParamHeap.Load4(byteOffset + 0u));
+    float4 c1 = asfloat(g_MaterialGraphParamHeap.Load4(byteOffset + 16u));
+    float4 c2 = asfloat(g_MaterialGraphParamHeap.Load4(byteOffset + 32u));
+    float4 c3 = asfloat(g_MaterialGraphParamHeap.Load4(byteOffset + 48u));
+    return transpose(float4x4(c0, c1, c2, c3));
+}
+#else
 cbuffer EngineObject : register(b0, space0) {
     column_major float4x4 u_Model;
 };
+#endif
 cbuffer EngineScene : register(b1, space0) {
     column_major float4x4 u_ViewProjection;
     float4 u_CameraPosition;
@@ -105,9 +129,11 @@ Texture2D u_OpaqueSceneColor : register(t5, space2);
 Texture2D<float> u_OpaqueSceneDepth : register(t6, space2);
 SamplerState u_ScreenSampler : register(s2, space2);
 #ifdef KITE_STAGE1_RECEIVER_PREP
+#ifndef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9
 cbuffer EngineDecalReceiver : register(b9, space0) {
     uint4 u_DecalReceiverParams; // x = DecalReceiverMask, y = ReceiverClass (1 = static, 2 = skeletal)
 };
+#endif
 #else
 cbuffer EngineRefraction : register(b9, space0) {
     float4 u_GraphRefractionFrame;
@@ -262,6 +288,9 @@ struct PSInput {
     float2 TexCoord : TEXCOORD0;
     float4 VertexColor : COLOR1;
     float2 UV1 : TEXCOORD7;
+#ifdef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9
+    nointerpolation uint4 BindlessDrawMeta : TEXCOORD9; // x=ParamByteOffset, y=DecalReceiverMask, z=ReceiverClass, w=InstanceRecordByteOffset
+#endif
 #ifdef KITE_PARTICLE_VERTEX
     float4 ParticleColor      : COLOR0;
     float2 ParticleAge        : TEXCOORD1;
@@ -277,12 +306,23 @@ float3 KiteEvaluateWorldNormal(PSInput input, MaterialSurface surface) {
     return KiteEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
 }
 
+#ifdef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9
+PSInput VSMain(VSInput input, uint instanceID : SV_InstanceID) {
+    PSInput output;
+    const uint recBase = u_BindlessDrawMeta.x + instanceID * 80u;
+    const float4x4 drawModel = KiteLoadBindlessModelMatrix(recBase);
+    const uint4 drawMeta = g_MaterialGraphParamHeap.Load4(recBase + 64u);
+    g_KiteBindlessParamBase = drawMeta.x;
+    output.BindlessDrawMeta = uint4(drawMeta.x, drawMeta.y, drawMeta.z, recBase);
+#else
 PSInput VSMain(VSInput input) {
     PSInput output;
-    float4 world = mul(u_Model, float4(input.Position, 1.0));
-    float3 a = mul((float3x3)u_Model, float3(1,0,0));
-    float3 b = mul((float3x3)u_Model, float3(0,1,0));
-    float3 c = mul((float3x3)u_Model, float3(0,0,1));
+    const float4x4 drawModel = u_Model;
+#endif
+    float4 world = mul(drawModel, float4(input.Position, 1.0));
+    float3 a = mul((float3x3)drawModel, float3(1,0,0));
+    float3 b = mul((float3x3)drawModel, float3(0,1,0));
+    float3 c = mul((float3x3)drawModel, float3(0,0,1));
     float sign = dot(a, cross(b,c)) < 0 ? -1.0 : 1.0;
     float3 normal = (cross(b,c)*input.Normal.x + cross(c,a)*input.Normal.y + cross(a,b)*input.Normal.z)*sign;
     output.Normal = KiteSafeNormal(normal, float3(0,1,0));
@@ -296,15 +336,15 @@ PSInput VSMain(VSInput input) {
     wpoIn.TexCoord = input.TexCoord;
     wpoIn.VertexColor = input.Color;
     wpoIn.UV1 = input.TexCoord;
-    wpoIn.ObjectPos = mul(u_Model, float4(0.0, 0.0, 0.0, 1.0)).xyz;
-    wpoIn.ObjectBounds = KiteComputeObjectBoundsFromModel(u_Model);
+    wpoIn.ObjectPos = mul(drawModel, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    wpoIn.ObjectBounds = KiteComputeObjectBoundsFromModel(drawModel);
     wpoIn.InstanceRandom = KiteHashObjectRandom(wpoIn.ObjectPos);
     wpoIn.CameraPos = u_CameraPosition.xyz;
     world.xyz += KiteEvaluateWPO(wpoIn, u_Time);
 #endif
     output.Position = mul(u_ViewProjection, world);
     output.WorldPos = world.xyz;
-    output.Tangent = float4(mul((float3x3)u_Model, input.Tangent.xyz), input.Tangent.w*sign);
+    output.Tangent = float4(mul((float3x3)drawModel, input.Tangent.xyz), input.Tangent.w*sign);
     output.TexCoord = input.TexCoord;
     return output;
 }
@@ -358,6 +398,9 @@ PSInput VSMainSkinned(SkinnedVSInput input) {
 #endif
 
 void KiteSetGraphSurfaceContext(PSInput input, bool isFrontFace = true) {
+#ifdef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9
+    g_KiteBindlessParamBase = input.BindlessDrawMeta.x;
+#endif
     KiteResetParticleContext(input.TexCoord);
     float3 geomNormal = KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
@@ -376,8 +419,14 @@ void KiteSetGraphSurfaceContext(PSInput input, bool isFrontFace = true) {
     g_KiteGraphVertexColor = input.VertexColor;
     g_KiteGraphUV1 = input.UV1;
     g_KiteGraphCameraPos = u_CameraPosition.xyz;
+#ifdef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9
+    const float4x4 bindlessModel = KiteLoadBindlessModelMatrix(input.BindlessDrawMeta.w);
+    g_KiteGraphObjectPos = mul(bindlessModel, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    g_KiteGraphObjectBounds = KiteComputeObjectBoundsFromModel(bindlessModel);
+#else
     g_KiteGraphObjectPos = mul(u_Model, float4(0.0, 0.0, 0.0, 1.0)).xyz;
     g_KiteGraphObjectBounds = KiteComputeObjectBoundsFromModel(u_Model);
+#endif
     g_KiteGraphInstanceRandom = KiteHashObjectRandom(g_KiteGraphObjectPos);
     float2 rcpScreen = u_FogScreenSize.zw;
     if (rcpScreen.x <= 0.0 || rcpScreen.y <= 0.0) {
@@ -555,9 +604,16 @@ Stage1ReceiverOutput PSReceiverPrepMain(PSInput input, bool isFrontFace : SV_IsF
         discard;
     }
     Stage1ReceiverOutput outPrep;
-    float receiverClass = (u_DecalReceiverParams.y >= 2u) ? 2.0 : 1.0;
+#ifdef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9
+    const uint decalReceiverMask = input.BindlessDrawMeta.y;
+    const uint receiverClassRaw = input.BindlessDrawMeta.z;
+#else
+    const uint decalReceiverMask = u_DecalReceiverParams.x;
+    const uint receiverClassRaw = u_DecalReceiverParams.y;
+#endif
+    float receiverClass = (receiverClassRaw >= 2u) ? 2.0 : 1.0;
     outPrep.GeometricNormal = float4(KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0)), receiverClass);
-    outPrep.LayerMask = u_DecalReceiverParams.x;
+    outPrep.LayerMask = decalReceiverMask;
     return outPrep;
 }
 #endif
@@ -841,8 +897,14 @@ void KiteSetParticleGraphContext(PSInput input, bool isFrontFace = true) {
     g_KiteGraphVertexColor = input.ParticleColor;
     g_KiteGraphUV1 = input.UV1;
     g_KiteGraphCameraPos = camPos;
+#ifdef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9
+    const float4x4 bindlessModel = KiteLoadBindlessModelMatrix(input.BindlessDrawMeta.w);
+    g_KiteGraphObjectPos = mul(bindlessModel, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    g_KiteGraphObjectBounds = KiteComputeObjectBoundsFromModel(bindlessModel);
+#else
     g_KiteGraphObjectPos = mul(u_Model, float4(0.0, 0.0, 0.0, 1.0)).xyz;
     g_KiteGraphObjectBounds = KiteComputeObjectBoundsFromModel(u_Model);
+#endif
     g_KiteGraphInstanceRandom = input.ParticleRandom.x;
     float2 partRcp = (u_VFXCameraNearFarScreen.z > 0.0 && u_VFXCameraNearFarScreen.w > 0.0)
         ? u_VFXCameraNearFarScreen.zw

@@ -118,6 +118,7 @@ namespace Kite::Passes {
         bool UseCustomShader = false;
         bool UseBindlessMaterialGraph = false;
         uint32_t BindlessParamByteOffset = 0u;
+        uint32_t BindlessInstanceRecordByteOffset = 0u;
         bool HandledByVisibilityBuffer = false;
         bool HandledByGPUIndirect = false;
         bool SkipStage1OrDepthPrepass = false;
@@ -136,8 +137,20 @@ namespace Kite::Passes {
     };
 
     struct CustomDrawResources {
+        struct alignas(16) BindlessGraphPushConstants {
+            glm::uvec4 DrawMeta{0u}; // x = InstanceRecordBaseByteOffset
+        };
+        static_assert(sizeof(BindlessGraphPushConstants) == 16u,
+                      "BindlessGraphPushConstants must match HLSL 16-byte root constant block");
+
+        struct alignas(16) BindlessDrawInstanceRecord {
+            glm::mat4 Model{1.0f};
+            glm::uvec4 DrawMeta{0u, 0u, 1u, 0u}; // x=ParamByteOffset, y=DecalReceiverMask, z=ReceiverClass, w=Reserved
+        };
+        static_assert(sizeof(BindlessDrawInstanceRecord) == 80u,
+                      "BindlessDrawInstanceRecord must match HLSL 80-byte param heap record");
+
         std::vector<RHI::RHIBuffer> ConstantBuffers;
-        RHI::RHIBuffer BindlessIndicesCB;
         RHI::RHIBuffer DecalReceiverCB;
         std::vector<nri::DescriptorSet*> Sets;
         std::vector<nri::DescriptorSet*> Stage1Sets;
@@ -145,6 +158,7 @@ namespace Kite::Passes {
         const RHI::RHIPipelineLayout* Stage1Layout = nullptr;
         RHI::RHIResourceLease Stage1PipelineLease;
         bool Stage1UsesFallback = false;
+        bool Stage1UsesBindless = false;
         std::vector<std::shared_ptr<const RHI::RHITexture>> Textures;
         std::shared_ptr<const CustomReadyGeneration> Generation;
     };
@@ -175,6 +189,9 @@ namespace Kite::Passes {
         uint32_t CulledTransparentCount = 0;
         uint32_t OpaqueBatchCount = 0;
         uint32_t OpaqueInstancedDrawsSaved = 0;
+        uint32_t BindlessCustomSpace0Updates = 0;
+        uint32_t BindlessCustomBatchedDrawCalls = 0;
+        uint32_t BindlessCustomCollapsedDraws = 0;
         MeshCullStats MeshCulling;
     };
 
@@ -465,6 +482,7 @@ namespace Kite::Passes {
         }
         size_t GetMaterialDrawCount() const { return ActiveMaterialDraws().size(); }
         size_t GetCustomDrawCount() const { return ActiveCustomDraws().size(); }
+        uint32_t GetLastBindlessCustomSpace0Updates() const { return m_LastBindlessCustomSpace0Updates; }
         RHI::RHIDescriptorPool& GetCustomDescriptorPool() { return *m_CustomDescriptorRing.GetActivePool(); }
 
         std::unordered_map<uint32_t, std::string>& MaterialDiagnostics() { return m_MaterialDiagnostics; }
@@ -505,6 +523,14 @@ namespace Kite::Passes {
                                              UUID stableUUID,
                                              uint32_t& outParamByteOffset,
                                              bool& outNeedsHeapFlush);
+        bool PrepareBindlessCustomInstanceRecord(const CustomDrawResources::BindlessDrawInstanceRecord& record,
+                                                 uint64_t generationID,
+                                                 entt::entity entity,
+                                                 uint32_t submeshIndex,
+                                                 UUID stableUUID,
+                                                 uint32_t drawFallbackIndex,
+                                                 uint32_t& outRecordByteOffset,
+                                                 bool& outNeedsHeapFlush);
         void CleanupBindlessCustomParamCache(bool releaseFromRegistry);
 
         struct BindlessParamHeapEntry {
@@ -522,6 +548,7 @@ namespace Kite::Passes {
             RHI::RHIResourceHandle ParamHeapHandle{};
         };
         std::unordered_map<uint64_t, BindlessParamHeapEntry> m_BindlessParamBlockCache;
+        std::unordered_map<uint64_t, BindlessParamHeapEntry> m_BindlessInstanceRecordCache;
         uint64_t m_BindlessParamCacheEpoch = 0ull;
         uint64_t m_BindlessParamCacheInitGen = 0ull;
         uint64_t m_BindlessParamFrameSeq = 0ull;
@@ -573,6 +600,7 @@ namespace Kite::Passes {
 
         size_t m_MaterialDrawCursor = 0;
         size_t m_CustomDrawCursor = 0;
+        mutable uint32_t m_LastBindlessCustomSpace0Updates = 0u;
         bool m_Initialized = false;
     };
 }

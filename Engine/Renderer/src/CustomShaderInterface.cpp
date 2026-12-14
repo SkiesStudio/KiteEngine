@@ -156,7 +156,8 @@ namespace Kite {
 
         for (const auto& cb : reflection.ConstantBuffers) {
             std::string nameLower = ToLower(cb.Name);
-            if (nameLower == "engineobject" || nameLower == "materialparameters") {
+            if (nameLower == "engineobject" || nameLower == "materialparameters" ||
+                nameLower == "bindlessgraphpushconstants") {
                 hasEngineObject = true;
             }
             if (nameLower == "objectconstants") {
@@ -201,20 +202,27 @@ namespace Kite {
         }
 
         if (res.Type == CustomInterfaceType::Canonical) {
-            // Check for required EngineObject variables
+            // Check for required EngineObject or BindlessGraphPushConstants variables
             const auto* objCb = reflection.FindConstantBuffer("EngineObject");
+            bool isBindlessPush = false;
+            if (!objCb) {
+                objCb = reflection.FindConstantBuffer("BindlessGraphPushConstants");
+                isBindlessPush = (objCb != nullptr);
+            }
             if (!objCb) {
                 res.IsValid = false;
-                res.Diagnostic = "Missing required cbuffer 'EngineObject'.";
+                res.Diagnostic = "Missing required cbuffer 'EngineObject' or 'BindlessGraphPushConstants'.";
                 return res;
             }
-            bool hasModel = false;
+            const char* requiredVar = isBindlessPush ? "u_bindlessdrawmeta" : "u_model";
+            bool hasRequiredVar = false;
             for (const auto& v : objCb->Variables) {
-                if (ToLower(v.Name) == "u_model") hasModel = true;
+                if (ToLower(v.Name) == requiredVar) hasRequiredVar = true;
             }
-            if (!hasModel) {
+            if (!hasRequiredVar) {
                 res.IsValid = false;
-                res.Diagnostic = "cbuffer 'EngineObject' is missing required uniform 'u_Model'.";
+                res.Diagnostic = std::string("cbuffer '") + objCb->Name + "' is missing required uniform '" +
+                    (isBindlessPush ? "u_BindlessDrawMeta" : "u_Model") + "'.";
                 return res;
             }
         } else if (res.Type == CustomInterfaceType::LegacyTemplate) {

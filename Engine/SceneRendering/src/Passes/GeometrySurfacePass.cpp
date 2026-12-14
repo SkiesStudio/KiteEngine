@@ -769,6 +769,11 @@ namespace Kite::Passes {
                     commands.SetPipeline(customNormalPipeline);
                     boundPipeline = customNormalPipeline;
                 }
+                if (item.UseBindlessMaterialGraph) {
+                    CustomDrawResources::BindlessGraphPushConstants pushData{};
+                    pushData.DrawMeta = glm::uvec4(item.BindlessInstanceRecordByteOffset, 0u, 0u, 0u);
+                    commands.SetRootConstants(0u, &pushData, sizeof(pushData));
+                }
                 if (item.IsSkinned) {
                     if (boundSkinnedMesh != item.SkinnedMesh.get()) {
                         item.SkinnedMesh->Bind(commands);

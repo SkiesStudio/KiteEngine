@@ -18,13 +18,75 @@ namespace Kite::Passes {
         uint64_t MakeBindlessParamCacheKey(uint64_t generationID,
                                            entt::entity entity,
                                            uint32_t submeshIndex,
-                                           UUID stableUUID) {
+                                           UUID stableUUID,
+                                           uint32_t drawFallbackIndex = 0u) {
             uint64_t key = 14695981039346656037ull;
             RHI::HashCombine64(key, generationID);
             RHI::HashCombine64(key, static_cast<uint64_t>(static_cast<uint32_t>(entity)));
             RHI::HashCombine64(key, static_cast<uint64_t>(submeshIndex));
             RHI::HashCombine64(key, static_cast<uint64_t>(stableUUID));
+            if (entity == entt::null && stableUUID == 0u) {
+                RHI::HashCombine64(key, static_cast<uint64_t>(drawFallbackIndex));
+            }
             return key;
+        }
+
+        template <typename CacheMap>
+        bool PrepareCachedHeapBlock(
+            CacheMap& cache,
+            RHIBindlessRegistry& bindlessReg,
+            uint64_t frameSeq,
+            uint64_t key,
+            const void* data,
+            uint32_t payloadBytes,
+            uint32_t& outByteOffset,
+            bool& outNeedsHeapFlush) {
+            const uint64_t payloadHash = HashBytesFNV1a(static_cast<const uint8_t*>(data), payloadBytes);
+            auto it = cache.find(key);
+            if (it != cache.end()) {
+                auto& entry = it->second;
+                entry.LastUsedFrame = frameSeq;
+                if (entry.ParamHandle.IsValid() && entry.PayloadBytes == payloadBytes) {
+                    if (entry.PayloadHash == payloadHash) {
+                        outByteOffset = entry.ParamHandle.Index;
+                        return true;
+                    }
+                    if (bindlessReg.UpdateMaterialGraphParamBlock(entry.ParamHandle, data, payloadBytes)) {
+                        entry.PayloadHash = payloadHash;
+                        outByteOffset = entry.ParamHandle.Index;
+                        outNeedsHeapFlush = true;
+                        return true;
+                    }
+                }
+                if (entry.ParamHandle.IsValid()) {
+                    (void)bindlessReg.FreeMaterialGraphParamBlock(entry.ParamHandle);
+                    entry.ParamHandle = {};
+                }
+            }
+
+            const BindlessResourceHandle handle = bindlessReg.AllocateMaterialGraphParamBlock(data, payloadBytes);
+            if (!handle.IsValid()) {
+                return false;
+            }
+            cache[key] = typename CacheMap::mapped_type{
+                handle, payloadBytes, payloadHash, frameSeq
+            };
+            outByteOffset = handle.Index;
+            outNeedsHeapFlush = true;
+
+            if ((frameSeq & 63ull) == 0ull && !cache.empty()) {
+                for (auto cacheIt = cache.begin(); cacheIt != cache.end();) {
+                    if (frameSeq > cacheIt->second.LastUsedFrame + 180ull) {
+                        if (cacheIt->second.ParamHandle.IsValid()) {
+                            (void)bindlessReg.FreeMaterialGraphParamBlock(cacheIt->second.ParamHandle);
+                        }
+                        cacheIt = cache.erase(cacheIt);
+                    } else {
+                        ++cacheIt;
+                    }
+                }
+            }
+            return true;
         }
     } // namespace
 
@@ -41,9 +103,16 @@ namespace Kite::Passes {
                         (void)bindlessReg.FreeMaterialGraphParamBlock(entry.ParamHandle);
                     }
                 }
+                for (auto& [key, entry] : m_BindlessInstanceRecordCache) {
+                    (void)key;
+                    if (entry.ParamHandle.IsValid()) {
+                        (void)bindlessReg.FreeMaterialGraphParamBlock(entry.ParamHandle);
+                    }
+                }
             }
         }
         m_BindlessParamBlockCache.clear();
+        m_BindlessInstanceRecordCache.clear();
         m_BindlessParamCacheEpoch = 0ull;
         m_BindlessParamCacheInitGen = 0ull;
     }
@@ -68,6 +137,7 @@ namespace Kite::Passes {
         const uint64_t initGen = bindlessReg.GetInitGeneration();
         if (m_BindlessParamCacheEpoch != devEpoch || m_BindlessParamCacheInitGen != initGen) {
             m_BindlessParamBlockCache.clear();
+            m_BindlessInstanceRecordCache.clear();
             m_BindlessParamCacheEpoch = devEpoch;
             m_BindlessParamCacheInitGen = initGen;
         }
@@ -105,53 +175,39 @@ namespace Kite::Passes {
             }
         }
 
-        const uint64_t payloadHash = HashBytesFNV1a(dst, payloadBytes);
         const uint64_t key = MakeBindlessParamCacheKey(generation.GenerationID, entity, submeshIndex, stableUUID);
-        auto it = m_BindlessParamBlockCache.find(key);
-        if (it != m_BindlessParamBlockCache.end()) {
-            auto& entry = it->second;
-            entry.LastUsedFrame = m_BindlessParamFrameSeq;
-            if (entry.ParamHandle.IsValid() && entry.PayloadBytes == payloadBytes) {
-                if (entry.PayloadHash == payloadHash) {
-                    outParamByteOffset = entry.ParamHandle.Index;
-                    return true;
-                }
-                if (bindlessReg.UpdateMaterialGraphParamBlock(entry.ParamHandle, dst, payloadBytes)) {
-                    entry.PayloadHash = payloadHash;
-                    outParamByteOffset = entry.ParamHandle.Index;
-                    outNeedsHeapFlush = true;
-                    return true;
-                }
-            }
-            if (entry.ParamHandle.IsValid()) {
-                (void)bindlessReg.FreeMaterialGraphParamBlock(entry.ParamHandle);
-                entry.ParamHandle = {};
-            }
-        }
+        return PrepareCachedHeapBlock(
+            m_BindlessParamBlockCache, bindlessReg, m_BindlessParamFrameSeq,
+            key, dst, payloadBytes, outParamByteOffset, outNeedsHeapFlush);
+    }
 
-        const BindlessResourceHandle handle = bindlessReg.AllocateMaterialGraphParamBlock(dst, payloadBytes);
-        if (!handle.IsValid()) {
+    bool SceneDrawListBuilder::PrepareBindlessCustomInstanceRecord(const CustomDrawResources::BindlessDrawInstanceRecord& record,
+                                                                   uint64_t generationID,
+                                                                   entt::entity entity,
+                                                                   uint32_t submeshIndex,
+                                                                   UUID stableUUID,
+                                                                   uint32_t drawFallbackIndex,
+                                                                   uint32_t& outRecordByteOffset,
+                                                                   bool& outNeedsHeapFlush) {
+        outRecordByteOffset = 0u;
+        auto& bindlessReg = RHIBindlessRegistry::Get();
+        if (!bindlessReg.IsInitialized()) {
             return false;
         }
-        m_BindlessParamBlockCache[key] = BindlessParamHeapEntry{
-            handle, payloadBytes, payloadHash, m_BindlessParamFrameSeq
-        };
-        outParamByteOffset = handle.Index;
-        outNeedsHeapFlush = true;
 
-        if ((m_BindlessParamFrameSeq & 63ull) == 0ull && !m_BindlessParamBlockCache.empty()) {
-            for (auto cacheIt = m_BindlessParamBlockCache.begin(); cacheIt != m_BindlessParamBlockCache.end();) {
-                if (m_BindlessParamFrameSeq > cacheIt->second.LastUsedFrame + 180ull) {
-                    if (cacheIt->second.ParamHandle.IsValid()) {
-                        (void)bindlessReg.FreeMaterialGraphParamBlock(cacheIt->second.ParamHandle);
-                    }
-                    cacheIt = m_BindlessParamBlockCache.erase(cacheIt);
-                } else {
-                    ++cacheIt;
-                }
-            }
+        const uint64_t devEpoch = RHIDevice::Get().GetEpoch();
+        const uint64_t initGen = bindlessReg.GetInitGeneration();
+        if (m_BindlessParamCacheEpoch != devEpoch || m_BindlessParamCacheInitGen != initGen) {
+            m_BindlessParamBlockCache.clear();
+            m_BindlessInstanceRecordCache.clear();
+            m_BindlessParamCacheEpoch = devEpoch;
+            m_BindlessParamCacheInitGen = initGen;
         }
-        return true;
+
+        const uint64_t key = MakeBindlessParamCacheKey(generationID, entity, submeshIndex, stableUUID, drawFallbackIndex);
+        return PrepareCachedHeapBlock(
+            m_BindlessInstanceRecordCache, bindlessReg, m_BindlessParamFrameSeq,
+            key, &record, sizeof(record), outRecordByteOffset, outNeedsHeapFlush);
     }
 
 } // namespace Kite::Passes

@@ -396,6 +396,13 @@ namespace Kite::Passes {
                 commands.SetPipeline(customPipeline);
                 tracker.Pipeline = customPipeline;
             }
+            const bool bindlessDraw = stage1PreOpaque ? resource.Stage1UsesBindless : item.UseBindlessMaterialGraph;
+            if (bindlessDraw) {
+                CustomDrawResources::BindlessGraphPushConstants pushData{};
+                pushData.DrawMeta = glm::uvec4(item.BindlessInstanceRecordByteOffset, 0u, 0u, 0u);
+                commands.SetRootConstants(0u, &pushData, sizeof(pushData));
+                ioStreamedTransformBytes += sizeof(pushData);
+            }
             if (item.IsSkinned) {
                 if (tracker.SkinnedMesh != item.SkinnedMesh.get()) {
                     item.SkinnedMesh->Bind(commands);
@@ -491,6 +498,12 @@ namespace Kite::Passes {
                     if (!recorder.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
                 }
                 commands.SetPipeline(item.PreparedPipeline);
+                if (item.UseBindlessMaterialGraph) {
+                    CustomDrawResources::BindlessGraphPushConstants pushData{};
+                    pushData.DrawMeta = glm::uvec4(item.BindlessInstanceRecordByteOffset, 0u, 0u, 0u);
+                    commands.SetRootConstants(0u, &pushData, sizeof(pushData));
+                    ioStreamedTransformBytes += sizeof(pushData);
+                }
                 if (item.IsSkinned) {
                     item.SkinnedMesh->Bind(commands);
                     item.SkinnedMesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);

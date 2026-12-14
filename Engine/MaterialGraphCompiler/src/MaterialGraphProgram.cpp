@@ -140,7 +140,10 @@ namespace {
                 d.Format = candidate.BindlessFragment.Format;
                 d.Stage = stage;
                 d.EntryPoint = entry;
-                d.Macros = std::move(macros);
+                d.Macros.push_back({"KITE_MATERIAL_GRAPH_BINDLESS_SPACE9", "1"});
+                for (auto& m : macros) {
+                    d.Macros.push_back(std::move(m));
+                }
                 return d;
             };
             outDescs.push_back(makeBindlessDesc("VSMain", RHI::RHIShaderStage::Vertex));
@@ -453,7 +456,7 @@ namespace {
         // Collision-free, process-local content identity. The fixed compiler contract
         // is part of this version: SM6_0, HLSL2021, O3, VSMain/PSMain/PSNormalMain,
         // Vulkan1.3 DX layout.
-        candidate.ShaderKey="MaterialGraphShader:9:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
+        candidate.ShaderKey="MaterialGraphShader:11:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
             std::to_string(candidate.Graph.CompilerKey.size())+":"+candidate.Graph.CompilerKey+":"+
             candidate.VisMaterialEvalLayoutHashHex+":"+candidate.HLSL;
         return true;
@@ -565,6 +568,7 @@ namespace {
             bindlessVsDesc.Format = candidate.BindlessVertex.Format;
             bindlessVsDesc.Stage = RHI::RHIShaderStage::Vertex;
             bindlessVsDesc.EntryPoint = "VSMain";
+            bindlessVsDesc.Macros = { { "KITE_MATERIAL_GRAPH_BINDLESS_SPACE9", "1" } };
             auto bindlessVS = compiler.Compile(bindlessVsDesc);
 
             RHI::RHIShaderCompileDesc bindlessDesc;
@@ -573,6 +577,7 @@ namespace {
             bindlessDesc.Format = candidate.BindlessFragment.Format;
             bindlessDesc.Stage = RHI::RHIShaderStage::Fragment;
             bindlessDesc.EntryPoint = "PSMain";
+            bindlessDesc.Macros = { { "KITE_MATERIAL_GRAPH_BINDLESS_SPACE9", "1" } };
             auto bindlessFrag = compiler.Compile(bindlessDesc);
             if (bindlessVS.Success && bindlessVS.Bytecode.IsValid() &&
                 bindlessFrag.Success && bindlessFrag.Bytecode.IsValid()) {
@@ -582,7 +587,7 @@ namespace {
 
                 RHI::RHIShaderCompileDesc bindlessNormalDesc = bindlessDesc;
                 bindlessNormalDesc.EntryPoint = "PSNormalMain";
-                bindlessNormalDesc.Macros = { { "KITE_NORMAL_PASS", "1" } };
+                bindlessNormalDesc.Macros = { { "KITE_MATERIAL_GRAPH_BINDLESS_SPACE9", "1" }, { "KITE_NORMAL_PASS", "1" } };
                 auto bindlessNormalFrag = compiler.Compile(bindlessNormalDesc);
                 if (bindlessNormalFrag.Success && bindlessNormalFrag.Bytecode.IsValid()) {
                     candidate.BindlessNormalFragment = std::move(bindlessNormalFrag.Bytecode);
@@ -611,7 +616,7 @@ namespace {
 
                 RHI::RHIShaderCompileDesc bindlessPrepDesc = bindlessDesc;
                 bindlessPrepDesc.EntryPoint = "PSReceiverPrepMain";
-                bindlessPrepDesc.Macros = { { "KITE_STAGE1_RECEIVER_PREP", "1" } };
+                bindlessPrepDesc.Macros = { { "KITE_MATERIAL_GRAPH_BINDLESS_SPACE9", "1" }, { "KITE_STAGE1_RECEIVER_PREP", "1" } };
                 auto bindlessPrepFrag = compiler.Compile(bindlessPrepDesc);
                 if (bindlessPrepFrag.Success && bindlessPrepFrag.Bytecode.IsValid()) {
                     candidate.BindlessReceiverPrepFragment = std::move(bindlessPrepFrag.Bytecode);
@@ -620,7 +625,7 @@ namespace {
                 if (isCutoutGraph) {
                     RHI::RHIShaderCompileDesc bindlessDepthDesc = bindlessDesc;
                     bindlessDepthDesc.EntryPoint = "PSDepthOnlyMain";
-                    bindlessDepthDesc.Macros = { { "KITE_DEPTH_ONLY_PREPASS", "1" } };
+                    bindlessDepthDesc.Macros = { { "KITE_MATERIAL_GRAPH_BINDLESS_SPACE9", "1" }, { "KITE_DEPTH_ONLY_PREPASS", "1" } };
                     auto bindlessDepthFrag = compiler.Compile(bindlessDepthDesc);
                     if (bindlessDepthFrag.Success && bindlessDepthFrag.Bytecode.IsValid()) {
                         candidate.BindlessDepthOnlyFragment = std::move(bindlessDepthFrag.Bytecode);

@@ -297,10 +297,6 @@ namespace Kite::RHI {
         uint32_t maxSpace = 0;
 
         for (const auto& res : Resources) {
-            if (res.Space > maxSpace) {
-                maxSpace = res.Space;
-            }
-
             // Check if this resource is a Root/Push Constant
             if (res.Type == RHIResourceType::ConstantBuffer && isPushConstantName(res.Name)) {
                 const auto* cb = FindConstantBuffer(res.Name);
@@ -325,6 +321,10 @@ namespace Kite::RHI {
                     layout.RootConstants.push_back(rc);
                 }
                 continue;
+            }
+
+            if (res.Space > maxSpace) {
+                maxSpace = res.Space;
             }
 
             // Map resource type to NRI DescriptorType

@@ -474,13 +474,16 @@ namespace Kite::Passes {
                     const bool needSkinCB = item.IsSkinned && std::none_of(
                         item.PackedConstants.Buffers.begin(), item.PackedConstants.Buffers.end(),
                         [](const auto& b) { return b.Address == ShaderAddress{0, 10}; });
-                    const bool needNonBindlessParamCB = !useBindlessGraph ||
+                    const bool needNonBindlessCBs = !useBindlessGraph ||
                         (useStage1Item && !prepUseBindless && !item.SkipStage1OrDepthPrepass);
                     const FrameScratch::PackedBufferVec* buffersPtr = &item.PackedConstants.Buffers;
-                    if (needEngineRefraction || needSkinCB || !needNonBindlessParamCB) {
+                    if (needEngineRefraction || needSkinCB || !needNonBindlessCBs) {
                         scratch.CustomBuffersScratch.clear();
                         for (const auto& b : item.PackedConstants.Buffers) {
-                            if (!needNonBindlessParamCB && b.Address == ShaderAddress{0, 2}) continue;
+                            if (!needNonBindlessCBs &&
+                                (b.Address == ShaderAddress{0, 0} || b.Address == ShaderAddress{0, 2})) {
+                                continue;
+                            }
                             scratch.CustomBuffersScratch.push_back(b);
                         }
                         if (needEngineRefraction) {
@@ -561,19 +564,24 @@ namespace Kite::Passes {
                                 item.StableUUID, item.BindlessParamByteOffset, needHeapFlush)) {
                             return false;
                         }
+                        CustomDrawResources::BindlessDrawInstanceRecord instRec{};
+                        instRec.Model = item.PushConsts.Model;
+                        instRec.DrawMeta = glm::uvec4(
+                            item.BindlessParamByteOffset,
+                            item.DecalReceiverMask,
+                            item.IsSkinned ? 2u : 1u,
+                            0u);
+                        if (!PrepareBindlessCustomInstanceRecord(
+                                instRec, generation.GenerationID, item.DiagnosticEntity, item.SubmeshIndex,
+                                item.StableUUID, item.DrawResourceIndex,
+                                item.BindlessInstanceRecordByteOffset, needHeapFlush)) {
+                            return false;
+                        }
                         if (needHeapFlush) {
                             (void)bindlessReg.FlushMaterialHeap();
                         }
-                        if (!item.TextureRequests.empty() || !generation.BindlessParamLayout.empty()) {
-                            const glm::uvec4 paramOffsetData(item.BindlessParamByteOffset, 0u, 0u, 0u);
-                            if ((!resource.BindlessIndicesCB.IsValid() || resource.BindlessIndicesCB.GetDesc().Size < 256u) &&
-                                !resource.BindlessIndicesCB.Init(RHIBufferDesc::Constant(256u, RHIMemoryLocation::HostUpload, "BindlessGraphParamOffset"))) {
-                                return false;
-                            }
-                            if (!resource.BindlessIndicesCB.UpdateData(&paramOffsetData, sizeof(paramOffsetData))) return false;
-                        }
                     }
-                    if (ctx.Stage1PreOpaqueActive && useStage1Item && prepPipeline) {
+                    if (ctx.Stage1PreOpaqueActive && useStage1Item && prepPipeline && !prepUseBindless) {
                         if ((!resource.DecalReceiverCB.IsValid() || resource.DecalReceiverCB.GetDesc().Size < 256u) &&
                             !resource.DecalReceiverCB.Init(RHIBufferDesc::Constant(256u, RHIMemoryLocation::HostUpload, "CustomDecalReceiverCB"))) {
                             return false;
@@ -639,6 +647,36 @@ namespace Kite::Passes {
                             size_t pendingSpace1RingSlot = 0;
                             bool cacheViewSetAfterPopulate = false;
                             FrameScratch::SharedCustomViewSetKey pendingViewSetKey{};
+                            const bool isSharedSpace2To5 =
+                                description.RegisterSpace >= 2u && description.RegisterSpace <= 5u &&
+                                std::none_of(buffers.begin(), buffers.end(), [&](const auto& b) {
+                                    return b.Address.RegisterSpace == description.RegisterSpace;
+                                }) &&
+                                std::none_of(item.TextureRequests.begin(), item.TextureRequests.end(), [&](const auto& t) {
+                                    return t.Address.RegisterSpace == description.RegisterSpace;
+                                });
+                            const bool isSharedBindlessSpace0 =
+                                targetUsesBindless &&
+                                description.RegisterSpace == 0u &&
+                                std::all_of(buffers.begin(), buffers.end(), [](const auto& b) {
+                                    return b.Address.RegisterSpace != 0u ||
+                                           b.Address.RegisterIndex == 0u ||
+                                           b.Address.RegisterIndex == 1u ||
+                                           b.Address.RegisterIndex == 2u ||
+                                           b.Address.RegisterIndex == 9u;
+                                }) &&
+                                std::none_of(item.TextureRequests.begin(), item.TextureRequests.end(), [](const auto& t) {
+                                    return t.Address.RegisterSpace == 0u;
+                                });
+                            const nri::Descriptor* space0SceneCBV = nullptr;
+                            if (isSharedBindlessSpace0) {
+                                for (size_t bi = 0; bi < buffers.size(); ++bi) {
+                                    if (buffers[bi].Address == ShaderAddress{0, 1}) {
+                                        space0SceneCBV = resolvedBufferCBVs[bi];
+                                        break;
+                                    }
+                                }
+                            }
                             if (description.RegisterSpace == 1u && !targetUsesBindless) {
                                 pendingSpace1RingSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
                                 if (pendingSpace1RingSlot >= m_CustomSpace1Sets.size()) m_CustomSpace1Sets.resize(pendingSpace1RingSlot + 1u);
@@ -657,15 +695,10 @@ namespace Kite::Passes {
                                 if (!newSet) return false;
                                 setsSpan[setIndex] = newSet;
                                 cacheSpace1AfterPopulate = true;
-                            } else if (description.RegisterSpace >= 2u && description.RegisterSpace <= 5u &&
-                                       std::none_of(buffers.begin(), buffers.end(), [&](const auto& b) {
-                                           return b.Address.RegisterSpace == description.RegisterSpace;
-                                       }) &&
-                                       std::none_of(item.TextureRequests.begin(), item.TextureRequests.end(), [&](const auto& t) {
-                                           return t.Address.RegisterSpace == description.RegisterSpace;
-                                       })) {
+                            } else if (isSharedSpace2To5 || isSharedBindlessSpace0) {
                                 pendingViewSetKey = FrameScratch::SharedCustomViewSetKey{
                                     &targetLayout,
+                                    isSharedBindlessSpace0 ? space0SceneCBV : nullptr,
                                     static_cast<uint32_t>(setIndex),
                                     description.RegisterSpace,
                                     generation.GenerationID,
@@ -674,7 +707,8 @@ namespace Kite::Passes {
                                         (safePrepassSpace4 ? 2u : 0u) |
                                         (transparent ? 4u : 0u) |
                                         (refractionReady ? 8u : 0u) |
-                                        (supportsFog ? 16u : 0u))
+                                        (supportsFog ? 16u : 0u) |
+                                        (forStage1 ? 32u : 0u))
                                 };
                                 auto existingIt = sharedViewSets.find(pendingViewSetKey);
                                 if (existingIt != sharedViewSets.end() && existingIt->second) {
@@ -700,15 +734,12 @@ namespace Kite::Passes {
                                 nri::Descriptor* descriptor = nullptr;
                                 const ShaderAddress address{ description.RegisterSpace, range.baseRegisterIndex };
                                 if (range.descriptorType == nri::DescriptorType::CONSTANT_BUFFER) {
-                                    if (forStage1 && address == ShaderAddress{0, 9}) {
-                                        descriptor = resource.DecalReceiverCB.GetCBV();
-                                    } else {
+                                    if (!forStage1 || address != ShaderAddress{0, 9}) {
                                         for (size_t i = 0; i < buffers.size(); ++i) {
                                             if (buffers[i].Address == address) descriptor = resolvedBufferCBVs[i];
                                         }
-                                    }
-                                    if (!descriptor && targetUsesBindless && address == ShaderAddress{0, 3}) {
-                                        descriptor = resource.BindlessIndicesCB.GetCBV();
+                                    } else {
+                                        descriptor = resource.DecalReceiverCB.GetCBV();
                                     }
                                     if (!descriptor && address == ShaderAddress{3, 0}) descriptor = ctx.LightCBV;
                                     if (!descriptor && address == ShaderAddress{0, 4}) descriptor = ctx.CascadeShadowCBV;
@@ -843,6 +874,9 @@ namespace Kite::Passes {
                             }
                             if (cacheViewSetAfterPopulate) {
                                 sharedViewSets[pendingViewSetKey] = set;
+                                if (targetUsesBindless && description.RegisterSpace == 0u) {
+                                    ++m_LastBindlessCustomSpace0Updates;
+                                }
                             }
                         }
                         outSets.assign(setsSpan.begin(), setsSpan.end());
@@ -870,14 +904,11 @@ namespace Kite::Passes {
                             }
                             resource.Stage1Pipeline = prepPipeline;
                             resource.Stage1Layout = prepLayout.get();
+                            resource.Stage1UsesBindless = prepUseBindless;
                             resource.Stage1PipelineLease = ctx.Device->GetResources().AcquireNative(prepPipeline);
                             if (!resource.Stage1PipelineLease.IsLive()) return false;
-                            if (ctx.Stage1PreOpaqueActive &&
+                            if (ctx.Stage1PreOpaqueActive && !prepUseBindless &&
                                 !graph.DeclareRead(kStage1PassName, resource.DecalReceiverCB.GetCBV())) {
-                                return false;
-                            }
-                            if (prepUseBindless && resource.BindlessIndicesCB.IsValid() &&
-                                !graph.DeclareRead(kStage1PassName, resource.BindlessIndicesCB.GetCBV())) {
                                 return false;
                             }
                             for (nri::Descriptor* cbv : resolvedBufferCBVs) {
@@ -936,10 +967,6 @@ namespace Kite::Passes {
                         } else if (ctx.EnableBindlessMaterials && item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph) {
                             if (ctx.BindlessGraphFallbackCount) ++(*ctx.BindlessGraphFallbackCount);
                         }
-                    }
-                    if (useBindlessGraph && resource.BindlessIndicesCB.IsValid() &&
-                        !graph.DeclareRead(passName, resource.BindlessIndicesCB.GetCBV())) {
-                        return false;
                     }
                     for (nri::Descriptor* cbv : resolvedBufferCBVs) {
                         if (cbv && declaredMainReads.insert(cbv).second &&

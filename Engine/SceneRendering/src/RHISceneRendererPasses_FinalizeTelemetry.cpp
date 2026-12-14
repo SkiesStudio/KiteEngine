@@ -361,6 +361,9 @@ namespace Kite {
             fs.DrawList.Stats.CulledTransparentCount,
             fs.DrawList.Stats.OpaqueBatchCount,
             fs.DrawList.Stats.OpaqueInstancedDrawsSaved,
+            fs.DrawListBuilder ? fs.DrawListBuilder->GetLastBindlessCustomSpace0Updates() : 0u,
+            fs.DrawList.Stats.BindlessCustomBatchedDrawCalls,
+            fs.DrawList.Stats.BindlessCustomCollapsedDraws,
             fs.DrawList.Stats.MeshCulling
         };
         if (m_VisibilityBufferScenePass)

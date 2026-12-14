@@ -269,6 +269,9 @@ namespace Kite {
             uint32_t CulledTransparentCount = 0;
             uint32_t OpaqueBatchCount = 0;
             uint32_t OpaqueInstancedDrawsSaved = 0;
+            uint32_t BindlessCustomSpace0Updates = 0;
+            uint32_t BindlessCustomBatchedDrawCalls = 0;
+            uint32_t BindlessCustomCollapsedDraws = 0;
             MeshCullStats MeshCulling;
             GPUInstanceTelemetry GPUInstances{};
         };

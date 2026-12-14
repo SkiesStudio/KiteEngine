@@ -324,6 +324,7 @@ namespace Kite::Passes {
         };
         struct SharedCustomViewSetKey {
             const RHI::RHIPipelineLayout* Layout = nullptr;
+            const nri::Descriptor* Space0SceneCBV = nullptr;
             uint32_t SetIndex = 0u;
             uint32_t RegisterSpace = 0u;
             uint64_t GenerationID = 0ull;
@@ -333,6 +334,7 @@ namespace Kite::Passes {
         struct SharedCustomViewSetKeyHash {
             size_t operator()(const SharedCustomViewSetKey& k) const noexcept {
                 size_t h = std::hash<const void*>{}(k.Layout);
+                h ^= std::hash<const void*>{}(k.Space0SceneCBV) + 0x9e3779b9 + (h << 6) + (h >> 2);
                 h ^= std::hash<uint32_t>{}(k.SetIndex) + 0x9e3779b9 + (h << 6) + (h >> 2);
                 h ^= std::hash<uint32_t>{}(k.RegisterSpace) + 0x9e3779b9 + (h << 6) + (h >> 2);
                 h ^= std::hash<uint64_t>{}(k.GenerationID) + 0x9e3779b9 + (h << 6) + (h >> 2);

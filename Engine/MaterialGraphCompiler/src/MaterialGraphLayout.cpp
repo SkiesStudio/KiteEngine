@@ -214,10 +214,11 @@ bool MaterialGraphProgram::ValidateBindlessLayout(const MaterialHLSLSource& grap
             return fail("Non-space9 descriptor array unsupported in bindless graph: " + resource.Name);
         }
         if (resource.Type == RHIResourceType::ConstantBuffer) {
-            expected = resource.Space == 0 && ((resource.Name == "EngineObject" && resource.BindPoint == 0) ||
-                (resource.Name == "EngineScene" && resource.BindPoint == 1) ||
-                (resource.Name == "MaterialParameters" && resource.BindPoint == 2) ||
-                (resource.Name == "MaterialBindlessIndices" && resource.BindPoint == 3));
+            expected = (resource.Space == 10u && resource.Name == "BindlessGraphPushConstants" && resource.BindPoint == 0u) ||
+                (resource.Space == 0u && ((resource.Name == "EngineObject" && resource.BindPoint == 0u) ||
+                    (resource.Name == "EngineScene" && resource.BindPoint == 1u) ||
+                    (resource.Name == "MaterialParameters" && resource.BindPoint == 2u) ||
+                    (resource.Name == "MaterialBindlessIndices" && resource.BindPoint == 3u)));
             expected = expected || IsMaterialSurfaceEngineResource(resource);
         } else {
             expected = IsMaterialSurfaceEngineResource(resource);
@@ -234,11 +235,19 @@ bool MaterialGraphProgram::ValidateBindlessLayout(const MaterialHLSLSource& grap
         records.push_back(std::move(record));
     }
 
-    uint32_t maxSpace = 0u;
-    for (const auto& r : reflection.Resources) maxSpace = std::max(maxSpace, r.Space + 1u);
-    const auto autoLayout = reflection.BuildPipelineLayoutDesc(maxSpace);
+    uint32_t maxNonPushSpace = 0u;
+    bool hasBindlessPush = false;
+    for (const auto& r : reflection.Resources) {
+        if (r.Type == RHIResourceType::ConstantBuffer && r.Name == "BindlessGraphPushConstants") {
+            hasBindlessPush = true;
+            continue;
+        }
+        maxNonPushSpace = std::max(maxNonPushSpace, r.Space + 1u);
+    }
+    const uint32_t rootSpace = hasBindlessPush ? std::max(10u, maxNonPushSpace) : maxNonPushSpace;
+    const auto autoLayout = reflection.BuildPipelineLayoutDesc(rootSpace);
     const uint32_t rootDwords = ComputeAutoPipelineLayoutRootDwords(autoLayout);
-    if (rootDwords >= 64u) {
+    if (rootDwords > 64u) {
         return fail("Bindless MaterialGraph Root Signature exceeds 64 DWORD D3D12 limit (" + std::to_string(rootDwords) + ")");
     }
     if (autoLayout.DescriptorSets.size() > 7u) {
@@ -246,7 +255,7 @@ bool MaterialGraphProgram::ValidateBindlessLayout(const MaterialHLSLSource& grap
     }
 
     std::sort(records.begin(), records.end());
-    std::string key = "MaterialGraphBindlessLayout:1";
+    std::string key = "MaterialGraphBindlessLayout:3";
     for (const auto& record : records) Field(key, record);
     outKey = std::move(key);
     return true;

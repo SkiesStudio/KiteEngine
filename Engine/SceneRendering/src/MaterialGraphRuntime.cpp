@@ -106,10 +106,19 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         native->BindlessParamPayloadBytes = candidate.Program.BindlessGraph.ComputeParamPayloadBytes;
         native->BindlessParamLayout = candidate.Program.BindlessGraph.ComputeParamLayout;
 
-        uint32_t bindlessRootSpace = 0u;
-        for (const auto& r : candidate.Program.BindlessReflection.Resources) {
-            bindlessRootSpace = std::max(bindlessRootSpace, r.Space + 1u);
-        }
+        auto computeBindlessRootSpace = [](const RHI::RHIShaderReflection& refl) {
+            uint32_t maxNonPushSpace = 0u;
+            bool hasPush = false;
+            for (const auto& r : refl.Resources) {
+                if (r.Type == RHI::RHIResourceType::ConstantBuffer && r.Name == "BindlessGraphPushConstants") {
+                    hasPush = true;
+                    continue;
+                }
+                maxNonPushSpace = std::max(maxNonPushSpace, r.Space + 1u);
+            }
+            return hasPush ? std::max(10u, maxNonPushSpace) : maxNonPushSpace;
+        };
+        const uint32_t bindlessRootSpace = computeBindlessRootSpace(candidate.Program.BindlessReflection);
         native->BindlessLayoutDescription = candidate.Program.BindlessReflection.BuildPipelineLayoutDesc(bindlessRootSpace);
         auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
         const RHI::BindlessTierBudget budget = bindlessReg.IsInitialized()
@@ -126,7 +135,7 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
                     set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
                 }
             }
-            if (ComputeAutoPipelineLayoutRootDwords(native->BindlessLayoutDescription) < 64u &&
+            if (ComputeAutoPipelineLayoutRootDwords(native->BindlessLayoutDescription) <= 64u &&
                 native->BindlessLayoutDescription.DescriptorSets.size() <= 7u) {
                 if (previousReady && previousReady->DeviceEpoch == candidate.DeviceEpoch &&
                     previousReady->Program.BindlessLayoutKey == candidate.Program.BindlessLayoutKey &&
@@ -189,10 +198,16 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
             !candidate.Program.BindlessReceiverPrepReflection.Resources.empty()) {
             native->BindlessReceiverPrepPSBytecode = candidate.Program.BindlessReceiverPrepFragment;
             native->BindlessReceiverPrepReflection = candidate.Program.BindlessReceiverPrepReflection;
-            uint32_t blPrepSpace = 0u;
+            uint32_t maxNonPushSpace = 0u;
+            bool hasPush = false;
             for (const auto& r : native->BindlessReceiverPrepReflection.Resources) {
-                blPrepSpace = std::max(blPrepSpace, r.Space + 1u);
+                if (r.Type == RHI::RHIResourceType::ConstantBuffer && r.Name == "BindlessGraphPushConstants") {
+                    hasPush = true;
+                    continue;
+                }
+                maxNonPushSpace = std::max(maxNonPushSpace, r.Space + 1u);
             }
+            const uint32_t blPrepSpace = hasPush ? std::max(10u, maxNonPushSpace) : maxNonPushSpace;
             native->BindlessReceiverPrepLayoutDescription =
                 native->BindlessReceiverPrepReflection.BuildPipelineLayoutDesc(blPrepSpace);
             auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
@@ -208,7 +223,7 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
                         set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
                     }
                 }
-                if (ComputeAutoPipelineLayoutRootDwords(native->BindlessReceiverPrepLayoutDescription) < 64u &&
+                if (ComputeAutoPipelineLayoutRootDwords(native->BindlessReceiverPrepLayoutDescription) <= 64u &&
                     native->BindlessReceiverPrepLayoutDescription.DescriptorSets.size() <= 7u) {
                     auto blPrepLayout = std::make_shared<RHI::RHIPipelineLayout>();
                     if (blPrepLayout->Init(native->BindlessReceiverPrepLayoutDescription)) {
@@ -254,10 +269,16 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
             !candidate.Program.BindlessDepthOnlyReflection.Resources.empty()) {
             native->BindlessDepthOnlyPSBytecode = candidate.Program.BindlessDepthOnlyFragment;
             native->BindlessDepthOnlyReflection = candidate.Program.BindlessDepthOnlyReflection;
-            uint32_t blDepthSpace = 0u;
+            uint32_t maxNonPushSpace = 0u;
+            bool hasPush = false;
             for (const auto& r : native->BindlessDepthOnlyReflection.Resources) {
-                blDepthSpace = std::max(blDepthSpace, r.Space + 1u);
+                if (r.Type == RHI::RHIResourceType::ConstantBuffer && r.Name == "BindlessGraphPushConstants") {
+                    hasPush = true;
+                    continue;
+                }
+                maxNonPushSpace = std::max(maxNonPushSpace, r.Space + 1u);
             }
+            const uint32_t blDepthSpace = hasPush ? std::max(10u, maxNonPushSpace) : maxNonPushSpace;
             native->BindlessDepthOnlyLayoutDescription =
                 native->BindlessDepthOnlyReflection.BuildPipelineLayoutDesc(blDepthSpace);
             auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
@@ -273,7 +294,7 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
                         set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
                     }
                 }
-                if (ComputeAutoPipelineLayoutRootDwords(native->BindlessDepthOnlyLayoutDescription) < 64u &&
+                if (ComputeAutoPipelineLayoutRootDwords(native->BindlessDepthOnlyLayoutDescription) <= 64u &&
                     native->BindlessDepthOnlyLayoutDescription.DescriptorSets.size() <= 7u) {
                     auto blDepthLayout = std::make_shared<RHI::RHIPipelineLayout>();
                     if (blDepthLayout->Init(native->BindlessDepthOnlyLayoutDescription)) {

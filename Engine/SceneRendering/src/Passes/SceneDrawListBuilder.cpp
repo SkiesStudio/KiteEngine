@@ -124,6 +124,7 @@ namespace Kite::Passes {
     void SceneDrawListBuilder::BeginView(bool clearDiagnosticsAndFeedback) {
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
+        m_LastBindlessCustomSpace0Updates = 0u;
         ++m_BindlessParamFrameSeq;
         if (clearDiagnosticsAndFeedback) {
             m_MaterialDiagnostics.clear();
