@@ -202,6 +202,7 @@ namespace Kite {
     struct RenderMeshInstance {
         uint32_t EntityID = 0;
         UUID StableUUID = 0;
+        uint64_t SubInstanceKey = 0ull;
         uint32_t MeshIndex = kInvalidRenderTableIndex;
         uint32_t MaterialIndex = kInvalidRenderTableIndex;
         uint32_t SubmeshMaterialOffset = 0u;

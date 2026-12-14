@@ -928,6 +928,74 @@ namespace {
         ok &= Check(torHit >= 0.90f,
                     "Slow toroidal camera scroll must preserve >= 90% cached VSM pages");
 
+        // Multi-chunk procedural entity sharing EntityID + StableUUID with distinct SubInstanceKey
+        {
+            VSMPageCache chunkCache;
+            std::vector<uint32_t> chunkPageTable(kVSMPageTableMaxEntries, 0u);
+            std::vector<uint32_t> chunkReqBits(kVSMPageTableMaxEntries, 0u);
+            std::vector<VSMPhysicalTileMeta> chunkTiles(kVSMMaxPhysicalPages);
+            RenderWorld chunkWorld{};
+            const float chunkX[4] = { -6.0f, -2.0f, 2.0f, 6.0f };
+            for (uint32_t ci = 0u; ci < 4u; ++ci) {
+                RenderMeshInstance chunk{};
+                chunk.EntityID = 50u;
+                chunk.StableUUID = 5050ull;
+                chunk.SubInstanceKey = 101ull + ci;
+                chunk.WorldTransform = glm::translate(glm::mat4(1.0f), { chunkX[ci], 0.0f, 0.0f });
+                chunk.PrevWorldTransform = chunk.WorldTransform;
+                chunk.CastsShadows = true;
+                chunkWorld.Meshes.push_back(chunk);
+            }
+
+            VSMPageCache::BuildBootstrapPageRequests(chunkWorld, views, chunkPageTable, chunkReqBits);
+            const auto invChunk0 = chunkCache.DiffAndInvalidate(chunkWorld, views, chunkPageTable);
+            (void)AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 8ull, views, chunkReqBits, chunkPageTable, chunkTiles);
+            VSMPageCache::MarkDirtyPagesRasterized(views, chunkPageTable);
+            ok &= Check(chunkCache.GetTrackedCasters().size() == 4u && invChunk0.SpawnedCasters == 4u,
+                        "Multi-chunk entity with shared StableUUID must track all 4 SubInstanceKey casters distinctly");
+
+            const auto invChunkStatic = chunkCache.DiffAndInvalidate(chunkWorld, views, chunkPageTable);
+            ok &= Check(invChunkStatic.InvalidatedPages == 0u &&
+                        invChunkStatic.MovedOrResizedCasters == 0u &&
+                        invChunkStatic.SwappedCasters == 0u,
+                        "Static multi-chunk entity must retain 100% VSM page cache hit rate");
+
+            chunkWorld.Meshes[1].WorldTransform = glm::translate(glm::mat4(1.0f), { -1.25f, 0.0f, 0.0f });
+            const auto invChunkMove = chunkCache.DiffAndInvalidate(chunkWorld, views, chunkPageTable);
+            VSMPageCache::MarkDirtyPagesRasterized(views, chunkPageTable);
+            ok &= Check(invChunkMove.MovedOrResizedCasters == 1u && invChunkMove.InvalidatedPages > 0u,
+                        "Moving one procedural chunk must invalidate only the moved chunk caster");
+
+            // Static heightmap-displaced caster (MaxDisplacementExtent > 0, MaxWPOExtent == 0) must stay cached until material changes
+            auto& dispMat = chunkWorld.MaterialTable.emplace_back();
+            dispMat.ContentRevision = 1ull;
+            dispMat.MaxDisplacementExtent = 0.25f;
+            RenderMeshInstance dispMesh{};
+            dispMesh.EntityID = 60u;
+            dispMesh.StableUUID = 6060ull;
+            dispMesh.MaterialIndex = 0u;
+            dispMesh.MaxDisplacementExtent = 0.25f;
+            dispMesh.MaxWPOExtent = 0.0f;
+            dispMesh.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, 2.0f });
+            dispMesh.PrevWorldTransform = dispMesh.WorldTransform;
+            dispMesh.CastsShadows = true;
+            chunkWorld.Meshes.push_back(dispMesh);
+
+            VSMPageCache::BuildBootstrapPageRequests(chunkWorld, views, chunkPageTable, chunkReqBits);
+            (void)chunkCache.DiffAndInvalidate(chunkWorld, views, chunkPageTable);
+            (void)AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 9ull, views, chunkReqBits, chunkPageTable, chunkTiles);
+            VSMPageCache::MarkDirtyPagesRasterized(views, chunkPageTable);
+
+            const auto invDispStatic = chunkCache.DiffAndInvalidate(chunkWorld, views, chunkPageTable);
+            ok &= Check(invDispStatic.InvalidatedPages == 0u && invDispStatic.MovedOrResizedCasters == 0u,
+                        "Static displaced caster without WPO must not invalidate VSM pages every frame");
+
+            chunkWorld.MaterialTable[0].ContentRevision = 2ull;
+            const auto invDispMatEdit = chunkCache.DiffAndInvalidate(chunkWorld, views, chunkPageTable);
+            ok &= Check(invDispMatEdit.SwappedCasters == 1u && invDispMatEdit.InvalidatedPages > 0u,
+                        "Updating displaced material ContentRevision must invalidate overlapping VSM pages");
+        }
+
         return ok;
     }
 

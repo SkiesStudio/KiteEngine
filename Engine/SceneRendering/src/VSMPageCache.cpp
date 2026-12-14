@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <unordered_set>
 
@@ -239,6 +240,14 @@ namespace Kite {
 
     uint64_t VSMPageCache::MakeMeshCasterKey(const RenderMeshInstance& mesh, size_t fallbackIndex) noexcept {
         const uint64_t stableVal = static_cast<uint64_t>(mesh.StableUUID);
+        if (mesh.SubInstanceKey != 0ull) {
+            const uint64_t base = (stableVal != 0ull)
+                ? stableVal
+                : (mesh.EntityID != 0u
+                    ? (0x8000000000000000ull | static_cast<uint64_t>(mesh.EntityID))
+                    : 0xA5A50000A5A50000ull);
+            return HashMix64(base ^ 0x1111000011110000ull, mesh.SubInstanceKey);
+        }
         const uint64_t base = (stableVal != 0ull)
             ? stableVal
             : (0x8000000000000000ull | static_cast<uint64_t>(mesh.EntityID != 0u ? mesh.EntityID : static_cast<uint32_t>(fallbackIndex + 1u)));
@@ -286,9 +295,16 @@ namespace Kite {
         }
 
         TransformLocalAABBToWorld(localMin, localMax, mesh.WorldTransform, outMin, outMax);
-        const float wpoPad = std::max(0.0f, mesh.MaxWPOExtent) +
-            std::max({0.0f, mesh.MaxDisplacementExtent, world.GetMaterialRecord(mesh).MaxDisplacementExtent});
+        const auto& matRec = world.GetMaterialRecord(mesh);
+        const float dispExtent = std::max({ 0.0f, mesh.MaxDisplacementExtent, matRec.MaxDisplacementExtent });
+        const float wpoPad = std::max(0.0f, mesh.MaxWPOExtent) + dispExtent;
         fp = HashMix64(fp, static_cast<uint64_t>(mesh.IsHLODProxy));
+        if (dispExtent > 0.0f) {
+            uint32_t dispBits = 0u;
+            std::memcpy(&dispBits, &dispExtent, sizeof(dispBits));
+            fp = HashMix64(fp, static_cast<uint64_t>(dispBits));
+            fp = HashMix64(fp, matRec.ContentRevision);
+        }
         if (wpoPad > 0.0f) {
             outMin -= glm::vec3(wpoPad);
             outMax += glm::vec3(wpoPad);
@@ -501,11 +517,11 @@ namespace Kite {
             const auto& mesh = world.Meshes[i];
             VSMTrackedCasterBounds bounds{};
             ComputeMeshWorldAABB(world, mesh, bounds.WorldMin, bounds.WorldMax, bounds.GeometryFingerprint);
-            bounds.MaxWPOExtent = std::max(0.0f, mesh.MaxWPOExtent) +
-                std::max({0.0f, mesh.MaxDisplacementExtent, world.GetMaterialRecord(mesh).MaxDisplacementExtent});
+            const float wpoExtent = std::max(0.0f, mesh.MaxWPOExtent);
+            bounds.MaxWPOExtent = wpoExtent;
             bounds.CastsShadows = mesh.CastsShadows;
             bounds.Visible = true;
-            bounds.IsDynamic = (bounds.MaxWPOExtent > 0.0f);
+            bounds.IsDynamic = (wpoExtent > 0.0f);
             recordAndDiffCaster(
                 MakeMeshCasterKey(mesh, i),
                 bounds,

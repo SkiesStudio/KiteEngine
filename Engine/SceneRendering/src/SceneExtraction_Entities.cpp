@@ -250,6 +250,15 @@ namespace Kite::Detail::SceneExtract {
             }
     }
 
+    uint64_t MakeProceduralSubInstanceKey(uint64_t ownerId, uint64_t itemId) noexcept {
+        uint64_t h = (ownerId ^ 0x9e3779b97f4a7c15ull) * 0xbf58476d1ce4e5b9ull;
+        h ^= (itemId + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2));
+        h ^= (h >> 30);
+        h *= 0x94d049bb133111ebull;
+        h ^= (h >> 31);
+        return (h != 0ull) ? h : 1ull;
+    }
+
     void EmitResolvedVirtualGeometryTiles(
         const std::vector<ResolvedVirtualGeometryTileOutput>& resolvedTiles,
         const glm::dvec3& originD,
@@ -264,6 +273,7 @@ namespace Kite::Detail::SceneExtract {
                 continue;
             }
             RenderMeshInstance rmi{};
+            rmi.SubInstanceKey = MakeProceduralSubInstanceKey(rt.OwnerId, rt.TileId);
             const glm::vec3 relPos = glm::vec3(rt.WorldOriginD - originD);
             rmi.WorldTransform = glm::translate(glm::mat4(1.0f), relPos);
             rmi.PrevWorldTransform = rmi.WorldTransform;
@@ -425,6 +435,7 @@ namespace Kite::Detail::SceneExtract {
                     }
 
                     RenderMeshInstance rmi{};
+                    rmi.SubInstanceKey = MakeProceduralSubInstanceKey(pm.OwnerId, pm.ProxyId);
                     RenderMeshRecord meshRec{};
                     RenderMaterialRecord matRec{};
                     if (hasLinkedEntity) {
