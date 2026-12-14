@@ -111,7 +111,7 @@ namespace {
         outDescs.push_back(makeDesc("VSMain", RHI::RHIShaderStage::Vertex));
         outDescs.push_back(makeDesc("VSMainSkinned", RHI::RHIShaderStage::Vertex, {{"KITE_SKINNED_VERTEX", "1"}}));
         outDescs.push_back(makeDesc("PSMain", RHI::RHIShaderStage::Fragment));
-        outDescs.push_back(makeDesc("PSNormalMain", RHI::RHIShaderStage::Fragment));
+        outDescs.push_back(makeDesc("PSNormalMain", RHI::RHIShaderStage::Fragment, {{"KITE_NORMAL_PASS", "1"}}));
         outDescs.push_back(makeDesc("PSReflectionMain", RHI::RHIShaderStage::Fragment));
         outDescs.push_back(makeDesc("PSSSSMain", RHI::RHIShaderStage::Fragment));
         outDescs.push_back(makeDesc("PSReflectionSSSMain", RHI::RHIShaderStage::Fragment));
@@ -434,7 +434,7 @@ namespace {
         // Collision-free, process-local content identity. The fixed compiler contract
         // is part of this version: SM6_0, HLSL2021, O3, VSMain/PSMain/PSNormalMain,
         // Vulkan1.3 DX layout.
-        candidate.ShaderKey="MaterialGraphShader:7:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
+        candidate.ShaderKey="MaterialGraphShader:8:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
             std::to_string(candidate.Graph.CompilerKey.size())+":"+candidate.Graph.CompilerKey+":"+
             candidate.VisMaterialEvalLayoutHashHex+":"+candidate.HLSL;
         return true;
@@ -461,7 +461,9 @@ namespace {
         auto fragment=compile();
         if(!fragment.Success || !fragment.Bytecode.IsValid()) return fail("Fragment compilation failed: "+fragment.ErrorMessage,slang?"MG_SLANG_FRAGMENT":"MG_DXC_FRAGMENT","ShaderCompile:Fragment");
         description.EntryPoint="PSNormalMain";
+        description.Macros={{"KITE_NORMAL_PASS","1"}};
         auto normal=compile();
+        description.Macros.clear();
         if(!normal.Success || !normal.Bytecode.IsValid()) return fail("Normal fragment compilation failed: "+normal.ErrorMessage,slang?"MG_SLANG_NORMAL":"MG_DXC_NORMAL","ShaderCompile:Normal");
         description.EntryPoint="PSReceiverPrepMain";
         description.Macros={{"KITE_STAGE1_RECEIVER_PREP","1"}};
