@@ -48,7 +48,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M51 Material System 3.0 · Waves 0–9 delivered · [Scorecard](../reviews/M51_MATERIAL_SYSTEM_SCORECARD.md) · [Closure](../reviews/M51_CLOSURE_REPORT.md) · [Gap review](../reviews/M51_MATERIAL_GAP_REVIEW.md) | 80 | [Plan](MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/PLAN.md) | [Architecture](MILESTONE_51_MATERIAL_SYSTEM_3_0_UNIFIED_SURFACE_AND_TERRAIN/ARCHITECTURE.md) |
 | M52 Material quality, performance and authoring · [Closure report](../reviews/M52_CLOSURE_REPORT.md) ([matrix](../reviews/M52_COMPATIBILITY_MATRIX.md), Wave 2 visual review on hold) · 24/24 implementation checkpoints · promotion on hold | 81 | [Plan](MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/PLAN.md) | [Architecture](MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/ARCHITECTURE.md) |
 | M53 Material expression, domains and shading fidelity · Proposed · 0/30 commits | 82 | [Plan](MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/PLAN.md) | [Architecture](MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/ARCHITECTURE.md) |
-| M54 Render & Material Performance Hardening, Bindless Unification & Terrain RVT · Proposed · 0/24 commits | 83 | [Plan](MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/PLAN.md) | [Architecture](MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/ARCHITECTURE.md) |
+| M54 Render & Material Performance Hardening, Bindless Unification & Terrain RVT · In progress · 3/24 commits (Wave 0 complete) | 83 | [Plan](MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/PLAN.md) | [Architecture](MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 

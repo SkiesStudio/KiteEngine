@@ -9,6 +9,16 @@ namespace Kite::Passes {
     using namespace RHI;
     using namespace Kite::Passes::Detail;
 
+    SceneDrawListBuilder::SceneDrawListBuilder() = default;
+    SceneDrawListBuilder::~SceneDrawListBuilder() { Shutdown(); }
+
+    SceneDrawListBuilder::FrameScratch& SceneDrawListBuilder::GetFrameScratch() {
+        if (!m_FrameScratch) {
+            m_FrameScratch = std::make_unique<FrameScratch>();
+        }
+        return *m_FrameScratch;
+    }
+
     bool SceneDrawListBuilder::Init(const RHIDevice&) {
         Shutdown();
         RHIDescriptorRingDesc customRing;
@@ -60,6 +70,7 @@ namespace Kite::Passes {
         m_MaterialDiagnostics.clear();
         m_MaterialFeedback.clear();
         m_CustomCapabilityCache = {};
+        m_FrameScratch.reset();
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
         m_Initialized = false;
@@ -215,14 +226,17 @@ namespace Kite::Passes {
                             selected.Generation = std::move(directGen);
                         }
                     } else {
-                        const std::string cacheKey = mat.GraphPermutationKey.empty()
-                            ? mat.MaterialPath
-                            : (mat.MaterialPath + "|" + mat.GraphPermutationKey);
-                        if (auto it = selectedGraphCache.find(cacheKey); it != selectedGraphCache.end()) {
+                        std::string permKey;
+                        const std::string* cacheKeyPtr = &mat.MaterialPath;
+                        if (!mat.GraphPermutationKey.empty()) {
+                            permKey = mat.MaterialPath + "|" + mat.GraphPermutationKey;
+                            cacheKeyPtr = &permKey;
+                        }
+                        if (auto it = selectedGraphCache.find(*cacheKeyPtr); it != selectedGraphCache.end()) {
                             selected = it->second;
                         } else {
                             selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints, mat.GraphPermutationKey);
-                            selectedGraphCache.emplace(cacheKey, selected);
+                            selectedGraphCache.emplace(*cacheKeyPtr, selected);
                         }
                     }
                     if (selected.Generation && selected.Generation->Native) {
@@ -320,9 +334,13 @@ namespace Kite::Passes {
         const uint32_t viewH = std::max(1u, viewInput.Height);
         const float deltaTime = viewInput.DeltaTime;
 
-        std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> customFingerprints;
-        std::unordered_map<std::string, std::string> graphFingerprints;
-        std::unordered_map<std::string, SelectedMaterialGraph> selectedGraphCache;
+        FrameScratch& scratch = GetFrameScratch();
+        auto& customFingerprints = scratch.CustomFingerprints;
+        auto& graphFingerprints = scratch.GraphFingerprints;
+        auto& selectedGraphCache = scratch.SelectedGraphCache;
+        customFingerprints.clear();
+        graphFingerprints.clear();
+        selectedGraphCache.clear();
         const glm::vec3 camPos = camera.GetPosition();
         const glm::mat4 frustumVP = camera.GetViewProjectionMatrixZO();
         MeshCullView cullView;
@@ -339,23 +357,17 @@ namespace Kite::Passes {
         }
         uint32_t nextSubsurfaceKey = 0;
 
-        struct ParamPatchSlot {
-            size_t BufferIndex = 0;
-            uint32_t Offset = 0;
-            UniformKind Kind = UniformKind::Float32;
-            MaterialValueType ValueType = MaterialValueType::Float;
-        };
-        struct ParamPatchTable {
-            struct ModelSlot {
-                size_t BufferIndex = 0;
-                uint32_t Offset = 0;
-            };
-            std::vector<ModelSlot> ModelSlots;
-            std::unordered_map<std::string, std::vector<ParamPatchSlot>> Params;
-        };
-        std::unordered_map<uint64_t, ParamPatchTable> paramPatchTables;
+        const uint64_t devEpoch = device.GetEpoch();
+        if (scratch.ParamPatchDeviceEpoch != devEpoch ||
+            scratch.ParamPatchCacheOwner != &cache ||
+            scratch.ParamPatchTables.size() > 256u) {
+            scratch.ParamPatchTables.clear();
+            scratch.ParamPatchDeviceEpoch = devEpoch;
+            scratch.ParamPatchCacheOwner = &cache;
+        }
+        auto& paramPatchTables = scratch.ParamPatchTables;
 
-        auto getParamPatchTable = [&](const MaterialGraphReadyGeneration& generation) -> const ParamPatchTable& {
+        auto getParamPatchTable = [&](const MaterialGraphReadyGeneration& generation) -> const FrameScratch::ParamPatchTable& {
             auto [it, inserted] = paramPatchTables.try_emplace(generation.ID);
             if (!inserted) return it->second;
             auto& tbl = it->second;
@@ -371,7 +383,7 @@ namespace Kite::Passes {
                 }
             }
             for (const auto& param : generation.Program.Graph.Parameters) {
-                std::vector<ParamPatchSlot> slots;
+                std::vector<FrameScratch::ParamPatchSlot> slots;
                 bool ok = (param.Default.Type >= MaterialValueType::Float &&
                            param.Default.Type <= MaterialValueType::Float4);
                 UniformKind expectedKind = UniformKind::Float32;
@@ -406,35 +418,13 @@ namespace Kite::Passes {
             return tbl;
         };
 
-        struct GraphTemplateKey {
-            uint64_t GenerationID = 0ull;
-            uint64_t BaseSurfaceGeneration = 0ull;
-            uint64_t TextureOverrideKey = 0ull;
-            uint32_t SubsurfaceKeyBits = 0u;
-            bool IsSkinned = false;
-            bool operator==(const GraphTemplateKey&) const = default;
-        };
-        struct GraphTemplateKeyHash {
-            size_t operator()(const GraphTemplateKey& k) const noexcept {
-                size_t h = std::hash<uint64_t>{}(k.GenerationID);
-                h ^= std::hash<uint64_t>{}(k.BaseSurfaceGeneration) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<uint64_t>{}(k.TextureOverrideKey) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<uint32_t>{}(k.SubsurfaceKeyBits) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<bool>{}(k.IsSkinned) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                return h;
-            }
-        };
-        struct CachedGraphTemplate {
-            ResolvedSurface Surface;
-            PackedMaterialResultData PackedConstants;
-            std::vector<TextureRequest> TextureRequests;
-            glm::mat4 WorldMat{ 1.0f };
-            bool Valid = false;
-        };
-        std::unordered_map<GraphTemplateKey, CachedGraphTemplate, GraphTemplateKeyHash> graphTemplateCache;
+        auto& graphTemplateCache = scratch.GraphTemplateCache;
+        graphTemplateCache.clear();
         std::optional<ResolvedSurface> defaultMaterialGraphBaseSurface;
 
-        std::vector<std::optional<ResolvedSurface>> resolvedMaterialCache(world.MaterialTable.size());
+        auto& resolvedMaterialCache = scratch.ResolvedMaterialCache;
+        resolvedMaterialCache.clear();
+        resolvedMaterialCache.resize(world.MaterialTable.size());
         auto resolveItemMaterial = [&](uint32_t entityID,
                                        const RenderMaterialData& sourceMat,
                                        uint32_t materialTableIndex,
@@ -503,14 +493,18 @@ namespace Kite::Passes {
                             selected.Diagnostic = "Preview Material Graph generation is not ready for the active device epoch.";
                         }
                     } else {
-                        const std::string cacheKey = mat.GraphPermutationKey.empty()
-                            ? mat.MaterialPath
-                            : (mat.MaterialPath + "|" + mat.GraphPermutationKey);
-                        if (auto it = selectedGraphCache.find(cacheKey); it != selectedGraphCache.end()) {
+                        const std::string* cacheKeyPtr = &mat.MaterialPath;
+                        if (!mat.GraphPermutationKey.empty()) {
+                            scratch.TempGraphCacheKey.assign(mat.MaterialPath);
+                            scratch.TempGraphCacheKey.push_back('|');
+                            scratch.TempGraphCacheKey.append(mat.GraphPermutationKey);
+                            cacheKeyPtr = &scratch.TempGraphCacheKey;
+                        }
+                        if (auto it = selectedGraphCache.find(*cacheKeyPtr); it != selectedGraphCache.end()) {
                             selected = it->second;
                         } else {
                             selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints, mat.GraphPermutationKey);
-                            selectedGraphCache.emplace(cacheKey, selected);
+                            selectedGraphCache.emplace(*cacheKeyPtr, selected);
                         }
                     }
                     diagnostic(selected.Diagnostic);
@@ -549,7 +543,7 @@ namespace Kite::Passes {
                                 : (surfaceTypeResolved == Kite::SurfaceType::Additive) ? 3100
                                 : (surfaceTypeResolved == Kite::SurfaceType::Cutout) ? 2450 : 2000;
 
-                            const GraphTemplateKey tmplKey{
+                            const FrameScratch::GraphTemplateKey tmplKey{
                                 generation.ID,
                                 item.BaseSurfaceGeneration,
                                 texKeyHash,
@@ -784,7 +778,7 @@ namespace Kite::Passes {
                 continue;
             }
 
-            m_MaterialDiagnostics[meshInst.EntityID] = "";
+            if (!m_MaterialDiagnostics.empty()) m_MaterialDiagnostics.erase(meshInst.EntityID);
             glm::mat4 worldMat = meshInst.WorldTransform;
             const size_t submeshMatCount = std::max<size_t>(1u, world.GetSubmeshMaterialCount(meshInst));
             const glm::vec3 diff = glm::vec3(worldMat[3]) - camPos;
@@ -940,7 +934,7 @@ namespace Kite::Passes {
             }
             const auto& alloc = skinning->SkinAllocations[skinIdx];
             const auto entityID = static_cast<entt::entity>(skin.EntityID);
-            m_MaterialDiagnostics[skin.EntityID] = "";
+            if (!m_MaterialDiagnostics.empty()) m_MaterialDiagnostics.erase(skin.EntityID);
 
             const bool visibleInFrustum = skin.HasValidBounds
                 ? FrustumIntersectsBounds(frustumVP, glm::mat4(1.0f), skin.WorldBoundsMin, skin.WorldBoundsMax)

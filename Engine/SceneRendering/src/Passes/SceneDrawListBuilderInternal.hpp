@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <optional>
+#include <unordered_map>
+#include <unordered_set>
 
 
 namespace Kite::Passes::Detail {
@@ -277,3 +280,113 @@ namespace Kite::Passes::Detail {
         }
 
 } // namespace Kite::Passes::Detail
+
+namespace Kite::Passes {
+    struct SceneDrawListBuilder::FrameScratch {
+        struct ParamPatchSlot {
+            size_t BufferIndex = 0;
+            uint32_t Offset = 0;
+            UniformKind Kind = UniformKind::Float32;
+            MaterialValueType ValueType = MaterialValueType::Float;
+        };
+        struct ParamPatchTable {
+            struct ModelSlot {
+                size_t BufferIndex = 0;
+                uint32_t Offset = 0;
+            };
+            std::vector<ModelSlot> ModelSlots;
+            std::unordered_map<std::string, std::vector<ParamPatchSlot>> Params;
+        };
+        struct GraphTemplateKey {
+            uint64_t GenerationID = 0ull;
+            uint64_t BaseSurfaceGeneration = 0ull;
+            uint64_t TextureOverrideKey = 0ull;
+            uint32_t SubsurfaceKeyBits = 0u;
+            bool IsSkinned = false;
+            bool operator==(const GraphTemplateKey&) const = default;
+        };
+        struct GraphTemplateKeyHash {
+            size_t operator()(const GraphTemplateKey& k) const noexcept {
+                size_t h = std::hash<uint64_t>{}(k.GenerationID);
+                h ^= std::hash<uint64_t>{}(k.BaseSurfaceGeneration) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint64_t>{}(k.TextureOverrideKey) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint32_t>{}(k.SubsurfaceKeyBits) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<bool>{}(k.IsSkinned) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                return h;
+            }
+        };
+        struct CachedGraphTemplate {
+            ResolvedSurface Surface;
+            PackedMaterialResultData PackedConstants;
+            std::vector<TextureRequest> TextureRequests;
+            glm::mat4 WorldMat{ 1.0f };
+            bool Valid = false;
+        };
+        struct SharedCustomViewSetKey {
+            const RHI::RHIPipelineLayout* Layout = nullptr;
+            uint32_t SetIndex = 0u;
+            uint32_t RegisterSpace = 0u;
+            uint64_t GenerationID = 0ull;
+            uint8_t Flags = 0u;
+            bool operator==(const SharedCustomViewSetKey&) const = default;
+        };
+        struct SharedCustomViewSetKeyHash {
+            size_t operator()(const SharedCustomViewSetKey& k) const noexcept {
+                size_t h = std::hash<const void*>{}(k.Layout);
+                h ^= std::hash<uint32_t>{}(k.SetIndex) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint32_t>{}(k.RegisterSpace) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint64_t>{}(k.GenerationID) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint8_t>{}(k.Flags) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                return h;
+            }
+        };
+        struct SharedCustomCBVKey {
+            ShaderAddress Address{};
+            uint64_t BytesHash = 0ull;
+            size_t ByteSize = 0u;
+            bool operator==(const SharedCustomCBVKey&) const = default;
+        };
+        struct SharedCustomCBVKeyHash {
+            size_t operator()(const SharedCustomCBVKey& k) const noexcept {
+                size_t h = std::hash<uint64_t>{}(k.BytesHash);
+                h ^= std::hash<uint32_t>{}(k.Address.RegisterSpace) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint32_t>{}(k.Address.RegisterIndex) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<size_t>{}(k.ByteSize) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                return h;
+            }
+        };
+        struct SharedCustomCBVEntry {
+            std::vector<uint8_t> Bytes;
+            nri::Descriptor* CBV = nullptr;
+        };
+        struct PendingCBVCache {
+            SharedCustomCBVKey Key;
+            size_t BufferIndex = 0u;
+            nri::Descriptor* CBV = nullptr;
+        };
+
+        // Reused BuildQueues scratch containers
+        std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> CustomFingerprints;
+        std::unordered_map<std::string, std::string> GraphFingerprints;
+        std::unordered_map<std::string, SelectedMaterialGraph> SelectedGraphCache;
+        std::string TempGraphCacheKey;
+        uint64_t ParamPatchDeviceEpoch = UINT64_MAX;
+        const CustomProgramCache* ParamPatchCacheOwner = nullptr;
+        std::unordered_map<uint64_t, ParamPatchTable> ParamPatchTables;
+        std::unordered_map<GraphTemplateKey, CachedGraphTemplate, GraphTemplateKeyHash> GraphTemplateCache;
+        std::vector<std::optional<ResolvedSurface>> ResolvedMaterialCache;
+
+        // Reused PrepareQueueResources scratch containers
+        std::unordered_map<Detail::MaterialDedupeKey, Detail::CachedBuiltinSlot, Detail::MaterialDedupeKeyHash> BuiltinCache;
+        std::unordered_map<SharedCustomViewSetKey, nri::DescriptorSet*, SharedCustomViewSetKeyHash> SharedViewSets;
+        std::unordered_set<const void*> DeclaredMainReads;
+        std::unordered_set<const void*> DeclaredStage1Reads;
+        std::unordered_map<SharedCustomCBVKey, std::vector<SharedCustomCBVEntry>, SharedCustomCBVKeyHash> SharedCustomCBVs;
+        std::vector<PendingCBVCache> PendingCBVs;
+        using PackedBufferVec = decltype(PackedMaterialResultData::Buffers);
+        PackedBufferVec CustomBuffersScratch;
+        std::vector<RHI::RHIDescriptorPool::RHISingleDescriptorRangeUpdate> OverflowUpdatesScratch;
+        std::vector<nri::DescriptorSet*> OverflowSetsScratch;
+        std::vector<nri::Descriptor*> OverflowBufferCBVsScratch;
+    };
+} // namespace Kite::Passes

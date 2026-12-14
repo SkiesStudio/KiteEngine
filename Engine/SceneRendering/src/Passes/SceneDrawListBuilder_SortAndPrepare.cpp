@@ -197,48 +197,17 @@ namespace Kite::Passes {
         const std::string_view kStage1PassName = ctx.Stage1PreOpaqueActive
             ? std::string_view("PreOpaqueReceiverPrep")
             : std::string_view("ForwardDepthPrepass");
-        std::unordered_map<MaterialDedupeKey, CachedBuiltinSlot, MaterialDedupeKeyHash> builtinCache;
-        struct SharedCustomViewSetKey {
-            const RHI::RHIPipelineLayout* Layout = nullptr;
-            uint32_t SetIndex = 0u;
-            uint32_t RegisterSpace = 0u;
-            uint64_t GenerationID = 0ull;
-            uint8_t Flags = 0u;
-            bool operator==(const SharedCustomViewSetKey&) const = default;
-        };
-        struct SharedCustomViewSetKeyHash {
-            size_t operator()(const SharedCustomViewSetKey& k) const noexcept {
-                size_t h = std::hash<const void*>{}(k.Layout);
-                h ^= std::hash<uint32_t>{}(k.SetIndex) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<uint32_t>{}(k.RegisterSpace) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<uint64_t>{}(k.GenerationID) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<uint8_t>{}(k.Flags) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                return h;
-            }
-        };
-        std::unordered_map<SharedCustomViewSetKey, nri::DescriptorSet*, SharedCustomViewSetKeyHash> sharedViewSets;
-        std::unordered_set<const void*> declaredMainReads;
-        std::unordered_set<const void*> declaredStage1Reads;
-        struct SharedCustomCBVKey {
-            ShaderAddress Address{};
-            uint64_t BytesHash = 0ull;
-            size_t ByteSize = 0u;
-            bool operator==(const SharedCustomCBVKey&) const = default;
-        };
-        struct SharedCustomCBVKeyHash {
-            size_t operator()(const SharedCustomCBVKey& k) const noexcept {
-                size_t h = std::hash<uint64_t>{}(k.BytesHash);
-                h ^= std::hash<uint32_t>{}(k.Address.RegisterSpace) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<uint32_t>{}(k.Address.RegisterIndex) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<size_t>{}(k.ByteSize) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                return h;
-            }
-        };
-        struct SharedCustomCBVEntry {
-            std::vector<uint8_t> Bytes;
-            nri::Descriptor* CBV = nullptr;
-        };
-        std::unordered_map<SharedCustomCBVKey, std::vector<SharedCustomCBVEntry>, SharedCustomCBVKeyHash> sharedCustomCBVs;
+        FrameScratch& scratch = GetFrameScratch();
+        auto& builtinCache = scratch.BuiltinCache;
+        auto& sharedViewSets = scratch.SharedViewSets;
+        auto& declaredMainReads = scratch.DeclaredMainReads;
+        auto& declaredStage1Reads = scratch.DeclaredStage1Reads;
+        auto& sharedCustomCBVs = scratch.SharedCustomCBVs;
+        builtinCache.clear();
+        sharedViewSets.clear();
+        declaredMainReads.clear();
+        declaredStage1Reads.clear();
+        sharedCustomCBVs.clear();
 
         for (auto& item : queue) {
             item.Stage1PreparedPipeline = nullptr;
@@ -482,28 +451,31 @@ namespace Kite::Passes {
                     resource.Stage1PipelineLease = {};
                     resource.Stage1UsesFallback = false;
 
-                    auto buffers = item.PackedConstants.Buffers;
+                    bool needEngineRefraction = false;
                     for (const auto& reflected : customReflection.ConstantBuffers) {
                         if (reflected.Name == "EngineRefraction" && reflected.Space == 0 && reflected.BindPoint == 9) {
-                            const bool exists = std::any_of(buffers.begin(), buffers.end(), [](const auto& b) {
-                                return b.Address == ShaderAddress{0, 9};
-                            });
-                            if (!exists) {
-                                const glm::vec4 frameData(static_cast<float>(ctx.Width), static_cast<float>(ctx.Height),
-                                                          refractionReady ? 1.0f : 0.0f,
-                                                          static_cast<float>(static_cast<uint8_t>(item.SurfaceType)));
-                                std::vector<uint8_t> bytes(sizeof(frameData), 0);
-                                std::memcpy(bytes.data(), &frameData, sizeof(frameData));
-                                buffers.push_back({"EngineRefraction", ShaderAddress{0, 9}, std::move(bytes)});
-                            }
+                            needEngineRefraction = std::none_of(
+                                item.PackedConstants.Buffers.begin(), item.PackedConstants.Buffers.end(),
+                                [](const auto& b) { return b.Address == ShaderAddress{0, 9}; });
                             break;
                         }
                     }
-                    if (item.IsSkinned) {
-                        const bool hasSkinCB = std::any_of(buffers.begin(), buffers.end(), [](const auto& b) {
-                            return b.Address == ShaderAddress{0, 10};
-                        });
-                        if (!hasSkinCB) {
+                    const bool needSkinCB = item.IsSkinned && std::none_of(
+                        item.PackedConstants.Buffers.begin(), item.PackedConstants.Buffers.end(),
+                        [](const auto& b) { return b.Address == ShaderAddress{0, 10}; });
+                    const FrameScratch::PackedBufferVec* buffersPtr = &item.PackedConstants.Buffers;
+                    if (needEngineRefraction || needSkinCB) {
+                        scratch.CustomBuffersScratch.assign(
+                            item.PackedConstants.Buffers.begin(), item.PackedConstants.Buffers.end());
+                        if (needEngineRefraction) {
+                            const glm::vec4 frameData(static_cast<float>(ctx.Width), static_cast<float>(ctx.Height),
+                                                      refractionReady ? 1.0f : 0.0f,
+                                                      static_cast<float>(static_cast<uint8_t>(item.SurfaceType)));
+                            std::vector<uint8_t> bytes(sizeof(frameData), 0);
+                            std::memcpy(bytes.data(), &frameData, sizeof(frameData));
+                            scratch.CustomBuffersScratch.push_back({"EngineRefraction", ShaderAddress{0, 9}, std::move(bytes)});
+                        }
+                        if (needSkinCB) {
                             RHI::RHISkinnedDrawConstants skinCB{};
                             skinCB.CurrPaletteOffset = item.SkinCurrPaletteOffset;
                             skinCB.PrevPaletteOffset = item.SkinPrevPaletteOffset;
@@ -511,25 +483,21 @@ namespace Kite::Passes {
                             skinCB.Flags = item.SkinFlags;
                             std::vector<uint8_t> bytes(sizeof(skinCB), 0);
                             std::memcpy(bytes.data(), &skinCB, sizeof(skinCB));
-                            buffers.push_back({"SkinnedDrawConstants", ShaderAddress{0, 10}, std::move(bytes)});
+                            scratch.CustomBuffersScratch.push_back({"SkinnedDrawConstants", ShaderAddress{0, 10}, std::move(bytes)});
                         }
+                        buffersPtr = &scratch.CustomBuffersScratch;
                     }
+                    const auto& buffers = *buffersPtr;
                     std::array<nri::Descriptor*, 8> inlineBufferCBVs{};
-                    std::vector<nri::Descriptor*> overflowBufferCBVs;
                     std::span<nri::Descriptor*> resolvedBufferCBVs;
                     if (buffers.size() <= inlineBufferCBVs.size()) {
                         resolvedBufferCBVs = std::span<nri::Descriptor*>(inlineBufferCBVs.data(), buffers.size());
                     } else {
-                        overflowBufferCBVs.assign(buffers.size(), nullptr);
-                        resolvedBufferCBVs = overflowBufferCBVs;
+                        scratch.OverflowBufferCBVsScratch.assign(buffers.size(), nullptr);
+                        resolvedBufferCBVs = scratch.OverflowBufferCBVsScratch;
                     }
-                    struct PendingCBVCache {
-                        SharedCustomCBVKey Key;
-                        size_t BufferIndex = 0u;
-                        nri::Descriptor* CBV = nullptr;
-                    };
-                    std::vector<PendingCBVCache> pendingCBVs;
-                    pendingCBVs.reserve(buffers.size());
+                    auto& pendingCBVs = scratch.PendingCBVs;
+                    pendingCBVs.clear();
                     size_t ownBufferCount = 0u;
                     for (size_t i = 0; i < buffers.size(); ++i) {
                         const auto& srcBytes = buffers[i].Bytes;
@@ -537,7 +505,7 @@ namespace Kite::Passes {
                         for (uint8_t b : srcBytes) {
                             bytesHash = (bytesHash ^ b) * 1099511628211ull;
                         }
-                        const SharedCustomCBVKey cbvKey{ buffers[i].Address, bytesHash, srcBytes.size() };
+                        const FrameScratch::SharedCustomCBVKey cbvKey{ buffers[i].Address, bytesHash, srcBytes.size() };
                         nri::Descriptor* sharedCBV = nullptr;
                         if (auto cbvIt = sharedCustomCBVs.find(cbvKey); cbvIt != sharedCustomCBVs.end()) {
                             for (const auto& entry : cbvIt->second) {
@@ -594,14 +562,13 @@ namespace Kite::Passes {
                                             const std::vector<nri::DescriptorSet*>* reuseNonSpace4 = nullptr) -> bool {
                         const bool safePrepassSpace2 = forStage1 || safePrepassSpace4;
                         std::array<nri::DescriptorSet*, 16> inlineSets{};
-                        std::vector<nri::DescriptorSet*> overflowSets;
                         const size_t setCount = targetLayoutDesc.DescriptorSets.size();
                         std::span<nri::DescriptorSet*> setsSpan;
                         if (setCount <= inlineSets.size()) {
                             setsSpan = std::span<nri::DescriptorSet*>(inlineSets.data(), setCount);
                         } else {
-                            overflowSets.assign(setCount, nullptr);
-                            setsSpan = overflowSets;
+                            scratch.OverflowSetsScratch.assign(setCount, nullptr);
+                            setsSpan = scratch.OverflowSetsScratch;
                         }
                         for (size_t setIndex = 0; setIndex < setCount; ++setIndex) {
                             const auto& description = targetLayoutDesc.DescriptorSets[setIndex];
@@ -636,7 +603,7 @@ namespace Kite::Passes {
                             CachedSpace1SetKey pendingSpace1Key{};
                             size_t pendingSpace1RingSlot = 0;
                             bool cacheViewSetAfterPopulate = false;
-                            SharedCustomViewSetKey pendingViewSetKey{};
+                            FrameScratch::SharedCustomViewSetKey pendingViewSetKey{};
                             if (description.RegisterSpace == 1u && !targetUsesBindless) {
                                 pendingSpace1RingSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
                                 if (pendingSpace1RingSlot >= m_CustomSpace1Sets.size()) m_CustomSpace1Sets.resize(pendingSpace1RingSlot + 1u);
@@ -662,7 +629,7 @@ namespace Kite::Passes {
                                        std::none_of(item.TextureRequests.begin(), item.TextureRequests.end(), [&](const auto& t) {
                                            return t.Address.RegisterSpace == description.RegisterSpace;
                                        })) {
-                                pendingViewSetKey = SharedCustomViewSetKey{
+                                pendingViewSetKey = FrameScratch::SharedCustomViewSetKey{
                                     &targetLayout,
                                     static_cast<uint32_t>(setIndex),
                                     description.RegisterSpace,
@@ -690,7 +657,8 @@ namespace Kite::Passes {
                             }
                             auto* set = setsSpan[setIndex];
                             std::array<RHIDescriptorPool::RHISingleDescriptorRangeUpdate, 32> inlineUpdates{};
-                            std::vector<RHIDescriptorPool::RHISingleDescriptorRangeUpdate> overflowUpdates;
+                            auto& overflowUpdates = scratch.OverflowUpdatesScratch;
+                            overflowUpdates.clear();
                             size_t updateCount = 0u;
                             for (size_t rangeIndex = 0; rangeIndex < description.Ranges.size(); ++rangeIndex) {
                                 const auto& range = description.Ranges[rangeIndex];

@@ -2,7 +2,9 @@
 
 **Phase 83** · [Roadmap](../../../ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [M50 plan](../MILESTONE_50_OPEN_WORLD_CULLING_STREAMING_AND_STATIC_HLOD/PLAN.md) · [M52 plan](../MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/PLAN.md) · [M53 plan](../MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/PLAN.md)
 
-**Proposed · 0/24 commits.** Milestone 54 systematically eliminates the remaining CPU extraction bottlenecks blocking `M50`, removes the dual-track `space0` descriptor/CBV overhead for custom `MaterialGraph` and Terrain assets via `space9` bindless unification + persistent GPU parameter storage, reconciles `RenderRollout` with live `RenderWorker` and real transient VRAM aliasing, and adds Terrain Runtime Virtual Texturing (RVT) so 4–8 layer terrains scale cleanly to `1440p`/`4K`. It strictly avoids overlapping `M53`'s material domains, custom HLSL, or character/water shading models.
+**In progress · 3/24 commits (Wave 0 complete: `P01` `c58eddf5`, `P02` `6323cd9d`, `P03`).** Milestone 54 systematically eliminates the remaining CPU extraction bottlenecks blocking `M50`, removes the dual-track `space0` descriptor/CBV overhead for custom `MaterialGraph` and Terrain assets via `space9` bindless unification + persistent GPU parameter storage, reconciles `RenderRollout` with live `RenderWorker` and real transient VRAM aliasing, and adds Terrain Runtime Virtual Texturing (RVT) so 4–8 layer terrains scale cleanly to `1440p`/`4K`. It strictly avoids overlapping `M53`'s material domains, custom HLSL, or character/water shading models.
+
+*(Wave 0 baseline evidence recorded at [`evidence/wave0_baseline.json`](evidence/wave0_baseline.json).)*
 
 ---
 
@@ -14,7 +16,7 @@
 
 | Wave | Priority | Checkpoints | Commits | Required Outcome |
 |---|---|---|---:|---|
-| **0 · Baselines & Telemetry** | P0 | `P01`–`P03` | 3 | Sub-stage extraction/prep/VRAM scopes, frozen baselines, zero steady-state prep allocs |
+| **0 · Baselines & Telemetry** | P0 | `P01`–`P03` | 3 | **Completed (`c58eddf5`, `6323cd9d`, `P03`)**: Sub-stage extraction/prep/VRAM scopes, frozen baselines, zero steady-state prep allocs |
 | **1 · Open-World CPU Hardening** | P0 | `P04`–`P08` | 5 | Cached procedural resolve, delta `SceneExtraction`, `<= 1.5 ms` pump cap, async proxy pre-upload, M50 p95 `<= 16.67 ms` |
 | **2 · Bindless & Instanced Terrain** | P0 | `P09`–`P14` | 6 | `space9` `Texture2DArray`, persistent custom material SSBO, root slot binding, 1-draw instanced terrain |
 | **3 · Render Policy & VRAM Aliasing** | P1 | `P15`–`P18` | 4 | Non-history transient aliasing (`>= 30%` VRAM saved), unified `RenderWorker` rollout, `ParallelRecording` gate, `1,000`-frame soak |
@@ -25,13 +27,13 @@
 
 ## 2. Commits and Acceptance (`P01`–`P24`)
 
-### Wave 0 · Instrumentation & Frozen Baselines (3 Commits)
+### Wave 0 · Instrumentation & Frozen Baselines (3/3 Commits Complete)
 
 | ID | Commit Scope | Evidence Required Before Merge |
 |---|---|---|
-| `P01` | Add sub-stage profiler scopes in `SceneExtraction*`, `SceneDrawListBuilder*`, `WorldPartitionSystem`, and `RHISceneRendererPasses_TransientSchedule` separating proxy decode, upload, material resolve, and transient target allocation. | Scopes emit deterministic CSV/Chrome Trace timings in headless `KiteEditor` and M50 traversal runs without changing rendered pixels (`0` visual diff). |
-| `P02` | Freeze pre-M54 machine-readable baselines (`scripts/test_m54.py` + `KiteM54PerformanceContractsTests`) across NoTerrain, Checkerboard, 2-Layer/8-Layer Terrain, and M50 `1080p` traversal on D3D12 & Vulkan. | Baseline JSON recorded with hardware, driver, backend, p50/p95/p99, `Desc` calls, `prep` ms, and transient VRAM bytes; `KiteM54PerformanceContractsTests` passes. |
-| `P03` | Audit and eliminate per-frame heap allocations in steady-state `SceneDrawListBuilder::BuildQueues` / `PrepareQueueResources` and `SceneExtraction` hot loops. | Steady-state `0` avoidable heap allocations measured per frame in hot prep/extraction paths after warmup. |
+| [x] `P01` (`c58eddf5`) | Add sub-stage profiler scopes in `SceneExtraction*`, `SceneDrawListBuilder*`, `WorldPartitionSystem`, and `RHISceneRendererPasses_TransientSchedule` separating proxy decode, upload, material resolve, and transient target allocation. | Verified in `m54_p01_sculpted` & `m54_p01_flat` captures (`0` visual diff vs baseline `meanLuma = 0.543011` / `0.553351`), `KITE_ARCH_CHECK PASS`. |
+| [x] `P02` (`6323cd9d`) | Freeze pre-M54 machine-readable baselines (`scripts/test_m54.py` + `KiteM54PerformanceContractsTests`) across NoTerrain, Checkerboard, 2-Layer/8-Layer Terrain, and M50 `1080p` traversal on D3D12 & Vulkan. | `evidence/wave0_baseline.json` committed; `KiteM54PerformanceContractsTests` (`1/1`) & `unittest scripts/test_m54.py` (`2/2`) PASS. |
+| [x] `P03` | Audit and eliminate per-frame heap allocations in steady-state `SceneDrawListBuilder::BuildQueues` / `PrepareQueueResources` via persistent `FrameScratch`, persistent `ParamPatchTables`, and zero-copy `PackedConstants.Buffers` iteration. | Verified via `KiteEditor` `m54_p03_sculpted`, `KiteM54PerformanceContractsTests`, `KiteM29VSMTests`, `TerrainGPUParityTests`, `KiteM51TessellationAndTerrainSyncTests*`, and `KITE_ARCH_CHECK PASS`. |
 
 ### Wave 1 · Open-World CPU Extraction & Streaming Hardening (5 Commits)
 

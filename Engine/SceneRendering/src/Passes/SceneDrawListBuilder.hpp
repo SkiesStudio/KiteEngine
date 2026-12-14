@@ -301,8 +301,8 @@ namespace Kite::Passes {
 
     class SceneDrawListBuilder {
     public:
-        SceneDrawListBuilder() = default;
-        ~SceneDrawListBuilder() { Shutdown(); }
+        SceneDrawListBuilder();
+        ~SceneDrawListBuilder();
 
         SceneDrawListBuilder(const SceneDrawListBuilder&) = delete;
         SceneDrawListBuilder& operator=(const SceneDrawListBuilder&) = delete;
@@ -472,6 +472,8 @@ namespace Kite::Passes {
         const std::unordered_map<uint32_t, MaterialFeedbackRecord>& GetMaterialFeedback() const { return m_MaterialFeedback; }
 
     private:
+        struct FrameScratch;
+        FrameScratch& GetFrameScratch();
         struct ForwardMaterialArena {
             std::vector<std::unique_ptr<MaterialDrawResources>> MaterialDraws;
             std::vector<std::unique_ptr<MaterialDrawResources>> DDGICaptureDraws;
@@ -542,6 +544,7 @@ namespace Kite::Passes {
             bool HasCustomDisablingSSS = false;
         };
         mutable CustomCapabilityCacheEntry m_CustomCapabilityCache{};
+        std::unique_ptr<FrameScratch> m_FrameScratch;
 
         size_t m_MaterialDrawCursor = 0;
         size_t m_CustomDrawCursor = 0;
