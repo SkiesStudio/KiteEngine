@@ -4358,3 +4358,21 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM54PerformanceContractsTests PROPERTIES LABELS "m54;performance;cpu" TIMEOUT 120)
+
+add_executable(KiteM54ExtractionAndStreamingTests
+    src/Test_M54ExtractionAndStreaming.cpp
+)
+target_link_libraries(KiteM54ExtractionAndStreamingTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteM54ExtractionAndStreamingTests PRIVATE KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM54ExtractionAndStreamingTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM54ExtractionAndStreamingTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM54ExtractionAndStreamingTests
+    COMMAND KiteM54ExtractionAndStreamingTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM54ExtractionAndStreamingTests PROPERTIES LABELS "m54;performance;world;cpu" TIMEOUT 120)

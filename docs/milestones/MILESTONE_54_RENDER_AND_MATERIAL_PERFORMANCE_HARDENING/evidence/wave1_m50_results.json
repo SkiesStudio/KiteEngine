@@ -1,0 +1,105 @@
+{
+  "milestone": "M54",
+  "phase": 83,
+  "wave": "Wave1",
+  "revision": "e6f5abc5",
+  "commits": [
+    "c66baa93",
+    "bdb66b69",
+    "17d505b5",
+    "260eba2e",
+    "35eaa0d7",
+    "e6f5abc5"
+  ],
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 3070",
+    "os": "Windows 11 Pro 10.0.26300",
+    "driver": "32.0.16.1088",
+    "cpu": "Core i5-13400 (16 logical processors)"
+  },
+  "targets": {
+    "m50_present_p95_ms": 16.67,
+    "m50_present_p99_ms": 25.0,
+    "m50_pump_p99_ms": 2.0,
+    "m50_frames_over_50ms": 0
+  },
+  "baseline_wave0": {
+    "source": "docs/milestones/MILESTONE_54_RENDER_AND_MATERIAL_PERFORMANCE_HARDENING/evidence/wave0_baseline.json",
+    "source_revision": "2c5c2934",
+    "d3d12_median": {
+      "present_p50_ms": 21.25,
+      "present_p95_ms": 29.11,
+      "present_p99_ms": 31.87,
+      "max_ms": 50.21,
+      "pump_p99_ms": 2.56,
+      "gpu_p95_ms": 10.62,
+      "over_50ms_frames": 1
+    },
+    "vulkan_median": {
+      "present_p50_ms": 20.85,
+      "present_p95_ms": 31.41,
+      "present_p99_ms": 33.86,
+      "max_ms": 39.51,
+      "pump_p99_ms": 2.69,
+      "gpu_p95_ms": 10.24,
+      "over_50ms_frames": 0
+    },
+    "extraction_p95_range_ms": [9.13, 11.91],
+    "revisit_extraction_spike_ms": [30.26, 30.57]
+  },
+  "results": {
+    "vulkan": {
+      "command": "KiteM50OpenWorldScaleScorecardTests.exe --gpu --no-validation --profile desktop-1080p --objects 1000000 --grid 16 --backend vulkan --warmup 120 --frames 1000 --trial 1",
+      "measured_frames": 1000,
+      "measured_budgets_pass": true,
+      "present_ms": { "p50": 10.2678, "p95": 13.2815, "p99": 13.9458, "max": 20.2601 },
+      "owner_ms": { "p50": 9.969, "p95": 12.932, "p99": 13.639, "max": 19.946 },
+      "pump_ms": { "p50": 0.928, "p95": 1.3319, "p99": 1.9343, "max": 2.137 },
+      "extract_ms": { "p50": 1.707, "p95": 3.260, "p99": 3.674, "max": 9.415 },
+      "gpu_ms": { "p50": 4.42128, "p95": 4.98749, "p99": 5.14922, "max": 5.4183 },
+      "owner_minus_pump_extract_ms": { "p50": 7.707, "p95": 9.603, "p99": 10.218, "max": 11.314 },
+      "over_50ms_frames": 0,
+      "gate_status": {
+        "present_p95_le_16_67": true,
+        "present_p99_le_25_0": true,
+        "pump_p99_le_2_0": true,
+        "over_50ms_eq_0": true
+      },
+      "segments_p95_ms": {
+        "aerial": { "present": 12.08, "owner": 11.80, "extract": 1.76, "pump": 0.01, "gpu": 4.24 },
+        "boundary": { "present": 12.69, "owner": 12.31, "extract": 2.46, "pump": 1.36, "gpu": 4.59 },
+        "high_speed": { "present": 13.86, "owner": 13.54, "extract": 3.63, "pump": 1.67, "gpu": 4.95 },
+        "revisit": { "present": 11.47, "owner": 11.17, "extract": 2.27, "pump": 1.40, "gpu": 4.83 },
+        "street": { "present": 13.35, "owner": 13.04, "extract": 1.91, "pump": 1.08, "gpu": 4.74 },
+        "teleport": { "present": 11.57, "owner": 11.26, "extract": 2.50, "pump": 1.30, "gpu": 5.15 }
+      }
+    },
+    "d3d12": {
+      "command": "KiteM50OpenWorldScaleScorecardTests.exe --gpu --no-validation --profile desktop-1080p --objects 1000000 --grid 16 --backend d3d12 --warmup 120 --frames 1000 --trial 1",
+      "measured_frames": 1000,
+      "measured_budgets_pass": false,
+      "present_ms": { "p50": 14.5641, "p95": 17.8389, "p99": 20.7124, "max": 39.7946 },
+      "owner_ms": { "p50": 14.183, "p95": 17.471, "p99": 20.416, "max": 39.447 },
+      "pump_ms": { "p50": 0.4913, "p95": 1.3389, "p99": 1.9399, "max": 2.1081 },
+      "extract_ms": { "p50": 2.121, "p95": 3.440, "p99": 4.386, "max": 22.908 },
+      "gpu_ms": { "p50": 5.40467, "p95": 6.68262, "p99": 8.0128, "max": 9.96454 },
+      "owner_minus_pump_extract_ms": { "p50": 11.406, "p95": 13.259, "p99": 15.313, "max": 17.547 },
+      "over_50ms_frames": 0,
+      "gate_status": {
+        "present_p95_le_16_67": false,
+        "present_p99_le_25_0": true,
+        "pump_p99_le_2_0": true,
+        "over_50ms_eq_0": true
+      },
+      "remaining_gap_note": "D3D12 extract_ms p95 dropped ~3x (9.13-11.91 -> 3.44 ms), pump_ms p99 cleared (2.56 -> 1.94 ms), p99 cleared (31.87 -> 20.71 ms), and 0 frames > 50 ms cleared; remaining +1.17 ms above 16.67 ms p95 sits in owner_minus_pump_extract (13.26 ms p95 vs Vulkan 9.60 ms) inside synchronous RenderView / D3D12 descriptor & submission path targeted by Waves 2-3 (P09-P18).",
+      "segments_p95_ms": {
+        "aerial": { "present": 16.31, "owner": 16.00, "extract": 2.80, "pump": 0.02, "gpu": 5.41 },
+        "boundary": { "present": 17.41, "owner": 17.10, "extract": 3.34, "pump": 1.33, "gpu": 6.46 },
+        "high_speed": { "present": 20.35, "owner": 19.97, "extract": 4.31, "pump": 1.66, "gpu": 8.59 },
+        "revisit": { "present": 15.95, "owner": 15.63, "extract": 2.87, "pump": 1.45, "gpu": 5.90 },
+        "street": { "present": 16.88, "owner": 16.52, "extract": 3.05, "pump": 1.07, "gpu": 4.99 },
+        "teleport": { "present": 16.70, "owner": 16.25, "extract": 2.67, "pump": 1.41, "gpu": 6.93 }
+      }
+    }
+  }
+}

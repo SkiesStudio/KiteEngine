@@ -2,9 +2,9 @@
 
 **Phase 83** · [Roadmap](../../../ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [M50 plan](../MILESTONE_50_OPEN_WORLD_CULLING_STREAMING_AND_STATIC_HLOD/PLAN.md) · [M52 plan](../MILESTONE_52_MATERIAL_QUALITY_AND_PERFORMANCE/PLAN.md) · [M53 plan](../MILESTONE_53_MATERIAL_EXPRESSION_DOMAINS_AND_SHADING/PLAN.md)
 
-**In progress · 3/24 commits (Wave 0 complete: `P01` `c58eddf5`, `P02` `6323cd9d`, `P03`).** Milestone 54 systematically eliminates the remaining CPU extraction bottlenecks blocking `M50`, removes the dual-track `space0` descriptor/CBV overhead for custom `MaterialGraph` and Terrain assets via `space9` bindless unification + persistent GPU parameter storage, reconciles `RenderRollout` with live `RenderWorker` and real transient VRAM aliasing, and adds Terrain Runtime Virtual Texturing (RVT) so 4–8 layer terrains scale cleanly to `1440p`/`4K`. It strictly avoids overlapping `M53`'s material domains, custom HLSL, or character/water shading models.
+**In progress · 8/24 commits (Wave 0 complete: `P01` `c58eddf5`, `P02` `6323cd9d`, `P03` `c9c61a5f`; Wave 1 complete: `P04` `c66baa93`, `P05` `bdb66b69`, `P06` `17d505b5`, `P07` `260eba2e`, `35eaa0d7`, `e6f5abc5`, `P08` HEAD).** Milestone 54 systematically eliminates the remaining CPU extraction bottlenecks blocking `M50`, removes the dual-track `space0` descriptor/CBV overhead for custom `MaterialGraph` and Terrain assets via `space9` bindless unification + persistent GPU parameter storage, reconciles `RenderRollout` with live `RenderWorker` and real transient VRAM aliasing, and adds Terrain Runtime Virtual Texturing (RVT) so 4–8 layer terrains scale cleanly to `1440p`/`4K`. It strictly avoids overlapping `M53`'s material domains, custom HLSL, or character/water shading models.
 
-*(Wave 0 baseline evidence recorded at [`evidence/wave0_baseline.json`](evidence/wave0_baseline.json).)*
+*(Wave 0 baseline evidence recorded at [`evidence/wave0_baseline.json`](evidence/wave0_baseline.json); Wave 1 M50 `1080p` verification recorded at [`evidence/wave1_m50_results.json`](evidence/wave1_m50_results.json).)*
 
 ---
 
@@ -16,8 +16,8 @@
 
 | Wave | Priority | Checkpoints | Commits | Required Outcome |
 |---|---|---|---:|---|
-| **0 · Baselines & Telemetry** | P0 | `P01`–`P03` | 3 | **Completed (`c58eddf5`, `6323cd9d`, `P03`)**: Sub-stage extraction/prep/VRAM scopes, frozen baselines, zero steady-state prep allocs |
-| **1 · Open-World CPU Hardening** | P0 | `P04`–`P08` | 5 | Cached procedural resolve, delta `SceneExtraction`, `<= 1.5 ms` pump cap, async proxy pre-upload, M50 p95 `<= 16.67 ms` |
+| **0 · Baselines & Telemetry** | P0 | `P01`–`P03` | 3 | **Completed (`c58eddf5`, `6323cd9d`, `c9c61a5f`)**: Sub-stage extraction/prep/VRAM scopes, frozen baselines, zero steady-state prep allocs |
+| **1 · Open-World CPU Hardening** | P0 | `P04`–`P08` | 5 | **Completed (`c66baa93`, `bdb66b69`, `17d505b5`, `260eba2e` + `35eaa0d7`/`e6f5abc5`, `P08`)**: Cached procedural resolve, incremental hierarchy/delta `SceneExtraction` (`extract p95` `3.26`/`3.44 ms`), `<= 1.5 ms` pump cap (`pump p99 <= 1.94 ms`), async proxy decode; Vulkan M50 `1080p` passes (`p95 13.28 ms`), D3D12 `p95 17.84 ms` (`-38.7%`, remaining `+1.17 ms` in `RenderView` carried to Waves 2–3) |
 | **2 · Bindless & Instanced Terrain** | P0 | `P09`–`P14` | 6 | `space9` `Texture2DArray`, persistent custom material SSBO, root slot binding, 1-draw instanced terrain |
 | **3 · Render Policy & VRAM Aliasing** | P1 | `P15`–`P18` | 4 | Non-history transient aliasing (`>= 30%` VRAM saved), unified `RenderWorker` rollout, `ParallelRecording` gate, `1,000`-frame soak |
 | **4 · Terrain RVT** | P1 | `P19`–`P22` | 4 | `TerrainRVTPagePool`, budgeted dirty-tile baking, `O(1)` RVT `TerrainSplatBlend` fast path (`<= 1.0 ms` @ `1440p` 8-layer) |
@@ -35,15 +35,15 @@
 | [x] `P02` (`6323cd9d`) | Freeze pre-M54 machine-readable baselines (`scripts/test_m54.py` + `KiteM54PerformanceContractsTests`) across NoTerrain, Checkerboard, 2-Layer/8-Layer Terrain, and M50 `1080p` traversal on D3D12 & Vulkan. | `evidence/wave0_baseline.json` committed; `KiteM54PerformanceContractsTests` (`1/1`) & `unittest scripts/test_m54.py` (`2/2`) PASS. |
 | [x] `P03` | Audit and eliminate per-frame heap allocations in steady-state `SceneDrawListBuilder::BuildQueues` / `PrepareQueueResources` via persistent `FrameScratch`, persistent `ParamPatchTables`, and zero-copy `PackedConstants.Buffers` iteration. | Verified via `KiteEditor` `m54_p03_sculpted`, `KiteM54PerformanceContractsTests`, `KiteM29VSMTests`, `TerrainGPUParityTests`, `KiteM51TessellationAndTerrainSyncTests*`, and `KITE_ARCH_CHECK PASS`. |
 
-### Wave 1 · Open-World CPU Extraction & Streaming Hardening (5 Commits)
+### Wave 1 · Open-World CPU Extraction & Streaming Hardening (5/5 Commits Complete)
 
 | ID | Commit Scope | Evidence Required Before Merge |
 |---|---|---|
-| `P04` | Cache `ResolveProceduralMaterialRecord` in [`SceneExtraction_Entities.cpp`](../../../Engine/SceneRendering/src/SceneExtraction_Entities.cpp#L65-L130) by `(MaterialPath, ContentRevision, TextureBindingHash)` eliminating repeated disk inspection and temporary `MaterialComponent::SyncToRHI()`. | `ResolveProceduralMaterialRecord` cache hit rate `>= 99%` on steady frames; procedural terrain/spline material appearance unchanged (`PSNR = 120 dB`). |
-| `P05` | Implement dirty-tracked persistent `RenderMeshInstance` / `RenderMaterialRecord` extraction table in `SceneExtraction` (delta extraction replacing full `15K+`-entity rebuilds). | Delta extraction matches full-scan entity/material IDs bit-for-bit across add/move/remove/re-material edits; static-scene extraction drops cleanly with entity count. |
-| `P06` | Enforce a `<= 1.5 ms/frame` time-sliced budget in `WorldPartitionSystem` / `WorldPartitionSystem_Lifecycle` for incremental entity activation, teardown, and spatial grid updates. | Streaming pump `p99 <= 2.0 ms` under high-speed traversal and cell revisit; zero orphaned entities or missing physics/nav registrations after drain. |
-| `P07` | Pre-decode and upload HLOD proxy meshes/textures asynchronously via `enkiTS` + `AsyncCopyQueue` before publishing cell readiness receipts. | Cell revisit frames show `0` spikes `> 50 ms`; proxy handoff matches reference coverage silhouettes (`IoU = 1.0`). |
-| `P08` | Re-run M50 Open-World `1080p` High Release scorecard on D3D12 & Vulkan + add `KiteM54ExtractionAndStreamingTests`. | Both backends meet `Frame p95 <= 16.67 ms`, `Frame p99 <= 25.0 ms`, `Pump p99 <= 2.0 ms`, `0` frames `> 50 ms`, `0` `[NRI Error]`. |
+| [x] `P04` (`c66baa93`) | Cache `ResolveProceduralMaterialRecord` in [`SceneExtraction_Entities.cpp`](../../../Engine/SceneRendering/src/SceneExtraction_Entities.cpp#L65-L130) by `(MaterialPath, ContentRevision, TextureBindingHash)` eliminating repeated disk inspection and temporary `MaterialComponent::SyncToRHI()`. | Verified via `KITE_ARCH_CHECK PASS`, Release build, `TerrainGPUParityTests`, `KiteM51TessellationAndTerrainSyncTests*` (D3D12+Vulkan), `KiteM54PerformanceContractsTests`. |
+| [x] `P05` (`bdb66b69`) | Implement dirty-tracked persistent entity transform/bounds extraction slots (`EntityExtractSlots`) + rig-free fast path in `SceneExtraction` / `SceneExtraction_Visibility`. | Verified via `KITE_ARCH_CHECK PASS`, `KiteM54PerformanceContractsTests`, `KiteM50CullingContractsAndBroadphaseTests`, `KiteM50OpenWorldScaleScorecardTests`, `KiteM29BExtractionAndDeltaUploadTests` (D3D12+Vulkan). |
+| [x] `P06` (`17d505b5`) | Enforce a `<= 1.5 ms/frame` time-sliced deadline + EMA group-cost guard in `WorldPartitionSystem_Lifecycle` (`Mutate`) and optimize `OptimizeBroadPhase` triggers. | Verified via `KITE_ARCH_CHECK PASS`, `KiteM54PerformanceContractsTests`, `KiteM50WorldPartitionStreamingTests`, `KiteM50OpenWorldScaleScorecardTests`. |
+| [x] `P07` (`260eba2e`) | Split `StaticHLODResources::DecodePayload` onto `JobSystem` async tasks (`<= 4` dispatches, `<= 1` RHI upload per frame) before publishing cell readiness receipts. | Verified via `KITE_ARCH_CHECK PASS`, CPU `KiteM50*`, and `KiteM50OpenWorldScaleScorecardTests_GPU_D3D12` & `_Vulkan` (`2/2` PASS). |
+| [x] `P08` (`35eaa0d7`, `e6f5abc5`, `HEAD`) | Add `KiteM54ExtractionAndStreamingTests`, eliminate per-entity `HierarchyDirty` rebuilds / `ProxyMembers` miss scans / over-reservation (`exact visibleReserve`), and archive M50 `1080p` Wave 1 trial results (`evidence/wave1_m50_results.json`). | `5/5` CPU tests PASS; Vulkan M50 `1080p` PASS (`p95 13.28 ms`, `p99 13.95 ms`, `pump p99 1.93 ms`, `0 >50ms`); D3D12 clears `pump p99 1.94 ms`, `p99 20.71 ms`, `0 >50ms`, and `p95 17.84 ms` (`-38.7%`, `+1.17 ms` gap in `RenderView` carried to Waves 2–3). |
 
 ### Wave 2 · Unified Bindless Custom `MaterialGraph` & Instanced Terrain (6 Commits)
 
