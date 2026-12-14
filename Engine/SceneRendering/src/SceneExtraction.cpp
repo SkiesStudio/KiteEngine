@@ -94,7 +94,7 @@ namespace Kite {
         }
 
         bool PresentationMotionResolver::HasInterpolatedRigAncestor(entt::entity e) const {
-            if (!Registry) return false;
+            if (!HasAnyRigOrSocket || !Registry) return false;
             entt::entity cur = e;
             for (int depth = 0; depth < 64 && Registry->valid(cur); ++depth) {
                 const auto* hc = Registry->try_get<HierarchyComponent>(cur);
@@ -141,7 +141,7 @@ namespace Kite {
                     return applyShift(cached->WorldTransform);
                 }
             }
-            if (!HasInterpolatedRigAncestor(e)) {
+            if (HasTransformHistory && !HasInterpolatedRigAncestor(e)) {
                 glm::mat4 sampledWorld(1.0f);
                 if (ScenePtr->SamplePresentationWorldTransform(e, PresentationAlpha, sampledWorld)) {
                     return applyShift(sampledWorld);
@@ -199,7 +199,7 @@ namespace Kite {
                     return;
                 }
             }
-            if (!HasInterpolatedRigAncestor(e)) {
+            if (HasTransformHistory && !HasInterpolatedRigAncestor(e)) {
                 glm::mat4 sampledCurr(1.0f);
                 glm::mat4 sampledPrev(1.0f);
                 bool hasPair = false;
@@ -228,6 +228,61 @@ namespace Kite {
             outPrev = outCurr;
             outHasPrev = false;
             finalizeMotion();
+        }
+
+        const EntityExtractSlot* AcquireOrUpdateStaticEntityExtractSlot(
+            const Scene& scene,
+            const entt::registry& registry,
+            entt::entity e,
+            const TransformComponent& tc,
+            const MeshInstance3D& mc,
+            SceneExtractionMaterialCache& cache) {
+            const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+            if (idx >= (1u << 21u)) return nullptr;
+            if (idx >= cache.EntityExtractSlots.size()) {
+                cache.EntityExtractSlots.resize(static_cast<size_t>(idx) + 1u);
+            }
+            EntityExtractSlot& slot = cache.EntityExtractSlots[idx];
+            const uint32_t version = static_cast<uint32_t>(entt::to_version(e));
+            const uintptr_t nativePtr = reinterpret_cast<uintptr_t>(mc.RHIMeshAsset.get());
+            const uintptr_t sourcePtr = reinterpret_cast<uintptr_t>(mc.Source.get());
+            uint64_t pathHash = 14695981039346656037ull;
+            for (const unsigned char c : mc.AssetPath) {
+                pathHash = (pathHash ^ c) * 1099511628211ull;
+            }
+            const uint32_t pathLen = static_cast<uint32_t>(mc.AssetPath.size());
+            const auto* hc = registry.try_get<HierarchyComponent>(e);
+            const bool hasParent = (hc && hc->Parent != entt::null);
+            const uint64_t sceneRev = hasParent ? scene.GetEffectiveTransformRevision() : 0ull;
+
+            const bool transformValid = slot.TransformEpoch == tc.TransformEpoch &&
+                (!hasParent || slot.SceneTransformRevision == sceneRev);
+            if (slot.Valid && slot.Version == version && transformValid &&
+                slot.NativeMeshPtr == nativePtr && slot.SourceMeshPtr == sourcePtr &&
+                slot.AssetPathHash == pathHash && slot.AssetPathLen == pathLen) {
+                return &slot;
+            }
+
+            slot.Version = version;
+            slot.TransformEpoch = tc.TransformEpoch;
+            slot.SceneTransformRevision = sceneRev;
+            slot.NativeMeshPtr = nativePtr;
+            slot.SourceMeshPtr = sourcePtr;
+            slot.AssetPathHash = pathHash;
+            slot.AssetPathLen = pathLen;
+            slot.HasValidLocalBounds =
+                scene.TryGetEntityLocalBounds(e, slot.LocalMin, slot.LocalMax) &&
+                slot.LocalMin != slot.LocalMax;
+            if (hasParent) {
+                const PresentationMotionResolver rawSelf{ &scene, &registry, 1.0f, glm::dvec3(0.0), false, false, false };
+                slot.RawWorldMatrix = rawSelf.ResolveWorld(e);
+            } else {
+                slot.RawWorldMatrix = scene.GetWorldTransform(e);
+            }
+            slot.WorldTranslationD = tc.GetWorldTranslationD();
+            slot.HasCachedSpatialBounds = false;
+            slot.Valid = true;
+            return &slot;
         }
     }
 
@@ -292,7 +347,14 @@ namespace Kite {
         }
         world.SkipTargetTextureId = RuntimeRenderTargetRegistry::NormalizeTargetId(options.SkipTargetTextureId);
 
-        const PresentationMotionResolver rawMotionResolver{ &scene, &registry, presentationAlpha, glm::dvec3(0.0), false };
+        const auto* animStorage = registry.storage<AnimatorComponent>();
+        const auto* sockStorage = registry.storage<BoneSocketComponent>();
+        const bool hasAnyRigOrSocket =
+            (animStorage && !animStorage->empty()) || (sockStorage && !sockStorage->empty());
+        const bool hasTransformHistory = (scene.GetTransformHistoryCount() > 0u);
+        const PresentationMotionResolver rawMotionResolver{
+            &scene, &registry, presentationAlpha, glm::dvec3(0.0), false, hasAnyRigOrSocket, hasTransformHistory
+        };
 
         // 1. Camera extraction & Camera-Relative LWC Origin Selection
         bool hasFrustumCullMatrix = false;
@@ -379,7 +441,8 @@ namespace Kite {
             hasFrustumCullMatrix = true;
         }
         const PresentationMotionResolver motionResolver{
-            &scene, &registry, presentationAlpha, viewOriginD, hasViewOrigin && viewOriginD != glm::dvec3(0.0)
+            &scene, &registry, presentationAlpha, viewOriginD, hasViewOrigin && viewOriginD != glm::dvec3(0.0),
+            hasAnyRigOrSocket, hasTransformHistory
         };
 
         // 2. Directional Light extraction
@@ -707,8 +770,11 @@ namespace Kite {
 
         {
             KITE_PROFILE_SCOPE_CAT("Scene::Extract::Meshes", "Render");
+            auto* entityExtractCache = (!hasAnyRigOrSocket && !hasTransformHistory && meshHint > 0u)
+                ? getMatCache()
+                : nullptr;
             MeshVisibilityQuery visibility(options, motionResolver, isGameplayView,
-                hasFrustumCullMatrix ? &cameraFrustumVPZO : nullptr, world, scratch);
+                hasFrustumCullMatrix ? &cameraFrustumVPZO : nullptr, world, scratch, entityExtractCache);
             for (auto entity : meshView) {
             const auto& mc = meshView.get<MeshInstance3D>(entity);
             if (!visibility.Eligible(entity, mc)) continue;
@@ -718,8 +784,8 @@ namespace Kite {
             RenderMeshInstance rmi{};
             rmi.CandidateViewMask = mask;
             rmi.EntityID = static_cast<uint32_t>(entity);
-            if (registry.all_of<IDComponent>(entity)) {
-                rmi.StableUUID = registry.get<IDComponent>(entity).ID;
+            if (const auto* idComp = registry.try_get<IDComponent>(entity)) {
+                rmi.StableUUID = idComp->ID;
             }
             world.EntityToStableUUID.Set(rmi.EntityID, rmi.StableUUID);
 
@@ -746,13 +812,28 @@ namespace Kite {
                 rmi.MeshIndex = newMeshIdx;
             }
 
-            motionResolver.ResolveMotion(entity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
-            rmi.TransformEpoch = meshView.get<TransformComponent>(entity).TransformEpoch;
+            const auto& tc = meshView.get<TransformComponent>(entity);
+            rmi.TransformEpoch = tc.TransformEpoch;
+            if (entityExtractCache) {
+                if (const auto* slotPtr = AcquireOrUpdateStaticEntityExtractSlot(
+                        scene, registry, entity, tc, mc, *entityExtractCache)) {
+                    rmi.WorldTransform = slotPtr->RawWorldMatrix;
+                    if (motionResolver.ApplyOrigin) {
+                        rmi.WorldTransform[3] = glm::vec4(glm::vec3(slotPtr->WorldTranslationD - viewOriginD), 1.0f);
+                    }
+                    rmi.PrevWorldTransform = rmi.WorldTransform;
+                    rmi.HasMotionHistory = false;
+                } else {
+                    motionResolver.ResolveMotion(entity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
+                }
+            } else {
+                motionResolver.ResolveMotion(entity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
+            }
             rmi.Selected = options.SelectedEntities && (options.SelectedEntities->find(rmi.EntityID) != options.SelectedEntities->end());
 
             // Material properties (deduplicated once per unique material per snapshot)
-            if (registry.all_of<MaterialComponent>(entity)) {
-                const auto& srcMat = registry.get<MaterialComponent>(entity);
+            if (const auto* srcMatPtr = registry.try_get<MaterialComponent>(entity)) {
+                const auto& srcMat = *srcMatPtr;
                 const MaterialHash128 hash = ComputeEffectiveMaterialHash(srcMat, mc);
                 if (const uint32_t* matIt = snapshotMaterialTable.Find(hash); matIt != nullptr) {
                     rmi.MaterialIndex = *matIt;

@@ -37,6 +37,27 @@ namespace Kite::Detail::SceneExtract {
         }
     };
 
+    struct EntityExtractSlot {
+        uint32_t Version = UINT32_MAX;
+        uint64_t TransformEpoch = UINT64_MAX;
+        uint64_t SceneTransformRevision = UINT64_MAX;
+        uintptr_t NativeMeshPtr = 0;
+        uintptr_t SourceMeshPtr = 0;
+        uint64_t AssetPathHash = 0;
+        uint32_t AssetPathLen = 0;
+        glm::vec3 LocalMin{ 0.0f };
+        glm::vec3 LocalMax{ 0.0f };
+        bool HasValidLocalBounds = false;
+        glm::mat4 RawWorldMatrix{ 1.0f };
+        glm::dvec3 WorldTranslationD{ 0.0 };
+        glm::dvec3 CachedViewOriginD{ 0.0 };
+        double CachedMargin = -1.0;
+        glm::vec3 CachedBoundsMin{ 0.0f };
+        glm::vec3 CachedBoundsMax{ 0.0f };
+        bool HasCachedSpatialBounds = false;
+        bool Valid = false;
+    };
+
     struct SceneExtractionMaterialCache {
         struct EntityEntry {
             MaterialHash128 Hash;
@@ -45,6 +66,7 @@ namespace Kite::Detail::SceneExtract {
         };
         std::unordered_map<uint32_t, EntityEntry> Entities;
         std::unordered_map<MaterialHash128, RenderMaterialData, MaterialHash128Hasher> SharedPool;
+        std::vector<EntityExtractSlot> EntityExtractSlots;
     };
 
     MaterialHash128 ComputeEffectiveMaterialHash(const MaterialComponent& comp, const MeshInstance3D& mc);
@@ -241,12 +263,22 @@ namespace Kite::Detail::SceneExtract {
         float PresentationAlpha = 1.0f;
         glm::dvec3 ViewOriginD{ 0.0 };
         bool ApplyOrigin = false;
+        bool HasAnyRigOrSocket = true;
+        bool HasTransformHistory = true;
 
         bool HasInterpolatedRigAncestor(entt::entity e) const;
         glm::dvec3 ResolveWorldTranslationD(entt::entity e) const;
         glm::mat4 ResolveWorld(entt::entity e, int depth = 0) const;
         void ResolveMotion(entt::entity e, glm::mat4& outCurr, glm::mat4& outPrev, bool& outHasPrev, int depth = 0) const;
     };
+
+    const EntityExtractSlot* AcquireOrUpdateStaticEntityExtractSlot(
+        const Scene& scene,
+        const entt::registry& registry,
+        entt::entity e,
+        const TransformComponent& tc,
+        const MeshInstance3D& mc,
+        SceneExtractionMaterialCache& cache);
 
     std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGridWithOrigin(const Scene& scene, const glm::dvec3& viewOriginD);
 

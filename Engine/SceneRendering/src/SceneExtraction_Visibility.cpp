@@ -32,6 +32,56 @@ namespace Kite::Detail::SceneExtract {
         const auto& reg = *m_Motion.Registry;
         // Re-read geometry and presentation poses at extraction time. An
         // unresolved material or procedural bound must not become a point.
+        if (!m_Motion.HasAnyRigOrSocket && !m_Motion.HasTransformHistory && m_EntityCache) {
+            if (const auto* tc = reg.try_get<TransformComponent>(e)) {
+                auto* slotPtr = const_cast<EntityExtractSlot*>(
+                    AcquireOrUpdateStaticEntityExtractSlot(scene, reg, e, *tc, mesh, *m_EntityCache));
+                if (slotPtr) {
+                    if (!slotPtr->HasValidLocalBounds || mesh.MaxWPOExtent < 0 || !std::isfinite(mesh.MaxWPOExtent)) {
+                        return keep();
+                    }
+                    double displacement = 0;
+                    if (const auto* material = reg.try_get<MaterialComponent>(e)) {
+                        if (material->UseMaterialGraph || material->UseCustomShader || material->MaterialAsset ||
+                            material->RHIMaterialAsset || !material->AssetPath.empty()) return keep();
+                        displacement = material->DisplacementMagnitude;
+                    } else if (mesh.RHIMaterialAsset) {
+                        displacement = mesh.RHIMaterialAsset->GetDesc().DisplacementMagnitude;
+                    }
+                    if (!std::isfinite(displacement) || displacement < 0) return keep();
+                    const double totalMargin = displacement + mesh.MaxWPOExtent;
+                    if (slotPtr->HasCachedSpatialBounds &&
+                        slotPtr->CachedMargin == totalMargin &&
+                        (!m_Motion.ApplyOrigin || slotPtr->CachedViewOriginD == m_Motion.ViewOriginD) &&
+                        (m_Motion.ApplyOrigin || slotPtr->CachedViewOriginD == glm::dvec3(0.0))) {
+                        item.Bounds.Min = slotPtr->CachedBoundsMin;
+                        item.Bounds.Max = slotPtr->CachedBoundsMax;
+                        return item;
+                    }
+                    glm::mat4 current = slotPtr->RawWorldMatrix;
+                    if (m_Motion.ApplyOrigin) {
+                        current[3] = glm::vec4(glm::vec3(slotPtr->WorldTranslationD - m_Motion.ViewOriginD), 1.0f);
+                    }
+                    MeshCullBounds bounds;
+                    if (!SweptMeshBounds(slotPtr->LocalMin, slotPtr->LocalMax, current, nullptr, totalMargin, bounds)) {
+                        return keep();
+                    }
+                    for (int axis = 0; axis < 3; ++axis) {
+                        const float lo = std::nextafter(float(bounds.Min[axis]), -std::numeric_limits<float>::infinity());
+                        const float hi = std::nextafter(float(bounds.Max[axis]), std::numeric_limits<float>::infinity());
+                        if (!std::isfinite(lo) || !std::isfinite(hi)) return keep();
+                        item.Bounds.Min[axis] = lo;
+                        item.Bounds.Max[axis] = hi;
+                    }
+                    slotPtr->CachedViewOriginD = m_Motion.ApplyOrigin ? m_Motion.ViewOriginD : glm::dvec3(0.0);
+                    slotPtr->CachedMargin = totalMargin;
+                    slotPtr->CachedBoundsMin = item.Bounds.Min;
+                    slotPtr->CachedBoundsMax = item.Bounds.Max;
+                    slotPtr->HasCachedSpatialBounds = true;
+                    return item;
+                }
+            }
+        }
         glm::vec3 localMin{}, localMax{};
         if (!scene.TryGetEntityLocalBounds(e, localMin, localMax) || localMin == localMax ||
             mesh.MaxWPOExtent < 0 || !std::isfinite(mesh.MaxWPOExtent)) return keep();
@@ -62,9 +112,9 @@ namespace Kite::Detail::SceneExtract {
 
     MeshVisibilityQuery::MeshVisibilityQuery(const SceneExtractionOptions& options,
             const PresentationMotionResolver& motion, bool gameplay, const glm::mat4* clipZO,
-            RenderWorld& world, TrackedTempArena& scratch)
-        : m_Options(options), m_Motion(motion), m_Stats(world.MeshExtraction), m_Gameplay(gameplay),
-          m_Views(options.MeshViews) {
+            RenderWorld& world, TrackedTempArena& scratch, SceneExtractionMaterialCache* entityCache)
+        : m_Options(options), m_Motion(motion), m_Stats(world.MeshExtraction), m_EntityCache(entityCache),
+          m_Gameplay(gameplay), m_Views(options.MeshViews) {
         const auto* settings = options.Settings;
         const bool enabled = settings && settings->EnableSpatialGridExtraction;
         if (m_Views.empty()) {
