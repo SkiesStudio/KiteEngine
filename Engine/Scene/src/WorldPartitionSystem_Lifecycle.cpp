@@ -152,11 +152,15 @@ bool WorldStream::Impl::Prepare(WorldCellKey key, Slot& slot) {
     return true;
 }
 
-bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group) {
+bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group, bool& outPhysicsChanged) {
     KITE_PROFILE_SCOPE_CAT("WorldPartition::Publish", "World");
     SceneData stage;
-    std::string text = slot.Records.Header;
-    for (auto id : group.Ids) text += slot.Records.Entities.at(id).Text;
+    size_t textBytes = slot.Records.Header.size();
+    for (auto id : group.Ids) textBytes += slot.Records.Entities.at(id).Text.size();
+    std::string text;
+    text.reserve(textBytes);
+    text.append(slot.Records.Header);
+    for (auto id : group.Ids) text.append(slot.Records.Entities.at(id).Text);
     if (!SceneSerializer(&stage).DeserializeFromString(text) ||
         stage.GetRegistry().view<IDComponent>().size() != group.Ids.size()) return false;
     auto& live = Owner->GetRegistry();
@@ -217,7 +221,10 @@ bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group) {
         if (auto* body = live.try_get<RigidBody3D>(entity); body && Owner->IsRuntimeActive()) {
             auto* physics = Owner->GetPhysicsScene();
             if (!physics) return false;
-            if (body->RuntimeBodyID.IsInvalid()) ScenePhysicsBridge::CreateBodyForEntity(*Owner, entity, physics);
+            if (body->RuntimeBodyID.IsInvalid()) {
+                ScenePhysicsBridge::CreateBodyForEntity(*Owner, entity, physics);
+                outPhysicsChanged = true;
+            }
             if (body->RuntimeBodyID.IsInvalid() || !physics->IsBodyAlive(body->RuntimeBodyID)) return false;
         }
         if (Owner->IsRuntimeActive()) SceneAudioBridge::SyncEntityState(*Owner, entity);
@@ -230,15 +237,18 @@ bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group) {
     return true;
 }
 
-void WorldStream::Impl::Remove(Group& group) {
+void WorldStream::Impl::Remove(Group& group, bool& outPhysicsChanged) {
     KITE_PROFILE_SCOPE_CAT("WorldPartition::Remove", "World");
     for (auto it = group.Receipts.rbegin(); it != group.Receipts.rend(); ++it) (*it)();
     group.Receipts.clear();
     // Gameplay can parent independent actors to a streamed entity. Detach them
     // before removing any member, even if a UUID was recycled in the meantime.
+    auto& live = Owner->GetRegistry();
     for (auto [id, handle] : group.Handles) {
         auto entity = Owner->GetEntityByUUID(UUID(id));
-        if (!entity || entt::entity(entity) != handle || !entity.HasComponent<HierarchyComponent>()) continue;
+        if (!entity || entt::entity(entity) != handle) continue;
+        if (live.all_of<RigidBody3D>(handle)) outPhysicsChanged = true;
+        if (!entity.HasComponent<HierarchyComponent>()) continue;
         for (auto child : entity.GetChildren()) {
             const auto it = group.Handles.find(uint64_t(child.GetComponent<IDComponent>().ID));
             if (it == group.Handles.end() || it->second != entt::entity(child)) child.Unparent();
@@ -254,29 +264,45 @@ void WorldStream::Impl::Remove(Group& group) {
 }
 
 void WorldStream::Impl::Rollback(Slot& slot) {
-    for (auto it = slot.Groups.rbegin(); it != slot.Groups.rend(); ++it) Remove(*it);
+    bool dummyPhysicsChanged = false;
+    for (auto it = slot.Groups.rbegin(); it != slot.Groups.rend(); ++it) Remove(*it, dummyPhysicsChanged);
     if (slot.Status.State != WorldState::Staged)
         for (auto& group : slot.Groups) for (auto id : group.Ids) Owners.erase(id);
     slot.Groups.clear();
     slot.Published = 0;
 }
 
-void WorldStream::Impl::Mutate() {
+void WorldStream::Impl::Mutate(std::chrono::steady_clock::time_point pumpStart) {
     KITE_PROFILE_SCOPE_CAT("WorldPartition::Mutate", "World");
     if (!Owner->CanMutate()) return;
     using Clock = std::chrono::steady_clock;
-    const auto deadline = Clock::now() + std::chrono::microseconds(Plan.Limits().MutationMicros);
+    const uint64_t capUs = std::min<uint64_t>(Plan.Limits().MutationMicros, 1500ull);
+    const auto deadline = pumpStart + std::chrono::microseconds(capUs);
+    auto canStartAnotherGroup = [&](bool anyChanged) {
+        const auto now = Clock::now();
+        if (now >= deadline) return false;
+        if (anyChanged && (now + std::chrono::microseconds(LastGroupMutationMicros) >= deadline)) return false;
+        return true;
+    };
+    auto updateCost = [&](Clock::time_point groupStart) {
+        const uint64_t elapsedUs = static_cast<uint64_t>(
+            std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - groupStart).count()));
+        LastGroupMutationMicros = std::clamp<uint64_t>((LastGroupMutationMicros * 3ull + elapsedUs) / 4ull, 50ull, 1200ull);
+    };
     auto spawn = Plan.Limits().Spawn, teardown = Plan.Limits().Teardown;
     auto cells = Plan.Manifest().Document.Streaming.MaxActivationsPerTick;
     bool changed = false;
+    bool physicsChanged = false;
     for (auto it = Slots.begin(); it != Slots.end();) {
         auto& [key, slot] = *it++;
         if (slot.Status.State != WorldState::Retiring) continue;
-        while (slot.Published && Clock::now() < deadline) {
+        while (slot.Published && canStartAnotherGroup(changed)) {
             auto& group = slot.Groups[slot.Published - 1];
             if (group.Ids.size() > teardown) break;
             teardown -= uint32_t(group.Ids.size());
-            Remove(group);
+            const auto groupStart = Clock::now();
+            Remove(group, physicsChanged);
+            updateCost(groupStart);
             --slot.Published;
             changed = true;
         }
@@ -287,17 +313,19 @@ void WorldStream::Impl::Mutate() {
         }
     }
     for (auto& [key, slot] : Slots) {
-        if (!cells || !spawn || Clock::now() >= deadline) break;
+        if (!cells || !spawn || !canStartAnotherGroup(changed)) break;
         if (slot.Status.State == WorldState::Staged && !Prepare(key, slot)) continue;
         if (slot.Status.State != WorldState::Activating) continue;
         --cells;
-        while (slot.Published < slot.Groups.size() && Clock::now() < deadline) {
+        while (slot.Published < slot.Groups.size() && canStartAnotherGroup(changed)) {
             auto& group = slot.Groups[slot.Published];
             if (group.Ids.size() > spawn) break;
             spawn -= uint32_t(group.Ids.size());
+            const auto groupStart = Clock::now();
             bool ok = false;
-            try { ok = Publish(key, slot, group); }
+            try { ok = Publish(key, slot, group, physicsChanged); }
             catch (const std::exception& error) { slot.Status.Reason = error.what(); }
+            updateCost(groupStart);
             changed = true;
             if (!ok) {
                 Fail(key, WorldFailure::Registration, slot.Status.Reason.empty() ?
@@ -310,7 +338,9 @@ void WorldStream::Impl::Mutate() {
     }
     if (changed) {
         if (Owner->IsRuntimeActive()) SceneNavigationBridge::SyncDynamicObstacles(*Owner, 0);
-        if (auto* physics = Owner->GetPhysicsScene()) physics->OptimizeBroadPhase();
+        if (physicsChanged) {
+            if (auto* physics = Owner->GetPhysicsScene()) physics->OptimizeBroadPhase();
+        }
     }
 }
 }

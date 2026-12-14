@@ -230,6 +230,7 @@ void WorldStream::Impl::Collect() {
 
 void WorldStream::Pump(std::span<const WorldSource> sources) {
     if (!m->Running) return;
+    const auto pumpStart = std::chrono::steady_clock::now();
     ++m->Tick;
     auto demand = m->Plan.Plan(sources);
     for (auto key : demand.Retire) {
@@ -254,7 +255,7 @@ void WorldStream::Pump(std::span<const WorldSource> sources) {
     for (auto& [key, slot] : m->Slots)
         if (slot.RetryTick && slot.RetryTick <= m->Tick) m->Start(key);
     for (auto key : demand.Read) m->Start(key);
-    if (m->Owner) m->Mutate();
+    if (m->Owner) m->Mutate(pumpStart);
     for (auto& [id, request] : m->Requests) {
         if (request.Source.Id || request.State != DestinationState::Pending) continue;
         const auto key = request.Destination;

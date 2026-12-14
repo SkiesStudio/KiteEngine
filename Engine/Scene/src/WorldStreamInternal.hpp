@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/WorldStream.hpp>
 #include <Kite/JobSystem.hpp>
+#include <chrono>
 
 namespace Kite {
 struct WorldStream::Impl {
@@ -56,10 +57,11 @@ struct WorldStream::Impl {
     Scene* Owner = nullptr;
     std::map<uint64_t, WorldCellKey> Owners;
     bool Prepare(WorldCellKey key, Slot& slot);
-    bool Publish(WorldCellKey key, Slot& slot, Group& group);
-    void Remove(Group& group);
+    bool Publish(WorldCellKey key, Slot& slot, Group& group, bool& outPhysicsChanged);
+    void Remove(Group& group, bool& outPhysicsChanged);
     void Rollback(Slot& slot);
-    void Mutate();
+    void Mutate(std::chrono::steady_clock::time_point pumpStart);
+    uint64_t LastGroupMutationMicros = 300ull;
     uint64_t Epoch = 0, Serial = 0, Stale = 0, Tick = 0;
     bool Running = false;
     void Start(WorldCellKey key);
