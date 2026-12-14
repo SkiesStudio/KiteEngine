@@ -117,6 +117,7 @@ namespace Kite::Passes {
         RHI::RHIResourceLease Stage1PipelineLease;
         bool UseCustomShader = false;
         bool UseBindlessMaterialGraph = false;
+        uint32_t BindlessParamByteOffset = 0u;
         bool HandledByVisibilityBuffer = false;
         bool HandledByGPUIndirect = false;
         bool SkipStage1OrDepthPrepass = false;
@@ -494,12 +495,36 @@ namespace Kite::Passes {
                                          uint32_t& ioRenderedEntityCount,
                                          uint64_t& ioStreamedTransformBytes) const;
 
+        bool PrepareBindlessCustomParamBlock(const CustomReadyGeneration& generation,
+                                             const uint32_t* texIndices8,
+                                             const uint32_t* smpIndices8,
+                                             const PackedMaterialResultData& packedConstants,
+                                             bool hasTextureRequests,
+                                             entt::entity entity,
+                                             uint32_t submeshIndex,
+                                             UUID stableUUID,
+                                             uint32_t& outParamByteOffset,
+                                             bool& outNeedsHeapFlush);
+        void CleanupBindlessCustomParamCache(bool releaseFromRegistry);
+
+        struct BindlessParamHeapEntry {
+            RHI::BindlessResourceHandle ParamHandle{};
+            uint32_t PayloadBytes = 0u;
+            uint64_t PayloadHash = 0ull;
+            uint64_t LastUsedFrame = 0ull;
+        };
+
         std::vector<ForwardMaterialArena> m_ForwardArenas;
         size_t m_ActiveForwardArena = 0;
         struct CachedSpace9Set {
             nri::DescriptorSet* Set = nullptr;
             uint64_t ResourceGeneration = 0ull;
+            RHI::RHIResourceHandle ParamHeapHandle{};
         };
+        std::unordered_map<uint64_t, BindlessParamHeapEntry> m_BindlessParamBlockCache;
+        uint64_t m_BindlessParamCacheEpoch = 0ull;
+        uint64_t m_BindlessParamCacheInitGen = 0ull;
+        uint64_t m_BindlessParamFrameSeq = 0ull;
         struct CachedSpace1SetKey {
             uint64_t GenerationID = 0ull;
             uint64_t TextureOverrideKey = 0ull;

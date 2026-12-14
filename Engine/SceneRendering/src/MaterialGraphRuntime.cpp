@@ -103,6 +103,8 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         native->BindlessReflection = candidate.Program.BindlessReflection;
         native->BindlessTextureCount = candidate.Program.BindlessEligibility.TextureCount;
         native->BindlessMinRequiredTier = candidate.Program.BindlessEligibility.MinRequiredTier;
+        native->BindlessParamPayloadBytes = candidate.Program.BindlessGraph.ComputeParamPayloadBytes;
+        native->BindlessParamLayout = candidate.Program.BindlessGraph.ComputeParamLayout;
 
         uint32_t bindlessRootSpace = 0u;
         for (const auto& r : candidate.Program.BindlessReflection.Resources) {

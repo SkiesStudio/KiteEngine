@@ -85,6 +85,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/RTDebugViewPass.cpp
     src/Passes/ShadowPass.cpp
     src/Passes/SceneDrawListBuilder.cpp
+    src/Passes/SceneDrawListBuilder_BindlessCustom.cpp
     src/Passes/SceneDrawListBuilder_SortAndPrepare.cpp
     src/Passes/SceneDrawListBuilder_FinalizeAndDraw.cpp
     src/Passes/GeometrySurfacePass.cpp

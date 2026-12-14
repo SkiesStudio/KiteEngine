@@ -73,6 +73,7 @@ namespace Kite::Passes {
         m_FrameScratch.reset();
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
+        CleanupBindlessCustomParamCache(false);
         m_Initialized = false;
     }
 
@@ -123,6 +124,7 @@ namespace Kite::Passes {
     void SceneDrawListBuilder::BeginView(bool clearDiagnosticsAndFeedback) {
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
+        ++m_BindlessParamFrameSeq;
         if (clearDiagnosticsAndFeedback) {
             m_MaterialDiagnostics.clear();
             m_MaterialFeedback.clear();

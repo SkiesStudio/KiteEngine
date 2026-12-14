@@ -474,10 +474,15 @@ namespace Kite::Passes {
                     const bool needSkinCB = item.IsSkinned && std::none_of(
                         item.PackedConstants.Buffers.begin(), item.PackedConstants.Buffers.end(),
                         [](const auto& b) { return b.Address == ShaderAddress{0, 10}; });
+                    const bool needNonBindlessParamCB = !useBindlessGraph ||
+                        (useStage1Item && !prepUseBindless && !item.SkipStage1OrDepthPrepass);
                     const FrameScratch::PackedBufferVec* buffersPtr = &item.PackedConstants.Buffers;
-                    if (needEngineRefraction || needSkinCB) {
-                        scratch.CustomBuffersScratch.assign(
-                            item.PackedConstants.Buffers.begin(), item.PackedConstants.Buffers.end());
+                    if (needEngineRefraction || needSkinCB || !needNonBindlessParamCB) {
+                        scratch.CustomBuffersScratch.clear();
+                        for (const auto& b : item.PackedConstants.Buffers) {
+                            if (!needNonBindlessParamCB && b.Address == ShaderAddress{0, 2}) continue;
+                            scratch.CustomBuffersScratch.push_back(b);
+                        }
                         if (needEngineRefraction) {
                             const glm::vec4 frameData(static_cast<float>(ctx.Width), static_cast<float>(ctx.Height),
                                                       refractionReady ? 1.0f : 0.0f,
@@ -548,12 +553,25 @@ namespace Kite::Passes {
                     if (resource.ConstantBuffers.size() > ownBufferCount) {
                         resource.ConstantBuffers.resize(ownBufferCount);
                     }
-                    if ((useBindlessGraph || prepUseBindless) && !item.TextureRequests.empty()) {
-                        if ((!resource.BindlessIndicesCB.IsValid() || resource.BindlessIndicesCB.GetDesc().Size < 256u) &&
-                            !resource.BindlessIndicesCB.Init(RHIBufferDesc::Constant(256u, RHIMemoryLocation::HostUpload, "BindlessGraphIndices"))) {
+                    if (useBindlessGraph || prepUseBindless) {
+                        bool needHeapFlush = false;
+                        if (!PrepareBindlessCustomParamBlock(
+                                generation, bindlessIndices.Tex, bindlessIndices.Smp, item.PackedConstants,
+                                !item.TextureRequests.empty(), item.DiagnosticEntity, item.SubmeshIndex,
+                                item.StableUUID, item.BindlessParamByteOffset, needHeapFlush)) {
                             return false;
                         }
-                        if (!resource.BindlessIndicesCB.UpdateData(&bindlessIndices, sizeof(bindlessIndices))) return false;
+                        if (needHeapFlush) {
+                            (void)bindlessReg.FlushMaterialHeap();
+                        }
+                        if (!item.TextureRequests.empty() || !generation.BindlessParamLayout.empty()) {
+                            const glm::uvec4 paramOffsetData(item.BindlessParamByteOffset, 0u, 0u, 0u);
+                            if ((!resource.BindlessIndicesCB.IsValid() || resource.BindlessIndicesCB.GetDesc().Size < 256u) &&
+                                !resource.BindlessIndicesCB.Init(RHIBufferDesc::Constant(256u, RHIMemoryLocation::HostUpload, "BindlessGraphParamOffset"))) {
+                                return false;
+                            }
+                            if (!resource.BindlessIndicesCB.UpdateData(&paramOffsetData, sizeof(paramOffsetData))) return false;
+                        }
                     }
                     if (ctx.Stage1PreOpaqueActive && useStage1Item && prepPipeline) {
                         if ((!resource.DecalReceiverCB.IsValid() || resource.DecalReceiverCB.GetDesc().Size < 256u) &&
@@ -590,22 +608,28 @@ namespace Kite::Passes {
                                 continue;
                             }
                             if (description.RegisterSpace == 9u && targetUsesBindless) {
+                                (void)bindlessReg.FlushMaterialHeap();
                                 const size_t ringSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
                                 if (ringSlot >= m_CustomSpace9Sets.size()) m_CustomSpace9Sets.resize(ringSlot + 1u);
                                 auto& cached = m_CustomSpace9Sets[ringSlot][&targetLayout];
                                 const uint64_t currentResGen = bindlessReg.GetResourceGeneration();
+                                const RHIResourceHandle currentParamHandle =
+                                    bindlessReg.GetMaterialGraphParamHeapBuffer().GetHandle();
                                 if (!cached.Set) {
                                     cached.Set = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
                                     if (!cached.Set) {
                                         return false;
                                     }
                                     cached.ResourceGeneration = 0ull;
+                                    cached.ParamHeapHandle = {};
                                 }
-                                if (cached.ResourceGeneration != currentResGen) {
+                                if (cached.ResourceGeneration != currentResGen ||
+                                    cached.ParamHeapHandle != currentParamHandle) {
                                     if (!bindlessReg.PopulateSpace9DescriptorSet(*customPool, cached.Set)) {
                                         return false;
                                     }
                                     cached.ResourceGeneration = currentResGen;
+                                    cached.ParamHeapHandle = currentParamHandle;
                                 }
                                 setsSpan[setIndex] = cached.Set;
                                 continue;

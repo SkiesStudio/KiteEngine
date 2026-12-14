@@ -116,6 +116,8 @@ namespace Kite {
         uint32_t BindlessTextureCount = 0u;
         uint32_t BindlessMinRequiredTier = 1u;
         uint64_t BindlessInitGeneration = 0ull;
+        uint32_t BindlessParamPayloadBytes = 64u;
+        std::vector<MaterialHLSLParamField> BindlessParamLayout;
         RHI::RHIShaderReflection BindlessReflection;
         RHI::RHIAutoPipelineLayout BindlessLayoutDescription;
         std::shared_ptr<RHI::RHIPipelineLayout> BindlessPipelineLayout;

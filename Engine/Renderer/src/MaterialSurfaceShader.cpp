@@ -9,6 +9,7 @@ namespace Kite {
     bool IsMaterialSurfaceEngineBuffer(const RHI::RHIShaderConstantBuffer& buffer) {
         return (buffer.Name == "MultiLightBuffer" && buffer.Space == 3 && buffer.BindPoint == 0) ||
                (buffer.Name == "MaterialBindlessIndices" && buffer.Space == 0 && buffer.BindPoint == 3) ||
+               (buffer.Name == "BindlessGraphParamOffset" && buffer.Space == 0 && buffer.BindPoint == 3) ||
                (buffer.Name == "EngineRefraction" && buffer.Space == 0 && buffer.BindPoint == 9) ||
                (buffer.Name == "EngineDecalReceiver" && buffer.Space == 0 && buffer.BindPoint == 9) ||
                (buffer.Name == "SkinnedDrawConstants" && buffer.Space == 0 && buffer.BindPoint == 10) ||
@@ -27,6 +28,7 @@ namespace Kite {
         if (resource.Type == RHIResourceType::ConstantBuffer)
             return (resource.Name == "MultiLightBuffer" && resource.Space == 3 && resource.BindPoint == 0) ||
                    (resource.Name == "MaterialBindlessIndices" && resource.Space == 0 && resource.BindPoint == 3) ||
+                   (resource.Name == "BindlessGraphParamOffset" && resource.Space == 0 && resource.BindPoint == 3) ||
                    (resource.Name == "EngineRefraction" && resource.Space == 0 && resource.BindPoint == 9) ||
                    (resource.Name == "EngineDecalReceiver" && resource.Space == 0 && resource.BindPoint == 9) ||
                    (resource.Name == "SkinnedDrawConstants" && resource.Space == 0 && resource.BindPoint == 10) ||
@@ -115,6 +117,7 @@ namespace Kite {
             // Logical shader bytes; native CBV allocations may include padding.
             const uint32_t expected = buffer.Name == "MultiLightBuffer" ? 2560u
                 : buffer.Name == "MaterialBindlessIndices" ? 64u
+                : buffer.Name == "BindlessGraphParamOffset" ? 16u
                 : buffer.Name == "EngineRefraction" ? 16u
                 : buffer.Name == "EngineDecalReceiver" ? 16u
                 : buffer.Name == "SkinnedDrawConstants" ? 16u
