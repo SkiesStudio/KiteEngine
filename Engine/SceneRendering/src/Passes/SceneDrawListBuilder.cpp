@@ -29,7 +29,7 @@ namespace Kite::Passes {
         customRing.PoolDesc.MaxStructuredBuffers = 4096;
         customRing.MinSlots = 3;
         customRing.MaxSlots = 8;
-        customRing.LinearResetOnAcquire = true;
+        customRing.LinearResetOnAcquire = false;
         customRing.DebugName = "CustomMaterialDescriptorRing";
         if (!m_CustomDescriptorRing.Init(customRing) ||
             !m_CustomSampler.Init(RHISamplerDesc::Anisotropic16x()) ||
@@ -39,7 +39,9 @@ namespace Kite::Passes {
         }
         m_CustomDrawSlots.resize(m_CustomDescriptorRing.GetSlotCount());
         m_CustomSpace9Sets.resize(m_CustomDescriptorRing.GetSlotCount());
+        m_CustomReusableSets.resize(m_CustomDescriptorRing.GetSlotCount());
         m_CustomSpace1Sets.resize(m_CustomDescriptorRing.GetSlotCount());
+        m_CustomPoolDeviceEpoch = RHIDevice::Get().GetEpoch();
         m_ForwardArenas.resize(1);
         m_ActiveForwardArena = 0;
         for (const auto policy : {
@@ -62,7 +64,9 @@ namespace Kite::Passes {
         m_ActiveForwardArena = 0;
         m_CustomDrawSlots.clear();
         m_CustomSpace9Sets.clear();
+        m_CustomReusableSets.clear();
         m_CustomSpace1Sets.clear();
+        m_CustomPoolDeviceEpoch = 0ull;
         m_CustomDescriptorRing.Shutdown();
         m_CustomSampler.Shutdown();
         m_CustomShadowSampler.Shutdown();
@@ -145,15 +149,44 @@ namespace Kite::Passes {
         if (m_CustomSpace9Sets.size() < m_CustomDescriptorRing.GetSlotCount()) {
             m_CustomSpace9Sets.resize(m_CustomDescriptorRing.GetSlotCount());
         }
+        if (m_CustomReusableSets.size() < m_CustomDescriptorRing.GetSlotCount()) {
+            m_CustomReusableSets.resize(m_CustomDescriptorRing.GetSlotCount());
+        }
         if (m_CustomSpace1Sets.size() < m_CustomDescriptorRing.GetSlotCount()) {
             m_CustomSpace1Sets.resize(m_CustomDescriptorRing.GetSlotCount());
         }
         const size_t activeSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
-        if (activeSlot < m_CustomSpace9Sets.size()) {
-            m_CustomSpace9Sets[activeSlot].clear();
+        const uint64_t devEpoch = RHIDevice::Get().GetEpoch();
+        auto* pool = m_CustomDescriptorRing.GetActivePool();
+        const bool needHardReset =
+            !pool || !pool->IsValid() || m_CustomPoolDeviceEpoch != devEpoch ||
+            pool->GetAllocatedSetCount() > 2048u ||
+            m_CustomSpace9Sets[activeSlot].size() > 64u ||
+            m_CustomReusableSets[activeSlot].size() > 256u;
+        if (needHardReset) {
+            if (m_CustomPoolDeviceEpoch != devEpoch) {
+                for (auto& m : m_CustomSpace9Sets) m.clear();
+                for (auto& m : m_CustomReusableSets) m.clear();
+                for (auto& m : m_CustomSpace1Sets) m.clear();
+                m_CustomPoolDeviceEpoch = devEpoch;
+            } else {
+                if (pool && pool->IsValid()) {
+                    pool->Reset();
+                }
+                m_CustomSpace9Sets[activeSlot].clear();
+                m_CustomReusableSets[activeSlot].clear();
+                m_CustomSpace1Sets[activeSlot].clear();
+            }
+            return pool && pool->IsValid();
         }
         if (activeSlot < m_CustomSpace1Sets.size()) {
             m_CustomSpace1Sets[activeSlot].clear();
+        }
+        if (activeSlot < m_CustomReusableSets.size()) {
+            for (auto& [key, bucket] : m_CustomReusableSets[activeSlot]) {
+                (void)key;
+                bucket.Cursor = 0u;
+            }
         }
         return true;
     }
@@ -547,6 +580,15 @@ namespace Kite::Passes {
                             item.Surface.RenderQueue = (surfaceTypeResolved == Kite::SurfaceType::Transparent) ? 3000
                                 : (surfaceTypeResolved == Kite::SurfaceType::Additive) ? 3100
                                 : (surfaceTypeResolved == Kite::SurfaceType::Cutout) ? 2450 : 2000;
+
+                            // Non-SSS MaterialGraph surfaces share SubsurfaceObjectKey == 0 so EngineScene
+                            // CBVs and space0 descriptor sets can be shared and instanced/batched across draws.
+                            const bool graphUsesSubsurface =
+                                generation.Program.Graph.UsesSubsurface ||
+                                generation.Program.BindlessGraph.UsesSubsurface;
+                            if (!graphUsesSubsurface) {
+                                item.SubsurfaceObjectKey = 0.0f;
+                            }
 
                             const FrameScratch::GraphTemplateKey tmplKey{
                                 generation.ID,

@@ -582,10 +582,29 @@ namespace Kite::Passes {
 
         std::vector<ForwardMaterialArena> m_ForwardArenas;
         size_t m_ActiveForwardArena = 0;
+        struct CustomSetSlotKey {
+            const RHI::RHIPipelineLayout* Layout = nullptr;
+            uint64_t GenerationID = 0ull;
+            uint32_t SetIndex = 0u;
+            bool operator==(const CustomSetSlotKey&) const = default;
+        };
+        struct CustomSetSlotKeyHash {
+            size_t operator()(const CustomSetSlotKey& k) const noexcept {
+                size_t h = std::hash<const void*>{}(k.Layout);
+                h ^= std::hash<uint64_t>{}(k.GenerationID) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint32_t>{}(k.SetIndex) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                return h;
+            }
+        };
+        struct ReusableCustomSetBucket {
+            std::vector<nri::DescriptorSet*> Sets;
+            size_t Cursor = 0u;
+        };
         struct CachedSpace9Set {
             nri::DescriptorSet* Set = nullptr;
             uint64_t ResourceGeneration = 0ull;
             RHI::RHIResourceHandle ParamHeapHandle{};
+            uint64_t BindlessInitGeneration = 0ull;
         };
         std::unordered_map<uint64_t, BindlessParamHeapEntry> m_BindlessParamBlockCache;
         std::unordered_map<uint64_t, BindlessParamHeapEntry> m_BindlessInstanceRecordCache;
@@ -615,8 +634,10 @@ namespace Kite::Passes {
             }
         };
         std::vector<std::vector<std::unique_ptr<CustomDrawResources>>> m_CustomDrawSlots;
-        std::vector<std::unordered_map<const RHI::RHIPipelineLayout*, CachedSpace9Set>> m_CustomSpace9Sets;
+        std::vector<std::unordered_map<CustomSetSlotKey, CachedSpace9Set, CustomSetSlotKeyHash>> m_CustomSpace9Sets;
+        std::vector<std::unordered_map<CustomSetSlotKey, ReusableCustomSetBucket, CustomSetSlotKeyHash>> m_CustomReusableSets;
         std::vector<std::unordered_map<CachedSpace1SetKey, nri::DescriptorSet*, CachedSpace1SetKeyHash>> m_CustomSpace1Sets;
+        uint64_t m_CustomPoolDeviceEpoch = 0ull;
         RHI::RHIDescriptorRing m_CustomDescriptorRing;
         RHI::RHISampler m_CustomSampler;
         RHI::RHISampler m_CustomShadowSampler;

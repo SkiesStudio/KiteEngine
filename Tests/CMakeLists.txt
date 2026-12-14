@@ -4376,3 +4376,54 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM54ExtractionAndStreamingTests PROPERTIES LABELS "m54;performance;world;cpu" TIMEOUT 120)
+
+add_executable(KiteM54BindlessMaterialAndTerrainTests
+    src/Test_M54BindlessMaterialAndTerrain.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainerStream.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMaterialAssetSync.cpp
+)
+add_dependencies(KiteM54BindlessMaterialAndTerrainTests
+    KiteTestTerrainRuntimeDll
+    KiteRuntimeHost
+)
+target_include_directories(KiteM54BindlessMaterialAndTerrainTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    "${CMAKE_SOURCE_DIR}/ThirdParty/glfw/deps"
+)
+target_link_libraries(KiteM54BindlessMaterialAndTerrainTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteM54BindlessMaterialAndTerrainTests PRIVATE
+    KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM54BindlessMaterialAndTerrainTests WITH_DXC)
+endif()
+add_custom_command(TARGET KiteM54BindlessMaterialAndTerrainTests POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:KiteRuntimeHost>"
+        "$<TARGET_FILE_DIR:KiteM54BindlessMaterialAndTerrainTests>"
+    VERBATIM
+)
+if(MSVC)
+    target_compile_options(KiteM54BindlessMaterialAndTerrainTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM54BindlessMaterialAndTerrainTests
+    COMMAND KiteM54BindlessMaterialAndTerrainTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM54BindlessMaterialAndTerrainTests PROPERTIES LABELS "m54;material;terrain;cpu" TIMEOUT 120)
+add_test(
+    NAME KiteM54BindlessMaterialAndTerrainTests_GPU
+    COMMAND KiteM54BindlessMaterialAndTerrainTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM54BindlessMaterialAndTerrainTests_GPU PROPERTIES LABELS "m54;material;terrain;gpu;validation" TIMEOUT 360)

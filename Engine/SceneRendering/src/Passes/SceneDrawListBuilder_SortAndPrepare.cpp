@@ -632,6 +632,25 @@ namespace Kite::Passes {
                         if (!resource.DecalReceiverCB.UpdateData(&receiverData, sizeof(receiverData))) return false;
                     }
 
+                    const size_t activeCustomSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
+                    auto acquireCustomSet = [&](const RHIPipelineLayout& targetLayout, uint32_t setIdx) -> nri::DescriptorSet* {
+                        if (activeCustomSlot >= m_CustomReusableSets.size()) {
+                            m_CustomReusableSets.resize(activeCustomSlot + 1u);
+                        }
+                        auto& bucket = m_CustomReusableSets[activeCustomSlot][CustomSetSlotKey{
+                            &targetLayout, generation.GenerationID, setIdx
+                        }];
+                        if (bucket.Cursor < bucket.Sets.size()) {
+                            return bucket.Sets[bucket.Cursor++];
+                        }
+                        auto* allocated = customPool->AllocateDescriptorSet(targetLayout, setIdx);
+                        if (allocated) {
+                            bucket.Sets.push_back(allocated);
+                            ++bucket.Cursor;
+                        }
+                        return allocated;
+                    };
+
                     auto populateSets = [&](const RHIPipelineLayout& targetLayout,
                                             const RHIAutoPipelineLayout& targetLayoutDesc,
                                             std::vector<nri::DescriptorSet*>& outSets,
@@ -659,10 +678,13 @@ namespace Kite::Passes {
                             }
                             if (description.RegisterSpace == 9u && targetUsesBindless) {
                                 (void)bindlessReg.FlushMaterialHeap();
-                                const size_t ringSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
+                                const size_t ringSlot = activeCustomSlot;
                                 if (ringSlot >= m_CustomSpace9Sets.size()) m_CustomSpace9Sets.resize(ringSlot + 1u);
-                                auto& cached = m_CustomSpace9Sets[ringSlot][&targetLayout];
+                                auto& cached = m_CustomSpace9Sets[ringSlot][CustomSetSlotKey{
+                                    &targetLayout, generation.GenerationID, static_cast<uint32_t>(setIndex)
+                                }];
                                 const uint64_t currentResGen = bindlessReg.GetResourceGeneration();
+                                const uint64_t currentInitGen = bindlessReg.GetInitGeneration();
                                 const RHIResourceHandle currentParamHandle =
                                     bindlessReg.GetMaterialGraphParamHeapBuffer().GetHandle();
                                 if (!cached.Set) {
@@ -672,14 +694,17 @@ namespace Kite::Passes {
                                     }
                                     cached.ResourceGeneration = 0ull;
                                     cached.ParamHeapHandle = {};
+                                    cached.BindlessInitGeneration = 0ull;
                                 }
                                 if (cached.ResourceGeneration != currentResGen ||
-                                    cached.ParamHeapHandle != currentParamHandle) {
+                                    cached.ParamHeapHandle != currentParamHandle ||
+                                    cached.BindlessInitGeneration != currentInitGen) {
                                     if (!bindlessReg.PopulateSpace9DescriptorSet(*customPool, cached.Set)) {
                                         return false;
                                     }
                                     cached.ResourceGeneration = currentResGen;
                                     cached.ParamHeapHandle = currentParamHandle;
+                                    cached.BindlessInitGeneration = currentInitGen;
                                 }
                                 setsSpan[setIndex] = cached.Set;
                                 continue;
@@ -733,7 +758,7 @@ namespace Kite::Passes {
                                     setsSpan[setIndex] = existingIt->second;
                                     continue;
                                 }
-                                auto* newSet = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
+                                auto* newSet = acquireCustomSet(targetLayout, static_cast<uint32_t>(setIndex));
                                 if (!newSet) return false;
                                 setsSpan[setIndex] = newSet;
                                 cacheSpace1AfterPopulate = true;
@@ -757,12 +782,12 @@ namespace Kite::Passes {
                                     setsSpan[setIndex] = existingIt->second;
                                     continue;
                                 }
-                                auto* newSet = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
+                                auto* newSet = acquireCustomSet(targetLayout, static_cast<uint32_t>(setIndex));
                                 if (!newSet) return false;
                                 setsSpan[setIndex] = newSet;
                                 cacheViewSetAfterPopulate = true;
                             } else {
-                                auto* newSet = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
+                                auto* newSet = acquireCustomSet(targetLayout, static_cast<uint32_t>(setIndex));
                                 if (!newSet) return false;
                                 setsSpan[setIndex] = newSet;
                             }
