@@ -1,10 +1,12 @@
 #include "RHISceneRendererPasses.hpp"
 #include <Kite/Log.hpp>
+#include <Kite/Profiler.hpp>
 
 namespace Kite {
     using namespace RHI;
 
     bool RHISceneRenderer::ScheduleTransientLifetimes(FrameRecordState& s, RenderTransientGraph& tgraph) {
+        KITE_PROFILE_SCOPE_CAT("RenderGraph::ScheduleTransientLifetimes", "Render");
         using TGraph = RenderTransientGraph;
         using TUsage = TGraph::Usage;
         using TAccess = TGraph::Access;

@@ -705,9 +705,11 @@ namespace Kite {
             return h;
         };
 
-        MeshVisibilityQuery visibility(options, motionResolver, isGameplayView,
-            hasFrustumCullMatrix ? &cameraFrustumVPZO : nullptr, world, scratch);
-        for (auto entity : meshView) {
+        {
+            KITE_PROFILE_SCOPE_CAT("Scene::Extract::Meshes", "Render");
+            MeshVisibilityQuery visibility(options, motionResolver, isGameplayView,
+                hasFrustumCullMatrix ? &cameraFrustumVPZO : nullptr, world, scratch);
+            for (auto entity : meshView) {
             const auto& mc = meshView.get<MeshInstance3D>(entity);
             if (!visibility.Eligible(entity, mc)) continue;
             const auto mask = visibility.Next(entity, mc);
@@ -846,10 +848,17 @@ namespace Kite {
             rmi.CastRTShadows = mc.CastRTShadows;
             rmi.VisibleInRTReflections = mc.VisibleInRTReflections;
             world.Meshes.push_back(rmi);
+            }
         }
 
-        ExtractProceduralAndFoliage(scene, options, isGameplayView, hasFrustumCullMatrix, cameraFrustumVPZO, motionResolver, world);
-        ExtractSkeletalAndVFX(scene, options, isGameplayView, presentationAlpha, motionResolver, world);
+        {
+            KITE_PROFILE_SCOPE_CAT("Scene::Extract::ProceduralAndFoliage", "Render");
+            ExtractProceduralAndFoliage(scene, options, isGameplayView, hasFrustumCullMatrix, cameraFrustumVPZO, motionResolver, world);
+        }
+        {
+            KITE_PROFILE_SCOPE_CAT("Scene::Extract::SkeletalAndVFX", "Render");
+            ExtractSkeletalAndVFX(scene, options, isGameplayView, presentationAlpha, motionResolver, world);
+        }
 
         // Pack deterministic Wind environment & top-16 spatial zones into RenderWorld::Wind.
         {
@@ -979,7 +988,10 @@ namespace Kite {
     void ExtractRenderWorldInto(Scene& scene, RenderWorld& outWorld, const SceneExtractionOptions& options) {
         KITE_PROFILE_SCOPE_CAT("Scene::Extract", "Render");
         if (!scene.CanMutate()) { outWorld.ResetForReuse(); outWorld.ErrorMessage = "Extraction requires the scene owner boundary"; return; }
-        if (options.UpdateTransforms) scene.UpdateWorldTransforms();
+        if (options.UpdateTransforms) {
+            KITE_PROFILE_SCOPE_CAT("Scene::Extract::UpdateTransforms", "Render");
+            scene.UpdateWorldTransforms();
+        }
         ExtractInternalInto(scene, outWorld, options);
         ApplyWorldHLOD(scene,outWorld);
     }

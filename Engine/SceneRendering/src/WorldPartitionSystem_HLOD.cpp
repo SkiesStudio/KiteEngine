@@ -1,4 +1,5 @@
 #include <Kite/WorldHLOD.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/StaticHLODResources.hpp>
 #include <Kite/WorldStream.hpp>
 #include <Kite/Scene.hpp>
@@ -29,10 +30,16 @@ namespace {
         StaticHLOD Product;
         bool Failed = false;
         bool Start(const WorldProxyInput& input, std::string& error) {
-            if (!StaticHLODContainer::Decode(input.Mesh,Product,error)) return false;
+            {
+                KITE_PROFILE_SCOPE_CAT("Scene::Extract::HLODProxyDecode", "Render");
+                if (!StaticHLODContainer::Decode(input.Mesh,Product,error)) return false;
+            }
             std::array<std::span<const uint8_t>,3> pages;
             for (size_t i=0; i<3; ++i) pages[i] = input.Pages[i];
-            return Resources.Upload(input.Mesh,pages,error);
+            {
+                KITE_PROFILE_SCOPE_CAT("Scene::Extract::HLODProxyUpload", "Render");
+                return Resources.Upload(input.Mesh,pages,error);
+            }
         }
     };
 
@@ -48,6 +55,7 @@ void TrackWorldCoverage(RenderWorld& world, const std::shared_ptr<WorldHLODState
 }
 
 void ApplyWorldHLOD(Scene& scene, RenderWorld& world) {
+    KITE_PROFILE_SCOPE_CAT("Scene::Extract::WorldHLOD", "Render");
     auto* stream = WorldStream::Get(scene);
     if (!stream || !stream->IsOpen() || world.Meshes.empty() || !RHI::RHIDevice::Get().IsNativeReady()) return;
     const auto& config = stream->Planner().Manifest().Document.Streaming;

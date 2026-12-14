@@ -1,4 +1,5 @@
 #include "SceneDrawListBuilderInternal.hpp"
+#include <Kite/Profiler.hpp>
 #include <unordered_set>
 
 namespace Kite::Passes {
@@ -170,6 +171,7 @@ namespace Kite::Passes {
                                                      const SceneDrawPrepareContext& ctx,
                                                      ViewContext& viewCtx,
                                                      std::string* outError) {
+        KITE_PROFILE_SCOPE_CAT("DrawList::PrepareQueueResources", "Render");
         if (!ctx.Device || !ctx.ForwardPipelineLayout || !ctx.ForwardDescriptorPool ||
             !ctx.MaterialTextures || !ctx.CreateBuiltinPipeline) {
             if (outError) *outError = "invalid scene draw preparation context";

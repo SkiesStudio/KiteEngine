@@ -1,5 +1,6 @@
 #include "SceneDrawListBuilderInternal.hpp"
 #include <Kite/MeshCulling.hpp>
+#include <Kite/Profiler.hpp>
 #include <array>
 #include <cmath>
 #include <unordered_map>
@@ -300,6 +301,7 @@ namespace Kite::Passes {
                                            const RenderViewOverrides* overrides,
                                            const SkinningFrameData* skinning,
                                            bool captureActive) {
+        KITE_PROFILE_SCOPE_CAT("DrawList::BuildQueues", "Render");
         outList.OpaqueQueue.clear();
         outList.TransparentQueue.clear();
         outList.DDGIOpaqueCulledQueue.clear();

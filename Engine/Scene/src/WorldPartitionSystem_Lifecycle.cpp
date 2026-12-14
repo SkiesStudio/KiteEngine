@@ -1,4 +1,5 @@
 #include "WorldStreamInternal.hpp"
+#include <Kite/Profiler.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/ComponentCodec.hpp>
@@ -123,6 +124,7 @@ Entity WorldStream::Resolve(uint64_t world, uint64_t entity) const {
 }
 
 bool WorldStream::Impl::Prepare(WorldCellKey key, Slot& slot) {
+    KITE_PROFILE_SCOPE_CAT("WorldPartition::Prepare", "World");
     if (!Overlay(key, slot)) {
         Fail(key, WorldFailure::Save, "Invalid saved hierarchy");
         return false;
@@ -151,6 +153,7 @@ bool WorldStream::Impl::Prepare(WorldCellKey key, Slot& slot) {
 }
 
 bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group) {
+    KITE_PROFILE_SCOPE_CAT("WorldPartition::Publish", "World");
     SceneData stage;
     std::string text = slot.Records.Header;
     for (auto id : group.Ids) text += slot.Records.Entities.at(id).Text;
@@ -228,6 +231,7 @@ bool WorldStream::Impl::Publish(WorldCellKey key, Slot& slot, Group& group) {
 }
 
 void WorldStream::Impl::Remove(Group& group) {
+    KITE_PROFILE_SCOPE_CAT("WorldPartition::Remove", "World");
     for (auto it = group.Receipts.rbegin(); it != group.Receipts.rend(); ++it) (*it)();
     group.Receipts.clear();
     // Gameplay can parent independent actors to a streamed entity. Detach them
@@ -258,6 +262,7 @@ void WorldStream::Impl::Rollback(Slot& slot) {
 }
 
 void WorldStream::Impl::Mutate() {
+    KITE_PROFILE_SCOPE_CAT("WorldPartition::Mutate", "World");
     if (!Owner->CanMutate()) return;
     using Clock = std::chrono::steady_clock;
     const auto deadline = Clock::now() + std::chrono::microseconds(Plan.Limits().MutationMicros);

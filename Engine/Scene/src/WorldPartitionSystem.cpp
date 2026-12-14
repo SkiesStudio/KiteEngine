@@ -2,6 +2,7 @@
 #include <Kite/DataComponents.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/MemoryTelemetry.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/SceneData.hpp>
 
 #include <algorithm>
@@ -100,6 +101,7 @@ void WorldPartitionSystem::Update(SceneData& scene, PhysicsScene* physicsScene) 
 void WorldPartitionSystem::UpdateWithAnchors(SceneData* scene,
                                                PhysicsScene*,
                                                std::span<const glm::dvec3> anchorsD) {
+    KITE_PROFILE_SCOPE_CAT("WorldPartition::Update", "World");
     if (!m_Config.Enabled || !m_SharedState) return;
     ++m_Tick;
 

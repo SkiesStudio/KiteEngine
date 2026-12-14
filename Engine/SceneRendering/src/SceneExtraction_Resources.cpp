@@ -1,4 +1,5 @@
 #include <Kite/SceneExtraction.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/PersistentGrassBendMap.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/LocalShadowMap.hpp>
@@ -561,8 +562,12 @@ namespace Kite {
     using namespace Detail::SceneExtract;
 
     bool ResolveRenderWorldResources(RenderWorld& world) {
+        KITE_PROFILE_SCOPE_CAT("Scene::ResolveResources", "Render");
         if (!world.ErrorMessage.empty()) return false;
-        if (!ResolvePendingProceduralResources(world)) return false;
+        {
+            KITE_PROFILE_SCOPE_CAT("Scene::ResolveResources::Procedural", "Render");
+            if (!ResolvePendingProceduralResources(world)) return false;
+        }
         for (auto& mesh : world.MeshTable) {
             if (RHI::RHIDevice::Get().IsNativeReady() && mesh.NativeView) {
                 if (!mesh.NativeView->IsValid()) { world.ErrorMessage = "Stale captured mesh generation"; return false; }
