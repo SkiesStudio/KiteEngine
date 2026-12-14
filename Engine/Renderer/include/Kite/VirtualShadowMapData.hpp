@@ -98,6 +98,8 @@ namespace Kite {
 
     inline constexpr uint32_t kVSMMarkTransitionMask          = 0x0000FFFFu; // transitionFrac * 1000
     inline constexpr uint32_t kVSMMarkFlagRequestCoarseBackup = 1u << 16u;
+    inline constexpr uint32_t kVSMMarkDirBiasShift            = 17u;
+    inline constexpr uint32_t kVSMMarkDirBiasMask             = 0x7u << kVSMMarkDirBiasShift;
 
     inline constexpr uint32_t kVSMViewFlagActive           = 1u << 0u;
     inline constexpr uint32_t kVSMViewFlagPinnedFallback   = 1u << 1u;

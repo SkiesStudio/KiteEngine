@@ -221,8 +221,10 @@ namespace Kite {
         std::vector<glm::uvec2> m_PrevLocalViewLayout;
         uint32_t m_LocalNonHeroMipBias = 0u;
         uint32_t m_LocalGlobalMipBias = 0u;
+        uint32_t m_DirectionalMipBias = 0u;
         uint32_t m_CalmPoolFrames = 0u;
         uint32_t m_SevereOverflowStreak = 0u;
+        uint32_t m_FallbackCooldownFrames = 0u;
         bool m_ExhaustionM23FallbackRecommended = false;
 
         VSMPageCache m_PageCache;
@@ -248,6 +250,8 @@ namespace Kite {
         uint64_t m_LastSubmittedFrameIndex = 0ull;
         uint64_t m_SubmitSequence = 0ull;
         uint64_t m_LastReadbackSequence = 0ull;
+        uint64_t m_LastBiasChangeSubmitSequence = 0ull;
+        uint64_t m_LastOverflowCountedSequence = 0ull;
         uint64_t m_AllocationSequence = 0ull;
         bool m_HasSubmittedAnyFrame = false;
         bool m_HasGPURequestSnapshot = false;

@@ -185,27 +185,35 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint gtid : SV_GroupIndex) {
     uint dirCount = u_VSMMark.ViewportAndCounts.z;
     float transBand = clamp(float(u_VSMMark.PoolBudgetParams.w & 0xFFFFu) * 0.001, 0.0, 0.25);
     bool requestCoarseBackup = (u_VSMMark.PoolBudgetParams.w & 0x00010000u) != 0u;
+    uint dirBias = (u_VSMMark.PoolBudgetParams.w >> 17u) & 0x7u;
+    // At dirBias=0, 1.5x keeps close-up shadows crisp; each +1 bias halves threshold (shifting pixels
+    // to the next coarser directional clipmap -> ~4x fewer pages per step under pool pressure).
+    float dirTexelScale = 1.5 / float(1u << min(dirBias, 4u));
+    float maxShadowDist = u_VSMMark.CameraPositionAndMaxDist.w;
+    float camDist = length(worldPos - u_VSMMark.CameraPositionAndMaxDist.xyz);
 
-    // 1. Mark finest directional clipmap page matching pixel footprint (plus cascade blend band / coarse backup)
-    for (uint c = 0u; c < dirCount; ++c) {
-        VSMViewDesc v = g_VSMViews[c];
-        if ((c + 1u) < dirCount && (v.ProjectionParams.x * 2.0) < pixelWorldFootprint) {
-            continue;
+    // 1. Mark finest directional clipmap page matching pixel footprint within MaxShadowDistance
+    if (maxShadowDist <= 0.0 || camDist <= maxShadowDist * 1.05) {
+        for (uint c = 0u; c < dirCount; ++c) {
+            VSMViewDesc v = g_VSMViews[c];
+            if ((c + 1u) < dirCount && (v.ProjectionParams.x * dirTexelScale) < pixelWorldFootprint) {
+                continue;
+            }
+            float2 uv;
+            if (!MarkDirectionalClipmapPage(c, worldPos, uv)) {
+                continue;
+            }
+            float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+            if ((c + 1u) < dirCount && transBand > 0.015 && edgeDist < transBand) {
+                float2 dummyUV;
+                MarkDirectionalClipmapPage(c + 1u, worldPos, dummyUV);
+            }
+            if (requestCoarseBackup && (c + 1u) < dirCount) {
+                float2 coarseUV;
+                MarkDirectionalClipmapPage(dirCount - 1u, worldPos, coarseUV);
+            }
+            break;
         }
-        float2 uv;
-        if (!MarkDirectionalClipmapPage(c, worldPos, uv)) {
-            continue;
-        }
-        float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-        if ((c + 1u) < dirCount && transBand > 0.015 && edgeDist < transBand) {
-            float2 dummyUV;
-            MarkDirectionalClipmapPage(c + 1u, worldPos, dummyUV);
-        }
-        if (requestCoarseBackup && (c + 1u) < dirCount) {
-            float2 coarseUV;
-            MarkDirectionalClipmapPage(dirCount - 1u, worldPos, coarseUV);
-        }
-        break;
     }
 
     // 2. Mark active local light views (spot & point faces) whose frustum contains worldPos

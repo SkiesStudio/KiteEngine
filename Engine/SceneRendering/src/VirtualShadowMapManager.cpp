@@ -86,10 +86,14 @@ namespace Kite {
         m_PrevLocalViewLayout.clear();
         m_LocalNonHeroMipBias = 0u;
         m_LocalGlobalMipBias = 0u;
+        m_DirectionalMipBias = 0u;
         m_CalmPoolFrames = 0u;
         m_SevereOverflowStreak = 0u;
+        m_FallbackCooldownFrames = 0u;
         m_ExhaustionM23FallbackRecommended = false;
         m_LastReadbackSequence = m_SubmitSequence;
+        m_LastBiasChangeSubmitSequence = 0ull;
+        m_LastOverflowCountedSequence = 0ull;
         m_AllocationSequence = 0ull;
         m_HasGPURequestSnapshot = false;
         for (auto& slot : m_Slots) {
@@ -219,8 +223,10 @@ namespace Kite {
         m_PrevLocalViewLayout.clear();
         m_LocalNonHeroMipBias = 0u;
         m_LocalGlobalMipBias = 0u;
+        m_DirectionalMipBias = 0u;
         m_CalmPoolFrames = 0u;
         m_SevereOverflowStreak = 0u;
+        m_FallbackCooldownFrames = 0u;
         m_ExhaustionM23FallbackRecommended = false;
         m_Telemetry = {};
         m_PoolConfig = {};
@@ -232,6 +238,8 @@ namespace Kite {
         m_LastSubmittedFrameIndex = 0ull;
         m_SubmitSequence = 0ull;
         m_LastReadbackSequence = 0ull;
+        m_LastBiasChangeSubmitSequence = 0ull;
+        m_LastOverflowCountedSequence = 0ull;
         m_AllocationSequence = 0ull;
         m_HasSubmittedAnyFrame = false;
         m_HasGPURequestSnapshot = false;
@@ -324,19 +332,37 @@ namespace Kite {
         const bool viewportChanged =
             (m_LastViewportWidth != 0u && m_LastViewportHeight != 0u) &&
             (viewportWidth != m_LastViewportWidth || viewportHeight != m_LastViewportHeight);
+        if (m_ExhaustionM23FallbackRecommended && !viewportChanged) {
+            if (m_FallbackCooldownFrames > 0u) {
+                --m_FallbackCooldownFrames;
+                m_LastViewportWidth = viewportWidth;
+                m_LastViewportHeight = viewportHeight;
+                m_Telemetry.ExhaustionFallbackActive = true;
+                return true;
+            }
+            m_ExhaustionM23FallbackRecommended = false;
+            m_SevereOverflowStreak = 0u;
+            m_LastBiasChangeSubmitSequence = 0ull;
+            m_LastOverflowCountedSequence = 0ull;
+            m_HasSubmittedAnyFrame = false;
+        }
         const bool resumedAfterInactive =
             m_HasSubmittedAnyFrame && (frameIndex > (m_LastSubmittedFrameIndex + 2ull));
         if (viewportChanged || resumedAfterInactive) {
             m_HasGPURequestSnapshot = false;
             m_LastReadbackSequence = m_SubmitSequence;
+            m_LastBiasChangeSubmitSequence = 0ull;
+            m_LastOverflowCountedSequence = 0ull;
             std::fill(m_LastGPURequestBits.begin(), m_LastGPURequestBits.end(), 0u);
             std::fill(m_PageTable.begin(), m_PageTable.end(), 0u);
             std::fill(m_PhysicalTiles.begin(), m_PhysicalTiles.end(), VSMPhysicalTileMeta{});
             m_PrevLocalViewLayout.clear();
             m_LocalNonHeroMipBias = 0u;
             m_LocalGlobalMipBias = 0u;
+            m_DirectionalMipBias = 0u;
             m_CalmPoolFrames = 0u;
             m_SevereOverflowStreak = 0u;
+            m_FallbackCooldownFrames = 0u;
             m_ExhaustionM23FallbackRecommended = false;
             m_HasSubmittedAnyFrame = false;
             m_PageTableUploadPending = true;
@@ -656,17 +682,46 @@ namespace Kite {
         if (allocStats.OverflowPages > 0u) {
             if (!usedAnyBootstrap) {
                 m_CalmPoolFrames = 0u;
-                if (m_LocalNonHeroMipBias < 3u) {
-                    ++m_LocalNonHeroMipBias;
-                } else if (m_LocalGlobalMipBias < 3u) {
-                    ++m_LocalGlobalMipBias;
+                const bool hasLocalViews = (localViews > 0u);
+                const bool localAtMax = !hasLocalViews || (m_LocalNonHeroMipBias >= 3u && m_LocalGlobalMipBias >= 3u);
+                const bool dirAtMax = (clipmapCount <= 1u) || (m_DirectionalMipBias >= 4u);
+                const bool freshForBias = m_HasGPURequestSnapshot && (m_LastReadbackSequence > m_LastBiasChangeSubmitSequence);
+                const bool freshForStreak = freshForBias && (m_LastReadbackSequence > m_LastOverflowCountedSequence);
+
+                bool biasIncremented = false;
+                if (freshForBias) {
+                    if (hasLocalViews && m_LocalNonHeroMipBias < 3u) {
+                        ++m_LocalNonHeroMipBias;
+                        biasIncremented = true;
+                    } else if (hasLocalViews && m_LocalGlobalMipBias < 3u) {
+                        ++m_LocalGlobalMipBias;
+                        biasIncremented = true;
+                    }
+                    if (clipmapCount > 1u && m_DirectionalMipBias < 4u &&
+                        (!hasLocalViews || m_LocalNonHeroMipBias >= 2u || m_LocalGlobalMipBias >= 1u)) {
+                        ++m_DirectionalMipBias;
+                        biasIncremented = true;
+                    }
                 }
+                if (biasIncremented) {
+                    m_LastBiasChangeSubmitSequence = m_SubmitSequence;
+                    m_SevereOverflowStreak = 0u;
+                }
+
                 const uint32_t severeThreshold = std::max(8u, m_PoolConfig.MaxPhysicalPages / 4u);
-                if (m_LocalNonHeroMipBias >= 3u && m_LocalGlobalMipBias >= 3u &&
-                    allocStats.OverflowPages > severeThreshold) {
-                    ++m_SevereOverflowStreak;
-                    if (m_SevereOverflowStreak >= 4u) {
-                        m_ExhaustionM23FallbackRecommended = true;
+                if (dirAtMax && localAtMax) {
+                    if (freshForStreak) {
+                        m_LastOverflowCountedSequence = m_LastReadbackSequence;
+                        if (allocStats.OverflowPages > severeThreshold) {
+                            ++m_SevereOverflowStreak;
+                            if (m_SevereOverflowStreak >= 4u) {
+                                m_ExhaustionM23FallbackRecommended = true;
+                                m_FallbackCooldownFrames = 600u;
+                            }
+                        } else {
+                            m_SevereOverflowStreak = 0u;
+                            m_ExhaustionM23FallbackRecommended = false;
+                        }
                     }
                 } else {
                     m_SevereOverflowStreak = 0u;
@@ -676,13 +731,22 @@ namespace Kite {
         } else {
             m_SevereOverflowStreak = 0u;
             m_ExhaustionM23FallbackRecommended = false;
-            if (occupancy < 0.65f && (m_LocalGlobalMipBias > 0u || m_LocalNonHeroMipBias > 0u)) {
-                if (++m_CalmPoolFrames >= 16u) {
-                    if (m_LocalGlobalMipBias > 0u) {
-                        --m_LocalGlobalMipBias;
-                    } else if (m_LocalNonHeroMipBias > 0u) {
-                        --m_LocalNonHeroMipBias;
+            if (m_LocalGlobalMipBias > 0u || m_LocalNonHeroMipBias > 0u) {
+                if (occupancy < 0.65f) {
+                    if (++m_CalmPoolFrames >= 16u) {
+                        if (m_LocalGlobalMipBias > 0u) {
+                            --m_LocalGlobalMipBias;
+                        } else if (m_LocalNonHeroMipBias > 0u) {
+                            --m_LocalNonHeroMipBias;
+                        }
+                        m_CalmPoolFrames = 0u;
                     }
+                } else {
+                    m_CalmPoolFrames = 0u;
+                }
+            } else if (m_DirectionalMipBias > 0u && occupancy < 0.22f) {
+                if (++m_CalmPoolFrames >= 24u) {
+                    --m_DirectionalMipBias;
                     m_CalmPoolFrames = 0u;
                 }
             } else {
@@ -733,13 +797,14 @@ namespace Kite {
         const uint32_t transPacked =
             static_cast<uint32_t>(transitionFraction * 1000.0f + 0.5f) & kVSMMarkTransitionMask;
         const bool needCoarseBackup =
-            settings.EnableVolumetricFog || m_LocalNonHeroMipBias > 0u ||
-            m_LocalGlobalMipBias > 0u || allocStats.OverflowPages > 0u;
+            settings.EnableVolumetricFog && (allocStats.OverflowPages == 0u) && (m_DirectionalMipBias == 0u);
+        const uint32_t dirBiasPacked =
+            (std::min(m_DirectionalMipBias, 4u) << kVSMMarkDirBiasShift) & kVSMMarkDirBiasMask;
         m_MarkPagesConstants.PoolBudgetParams = glm::uvec4(
             m_PoolConfig.MaxPhysicalPages,
             clipmapCount,
             static_cast<uint32_t>(m_PageTable.size()),
-            transPacked | (needCoarseBackup ? kVSMMarkFlagRequestCoarseBackup : 0u));
+            transPacked | (needCoarseBackup ? kVSMMarkFlagRequestCoarseBackup : 0u) | dirBiasPacked);
 
         auto& slot = m_Slots[m_ActiveSlot];
         slot.FrameIndex = frameIndex;

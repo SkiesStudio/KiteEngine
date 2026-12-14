@@ -285,6 +285,64 @@ uint AllocateSelectedCluster(GPUSelectedCluster sc) {
     return 0xFFFFFFFFu;
 }
 
+void EmitTileBinRecord(uint selectedIdx,
+                       uint viewIdx,
+                       VSMViewDesc view,
+                       int px,
+                       int py,
+                       uint tilesPerAxis,
+                       bool useSWQueue) {
+    uint entryIdx = ResolveVSMTableIndex(view, px, py);
+    uint entry = g_VSMVirtualPageTable[entryIdx];
+    if ((entry & VSM_PAGE_FLAG_MAPPED) == 0u || (entry & VSM_PAGE_FLAG_DIRTY) == 0u) {
+        return;
+    }
+    uint physTile = entry & VSM_PAGE_PHYSICAL_INDEX_MASK;
+    uint tileX = physTile % tilesPerAxis;
+    uint tileY = physTile / tilesPerAxis;
+
+    VSMTileBinRecord rec;
+    rec.ClusterIndex = selectedIdx;
+    rec.VSMViewIndex = viewIdx;
+    rec.VirtualPageCoordPacked = (uint(px) & 0xFFFFu) | ((uint(py) & 0xFFFFu) << 16u);
+    rec.PhysicalTileCoordPacked = (tileX & 0xFFFFu) | ((tileY & 0xFFFFu) << 16u);
+
+    uint outSlot = 0u;
+    if (useSWQueue) {
+#if defined(KITE_VSM_USE_WAVE_OPS)
+        uint waveCount = WaveActiveCountBits(true);
+        uint laneOffset = WavePrefixCountBits(true);
+        uint waveBase = 0u;
+        if (WaveIsFirstLane() && waveCount > 0u) {
+            InterlockedAdd(g_VSMCullCounters[3], waveCount, waveBase);
+        }
+        waveBase = WaveReadLaneFirst(waveBase);
+        outSlot = waveBase + laneOffset;
+#else
+        InterlockedAdd(g_VSMCullCounters[3], 1u, outSlot);
+#endif
+        if (outSlot < u_Cull.MaxTileBins) {
+            g_VSMSWQueue[outSlot] = rec;
+        }
+    } else {
+#if defined(KITE_VSM_USE_WAVE_OPS)
+        uint waveCount = WaveActiveCountBits(true);
+        uint laneOffset = WavePrefixCountBits(true);
+        uint waveBase = 0u;
+        if (WaveIsFirstLane() && waveCount > 0u) {
+            InterlockedAdd(g_VSMCullCounters[4], waveCount, waveBase);
+        }
+        waveBase = WaveReadLaneFirst(waveBase);
+        outSlot = waveBase + laneOffset;
+#else
+        InterlockedAdd(g_VSMCullCounters[4], 1u, outSlot);
+#endif
+        if (outSlot < u_Cull.MaxTileBins) {
+            g_VSMHWQueue[outSlot] = rec;
+        }
+    }
+}
+
 void BinClusterToDirtyTiles(uint selectedIdx,
                             uint viewIdx,
                             VSMViewDesc view,
@@ -296,61 +354,46 @@ void BinClusterToDirtyTiles(uint selectedIdx,
     if (selectedIdx == 0xFFFFFFFFu) {
         return;
     }
+    uint queueCounterIdx = useSWQueue ? 3u : 4u;
+    if (g_VSMCullCounters[queueCounterIdx] >= u_Cull.MaxTileBins) {
+        return;
+    }
     uint tilesPerAxis = max(u_Cull.TilesPerAxis, 1u);
     int maxClampX = min(maxPX, minPX + int(VSM_MAX_PAGE_SPAN_CLAMP) - 1);
     int maxClampY = min(maxPY, minPY + int(VSM_MAX_PAGE_SPAN_CLAMP) - 1);
+    if (maxClampX < minPX || maxClampY < minPY) {
+        return;
+    }
+
+    int spanCount = (maxClampX - minPX + 1) * (maxClampY - minPY + 1);
+    if (spanCount > 16) {
+        uint baseMip2 = viewIdx * VSM_DIRTY_PYRAMID_ENTRIES_PER_VIEW + 20480u;
+        uint bx0 = min(uint(max(minPX, 0)) >> 2u, 31u);
+        uint by0 = min(uint(max(minPY, 0)) >> 2u, 31u);
+        uint bx1 = min(uint(max(maxClampX, 0)) >> 2u, 31u);
+        uint by1 = min(uint(max(maxClampY, 0)) >> 2u, 31u);
+        for (uint by = by0; by <= by1; ++by) {
+            int blockY0 = max(minPY, int(by << 2u));
+            int blockY1 = min(maxClampY, int((by << 2u) + 3u));
+            for (uint bx = bx0; bx <= bx1; ++bx) {
+                if (g_VSMDirtyPyramid[baseMip2 + by * 32u + bx] == 0u) {
+                    continue;
+                }
+                int blockX0 = max(minPX, int(bx << 2u));
+                int blockX1 = min(maxClampX, int((bx << 2u) + 3u));
+                for (int py = blockY0; py <= blockY1; ++py) {
+                    for (int px = blockX0; px <= blockX1; ++px) {
+                        EmitTileBinRecord(selectedIdx, viewIdx, view, px, py, tilesPerAxis, useSWQueue);
+                    }
+                }
+            }
+        }
+        return;
+    }
 
     for (int py = minPY; py <= maxClampY; ++py) {
         for (int px = minPX; px <= maxClampX; ++px) {
-            uint entryIdx = ResolveVSMTableIndex(view, px, py);
-            uint entry = g_VSMVirtualPageTable[entryIdx];
-            if ((entry & VSM_PAGE_FLAG_MAPPED) == 0u || (entry & VSM_PAGE_FLAG_DIRTY) == 0u) {
-                continue;
-            }
-            uint physTile = entry & VSM_PAGE_PHYSICAL_INDEX_MASK;
-            uint tileX = physTile % tilesPerAxis;
-            uint tileY = physTile / tilesPerAxis;
-
-            VSMTileBinRecord rec;
-            rec.ClusterIndex = selectedIdx;
-            rec.VSMViewIndex = viewIdx;
-            rec.VirtualPageCoordPacked = (uint(px) & 0xFFFFu) | ((uint(py) & 0xFFFFu) << 16u);
-            rec.PhysicalTileCoordPacked = (tileX & 0xFFFFu) | ((tileY & 0xFFFFu) << 16u);
-
-            uint outSlot = 0u;
-            if (useSWQueue) {
-#if defined(KITE_VSM_USE_WAVE_OPS)
-                uint waveCount = WaveActiveCountBits(true);
-                uint laneOffset = WavePrefixCountBits(true);
-                uint waveBase = 0u;
-                if (WaveIsFirstLane() && waveCount > 0u) {
-                    InterlockedAdd(g_VSMCullCounters[3], waveCount, waveBase);
-                }
-                waveBase = WaveReadLaneFirst(waveBase);
-                outSlot = waveBase + laneOffset;
-#else
-                InterlockedAdd(g_VSMCullCounters[3], 1u, outSlot);
-#endif
-                if (outSlot < u_Cull.MaxTileBins) {
-                    g_VSMSWQueue[outSlot] = rec;
-                }
-            } else {
-#if defined(KITE_VSM_USE_WAVE_OPS)
-                uint waveCount = WaveActiveCountBits(true);
-                uint laneOffset = WavePrefixCountBits(true);
-                uint waveBase = 0u;
-                if (WaveIsFirstLane() && waveCount > 0u) {
-                    InterlockedAdd(g_VSMCullCounters[4], waveCount, waveBase);
-                }
-                waveBase = WaveReadLaneFirst(waveBase);
-                outSlot = waveBase + laneOffset;
-#else
-                InterlockedAdd(g_VSMCullCounters[4], 1u, outSlot);
-#endif
-                if (outSlot < u_Cull.MaxTileBins) {
-                    g_VSMHWQueue[outSlot] = rec;
-                }
-            }
+            EmitTileBinRecord(selectedIdx, viewIdx, view, px, py, tilesPerAxis, useSWQueue);
         }
     }
 }
@@ -497,7 +540,7 @@ void EmitDiscreteChunks(uint instIdx,
         return;
     }
 
-    uint chunksPerNode = max(16u, (totalChunks + 1023u) / 1024u);
+    uint chunksPerNode = max(1u, (totalChunks + 2047u) / 2048u);
     for (uint startChunk = 0u; startChunk < totalChunks; startChunk += chunksPerNode) {
         VSMCullQueueNode node;
         node.InstanceIndex = instIdx;
