@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <functional>
 #include <atomic>
+#include <mutex>
 #include <filesystem>
 
 namespace Kite {
@@ -163,6 +164,11 @@ namespace Kite {
         bool UsesDisplacement = false;
         float DisplacementMagnitudeHint = 0.0f;
         float DisplacementCenterHint = 0.5f;
+
+        // Per-generation O(1) PSO hash cache keyed by variant parameters
+        mutable std::mutex CachedGraphicsPipelineMutex;
+        mutable uint64_t CachedGraphicsPipelineEpoch = 0ull;
+        mutable std::unordered_map<uint64_t, uint64_t> CachedGraphicsPipelineHashes;
 
         // Lifetime tracker for CPU testing observable destruction
         std::shared_ptr<int> LifetimeTracker;

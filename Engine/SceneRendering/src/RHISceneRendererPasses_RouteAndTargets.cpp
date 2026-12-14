@@ -165,6 +165,7 @@ namespace Kite {
         const bool hasCommittedDepth = m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid();
 
         std::unordered_map<std::string, std::string> refractionGraphFingerprints;
+        std::unordered_map<std::string, bool> refractionGraphDecision;
         auto materialRequiresRefraction = [&](const RenderMaterialData& mat) -> bool {
             if (mat.UseMaterialGraph) {
                 if (m_ActiveViewOverrides && m_ActiveViewOverrides->MaterialGraphGenerationOverride) {
@@ -175,10 +176,14 @@ namespace Kite {
                         return true;
                     }
                 }
-                const auto selected = m_CustomProgramCache.SelectMaterialGraph(mat.MaterialPath, *m_Device, refractionGraphFingerprints);
-                if (selected.Generation && selected.Generation->Program.SurfaceType == "Transparent" &&
-                    (selected.Generation->Program.Graph.UsesRefraction || selected.Generation->Program.Graph.UsesSceneDepth)) {
-                    return true;
+                if (const auto it = refractionGraphDecision.find(mat.MaterialPath); it != refractionGraphDecision.end()) {
+                    if (it->second) return true;
+                } else {
+                    const auto selected = m_CustomProgramCache.SelectMaterialGraph(mat.MaterialPath, *m_Device, refractionGraphFingerprints);
+                    const bool needs = selected.Generation && selected.Generation->Program.SurfaceType == "Transparent" &&
+                        (selected.Generation->Program.Graph.UsesRefraction || selected.Generation->Program.Graph.UsesSceneDepth);
+                    refractionGraphDecision.emplace(mat.MaterialPath, needs);
+                    if (needs) return true;
                 }
             }
             const auto& material = mat.RHIMaterialAsset;

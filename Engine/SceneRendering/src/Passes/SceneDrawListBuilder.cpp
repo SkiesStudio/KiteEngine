@@ -194,6 +194,7 @@ namespace Kite::Passes {
         } else {
             bool hasCustomMaterials = false;
             std::unordered_map<std::string, std::string> graphFingerprints;
+            std::unordered_map<std::string, SelectedMaterialGraph> selectedGraphCache;
             auto inspectMaterial = [&](const RenderMaterialData& mat) {
                 if (!mat.UseCustomShader && !mat.UseMaterialGraph) return;
                 hasCustomMaterials = true;
@@ -210,7 +211,15 @@ namespace Kite::Passes {
                             selected.Generation = std::move(directGen);
                         }
                     } else {
-                        selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints, mat.GraphPermutationKey);
+                        const std::string cacheKey = mat.GraphPermutationKey.empty()
+                            ? mat.MaterialPath
+                            : (mat.MaterialPath + "|" + mat.GraphPermutationKey);
+                        if (auto it = selectedGraphCache.find(cacheKey); it != selectedGraphCache.end()) {
+                            selected = it->second;
+                        } else {
+                            selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints, mat.GraphPermutationKey);
+                            selectedGraphCache.emplace(cacheKey, selected);
+                        }
                     }
                     if (selected.Generation && selected.Generation->Native) {
                         if (selected.Generation->Program.SurfaceType == "Transparent" ||
@@ -308,6 +317,7 @@ namespace Kite::Passes {
 
         std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> customFingerprints;
         std::unordered_map<std::string, std::string> graphFingerprints;
+        std::unordered_map<std::string, SelectedMaterialGraph> selectedGraphCache;
         const glm::vec3 camPos = camera.GetPosition();
         const glm::mat4 frustumVP = camera.GetViewProjectionMatrixZO();
         MeshCullView cullView;
@@ -384,7 +394,15 @@ namespace Kite::Passes {
                             selected.Diagnostic = "Preview Material Graph generation is not ready for the active device epoch.";
                         }
                     } else {
-                        selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints, mat.GraphPermutationKey);
+                        const std::string cacheKey = mat.GraphPermutationKey.empty()
+                            ? mat.MaterialPath
+                            : (mat.MaterialPath + "|" + mat.GraphPermutationKey);
+                        if (auto it = selectedGraphCache.find(cacheKey); it != selectedGraphCache.end()) {
+                            selected = it->second;
+                        } else {
+                            selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints, mat.GraphPermutationKey);
+                            selectedGraphCache.emplace(cacheKey, selected);
+                        }
                     }
                     diagnostic(selected.Diagnostic);
                     if (selected.Generation && selected.Generation->Native) {

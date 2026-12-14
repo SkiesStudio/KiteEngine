@@ -3,6 +3,51 @@
 namespace Kite {
     using namespace Kite::Detail;
 
+    namespace {
+        uint64_t MakeCustomPipelineVariantKey(uint8_t kind, std::initializer_list<uint64_t> fields) {
+            uint64_t key = 0xcbf29ce484222325ULL;
+            RHI::HashCombine64(key, static_cast<uint64_t>(kind));
+            for (const uint64_t f : fields) {
+                RHI::HashCombine64(key, f);
+            }
+            return key;
+        }
+
+        nri::Pipeline* LookupCachedCustomGraphicsPipeline(const CustomReadyGeneration& generation, uint64_t variantKey) {
+            auto& device = RHI::RHIDevice::Get();
+            if (!device.CanCreateResources()) return nullptr;
+            const uint64_t epoch = device.GetEpoch();
+            uint64_t psoHash = 0ull;
+            bool found = false;
+            {
+                std::lock_guard lock(generation.CachedGraphicsPipelineMutex);
+                if (generation.CachedGraphicsPipelineEpoch != epoch) {
+                    generation.CachedGraphicsPipelineHashes.clear();
+                    generation.CachedGraphicsPipelineEpoch = epoch;
+                    return nullptr;
+                }
+                const auto it = generation.CachedGraphicsPipelineHashes.find(variantKey);
+                if (it != generation.CachedGraphicsPipelineHashes.end()) {
+                    psoHash = it->second;
+                    found = true;
+                }
+            }
+            if (!found) return nullptr;
+            return RHI::RHIPipelineCache::Get().FindCachedGraphicsPipeline(psoHash);
+        }
+
+        void StoreCachedCustomGraphicsPipeline(const CustomReadyGeneration& generation, uint64_t variantKey, uint64_t psoHash) {
+            auto& device = RHI::RHIDevice::Get();
+            if (!device.CanCreateResources()) return;
+            const uint64_t epoch = device.GetEpoch();
+            std::lock_guard lock(generation.CachedGraphicsPipelineMutex);
+            if (generation.CachedGraphicsPipelineEpoch != epoch) {
+                generation.CachedGraphicsPipelineHashes.clear();
+                generation.CachedGraphicsPipelineEpoch = epoch;
+            }
+            generation.CachedGraphicsPipelineHashes[variantKey] = psoHash;
+        }
+    } // namespace
 
     nri::Pipeline* CreateCustomMaterialPipeline(const CustomReadyGeneration& generation,
         nri::Format colorFormat, nri::Format depthFormat, uint8_t sampleCount,
@@ -22,13 +67,39 @@ namespace Kite {
         if (sssTerms && (!generation.HasSSSTerms || (reflectionTerms ? !generation.ReflectionSSSPSBytecode.IsValid() : !generation.SSSPSBytecode.IsValid()))) {
             return nullptr;
         }
-        RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = layout.get();
-        gfxDesc.Shaders = { vsBytecode, bindless ? generation.BindlessPSBytecode :
+        if ((reflectionTerms && !generation.HasReflectionTerms) || (sssTerms && !generation.HasSSSTerms)) return nullptr;
+        if ((reflectionTerms || sssTerms) && normalPass) return nullptr;
+
+        const uint64_t variantKey = MakeCustomPipelineVariantKey(0u, {
+            static_cast<uint64_t>(colorFormat),
+            static_cast<uint64_t>(depthFormat),
+            static_cast<uint64_t>(sampleCount),
+            static_cast<uint64_t>(surfaceType),
+            static_cast<uint64_t>(cullMode),
+            depthWrite ? 1ull : 0ull,
+            normalPass ? 1ull : 0ull,
+            reflectionTerms ? 1ull : 0ull,
+            reverseWinding ? 1ull : 0ull,
+            sssTerms ? 1ull : 0ull,
+            skinned ? 1ull : 0ull,
+            bindless ? 1ull : 0ull,
+            stage1DepthEqual ? 1ull : 0ull
+        });
+        if (nri::Pipeline* cached = LookupCachedCustomGraphicsPipeline(generation, variantKey)) {
+            return cached;
+        }
+
+        const auto& psBytecode = bindless ? generation.BindlessPSBytecode :
             (normalPass ? generation.NormalPSBytecode :
             (sssTerms && reflectionTerms) ? generation.ReflectionSSSPSBytecode :
             sssTerms ? generation.SSSPSBytecode :
-            reflectionTerms ? generation.ReflectionPSBytecode : generation.PSBytecode) };
+            reflectionTerms ? generation.ReflectionPSBytecode : generation.PSBytecode);
+        (void)vsBytecode.GetBytecodeHash();
+        (void)psBytecode.GetBytecodeHash();
+
+        RHIGraphicsPipelineDesc gfxDesc;
+        gfxDesc.Layout = layout.get();
+        gfxDesc.Shaders = { vsBytecode, psBytecode };
 
         ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
 
@@ -48,8 +119,6 @@ namespace Kite {
         } else {
             gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
         }
-        if ((reflectionTerms && !generation.HasReflectionTerms) || (sssTerms && !generation.HasSSSTerms)) return nullptr;
-        if ((reflectionTerms || sssTerms) && normalPass) return nullptr;
         gfxDesc.ColorAttachmentFormats = { colorFormat };
         if (reflectionTerms) {
             for (int i = 0; i < 2; ++i) {
@@ -65,7 +134,12 @@ namespace Kite {
         }
         gfxDesc.SampleCount = sampleCount;
 
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        const uint64_t psoHash = ComputeGraphicsPipelineHash(gfxDesc);
+        nri::Pipeline* pipeline = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        if (pipeline) {
+            StoreCachedCustomGraphicsPipeline(generation, variantKey, psoHash);
+        }
+        return pipeline;
     }
 
     nri::Pipeline* CreateCustomReceiverPrepPipeline(const CustomReadyGeneration& generation,
@@ -87,12 +161,24 @@ namespace Kite {
         if (!layout || !layout->IsValid() || !vsBytecode.IsValid()) {
             return nullptr;
         }
+        const uint64_t variantKey = MakeCustomPipelineVariantKey(1u, {
+            static_cast<uint64_t>(depthFormat),
+            static_cast<uint64_t>(sampleCount),
+            static_cast<uint64_t>(cullMode),
+            reverseWinding ? 1ull : 0ull,
+            skinned ? 1ull : 0ull,
+            bindless ? 1ull : 0ull
+        });
+        if (nri::Pipeline* cached = LookupCachedCustomGraphicsPipeline(generation, variantKey)) {
+            return cached;
+        }
+        const auto& psBytecode = bindless ? generation.BindlessReceiverPrepPSBytecode : generation.ReceiverPrepPSBytecode;
+        (void)vsBytecode.GetBytecodeHash();
+        (void)psBytecode.GetBytecodeHash();
+
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = layout.get();
-        gfxDesc.Shaders = {
-            vsBytecode,
-            bindless ? generation.BindlessReceiverPrepPSBytecode : generation.ReceiverPrepPSBytecode
-        };
+        gfxDesc.Shaders = { vsBytecode, psBytecode };
         ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
         gfxDesc.DepthStencil.DepthTestEnable = true;
         gfxDesc.DepthStencil.DepthWriteEnable = true;
@@ -101,7 +187,13 @@ namespace Kite {
         gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque(), RHIBlendAttachmentDesc::Opaque() };
         gfxDesc.ColorAttachmentFormats = { nri::Format::RGBA16_SFLOAT, nri::Format::R32_UINT };
         gfxDesc.SampleCount = sampleCount;
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+
+        const uint64_t psoHash = ComputeGraphicsPipelineHash(gfxDesc);
+        nri::Pipeline* pipeline = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        if (pipeline) {
+            StoreCachedCustomGraphicsPipeline(generation, variantKey, psoHash);
+        }
+        return pipeline;
     }
 
     nri::Pipeline* CreateCustomDepthOnlyPipeline(const CustomReadyGeneration& generation,
@@ -112,8 +204,16 @@ namespace Kite {
         const auto& vsBytecode = skinned ? generation.SkinnedVSBytecode : generation.VSBytecode;
         if (!vsBytecode.IsValid()) return nullptr;
 
-        RHIGraphicsPipelineDesc gfxDesc;
-        if (surface == SurfaceType::Cutout) {
+        const bool isCutout = (surface == SurfaceType::Cutout);
+        const auto& layout = isCutout
+            ? (bindless ? generation.BindlessDepthOnlyPipelineLayout
+                        : (skinned ? generation.SkinnedDepthOnlyPipelineLayout : generation.DepthOnlyPipelineLayout))
+            : (bindless ? generation.BindlessPipelineLayout
+                        : (skinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout));
+        if (!layout || !layout->IsValid()) return nullptr;
+
+        const RHIShaderBytecode* psBytecode = nullptr;
+        if (isCutout) {
             if (bindless && (skinned || !generation.HasBindlessDepthOnlyPass ||
                              !generation.BindlessDepthOnlyPSBytecode.IsValid())) {
                 return nullptr;
@@ -121,21 +221,29 @@ namespace Kite {
             if (!bindless && (!generation.HasDepthOnlyPass || !generation.DepthOnlyPSBytecode.IsValid())) {
                 return nullptr;
             }
-            const auto& layout = bindless
-                ? generation.BindlessDepthOnlyPipelineLayout
-                : (skinned ? generation.SkinnedDepthOnlyPipelineLayout : generation.DepthOnlyPipelineLayout);
-            if (!layout || !layout->IsValid()) return nullptr;
-            gfxDesc.Layout = layout.get();
-            gfxDesc.Shaders = {
-                vsBytecode,
-                bindless ? generation.BindlessDepthOnlyPSBytecode : generation.DepthOnlyPSBytecode
-            };
+            psBytecode = bindless ? &generation.BindlessDepthOnlyPSBytecode : &generation.DepthOnlyPSBytecode;
+        }
+
+        const uint64_t variantKey = MakeCustomPipelineVariantKey(2u, {
+            static_cast<uint64_t>(depthFormat),
+            static_cast<uint64_t>(sampleCount),
+            static_cast<uint64_t>(surface),
+            static_cast<uint64_t>(cullMode),
+            reverseWinding ? 1ull : 0ull,
+            skinned ? 1ull : 0ull,
+            bindless ? 1ull : 0ull
+        });
+        if (nri::Pipeline* cached = LookupCachedCustomGraphicsPipeline(generation, variantKey)) {
+            return cached;
+        }
+
+        (void)vsBytecode.GetBytecodeHash();
+        RHIGraphicsPipelineDesc gfxDesc;
+        gfxDesc.Layout = layout.get();
+        if (psBytecode) {
+            (void)psBytecode->GetBytecodeHash();
+            gfxDesc.Shaders = { vsBytecode, *psBytecode };
         } else {
-            const auto& layout = bindless
-                ? generation.BindlessPipelineLayout
-                : (skinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
-            if (!layout || !layout->IsValid()) return nullptr;
-            gfxDesc.Layout = layout.get();
             gfxDesc.Shaders = { vsBytecode };
         }
         ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
@@ -144,7 +252,13 @@ namespace Kite {
         gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
         gfxDesc.SampleCount = sampleCount;
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+
+        const uint64_t psoHash = ComputeGraphicsPipelineHash(gfxDesc);
+        nri::Pipeline* pipeline = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        if (pipeline) {
+            StoreCachedCustomGraphicsPipeline(generation, variantKey, psoHash);
+        }
+        return pipeline;
     }
 
     nri::Pipeline* CreateCustomMaterialParticlePipeline(const CustomReadyGeneration& generation,
@@ -183,6 +297,27 @@ namespace Kite {
         if (!psBytecode.IsValid()) {
             return nullptr;
         }
+
+        const uint64_t variantKey = MakeCustomPipelineVariantKey(3u, {
+            static_cast<uint64_t>(blendMode),
+            static_cast<uint64_t>(colorFormat),
+            static_cast<uint64_t>(depthFormat),
+            static_cast<uint64_t>(sampleCount),
+            reactivePass ? 1ull : 0ull,
+            static_cast<uint64_t>(geometryMode),
+            normalPass ? 1ull : 0ull,
+            static_cast<uint64_t>(cull),
+            depthWrite ? 1ull : 0ull,
+            reflectionTerms ? 1ull : 0ull,
+            sssTerms ? 1ull : 0ull,
+            reverseWinding ? 1ull : 0ull
+        });
+        if (nri::Pipeline* cached = LookupCachedCustomGraphicsPipeline(generation, variantKey)) {
+            return cached;
+        }
+
+        (void)vsBytecode->GetBytecodeHash();
+        (void)psBytecode.GetBytecodeHash();
 
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = layout;
@@ -273,7 +408,12 @@ namespace Kite {
         gfxDesc.VertexInput = (geometryMode == VFXGeometryMode::Mesh)
             ? VertexLayoutContract::GetCanonicalVertexInputDesc()
             : RHIVertexInputDesc{};
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        const uint64_t psoHash = ComputeGraphicsPipelineHash(gfxDesc);
+        nri::Pipeline* pipeline = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        if (pipeline) {
+            StoreCachedCustomGraphicsPipeline(generation, variantKey, psoHash);
+        }
+        return pipeline;
     }
 
     CustomProgramCache::CustomProgramCache() {

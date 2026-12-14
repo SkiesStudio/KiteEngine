@@ -198,7 +198,7 @@ namespace Kite::RHI {
     uint64_t Hash64Bytes(const void* data, size_t size, uint64_t seed = 0xcbf29ce484222325ULL);
     void HashCombine64(uint64_t& seed, uint64_t value);
 
-    uint64_t ComputeGraphicsPipelineHash(const RHIGraphicsPipelineDesc& desc);
+    KITE_API uint64_t ComputeGraphicsPipelineHash(const RHIGraphicsPipelineDesc& desc);
     uint64_t ComputeComputePipelineHash(const RHIComputePipelineDesc& desc);
     KITE_API uint64_t ComputeRayTracingPipelineHash(const RHIRayTracingPipelineDesc& desc);
 
@@ -225,6 +225,7 @@ namespace Kite::RHI {
 
         // Query or compile a Graphics Pipeline State Object
         KITE_API nri::Pipeline* GetOrCreateGraphicsPipeline(const RHIGraphicsPipelineDesc& desc);
+        KITE_API nri::Pipeline* FindCachedGraphicsPipeline(uint64_t hash);
 
         // Query or compile a Compute Pipeline State Object
         KITE_API nri::Pipeline* GetOrCreateComputePipeline(const RHIComputePipelineDesc& desc);

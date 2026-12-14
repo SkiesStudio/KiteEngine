@@ -164,7 +164,7 @@ namespace Kite::RHI {
         if (!rhiDevice.CanCreateResources()) return false;
         const auto& nriCore = rhiDevice.GetNRICore();
         auto setLease = rhiDevice.GetResources().AcquireNative(set);
-        if (!setLease.IsLive() || std::none_of(m_Sets.begin(), m_Sets.end(), [&](const auto& owned) {
+        if (!setLease.IsLive() || std::none_of(m_Sets.rbegin(), m_Sets.rend(), [&](const auto& owned) {
             return owned.GetHandle() == setLease.GetHandle();
         })) return false;
         // A descriptor set becomes immutable for the lifetime of a recording as

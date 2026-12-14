@@ -648,6 +648,24 @@ namespace Kite::RHI {
         return stats;
     }
 
+    nri::Pipeline* RHIPipelineCache::FindCachedGraphicsPipeline(uint64_t hash) {
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.CanCreateResources() || !m_MaxCapacity) return nullptr;
+
+        auto it = m_Lookup.find(hash);
+        if (it != m_Lookup.end() && !it->second->Lease.IsLive()) {
+            m_LRUList.erase(it->second);
+            m_Lookup.erase(it);
+            return nullptr;
+        }
+        if (it != m_Lookup.end()) {
+            m_HitCount++;
+            m_LRUList.splice(m_LRUList.begin(), m_LRUList, it->second);
+            return it->second->Pipeline;
+        }
+        return nullptr;
+    }
+
     nri::Pipeline* RHIPipelineCache::GetOrCreateGraphicsPipeline(const RHIGraphicsPipelineDesc& desc) {
         auto& rhiDevice = RHIDevice::Get();
         if (!rhiDevice.CanCreateResources() || !m_MaxCapacity) return nullptr;
@@ -655,16 +673,8 @@ namespace Kite::RHI {
         uint64_t hash = ComputeGraphicsPipelineHash(desc);
 
         // 1. Check LRU cache
-        auto it = m_Lookup.find(hash);
-        if (it != m_Lookup.end() && !it->second->Lease.IsLive()) {
-            m_LRUList.erase(it->second);
-            m_Lookup.erase(it);
-            it = m_Lookup.end();
-        }
-        if (it != m_Lookup.end()) {
-            m_HitCount++;
-            m_LRUList.splice(m_LRUList.begin(), m_LRUList, it->second);
-            return it->second->Pipeline;
+        if (nri::Pipeline* cached = FindCachedGraphicsPipeline(hash)) {
+            return cached;
         }
 
         // 2. Cache miss -> Compile on GPU

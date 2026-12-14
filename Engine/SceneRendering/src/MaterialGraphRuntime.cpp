@@ -2,9 +2,9 @@
 #include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
-#include <unordered_set>
 
 namespace Kite {
 namespace {
@@ -602,7 +602,23 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
                     generation.Program.Graph.Warnings.front().Message;
             }
         }
-        std::unordered_set<uint64_t> overriddenNodeIDs;
+        std::array<uint64_t, 16> overriddenNodeIDs{};
+        size_t overriddenNodeCount = 0u;
+        std::vector<uint64_t> overflowOverriddenNodeIDs;
+        auto containsOverridden = [&](uint64_t nodeID) -> bool {
+            for (size_t idx = 0u; idx < overriddenNodeCount; ++idx) {
+                if (overriddenNodeIDs[idx] == nodeID) return true;
+            }
+            return std::find(overflowOverriddenNodeIDs.begin(), overflowOverriddenNodeIDs.end(), nodeID) != overflowOverriddenNodeIDs.end();
+        };
+        auto insertOverridden = [&](uint64_t nodeID) {
+            if (containsOverridden(nodeID)) return;
+            if (overriddenNodeCount < overriddenNodeIDs.size()) {
+                overriddenNodeIDs[overriddenNodeCount++] = nodeID;
+            } else {
+                overflowOverriddenNodeIDs.push_back(nodeID);
+            }
+        };
         std::array<std::shared_ptr<const RHI::RHITexture>, 16> inlineTextures{};
         std::vector<std::shared_ptr<const RHI::RHITexture>> overflowTextures;
         for (auto& texture : surface->Textures) {
@@ -637,7 +653,7 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
                             texture.ResolvedPath = iov.TexturePath;
                             texture.Native.reset();
                             if (hlslNodeId != 0ull) {
-                                overriddenNodeIDs.insert(hlslNodeId);
+                                insertOverridden(hlslNodeId);
                             }
                             uint64_t pathHash = 14695981039346656037ull;
                             for (unsigned char c : iov.TexturePath) {
@@ -655,7 +671,7 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
                             (ov.SlotName == texture.SlotName || ov.SlotName == native.Symbol)) {
                             texture.Native = ov.Texture;
                             if (hlslNodeId != 0ull) {
-                                overriddenNodeIDs.insert(hlslNodeId);
+                                insertOverridden(hlslNodeId);
                             }
                             surface->Surface.Generation =
                                 (surface->Surface.Generation ^ (ov.ContentRevision + 0x9e3779b97f4a7c15ull)) * 1099511628211ull;
@@ -672,7 +688,7 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
         for (const auto& warning : generation.Resources.Warnings) {
             if (warning.Code == "MG_TEXTURE_FALLBACK" &&
                 warning.NodeID != 0ull &&
-                overriddenNodeIDs.contains(warning.NodeID)) {
+                containsOverridden(warning.NodeID)) {
                 continue;
             }
             surface->Surface.Fallback = true;

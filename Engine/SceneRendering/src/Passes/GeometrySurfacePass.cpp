@@ -1,4 +1,5 @@
 #include "GeometrySurfacePassInternal.hpp"
+#include <unordered_set>
 
 namespace Kite::Passes {
     using namespace RHI;
@@ -527,6 +528,7 @@ namespace Kite::Passes {
             (skinDrawConstantsCBV && !graph.DeclareRead(passName, skinDrawConstantsCBV))) {
             return false;
         }
+        std::unordered_set<const void*> declaredReadSets;
         for (const auto& item : drawList.OpaqueQueue) {
             if (skipVisibilityBufferItems && item.HandledByVisibilityBuffer) {
                 continue;
@@ -549,6 +551,7 @@ namespace Kite::Passes {
                 for (size_t setIndex = 0; setIndex < customSets.size(); ++setIndex) {
                     if (setIndex < layoutDesc.DescriptorSets.size() &&
                         layoutDesc.DescriptorSets[setIndex].RegisterSpace != 3 &&
+                        declaredReadSets.insert(customSets[setIndex]).second &&
                         !graph.DeclareRead(passName, customSets[setIndex])) {
                         return false;
                     }
@@ -556,7 +559,7 @@ namespace Kite::Passes {
             } else if (!item.UseCustomShader) {
                 if (const auto* matRes = builder.GetMaterialDraw(item.DrawResourceIndex)) {
                     if (!graph.DeclareRead(passName, matRes->Constants.GetCBV()) ||
-                        !graph.DeclareRead(passName, matRes->Set)) {
+                        (declaredReadSets.insert(matRes->Set).second && !graph.DeclareRead(passName, matRes->Set))) {
                         return false;
                     }
                 }

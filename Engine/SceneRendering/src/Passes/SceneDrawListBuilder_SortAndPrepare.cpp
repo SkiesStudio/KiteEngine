@@ -1,4 +1,5 @@
 #include "SceneDrawListBuilderInternal.hpp"
+#include <unordered_set>
 
 namespace Kite::Passes {
     using namespace RHI;
@@ -195,6 +196,27 @@ namespace Kite::Passes {
             ? std::string_view("PreOpaqueReceiverPrep")
             : std::string_view("ForwardDepthPrepass");
         std::unordered_map<MaterialDedupeKey, CachedBuiltinSlot, MaterialDedupeKeyHash> builtinCache;
+        struct SharedCustomViewSetKey {
+            const RHI::RHIPipelineLayout* Layout = nullptr;
+            uint32_t SetIndex = 0u;
+            uint32_t RegisterSpace = 0u;
+            uint64_t GenerationID = 0ull;
+            uint8_t Flags = 0u;
+            bool operator==(const SharedCustomViewSetKey&) const = default;
+        };
+        struct SharedCustomViewSetKeyHash {
+            size_t operator()(const SharedCustomViewSetKey& k) const noexcept {
+                size_t h = std::hash<const void*>{}(k.Layout);
+                h ^= std::hash<uint32_t>{}(k.SetIndex) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint32_t>{}(k.RegisterSpace) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint64_t>{}(k.GenerationID) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                h ^= std::hash<uint8_t>{}(k.Flags) + 0x9e3779b9 + (h << 6) + (h >> 2);
+                return h;
+            }
+        };
+        std::unordered_map<SharedCustomViewSetKey, nri::DescriptorSet*, SharedCustomViewSetKeyHash> sharedViewSets;
+        std::unordered_set<const void*> declaredMainReads;
+        std::unordered_set<const void*> declaredStage1Reads;
 
         for (auto& item : queue) {
             item.Stage1PreparedPipeline = nullptr;
@@ -546,6 +568,8 @@ namespace Kite::Passes {
                             bool cacheSpace1AfterPopulate = false;
                             CachedSpace1SetKey pendingSpace1Key{};
                             size_t pendingSpace1RingSlot = 0;
+                            bool cacheViewSetAfterPopulate = false;
+                            SharedCustomViewSetKey pendingViewSetKey{};
                             if (description.RegisterSpace == 1u && !targetUsesBindless) {
                                 pendingSpace1RingSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
                                 if (pendingSpace1RingSlot >= m_CustomSpace1Sets.size()) m_CustomSpace1Sets.resize(pendingSpace1RingSlot + 1u);
@@ -564,6 +588,34 @@ namespace Kite::Passes {
                                 if (!newSet) return false;
                                 setsSpan[setIndex] = newSet;
                                 cacheSpace1AfterPopulate = true;
+                            } else if (description.RegisterSpace >= 2u && description.RegisterSpace <= 5u &&
+                                       std::none_of(buffers.begin(), buffers.end(), [&](const auto& b) {
+                                           return b.Address.RegisterSpace == description.RegisterSpace;
+                                       }) &&
+                                       std::none_of(item.TextureRequests.begin(), item.TextureRequests.end(), [&](const auto& t) {
+                                           return t.Address.RegisterSpace == description.RegisterSpace;
+                                       })) {
+                                pendingViewSetKey = SharedCustomViewSetKey{
+                                    &targetLayout,
+                                    static_cast<uint32_t>(setIndex),
+                                    description.RegisterSpace,
+                                    generation.GenerationID,
+                                    static_cast<uint8_t>(
+                                        (safePrepassSpace2 ? 1u : 0u) |
+                                        (safePrepassSpace4 ? 2u : 0u) |
+                                        (transparent ? 4u : 0u) |
+                                        (refractionReady ? 8u : 0u) |
+                                        (supportsFog ? 16u : 0u))
+                                };
+                                auto existingIt = sharedViewSets.find(pendingViewSetKey);
+                                if (existingIt != sharedViewSets.end() && existingIt->second) {
+                                    setsSpan[setIndex] = existingIt->second;
+                                    continue;
+                                }
+                                auto* newSet = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
+                                if (!newSet) return false;
+                                setsSpan[setIndex] = newSet;
+                                cacheViewSetAfterPopulate = true;
                             } else {
                                 auto* newSet = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
                                 if (!newSet) return false;
@@ -702,6 +754,9 @@ namespace Kite::Passes {
                             if (cacheSpace1AfterPopulate) {
                                 m_CustomSpace1Sets[pendingSpace1RingSlot][pendingSpace1Key] = set;
                             }
+                            if (cacheViewSetAfterPopulate) {
+                                sharedViewSets[pendingViewSetKey] = set;
+                            }
                         }
                         outSets.assign(setsSpan.begin(), setsSpan.end());
                         return true;
@@ -741,7 +796,9 @@ namespace Kite::Passes {
                                 if (!graph.DeclareRead(kStage1PassName, buffer.GetCBV())) return false;
                             }
                             for (auto* set : resource.Stage1Sets) {
-                                if (!graph.DeclareRead(kStage1PassName, set)) return false;
+                                if (declaredStage1Reads.insert(set).second && !graph.DeclareRead(kStage1PassName, set)) {
+                                    return false;
+                                }
                             }
                         } else if (!ctx.Stage1PreOpaqueActive) {
                             item.SkipStage1OrDepthPrepass = true;
@@ -772,7 +829,7 @@ namespace Kite::Passes {
                             item.Stage1PipelineLease = ctx.Device->GetResources().AcquireNative(stage1FallbackPipe);
                             if (!item.Stage1PipelineLease.IsLive() ||
                                 !graph.DeclareRead(kStage1PassName, fbRes.Constants.GetCBV()) ||
-                                !graph.DeclareRead(kStage1PassName, fbRes.Set)) {
+                                (declaredStage1Reads.insert(fbRes.Set).second && !graph.DeclareRead(kStage1PassName, fbRes.Set))) {
                                 return false;
                             }
                         }
@@ -797,7 +854,7 @@ namespace Kite::Passes {
                         if (!graph.DeclareRead(passName, buffer.GetCBV())) return false;
                     }
                     for (auto* set : resource.Sets) {
-                        if (!graph.DeclareRead(passName, set)) return false;
+                        if (declaredMainReads.insert(set).second && !graph.DeclareRead(passName, set)) return false;
                     }
                     return item.PipelineLease.IsLive();
                 };
@@ -899,7 +956,7 @@ namespace Kite::Passes {
                     item.Stage1PipelineLease = ctx.Device->GetResources().AcquireNative(neededStage1);
                     if (!item.Stage1PipelineLease.IsLive() ||
                         !graph.DeclareRead(kStage1PassName, cachedRes.Constants.GetCBV()) ||
-                        !graph.DeclareRead(kStage1PassName, cachedRes.Set)) {
+                        (declaredStage1Reads.insert(cachedRes.Set).second && !graph.DeclareRead(kStage1PassName, cachedRes.Set))) {
                         if (outError) *outError = graph.GetError().empty() ? "Stage 1 cached pipeline/resource lease failed" : graph.GetError();
                         return false;
                     }
@@ -932,7 +989,7 @@ namespace Kite::Passes {
             item.PipelineLease = ctx.Device->GetResources().AcquireNative(needed);
             if (!item.PipelineLease.IsLive() ||
                 !graph.DeclareRead(passName, resource.Constants.GetCBV()) ||
-                !graph.DeclareRead(passName, resource.Set)) {
+                (declaredMainReads.insert(resource.Set).second && !graph.DeclareRead(passName, resource.Set))) {
                 if (outError) *outError = graph.GetError();
                 return false;
             }
@@ -941,7 +998,7 @@ namespace Kite::Passes {
                 item.Stage1PipelineLease = ctx.Device->GetResources().AcquireNative(neededStage1);
                 if (!item.Stage1PipelineLease.IsLive() ||
                     !graph.DeclareRead(kStage1PassName, resource.Constants.GetCBV()) ||
-                    !graph.DeclareRead(kStage1PassName, resource.Set)) {
+                    (declaredStage1Reads.insert(resource.Set).second && !graph.DeclareRead(kStage1PassName, resource.Set))) {
                     if (outError) *outError = graph.GetError().empty() ? "Stage 1 pipeline/resource lease failed" : graph.GetError();
                     return false;
                 }
