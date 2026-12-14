@@ -50,15 +50,69 @@
 #include <Kite/AnimationPose.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <mutex>
 #include <type_traits>
 #include <unordered_map>
 
 #include "SceneExtractionInternal.hpp"
+
+namespace Kite {
+namespace {
+    struct ProcMatCacheDep {
+        std::filesystem::path Path;
+        int64_t WriteTicks = 0;
+        uintmax_t Size = 0;
+    };
+    struct ProcMatCacheEntry {
+        uint64_t Epoch = 0;
+        int64_t WriteTicks = 0;
+        uintmax_t Size = 0;
+        bool IsBuiltin = false;
+        std::vector<ProcMatCacheDep> ExtraDeps;
+        RenderMaterialRecord BaseRecord;
+    };
+    struct ProcMatCacheState {
+        std::mutex Mutex;
+        uint64_t DeviceEpoch = 0;
+        std::shared_ptr<RHI::RHIMaterial> DefaultRHIMaterial;
+        std::unordered_map<std::string, ProcMatCacheEntry> Entries;
+        std::atomic<uint64_t> Hits{ 0 };
+        std::atomic<uint64_t> Misses{ 0 };
+    };
+    ProcMatCacheState& GetProcMatCache() {
+        static ProcMatCacheState s_Cache;
+        return s_Cache;
+    }
+    void StatFile(const std::filesystem::path& p, int64_t& outTicks, uintmax_t& outSize) noexcept {
+        std::error_code ec;
+        outTicks = std::filesystem::last_write_time(p, ec).time_since_epoch().count();
+        if (ec) outTicks = 0;
+        ec.clear();
+        outSize = std::filesystem::file_size(p, ec);
+        if (ec) outSize = 0;
+    }
+}
+
+    ProceduralMaterialCacheStats GetProceduralMaterialCacheStats() {
+        auto& c = GetProcMatCache();
+        return { c.Hits.load(std::memory_order_relaxed), c.Misses.load(std::memory_order_relaxed) };
+    }
+
+    void ResetProceduralMaterialCacheForTest() {
+        auto& c = GetProcMatCache();
+        std::lock_guard<std::mutex> lock(c.Mutex);
+        c.Entries.clear();
+        c.DefaultRHIMaterial.reset();
+        c.Hits.store(0, std::memory_order_relaxed);
+        c.Misses.store(0, std::memory_order_relaxed);
+    }
+}
 
 namespace Kite::Detail::SceneExtract {
 
@@ -69,9 +123,51 @@ namespace Kite::Detail::SceneExtract {
         uint64_t contentRevision,
         const ResolvedProceduralTextureMap& resolvedProcTextures,
         RenderMaterialRecord& matRec) {
-        matRec.MaterialPath = materialPath;
-            if (!materialPath.empty()) {
-                if (const auto* builtinDoc = BuiltinMasterMaterials::FindBuiltin(materialPath)) {
+        auto& pmc = GetProcMatCache();
+        const uint64_t epoch = RHI::RHIDevice::Get().IsNativeReady() ? RHI::RHIDevice::Get().GetEpoch() : 0ull;
+        if (!materialPath.empty()) {
+            const auto* builtinDoc = BuiltinMasterMaterials::FindBuiltin(materialPath);
+            std::filesystem::path resolvedMatPath;
+            int64_t writeTicks = 0;
+            uintmax_t fileSize = 0;
+            if (!builtinDoc) {
+                resolvedMatPath = FileSystem::ResolveAssetPath(PathFromUtf8(materialPath));
+                StatFile(resolvedMatPath, writeTicks, fileSize);
+            }
+            bool cacheHit = false;
+            {
+                std::lock_guard<std::mutex> lock(pmc.Mutex);
+                if (pmc.DeviceEpoch != epoch) {
+                    pmc.Entries.clear();
+                    pmc.DefaultRHIMaterial.reset();
+                    pmc.DeviceEpoch = epoch;
+                }
+                if (auto it = pmc.Entries.find(materialPath); it != pmc.Entries.end()) {
+                    const auto& e = it->second;
+                    if (e.Epoch == epoch && e.IsBuiltin == (builtinDoc != nullptr) &&
+                        (e.IsBuiltin || (e.WriteTicks == writeTicks && e.Size == fileSize))) {
+                        bool depsValid = true;
+                        for (const auto& dep : e.ExtraDeps) {
+                            int64_t dt = 0;
+                            uintmax_t ds = 0;
+                            StatFile(dep.Path, dt, ds);
+                            if (dt != dep.WriteTicks || ds != dep.Size) { depsValid = false; break; }
+                        }
+                        if (depsValid) {
+                            matRec = e.BaseRecord;
+                            cacheHit = true;
+                        }
+                    }
+                }
+            }
+            if (cacheHit) {
+                pmc.Hits.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                pmc.Misses.fetch_add(1, std::memory_order_relaxed);
+                RenderMaterialRecord baseRec;
+                baseRec.MaterialPath = materialPath;
+                std::vector<ProcMatCacheDep> extraDeps;
+                if (builtinDoc) {
                     MaterialComponent matComp;
                     matComp.AssetPath = materialPath;
                     matComp.UseMaterialGraph = true;
@@ -82,10 +178,9 @@ namespace Kite::Detail::SceneExtract {
                         : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                         : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
                     matComp.SyncToRHI();
-                    matRec.UseMaterialGraph = true;
-                    matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                    baseRec.UseMaterialGraph = true;
+                    baseRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
                 } else {
-                    const auto resolvedMatPath = FileSystem::ResolveAssetPath(PathFromUtf8(materialPath));
                     const auto fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedMatPath);
                     if (fmt == MaterialAssetFormat::Graph) {
                         MaterialComponent matComp;
@@ -101,8 +196,8 @@ namespace Kite::Detail::SceneExtract {
                                 : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
                         }
                         matComp.SyncToRHI();
-                        matRec.UseMaterialGraph = true;
-                        matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                        baseRec.UseMaterialGraph = true;
+                        baseRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
                     } else if (fmt == MaterialAssetFormat::Instance) {
                         ResolvedMaterialInstance resolvedInstance;
                         MaterialGraphDiagnostic instDiag;
@@ -117,24 +212,29 @@ namespace Kite::Detail::SceneExtract {
                                 : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                                 : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
                             matComp.SyncToRHI();
-                            matRec.MaterialPath = resolvedInstance.HasLayerStack
+                            baseRec.MaterialPath = resolvedInstance.HasLayerStack
                                 ? resolvedInstance.InstancePath
                                 : resolvedInstance.RootMasterPath;
-                            matRec.MaterialInstancePath = resolvedInstance.InstancePath;
-                            matRec.GraphPermutationKey = resolvedInstance.HasLayerStack
+                            baseRec.MaterialInstancePath = resolvedInstance.InstancePath;
+                            baseRec.GraphPermutationKey = resolvedInstance.HasLayerStack
                                 ? std::string{}
                                 : resolvedInstance.PermutationKey;
-                            matRec.UseMaterialGraph = true;
-                            matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                            baseRec.UseMaterialGraph = true;
+                            baseRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
                             for (const auto& [name, val] : resolvedInstance.EffectiveScalarOverrides) {
                                 RenderGraphOverride rgo;
                                 rgo.Name = name;
                                 rgo.Type = static_cast<RenderGraphOverrideType>(val.Type);
                                 for (size_t c = 0; c < 4 && c < val.Components.size(); ++c) rgo.Value[c] = val.Components[c];
-                                matRec.GraphOverrides.push_back(std::move(rgo));
+                                baseRec.GraphOverrides.push_back(std::move(rgo));
                             }
                             for (const auto& [name, texPath] : resolvedInstance.EffectiveTextureOverrides) {
-                                matRec.GraphTextureOverrides.push_back({name, texPath, 0ull});
+                                baseRec.GraphTextureOverrides.push_back({name, texPath, 0ull});
+                            }
+                            if (!resolvedInstance.RootMasterPath.empty() && !BuiltinMasterMaterials::FindBuiltin(resolvedInstance.RootMasterPath)) {
+                                ProcMatCacheDep dep{ FileSystem::ResolveAssetPath(PathFromUtf8(resolvedInstance.RootMasterPath)), 0, 0 };
+                                StatFile(dep.Path, dep.WriteTicks, dep.Size);
+                                extraDeps.push_back(std::move(dep));
                             }
                         } else {
                             MaterialComponent matComp;
@@ -142,9 +242,9 @@ namespace Kite::Detail::SceneExtract {
                             matComp.EmissionColor = glm::vec3(1.0f, 0.0f, 1.0f);
                             matComp.EmissionIntensity = 1.0f;
                             matComp.SyncToRHI();
-                            matRec.MaterialInstanceError = true;
-                            matRec.MaterialInstanceDiagnostic = instDiag.Code + ": " + instDiag.Message;
-                            matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                            baseRec.MaterialInstanceError = true;
+                            baseRec.MaterialInstanceDiagnostic = instDiag.Code + ": " + instDiag.Message;
+                            baseRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
                         }
                     } else {
                         MaterialComponent matComp;
@@ -154,32 +254,51 @@ namespace Kite::Detail::SceneExtract {
                             matComp.SyncFromAsset();
                         }
                         matComp.SyncToRHI();
-                        matRec.MaterialAsset = matComp.MaterialAsset;
-                        matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                        baseRec.MaterialAsset = matComp.MaterialAsset;
+                        baseRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
                     }
                 }
-            } else {
-                float proceduralCheckerScale = 0.0f;
-                for (const auto& sov : scalarOverrides) {
-                    if (sov.Name == "ProceduralWorldChecker" && sov.Value[0] > 0.0f) {
-                        proceduralCheckerScale = sov.Value[0];
-                        break;
-                    }
-                }
-                if (proceduralCheckerScale > 0.0f) {
-                    matRec.RHIMaterialAsset.reset();
-                    matRec.PatternMode = 0;
-                    matRec.AlbedoColor = glm::vec4(0.36f, 0.36f, 0.38f, 1.0f);
-                    matRec.SecondaryColor = glm::vec4(0.14f, 0.14f, 0.15f, 1.0f);
-                    matRec.TileScale = glm::vec2(proceduralCheckerScale, proceduralCheckerScale);
-                    matRec.Roughness = 0.88f;
-                    matRec.Metallic = 0.0f;
-                } else {
-                    MaterialComponent defaultMat;
-                    defaultMat.SyncToRHI();
-                    matRec.RHIMaterialAsset = defaultMat.RHIMaterialAsset;
+                matRec = baseRec;
+                {
+                    std::lock_guard<std::mutex> lock(pmc.Mutex);
+                    if (pmc.Entries.size() >= 512u) pmc.Entries.clear();
+                    pmc.Entries[materialPath] = ProcMatCacheEntry{
+                        epoch, writeTicks, fileSize, builtinDoc != nullptr, std::move(extraDeps), std::move(baseRec)
+                    };
                 }
             }
+        } else {
+            matRec.MaterialPath.clear();
+            float proceduralCheckerScale = 0.0f;
+            for (const auto& sov : scalarOverrides) {
+                if (sov.Name == "ProceduralWorldChecker" && sov.Value[0] > 0.0f) {
+                    proceduralCheckerScale = sov.Value[0];
+                    break;
+                }
+            }
+            if (proceduralCheckerScale > 0.0f) {
+                matRec.RHIMaterialAsset.reset();
+                matRec.PatternMode = 0;
+                matRec.AlbedoColor = glm::vec4(0.36f, 0.36f, 0.38f, 1.0f);
+                matRec.SecondaryColor = glm::vec4(0.14f, 0.14f, 0.15f, 1.0f);
+                matRec.TileScale = glm::vec2(proceduralCheckerScale, proceduralCheckerScale);
+                matRec.Roughness = 0.88f;
+                matRec.Metallic = 0.0f;
+            } else {
+                std::lock_guard<std::mutex> lock(pmc.Mutex);
+                if (pmc.DeviceEpoch != epoch) {
+                    pmc.Entries.clear();
+                    pmc.DefaultRHIMaterial.reset();
+                    pmc.DeviceEpoch = epoch;
+                }
+                if (!pmc.DefaultRHIMaterial) {
+                    MaterialComponent defaultMat;
+                    defaultMat.SyncToRHI();
+                    pmc.DefaultRHIMaterial = defaultMat.RHIMaterialAsset;
+                }
+                matRec.RHIMaterialAsset = pmc.DefaultRHIMaterial;
+            }
+        }
 
             matRec.GraphOverrides.reserve(matRec.GraphOverrides.size() + scalarOverrides.size());
             float scalarDispMag = 0.0f;

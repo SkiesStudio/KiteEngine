@@ -56,6 +56,14 @@ namespace Kite {
     KITE_API std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGrid(const Scene& scene);
     KITE_API bool SceneRequiresSubsurfacePass(const Scene& scene, const SceneRenderSettings& settings, uint8_t sampleCount = 1u);
 
+    struct ProceduralMaterialCacheStats {
+        uint64_t Hits = 0;
+        uint64_t Misses = 0;
+    };
+
+    KITE_API ProceduralMaterialCacheStats GetProceduralMaterialCacheStats();
+    KITE_API void ResetProceduralMaterialCacheForTest();
+
     struct SceneExtractionScratchStats {
         uint64_t CapacityBytes = 0;
         uint64_t LastUsedBytes = 0;
