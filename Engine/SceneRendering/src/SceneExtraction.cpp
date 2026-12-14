@@ -755,8 +755,6 @@ namespace Kite {
         };
         auto meshView = registry.view<TransformComponent, MeshInstance3D>();
         const size_t meshHint = meshView.size_hint();
-        world.Meshes.reserve(meshHint);
-        world.EntityToStableUUID.Reserve(meshHint + world.ReflectionProbes.size() + world.PlanarReflectors.size() + world.Decals.size());
 
         struct SnapshotMeshKey {
             uintptr_t NativePtr = 0u;
@@ -952,6 +950,12 @@ namespace Kite {
             };
             if (visibility.WasPrepared()) {
                 const size_t preparedCount = visibility.PreparedCount();
+                size_t visibleCount = 0;
+                for (size_t i = 0; i < preparedCount; ++i) {
+                    visibleCount += (visibility.PreparedMask(i) != 0u) ? 1u : 0u;
+                }
+                world.Meshes.reserve(visibleCount);
+                world.EntityToStableUUID.Reserve(visibleCount + world.ReflectionProbes.size() + world.PlanarReflectors.size() + world.Decals.size());
                 for (size_t i = 0; i < preparedCount; ++i) {
                     const uint32_t mask = visibility.PreparedMask(i);
                     if (!mask) continue;
@@ -960,6 +964,8 @@ namespace Kite {
                     emitMeshEntity(entity, meshView.get<TransformComponent>(entity), meshView.get<MeshInstance3D>(entity), mask);
                 }
             } else {
+                world.Meshes.reserve(meshHint);
+                world.EntityToStableUUID.Reserve(meshHint + world.ReflectionProbes.size() + world.PlanarReflectors.size() + world.Decals.size());
                 for (auto entity : meshView) {
                     const auto& mc = meshView.get<MeshInstance3D>(entity);
                     if (!visibility.Eligible(entity, mc)) continue;

@@ -13,9 +13,16 @@ namespace Kite::Detail::SceneExtract {
     using Clock = std::chrono::steady_clock;
 
     bool MeshVisibilityQuery::Eligible(entt::entity e, const MeshInstance3D& mesh) const {
-        const auto& reg = *m_Motion.Registry;
-        return (!mesh.AssetPath.empty() || mesh.RHIMeshAsset || mesh.Source) &&
-            IsEntityVisible(reg, e, m_Gameplay) && PassesCullingMask(reg, e, m_Options.CullingMask);
+        if (mesh.AssetPath.empty() && !mesh.RHIMeshAsset && !mesh.Source) return false;
+        if (m_HasStateComp && m_StateStorage->contains(e) && !m_StateStorage->get(e).IsVisibleInView(m_Gameplay)) {
+            return false;
+        }
+        if (m_CullingAlwaysFail) return false;
+        if (!m_CullingAlwaysPass) {
+            const uint8_t layer = m_LayerStorage->contains(e) ? LayerComponent::ClampLayer(m_LayerStorage->get(e).Layer) : 0u;
+            if ((m_Options.CullingMask & (1u << (layer & 31u))) == 0u) return false;
+        }
+        return true;
     }
 
     SpatialMeshEntry MeshVisibilityQuery::Prepare(entt::entity e, const TransformComponent& tc, const MeshInstance3D& mesh) {
@@ -40,10 +47,11 @@ namespace Kite::Detail::SceneExtract {
                         return keep();
                     }
                     double displacement = 0;
-                    if (const auto* material = reg.try_get<MaterialComponent>(e)) {
-                        if (material->UseMaterialGraph || material->UseCustomShader || material->MaterialAsset ||
-                            material->RHIMaterialAsset || !material->AssetPath.empty()) return keep();
-                        displacement = material->DisplacementMagnitude;
+                    if (m_HasMaterialComp && m_MaterialStorage->contains(e)) {
+                        const auto& material = m_MaterialStorage->get(e);
+                        if (material.UseMaterialGraph || material.UseCustomShader || material.MaterialAsset ||
+                            material.RHIMaterialAsset || !material.AssetPath.empty()) return keep();
+                        displacement = material.DisplacementMagnitude;
                     } else if (mesh.RHIMaterialAsset) {
                         displacement = mesh.RHIMaterialAsset->GetDesc().DisplacementMagnitude;
                     }
@@ -84,10 +92,11 @@ namespace Kite::Detail::SceneExtract {
         if (!scene.TryGetEntityLocalBounds(e, localMin, localMax) || localMin == localMax ||
             mesh.MaxWPOExtent < 0 || !std::isfinite(mesh.MaxWPOExtent)) return keep();
         double displacement = 0;
-        if (const auto* material = reg.try_get<MaterialComponent>(e)) {
-            if (material->UseMaterialGraph || material->UseCustomShader || material->MaterialAsset ||
-                material->RHIMaterialAsset || !material->AssetPath.empty()) return keep();
-            displacement = material->DisplacementMagnitude;
+        if (m_HasMaterialComp && m_MaterialStorage->contains(e)) {
+            const auto& material = m_MaterialStorage->get(e);
+            if (material.UseMaterialGraph || material.UseCustomShader || material.MaterialAsset ||
+                material.RHIMaterialAsset || !material.AssetPath.empty()) return keep();
+            displacement = material.DisplacementMagnitude;
         } else if (mesh.RHIMaterialAsset) {
             displacement = mesh.RHIMaterialAsset->GetDesc().DisplacementMagnitude;
         }
@@ -113,7 +122,22 @@ namespace Kite::Detail::SceneExtract {
             RenderWorld& world, TrackedTempArena& scratch, SceneExtractionMaterialCache* entityCache,
             bool transformsUpToDate)
         : m_Options(options), m_Motion(motion), m_Stats(world.MeshExtraction), m_EntityCache(entityCache),
-          m_Gameplay(gameplay), m_TransformsUpToDate(transformsUpToDate), m_Views(options.MeshViews) {
+          m_StateStorage(motion.Registry->storage<EntityStateComponent>()),
+          m_LayerStorage(motion.Registry->storage<LayerComponent>()),
+          m_MaterialStorage(motion.Registry->storage<MaterialComponent>()),
+          m_Gameplay(gameplay), m_TransformsUpToDate(transformsUpToDate),
+          m_HasStateComp(m_StateStorage != nullptr && !m_StateStorage->empty()),
+          m_HasMaterialComp(m_MaterialStorage != nullptr && !m_MaterialStorage->empty()),
+          m_Views(options.MeshViews) {
+        const bool hasLayers = (m_LayerStorage != nullptr && !m_LayerStorage->empty());
+        if (options.CullingMask == 0xFFFFFFFFu) {
+            m_CullingAlwaysPass = true;
+        } else if (!hasLayers) {
+            m_CullingAlwaysPass = (options.CullingMask & 1u) != 0u;
+            m_CullingAlwaysFail = !m_CullingAlwaysPass;
+        } else {
+            m_CullingAlwaysPass = false;
+        }
         const auto* settings = options.Settings;
         const bool enabled = settings && settings->EnableSpatialGridExtraction;
         if (m_Views.empty()) {
