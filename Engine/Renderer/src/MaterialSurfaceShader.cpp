@@ -77,7 +77,9 @@ namespace Kite {
             return resource.BindPoint < std::size(space4Names) && resource.Name == space4Names[resource.BindPoint];
         }
         if (resource.Space == 9) {
-            return (resource.Type == RHIResourceType::StructuredBuffer && resource.BindPoint == 2u && resource.Name == "g_MaterialReliefRecords") ||
+            return (resource.Type == RHIResourceType::StructuredBuffer && resource.BindPoint == 1u && resource.Name == "g_MaterialGraphParamHeap") ||
+                   (resource.Type == RHIResourceType::StructuredBuffer && resource.BindPoint == 2u && resource.Name == "g_MaterialReliefRecords") ||
+                   (resource.Type == RHIResourceType::Texture && resource.BindPoint == 512u && resource.Name == "g_BindlessTextures2DArray") ||
                    (resource.Type == RHIResourceType::Texture && resource.BindPoint == 2048u && resource.Name == "g_BindlessTextures2D") ||
                    (resource.Type == RHIResourceType::Sampler && resource.BindPoint == 2600u && resource.Name == "g_BindlessSamplers");
         }

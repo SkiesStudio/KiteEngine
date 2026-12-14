@@ -498,7 +498,7 @@ namespace Kite::Passes {
         size_t m_ActiveForwardArena = 0;
         struct CachedSpace9Set {
             nri::DescriptorSet* Set = nullptr;
-            uint32_t ActiveTexCount = UINT32_MAX;
+            uint64_t ResourceGeneration = 0ull;
         };
         struct CachedSpace1SetKey {
             uint64_t GenerationID = 0ull;

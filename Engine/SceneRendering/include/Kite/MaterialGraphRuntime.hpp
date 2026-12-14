@@ -102,14 +102,16 @@ namespace Kite {
             RHI::RHIShaderBytecode Vertex, SkinnedVertex, ParticleBillboardVertex, ParticleRibbonVertex, ParticleMeshVertex;
             RHI::RHIShaderBytecode Fragment, NormalFragment, ReflectionFragment, SSSFragment, ReflectionSSSFragment, ReceiverPrepFragment;
             RHI::RHIShaderBytecode ParticleFragment, ParticleReactiveFragment, ParticleNormalFragment;
-            RHI::RHIShaderBytecode BindlessFragment, BindlessReceiverPrepFragment;
+            RHI::RHIShaderBytecode BindlessVertex, BindlessFragment, BindlessNormalFragment,
+                BindlessReflectionFragment, BindlessSSSFragment, BindlessReflectionSSSFragment,
+                BindlessReceiverPrepFragment, BindlessDepthOnlyFragment;
             RHI::RHIShaderBytecode VisMaterialEvalCS, VisWPORasterVS, VisWPOMeshMS, VisStage1ExtractWPOCS;
             RHI::RHIShaderBytecode VisCutoutGraphPS, VisCutoutMeshGraphPS, VSMWPORasterVS, VSMWPOMeshMS;
             bool HasVisWPO = false;
             bool HasVisCutout = false;
             RHI::RHIShaderReflection Reflection, SkinnedReflection, ReceiverPrepReflection, SkinnedReceiverPrepReflection;
             RHI::RHIShaderReflection ParticleBillboardReflection, ParticleRibbonReflection, ParticleMeshReflection;
-            RHI::RHIShaderReflection BindlessReflection, BindlessReceiverPrepReflection, VisMaterialEvalReflection;
+            RHI::RHIShaderReflection BindlessReflection, BindlessReceiverPrepReflection, BindlessDepthOnlyReflection, VisMaterialEvalReflection;
         };
         uint64_t m_Identity;
         MaterialGraphTarget m_Target;

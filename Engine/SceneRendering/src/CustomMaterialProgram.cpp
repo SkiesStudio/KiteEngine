@@ -54,21 +54,37 @@ namespace Kite {
         SurfaceType surfaceType, CullMode cullMode, bool depthWrite, bool normalPass, bool reflectionTerms,
         bool reverseWinding, bool sssTerms, bool skinned, bool bindless, bool stage1DepthEqual) {
         using namespace RHI;
-        if (bindless && (skinned || normalPass || reflectionTerms || sssTerms || !generation.HasBindlessPass ||
-                         !generation.BindlessPSBytecode.IsValid())) {
+        if (bindless && (skinned || !generation.HasBindlessPass)) {
             return nullptr;
         }
         const auto& layout = bindless ? generation.BindlessPipelineLayout
                                       : (skinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
-        const auto& vsBytecode = skinned ? generation.SkinnedVSBytecode : generation.VSBytecode;
+        const auto& vsBytecode = bindless
+            ? (generation.BindlessVSBytecode.IsValid() ? generation.BindlessVSBytecode : generation.VSBytecode)
+            : (skinned ? generation.SkinnedVSBytecode : generation.VSBytecode);
         if (skinned && !generation.HasSkinnedPass) return nullptr;
         if (!layout || !layout->IsValid() || !vsBytecode.IsValid()) return nullptr;
-        if (normalPass && (!generation.HasNormalPass || !generation.NormalPSBytecode.IsValid())) return nullptr;
-        if (sssTerms && (!generation.HasSSSTerms || (reflectionTerms ? !generation.ReflectionSSSPSBytecode.IsValid() : !generation.SSSPSBytecode.IsValid()))) {
-            return nullptr;
-        }
-        if ((reflectionTerms && !generation.HasReflectionTerms) || (sssTerms && !generation.HasSSSTerms)) return nullptr;
         if ((reflectionTerms || sssTerms) && normalPass) return nullptr;
+        if (bindless) {
+            if (normalPass && (!generation.HasBindlessNormalPass || !generation.BindlessNormalPSBytecode.IsValid())) return nullptr;
+            if (sssTerms && (!generation.HasBindlessSSSTerms ||
+                             (reflectionTerms ? !generation.BindlessReflectionSSSPSBytecode.IsValid()
+                                              : !generation.BindlessSSSPSBytecode.IsValid()))) {
+                return nullptr;
+            }
+            if (reflectionTerms && !sssTerms && (!generation.HasBindlessReflectionTerms || !generation.BindlessReflectionPSBytecode.IsValid())) {
+                return nullptr;
+            }
+            if (!normalPass && !reflectionTerms && !sssTerms && !generation.BindlessPSBytecode.IsValid()) {
+                return nullptr;
+            }
+        } else {
+            if (normalPass && (!generation.HasNormalPass || !generation.NormalPSBytecode.IsValid())) return nullptr;
+            if (sssTerms && (!generation.HasSSSTerms || (reflectionTerms ? !generation.ReflectionSSSPSBytecode.IsValid() : !generation.SSSPSBytecode.IsValid()))) {
+                return nullptr;
+            }
+            if ((reflectionTerms && !generation.HasReflectionTerms) || (sssTerms && !generation.HasSSSTerms)) return nullptr;
+        }
 
         const uint64_t variantKey = MakeCustomPipelineVariantKey(0u, {
             static_cast<uint64_t>(colorFormat),
@@ -89,11 +105,17 @@ namespace Kite {
             return cached;
         }
 
-        const auto& psBytecode = bindless ? generation.BindlessPSBytecode :
-            (normalPass ? generation.NormalPSBytecode :
-            (sssTerms && reflectionTerms) ? generation.ReflectionSSSPSBytecode :
-            sssTerms ? generation.SSSPSBytecode :
-            reflectionTerms ? generation.ReflectionPSBytecode : generation.PSBytecode);
+        const auto& psBytecode = bindless
+            ? (normalPass ? generation.BindlessNormalPSBytecode
+                : (sssTerms && reflectionTerms) ? generation.BindlessReflectionSSSPSBytecode
+                : sssTerms ? generation.BindlessSSSPSBytecode
+                : reflectionTerms ? generation.BindlessReflectionPSBytecode
+                : generation.BindlessPSBytecode)
+            : (normalPass ? generation.NormalPSBytecode
+                : (sssTerms && reflectionTerms) ? generation.ReflectionSSSPSBytecode
+                : sssTerms ? generation.SSSPSBytecode
+                : reflectionTerms ? generation.ReflectionPSBytecode
+                : generation.PSBytecode);
         (void)vsBytecode.GetBytecodeHash();
         (void)psBytecode.GetBytecodeHash();
 
@@ -157,7 +179,9 @@ namespace Kite {
         const auto& layout = bindless
             ? generation.BindlessReceiverPrepPipelineLayout
             : (skinned ? generation.SkinnedReceiverPrepPipelineLayout : generation.ReceiverPrepPipelineLayout);
-        const auto& vsBytecode = skinned ? generation.SkinnedVSBytecode : generation.VSBytecode;
+        const auto& vsBytecode = bindless
+            ? (generation.BindlessVSBytecode.IsValid() ? generation.BindlessVSBytecode : generation.VSBytecode)
+            : (skinned ? generation.SkinnedVSBytecode : generation.VSBytecode);
         if (!layout || !layout->IsValid() || !vsBytecode.IsValid()) {
             return nullptr;
         }
@@ -201,7 +225,9 @@ namespace Kite {
         bool reverseWinding, bool skinned, bool bindless) {
         using namespace RHI;
         if (skinned && !generation.HasSkinnedPass) return nullptr;
-        const auto& vsBytecode = skinned ? generation.SkinnedVSBytecode : generation.VSBytecode;
+        const auto& vsBytecode = bindless
+            ? (generation.BindlessVSBytecode.IsValid() ? generation.BindlessVSBytecode : generation.VSBytecode)
+            : (skinned ? generation.SkinnedVSBytecode : generation.VSBytecode);
         if (!vsBytecode.IsValid()) return nullptr;
 
         const bool isCutout = (surface == SurfaceType::Cutout);

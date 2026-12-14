@@ -102,8 +102,17 @@ namespace Kite {
         std::shared_ptr<RHI::RHIPipelineLayout> ParticleMeshPipelineLayout;
 
         // M23-G3.2: Validated space9 bindless MaterialGraph variant
+        RHI::RHIShaderBytecode BindlessVSBytecode;
         RHI::RHIShaderBytecode BindlessPSBytecode;
+        RHI::RHIShaderBytecode BindlessNormalPSBytecode;
+        RHI::RHIShaderBytecode BindlessReflectionPSBytecode;
+        RHI::RHIShaderBytecode BindlessSSSPSBytecode;
+        RHI::RHIShaderBytecode BindlessReflectionSSSPSBytecode;
         bool HasBindlessPass = false;
+        bool HasBindlessNormalPass = false;
+        bool HasBindlessReflectionTerms = false;
+        bool HasBindlessSSSTerms = false;
+        bool HasBindlessReflectionSSSTerms = false;
         uint32_t BindlessTextureCount = 0u;
         uint32_t BindlessMinRequiredTier = 1u;
         uint64_t BindlessInitGeneration = 0ull;

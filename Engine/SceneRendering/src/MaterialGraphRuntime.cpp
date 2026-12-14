@@ -90,7 +90,16 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         false,false,false,false,true))
         return Fail(error,"MG_RELOAD_PIPELINE","Native skinned graph pipeline validation failed",{},"NativePipeline");
     if (candidate.Program.BindlessEligibility.Eligible && candidate.Program.BindlessFragment.IsValid()) {
+        native->BindlessVSBytecode = candidate.Program.BindlessVertex;
         native->BindlessPSBytecode = candidate.Program.BindlessFragment;
+        native->BindlessNormalPSBytecode = candidate.Program.BindlessNormalFragment;
+        native->BindlessReflectionPSBytecode = candidate.Program.BindlessReflectionFragment;
+        native->BindlessSSSPSBytecode = candidate.Program.BindlessSSSFragment;
+        native->BindlessReflectionSSSPSBytecode = candidate.Program.BindlessReflectionSSSFragment;
+        native->HasBindlessNormalPass = native->BindlessNormalPSBytecode.IsValid();
+        native->HasBindlessReflectionTerms = native->BindlessReflectionPSBytecode.IsValid();
+        native->HasBindlessSSSTerms = native->BindlessSSSPSBytecode.IsValid() && native->BindlessReflectionSSSPSBytecode.IsValid();
+        native->HasBindlessReflectionSSSTerms = native->BindlessReflectionSSSPSBytecode.IsValid();
         native->BindlessReflection = candidate.Program.BindlessReflection;
         native->BindlessTextureCount = candidate.Program.BindlessEligibility.TextureCount;
         native->BindlessMinRequiredTier = candidate.Program.BindlessEligibility.MinRequiredTier;
@@ -111,7 +120,7 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
                 if (set.RegisterSpace == 9u) {
                     std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
                     RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
-                        budget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
+                        budget, s9Ranges, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER);
                     set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
                 }
             }
@@ -193,7 +202,7 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
                     if (set.RegisterSpace == 9u) {
                         std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
                         RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
-                            prepBudget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
+                            prepBudget, s9Ranges, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER);
                         set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
                     }
                 }
@@ -258,7 +267,7 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
                     if (set.RegisterSpace == 9u) {
                         std::array<nri::DescriptorRangeDesc, RHI::kBindlessSpace9RangeCount> s9Ranges{};
                         RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
-                            depthBudget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
+                            depthBudget, s9Ranges, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER);
                         set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
                     }
                 }
@@ -421,8 +430,14 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             program.ParticleFragment=code->second.ParticleFragment;
             program.ParticleReactiveFragment=code->second.ParticleReactiveFragment;
             program.ParticleNormalFragment=code->second.ParticleNormalFragment;
+            program.BindlessVertex=code->second.BindlessVertex;
             program.BindlessFragment=code->second.BindlessFragment;
+            program.BindlessNormalFragment=code->second.BindlessNormalFragment;
+            program.BindlessReflectionFragment=code->second.BindlessReflectionFragment;
+            program.BindlessSSSFragment=code->second.BindlessSSSFragment;
+            program.BindlessReflectionSSSFragment=code->second.BindlessReflectionSSSFragment;
             program.BindlessReceiverPrepFragment=code->second.BindlessReceiverPrepFragment;
+            program.BindlessDepthOnlyFragment=code->second.BindlessDepthOnlyFragment;
             program.VisMaterialEvalCS=code->second.VisMaterialEvalCS;
             program.VisWPORasterVS=code->second.VisWPORasterVS;
             program.VisWPOMeshMS=code->second.VisWPOMeshMS;
@@ -441,6 +456,7 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             program.ParticleMeshReflection=code->second.ParticleMeshReflection;
             program.BindlessReflection=code->second.BindlessReflection;
             program.BindlessReceiverPrepReflection=code->second.BindlessReceiverPrepReflection;
+            program.BindlessDepthOnlyReflection=code->second.BindlessDepthOnlyReflection;
             program.VisMaterialEvalReflection=code->second.VisMaterialEvalReflection;
         } else {
             ++m_Stats.ShaderCompiles;
@@ -463,13 +479,16 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
                 program.Fragment,program.NormalFragment,program.ReflectionFragment,program.SSSFragment,
                 program.ReflectionSSSFragment,program.ReceiverPrepFragment,
                 program.ParticleFragment,program.ParticleReactiveFragment,program.ParticleNormalFragment,
-                program.BindlessFragment,program.BindlessReceiverPrepFragment,
+                program.BindlessVertex,program.BindlessFragment,program.BindlessNormalFragment,
+                program.BindlessReflectionFragment,program.BindlessSSSFragment,program.BindlessReflectionSSSFragment,
+                program.BindlessReceiverPrepFragment,program.BindlessDepthOnlyFragment,
                 program.VisMaterialEvalCS,program.VisWPORasterVS,program.VisWPOMeshMS,program.VisStage1ExtractWPOCS,
                 program.VisCutoutGraphPS,program.VisCutoutMeshGraphPS,program.VSMWPORasterVS,program.VSMWPOMeshMS,
                 program.HasVisWPO,program.HasVisCutout,
                 program.Reflection,program.SkinnedReflection,program.ReceiverPrepReflection,program.SkinnedReceiverPrepReflection,
                 program.ParticleBillboardReflection,program.ParticleRibbonReflection,program.ParticleMeshReflection,
-                program.BindlessReflection,program.BindlessReceiverPrepReflection,program.VisMaterialEvalReflection});
+                program.BindlessReflection,program.BindlessReceiverPrepReflection,program.BindlessDepthOnlyReflection,
+                program.VisMaterialEvalReflection});
         }
         if(m_Ready && m_Ready->PipelineKey==candidate->PipelineKey && m_Ready->DeviceEpoch==candidate->DeviceEpoch &&
            m_Ready->Resources.Key==candidate->Resources.Key &&
@@ -535,13 +554,16 @@ bool MaterialGraphRuntime::CommitAsyncProgram(const MaterialGraphDocument& docum
                 program.Fragment, program.NormalFragment, program.ReflectionFragment, program.SSSFragment,
                 program.ReflectionSSSFragment, program.ReceiverPrepFragment,
                 program.ParticleFragment, program.ParticleReactiveFragment, program.ParticleNormalFragment,
-                program.BindlessFragment, program.BindlessReceiverPrepFragment,
+                program.BindlessVertex, program.BindlessFragment, program.BindlessNormalFragment,
+                program.BindlessReflectionFragment, program.BindlessSSSFragment, program.BindlessReflectionSSSFragment,
+                program.BindlessReceiverPrepFragment, program.BindlessDepthOnlyFragment,
                 program.VisMaterialEvalCS, program.VisWPORasterVS, program.VisWPOMeshMS, program.VisStage1ExtractWPOCS,
                 program.VisCutoutGraphPS, program.VisCutoutMeshGraphPS, program.VSMWPORasterVS, program.VSMWPOMeshMS,
                 program.HasVisWPO, program.HasVisCutout,
                 program.Reflection, program.SkinnedReflection, program.ReceiverPrepReflection, program.SkinnedReceiverPrepReflection,
                 program.ParticleBillboardReflection, program.ParticleRibbonReflection, program.ParticleMeshReflection,
-                program.BindlessReflection, program.BindlessReceiverPrepReflection, program.VisMaterialEvalReflection});
+                program.BindlessReflection, program.BindlessReceiverPrepReflection, program.BindlessDepthOnlyReflection,
+                program.VisMaterialEvalReflection});
         }
         if (m_Ready && m_Ready->PipelineKey == candidate->PipelineKey && m_Ready->DeviceEpoch == candidate->DeviceEpoch &&
             m_Ready->Resources.Key == candidate->Resources.Key &&

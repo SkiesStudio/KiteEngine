@@ -132,24 +132,26 @@ namespace {
                 {{"KITE_DEPTH_ONLY_PREPASS", "1"}}));
         }
         if (candidate.BindlessEligibility.Eligible && !candidate.BindlessHLSL.empty()) {
-            RHI::RHIShaderCompileDesc bindlessDesc;
-            bindlessDesc.Source = candidate.BindlessHLSL;
-            bindlessDesc.SourcePath = "mg_generated_bindless_material.hlsl";
-            bindlessDesc.Format = candidate.BindlessFragment.Format;
-            bindlessDesc.Stage = RHI::RHIShaderStage::Fragment;
-            bindlessDesc.EntryPoint = "PSMain";
-            outDescs.push_back(bindlessDesc);
-
-            RHI::RHIShaderCompileDesc bindlessPrepDesc = bindlessDesc;
-            bindlessPrepDesc.EntryPoint = "PSReceiverPrepMain";
-            bindlessPrepDesc.Macros = {{"KITE_STAGE1_RECEIVER_PREP", "1"}};
-            outDescs.push_back(bindlessPrepDesc);
-
+            auto makeBindlessDesc = [&](const char* entry, RHI::RHIShaderStage stage,
+                                        std::vector<RHI::RHIShaderMacro> macros = {}) {
+                RHI::RHIShaderCompileDesc d;
+                d.Source = candidate.BindlessHLSL;
+                d.SourcePath = "mg_generated_bindless_material.hlsl";
+                d.Format = candidate.BindlessFragment.Format;
+                d.Stage = stage;
+                d.EntryPoint = entry;
+                d.Macros = std::move(macros);
+                return d;
+            };
+            outDescs.push_back(makeBindlessDesc("VSMain", RHI::RHIShaderStage::Vertex));
+            outDescs.push_back(makeBindlessDesc("PSMain", RHI::RHIShaderStage::Fragment));
+            outDescs.push_back(makeBindlessDesc("PSNormalMain", RHI::RHIShaderStage::Fragment, {{"KITE_NORMAL_PASS", "1"}}));
+            outDescs.push_back(makeBindlessDesc("PSReflectionMain", RHI::RHIShaderStage::Fragment));
+            outDescs.push_back(makeBindlessDesc("PSSSSMain", RHI::RHIShaderStage::Fragment));
+            outDescs.push_back(makeBindlessDesc("PSReflectionSSSMain", RHI::RHIShaderStage::Fragment));
+            outDescs.push_back(makeBindlessDesc("PSReceiverPrepMain", RHI::RHIShaderStage::Fragment, {{"KITE_STAGE1_RECEIVER_PREP", "1"}}));
             if (isCutout) {
-                RHI::RHIShaderCompileDesc bindlessDepthDesc = bindlessDesc;
-                bindlessDepthDesc.EntryPoint = "PSDepthOnlyMain";
-                bindlessDepthDesc.Macros = {{"KITE_DEPTH_ONLY_PREPASS", "1"}};
-                outDescs.push_back(std::move(bindlessDepthDesc));
+                outDescs.push_back(makeBindlessDesc("PSDepthOnlyMain", RHI::RHIShaderStage::Fragment, {{"KITE_DEPTH_ONLY_PREPASS", "1"}}));
             }
         }
         if (candidate.VisMaterialEvalEligibility.Eligible && !candidate.VisMaterialEvalHLSL.empty()) {
@@ -284,7 +286,7 @@ namespace {
         const bool hasVSMWPO = hasVisWPO && !candidate.VSMWPORasterHLSL.empty();
         const bool hasVisCutout = hasVisEvalCS && candidate.HasVisCutout && !candidate.VisCutoutGraphHLSL.empty();
         const size_t expectedCount = 14u + (isCutout ? 1u : 0u) +
-                                     (hasBindlessFrag ? (isCutout ? 3u : 2u) : 0u) +
+                                     (hasBindlessFrag ? (isCutout ? 8u : 7u) : 0u) +
                                      (hasVisEvalCS ? 1u : 0u) +
                                      (hasVisWPO ? (hasVSMWPO ? 5u : 3u) : 0u) +
                                      (hasVisCutout ? 2u : 0u);
@@ -317,13 +319,23 @@ namespace {
         candidate.ParticleRibbonReflection = RHI::RHIShaderReflection::Merge({ stageReflections[8], stageReflections[10] });
         candidate.ParticleMeshReflection = RHI::RHIShaderReflection::Merge({ stageReflections[9], stageReflections[10] });
         if (hasBindlessFrag) {
+            const size_t bindlessVsIdx = nextIdx++;
+            candidate.BindlessVertex.Data = { 1 };
             candidate.BindlessFragment.Data = { 1 };
-            candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[nextIdx++] });
+            candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ stageReflections[bindlessVsIdx], stageReflections[nextIdx++] });
+            candidate.BindlessNormalFragment.Data = { 1 };
+            ++nextIdx;
+            candidate.BindlessReflectionFragment.Data = { 1 };
+            ++nextIdx;
+            candidate.BindlessSSSFragment.Data = { 1 };
+            ++nextIdx;
+            candidate.BindlessReflectionSSSFragment.Data = { 1 };
+            ++nextIdx;
             candidate.BindlessReceiverPrepFragment.Data = { 1 };
-            candidate.BindlessReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[nextIdx++] });
+            candidate.BindlessReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ stageReflections[bindlessVsIdx], stageReflections[nextIdx++] });
             if (isCutout) {
                 candidate.BindlessDepthOnlyFragment.Data = { 1 };
-                candidate.BindlessDepthOnlyReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[nextIdx++] });
+                candidate.BindlessDepthOnlyReflection = RHI::RHIShaderReflection::Merge({ stageReflections[bindlessVsIdx], stageReflections[nextIdx++] });
             }
         }
         if (hasVisEvalCS) {
@@ -356,7 +368,14 @@ namespace {
             if (MaterialGraphHLSL::EvaluateBindlessEligibility(document, candidate.BindlessEligibility, &bindlessDiag, definitions, lowerings) &&
                 MaterialGraphHLSL::LowerBindless(document, candidate.BindlessGraph, &candidate.BindlessEligibility, &bindlessDiag, definitions, lowerings)) {
                 candidate.BindlessHLSL = AssembleMaterialSurfaceShader(candidate.BindlessGraph.Declarations, candidate.BindlessGraph.SurfaceFunction);
+                candidate.BindlessVertex.Format = format;
                 candidate.BindlessFragment.Format = format;
+                candidate.BindlessNormalFragment.Format = format;
+                candidate.BindlessReflectionFragment.Format = format;
+                candidate.BindlessSSSFragment.Format = format;
+                candidate.BindlessReflectionSSSFragment.Format = format;
+                candidate.BindlessReceiverPrepFragment.Format = format;
+                candidate.BindlessDepthOnlyFragment.Format = format;
             } else {
                 candidate.BindlessEligibility.Eligible = false;
                 if (candidate.BindlessEligibility.Reason.empty()) {
@@ -434,7 +453,7 @@ namespace {
         // Collision-free, process-local content identity. The fixed compiler contract
         // is part of this version: SM6_0, HLSL2021, O3, VSMain/PSMain/PSNormalMain,
         // Vulkan1.3 DX layout.
-        candidate.ShaderKey="MaterialGraphShader:8:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
+        candidate.ShaderKey="MaterialGraphShader:9:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
             std::to_string(candidate.Graph.CompilerKey.size())+":"+candidate.Graph.CompilerKey+":"+
             candidate.VisMaterialEvalLayoutHashHex+":"+candidate.HLSL;
         return true;
@@ -540,6 +559,14 @@ namespace {
         candidate.ParticleRibbonReflection=RHI::RHIShaderReflection::Merge({particleRibbonVS.Reflection,particleFrag.Reflection});
         candidate.ParticleMeshReflection=RHI::RHIShaderReflection::Merge({particleMeshVS.Reflection,particleFrag.Reflection});
         if (candidate.BindlessEligibility.Eligible && !candidate.BindlessHLSL.empty()) {
+            RHI::RHIShaderCompileDesc bindlessVsDesc;
+            bindlessVsDesc.Source = candidate.BindlessHLSL;
+            bindlessVsDesc.SourcePath = "mg_generated_bindless_material.hlsl";
+            bindlessVsDesc.Format = candidate.BindlessVertex.Format;
+            bindlessVsDesc.Stage = RHI::RHIShaderStage::Vertex;
+            bindlessVsDesc.EntryPoint = "VSMain";
+            auto bindlessVS = compiler.Compile(bindlessVsDesc);
+
             RHI::RHIShaderCompileDesc bindlessDesc;
             bindlessDesc.Source = candidate.BindlessHLSL;
             bindlessDesc.SourcePath = "mg_generated_bindless_material.hlsl";
@@ -547,16 +574,48 @@ namespace {
             bindlessDesc.Stage = RHI::RHIShaderStage::Fragment;
             bindlessDesc.EntryPoint = "PSMain";
             auto bindlessFrag = compiler.Compile(bindlessDesc);
-            if (bindlessFrag.Success && bindlessFrag.Bytecode.IsValid()) {
+            if (bindlessVS.Success && bindlessVS.Bytecode.IsValid() &&
+                bindlessFrag.Success && bindlessFrag.Bytecode.IsValid()) {
+                candidate.BindlessVertex = std::move(bindlessVS.Bytecode);
                 candidate.BindlessFragment = std::move(bindlessFrag.Bytecode);
-                candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ vertex.Reflection, bindlessFrag.Reflection });
+                candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ bindlessVS.Reflection, bindlessFrag.Reflection });
+
+                RHI::RHIShaderCompileDesc bindlessNormalDesc = bindlessDesc;
+                bindlessNormalDesc.EntryPoint = "PSNormalMain";
+                bindlessNormalDesc.Macros = { { "KITE_NORMAL_PASS", "1" } };
+                auto bindlessNormalFrag = compiler.Compile(bindlessNormalDesc);
+                if (bindlessNormalFrag.Success && bindlessNormalFrag.Bytecode.IsValid()) {
+                    candidate.BindlessNormalFragment = std::move(bindlessNormalFrag.Bytecode);
+                }
+
+                RHI::RHIShaderCompileDesc bindlessReflDesc = bindlessDesc;
+                bindlessReflDesc.EntryPoint = "PSReflectionMain";
+                auto bindlessReflFrag = compiler.Compile(bindlessReflDesc);
+                if (bindlessReflFrag.Success && bindlessReflFrag.Bytecode.IsValid()) {
+                    candidate.BindlessReflectionFragment = std::move(bindlessReflFrag.Bytecode);
+                }
+
+                RHI::RHIShaderCompileDesc bindlessSSSDesc = bindlessDesc;
+                bindlessSSSDesc.EntryPoint = "PSSSSMain";
+                auto bindlessSSSFrag = compiler.Compile(bindlessSSSDesc);
+                if (bindlessSSSFrag.Success && bindlessSSSFrag.Bytecode.IsValid()) {
+                    candidate.BindlessSSSFragment = std::move(bindlessSSSFrag.Bytecode);
+                }
+
+                RHI::RHIShaderCompileDesc bindlessReflSSSDesc = bindlessDesc;
+                bindlessReflSSSDesc.EntryPoint = "PSReflectionSSSMain";
+                auto bindlessReflSSSFrag = compiler.Compile(bindlessReflSSSDesc);
+                if (bindlessReflSSSFrag.Success && bindlessReflSSSFrag.Bytecode.IsValid()) {
+                    candidate.BindlessReflectionSSSFragment = std::move(bindlessReflSSSFrag.Bytecode);
+                }
+
                 RHI::RHIShaderCompileDesc bindlessPrepDesc = bindlessDesc;
                 bindlessPrepDesc.EntryPoint = "PSReceiverPrepMain";
                 bindlessPrepDesc.Macros = { { "KITE_STAGE1_RECEIVER_PREP", "1" } };
                 auto bindlessPrepFrag = compiler.Compile(bindlessPrepDesc);
                 if (bindlessPrepFrag.Success && bindlessPrepFrag.Bytecode.IsValid()) {
                     candidate.BindlessReceiverPrepFragment = std::move(bindlessPrepFrag.Bytecode);
-                    candidate.BindlessReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ vertex.Reflection, bindlessPrepFrag.Reflection });
+                    candidate.BindlessReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ bindlessVS.Reflection, bindlessPrepFrag.Reflection });
                 }
                 if (isCutoutGraph) {
                     RHI::RHIShaderCompileDesc bindlessDepthDesc = bindlessDesc;
@@ -565,12 +624,13 @@ namespace {
                     auto bindlessDepthFrag = compiler.Compile(bindlessDepthDesc);
                     if (bindlessDepthFrag.Success && bindlessDepthFrag.Bytecode.IsValid()) {
                         candidate.BindlessDepthOnlyFragment = std::move(bindlessDepthFrag.Bytecode);
-                        candidate.BindlessDepthOnlyReflection = RHI::RHIShaderReflection::Merge({ vertex.Reflection, bindlessDepthFrag.Reflection });
+                        candidate.BindlessDepthOnlyReflection = RHI::RHIShaderReflection::Merge({ bindlessVS.Reflection, bindlessDepthFrag.Reflection });
                     }
                 }
             } else {
                 candidate.BindlessEligibility.Eligible = false;
-                candidate.BindlessEligibility.Reason = "MG_BINDLESS_SHADER: " + bindlessFrag.ErrorMessage;
+                candidate.BindlessEligibility.Reason = "MG_BINDLESS_SHADER: " +
+                    (!bindlessVS.Success ? bindlessVS.ErrorMessage : bindlessFrag.ErrorMessage);
             }
         }
         if (candidate.VisMaterialEvalEligibility.Eligible && !candidate.VisMaterialEvalHLSL.empty()) {

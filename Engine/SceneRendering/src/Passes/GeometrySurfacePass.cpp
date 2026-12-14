@@ -538,11 +538,14 @@ namespace Kite::Passes {
             } else {
                 if (!item.Mesh || !SceneDrawListBuilder::DeclareMesh(graph, device, passName, *item.Mesh)) return false;
             }
-            if (item.UseCustomShader && !item.UseBindlessMaterialGraph && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
-                item.SurfaceType < SurfaceType::Transparent && item.DepthWrite) {
+            const bool customNormalCapable = item.UseCustomShader && item.CustomGeneration &&
+                (item.UseBindlessMaterialGraph ? item.CustomGeneration->HasBindlessNormalPass : item.CustomGeneration->HasNormalPass);
+            if (customNormalCapable && item.SurfaceType < SurfaceType::Transparent && item.DepthWrite) {
                 const auto* customRes = builder.GetCustomDraw(item.DrawResourceIndex);
                 if (!customRes) continue;
-                const auto& layoutDesc = item.IsSkinned ? item.CustomGeneration->SkinnedLayoutDescription : item.CustomGeneration->LayoutDescription;
+                const auto& layoutDesc = item.UseBindlessMaterialGraph
+                    ? item.CustomGeneration->BindlessLayoutDescription
+                    : (item.IsSkinned ? item.CustomGeneration->SkinnedLayoutDescription : item.CustomGeneration->LayoutDescription);
                 const auto& customSets = (preLighting && customRes->Stage1Sets.size() == customRes->Sets.size())
                     ? customRes->Stage1Sets : customRes->Sets;
                 for (const auto& buffer : customRes->ConstantBuffers) {
@@ -587,7 +590,9 @@ namespace Kite::Passes {
                                : (!item.Mesh || !item.Mesh->IsValid())) {
                 return false;
             }
-            if (item.UseCustomShader && (item.UseBindlessMaterialGraph || !item.CustomGeneration || !item.CustomGeneration->HasNormalPass)) {
+            const bool hasCustomNormal = item.CustomGeneration &&
+                (item.UseBindlessMaterialGraph ? item.CustomGeneration->HasBindlessNormalPass : item.CustomGeneration->HasNormalPass);
+            if (item.UseCustomShader && !hasCustomNormal) {
                 return false;
             }
             return true;
@@ -601,7 +606,8 @@ namespace Kite::Passes {
                     break;
                 }
                 if (item.DepthWrite && (!i.SkipVisibilityBufferItems || !item.HandledByVisibilityBuffer) &&
-                    item.UseCustomShader && (item.UseBindlessMaterialGraph || !item.CustomGeneration || !item.CustomGeneration->HasNormalPass)) {
+                    item.UseCustomShader && (!item.CustomGeneration ||
+                        !(item.UseBindlessMaterialGraph ? item.CustomGeneration->HasBindlessNormalPass : item.CustomGeneration->HasNormalPass))) {
                     viewCtx.Diagnostics().AddFallback("screen_normal_unavailable: custom shader has no companion normal pass; excluded from occlusion guides");
                 }
             }
@@ -700,18 +706,24 @@ namespace Kite::Passes {
                                 : (!item.Mesh || !item.Mesh->IsValid()))) {
                 return true;
             }
-            if (item.UseCustomShader && (item.UseBindlessMaterialGraph || !item.CustomGeneration || !item.CustomGeneration->HasNormalPass)) {
+            const bool customNormalCapable = item.CustomGeneration &&
+                (item.UseBindlessMaterialGraph ? item.CustomGeneration->HasBindlessNormalPass : item.CustomGeneration->HasNormalPass);
+            if (item.UseCustomShader && !customNormalCapable) {
                 if (!i.PreserveExistingNormal) {
                     viewCtx.Diagnostics().AddFallback("screen_normal_unavailable: custom shader has no companion normal pass; excluded from occlusion guides");
                 }
                 return true;
             }
-            if (item.UseCustomShader && !item.UseBindlessMaterialGraph && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
+            if (item.UseCustomShader && customNormalCapable &&
                 item.SurfaceType < SurfaceType::Transparent && item.DepthWrite) {
                 const auto* customRes = i.Builder->GetCustomDraw(item.DrawResourceIndex);
                 if (!customRes) return true;
-                const auto& customLayout = item.IsSkinned ? item.CustomGeneration->SkinnedPipelineLayout : item.CustomGeneration->PipelineLayout;
-                const auto& customLayoutDesc = item.IsSkinned ? item.CustomGeneration->SkinnedLayoutDescription : item.CustomGeneration->LayoutDescription;
+                const auto& customLayout = item.UseBindlessMaterialGraph
+                    ? item.CustomGeneration->BindlessPipelineLayout
+                    : (item.IsSkinned ? item.CustomGeneration->SkinnedPipelineLayout : item.CustomGeneration->PipelineLayout);
+                const auto& customLayoutDesc = item.UseBindlessMaterialGraph
+                    ? item.CustomGeneration->BindlessLayoutDescription
+                    : (item.IsSkinned ? item.CustomGeneration->SkinnedLayoutDescription : item.CustomGeneration->LayoutDescription);
                 const bool preLighting = i.FrameState && i.FrameState->ForwardPass &&
                     i.ForwardOcclusionSet == i.FrameState->ForwardPass->GetDDGICaptureOcclusionSet();
                 const auto& customSets = (preLighting && customRes->Stage1Sets.size() == customRes->Sets.size())
@@ -719,7 +731,8 @@ namespace Kite::Passes {
                 auto* customNormalPipeline = CreateCustomMaterialPipeline(
                     *item.CustomGeneration, normalFormat,
                     i.DepthFormat, i.SampleCount, item.SurfaceType, item.CullMode,
-                    i.UseGTAO && item.DepthWrite, true, false, i.ReverseWinding, false, item.IsSkinned);
+                    i.UseGTAO && item.DepthWrite, true, false, i.ReverseWinding, false, item.IsSkinned,
+                    item.UseBindlessMaterialGraph);
                 if (!customNormalPipeline || !customLayout || !customLayout->IsValid()) return false;
                 if (boundLayout != customLayout.get()) {
                     commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);

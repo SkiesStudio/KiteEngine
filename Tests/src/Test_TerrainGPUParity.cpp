@@ -116,23 +116,40 @@ bool VerifySplatDocumentLoweringAndCompile(const Kite::MaterialGraphDocument& do
 
     MaterialGraphBindlessEligibility elig{};
     MaterialGraphDiagnostic diag{};
-    ok &= Check(!MaterialGraphHLSL::EvaluateBindlessEligibility(doc, elig, &diag) &&
-                    !elig.Eligible &&
-                    elig.Reason.find("MG_BINDLESS_TEXTURE2DARRAY") != std::string::npos,
-                "TerrainSplatBlend MaterialGraph must opt out of space9 bindless with MG_BINDLESS_TEXTURE2DARRAY");
+    ok &= Check(MaterialGraphHLSL::EvaluateBindlessEligibility(doc, elig, &diag) &&
+                    elig.Eligible &&
+                    elig.TextureCount == 5u,
+                "TerrainSplatBlend MaterialGraph must be eligible for graphics space9 bindless with 5 Texture2DArray slots");
+    MaterialGraphBindlessEligibility computeElig{};
+    ok &= Check(!MaterialGraphHLSL::EvaluateBindlessComputeEligibility(doc, computeElig, &diag) &&
+                    !computeElig.Eligible &&
+                    computeElig.Reason.find("MG_BINDLESS_TEXTURE2DARRAY") != std::string::npos,
+                "TerrainSplatBlend MaterialGraph must opt out of compute VisBuffer with MG_BINDLESS_TEXTURE2DARRAY");
 
     for (RHIShaderFormat fmt : {RHIShaderFormat::DXIL, RHIShaderFormat::SPIRV}) {
         CompiledMaterialGraphProgram compiled{};
         MaterialGraphDiagnostic cdiag{};
         const bool compiledOk = MaterialGraphProgram::Compile(doc, fmt, compiled, &cdiag);
-        ok &= Check(compiledOk && compiled.Fragment.IsValid() && compiled.Vertex.IsValid(),
+        ok &= Check(compiledOk && compiled.Fragment.IsValid() && compiled.Vertex.IsValid() &&
+                        compiled.BindlessFragment.IsValid() && compiled.BindlessNormalFragment.IsValid() &&
+                        compiled.BindlessReflectionFragment.IsValid() && compiled.BindlessVertex.IsValid(),
                     fmt == RHIShaderFormat::DXIL
-                        ? "Compile TerrainSplatBlend MaterialGraph to DXIL must succeed"
-                        : "Compile TerrainSplatBlend MaterialGraph to SPIR-V must succeed");
+                        ? "Compile TerrainSplatBlend MaterialGraph (Forward + space9 bindless) to DXIL must succeed"
+                        : "Compile TerrainSplatBlend MaterialGraph (Forward + space9 bindless) to SPIR-V must succeed");
         if (!compiledOk) {
             std::cerr << "  [DIAG:" << label << "] " << cdiag.Code << ": " << cdiag.Message << "\n";
             continue;
         }
+        bool hasSpace9TexArray = false;
+        for (const auto& res : compiled.BindlessReflection.Resources) {
+            if (res.Space == 9u && res.Type == RHIResourceType::Texture && res.BindPoint == kBindlessSpace9Tex2DArrayBaseReg) {
+                hasSpace9TexArray = true;
+            }
+        }
+        ok &= Check(hasSpace9TexArray,
+                    fmt == RHIShaderFormat::DXIL
+                        ? "DXIL bindless reflection must declare Texture2DArray table at t512, space9"
+                        : "SPIR-V bindless reflection must declare Texture2DArray table at t512, space9");
 
         int texArrayCount = 0;
         for (const auto& res : compiled.Reflection.Resources) {

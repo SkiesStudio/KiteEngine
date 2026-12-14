@@ -256,10 +256,15 @@ bool Test_ForwardPlusBindlessOptOutForTexture2DArray() {
 
     MaterialGraphBindlessEligibility elig{};
     MaterialGraphDiagnostic diag{};
-    ok &= Check(!MaterialGraphHLSL::EvaluateBindlessEligibility(doc, elig, &diag, defs, lowerings) &&
-                    !elig.Eligible &&
-                    elig.Reason.find("MG_BINDLESS_TEXTURE2DARRAY") != std::string::npos,
-                "Texture2DArray MaterialGraph must opt out of space9 bindless with MG_BINDLESS_TEXTURE2DARRAY");
+    ok &= Check(MaterialGraphHLSL::EvaluateBindlessEligibility(doc, elig, &diag, defs, lowerings) &&
+                    elig.Eligible &&
+                    elig.TextureCount == 1u,
+                "Texture2DArray MaterialGraph must be eligible for graphics space9 bindless");
+    MaterialGraphBindlessEligibility computeElig{};
+    ok &= Check(!MaterialGraphHLSL::EvaluateBindlessComputeEligibility(doc, computeElig, &diag, defs, lowerings) &&
+                    !computeElig.Eligible &&
+                    computeElig.Reason.find("MG_BINDLESS_TEXTURE2DARRAY") != std::string::npos,
+                "Texture2DArray MaterialGraph must opt out of compute VisBuffer with MG_BINDLESS_TEXTURE2DARRAY");
 
     MaterialHLSLSource hlslOut{};
     ok &= Check(MaterialGraphHLSL::Lower(doc, hlslOut, &diag, defs, lowerings) &&

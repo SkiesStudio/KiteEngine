@@ -246,10 +246,14 @@ namespace Kite::Passes {
                     }
                     const bool sssMRT = ctx.UseSSS && item.SurfaceType < SurfaceType::Transparent;
 
+                    const bool needBindlessRefl = reflectionMRT && item.SurfaceType < SurfaceType::Transparent;
+                    const bool canBindlessVariants = generation.HasBindlessPass &&
+                        (!needBindlessRefl || generation.HasBindlessReflectionTerms) &&
+                        (!sssMRT || (needBindlessRefl ? generation.HasBindlessReflectionSSSTerms : generation.HasBindlessSSSTerms));
+
                     auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
                     bool tryBindless = !forceFixedSlot && ctx.EnableBindlessMaterials && bindlessReg.IsInitialized() &&
-                        generation.HasBindlessPass && !item.IsSkinned &&
-                        item.SurfaceType != SurfaceType::Additive && !reflectionMRT && !sssMRT;
+                        canBindlessVariants && !item.IsSkinned && item.SurfaceType != SurfaceType::Additive;
                     if (!forceFixedSlot && ctx.EnableBindlessMaterials &&
                         item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph && !item.IsSkinned &&
                         item.SurfaceType != SurfaceType::Additive && !tryBindless) {
@@ -285,17 +289,24 @@ namespace Kite::Passes {
                     } bindlessIndices{};
                     if (tryBindless && !item.TextureRequests.empty()) {
                         auto whiteTex = RHIMaterial::GetDefaultWhiteTexture();
+                        auto whiteArrayTex = RHIMaterial::GetDefaultWhiteTexture2DArray();
                         nri::Descriptor* whiteSRV = whiteTex ? whiteTex->GetSRV() : nullptr;
+                        nri::Descriptor* whiteArraySRV = whiteArrayTex ? whiteArrayTex->GetSRV() : nullptr;
                         for (size_t ti = 0; ti < item.TextureRequests.size() && ti < 8u; ++ti) {
                             const auto& req = item.TextureRequests[ti];
                             const auto& texPtr = resolvedTextures[ti];
+                            const bool isArray2D = req.IsTextureArray ||
+                                                   (texPtr && texPtr->IsValid() && texPtr->GetDesc().IsArray2D());
                             const uint32_t prevExh = bindlessReg.GetDiagnostics().CapacityExhaustions;
                             const auto handle = (texPtr && texPtr->IsValid())
-                                ? bindlessReg.RegisterTextureHandle(*texPtr)
+                                ? (isArray2D ? bindlessReg.RegisterTexture2DArray(*texPtr)
+                                             : bindlessReg.RegisterTextureHandle(*texPtr))
                                 : RHI::BindlessResourceHandle{};
                             const uint32_t postExh = bindlessReg.GetDiagnostics().CapacityExhaustions;
-                            if (!handle.IsValid() || postExh > prevExh ||
-                                (texPtr && texPtr->GetSRV() != whiteSRV && handle.Index == RHI::RHIBindlessRegistry::FallbackWhiteIndex)) {
+                            const bool unexpectedFallback = isArray2D
+                                ? (texPtr && texPtr->GetSRV() != whiteArraySRV && handle.Index == RHI::RHIBindlessRegistry::FallbackWhite2DArrayIndex)
+                                : (texPtr && texPtr->GetSRV() != whiteSRV && handle.Index == RHI::RHIBindlessRegistry::FallbackWhiteIndex);
+                            if (!handle.IsValid() || postExh > prevExh || unexpectedFallback) {
                                 tryBindless = false;
                                 viewCtx.Diagnostics().AddFallback(
                                     "BINDLESS_SLOT_EXHAUSTION: space9 texture slots exhausted; falling back to fixed-slot space1");
@@ -414,7 +425,7 @@ namespace Kite::Passes {
                         nri::Pipeline* candidateBindless = CreateCustomMaterialPipeline(
                             generation, ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
                             item.SurfaceType, item.CullMode, useStage1Item ? false : item.DepthWrite,
-                            false, false, ctx.ReverseWinding, false, false, true, stage1Equal);
+                            false, needBindlessRefl, ctx.ReverseWinding, sssMRT, false, true, stage1Equal);
                         if (candidateBindless && generation.BindlessPipelineLayout && generation.BindlessPipelineLayout->IsValid()) {
                             pipeline = candidateBindless;
                             useBindlessGraph = true;
@@ -582,19 +593,19 @@ namespace Kite::Passes {
                                 const size_t ringSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
                                 if (ringSlot >= m_CustomSpace9Sets.size()) m_CustomSpace9Sets.resize(ringSlot + 1u);
                                 auto& cached = m_CustomSpace9Sets[ringSlot][&targetLayout];
-                                const uint32_t currentTexCount = bindlessReg.GetDiagnostics().ActiveTextures2D;
+                                const uint64_t currentResGen = bindlessReg.GetResourceGeneration();
                                 if (!cached.Set) {
                                     cached.Set = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
                                     if (!cached.Set) {
                                         return false;
                                     }
-                                    cached.ActiveTexCount = UINT32_MAX;
+                                    cached.ResourceGeneration = 0ull;
                                 }
-                                if (cached.ActiveTexCount != currentTexCount) {
+                                if (cached.ResourceGeneration != currentResGen) {
                                     if (!bindlessReg.PopulateSpace9DescriptorSet(*customPool, cached.Set)) {
                                         return false;
                                     }
-                                    cached.ActiveTexCount = currentTexCount;
+                                    cached.ResourceGeneration = currentResGen;
                                 }
                                 setsSpan[setIndex] = cached.Set;
                                 continue;
@@ -817,9 +828,10 @@ namespace Kite::Passes {
                     if (!populateSets(*customLayout, customLayoutDesc, resource.Sets, useBindlessGraph, false, false)) {
                         return false;
                     }
-                    if (!useStage1Item && !transparent && !useBindlessGraph && ctx.UseGTAO &&
-                        generation.HasNormalPass && item.DepthWrite && item.SurfaceType < SurfaceType::Transparent) {
-                        if (!populateSets(*customLayout, customLayoutDesc, resource.Stage1Sets, false, false, true, &resource.Sets)) {
+                    if (!useStage1Item && !transparent && ctx.UseGTAO &&
+                        (useBindlessGraph ? generation.HasBindlessNormalPass : generation.HasNormalPass) &&
+                        item.DepthWrite && item.SurfaceType < SurfaceType::Transparent) {
+                        if (!populateSets(*customLayout, customLayoutDesc, resource.Stage1Sets, useBindlessGraph, false, true, &resource.Sets)) {
                             return false;
                         }
                     }

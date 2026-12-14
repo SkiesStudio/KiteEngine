@@ -55,7 +55,12 @@ namespace Kite {
         MaterialGraphBindlessEligibility BindlessEligibility;
         MaterialHLSLSource BindlessGraph;
         std::string BindlessHLSL;
+        RHI::RHIShaderBytecode BindlessVertex;
         RHI::RHIShaderBytecode BindlessFragment;
+        RHI::RHIShaderBytecode BindlessNormalFragment;
+        RHI::RHIShaderBytecode BindlessReflectionFragment;
+        RHI::RHIShaderBytecode BindlessSSSFragment;
+        RHI::RHIShaderBytecode BindlessReflectionSSSFragment;
         RHI::RHIShaderReflection BindlessReflection;
         std::string BindlessLayoutKey;
         RHI::RHIShaderBytecode BindlessReceiverPrepFragment;

@@ -664,18 +664,8 @@ namespace {
                 elig.Reason = "MG_BINDLESS_UNSUPPORTED_NODE: node '" + node.Type + "' lacks matching HLSL lowering";
                 return elig;
             }
-            if (lowering->UsesTexture2DArray || node.Type == "TerrainSplatBlend") {
-                elig.Reason = "MG_BINDLESS_TEXTURE2DARRAY: Texture2DArray material graphs route via ForwardOpaquePass";
-                return elig;
-            }
             if (!lowering->TextureSlots.empty()) {
-                for (const auto& slot : lowering->TextureSlots) {
-                    if (slot.IsTextureArray) {
-                        elig.Reason = "MG_BINDLESS_TEXTURE2DARRAY: Texture2DArray material graphs route via ForwardOpaquePass";
-                        return elig;
-                    }
-                    ++texCount;
-                }
+                texCount += static_cast<uint32_t>(lowering->TextureSlots.size());
             } else if (lowering->TexturePathProperty) {
                 ++texCount;
             }
@@ -696,6 +686,19 @@ namespace {
         MaterialGraphBindlessEligibility elig = EvaluateBindlessEligibilityFromIR(ir, lowerings);
         if (!elig.Eligible) {
             return elig;
+        }
+        for (const auto& node : ir.Nodes) {
+            const auto* lowering = lowerings.Find(node.Type);
+            if (!lowering) continue;
+            bool usesTexArray = lowering->UsesTexture2DArray || node.Type == "TerrainSplatBlend";
+            for (const auto& slot : lowering->TextureSlots) {
+                if (slot.IsTextureArray) usesTexArray = true;
+            }
+            if (usesTexArray) {
+                elig.Eligible = false;
+                elig.Reason = "MG_BINDLESS_TEXTURE2DARRAY: Texture2DArray material graphs opt out of compute VisBuffer path";
+                return elig;
+            }
         }
         if (ir.SurfaceType != "Opaque" && ir.SurfaceType != "Cutout") {
             elig.Eligible = false;
@@ -785,6 +788,8 @@ namespace {
             }
         }
         bool hasAnyTextureNode = false;
+        bool hasAnyTex2DNode = false;
+        bool hasAnyTex2DArrayNode = false;
         bool usesNoiseHelpers = false;
         bool usesDitherHelper = false;
         bool usesSceneDepth = false;
@@ -800,6 +805,15 @@ namespace {
             const auto* l = lowerings.Find(node.Type);
             if (l && (l->TexturePathProperty || !l->TextureSlots.empty())) {
                 hasAnyTextureNode = true;
+                if (!l->TextureSlots.empty()) {
+                    for (const auto& slot : l->TextureSlots) {
+                        if (slot.IsTextureArray) hasAnyTex2DArrayNode = true;
+                        else hasAnyTex2DNode = true;
+                    }
+                } else if (l->TexturePathProperty) {
+                    if (l->UsesTexture2DArray) hasAnyTex2DArrayNode = true;
+                    else hasAnyTex2DNode = true;
+                }
             }
             if (node.Type == "SimplexNoise" || node.Type == "VoronoiNoise" || node.Type == "FBM") {
                 usesNoiseHelpers = true;
@@ -863,7 +877,12 @@ namespace {
                              << "};\n";
             }
             if (hasAnyTextureNode || usesGrassBendMap) {
-                declarations << "Texture2D g_BindlessTextures2D[] : register(t2048, space9);\n";
+                if (hasAnyTex2DNode || usesGrassBendMap) {
+                    declarations << "Texture2D g_BindlessTextures2D[] : register(t2048, space9);\n";
+                }
+                if (hasAnyTex2DArrayNode) {
+                    declarations << "Texture2DArray g_BindlessTextures2DArray[] : register(t512, space9);\n";
+                }
                 declarations << "SamplerState g_BindlessSamplers[] : register(s2600, space9);\n";
             }
         }
@@ -947,8 +966,8 @@ namespace {
                         slotSpec.SlotName
                     };
                     if (emitBindlessSpace9 || emitBindlessCompute) {
-                        if (slotSpec.IsTextureArray) {
-                            Fail("MG_BINDLESS_TEXTURE2DARRAY", "Multi-slot Texture2DArray node requires fixed-slot space1 pipeline", node.ID);
+                        if (emitBindlessCompute && slotSpec.IsTextureArray) {
+                            Fail("MG_BINDLESS_TEXTURE2DARRAY", "Multi-slot Texture2DArray node is ineligible for VisBuffer compute path", node.ID);
                         }
                         if (binding >= kMaxMaterialGraphBindlessTexturesTier2) {
                             Fail("MG_BINDLESS_TEXTURE_LIMIT", "Bindless graph exceeded max 8 texture slots", node.ID);
@@ -956,7 +975,8 @@ namespace {
                         declarations << "// [BindlessSlot(" << binding << ")] [TextureColorSpace(" << slotTex.ColorSpace << ")] [TextureSampler(" << slotTex.SamplerSymbol << ", " << slotTex.Sampler << ")]\n";
                         const char vecIdx = (binding < 4u) ? '0' : '1';
                         static constexpr const char* kComponents[4] = { "x", "y", "z", "w" };
-                        const std::string texExpr = std::string("g_BindlessTextures2D[NonUniformResourceIndex(mg_BindlessTex") +
+                        const char* texTable = slotSpec.IsTextureArray ? "g_BindlessTextures2DArray" : "g_BindlessTextures2D";
+                        const std::string texExpr = std::string(texTable) + "[NonUniformResourceIndex(mg_BindlessTex" +
                             vecIdx + "." + kComponents[binding % 4u] + ")]";
                         const std::string smpExpr = std::string("g_BindlessSamplers[NonUniformResourceIndex(mg_BindlessSmp") +
                             vecIdx + "." + kComponents[binding % 4u] + ")]";
